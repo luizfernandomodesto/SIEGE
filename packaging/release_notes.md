@@ -1,0 +1,12 @@
+## Como instalar
+
+1. Baixe o arquivo **R6Rounds-Setup-….exe** abaixo, em "Assets".
+2. Abra o arquivo. Se o Windows mostrar "O Windows protegeu o computador", clique em
+   **Mais informações → Executar assim mesmo** (o instalador não é assinado digitalmente).
+3. Siga o instalador. Não precisa instalar Python nem mais nada: vem tudo junto.
+4. Abra o **R6 Rounds** pelo menu Iniciar ou pelo atalho na área de trabalho.
+
+## Como usar
+
+Cole o link da live (grade do Discord ou POV de um jogador), escolha o navegador se o vídeo
+for privado e clique em **Analisar**. No fim, use **Copiar** em cada partida e cole na planilha.

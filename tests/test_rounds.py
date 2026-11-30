@@ -1,6 +1,6 @@
 from r6rounds.banner import LOSS, WIN, Reading
 from r6rounds.rounds import (
-    UNKNOWN, Detection, ScoreObs, apply_color_fallback, build_rounds, gap_windows, group_detections,
+    Detection, ScoreObs, apply_color_fallback, build_rounds, gap_windows, group_detections,
     split_maps,
 )
 
@@ -170,7 +170,9 @@ def test_strong_banner_beats_a_single_score_reading():
 def test_scores_after_last_banner_extend_the_map():
     pattern = "WLWW"
     dets = [d for d in _video(pattern) if d.reading.round_no != 4]
-    maps = build_rounds(dets, _scores(pattern))
+    scores = _scores(pattern)
+    scores.append(ScoreObs(scores[-1].t + 2, 3, 1, tile=1))  # outra tela leu o mesmo placar final
+    maps = build_rounds(dets, scores)
     assert letters(maps) == [pattern]
 
 
@@ -182,3 +184,11 @@ def test_scores_are_assigned_to_the_right_map():
     maps = build_rounds(dets, scores)
     assert [m.name for m in maps] == ["Villa", "Bank"]
     assert [ev.score_after for ev in maps[1].rounds] == [(0, 1), (0, 2), (1, 2)]
+
+
+def test_single_wrong_score_does_not_invent_rounds():
+    pattern = "WLW"
+    dets = _video(pattern)
+    scores = _scores(pattern) + [ScoreObs(30 + 3 * ROUND_S, 9, 5)]  # leitura absurda, uma vez só
+    maps = build_rounds(dets, scores)
+    assert letters(maps) == [pattern]

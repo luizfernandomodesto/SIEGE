@@ -1,0 +1,117 @@
+"""Autoteste do programa instalado: R6Rounds.exe --selftest resultado.txt
+
+Confere que tudo que vem empacotado funciona nesta máquina: ffmpeg, yt-dlp,
+Deno, OCR (banner e placar), uma análise completa de um vídeo curto gerado na
+hora e a abertura da janela. Escreve o relatório no arquivo indicado e sai com
+código 0 se tudo passou.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import traceback
+from pathlib import Path
+
+import cv2
+
+from . import __version__
+from .tools import FROZEN, deno_exe, ffmpeg_exe, hidden, ytdlp_command
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def _version(cmd: list[str]) -> str:
+    out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=120, **hidden())
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or out.stdout.strip() or f"código {out.returncode}")
+    return (out.stdout.strip() or out.stderr.strip()).splitlines()[0]
+
+
+def run(report_path: str | None = None, *, gui: bool = True) -> int:
+    lines = [f"R6 Rounds {__version__} (empacotado: {FROZEN})"]
+    ok = True
+
+    def check(name, fn):
+        nonlocal ok
+        try:
+            lines.append(f"OK    {name}: {fn()}")
+        except BaseException:  # noqa: BLE001
+            ok = False
+            lines.append(f"FALHA {name}:\n{traceback.format_exc()}")
+
+    check("ffmpeg", lambda: _version([ffmpeg_exe(), "-version"]))
+    check("yt-dlp", lambda: _version(ytdlp_command() + ["--version"]))
+    if FROZEN:
+        check("deno", lambda: _version([deno_exe() or "deno", "--version"]))
+
+    from .banner import BannerReader, normalize_frame
+    from .scoreboard import read_scoreboard
+
+    reader = BannerReader()
+
+    def banner():
+        r = reader.read(normalize_frame(cv2.imread(str(ASSETS / "selftest_banner.jpg"))))
+        assert r is not None and (r.round_no, r.result) == (1, "W"), r
+        return f"round {r.round_no} = {r.result}"
+
+    def scoreboard():
+        s = read_scoreboard(reader, cv2.imread(str(ASSETS / "selftest_scoreboard.jpg")))
+        assert s is not None and (s.us, s.them) == (6, 5), s
+        return f"{s.us}-{s.them} {s.map_name}"
+
+    def end_to_end():
+        from .analyze import Options, scan
+        from .report import write_outputs
+        from .video import VideoSource
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            video = tmp / "teste.mp4"
+            black = tmp / "black.png"
+            cv2.imwrite(str(black), cv2.imread(str(ASSETS / "selftest_banner.jpg")) * 0 + 20)
+            # 6 s de "gameplay", 4 s de banner, 3 s de "gameplay"
+            subprocess.run([
+                ffmpeg_exe(), "-y", "-loglevel", "error",
+                "-loop", "1", "-t", "6", "-i", str(black),
+                "-loop", "1", "-t", "4", "-i", str(ASSETS / "selftest_banner.jpg"),
+                "-loop", "1", "-t", "3", "-i", str(black),
+                "-filter_complex",
+                "[0]scale=640:360,setsar=1[a];[1]scale=640:360,setsar=1[b];[2]scale=640:360,setsar=1[c];"
+                "[a][b][c]concat=n=3:v=1:a=0,fps=10,format=yuv420p",
+                str(video),
+            ], check=True, capture_output=True, **hidden())
+            source = VideoSource(path=video, title="autoteste")
+            maps = scan(source, reader, Options(rescan=False), log=lambda *_: None)
+            letters = [m.letters for m in maps]
+            assert letters == ["W"], letters
+            out = write_outputs(source, maps, tmp / "out")
+            assert (out / "relatorio.html").exists()
+            return f"análise de vídeo ok ({letters})"
+
+    check("OCR banner", banner)
+    check("OCR placar", scoreboard)
+    check("vídeo de ponta a ponta", end_to_end)
+
+    if gui:
+        def window():
+            import tkinter as tk
+
+            from .gui import build
+
+            root = tk.Tk()
+            build(root)
+            root.update()
+            size = f"{root.winfo_width()}x{root.winfo_height()}"
+            root.destroy()
+            return f"janela abriu ({size})"
+
+        check("janela", window)
+
+    lines.append("RESULTADO: " + ("tudo ok" if ok else "FALHOU"))
+    text = "\n".join(lines) + "\n"
+    if report_path:
+        Path(report_path).write_text(text, encoding="utf-8")
+    else:
+        print(text)
+    return 0 if ok else 1

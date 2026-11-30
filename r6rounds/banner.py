@@ -353,11 +353,13 @@ class BannerReader:
         O filtro padrão do RapidOCR descarta textos de 1 caractere (os dígitos
         grandes do placar), por isso chamamos o reconhecedor direto.
         """
-        result, _ = self._engine.text_recognizer([image])
+        # O nome mudou entre versões do RapidOCR (text_recognizer -> text_rec).
+        recognizer = getattr(self._engine, "text_rec", None) or getattr(self._engine, "text_recognizer")
+        result, _ = recognizer([image])
         if not result:
             return "", 0.0
-        text, score = result[0]
-        return unicodedata.normalize("NFKC", str(text)), float(score)
+        text, score = result[0][0], result[0][1]
+        return unicodedata.normalize("NFKC", str(text)).strip(), float(score)
 
     def read(self, frame: np.ndarray) -> Reading | None:
         crop = crop_fraction(frame, OCR_BAND)

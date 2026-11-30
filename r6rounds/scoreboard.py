@@ -87,7 +87,7 @@ def _digit_images(region: np.ndarray, min_height: float) -> list[np.ndarray]:
     # Pedaços que se sobrepõem na horizontal são o mesmo dígito (ex.: um "5" partido).
     groups: list[list[int]] = []
     for k in sorted(comps, key=lambda k: stats[k, 0]):
-        x0, x1 = stats[k, 0], stats[k, 0] + stats[k, 2]
+        x0 = stats[k, 0]
         if groups and x0 <= max(stats[j, 0] + stats[j, 2] for j in groups[-1]) + 1:
             groups[-1].append(k)
         else:

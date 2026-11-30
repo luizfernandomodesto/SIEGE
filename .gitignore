@@ -11,3 +11,8 @@ resultados/
 # cookies da sua conta do YouTube: NUNCA versionar
 cookies*.txt
 *.cookies
+
+# build do instalador
+build/
+dist/
+*.spec.bak

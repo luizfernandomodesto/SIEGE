@@ -1,0 +1,304 @@
+"""Janela do programa: cola o link, clica em Analisar, copia o W/L de cada partida."""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import traceback
+import webbrowser
+from pathlib import Path
+
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+from tkinter.scrolledtext import ScrolledText
+
+from . import __version__
+from .tools import IS_WINDOWS
+
+BROWSERS = [
+    ("Não (vídeo público ou não listado)", None),
+    ("Sim, logado no Firefox", "firefox"),
+    ("Sim, logado no Chrome", "chrome"),
+    ("Sim, logado no Edge", "edge"),
+    ("Sim, logado no Brave", "brave"),
+    ("Sim, logado no Opera", "opera"),
+]
+QUALITIES = ["720", "1080", "480"]
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def _config_path() -> Path:
+    base = os.environ.get("APPDATA") or str(Path.home() / ".config")
+    return Path(base) / "R6 Rounds" / "config.json"
+
+
+def _load_config() -> dict:
+    try:
+        return json.loads(_config_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_config(data: dict) -> None:
+    try:
+        path = _config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def open_path(path: Path) -> None:
+    if IS_WINDOWS:
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)])
+    else:
+        webbrowser.open(path.resolve().as_uri())
+
+
+class App:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.queue: queue.Queue = queue.Queue()
+        self.worker: threading.Thread | None = None
+        self.result = None
+        self.reader = None
+        cfg = _load_config()
+
+        root.title(f"R6 Rounds {__version__}")
+        root.minsize(640, 560)
+        try:
+            if IS_WINDOWS and (ASSETS / "r6rounds.ico").exists():
+                root.iconbitmap(default=str(ASSETS / "r6rounds.ico"))
+            elif (ASSETS / "r6rounds.png").exists():
+                root.iconphoto(True, tk.PhotoImage(file=str(ASSETS / "r6rounds.png")))
+        except tk.TclError:
+            pass
+        style = ttk.Style(root)
+        if "vista" in style.theme_names():
+            style.theme_use("vista")
+        style.configure("Title.TLabel", font=("Segoe UI", 15, "bold"))
+        style.configure("Muted.TLabel", foreground="#6e6e73")
+        style.configure("Map.TLabel", font=("Segoe UI", 10, "bold"))
+        style.configure("Run.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 6))
+
+        main = ttk.Frame(root, padding=16)
+        main.pack(fill="both", expand=True)
+        main.columnconfigure(0, weight=1)
+
+        ttk.Label(main, text="R6 Rounds", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(main, text="Cole o link da live (grade do Discord ou POV) e clique em Analisar.",
+                  style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 12))
+
+        form = ttk.Frame(main)
+        form.grid(row=2, column=0, sticky="ew")
+        form.columnconfigure(1, weight=1)
+
+        ttk.Label(form, text="Link do YouTube ou arquivo:").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.link = tk.StringVar(value=cfg.get("last_link", ""))
+        entry = ttk.Entry(form, textvariable=self.link)
+        entry.grid(row=0, column=1, sticky="ew")
+        ttk.Button(form, text="Arquivo...", command=self.pick_file).grid(row=0, column=2, padx=(6, 0))
+        entry.focus_set()
+
+        ttk.Label(form, text="Vídeo privado?").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=(8, 0))
+        self.browser = tk.StringVar(value=cfg.get("browser", BROWSERS[0][0]))
+        ttk.Combobox(form, textvariable=self.browser, values=[b[0] for b in BROWSERS], state="readonly",
+                     width=36).grid(row=1, column=1, sticky="w", pady=(8, 0))
+
+        extra = ttk.Frame(form)
+        extra.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Label(extra, text="Trecho (opcional):  início").pack(side="left")
+        self.start = tk.StringVar()
+        ttk.Entry(extra, textvariable=self.start, width=9).pack(side="left", padx=(4, 8))
+        ttk.Label(extra, text="fim").pack(side="left")
+        self.end = tk.StringVar()
+        ttk.Entry(extra, textvariable=self.end, width=9).pack(side="left", padx=(4, 16))
+        ttk.Label(extra, text="Qualidade").pack(side="left")
+        self.quality = tk.StringVar(value=cfg.get("quality", "720"))
+        ttk.Combobox(extra, textvariable=self.quality, values=QUALITIES, state="readonly",
+                     width=6).pack(side="left", padx=(4, 0))
+
+        self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
+        ttk.Checkbutton(form, text="Apagar o vídeo baixado no final (economiza espaço)",
+                        variable=self.delete_video).grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+        actions = ttk.Frame(main)
+        actions.grid(row=3, column=0, sticky="ew", pady=(14, 6))
+        actions.columnconfigure(1, weight=1)
+        self.run_button = ttk.Button(actions, text="Analisar", style="Run.TButton", command=self.start_job)
+        self.run_button.grid(row=0, column=0)
+        self.progress = ttk.Progressbar(actions, mode="determinate", maximum=100)
+        self.progress.grid(row=0, column=1, sticky="ew", padx=(12, 0))
+        self.status = tk.StringVar(value="Pronto.")
+        ttk.Label(main, textvariable=self.status, style="Muted.TLabel").grid(row=4, column=0, sticky="w")
+
+        self.log_box = ScrolledText(main, height=9, font=("Consolas", 9), state="disabled", wrap="word")
+        self.log_box.grid(row=5, column=0, sticky="nsew", pady=(6, 10))
+        main.rowconfigure(5, weight=1)
+
+        self.results = ttk.LabelFrame(main, text="Resultado", padding=10)
+        self.results.grid(row=6, column=0, sticky="ew")
+        self.results.columnconfigure(1, weight=1)
+        ttk.Label(self.results, text="As partidas aparecem aqui no final da análise.",
+                  style="Muted.TLabel").grid(row=0, column=0, sticky="w")
+
+        root.after(100, self.poll)
+
+    # ------------------------------------------------------------- ações
+
+    def pick_file(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Escolha o vídeo",
+            filetypes=[("Vídeos", "*.mp4 *.mkv *.webm *.mov *.avi *.flv"), ("Todos os arquivos", "*.*")],
+        )
+        if path:
+            self.link.set(path)
+
+    def log(self, text: str) -> None:
+        self.queue.put(("log", text))
+
+    def start_job(self) -> None:
+        link = self.link.get().strip().strip('"')
+        if not link:
+            messagebox.showinfo("R6 Rounds", "Cole o link do vídeo do YouTube (ou escolha um arquivo).")
+            return
+        from .video import parse_time
+
+        try:
+            start, end = parse_time(self.start.get()), parse_time(self.end.get())
+        except ValueError:
+            messagebox.showerror("R6 Rounds", "Trecho inválido. Use por exemplo 53:00 ou 1:40:00.")
+            return
+        browser = dict(BROWSERS).get(self.browser.get())
+        _save_config({"last_link": link, "browser": self.browser.get(), "quality": self.quality.get(),
+                      "delete_video": self.delete_video.get()})
+        self.run_button.configure(state="disabled")
+        self.progress.configure(value=0)
+        self.clear_results()
+        self.log_box.configure(state="normal")
+        self.log_box.delete("1.0", "end")
+        self.log_box.configure(state="disabled")
+        self.worker = threading.Thread(
+            target=self.work, args=(link, browser, start, end, int(self.quality.get()), self.delete_video.get()),
+            daemon=True,
+        )
+        self.worker.start()
+
+    def work(self, link, browser, start, end, quality, delete_video) -> None:
+        from .analyze import Options
+        from .job import JobSettings, explain_error, run_job
+
+        try:
+            if self.reader is None:
+                self.queue.put(("status", "Carregando o leitor de texto (OCR)..."))
+                from .banner import BannerReader
+
+                self.reader = BannerReader()
+            settings = JobSettings(browser=browser, max_height=quality, delete_video=delete_video,
+                                   options=Options(start=start, end=end))
+            self.queue.put(("status", "Baixando o vídeo..." if not os.path.exists(link) else "Analisando..."))
+
+            def on_progress(pct: float, label: str) -> None:
+                self.queue.put(("progress", (pct, label)))
+
+            result = run_job(link, self.reader, settings, log=self.log, on_progress=on_progress)
+            self.queue.put(("done", result))
+        except BaseException as exc:  # noqa: BLE001 - mostra qualquer erro na janela
+            self.log(traceback.format_exc())
+            self.queue.put(("error", explain_error(exc)))
+
+    def poll(self) -> None:
+        try:
+            while True:
+                kind, data = self.queue.get_nowait()
+                if kind == "log":
+                    self.log_box.configure(state="normal")
+                    self.log_box.insert("end", data.rstrip() + "\n")
+                    self.log_box.see("end")
+                    self.log_box.configure(state="disabled")
+                    if data.strip().startswith("baixando"):
+                        self.status.set(data.strip().capitalize())
+                elif kind == "status":
+                    self.status.set(data)
+                elif kind == "progress":
+                    pct, label = data
+                    self.progress.configure(value=pct)
+                    self.status.set(f"{'Analisando' if label == 'varredura' else 'Reanalisando trechos'}... {pct:.0f}%")
+                elif kind == "done":
+                    self.show_result(data)
+                elif kind == "error":
+                    self.run_button.configure(state="normal")
+                    self.status.set("Erro.")
+                    messagebox.showerror("R6 Rounds", data)
+        except queue.Empty:
+            pass
+        self.root.after(100, self.poll)
+
+    # ------------------------------------------------------------- resultado
+
+    def clear_results(self) -> None:
+        for child in self.results.winfo_children():
+            child.destroy()
+
+    def copy(self, text: str) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update()
+        self.status.set("Copiado! Cole na coluna da planilha (Ctrl+V).")
+
+    def show_result(self, result) -> None:
+        from .report import score_line
+
+        self.result = result
+        self.run_button.configure(state="normal")
+        self.progress.configure(value=100)
+        self.clear_results()
+        if not result.maps:
+            self.status.set("Terminado: nenhum banner de fim de round encontrado.")
+            ttk.Label(self.results, text="Nenhum round encontrado. Confira o link/trecho do vídeo.").grid(
+                row=0, column=0, sticky="w")
+        else:
+            total_review = 0
+            for row, match in enumerate(result.maps):
+                title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+                ttk.Label(self.results, text=title, style="Map.TLabel").grid(row=row, column=0, sticky="w",
+                                                                              padx=(0, 10), pady=2)
+                letters = " ".join(ev.result for ev in match.rounds)
+                ttk.Label(self.results, text=f"{score_line(match)}    {letters}", font=("Consolas", 10)).grid(
+                    row=row, column=1, sticky="w")
+                ttk.Button(self.results, text="Copiar",
+                           command=lambda m=match: self.copy("\n".join(ev.result for ev in m.rounds))).grid(
+                    row=row, column=2, padx=(8, 0), pady=2)
+                total_review += sum(ev.result == "?" for ev in match.rounds)
+            buttons = ttk.Frame(self.results)
+            buttons.grid(row=len(result.maps), column=0, columnspan=3, sticky="w", pady=(10, 0))
+            ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
+                       command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
+            ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(
+                side="left", padx=(8, 0))
+            done = f"Terminado: {len(result.maps)} partida(s)."
+            if total_review:
+                done += f" {total_review} round(s) com '?': confira no relatório."
+            self.status.set(done)
+        self.log(f"Arquivos salvos em: {result.out_dir}")
+
+
+def build(root: tk.Tk) -> App:
+    return App(root)
+
+
+def main() -> None:
+    root = tk.Tk()
+    build(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

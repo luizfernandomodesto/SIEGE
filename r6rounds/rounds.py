@@ -19,6 +19,8 @@ SAME_BANNER_GAP = 10.0
 SAME_ROUND_GAP = 30.0
 # Banner confirmado por tantas telas vale mais que um placar lido uma vez só.
 STRONG_BANNER_TILES = 3
+# Quantos rounds sem banner, no fim de uma partida, o placar pode acrescentar.
+MAX_ROUNDS_FROM_SCORE = 3
 
 
 @dataclass
@@ -338,11 +340,18 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
         anchors[n] = (value, count)
         prev = value
 
-    # Placar mostra rounds além do último banner encontrado (ex.: banner final perdido).
-    last_n = max(anchors)
-    while len(rounds) < last_n:
-        t = rounds[-1].t_end + 30 if rounds else 0.0
-        rounds.append(missing_round(map_no, len(rounds) + 1, t))
+    # Placar mostra rounds além do último banner encontrado (ex.: banner final
+    # perdido). Só acredita nisso com 2 leituras iguais e poucos rounds a mais,
+    # para um placar lido errado não inventar rounds.
+    for n in sorted(anchors, reverse=True):
+        if n <= len(rounds):
+            break
+        if anchors[n][1] < 2 or n > len(rounds) + MAX_ROUNDS_FROM_SCORE:
+            del anchors[n]
+            continue
+        while len(rounds) < n:
+            t = rounds[-1].t_end + 30 if rounds else 0.0
+            rounds.append(missing_round(map_no, len(rounds) + 1, t))
 
     ns = sorted(anchors)
     for a, b in zip(ns, ns[1:]):

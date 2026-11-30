@@ -52,14 +52,17 @@ def _thumb(tile: np.ndarray) -> np.ndarray:
 
 
 class Progress:
-    def __init__(self, start: float, end: float, label: str, log, step: int = 5):
+    def __init__(self, start: float, end: float, label: str, log, step: int = 5, callback=None):
         self.start, self.end, self.label, self.log, self.step = start, end, label, log, step
+        self.callback = callback
         self.t0 = time.time()
         self.next_pct = 0
 
     def update(self, t: float, found: int, extra: str = "") -> None:
         span = max(1e-6, self.end - self.start)
         pct = int(100 * (t - self.start) / span)
+        if self.callback is not None:
+            self.callback(min(100.0, 100 * (t - self.start) / span), self.label)
         if pct >= self.next_pct:
             self.next_pct = pct + self.step
             elapsed = time.time() - self.t0
@@ -137,6 +140,7 @@ def scan(
     opts: Options,
     *,
     log=print,
+    on_progress=None,
 ) -> list[MatchMap]:
     _, _, duration = probe(source.path)
     start = opts.start or 0.0
@@ -149,7 +153,7 @@ def scan(
     tracker = None
     window: RoundWindow | None = None
     windows_without_score = 0
-    progress = Progress(start, end, "varredura", log)
+    progress = Progress(start, end, "varredura", log, callback=on_progress)
 
     for t, frame in iter_frames(source.path, opts.fps, start=start, end=opts.end, max_height=opts.max_height):
         if tracker is None:
@@ -204,7 +208,7 @@ def scan(
             total = sum(hi - lo for lo, hi in windows)
             log(f"Rounds em dúvida; reanalisando {len(windows)} trecho(s) "
                 f"({format_time(total)} de vídeo) com mais cuidado...")
-            extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log)
+            extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log, on_progress=on_progress)
             if extra_dets or extra_scores:
                 maps = build_rounds(detections + extra_dets, scores + extra_scores)
     return maps
@@ -217,12 +221,13 @@ def rescan(
     opts: Options,
     *,
     log=print,
+    on_progress=None,
 ) -> tuple[list[Detection], list[ScoreObs]]:
     """Segunda passada só nos trechos suspeitos: pré-filtro relaxado e placar a cada 3 s."""
     found: list[Detection] = []
     scores: list[ScoreObs] = []
     for lo, hi in windows:
-        progress = Progress(lo, hi, "reanálise", log, step=50)
+        progress = Progress(lo, hi, "reanálise", log, step=50, callback=on_progress)
         tracker = None
         last_score: dict[int, float] = {}
         for t, frame in iter_frames(source.path, 1.0, start=lo, end=hi, max_height=opts.max_height):

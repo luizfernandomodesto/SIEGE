@@ -71,24 +71,37 @@ número do banner e pela soma do placar, não pelo horário de cada tela.
 
 ## Instalação (Windows)
 
-1. Instale o [Python 3.10 ou mais novo](https://www.python.org/downloads/).
-   Na primeira tela do instalador marque **"Add python.exe to PATH"**.
-2. Baixe esta pasta (Code → Download ZIP) e extraia.
-3. Dê dois cliques em **`instalar.bat`** (só na primeira vez).
-4. Se o yt-dlp reclamar de "JavaScript runtime", instale o Deno (o YouTube
-   exige isso para baixar vídeos). No PowerShell:
-   `winget install --id=DenoLand.Deno`
+1. Abra a página de **[Releases](https://github.com/luizfernandomodesto/SIEGE/releases/latest)**
+   (logado no GitHub) e baixe o **`R6Rounds-Setup-….exe`** em "Assets".
+2. Abra o arquivo. Se aparecer "O Windows protegeu o computador", clique em
+   **Mais informações → Executar assim mesmo** (o instalador não tem assinatura
+   digital paga, por isso o aviso).
+3. Siga o instalador. **Não precisa instalar Python nem mais nada**: Python,
+   OCR, ffmpeg, yt-dlp e Deno já vêm dentro. Não pede senha de administrador.
+4. Abra o **R6 Rounds** pelo menu Iniciar (ou pelo atalho na área de trabalho).
 
-No Mac/Linux: `python3 -m pip install -r requirements.txt`.
+Para atualizar, baixe e rode o instalador da versão nova por cima. O yt-dlp
+embutido (o que baixa do YouTube) se atualiza sozinho a cada análise.
 
 ## Uso
 
-### Jeito fácil (Windows)
+1. Cole o link da live (ou clique em **Arquivo...** para um vídeo do computador).
+2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
+   YouTube (de preferência Firefox). Não listado não precisa.
+3. Opcional: trecho (início/fim) se quiser só uma parte da live.
+4. Clique em **Analisar**. No fim aparece cada partida com o placar e um botão
+   **Copiar**: clique e cole na coluna da planilha (Ctrl+V).
+5. **Abrir relatório** mostra a imagem do banner de cada round, o placar e o
+   link para aquele momento do vídeo.
 
-Dê dois cliques em **`analisar.bat`**, cole o link e responda as perguntas.
-Também dá para arrastar um arquivo de vídeo em cima do `analisar.bat`.
+Os resultados ficam em `Documentos\R6 Rounds\resultados`.
 
-### Linha de comando
+## Rodar pelo código-fonte (avançado)
+
+Precisa do [Python 3.10+](https://www.python.org/downloads/) (marque "Add
+python.exe to PATH"). No Windows, `instalar.bat` instala as dependências e
+`analisar.bat` roda a versão de linha de comando. Também dá para abrir a mesma
+janela do instalador com `python -m r6rounds.gui`.
 
 ```bash
 python -m r6rounds "https://www.youtube.com/live/-dLtCbLEPeI"
@@ -106,34 +119,24 @@ Só um trecho do vídeo (por exemplo, só a segunda partida):
 python -m r6rounds "LINK" --inicio 53:00 --fim 1:40:00
 ```
 
-Vários vídeos de uma vez:
-
-```bash
-python -m r6rounds "LINK1" "LINK2" "LINK3"
-```
-
-Arquivo que já está no computador:
-
-```bash
-python -m r6rounds "C:\Videos\scrim.mp4"
-```
-
-Todas as opções: `python -m r6rounds --help`.
+Todas as opções: `python -m r6rounds --help`. Se o yt-dlp reclamar de
+"JavaScript runtime", instale o Deno: `winget install --id=DenoLand.Deno`.
 
 ### Vídeos privados
 
 - **Não listados** não precisam de login: basta o link.
-- **Privados** precisam da sua conta. Duas formas:
-  - `--navegador firefox`: lê o login do Firefox, que é o que funciona melhor.
-    No Windows o Chrome e o Edge criptografam os cookies e o yt-dlp
-    frequentemente não consegue lê-los.
-  - `--cookies cookies.txt`: com o YouTube aberto e logado, exporte os cookies
+- **Privados** precisam da sua conta:
+  - Na janela, escolha "Sim, logado no Firefox" (na linha de comando:
+    `--navegador firefox`). O Firefox é o que funciona melhor: no Windows o
+    Chrome e o Edge protegem os cookies e o yt-dlp frequentemente não consegue
+    lê-los (se for usá-los, feche o navegador antes).
+  - Linha de comando, alternativa: `--cookies cookies.txt`. Com o YouTube aberto e logado, exporte os cookies
     com a extensão "Get cookies.txt LOCALLY" e passe o arquivo.
     **Esse arquivo dá acesso à sua conta: não compartilhe nem envie para o Git.**
 
 ## O que sai
 
-Em `resultados/<nome do vídeo>/`:
+Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `resultados/`):
 
 | Arquivo | Conteúdo |
 |---|---|
@@ -143,8 +146,9 @@ Em `resultados/<nome do vídeo>/`:
 | `rounds.csv` | Tudo em planilha (abre direto no Excel): mapa, round, placar, momento, link, como foi decidido |
 | `banners/` | Recorte do banner de cada round |
 
-Os vídeos baixados ficam em `videos/`; numa segunda rodada do mesmo link o
-download é reaproveitado. Use `--apagar-video` para não guardar.
+O programa apaga o vídeo baixado no fim (dá para desmarcar na janela). Pelo
+código-fonte os vídeos ficam em `videos/` e são reaproveitados numa segunda
+rodada; use `--apagar-video` para não guardar.
 
 ## Dicas e limitações
 
@@ -152,8 +156,8 @@ download é reaproveitado. Use `--apagar-video` para não guardar.
   placar; as linhas destacadas em amarelo são as que merecem uma olhada.
 - O jogo deve estar em **inglês** (é o que estava no seu exemplo). Também tenta
   reconhecer textos em português e espanhol, mas isso não foi testado.
-- Se a leitura falhar muito, tente `--qualidade 1080` (download ~2x maior, telas
-  da grade com o dobro de pixels).
+- Se a leitura falhar muito, escolha a qualidade 1080 na janela (ou
+  `--qualidade 1080`): download ~2x maior, telas da grade com o dobro de pixels.
 - Se a detecção automática das telas atrapalhar (layout muito diferente), use
   `--area x,y,largura,altura` para analisar só um retângulo, em frações da tela.
   Ex.: `--area 0,0.165,0.333,0.33` = tela de cima à esquerda da grade de 5.
@@ -164,6 +168,13 @@ download é reaproveitado. Use `--apagar-video` para não guardar.
   placar dele: confira se a quantidade de rounds bate.
 
 ## Desenvolvimento
+
+O instalador é gerado pelo GitHub Actions (`.github/workflows/windows-installer.yml`)
+numa máquina Windows: roda os testes, empacota com PyInstaller
+(`packaging/r6rounds.spec`), roda o autoteste do programa empacotado
+(`R6Rounds.exe --selftest`), cria o instalador com Inno Setup
+(`packaging/installer.iss`), instala, roda o autoteste de novo e publica em
+Releases. Para gerar no seu próprio Windows: `packaging/build_windows.ps1`.
 
 ```bash
 pip install -r requirements-dev.txt

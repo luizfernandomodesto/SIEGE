@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Iterator
 
 import numpy as np
 
+from .tools import deno_exe, ffmpeg_exe, hidden, update_ytdlp, ytdlp_command
 
 
 @dataclass
@@ -24,20 +24,6 @@ class VideoSource:
         if not self.video_id:
             return None
         return f"https://www.youtube.com/watch?v={self.video_id}&t={max(0, int(seconds))}s"
-
-
-def ffmpeg_exe() -> str:
-    exe = shutil.which("ffmpeg")
-    if exe:
-        return exe
-    try:
-        import imageio_ffmpeg
-
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception as exc:  # pragma: no cover - depende da máquina
-        raise SystemExit(
-            "ffmpeg não encontrado. Rode 'pip install imageio-ffmpeg' ou instale o ffmpeg."
-        ) from exc
 
 
 def is_url(value: str) -> bool:
@@ -62,12 +48,6 @@ def format_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
-def _browser_spec(spec: str) -> tuple:
-    # "chrome" ou "chrome:Profile 1" (mesmo formato do --cookies-from-browser)
-    name, _, profile = spec.partition(":")
-    return (name.strip().lower(), profile.strip() or None, None, None)
-
-
 def download(
     url: str,
     folder: Path,
@@ -76,64 +56,89 @@ def download(
     browser: str | None = None,
     max_height: int = 720,
     log=print,
+    update: bool = True,
 ) -> VideoSource:
-    """Baixa só a trilha de vídeo (sem áudio), na qualidade pedida (padrão 720p)."""
-    import yt_dlp
+    """Baixa só a trilha de vídeo (sem áudio) com o yt-dlp, na qualidade pedida (padrão 720p).
 
+    Roda o yt-dlp como programa separado: no instalador ele é um .exe que se
+    atualiza sozinho (o YouTube muda com frequência e versões velhas param de baixar).
+    """
     folder.mkdir(parents=True, exist_ok=True)
-    opts = {
-        "format": "bv*/b",
+    if update:
+        update_ytdlp(log)
+    cmd = ytdlp_command() + [
+        "--no-playlist", "--newline", "--progress", "--encoding", "utf-8",
+        "-f", "bv*/b",
         # Maior resolução <= max_height, de preferência 30 fps e H.264 (decodifica rápido).
-        "format_sort": [f"res:{max_height}", "fps:30", "vcodec:h264"],
-        "outtmpl": str(folder / "%(id)s_%(height)sp.%(ext)s"),
-        "ffmpeg_location": ffmpeg_exe(),
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "noprogress": True,
-        "retries": 10,
-        "fragment_retries": 10,
-        "continuedl": True,
-    }
+        "-S", f"res:{max_height},fps:30,vcodec:h264",
+        "-o", str(folder / "%(id)s_%(height)sp.%(ext)s"),
+        "--ffmpeg-location", ffmpeg_exe(),
+        "--retries", "10", "--fragment-retries", "10",
+        "--print", "before_dl:R6META %(id)s\t%(webpage_url)s\t%(title)s",
+        "--print", "after_move:R6FILE %(filepath)s",
+        "--no-simulate",
+        "--progress-template",
+        "download:R6PROG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
+    ]
+    deno = deno_exe()
+    if deno:
+        cmd += ["--js-runtimes", f"deno:{deno}"]
     if cookies:
-        opts["cookiefile"] = cookies
+        cmd += ["--cookies", cookies]
     if browser:
-        opts["cookiesfrombrowser"] = _browser_spec(browser)
+        cmd += ["--cookies-from-browser", browser]
+    cmd.append(url)
 
-    last = {"pct": -10}
-
-    def hook(d):
-        if d.get("status") == "downloading":
-            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            if total:
-                pct = int(d.get("downloaded_bytes", 0) * 100 / total)
-                if pct >= last["pct"] + 10:
-                    last["pct"] = pct
+    meta: dict = {}
+    errors: list[str] = []
+    last_pct = -10
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", errors="replace", **hidden())
+    for raw in proc.stdout:
+        line = raw.rstrip("\r\n")
+        if line.startswith("R6META "):
+            vid, page, title = (line[7:].split("\t") + ["", ""])[:3]
+            meta.update(id=vid, page=page, title=title)
+        elif line.startswith("R6FILE "):
+            meta["file"] = line[7:].strip()
+        elif line.startswith("R6PROG "):
+            nums = [_to_float(x) for x in line[7:].split()]
+            done = nums[0] if nums else None
+            total = next((n for n in nums[1:] if n), None)
+            if done is not None and total:
+                pct = int(done * 100 / total)
+                if pct >= last_pct + 10:
+                    last_pct = pct
                     log(f"  baixando... {pct}% de {total / 1e6:.0f} MB")
-        elif d.get("status") == "finished":
-            log("  download concluído.")
-
-    opts["progress_hooks"] = [hook]
-
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        if info.get("_type") == "playlist":
-            info = info["entries"][0]
-        downloads = info.get("requested_downloads") or []
-        path = Path(downloads[0]["filepath"]) if downloads else Path(ydl.prepare_filename(info))
+        elif line.startswith("ERROR"):
+            errors.append(line)
+        elif "has already been downloaded" in line:
+            log("  vídeo já baixado antes, reaproveitando.")
+    code = proc.wait()
+    if code != 0 or "file" not in meta:
+        raise RuntimeError(errors[-1] if errors else f"yt-dlp terminou com erro (código {code})")
+    log("  download concluído.")
+    path = Path(meta["file"])
     return VideoSource(
         path=path,
-        title=info.get("title") or info.get("id") or path.stem,
-        video_id=info.get("id"),
-        page_url=info.get("webpage_url") or url,
+        title=meta.get("title") or meta.get("id") or path.stem,
+        video_id=meta.get("id") or None,
+        page_url=meta.get("page") or url,
     )
+
+
+def _to_float(value: str) -> float | None:
+    try:
+        return float(value)
+    except ValueError:
+        return None
 
 
 def probe(path: Path) -> tuple[int, int, float | None]:
     """(largura, altura, duração em segundos) usando a saída do ffmpeg -i."""
     proc = subprocess.run(
         [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(path)],
-        capture_output=True, text=True, errors="replace",
+        capture_output=True, text=True, errors="replace", **hidden(),
     )
     out = proc.stderr
     size = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", out)
@@ -193,7 +198,8 @@ def iter_frames(
     cmd += ["-an", "-sn", "-dn", "-vf", ",".join(filters), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
 
     frame_bytes = out_w * out_h * 3
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes * 2)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes * 2,
+                            **hidden())
     index = 0
     try:
         while True:

@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .video import VideoSource, download, is_url, parse_time
+from .video import is_url, parse_time
 
 DESCRIPTION = """\
 Lê VODs de Rainbow Six Siege (YouTube ou arquivo local) e diz quais rounds o
@@ -88,58 +88,46 @@ def main(argv: list[str] | None = None) -> int:
         interactive(args)
 
     # Imports pesados só depois de validar os argumentos.
-    from .analyze import Options, scan
+    from .analyze import Options
     from .banner import BannerReader
-    from .report import safe_name, summary_text, write_outputs
+    from .job import JobSettings, explain_error, run_job
+    from .report import summary_text
 
-    opts = Options(
-        fps=args.fps,
-        start=parse_time(args.inicio),
-        end=parse_time(args.fim),
-        area=args.area,
-        rescan=not args.sem_reanalise,
-        read_scores=not args.sem_placar,
+    settings = JobSettings(
+        cookies=args.cookies,
+        browser=args.navegador,
+        max_height=args.qualidade,
+        output_dir=Path(args.saida),
+        videos_dir=Path(args.pasta_videos),
+        delete_video=args.apagar_video,
+        options=Options(
+            fps=args.fps,
+            start=parse_time(args.inicio),
+            end=parse_time(args.fim),
+            area=args.area,
+            rescan=not args.sem_reanalise,
+            read_scores=not args.sem_placar,
+        ),
     )
     print("Carregando o OCR...")
     reader = BannerReader()
     status = 0
     for item in args.videos:
-        item = item.strip().strip('"')
         try:
-            if is_url(item):
-                print(f"\nBaixando {item} ...")
-                source = download(
-                    item, Path(args.pasta_videos),
-                    cookies=args.cookies, browser=args.navegador, max_height=args.qualidade,
-                )
-            else:
-                path = Path(item)
-                if not path.exists():
-                    raise SystemExit(f"Arquivo não encontrado: {path}")
-                source = VideoSource(path=path, title=path.stem)
-            maps = scan(source, reader, opts)
-            folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
-            out = write_outputs(source, maps, Path(args.saida) / folder)
-            print("\n" + "=" * 60)
-            print(summary_text(source, maps))
-            print("=" * 60)
-            print(f"Arquivos salvos em: {out.resolve()}")
-            print("  mapaN.txt     -> uma letra por linha, pronto para colar na planilha")
-            print("  relatorio.html -> imagem de cada banner + link para o momento no vídeo")
-            if args.apagar_video and is_url(item):
-                source.path.unlink(missing_ok=True)
+            result = run_job(item, reader, settings)
         except KeyboardInterrupt:
             print("\nInterrompido.")
             return 130
-        except SystemExit as exc:
-            print(f"\nERRO: {exc}", file=sys.stderr)
+        except (Exception, SystemExit) as exc:  # yt-dlp, arquivo inexistente, vídeo ilegível...
+            print(f"\nERRO ao processar {item}: {explain_error(exc)}", file=sys.stderr)
             status = 1
-        except Exception as exc:  # yt-dlp e afins
-            print(f"\nERRO ao processar {item}: {exc}", file=sys.stderr)
-            if "Sign in" in str(exc) or "Private video" in str(exc) or "private" in str(exc).lower():
-                print("Dica: para vídeo privado use --navegador firefox (ou chrome/edge) "
-                      "ou --cookies cookies.txt. Veja o README.", file=sys.stderr)
-            status = 1
+            continue
+        print("\n" + "=" * 60)
+        print(summary_text(result.source, result.maps))
+        print("=" * 60)
+        print(f"Arquivos salvos em: {result.out_dir.resolve()}")
+        print("  mapaN.txt      -> uma letra por linha, pronto para colar na planilha")
+        print("  relatorio.html -> imagem de cada banner, placar e link para o momento no vídeo")
     if interactive_mode:
         _ask("\nPressione Enter para fechar.")
     return status

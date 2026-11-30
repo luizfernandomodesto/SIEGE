@@ -1,0 +1,54 @@
+; Instalador do R6 Rounds (Inno Setup 6.3+). Compile a partir da pasta packaging:
+;   ISCC.exe /DAppVersion=0.3.0 installer.iss
+; Instala por usuário (sem pedir administrador), em %LOCALAPPDATA%\Programs\R6 Rounds,
+; o que também permite ao yt-dlp embutido se atualizar sozinho.
+
+#ifndef AppVersion
+  #define AppVersion "0.0.0"
+#endif
+
+[Setup]
+AppId={{6E3E1B9A-7C1D-4B7E-9F0A-2A51B6A0C001}
+AppName=R6 Rounds
+AppVersion={#AppVersion}
+AppVerName=R6 Rounds {#AppVersion}
+AppPublisher=R6 Rounds
+DefaultDirName={localappdata}\Programs\R6 Rounds
+DefaultGroupName=R6 Rounds
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+PrivilegesRequired=lowest
+OutputDir=..\build\installer
+OutputBaseFilename=R6Rounds-Setup-{#AppVersion}
+SetupIconFile=..\r6rounds\assets\r6rounds.ico
+UninstallDisplayIcon={app}\R6Rounds.exe
+UninstallDisplayName=R6 Rounds
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=yes
+
+[Languages]
+Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[InstallDelete]
+; Atualização: remove os arquivos da versão anterior antes de copiar os novos.
+Type: filesandordirs; Name: "{app}\_internal"
+
+[Files]
+Source: "..\dist\R6Rounds\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\R6 Rounds"; Filename: "{app}\R6Rounds.exe"
+Name: "{autodesktop}\R6 Rounds"; Filename: "{app}\R6Rounds.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\R6Rounds.exe"; Description: "{cm:LaunchProgram,R6 Rounds}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"
