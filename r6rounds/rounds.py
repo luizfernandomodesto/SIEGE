@@ -86,7 +86,7 @@ def _summarize(group: list[Detection]) -> RoundEvent:
         how = max(set(hows[result]), key=hows[result].count)
     else:
         result, confidence, how = UNKNOWN, 0.0, ""
-    hue = circular_mean([d.reading.header_hue for d in group if d.reading.header_hue is not None])
+    hue = circular_mean([d.reading.glow_hue for d in group if d.reading.glow_hue is not None])
     best = max(group, key=lambda d: (d.reading.result is not None, d.reading.confidence))
     return RoundEvent(
         t_start=group[0].t,
@@ -127,35 +127,33 @@ def group_detections(detections: list[Detection]) -> list[RoundEvent]:
 
 
 def apply_color_fallback(events: list[RoundEvent]) -> None:
-    """Decide rounds sem texto legível pela cor do cabeçalho.
+    """Último recurso para rounds sem WON/LOST legível: a cor do brilho do banner.
 
-    Cada jogador pode escolher a cor do próprio time, mas dentro de um mesmo
-    vídeo ela é constante. Usamos os rounds lidos com certeza como referência.
+    O brilho atrás de "WON/LOST ROUND" tem a cor de quem venceu. Cada jogador
+    pode customizar as cores, mas dentro de um mesmo vídeo elas são constantes,
+    então comparamos com rounds do próprio vídeo que foram lidos pelo texto.
+    Só decide quando as duas cores (vitória e derrota) são conhecidas e bem
+    diferentes; na dúvida o round fica "?".
     """
     by_text = [e for e in events if e.how.startswith("texto") and e.hue is not None]
     ours = circular_mean([e.hue for e in by_text if e.result == WIN])
     theirs = circular_mean([e.hue for e in by_text if e.result == LOSS])
-    if ours is None and theirs is None:
+    if ours is None or theirs is None or hue_distance(ours, theirs) < 40:
         return
     for ev in events:
         if ev.result != UNKNOWN or ev.hue is None:
             continue
+        dw, dl = hue_distance(ev.hue, ours), hue_distance(ev.hue, theirs)
         guess = None
-        if ours is not None and theirs is not None:
-            dw, dl = hue_distance(ev.hue, ours), hue_distance(ev.hue, theirs)
-            if abs(dw - dl) >= 15:
-                guess = WIN if dw < dl else LOSS
-        elif ours is not None:
-            d = hue_distance(ev.hue, ours)
-            guess = WIN if d <= 30 else (LOSS if d >= 60 else None)
-        else:
-            d = hue_distance(ev.hue, theirs)
-            guess = LOSS if d <= 30 else (WIN if d >= 60 else None)
+        if dw <= 25 and dl - dw >= 30:
+            guess = WIN
+        elif dl <= 25 and dw - dl >= 30:
+            guess = LOSS
         if guess:
             ev.result = guess
-            ev.how = "cor do cabeçalho"
+            ev.how = "cor do brilho"
             ev.confidence = round(0.5 * max((d.reading.confidence for d in ev.readings), default=0.0), 3)
-            ev.notes.append("cabeçalho ilegível; decidido pela cor do time")
+            ev.notes.append("WON/LOST ilegível; decidido pela cor do banner")
 
 
 def split_maps(events: list[RoundEvent]) -> list[list[RoundEvent]]:

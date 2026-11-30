@@ -2,9 +2,17 @@
 
 O jogo mostra, no centro da tela, algo como::
 
-        YOUR TEAM            <- cabeçalho colorido (cor do time vencedor)
-      WON ROUND 1            <- linha principal, branca e grande
-   ENEMIES ELIMINATED        <- motivo
+        YOUR TEAM                 <- sempre a cor do próprio time (vitória e derrota)
+      WON ROUND 1                 <- linha principal, branca e grande: WON ou LOST
+   ENEMIES ELIMINATED             <- motivo
+
+e na derrota::
+
+        YOUR TEAM
+     LOST ROUND 11
+ YOUR TEAM HAS BEEN ELIMINATED
+
+O brilho colorido atrás da linha principal tem a cor de quem venceu o round.
 
 Todas as medidas aqui são frações do quadro de gameplay já normalizado para
 ``FRAME_HEIGHT`` pixels de altura, então funcionam em 360p, 480p, 720p, etc.
@@ -157,7 +165,10 @@ class Reading:
     main_text: str
     team_text: str = ""
     reason_text: str = ""
-    header_hue: float | None = None   # matiz (0-360) da cor do cabeçalho
+    # Cor (matiz 0-360) do brilho atrás de "WON/LOST ROUND": é a cor de quem
+    # venceu o round. O cabeçalho "YOUR TEAM" tem sempre a cor do próprio time,
+    # tanto na vitória quanto na derrota, então não serve para decidir.
+    glow_hue: float | None = None
     how: str = ""                     # como o resultado foi decidido
     extra: dict = field(default_factory=dict)
 
@@ -183,8 +194,22 @@ def team_side(text: str) -> tuple[str | None, float]:
     return (WIN, ours) if ours > theirs else (LOSS, theirs)
 
 
+# Motivos de fim de round que só acontecem de um lado.
+_REASONS = ((WIN, "ENEMIESELIMINATED"), (LOSS, "YOURTEAMHASBEENELIMINATED"))
+
+
+def reason_side(text: str) -> str | None:
+    """'ENEMIES ELIMINATED' -> W, 'YOUR TEAM HAS BEEN ELIMINATED' -> L."""
+    s = normalize(text)
+    if len(s) < 8:
+        return None
+    scores = sorted(((SequenceMatcher(None, s, label).ratio(), side) for side, label in _REASONS), reverse=True)
+    (best, side), (second, _) = scores[0], scores[1]
+    return side if best >= 0.75 and best - second >= 0.1 else None
+
+
 def parse_main_line(text: str) -> tuple[int | None, str | None, str, bool] | None:
-    """Interpreta a linha "WON ROUND 3".
+    """Interpreta a linha "WON ROUND 3" / "LOST ROUND 11".
 
     Retorna (número do round, verbo "won"/"lost"/None, texto antes do verbo,
     verbo vem depois de ROUND?) ou None se o texto não parece ser o banner.
@@ -199,12 +224,22 @@ def parse_main_line(text: str) -> tuple[int | None, str | None, str, bool] | Non
     won = _WON_RE.search(s)
     verb = "lost" if lost else ("won" if won else None)
     verb_match = lost or won
-    verb_after = bool(verb_match and verb_match.start() >= m.end())
-    prefix = s[:verb_match.start()] if verb_match and not verb_after else ""
-    return round_no, verb, prefix, verb_after
+    if verb_match:
+        verb_after = verb_match.start() >= m.end()
+        prefix = "" if verb_after else s[:verb_match.start()]
+        return round_no, verb, prefix, verb_after
+    # OCR errou uma letra do verbo ("WCN", "LCST", "IOST")?
+    pre = s[:m.start()]
+    w_score = SequenceMatcher(None, pre[-3:], "WON").ratio() if pre else 0.0
+    l_score = SequenceMatcher(None, pre[-4:], "LOST").ratio() if pre else 0.0
+    if max(w_score, l_score) >= 0.6 and abs(w_score - l_score) >= 0.2:
+        verb = "won" if w_score > l_score else "lost"
+        return round_no, verb, pre[:-(3 if verb == "won" else 4)], False
+    return round_no, None, "", False
 
 
-def header_hue(image: np.ndarray, x0: float, y0: float, x1: float, y1: float) -> float | None:
+def dominant_hue(image: np.ndarray, x0: float, y0: float, x1: float, y1: float,
+                 min_pixels: int = 40) -> float | None:
     """Matiz dominante (graus 0-360) dos pixels coloridos de uma região."""
     h, w = image.shape[:2]
     x0, x1 = max(0, int(x0)), min(w, int(x1))
@@ -212,12 +247,11 @@ def header_hue(image: np.ndarray, x0: float, y0: float, x1: float, y1: float) ->
     if x1 - x0 < 4 or y1 - y0 < 3:
         return None
     hsv = cv2.cvtColor(image[y0:y1, x0:x1], cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(np.float64)
-    mask = (hsv[:, 1] >= 80) & (hsv[:, 2] >= 90)
-    if mask.sum() < 12:
+    mask = (hsv[:, 1] >= 70) & (hsv[:, 2] >= 80)
+    if mask.sum() < min_pixels:
         return None
     px = hsv[mask]
-    # O texto costuma ser o que há de mais saturado na região.
-    keep = px[px[:, 1] >= np.percentile(px[:, 1], 60)]
+    keep = px[px[:, 1] >= np.percentile(px[:, 1], 50)]
     ang = keep[:, 0] * 2 * math.pi / 180  # OpenCV usa H em 0-179
     weights = keep[:, 1] * keep[:, 2]
     deg = math.degrees(math.atan2((np.sin(ang) * weights).sum(), (np.cos(ang) * weights).sum()))
@@ -238,7 +272,7 @@ def interpret(lines: list[OcrLine], image: np.ndarray) -> Reading | None:
             candidates.append((line.height, line, parsed))
     if not candidates:
         return None
-    _, main, (round_no, verb, prefix, verb_after) = max(candidates, key=lambda c: c[0])
+    _, main, (round_no, verb, prefix, _verb_after) = max(candidates, key=lambda c: c[0])
 
     def overlaps(line: OcrLine) -> bool:
         return line.right > main.left and line.left < main.right
@@ -253,43 +287,46 @@ def interpret(lines: list[OcrLine], image: np.ndarray) -> Reading | None:
         if ln is not main and overlaps(ln) and ln.top >= main.bottom - 0.3 * main.height
         and ln.top - main.bottom <= 2.0 * main.height
     ]
+    reason = " ".join(ln.text for ln in sorted(below, key=lambda l: l.top))
 
-    side, side_score, team_line = None, 0.0, None
+    side, team_line = None, None
     for ln in above:
-        s, sc = team_side(ln.text)
-        if s and sc > side_score:
-            side, side_score, team_line = s, sc, ln
+        s, _ = team_side(ln.text)
+        if s:
+            side, team_line = s, ln
+            break
     if side is None and prefix:
-        side, side_score = team_side(prefix)
+        side, _ = team_side(prefix)
 
-    if team_line is not None:
-        hue = header_hue(image, team_line.left, team_line.top, team_line.right, team_line.bottom)
+    width = main.right - main.left
+    glow = dominant_hue(image, main.left - 0.2 * width, main.top,
+                        main.right + 0.2 * width, main.bottom + 0.3 * main.height)
+
+    # O cabeçalho é "YOUR TEAM" tanto na vitória quanto na derrota:
+    #   YOUR TEAM / WON ROUND 1 / ENEMIES ELIMINATED
+    #   YOUR TEAM / LOST ROUND 11 / YOUR TEAM HAS BEEN ELIMINATED
+    # Quem decide é o verbo. Se o cabeçalho for do inimigo ("ENEMY TEAM WON"),
+    # inverte.
+    if verb is not None:
+        won = verb == "won"
+        if side == LOSS:
+            won = not won
+        result = WIN if won else LOSS
+        how = "texto 'WON'" if verb == "won" else "texto 'LOST'"
+        confidence = main.score
     else:
-        hue = header_hue(
-            image,
-            main.left + 0.15 * (main.right - main.left), main.top - 1.3 * main.height,
-            main.right - 0.15 * (main.right - main.left), main.top - 0.05 * main.height,
-        )
+        result = reason_side(reason)
+        how = "texto do motivo" if result else ""
+        confidence = main.score * (0.7 if result else 0.5)
 
-    result, how = None, ""
-    if side is not None:
-        result = side if verb != "lost" else (LOSS if side == WIN else WIN)
-        how = "texto do cabeçalho"
-    elif verb == "lost":
-        result, how = LOSS, "texto 'LOST'"
-    elif verb == "won" and verb_after:
-        # Interface antiga: "ROUND WON" sem cabeçalho.
-        result, how = WIN, "texto 'ROUND WON'"
-
-    confidence = main.score * (side_score if side is not None else 0.6)
     return Reading(
         round_no=round_no,
         result=result,
         confidence=round(float(confidence), 3),
         main_text=main.text,
         team_text=(team_line.text if team_line is not None else prefix),
-        reason_text=" ".join(ln.text for ln in sorted(below, key=lambda l: l.top)),
-        header_hue=hue,
+        reason_text=reason,
+        glow_hue=glow,
         how=how,
     )
 
@@ -311,37 +348,16 @@ class BannerReader:
 
     def read(self, frame: np.ndarray) -> Reading | None:
         crop = crop_fraction(frame, OCR_BAND)
-        lines = self.ocr(crop)
-        reading = interpret(lines, crop)
+        reading = interpret(self.ocr(crop), crop)
         if reading is not None and reading.result is None:
-            # Segunda tentativa: cabeçalho pequeno/colorido, ampliado e em cinza.
-            extra = self._header_lines(lines, crop)
-            if extra:
-                reading = interpret(lines + extra, crop) or reading
+            # Segunda tentativa com o recorte ampliado (texto pequeno/borrado).
+            big = cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            second = interpret(self.ocr(big), big)
+            if second is not None and second.result is not None:
+                if second.round_no is None:
+                    second.round_no = reading.round_no
+                reading = second
         return reading
-
-    def _header_lines(self, lines: list[OcrLine], crop: np.ndarray) -> list[OcrLine]:
-        mains = [ln for ln in lines if parse_main_line(ln.text)]
-        if not mains:
-            return []
-        main = max(mains, key=lambda ln: ln.height)
-        w = main.right - main.left
-        x0, x1 = int(max(0, main.left + 0.05 * w)), int(main.right - 0.05 * w)
-        y0, y1 = int(max(0, main.top - 1.5 * main.height)), int(main.top)
-        if y1 - y0 < 4 or x1 - x0 < 8:
-            return []
-        scale = 3.0
-        gray = cv2.cvtColor(crop[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        big = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-        found = []
-        for ln in self.ocr(cv2.cvtColor(big, cv2.COLOR_GRAY2BGR)):
-            if team_side(ln.text)[0] is None:
-                continue
-            box = ln.box / scale + np.array([x0, y0], dtype=np.float32)
-            # Garante que fique "acima" da linha principal na interpretação.
-            box[:, 1] = np.minimum(box[:, 1], main.top)
-            found.append(OcrLine(box, ln.text, ln.score))
-        return found
 
 
 def normalize_frame(frame: np.ndarray) -> np.ndarray:

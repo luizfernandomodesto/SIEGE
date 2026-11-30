@@ -26,25 +26,33 @@ O resultado já sai separado por mapa, pronto para colar na coluna da planilha.
 No fim de cada round o jogo mostra no centro da tela:
 
 ```
-    YOUR TEAM        <- quem venceu (YOUR TEAM = nós, ENEMY TEAM = eles)
-  WON ROUND 3        <- número do round
-ENEMIES ELIMINATED   <- motivo
+      YOUR TEAM                         YOUR TEAM
+     WON ROUND 1                      LOST ROUND 11
+  ENEMIES ELIMINATED          YOUR TEAM HAS BEEN ELIMINATED
 ```
+
+O cabeçalho é **"YOUR TEAM" nos dois casos**, sempre na cor do próprio time:
+quem decide é **WON** ou **LOST**. O brilho colorido atrás do texto tem a cor
+de quem venceu.
 
 1. Baixa só a trilha de vídeo em 480p (sem áudio): uns 300 a 500 MB para 1h30.
 2. Olha 2 quadros por segundo com um filtro rápido que procura essa linha de
-   letras brancas grandes. Só esses quadros passam pelo OCR (RapidOCR, roda na CPU).
-3. Lê o número do round e quem venceu. Quando o cabeçalho não dá para ler
-   (cores customizadas, qualidade baixa), decide pela **cor** do cabeçalho
-   comparando com os outros rounds do mesmo vídeo.
+   letras brancas grandes. Só esses quadros passam pelo OCR (RapidOCR, roda na
+   CPU). O placar que aparece depois do round é ignorado.
+3. Lê o número do round e o verbo (WON/LOST). Se o verbo estiver encoberto,
+   usa o motivo ("ENEMIES ELIMINATED" = vitória, "YOUR TEAM HAS BEEN
+   ELIMINATED" = derrota). Em último caso, usa a **cor do brilho**, comparando
+   com os outros rounds do mesmo vídeo (cada jogador pode customizar as cores).
 4. Separa os mapas (o round volta para 1) e, se faltar algum round na
    sequência, reanalisa só aquele trecho com mais cuidado. O que mesmo assim não
    for encontrado aparece como `?` e entra na lista de "Conferir manualmente".
 
 **Use o vídeo de UM jogador do nosso time por partida.** No multiview do
 YouTube cada uma das 5 telas é uma live separada; qualquer uma delas serve (o
-banner aparece até para quem já morreu). Se a live de um jogador caiu no meio,
-rode a de outro jogador.
+banner aparece até para quem já morreu). As 5 telas não precisam estar
+sincronizadas: cada vídeo é lido sozinho e os rounds são identificados pelo
+número que aparece no banner, não pelo horário. Se a live de um jogador caiu no
+meio, rode a de outro jogador.
 
 ## Instalação (Windows)
 
@@ -127,7 +135,7 @@ download é reaproveitado. Use `--apagar-video` para não guardar.
 
 - **Confira o `relatorio.html`.** Cada round tem a imagem do banner, então
   conferir 12 rounds leva segundos. Rounds marcados com `?` ou decididos "pela
-  cor" merecem uma olhada.
+  cor do brilho" merecem uma olhada.
 - O jogo deve estar em **inglês** (é o que estava no seu exemplo). Também tenta
   reconhecer textos em português e espanhol, mas isso não foi testado.
 - Se a leitura falhar muito, tente `--qualidade 720` (download maior, leitura melhor).
@@ -144,7 +152,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests
 ```
 
-`tests/data/` tem os 5 banners reais do print do multiview, e
-`tests/make_synthetic_video.py` gera um VOD sintético de 2 mapas (com vitórias,
-derrotas, cabeçalho ilegível e um banner que só a reanálise encontra) usado no
-teste de ponta a ponta.
+`tests/data/` tem recortes reais dos prints do multiview (5 banners "WON ROUND 1",
+3 "LOST ROUND 11" e 2 placares), e `tests/make_synthetic_video.py` gera um VOD
+sintético de 2 mapas (vitórias, derrotas, verbo encoberto, motivo neutro e um
+banner que só a reanálise encontra) usado no teste de ponta a ponta.

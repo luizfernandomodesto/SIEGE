@@ -6,9 +6,9 @@ from r6rounds.rounds import (
 ROUND_S = 200.0
 
 
-def _banner(t, round_no, result, hue=190.0, how="texto do cabeçalho", frames=3):
+def _banner(t, round_no, result, hue=190.0, how="texto 'WON'", frames=3):
     return [
-        Detection(t + i * 0.5, Reading(round_no, result, 0.85, f"WON ROUND {round_no}", header_hue=hue, how=how))
+        Detection(t + i * 0.5, Reading(round_no, result, 0.85, f"WON ROUND {round_no}", glow_hue=hue, how=how))
         for i in range(frames)
     ]
 
@@ -67,23 +67,24 @@ def test_unreadable_number_is_inferred():
 
 
 def test_color_fallback_uses_this_videos_colors():
-    dets = _video("WLWL")
-    # round 5 sem cabeçalho legível, cabeçalho com a mesma cor dos nossos rounds
+    dets = _video("WLWL")  # brilho 190 nas vitórias, 25 nas derrotas
+    # rounds sem WON/LOST nem motivo legíveis
     dets += _banner(30 + 4 * ROUND_S, 5, None, hue=195.0, how="")
     dets += _banner(30 + 5 * ROUND_S, 6, None, hue=30.0, how="")
     dets += _banner(30 + 6 * ROUND_S, 7, None, hue=None, how="")
+    dets += _banner(30 + 7 * ROUND_S, 8, None, hue=110.0, how="")  # cor ambígua
     maps = build_rounds(dets)
-    assert letters(maps) == ["WLWLWL?"]
-    assert maps[0][4].how == "cor do cabeçalho"
+    assert letters(maps) == ["WLWLWL??"]
+    assert maps[0][4].how == "cor do brilho"
 
 
-def test_color_fallback_with_only_our_color_known():
+def test_color_fallback_needs_both_colors():
     events = group_detections(
         _banner(0, 1, WIN, hue=320) + _banner(300, 2, None, hue=318, how="")
         + _banner(600, 3, None, hue=30, how="")
     )
     apply_color_fallback(events)
-    assert [e.result for e in events] == [WIN, WIN, LOSS]
+    assert [e.result for e in events] == [WIN, UNKNOWN, UNKNOWN]
 
 
 def test_video_starting_mid_map():
