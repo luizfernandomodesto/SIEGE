@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# vídeos baixados e resultados gerados
+videos/
+resultados/
+
+# cookies da sua conta do YouTube: NUNCA versionar
+cookies*.txt
+*.cookies

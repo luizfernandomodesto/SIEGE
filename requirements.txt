@@ -1,0 +1,5 @@
+yt-dlp[default]>=2025.11.12
+rapidocr_onnxruntime>=1.2.3
+opencv-python>=4.8
+numpy>=1.24
+imageio-ffmpeg>=0.5
