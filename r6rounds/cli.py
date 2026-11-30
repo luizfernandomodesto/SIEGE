@@ -10,10 +10,10 @@ from .video import VideoSource, download, is_url, parse_time
 
 DESCRIPTION = """\
 Lê VODs de Rainbow Six Siege (YouTube ou arquivo local) e diz quais rounds o
-time ganhou (W) ou perdeu (L), lendo o banner "YOUR TEAM WON ROUND N" que
-aparece no fim de cada round.
-
-Use o vídeo (POV) de UM jogador do time por partida.
+time ganhou (W) ou perdeu (L). Funciona com a live da grade do Discord (até 5
+telas, várias partidas no mesmo vídeo) ou com o vídeo de um POV só: acha as
+telas sozinho, lê o banner "YOUR TEAM WON/LOST ROUND N" em cada uma e confere
+com o placar que aparece entre os rounds.
 """
 
 EXAMPLES = """\
@@ -43,14 +43,15 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--inicio", metavar="TEMPO", help="começa neste ponto do vídeo (ex.: 53:20 ou 1:02:00)")
     g.add_argument("--fim", metavar="TEMPO", help="termina neste ponto do vídeo")
     g.add_argument("--area", metavar="X,Y,L,A",
-                   help="só se o gameplay não ocupa o vídeo todo: retângulo do gameplay em frações "
+                   help="analisa só este retângulo (desliga a detecção automática das telas), em frações "
                         "(ex.: 0,0,0.5,0.5 = quarto superior esquerdo) ou em pixels")
+    g.add_argument("--sem-placar", action="store_true", help="não lê o placar entre os rounds (mais rápido)")
     g.add_argument("--fps", type=float, default=2.0, help="quadros analisados por segundo (padrão: 2)")
     g.add_argument("--sem-reanalise", action="store_true",
                    help="não reanalisa trechos onde faltou algum round na sequência")
     g = p.add_argument_group("arquivos")
-    g.add_argument("--qualidade", type=int, default=480, metavar="ALTURA",
-                   help="altura máxima do vídeo baixado (padrão: 480; use 720 se a leitura falhar)")
+    g.add_argument("--qualidade", type=int, default=720, metavar="ALTURA",
+                   help="altura máxima do vídeo baixado (padrão: 720; use 1080 se a leitura falhar)")
     g.add_argument("--saida", default="resultados", metavar="PASTA", help="pasta dos resultados")
     g.add_argument("--pasta-videos", default="videos", metavar="PASTA", help="onde guardar os vídeos baixados")
     g.add_argument("--apagar-video", action="store_true", help="apaga o vídeo baixado depois de analisar")
@@ -97,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         end=parse_time(args.fim),
         area=args.area,
         rescan=not args.sem_reanalise,
+        read_scores=not args.sem_placar,
     )
     print("Carregando o OCR...")
     reader = BannerReader()

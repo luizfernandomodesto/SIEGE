@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -345,6 +346,18 @@ class BannerReader:
             OcrLine(np.asarray(box, dtype=np.float32), str(text), float(score))
             for box, text, score in (result or [])
         ]
+
+    def recognize(self, image: np.ndarray) -> tuple[str, float]:
+        """Reconhece uma única linha já recortada, sem filtro de confiança.
+
+        O filtro padrão do RapidOCR descarta textos de 1 caractere (os dígitos
+        grandes do placar), por isso chamamos o reconhecedor direto.
+        """
+        result, _ = self._engine.text_recognizer([image])
+        if not result:
+            return "", 0.0
+        text, score = result[0]
+        return unicodedata.normalize("NFKC", str(text)), float(score)
 
     def read(self, frame: np.ndarray) -> Reading | None:
         crop = crop_fraction(frame, OCR_BAND)

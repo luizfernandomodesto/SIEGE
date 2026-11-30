@@ -1,9 +1,9 @@
-"""Agrupa leituras de quadros em rounds, separa mapas e resolve casos duvidosos."""
+"""Junta as leituras de todas as telas em rounds, separa mapas e confere pelo placar."""
 
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -12,10 +12,13 @@ from .banner import LOSS, WIN, Reading, hue_distance
 
 UNKNOWN = "?"
 
-# Um banner dura alguns segundos; leituras mais próximas que isso são o mesmo round.
-SAME_BANNER_GAP = 8.0
+# Um banner dura alguns segundos e as telas não são sincronizadas (atraso de
+# alguns segundos entre elas); leituras mais próximas que isso são o mesmo round.
+SAME_BANNER_GAP = 10.0
 # Dois grupos com o mesmo número de round tão próximos são o mesmo banner.
 SAME_ROUND_GAP = 30.0
+# Banner confirmado por tantas telas vale mais que um placar lido uma vez só.
+STRONG_BANNER_TILES = 3
 
 
 @dataclass
@@ -23,6 +26,18 @@ class Detection:
     t: float
     reading: Reading
     thumb: np.ndarray | None = None  # recorte pequeno do banner, para o relatório
+    tile: int = 0                    # em qual tela da grade
+
+
+@dataclass
+class ScoreObs:
+    """Uma leitura do placar entre rounds."""
+
+    t: float
+    us: int
+    them: int
+    map_name: str | None = None
+    tile: int = 0
 
 
 @dataclass
@@ -33,12 +48,16 @@ class RoundEvent:
     result: str  # W, L ou ?
     how: str
     confidence: float
-    hue: float | None
+    hue: float | None = None
     readings: list[Detection] = field(default_factory=list)
     thumb: np.ndarray | None = None
     notes: list[str] = field(default_factory=list)
     map_no: int = 0
-    placeholder: bool = False  # round que não foi encontrado no vídeo
+    placeholder: bool = False      # round cujo banner não foi encontrado
+    tiles_agree: int = 0           # quantas telas leram esse resultado
+    tiles_total: int = 0           # quantas telas leram o banner
+    score_after: tuple[int, int] | None = None
+    score_checked: bool = False    # o placar confirmou o resultado
 
     @property
     def main_text(self) -> str:
@@ -56,6 +75,29 @@ class RoundEvent:
         return max(set(texts), key=texts.count) if texts else ""
 
 
+@dataclass
+class MatchMap:
+    number: int
+    rounds: list[RoundEvent]
+    name: str | None = None
+
+    @property
+    def wins(self) -> int:
+        return sum(ev.result == WIN for ev in self.rounds)
+
+    @property
+    def losses(self) -> int:
+        return sum(ev.result == LOSS for ev in self.rounds)
+
+    @property
+    def unknown(self) -> int:
+        return sum(ev.result == UNKNOWN for ev in self.rounds)
+
+    @property
+    def letters(self) -> str:
+        return "".join(ev.result for ev in self.rounds)
+
+
 def circular_mean(hues: list[float]) -> float | None:
     if not hues:
         return None
@@ -64,30 +106,86 @@ def circular_mean(hues: list[float]) -> float | None:
     return math.degrees(math.atan2(s, c)) % 360
 
 
+# --------------------------------------------------------------------------
+# Banner: cor como último recurso, voto entre telas
+# --------------------------------------------------------------------------
+
+def apply_color_fallback(detections: list[Detection]) -> None:
+    """Último recurso para leituras sem WON/LOST nem motivo legíveis.
+
+    O brilho atrás de "WON/LOST ROUND" tem a cor de quem venceu. Cada jogador
+    pode customizar as cores, então a referência é calculada por tela, com as
+    leituras daquela mesma tela que foram decididas pelo texto. Só decide quando
+    as duas cores são conhecidas e bem diferentes.
+    """
+    by_tile: dict[int, list[Detection]] = defaultdict(list)
+    for det in detections:
+        by_tile[det.tile].append(det)
+    for dets in by_tile.values():
+        by_text = [d.reading for d in dets if d.reading.how.startswith("texto") and d.reading.glow_hue is not None]
+        ours = circular_mean([r.glow_hue for r in by_text if r.result == WIN])
+        theirs = circular_mean([r.glow_hue for r in by_text if r.result == LOSS])
+        if ours is None or theirs is None or hue_distance(ours, theirs) < 40:
+            continue
+        for det in dets:
+            r = det.reading
+            if r.result is not None or r.glow_hue is None:
+                continue
+            dw, dl = hue_distance(r.glow_hue, ours), hue_distance(r.glow_hue, theirs)
+            if dw <= 25 and dl - dw >= 30:
+                r.result = WIN
+            elif dl <= 25 and dw - dl >= 30:
+                r.result = LOSS
+            else:
+                continue
+            r.how = "cor do brilho"
+            r.confidence = round(r.confidence * 0.6, 3)
+
+
 def _summarize(group: list[Detection]) -> RoundEvent:
     numbers: dict[int, float] = defaultdict(float)
-    votes: dict[str, float] = defaultdict(float)
-    hows: dict[str, list[str]] = defaultdict(list)
     for det in group:
-        r = det.reading
-        if r.round_no is not None:
-            numbers[r.round_no] += 0.2 + r.confidence
-        if r.result:
-            votes[r.result] += 0.2 + r.confidence
-            hows[r.result].append(r.how)
+        if det.reading.round_no is not None:
+            numbers[det.reading.round_no] += 0.2 + det.reading.confidence
     round_no = max(numbers, key=numbers.get) if numbers else None
+
+    # Cada tela vota uma vez (a tela com mais quadros não pesa mais).
+    tile_votes: dict[int, tuple[str, float, str]] = {}
+    by_tile: dict[int, list[Detection]] = defaultdict(list)
+    for det in group:
+        by_tile[det.tile].append(det)
+    for tile, dets in by_tile.items():
+        votes: dict[str, float] = defaultdict(float)
+        hows: dict[str, list[str]] = defaultdict(list)
+        for det in dets:
+            if det.reading.result:
+                votes[det.reading.result] += 0.2 + det.reading.confidence
+                hows[det.reading.result].append(det.reading.how)
+        if votes:
+            best = max(votes, key=votes.get)
+            tile_votes[tile] = (best, votes[best] / sum(votes.values()), max(set(hows[best]), key=hows[best].count))
+
     notes = []
-    if votes:
-        result = max(votes, key=votes.get)
-        total = sum(votes.values())
-        confidence = votes[result] / total
-        if len(votes) > 1:
-            notes.append(f"leituras conflitantes ({dict(votes)})")
-        how = max(set(hows[result]), key=hows[result].count)
+    totals: dict[str, float] = defaultdict(float)
+    for res, share, _ in tile_votes.values():
+        totals[res] += share
+    if totals:
+        result = max(totals, key=totals.get)
+        agree = [v for v in tile_votes.values() if v[0] == result]
+        hows = [v[2] for v in agree]
+        how = max(set(hows), key=hows.count)
+        confidence = totals[result] / sum(totals.values())
+        if len(totals) > 1:
+            n_w = sum(v[0] == WIN for v in tile_votes.values())
+            n_l = sum(v[0] == LOSS for v in tile_votes.values())
+            notes.append(f"telas divergem ({n_w} W x {n_l} L)")
+        if how == "cor do brilho":
+            notes.append("WON/LOST ilegível; decidido pela cor do banner")
     else:
-        result, confidence, how = UNKNOWN, 0.0, ""
+        result, confidence, how, agree = UNKNOWN, 0.0, "", []
+
     hue = circular_mean([d.reading.glow_hue for d in group if d.reading.glow_hue is not None])
-    best = max(group, key=lambda d: (d.reading.result is not None, d.reading.confidence))
+    best = max(group, key=lambda d: (d.reading.result == result, d.reading.confidence))
     return RoundEvent(
         t_start=group[0].t,
         t_end=group[-1].t,
@@ -99,6 +197,8 @@ def _summarize(group: list[Detection]) -> RoundEvent:
         readings=list(group),
         thumb=best.thumb,
         notes=notes,
+        tiles_agree=len(agree),
+        tiles_total=len(by_tile),
     )
 
 
@@ -126,35 +226,9 @@ def group_detections(detections: list[Detection]) -> list[RoundEvent]:
     return merged
 
 
-def apply_color_fallback(events: list[RoundEvent]) -> None:
-    """Último recurso para rounds sem WON/LOST legível: a cor do brilho do banner.
-
-    O brilho atrás de "WON/LOST ROUND" tem a cor de quem venceu. Cada jogador
-    pode customizar as cores, mas dentro de um mesmo vídeo elas são constantes,
-    então comparamos com rounds do próprio vídeo que foram lidos pelo texto.
-    Só decide quando as duas cores (vitória e derrota) são conhecidas e bem
-    diferentes; na dúvida o round fica "?".
-    """
-    by_text = [e for e in events if e.how.startswith("texto") and e.hue is not None]
-    ours = circular_mean([e.hue for e in by_text if e.result == WIN])
-    theirs = circular_mean([e.hue for e in by_text if e.result == LOSS])
-    if ours is None or theirs is None or hue_distance(ours, theirs) < 40:
-        return
-    for ev in events:
-        if ev.result != UNKNOWN or ev.hue is None:
-            continue
-        dw, dl = hue_distance(ev.hue, ours), hue_distance(ev.hue, theirs)
-        guess = None
-        if dw <= 25 and dl - dw >= 30:
-            guess = WIN
-        elif dl <= 25 and dw - dl >= 30:
-            guess = LOSS
-        if guess:
-            ev.result = guess
-            ev.how = "cor do brilho"
-            ev.confidence = round(0.5 * max((d.reading.confidence for d in ev.readings), default=0.0), 3)
-            ev.notes.append("WON/LOST ilegível; decidido pela cor do banner")
-
+# --------------------------------------------------------------------------
+# Sequência de rounds e mapas
+# --------------------------------------------------------------------------
 
 def split_maps(events: list[RoundEvent]) -> list[list[RoundEvent]]:
     """Separa os rounds em mapas (o número do round volta para 1) e preenche lacunas."""
@@ -213,29 +287,159 @@ def split_maps(events: list[RoundEvent]) -> list[list[RoundEvent]]:
 def missing_round(map_no: int, round_no: int, before: float) -> RoundEvent:
     return RoundEvent(
         t_start=before, t_end=before, round_no=round_no, result=UNKNOWN, how="",
-        confidence=0.0, hue=None, notes=["banner não encontrado no vídeo"],
+        confidence=0.0, notes=["banner não encontrado no vídeo"],
         map_no=map_no, placeholder=True,
     )
 
 
-def gap_windows(
-    maps: list[list[RoundEvent]], video_start: float, max_round_seconds: float = 330.0
-) -> list[tuple[float, float]]:
-    """Trechos do vídeo onde deveria haver um banner que não foi achado.
+# --------------------------------------------------------------------------
+# Placar
+# --------------------------------------------------------------------------
 
-    ``max_round_seconds`` é um teto generoso para a duração de um round
-    (seleção + preparação + ação + plant), usado quando não há limite melhor.
+def _assign_scores(maps: list[list[RoundEvent]], scores: list[ScoreObs]) -> list[list[ScoreObs]]:
+    starts = []
+    for rounds in maps:
+        real = [e.t_start for e in rounds if not e.placeholder]
+        starts.append(min(real) if real else (rounds[0].t_start if rounds else 0.0))
+    out: list[list[ScoreObs]] = [[] for _ in maps]
+    for obs in scores:
+        idx = 0
+        for i, start in enumerate(starts):
+            if obs.t >= start - 5:
+                idx = i
+        if out:
+            out[idx].append(obs)
+    return out
+
+
+def _fmt(score: tuple[int, int]) -> str:
+    return f"{score[0]}-{score[1]}"
+
+
+def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_no: int) -> None:
+    """Confere/preenche os resultados com as leituras do placar.
+
+    Cada leitura (nós, eles) vale para o round nós+eles. Entre duas leituras
+    conhecidas sabemos quantos pontos foram para cada lado; se só um round
+    estiver em dúvida, ele é decidido pelo lado que somou o ponto.
+    """
+    votes: dict[int, Counter] = defaultdict(Counter)
+    for obs in scores:
+        n = obs.us + obs.them
+        if 1 <= n <= 40:
+            votes[n][(obs.us, obs.them)] += 1
+
+    anchors: dict[int, tuple[tuple[int, int], float]] = {0: ((0, 0), math.inf)}
+    prev = (0, 0)
+    for n in sorted(votes):
+        value, count = votes[n].most_common(1)[0]
+        if value[0] < prev[0] or value[1] < prev[1]:
+            continue  # leitura que faria o placar "andar para trás"
+        anchors[n] = (value, count)
+        prev = value
+
+    # Placar mostra rounds além do último banner encontrado (ex.: banner final perdido).
+    last_n = max(anchors)
+    while len(rounds) < last_n:
+        t = rounds[-1].t_end + 30 if rounds else 0.0
+        rounds.append(missing_round(map_no, len(rounds) + 1, t))
+
+    ns = sorted(anchors)
+    for a, b in zip(ns, ns[1:]):
+        (ua, ta), _ = anchors[a]
+        (ub, tb), strength = anchors[b]
+        strength = min(strength, anchors[a][1])
+        segment = rounds[a:b]
+        dw, dl = ub - ua, tb - ta
+        if b - a == 1:
+            ev = segment[0]
+            truth = WIN if (dw, dl) == (1, 0) else LOSS if (dw, dl) == (0, 1) else None
+            if truth is None:
+                continue
+            change = f"placar {_fmt((ua, ta))} → {_fmt((ub, tb))}"
+            if ev.result == UNKNOWN:
+                ev.result, ev.how = truth, "placar"
+                ev.notes.append(f"decidido pelo {change}")
+                ev.score_checked = True
+            elif ev.result == truth:
+                ev.score_checked = True
+            elif ev.tiles_agree >= STRONG_BANNER_TILES and strength < 2:
+                ev.notes.append(f"{change} indica {truth}, mas {ev.tiles_agree} telas leram {ev.result}: conferir")
+            else:
+                ev.notes.append(f"banner lido como {ev.result}, mas o {change} indica {truth}: conferir")
+                ev.result, ev.how = truth, "placar"
+                ev.score_checked = True
+            continue
+        known_w = sum(e.result == WIN for e in segment)
+        known_l = sum(e.result == LOSS for e in segment)
+        unknown = [e for e in segment if e.result == UNKNOWN]
+        rest_w, rest_l = dw - known_w, dl - known_l
+        if rest_w < 0 or rest_l < 0:
+            for e in segment:
+                e.notes.append(f"placar {_fmt((ub, tb))} após o round {b} não bate com os banners: conferir")
+            continue
+        if not unknown:
+            for e in segment:
+                e.score_checked = True
+        elif rest_w == 0 or rest_l == 0:
+            fill = LOSS if rest_w == 0 else WIN
+            for e in unknown:
+                e.result, e.how = fill, "placar"
+                e.notes.append(f"decidido pelo placar {_fmt((ub, tb))} após o round {b}")
+            for e in segment:
+                e.score_checked = True
+
+    # Placar depois de cada round, quando dá para saber.
+    state: tuple[int, int] | None = (0, 0)
+    for n, ev in enumerate(rounds, start=1):
+        if state is not None and ev.result in (WIN, LOSS):
+            state = (state[0] + (ev.result == WIN), state[1] + (ev.result == LOSS))
+        else:
+            state = None
+        if n in anchors:
+            state = anchors[n][0]
+        ev.score_after = state
+
+
+def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = None) -> list[MatchMap]:
+    apply_color_fallback(detections)
+    events = group_detections(detections)
+    maps = split_maps(events)
+    per_map = _assign_scores(maps, scores or [])
+    result = []
+    for i, (rounds, obs) in enumerate(zip(maps, per_map), start=1):
+        reconcile_with_scores(rounds, obs, i)
+        names = Counter(o.map_name for o in obs if o.map_name)
+        result.append(MatchMap(i, rounds, names.most_common(1)[0][0] if names else None))
+    return result
+
+
+def gap_windows(
+    maps: list[MatchMap], video_start: float, max_round_seconds: float = 330.0
+) -> list[tuple[float, float]]:
+    """Trechos do vídeo a reanalisar: rounds ainda em dúvida.
+
+    Para round cujo banner não apareceu, o trecho vai do round anterior ao
+    seguinte (``max_round_seconds`` é um teto generoso para a duração de um
+    round). Para banner lido mas sem resultado, os segundos em volta dele
+    (onde também aparece o placar).
     """
     windows = []
     prev_map_end = video_start
-    for rounds in maps:
+    for match in maps:
+        rounds = match.rounds
         i = 0
         while i < len(rounds):
-            if not rounds[i].placeholder:
+            ev = rounds[i]
+            if ev.result != UNKNOWN:
+                i += 1
+                continue
+            if not ev.placeholder:
+                windows.append((ev.t_start - 5, ev.t_end + 45))
                 i += 1
                 continue
             j = i
-            while j < len(rounds) and rounds[j].placeholder:
+            while j < len(rounds) and rounds[j].placeholder and rounds[j].result == UNKNOWN:
                 j += 1
             count = j - i
             before = rounds[i - 1] if i > 0 else None
@@ -257,9 +461,3 @@ def gap_windows(
         else:
             merged.append((lo, hi))
     return merged
-
-
-def build_rounds(detections: list[Detection]) -> list[list[RoundEvent]]:
-    events = group_detections(detections)
-    apply_color_fallback(events)
-    return split_maps(events)

@@ -1,8 +1,8 @@
 # R6 Rounds: W/L de cada round a partir do VOD
 
-Ferramenta para analistas de Rainbow Six Siege: recebe o link de um VOD no
-YouTube (público, não listado ou **privado com a sua conta**) ou um arquivo de
-vídeo, encontra o banner de fim de round e devolve uma letra por linha:
+Ferramenta para analistas de Rainbow Six Siege: recebe o link de uma live/VOD
+no YouTube (público, não listado ou **privado com a sua conta**) ou um arquivo
+de vídeo e devolve, para cada partida, uma letra por linha:
 
 ```
 W
@@ -19,7 +19,12 @@ W
 W
 ```
 
-O resultado já sai separado por mapa, pronto para colar na coluna da planilha.
+O resultado já sai separado por partida (com o nome do mapa), pronto para colar
+na coluna da planilha.
+
+Foi feita para a live com a **grade do Discord** (até 5 telas dos jogadores,
+às vezes menos, e normalmente várias partidas no mesmo link), mas também
+funciona com o vídeo de um POV só.
 
 ## Como funciona
 
@@ -35,24 +40,34 @@ O cabeçalho é **"YOUR TEAM" nos dois casos**, sempre na cor do próprio time:
 quem decide é **WON** ou **LOST**. O brilho colorido atrás do texto tem a cor
 de quem venceu.
 
-1. Baixa só a trilha de vídeo em 480p (sem áudio): uns 300 a 500 MB para 1h30.
-2. Olha 2 quadros por segundo com um filtro rápido que procura essa linha de
-   letras brancas grandes. Só esses quadros passam pelo OCR (RapidOCR, roda na
-   CPU). O placar que aparece depois do round é ignorado.
-3. Lê o número do round e o verbo (WON/LOST). Se o verbo estiver encoberto,
-   usa o motivo ("ENEMIES ELIMINATED" = vitória, "YOUR TEAM HAS BEEN
-   ELIMINATED" = derrota). Em último caso, usa a **cor do brilho**, comparando
-   com os outros rounds do mesmo vídeo (cada jogador pode customizar as cores).
-4. Separa os mapas (o round volta para 1) e, se faltar algum round na
-   sequência, reanalisa só aquele trecho com mais cuidado. O que mesmo assim não
-   for encontrado aparece como `?` e entra na lista de "Conferir manualmente".
+Depois de cada round aparece o placar, que diz sozinho a que round pertence
+(nós + eles = rounds jogados):
 
-**Use o vídeo de UM jogador do nosso time por partida.** No multiview do
-YouTube cada uma das 5 telas é uma live separada; qualquer uma delas serve (o
-banner aparece até para quem já morreu). As 5 telas não precisam estar
-sincronizadas: cada vídeo é lido sozinho e os rounds são identificados pelo
-número que aparece no banner, não pelo horário. Se a live de um jogador caiu no
-meio, rode a de outro jogador.
+```
+YOUR TEAM    6
+ENEMY TEAM   5      (+ nome do mapa: VILLA)
+```
+
+1. Baixa só a trilha de vídeo em 720p (sem áudio): ~1,4 GB para 1h40 de live.
+2. **Acha as telas da grade sozinho** (fundo preto do Discord) e refaz isso a
+   cada poucos segundos, porque gente entra e sai da call.
+3. Olha 2 quadros por segundo de cada tela com um filtro rápido que procura a
+   linha de letras brancas grandes do banner. Só esses quadros passam pelo OCR
+   (RapidOCR, roda na CPU).
+4. Lê o número do round e o verbo (WON/LOST) em cada tela. **Cada tela vota uma
+   vez**; quando 3 telas concordam, para de ler aquele round (economiza tempo).
+   Se o verbo estiver encoberto, usa o motivo ("ENEMIES ELIMINATED" = vitória,
+   "YOUR TEAM HAS BEEN ELIMINATED" = derrota) e, em último caso, a cor do brilho
+   comparada com outros rounds da mesma tela.
+5. **Confere tudo pelo placar** que aparece depois do round: de que lado o
+   ponto foi somado. Se o banner ficou em dúvida, ou nem apareceu, o placar
+   decide. Se banner e placar discordam, o round vai para "Conferir".
+6. Separa as partidas (o round volta para 1), lê o nome do mapa no placar e,
+   se ainda faltar algum round, reanalisa só aquele trecho. O que mesmo assim
+   não for resolvido aparece como `?` e entra na lista de "Conferir manualmente".
+
+**As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
+número do banner e pela soma do placar, não pelo horário de cada tela.
 
 ## Instalação (Windows)
 
@@ -85,7 +100,7 @@ Vídeo **privado** (usa o login do YouTube do navegador):
 python -m r6rounds "LINK" --navegador firefox
 ```
 
-Só um trecho do vídeo (por exemplo, só o segundo mapa):
+Só um trecho do vídeo (por exemplo, só a segunda partida):
 
 ```bash
 python -m r6rounds "LINK" --inicio 53:00 --fim 1:40:00
@@ -122,10 +137,10 @@ Em `resultados/<nome do vídeo>/`:
 
 | Arquivo | Conteúdo |
 |---|---|
-| `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`), para colar na planilha |
-| `resultado.txt` | Todos os mapas, placar e a lista do que conferir |
-| `relatorio.html` | Tabela com a imagem de cada banner e um link para aquele momento no vídeo |
-| `rounds.csv` | Tudo em planilha (abre direto no Excel): round, momento, link, como foi decidido, texto lido |
+| `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
+| `resultado.txt` | Todas as partidas (com o mapa), placar e a lista do que conferir |
+| `relatorio.html` | Tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |
+| `rounds.csv` | Tudo em planilha (abre direto no Excel): mapa, round, placar, momento, link, como foi decidido |
 | `banners/` | Recorte do banner de cada round |
 
 Os vídeos baixados ficam em `videos/`; numa segunda rodada do mesmo link o
@@ -133,17 +148,20 @@ download é reaproveitado. Use `--apagar-video` para não guardar.
 
 ## Dicas e limitações
 
-- **Confira o `relatorio.html`.** Cada round tem a imagem do banner, então
-  conferir 12 rounds leva segundos. Rounds marcados com `?` ou decididos "pela
-  cor do brilho" merecem uma olhada.
+- **Confira o `relatorio.html`.** Cada round tem a imagem do banner e o
+  placar; as linhas destacadas em amarelo são as que merecem uma olhada.
 - O jogo deve estar em **inglês** (é o que estava no seu exemplo). Também tenta
   reconhecer textos em português e espanhol, mas isso não foi testado.
-- Se a leitura falhar muito, tente `--qualidade 720` (download maior, leitura melhor).
-- Gravação com o multiview inteiro (5 telas num vídeo só): use `--area` para
-  indicar o quadro de um jogador, em frações da tela. Ex.: `--area 0,0.165,0.333,0.33`.
-- Tempo: uma partida de 1h30 em 480p leva alguns minutos depois do download.
-- Fim de mapa sem banner (por exemplo, se a live acabou antes) não tem como ser
-  detectado: confira se a quantidade de rounds bate.
+- Se a leitura falhar muito, tente `--qualidade 1080` (download ~2x maior, telas
+  da grade com o dobro de pixels).
+- Se a detecção automática das telas atrapalhar (layout muito diferente), use
+  `--area x,y,largura,altura` para analisar só um retângulo, em frações da tela.
+  Ex.: `--area 0,0.165,0.333,0.33` = tela de cima à esquerda da grade de 5.
+- Tempo: uma live de 1h40 em 720p leva uns 5 a 10 minutos depois do download
+  (a GPU é usada para decodificar o vídeo quando disponível).
+- `--sem-placar` pula a leitura do placar (mais rápido, menos conferência).
+- O último round de uma partida só é encontrado se aparecer o banner ou o
+  placar dele: confira se a quantidade de rounds bate.
 
 ## Desenvolvimento
 
@@ -152,7 +170,12 @@ pip install -r requirements-dev.txt
 python -m pytest tests
 ```
 
-`tests/data/` tem recortes reais dos prints do multiview (5 banners "WON ROUND 1",
-3 "LOST ROUND 11" e 2 placares), e `tests/make_synthetic_video.py` gera um VOD
-sintético de 2 mapas (vitórias, derrotas, verbo encoberto, motivo neutro e um
-banner que só a reanálise encontra) usado no teste de ponta a ponta.
+`tests/data/` tem os dois prints reais da grade e recortes deles (5 banners
+"WON ROUND 1", 3 "LOST ROUND 11" e 2 placares 6-5 em Villa). Para os testes de
+ponta a ponta:
+
+- `tests/make_grid_video.py` gera uma live sintética da grade do Discord com 3
+  partidas, telas dessincronizadas, troca de 5 para 4 telas, placar entre os
+  rounds, um round ilegível em todas as telas, um round sem banner e uma tela
+  travada;
+- `tests/make_synthetic_video.py` gera um vídeo de um POV só com 2 mapas.

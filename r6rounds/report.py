@@ -9,7 +9,7 @@ from pathlib import Path
 
 import cv2
 
-from .rounds import UNKNOWN, RoundEvent
+from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import VideoSource, format_time
 
 
@@ -18,46 +18,71 @@ def safe_name(text: str, limit: int = 60) -> str:
     return name[:limit] or "video"
 
 
-def score_line(rounds: list[RoundEvent]) -> str:
-    w = sum(e.result == "W" for e in rounds)
-    l = sum(e.result == "L" for e in rounds)
-    u = sum(e.result == UNKNOWN for e in rounds)
-    text = f"{w} W / {l} L"
-    if u:
-        text += f" / {u} ?"
+def map_title(match: MatchMap) -> str:
+    return f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+
+
+def score_line(match: MatchMap) -> str:
+    text = f"{match.wins} W / {match.losses} L"
+    if match.unknown:
+        text += f" / {match.unknown} ?"
     return text
 
 
-def summary_text(source: VideoSource, maps: list[list[RoundEvent]]) -> str:
+def score_text(ev: RoundEvent) -> str:
+    if ev.score_after is None:
+        return ""
+    return f"{ev.score_after[0]}-{ev.score_after[1]}"
+
+
+def tiles_text(ev: RoundEvent) -> str:
+    if not ev.tiles_total:
+        return ""
+    return f"{ev.tiles_agree}/{ev.tiles_total}"
+
+
+def needs_review(ev: RoundEvent) -> bool:
+    """'?', conflito explícito, ou observação que o placar não confirmou."""
+    if ev.result == UNKNOWN or any("conferir" in n for n in ev.notes):
+        return True
+    return bool(ev.notes) and not ev.score_checked
+
+
+def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
     lines = [f"Vídeo: {source.title}"]
     if not maps:
         lines.append("Nenhum banner de fim de round encontrado.")
         return "\n".join(lines)
-    for n, rounds in enumerate(maps, start=1):
+    for match in maps:
         lines.append("")
-        lines.append(f"Mapa {n}: {len(rounds)} rounds  ({score_line(rounds)})")
-        for ev in rounds:
-            lines.append(ev.result)
-    doubtful = [(n, ev) for n, rounds in enumerate(maps, 1) for ev in rounds if ev.result == UNKNOWN or ev.notes]
+        lines.append(f"{map_title(match)}: {len(match.rounds)} rounds  ({score_line(match)})")
+        lines.extend(ev.result for ev in match.rounds)
+    doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
     if doubtful:
         lines.append("")
         lines.append("Conferir manualmente:")
-        for n, ev in doubtful:
+        for m, ev in doubtful:
             when = "" if ev.placeholder else f" em {format_time(ev.t_start)}"
-            lines.append(f"  Mapa {n} round {ev.round_no}{when}: {ev.result}  ({'; '.join(ev.notes) or 'resultado não lido'})")
+            lines.append(f"  Mapa {m.number} round {ev.round_no}{when}: {ev.result}  "
+                         f"({'; '.join(ev.notes) or 'resultado não lido'})")
     return "\n".join(lines)
 
 
-def write_outputs(source: VideoSource, maps: list[list[RoundEvent]], out_dir: Path) -> Path:
+def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     banners = out_dir / "banners"
     banners.mkdir(exist_ok=True)
+    for old in banners.glob("*.jpg"):
+        old.unlink()
+    for old in out_dir.glob("mapa*.txt"):
+        old.unlink()
 
-    for n, rounds in enumerate(maps, start=1):
-        (out_dir / f"mapa{n}.txt").write_text("\n".join(ev.result for ev in rounds) + "\n", encoding="utf-8")
-        for ev in rounds:
+    for match in maps:
+        (out_dir / f"mapa{match.number}.txt").write_text(
+            "\n".join(ev.result for ev in match.rounds) + "\n", encoding="utf-8")
+        for ev in match.rounds:
             if ev.thumb is not None:
-                cv2.imwrite(str(banners / f"mapa{n}_round{ev.round_no:02d}.jpg"), ev.thumb,
+                cv2.imwrite(str(banners / f"mapa{match.number}_round{ev.round_no:02d}.jpg"), ev.thumb,
                             [cv2.IMWRITE_JPEG_QUALITY, 85])
 
     (out_dir / "resultado.txt").write_text(summary_text(source, maps) + "\n", encoding="utf-8")
@@ -66,18 +91,20 @@ def write_outputs(source: VideoSource, maps: list[list[RoundEvent]], out_dir: Pa
     with open(out_dir / "rounds.csv", "w", newline="", encoding="utf-8-sig") as fh:
         writer = csv.writer(fh, delimiter=";")
         writer.writerow([
-            "mapa", "round", "resultado", "momento", "segundos", "link", "como_decidiu",
-            "confianca", "cabecalho_lido", "linha_principal_lida", "motivo_lido", "observacoes",
+            "mapa", "nome_mapa", "round", "resultado", "placar_apos", "placar_confirmou", "momento",
+            "segundos", "link", "como_decidiu", "telas_concordam", "confianca", "linha_principal_lida",
+            "motivo_lido", "observacoes",
         ])
-        for n, rounds in enumerate(maps, start=1):
-            for ev in rounds:
+        for match in maps:
+            for ev in match.rounds:
                 writer.writerow([
-                    n, ev.round_no, ev.result,
+                    match.number, match.name or "", ev.round_no, ev.result, score_text(ev),
+                    "sim" if ev.score_checked else "",
                     "" if ev.placeholder else format_time(ev.t_start),
                     "" if ev.placeholder else int(ev.t_start),
                     "" if ev.placeholder else (source.link_at(ev.t_start - 3) or ""),
-                    ev.how, f"{ev.confidence:.2f}".replace(".", ","),
-                    ev.team_text, ev.main_text, ev.reason_text, "; ".join(ev.notes),
+                    ev.how, tiles_text(ev), f"{ev.confidence:.2f}".replace(".", ","),
+                    ev.main_text, ev.reason_text, "; ".join(ev.notes),
                 ])
 
     _write_html(source, maps, out_dir / "relatorio.html")
@@ -102,12 +129,14 @@ table { border-collapse:collapse; width:100%; }
 th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
 th { font-size:12px; color:var(--muted); font-weight:600; }
 td img { height:64px; border-radius:4px; display:block; }
+.ok { color:var(--w); font-weight:600; }
+.review td { background:color-mix(in srgb, var(--u) 12%, transparent); }
 a { color:inherit; }
 .wrap { overflow-x:auto; }
 """
 
 
-def _write_html(source: VideoSource, maps: list[list[RoundEvent]], path: Path) -> None:
+def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
     esc = html.escape
     parts = [
         "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>",
@@ -119,25 +148,31 @@ def _write_html(source: VideoSource, maps: list[list[RoundEvent]], path: Path) -
         parts.append(f"<div class='muted'><a href='{esc(source.page_url)}'>{esc(source.page_url)}</a></div>")
     if not maps:
         parts.append("<p>Nenhum banner de fim de round encontrado.</p>")
-    for n, rounds in enumerate(maps, start=1):
-        parts.append(f"<h2>Mapa {n} <span class='muted'>&middot; {len(rounds)} rounds &middot; {esc(score_line(rounds))}</span></h2>")
+    for match in maps:
+        parts.append(f"<h2>{esc(map_title(match))} <span class='muted'>&middot; {len(match.rounds)} rounds "
+                     f"&middot; {esc(score_line(match))}</span></h2>")
         parts.append("<div class='strip'>" + "".join(
-            f"<div class='chip {esc(ev.result)}' title='Round {ev.round_no}'>{esc(ev.result)}</div>" for ev in rounds
+            f"<div class='chip {esc(ev.result)}' title='Round {ev.round_no}'>{esc(ev.result)}</div>" for ev in match.rounds
         ) + "</div>")
-        parts.append("<div class='wrap'><table><tr><th>Round</th><th>Resultado</th><th>Momento</th>"
-                     "<th>Banner</th><th>Lido</th><th>Como</th><th>Observações</th></tr>")
-        for ev in rounds:
+        parts.append("<div class='wrap'><table><tr><th>Round</th><th>Resultado</th><th>Placar depois</th>"
+                     "<th>Momento</th><th>Banner</th><th>Telas</th><th>Como</th><th>Observações</th></tr>")
+        for ev in match.rounds:
             if ev.placeholder:
                 when = "&mdash;"
             else:
                 link = source.link_at(ev.t_start - 3)
                 when = f"<a href='{esc(link)}'>{format_time(ev.t_start)}</a>" if link else format_time(ev.t_start)
-            img = f"banners/mapa{n}_round{ev.round_no:02d}.jpg"
-            img_tag = f"<a href='{img}'><img src='{img}' alt='Banner do round {ev.round_no}'></a>" if ev.thumb is not None else ""
-            read = " / ".join(x for x in (ev.team_text, ev.main_text, ev.reason_text) if x)
+            img = f"banners/mapa{match.number}_round{ev.round_no:02d}.jpg"
+            img_tag = (f"<a href='{img}'><img src='{img}' alt='Banner do round {ev.round_no}'></a>"
+                       if ev.thumb is not None else "")
+            score = esc(score_text(ev))
+            if score and ev.score_checked:
+                score += " <span class='ok' title='placar confirma o resultado'>&#10003;</span>"
+            row_class = " class='review'" if needs_review(ev) else ""
             parts.append(
-                f"<tr><td>{ev.round_no}</td><td><span class='chip {esc(ev.result)}'>{esc(ev.result)}</span></td>"
-                f"<td>{when}</td><td>{img_tag}</td><td class='muted'>{esc(read)}</td>"
+                f"<tr{row_class}><td>{ev.round_no}</td>"
+                f"<td><span class='chip {esc(ev.result)}'>{esc(ev.result)}</span></td>"
+                f"<td>{score}</td><td>{when}</td><td>{img_tag}</td><td>{esc(tiles_text(ev))}</td>"
                 f"<td>{esc(ev.how)}</td><td>{esc('; '.join(ev.notes))}</td></tr>"
             )
         parts.append("</table></div>")

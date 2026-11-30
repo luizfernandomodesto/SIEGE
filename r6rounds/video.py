@@ -11,7 +11,6 @@ from typing import Iterator
 
 import numpy as np
 
-from .banner import FRAME_HEIGHT
 
 
 @dataclass
@@ -75,10 +74,10 @@ def download(
     *,
     cookies: str | None = None,
     browser: str | None = None,
-    max_height: int = 480,
+    max_height: int = 720,
     log=print,
 ) -> VideoSource:
-    """Baixa só a trilha de vídeo (sem áudio), na menor qualidade útil."""
+    """Baixa só a trilha de vídeo (sem áudio), na qualidade pedida (padrão 720p)."""
     import yt_dlp
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -148,7 +147,7 @@ def probe(path: Path) -> tuple[int, int, float | None]:
 
 
 def parse_area(spec: str | None, width: int, height: int) -> tuple[int, int, int, int]:
-    """'x,y,l,a' em frações (0-1) ou pixels -> retângulo em pixels."""
+    """'x,y,l,a' em frações (0-1) ou pixels (do vídeo original) -> retângulo em pixels."""
     if not spec:
         return 0, 0, width, height
     vals = [float(v) for v in re.split(r"[,\s]+", spec.strip()) if v]
@@ -168,20 +167,24 @@ def iter_frames(
     *,
     start: float | None = None,
     end: float | None = None,
-    area: str | None = None,
+    max_height: int = 1080,
+    hwaccel: bool = True,
 ) -> Iterator[tuple[float, np.ndarray]]:
-    """Gera (tempo_em_segundos, quadro BGR com altura FRAME_HEIGHT)."""
+    """Gera (tempo_em_segundos, quadro BGR inteiro, no máximo ``max_height`` de altura)."""
     width, height, _ = probe(path)
-    x, y, w, h = parse_area(area, width, height)
-    out_h = FRAME_HEIGHT
-    out_w = int(round(w * out_h / h / 2) * 2)
-    filters = []
-    if (x, y, w, h) != (0, 0, width, height):
-        filters.append(f"crop={w}:{h}:{x}:{y}")
-    filters += [f"fps={fps}", f"scale={out_w}:{out_h}:flags=area"]
+    if height > max_height:
+        out_h = max_height
+        out_w = int(round(width * out_h / height / 2) * 2)
+    else:
+        out_w, out_h = width - width % 2, height - height % 2
+    filters = [f"fps={fps}"]
+    if (out_w, out_h) != (width, height):
+        filters.append(f"scale={out_w}:{out_h}:flags=area")
 
-    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin"]
     start = start or 0.0
+    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if hwaccel:
+        cmd += ["-hwaccel", "auto"]  # usa a GPU para decodificar, se houver
     if start > 0:
         cmd += ["-ss", f"{start:.3f}"]
     cmd += ["-i", str(path)]
@@ -190,9 +193,9 @@ def iter_frames(
     cmd += ["-an", "-sn", "-dn", "-vf", ",".join(filters), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
 
     frame_bytes = out_w * out_h * 3
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=frame_bytes * 2)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes * 2)
+    index = 0
     try:
-        index = 0
         while True:
             buf = proc.stdout.read(frame_bytes)
             if len(buf) < frame_bytes:
@@ -203,3 +206,6 @@ def iter_frames(
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+    if index == 0 and hwaccel:
+        # Decodificação por GPU falhou nesta máquina: tenta de novo só com CPU.
+        yield from iter_frames(path, fps, start=start, end=end, max_height=max_height, hwaccel=False)

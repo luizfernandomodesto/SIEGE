@@ -1,0 +1,82 @@
+import os
+
+import cv2
+import numpy as np
+import pytest
+
+import synth
+from r6rounds.layout import LayoutTracker, find_tiles
+from r6rounds.scoreboard import match_map, read_scoreboard
+
+DATA = os.path.join(os.path.dirname(__file__), "data")
+
+# Telas da grade nos prints reais (1918x1078): 3 em cima, 2 embaixo.
+EXPECTED = [(9, 179), (647, 179), (1283, 179), (327, 541), (964, 541)]
+
+
+@pytest.mark.parametrize("name", ["grid_won_round1.webp", "grid_lost_round11.webp"])
+@pytest.mark.parametrize("width", [1918, 1280])
+def test_finds_the_five_discord_tiles(name, width):
+    img = cv2.imread(os.path.join(DATA, name))
+    img = cv2.resize(img, (width, int(round(img.shape[0] * width / img.shape[1]))))
+    tiles = LayoutTracker().update(img)
+    assert len(tiles) == 5
+    scale = width / 1918
+    for tile, (ex, ey) in zip(tiles, EXPECTED):
+        assert abs(tile.x - ex * scale) <= 6 and abs(tile.y - ey * scale) <= 6
+        assert abs(tile.w / tile.h - 16 / 9) < 0.06
+
+
+def test_single_pov_video_is_one_tile():
+    img = cv2.imread(os.path.join(DATA, "won_round1_pov0.jpg"))
+    assert find_tiles(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)) == [(0, 0, img.shape[1], img.shape[0])]
+
+
+def test_layout_change_keeps_ids_of_tiles_that_stay():
+    tracker = LayoutTracker(every=1, history=1)
+    canvas5 = np.zeros((720, 1280, 3), np.uint8)
+    for x, y in [(8, 120), (432, 120), (856, 120), (220, 362), (644, 362)]:
+        canvas5[y:y + 234, x:x + 416] = 120
+    first = {t.rect[:2]: t.id for t in tracker.update(canvas5)}
+    canvas4 = canvas5.copy()
+    canvas4[362:596, 644:1060] = 0  # alguém saiu da call
+    second = {t.rect[:2]: t.id for t in tracker.update(canvas4)}
+    assert len(first) == 5 and len(second) == 4
+    assert all(first[pos] == tid for pos, tid in second.items())
+
+
+@pytest.fixture(scope="module")
+def reader():
+    from r6rounds.banner import BannerReader
+    return BannerReader()
+
+
+@pytest.mark.parametrize("name", ["scoreboard_pov0.jpg", "scoreboard_pov1.jpg"])
+@pytest.mark.parametrize("size", [None, (419, 235)])  # tela da grade em 1080p e em 720p
+def test_reads_real_scoreboard(reader, name, size):
+    img = cv2.imread(os.path.join(DATA, name))
+    if size:
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    score = read_scoreboard(reader, img)
+    assert (score.us, score.them) == (6, 5)
+    assert score.map_name in ("Villa", None)
+
+
+@pytest.mark.parametrize("name", ["won_round1_pov0.jpg", "lost_round11_pov3.jpg", "won_round1_pov2.jpg"])
+def test_banner_is_not_a_scoreboard(reader, name):
+    assert read_scoreboard(reader, cv2.imread(os.path.join(DATA, name))) is None
+
+
+@pytest.mark.parametrize("us, them", [(0, 1), (1, 0), (4, 4), (7, 8), (10, 11), (3, 9)])
+@pytest.mark.parametrize("colors", [(synth.CYAN, synth.RED), (synth.PURPLE, synth.LIME), (synth.ORANGE, synth.PURPLE)])
+def test_reads_synthetic_scoreboards(reader, us, them, colors):
+    sb = synth.draw_scoreboard(synth.backgrounds()[us % 5], us, them, "Clubhouse", own=colors[0], enemy=colors[1])
+    for width in (416, 560):
+        score = read_scoreboard(reader, cv2.resize(sb, (width, width * 9 // 16), interpolation=cv2.INTER_AREA))
+        assert (score.us, score.them, score.map_name) == (us, them, "Clubhouse")
+
+
+@pytest.mark.parametrize("text, name", [("VILLA", "Villa"), ("VlLLA", "Villa"), ("CLUBH0USE", "Clubhouse"),
+                                        ("BOMB", None), ("Kasan.100T", None)])
+def test_match_map(text, name):
+    assert match_map(text) == name
