@@ -320,3 +320,41 @@ def test_different_maps_stay_separate():
     t2 = 30.0 + len(m1) * ROUND_S + 400.0
     maps = build_rounds(dets, _named_scores(m1, 30.0, "Bank") + _named_scores(m2, t2, "Villa"))
     assert [m.name for m in maps] == ["Bank", "Villa"] and not any(m.remake for m in maps)
+
+
+# ---------------------------------------------------------------- gravação começou no meio
+
+def _mid_recording(pattern, first_seen, scores_from):
+    """Vídeo que só começa no round ``first_seen``; placar lido a partir do round ``scores_from``."""
+    dets = []
+    for i, res in enumerate(pattern, start=1):
+        if i >= first_seen:
+            dets += _banner(30 + i * ROUND_S, i, res)
+    scores = [o for o in _scores(pattern, t0=30 + ROUND_S) if o.us + o.them >= scores_from]
+    return build_rounds(dets, scores)
+
+
+def test_recording_starts_at_3_0():
+    maps = _mid_recording("WWWLWLLWWLWL", first_seen=4, scores_from=3)
+    assert letters(maps) == ["WWWLWLLWWLWL"]
+    assert all(ev.how == "placar" and ev.before_recording for ev in maps[0].rounds[:3])
+
+
+def test_recording_starts_at_0_3():
+    maps = _mid_recording("LLLWWLWLWWLW", first_seen=4, scores_from=3)
+    assert letters(maps) == ["LLLWWLWLWWLW"]
+
+
+def test_recording_starts_at_2_1_leaves_question_marks():
+    maps = _mid_recording("WLWWWLLWWLWL", first_seen=4, scores_from=3)
+    assert letters(maps) == ["???WWLLWWLWL"]
+    first = maps[0].rounds[0]
+    assert first.before_recording
+    assert any("não diz a ordem" in n for n in first.notes)
+
+
+def test_recording_starts_late_and_first_score_seen_later():
+    # Só aparece placar depois do round 5 (4-1), mas os rounds 4 e 5 foram lidos: W e L.
+    # Antes: 3 W, 0 L -> os rounds 1-3 são W.
+    maps = _mid_recording("WWWWLWLLWWLW", first_seen=4, scores_from=5)
+    assert letters(maps) == ["WWWWLWLLWWLW"]

@@ -62,6 +62,7 @@ class RoundEvent:
     notes: list[str] = field(default_factory=list)
     map_no: int = 0
     placeholder: bool = False      # round cujo banner não foi encontrado
+    before_recording: bool = False  # round anterior ao começo da gravação
     tiles_agree: int = 0           # quantas telas leram esse resultado
     tiles_total: int = 0           # quantas telas leram o banner
     score_after: tuple[int, int] | None = None
@@ -304,7 +305,13 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12) -> list[list[Roun
         expected = 1
         for ev in rounds:
             while ev.round_no > expected:
-                out.append(missing_round(map_no, expected, ev.t_start))
+                missing = missing_round(map_no, expected, ev.t_start)
+                if all(e.placeholder for e in out):
+                    # Nada antes deste round na partida: a gravação provavelmente
+                    # começou com a partida em andamento.
+                    missing.notes = ["início da partida não está no vídeo (gravação começou depois?)"]
+                    missing.before_recording = True
+                out.append(missing)
                 expected += 1
             ev.map_no = map_no
             out.append(ev)
@@ -419,12 +426,18 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
             for e in segment:
                 e.score_checked = True
         elif rest_w == 0 or rest_l == 0:
+            # Ex.: a gravação começou com 3-0: os 3 rounds anteriores foram W.
             fill = LOSS if rest_w == 0 else WIN
             for e in unknown:
                 e.result, e.how = fill, "placar"
                 e.notes.append(f"decidido pelo placar {_fmt((ub, tb))} após o round {b}")
             for e in segment:
                 e.score_checked = True
+        else:
+            # Ex.: a gravação começou com 2-1: não dá para saber a ordem.
+            for e in unknown:
+                e.notes.append(f"placar {_fmt((ub, tb))} após o round {b} não diz a ordem destes rounds "
+                               f"({rest_w} W e {rest_l} L entre eles)")
 
     # Placar depois de cada round, quando dá para saber.
     state: tuple[int, int] | None = (0, 0)

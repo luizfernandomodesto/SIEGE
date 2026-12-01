@@ -78,6 +78,11 @@ apareceu a tela do round seguinte depois dele (depois de um round verdadeiro
 ela sempre aparece) **e** o mapa passaria de 12 rounds. Nos outros casos o round
 fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 
+**Gravação que começou com a partida em andamento.** Toda partida começa em
+0-0, então o primeiro placar que aparece no vídeo diz o que aconteceu antes:
+3-0 significa que os rounds 1, 2 e 3 foram W (0-3: L L L). Se for misto (ex.:
+2-1) não dá para saber a ordem, e esses rounds saem como `?`.
+
 **As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
 número do banner e pela soma do placar, não pelo horário de cada tela.
 
