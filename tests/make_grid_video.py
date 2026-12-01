@@ -63,7 +63,7 @@ def build_schedule():
             add(GAMEPLAY_S, "play", bg=i + m)
             add(BANNER_S, "banner", match=m, round=i, won=res == "W", bg=i + m)
             us, them = us + (res == "W"), them + (res == "L")
-            add(SCOREBOARD_S, "score", us=us, them=them, map=name, bg=i + m)
+            add(SCOREBOARD_S, "score", us=us, them=them, map=name, bg=i + m, history=pattern[:i])
             add(GAP_S, "play", bg=i + m)
             if i < len(pattern):
                 add(INTRO_S, "intro", round=i + 1, us=us, them=them, bg=i + m + 1,
@@ -100,7 +100,7 @@ def main(path: str) -> None:
                                         hide_verb=(m, i) in UNREADABLE, neutral_reason=(m, i) in UNREADABLE,
                                         glow=(m, i) not in UNREADABLE)
         elif kind == "score":
-            img = synth.draw_scoreboard(bg, d["us"], d["them"], d["map"], own=own, enemy=enemy)
+            img = synth.draw_scoreboard(bg, d["us"], d["them"], d["map"], own=own, enemy=enemy, history=d["history"])
         elif kind == "intro":
             img = synth.draw_intro(bg, d["round"], d["us"], d["them"], own=own, enemy=enemy, big_text=d["text"])
         else:

@@ -24,6 +24,12 @@ MAX_ROUNDS_FROM_SCORE = 3
 # Um "round 1" a menos de 1 minuto do round anterior não é partida nova nem
 # remake (sair e recriar a partida leva minutos): é leitura fora de sequência.
 OUTLIER_GAP_S = 60.0
+# O mesmo número de round de novo, tanto tempo depois: o primeiro era o round
+# falso da saída dos jogadores, e a partida foi recriada com o placar.
+REPLAYED_ROUND_GAP_S = 90.0
+# Para cada round, quantas das leituras da linha do tempo MAIS ANTIGAS que o
+# cobrem são usadas (depois de um remake a ordem antiga pode vir embaralhada).
+TIMELINE_EARLIEST = 3
 
 
 @dataclass
@@ -46,6 +52,8 @@ class ScoreObs:
     # "placar": placar logo depois do round (aparece até depois de um round falso)
     # "intro": tela antes do round seguinte ("ROUND N" + placar + BAN PHASE / ROLE SWAP)
     kind: str = "placar"
+    # Linha do tempo do placar (resultado de cada round já jogado, em ordem), se lida.
+    timeline: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -352,6 +360,68 @@ def _fmt(score: tuple[int, int]) -> str:
     return f"{score[0]}-{score[1]}"
 
 
+def apply_timeline(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds: int = 12,
+                   replayed_from: tuple[int, float] | None = None) -> None:
+    """Usa a linha do tempo do placar (resultado de cada round, em ordem).
+
+    Para cada round valem as leituras mais antigas que o cobrem (logo depois de
+    ele ser jogado). Depois de um remake com o placar recriado a ordem dos rounds
+    antigos pode vir errada, então ``replayed_from=(N, t)`` faz as leituras
+    feitas a partir de ``t`` valerem só para os rounds N em diante.
+    """
+    readings = sorted((o for o in scores if o.timeline), key=lambda o: o.t)
+    if not readings:
+        return
+    for idx, ev in enumerate(rounds[:max_rounds]):
+        n = idx + 1
+        usable = [o for o in readings if len(o.timeline) >= n
+                  and not (replayed_from and o.t >= replayed_from[1] and n < replayed_from[0])]
+        usable = usable[:TIMELINE_EARLIEST]
+        if not usable:
+            continue
+        votes = Counter(o.timeline[n - 1] for o in usable)
+        truth, count = votes.most_common(1)[0]
+        if count * 2 <= len(usable):
+            continue  # leituras empatadas: não decide
+        if ev.result == UNKNOWN:
+            ev.result, ev.how = truth, "linha do tempo"
+            ev.notes.append("decidido pela linha do tempo do placar")
+            ev.score_checked = True
+        elif ev.result == truth:
+            ev.score_checked = True
+        elif ev.tiles_agree >= STRONG_BANNER_TILES and count < 2:
+            ev.notes.append(f"linha do tempo indica {truth}, mas {ev.tiles_agree} telas leram {ev.result}: conferir")
+        else:
+            ev.notes.append(f"banner lido como {ev.result}, mas a linha do tempo do placar indica {truth}: conferir")
+            ev.result, ev.how = truth, "linha do tempo"
+            ev.score_checked = True
+
+
+def drop_replayed_rounds(events: list[RoundEvent]) -> tuple[list[RoundEvent], list[tuple[RoundEvent, RoundEvent]]]:
+    """Round falso antes de remake com placar recriado.
+
+    Os jogadores saem (pode aparecer um "WON/LOST ROUND N" falso), recriam a
+    partida com o mesmo placar e o round N é jogado de novo. Se o mesmo número
+    de round aparece de novo bem depois, o primeiro sai da contagem.
+    Devolve (eventos que ficam, [(falso, o que substituiu)]).
+    """
+    events = sorted(events, key=lambda e: e.t_start)
+    kept: list[RoundEvent] = []
+    replaced: list[tuple[RoundEvent, RoundEvent]] = []
+    for ev in events:
+        prev = kept[-1] if kept else None
+        if (prev is not None and ev.round_no is not None and ev.round_no == prev.round_no
+                and ev.t_start - prev.t_end >= REPLAYED_ROUND_GAP_S):
+            prev.notes.append(f"descartado: round falso da saída dos jogadores para o remake "
+                              f"(o round {ev.round_no} foi jogado de novo depois)")
+            ev.notes.insert(0, f"REMAKE: partida recriada com o placar; round {ev.round_no} jogado de novo")
+            kept[-1] = ev
+            replaced.append((prev, ev))
+            continue
+        kept.append(ev)
+    return kept, replaced
+
+
 def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_no: int,
                           max_rounds: int = 12) -> None:
     """Confere/preenche os resultados com as leituras do placar.
@@ -360,6 +430,8 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
     conhecidas sabemos quantos pontos foram para cada lado; se só um round
     estiver em dúvida, ele é decidido pelo lado que somou o ponto.
     """
+    apply_timeline(rounds, scores, max_rounds)
+
     votes: dict[int, Counter] = defaultdict(Counter)
     for obs in scores:
         n = obs.us + obs.them
@@ -454,16 +526,29 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
 def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = None,
                  max_rounds: int = 12) -> list[MatchMap]:
     apply_color_fallback(detections)
-    events = group_detections(detections)
+    events, replaced = drop_replayed_rounds(group_detections(detections))
+    scores = list(scores or [])
+    # Entre o round falso e o round jogado de novo aparece um placar falso: ignora.
+    for fake, real in replaced:
+        scores = [o for o in scores if not (fake.t_start <= o.t < real.t_start)]
     maps = split_maps(events, max_rounds)
-    per_map = _assign_scores(maps, scores or [])
+    per_map = _assign_scores(maps, scores)
     result = []
     for i, (rounds, obs) in enumerate(zip(maps, per_map), start=1):
+        in_map = [(f, r) for f, r in replaced if r in rounds]
+        replayed_from = (in_map[0][1].round_no, in_map[0][1].t_start) if in_map else None
+        if replayed_from:
+            apply_timeline(rounds, obs, max_rounds, replayed_from)
+            obs = [o for o in obs if not o.timeline]   # já usadas, com o cuidado do remake
         reconcile_with_scores(rounds, obs, i, max_rounds)
         names = Counter(o.map_name for o in obs if o.map_name)
         intro_rounds = {o.us + o.them + 1 for o in obs if o.kind == "intro"}
-        result.append(MatchMap(i, rounds, names.most_common(1)[0][0] if names else None,
-                               intro_rounds=intro_rounds))
+        match = MatchMap(i, rounds, names.most_common(1)[0][0] if names else None,
+                         intro_rounds=intro_rounds)
+        if in_map:
+            match.remake = True
+            match.discarded = [f for f, _ in in_map]
+        result.append(match)
     return merge_repeated_maps(result, max_rounds)
 
 

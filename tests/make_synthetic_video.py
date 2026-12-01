@@ -65,7 +65,8 @@ def main(path: str) -> None:
                 )
             emit(banner, BANNER_S)
             us, them = us + (res == "W"), them + (res == "L")
-            emit(synth.draw_scoreboard(bg, us, them, "Villa" if map_no == 1 else "Bank"), SCOREBOARD_S)
+            emit(synth.draw_scoreboard(bg, us, them, "Villa" if map_no == 1 else "Bank", history=pattern[:i]),
+                 SCOREBOARD_S)
         emit(bgs[0], MAP_GAP_S)
     proc.stdin.close()
     proc.wait()

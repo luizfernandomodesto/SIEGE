@@ -94,3 +94,25 @@ def test_grid_with_chat_panel_beside_it():
     tiles = LayoutTracker().update(canvas)
     assert len(tiles) == 5
     assert all(t.x + t.w <= 1400 for t in tiles)
+
+
+# ---------------------------------------------------------------- linha do tempo do placar (TAB)
+
+@pytest.mark.parametrize("name, size, expected", [
+    ("tab_lair_0-3.png", None, "LLL"),
+    ("tab_lair_0-3.png", (419, 235), "LLL"),
+    ("scoreboard_pov1.jpg", None, "WLWLWLWLWWL"),
+    ("scoreboard_pov1.jpg", (419, 235), "WLWLWLWLWWL"),
+    ("scoreboard_pov1.jpg", (560, 315), "WLWLWLWLWWL"),
+    ("scoreboard_pov0.jpg", None, "WLWLWLWLWWL"),
+    ("scoreboard_pov0.jpg", (419, 235), "WLWLWLWLWWL"),
+    ("scoreboard_pov0.jpg", (560, 315), "WLWLWLWLWWL"),
+])
+def test_reads_real_round_timeline(reader, name, size, expected):
+    # Cada round jogado é uma célula na cor do vencedor: em cima = nós, embaixo = eles.
+    # Villa: gabarito do analista até o round 11. Lair (TAB): 0 a 3.
+    img = cv2.imread(os.path.join(DATA, name))
+    if size:
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    score = read_scoreboard(reader, img)
+    assert "".join(score.timeline) == expected

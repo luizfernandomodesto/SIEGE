@@ -37,6 +37,6 @@ def test_discord_grid_live_with_three_matches(tmp_path, reader):
     assert [m.letters for m in maps] == [p for _, p in make_grid_video.MATCHES]
     assert [m.name for m in maps] == [n for n, _ in make_grid_video.MATCHES]
     # round ilegível em todas as telas e round sem banner: os dois resolvidos pelo placar
-    assert maps[0].rounds[4].how == "placar"
-    assert maps[1].rounds[2].how == "placar"
+    assert maps[0].rounds[4].how in ("placar", "linha do tempo")
+    assert maps[1].rounds[2].how in ("placar", "linha do tempo")
     assert all(ev.score_checked for m in maps for ev in m.rounds)

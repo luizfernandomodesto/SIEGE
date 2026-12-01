@@ -358,3 +358,58 @@ def test_recording_starts_late_and_first_score_seen_later():
     # Antes: 3 W, 0 L -> os rounds 1-3 são W.
     maps = _mid_recording("WWWWLWLLWWLW", first_seen=4, scores_from=5)
     assert letters(maps) == ["WWWWLWLLWWLW"]
+
+
+# ---------------------------------------------------------------- linha do tempo do placar
+
+def _timeline_obs(pattern, upto, t, tile=0):
+    played = pattern[:upto]
+    return ScoreObs(t, played.count(WIN), played.count(LOSS), tile=tile, timeline=tuple(played))
+
+
+def test_timeline_resolves_recording_that_starts_at_2_1():
+    pattern = "WLWWWLLWWLWL"
+    dets = [d for d in _video(pattern) if d.reading.round_no >= 4]
+    # primeiro placar visto (TAB/pós-round) já mostra a ordem dos rounds 1-3
+    scores = [_timeline_obs(pattern, 4, 30 + 3 * ROUND_S + 12)]
+    maps = build_rounds(dets, scores)
+    assert letters(maps) == [pattern]
+    assert maps[0].rounds[0].how == "linha do tempo"
+
+
+def test_timeline_corrects_a_banner_read_by_one_tile():
+    pattern = "WWLW"
+    dets = [d for d in _video(pattern) if d.reading.round_no != 3]
+    dets += _banner(30 + 2 * ROUND_S, 3, WIN)          # banner lido errado em 1 tela
+    scores = [_timeline_obs(pattern, 3, 30 + 2 * ROUND_S + 12), _timeline_obs(pattern, 3, 30 + 2 * ROUND_S + 14, 1)]
+    maps = build_rounds(dets, scores)
+    assert letters(maps) == [pattern]
+    assert any("linha do tempo" in n and "conferir" in n for n in maps[0].rounds[2].notes)
+
+
+def test_remake_with_recreated_score_drops_fake_round_and_ignores_reordered_timeline():
+    # Rounds 1-3 = W L W. No round 4 o outro time sai (WON ROUND 4 falso, placar 3-1
+    # momentâneo); a partida é recriada com 2-1, mas o lobby novo mostra a ordem
+    # W W L. O round 4 é jogado de novo (L) e o jogo segue.
+    real = "WLW" + "LWWLWLWWL"
+    dets = []
+    for i in range(1, 4):
+        dets += _banner(30 + (i - 1) * ROUND_S, i, real[i - 1])
+    t_fake = 30 + 3 * ROUND_S
+    dets += _banner(t_fake, 4, WIN)                                   # round falso
+    t_real = t_fake + 600                                             # recriar a partida leva minutos
+    for i in range(4, 13):
+        dets += _banner(t_real + (i - 4) * ROUND_S, i, real[i - 1])
+    scores = [
+        _timeline_obs(real, 3, 30 + 2 * ROUND_S + 12),                # depois do round 3: ordem certa
+        ScoreObs(t_fake + 12, 3, 1, timeline=("W", "L", "W", "W")),   # placar falso momentâneo
+    ]
+    reordered = ("W", "W", "L")                                       # lobby recriado: ordem trocada
+    for i in range(4, 13):
+        played = reordered + tuple(real[3:i])
+        scores.append(ScoreObs(t_real + (i - 4) * ROUND_S + 12, played.count(WIN), played.count(LOSS),
+                               timeline=played))
+    maps = build_rounds(dets, scores, max_rounds=12)
+    assert letters(maps) == [real]
+    assert maps[0].remake and len(maps[0].discarded) == 1
+    assert "REMAKE" in maps[0].rounds[3].notes[0]

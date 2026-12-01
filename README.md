@@ -78,10 +78,25 @@ apareceu a tela do round seguinte depois dele (depois de um round verdadeiro
 ela sempre aparece) **e** o mapa passaria de 12 rounds. Nos outros casos o round
 fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 
+**Linha do tempo do placar.** O placar (o mesmo do TAB, que também aparece
+depois de cada round) tem no topo, ao lado do nome do mapa, uma célula por
+round na cor de quem venceu: em cima = nós, embaixo = eles. Ela só é usada
+quando bate com os números do placar, e para cada round valem as leituras feitas
+logo depois dele. Assim ela confere cada round e resolve os que ficaram em
+dúvida, inclusive os de antes do começo da gravação.
+
+**Remake com o placar recriado.** Às vezes a partida é recriada já com o placar
+(ex.: 2-1) e segue do round em que parou. A saída dos jogadores pode gerar um
+"WON/LOST ROUND N" falso e um placar falso por alguns segundos; quando o mesmo
+round N aparece de novo minutos depois, o primeiro é descartado e o placar
+entre os dois é ignorado. Como o lobby recriado pode mostrar os rounds antigos
+em outra ordem, a linha do tempo dele só vale para os rounds jogados depois.
+
 **Gravação que começou com a partida em andamento.** Toda partida começa em
 0-0, então o primeiro placar que aparece no vídeo diz o que aconteceu antes:
 3-0 significa que os rounds 1, 2 e 3 foram W (0-3: L L L). Se for misto (ex.:
-2-1) não dá para saber a ordem, e esses rounds saem como `?`.
+2-1), a ordem vem da linha do tempo do placar; se ela não for lida, esses
+rounds saem como `?`.
 
 **As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
 número do banner e pela soma do placar, não pelo horário de cada tela.

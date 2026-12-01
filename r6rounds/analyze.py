@@ -285,7 +285,8 @@ def scan(
                 stats.score_ocr += 1
                 score = read_scoreboard(reader, img)
                 if score is not None:
-                    scores.append(ScoreObs(t, score.us, score.them, score.map_name, tile.id))
+                    scores.append(ScoreObs(t, score.us, score.them, score.map_name, tile.id,
+                                           timeline=tuple(score.timeline) if score.timeline else None))
                     window.add_score(score.us, score.them)
         progress.update(t, len(detections), f"  placares: {len(scores)}  telas: {len(tiles)}")
 
@@ -357,6 +358,7 @@ def rescan(
                     stats.score_ocr += 1
                     score = read_scoreboard(reader, img)
                     if score is not None:
-                        scores.append(ScoreObs(t, score.us, score.them, score.map_name, RESCAN_TILE_OFFSET + tile.id))
+                        scores.append(ScoreObs(t, score.us, score.them, score.map_name, RESCAN_TILE_OFFSET + tile.id,
+                                               timeline=tuple(score.timeline) if score.timeline else None))
             progress.update(t, len(found))
     return found, scores

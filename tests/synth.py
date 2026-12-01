@@ -86,14 +86,40 @@ def draw_banner(bg: np.ndarray, won: bool, round_no: int, *, own=CYAN, enemy=RED
     return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
 
 
-def draw_scoreboard(bg: np.ndarray, us: int, them: int, map_name: str, *, own=CYAN, enemy=RED) -> np.ndarray:
-    """Placar entre rounds no mesmo arranjo do jogo (rótulos à esquerda, tabela à direita)."""
+def draw_scoreboard(bg: np.ndarray, us: int, them: int, map_name: str, *, own=CYAN, enemy=RED,
+                    history: str | None = None) -> np.ndarray:
+    """Placar entre rounds no mesmo arranjo do jogo (rótulos à esquerda, tabela à direita).
+
+    ``history`` ("WLW..."): desenha a linha do tempo ao lado do nome do mapa, com
+    a célula do round na cor do vencedor (em cima = nós, embaixo = eles), losangos
+    nos rounds não jogados e o round seguinte destacado em branco.
+    """
     base = (bg.astype(np.float32) * 0.55).astype(np.uint8)
     img = Image.fromarray(cv2.cvtColor(base, cv2.COLOR_BGR2RGB))
     d = ImageDraw.Draw(img)
     x0, x1 = int(W * 0.20), int(W * 0.33)
     d.text((x0 + 70, int(H * 0.22)), "BOMB", font=font(9), fill=(220, 220, 220))
-    d.text((x0 + 70, int(H * 0.245)), map_name.upper(), font=font(18), fill=(255, 255, 255))
+    name_xy = (x0 + 70, int(H * 0.245))
+    d.text(name_xy, map_name.upper(), font=font(18), fill=(255, 255, 255))
+    if history is not None:
+        _, name_top, name_right, name_bottom = d.textbbox(name_xy, map_name.upper(), font=font(18))
+        sx, pitch, cw, ch = name_right + 30, 22, 17, 10
+        for slot in range(12):
+            cx = sx + slot * pitch + (8 if slot >= 6 else 0)   # divisória no meio do tempo
+            top_cell = [cx, name_top - ch - 2, cx + cw, name_top - 2]
+            bottom_cell = [cx, name_top + 2, cx + cw, name_top + 2 + ch]
+            if slot < len(history):
+                won = history[slot] == "W"
+                d.rectangle(top_cell if won else bottom_cell, fill=_rgb(own if won else enemy))
+                d.ellipse([cx + 6, (top_cell if won else bottom_cell)[1] + 2, cx + 11,
+                           (top_cell if won else bottom_cell)[1] + 7], outline=(255, 255, 255))
+            elif slot == len(history):
+                d.rectangle(top_cell, fill=(200, 200, 205))
+                d.rectangle(bottom_cell, fill=(200, 200, 205))
+            else:
+                for cell in (top_cell, bottom_cell):
+                    mx, my = (cell[0] + cell[2]) // 2, (cell[1] + cell[3]) // 2
+                    d.polygon([(mx, my - 2), (mx + 2, my), (mx, my + 2), (mx - 2, my)], fill=(170, 170, 170))
     for (ya, yb), color, label, value in (((0.36, 0.52), own, "YOUR TEAM", us),
                                           ((0.56, 0.72), enemy, "ENEMY TEAM", them)):
         top, bottom = int(H * ya), int(H * yb)

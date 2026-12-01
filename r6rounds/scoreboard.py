@@ -49,6 +49,10 @@ class Score:
     us: int
     them: int
     map_name: str | None = None
+    # Linha do tempo do topo do placar: resultado de cada round já jogado, em
+    # ordem (célula colorida em cima = nós, embaixo = eles). Só vem preenchida
+    # quando bate com os números do placar.
+    timeline: list[str] | None = None
 
     @property
     def rounds_played(self) -> int:
@@ -174,8 +178,83 @@ def read_scoreboard(reader: BannerReader, tile: np.ndarray) -> Score | None:
     them = _number_for(theirs, lines, crop, reader)
     if us is None or them is None or us > 20 or them > 20:
         return None
-    names = [m for m in (match_map(ln.text) for ln in lines if ln.bottom <= ours.top) if m]
-    return Score(us, them, names[0] if names else None)
+    map_lines = [ln for ln in lines if ln.bottom <= ours.top and match_map(ln.text)]
+    name = match_map(map_lines[0].text) if map_lines else None
+    timeline = None
+    if map_lines:
+        # A linha do tempo passa da metade da tela: lê no quadro inteiro.
+        ox, oy = int(frame.shape[1] * SCORE_REGION[0]), int(frame.shape[0] * SCORE_REGION[1])
+        line = map_lines[0]
+        shifted = OcrLine(line.box + np.array([ox, oy], dtype=np.float32), line.text, line.score)
+        timeline = read_timeline(frame, shifted)
+        if timeline is not None and (timeline.count(WIN), timeline.count(LOSS)) != (us, them):
+            timeline = None  # não bate com o placar: descarta
+    return Score(us, them, name, timeline)
+
+
+def read_timeline(image: np.ndarray, map_line: OcrLine) -> list[str] | None:
+    """Lê a linha do tempo ao lado do nome do mapa.
+
+    Cada round jogado é uma célula na cor do time que venceu: na fileira de cima
+    se fomos nós, na de baixo se foram eles. Rounds não jogados são losangos
+    pequenos e o round atual fica branco nas duas fileiras, então só as células
+    coloridas contam, da esquerda para a direita (os rounds são jogados em ordem).
+    As células são mais claras que o fundo do painel; algumas cores de time
+    (azul acinzentado) quase não são saturadas, por isso o critério é brilho.
+    """
+    h = map_line.height
+    x0 = int(map_line.right + 0.5 * h)
+    x1 = int(min(image.shape[1], map_line.left + 0.62 * image.shape[1]))
+    y0 = int(max(0, map_line.top - 1.3 * h))
+    y1 = int(min(image.shape[0], map_line.bottom + 0.2 * h))  # a fileira de baixo acaba com o nome do mapa
+    if x1 - x0 < 3 * h or y1 - y0 < h:
+        return None
+    hsv = cv2.cvtColor(image[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    value = hsv[:, :, 2].astype(np.int16)
+    background = np.percentile(value, 40)
+    mask = ((value >= background + 35) & (hsv[:, :, 1] >= 25)).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, _, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    comps = []
+    for k in range(1, n):
+        x, y, w, ch, area = (int(v) for v in stats[k])
+        if (area >= 0.12 * h * h and w >= 0.4 * h and 0.25 * h <= ch <= 1.5 * h and w <= 12 * h
+                and area >= 0.35 * w * ch):  # o ícone branco no meio da célula abre um buraco
+            comps.append((float(centroids[k][0]), float(centroids[k][1]), x, w, ch))
+    if not comps:
+        return None
+    comps.sort(key=lambda c: c[0])
+    # Largura de UMA célula: as células têm ~1,6x a altura; blocos mais largos são
+    # várias células da mesma cor encostadas.
+    single = sorted(w for _, _, _, w, ch in comps if w <= 2.2 * ch)
+    cell_w = single[len(single) // 2] if single else 1.6 * sorted(ch for *_, ch in comps)[len(comps) // 2]
+    centers = [cx for cx, _, _, w, _ in comps if w <= 1.4 * cell_w]
+    diffs = sorted(b - a for a, b in zip(centers, centers[1:]) if b - a > 0.5 * cell_w)
+    pitch = diffs[len(diffs) // 2] if diffs else 1.25 * cell_w
+    # Células vizinhas da mesma cor (ex.: dois W seguidos) podem virar um bloco só: divide pelo espaçamento.
+    cells: list[tuple[float, float]] = []
+    for cx, cy, left, w, _ in comps:
+        count = max(1, int(round((w + (pitch - cell_w)) / pitch)))
+        for i in range(count):
+            cells.append((left + w * (i + 0.5) / count, cy))
+    cells.sort()
+    middle = (map_line.top - y0) + 0.1 * h
+    ys = [cy for _, cy in cells]
+    if max(ys) - min(ys) > 0.5 * h:
+        middle = (min(ys) + max(ys)) / 2  # células nas duas fileiras: separa pelo meio
+    # Coluna com as duas fileiras acesas é o round atual: ele e o que vem depois não contam.
+    result: list[str] = []
+    for i, (cx, cy) in enumerate(cells):
+        same_column = [c for c in cells if abs(c[0] - cx) < 0.4 * pitch]
+        if any(c[1] < middle for c in same_column) and any(c[1] >= middle for c in same_column):
+            break
+        if result and cx - cells[i - 1][0] > 2.4 * pitch:
+            # Vão grande: acabou a linha do tempo (o que vem depois é outra coisa).
+            # Se faltou uma célula no meio, a contagem não bate com o placar e a
+            # leitura é descartada por quem chamou.
+            break
+        result.append(WIN if cy < middle else LOSS)
+    return result or None
 
 
 # --------------------------------------------------------------------------
