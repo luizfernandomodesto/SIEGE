@@ -1,5 +1,6 @@
 yt-dlp[default]>=2025.11.12
-rapidocr_onnxruntime>=1.2.3
+# 1.2.3 lê melhor os textos pequenos das telas reais do que a 1.4.x (testado com recortes do vídeo real)
+rapidocr_onnxruntime==1.2.3
 opencv-python>=4.8
 numpy>=1.24
 imageio-ffmpeg>=0.5

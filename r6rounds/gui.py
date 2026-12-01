@@ -123,7 +123,10 @@ class App:
         ttk.Label(extra, text="Qualidade").pack(side="left")
         self.quality = tk.StringVar(value=cfg.get("quality", "720"))
         ttk.Combobox(extra, textvariable=self.quality, values=QUALITIES, state="readonly",
-                     width=6).pack(side="left", padx=(4, 0))
+                     width=6).pack(side="left", padx=(4, 16))
+        ttk.Label(extra, text="Máx. rounds por partida").pack(side="left")
+        self.max_rounds = tk.StringVar(value=str(cfg.get("max_rounds", 12)))
+        ttk.Spinbox(extra, textvariable=self.max_rounds, from_=1, to=30, width=4).pack(side="left", padx=(4, 0))
 
         self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
         ttk.Checkbutton(form, text="Apagar o vídeo baixado no final (economiza espaço)",
@@ -177,8 +180,14 @@ class App:
             messagebox.showerror("R6 Rounds", "Trecho inválido. Use por exemplo 53:00 ou 1:40:00.")
             return
         browser = dict(BROWSERS).get(self.browser.get())
+        try:
+            max_rounds = int(self.max_rounds.get())
+            assert 1 <= max_rounds <= 30
+        except (ValueError, AssertionError):
+            messagebox.showerror("R6 Rounds", "Máx. rounds por partida deve ser um número entre 1 e 30.")
+            return
         _save_config({"last_link": link, "browser": self.browser.get(), "quality": self.quality.get(),
-                      "delete_video": self.delete_video.get()})
+                      "delete_video": self.delete_video.get(), "max_rounds": max_rounds})
         self.run_button.configure(state="disabled")
         self.progress.configure(value=0)
         self.clear_results()
@@ -186,12 +195,13 @@ class App:
         self.log_box.delete("1.0", "end")
         self.log_box.configure(state="disabled")
         self.worker = threading.Thread(
-            target=self.work, args=(link, browser, start, end, int(self.quality.get()), self.delete_video.get()),
+            target=self.work,
+            args=(link, browser, start, end, int(self.quality.get()), self.delete_video.get(), max_rounds),
             daemon=True,
         )
         self.worker.start()
 
-    def work(self, link, browser, start, end, quality, delete_video) -> None:
+    def work(self, link, browser, start, end, quality, delete_video, max_rounds=12) -> None:
         from .analyze import Options
         from .job import JobSettings, explain_error, run_job
 
@@ -202,7 +212,7 @@ class App:
 
                 self.reader = BannerReader()
             settings = JobSettings(browser=browser, max_height=quality, delete_video=delete_video,
-                                   options=Options(start=start, end=end))
+                                   options=Options(start=start, end=end, max_rounds=max_rounds))
             self.queue.put(("status", "Baixando o vídeo..." if not os.path.exists(link) else "Analisando..."))
 
             def on_progress(pct: float, label: str) -> None:

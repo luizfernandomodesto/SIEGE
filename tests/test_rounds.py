@@ -192,3 +192,44 @@ def test_single_wrong_score_does_not_invent_rounds():
     scores = _scores(pattern) + [ScoreObs(30 + 3 * ROUND_S, 9, 5)]  # leitura absurda, uma vez só
     maps = build_rounds(dets, scores)
     assert letters(maps) == [pattern]
+
+
+# ---------------------------------------------------------------- live real "11 - 4 - CAG"
+
+def test_real_live_two_maps_of_twelve_rounds():
+    """Linha do tempo da primeira execução no vídeo real (2 partidas de 12 rounds).
+
+    Banners de resultado lidos (segundo do vídeo, round, resultado) e as telas
+    entre rounds ("ROUND N" + placar antes dele). O banner do round 7 da
+    primeira partida não foi encontrado em nenhuma tela: o placar resolve.
+    Gabarito conferido pelo analista.
+    """
+    banners_1 = [(245, 1, "L"), (455, 2, "W"), (657, 3, "W"), (896, 4, "W"), (1101, 5, "W"), (1339, 6, "L"),
+                 (1916, 8, "W"), (2121, 9, "W"), (2407, 10, "L"), (2671, 11, "W"), (2842, 12, "W")]
+    intros_1 = [(466, 3, 1, 1), (1112, 6, 4, 1), (1351, 7, 4, 2), (1927, 9, 6, 2), (2133, 10, 7, 2), (2683, 12, 8, 3)]
+    banners_2 = [(3396, 1, "W"), (3607, 2, "L"), (3861, 3, "W"), (4045, 4, "L"), (4254, 5, "W"), (4491, 6, "L"),
+                 (4706, 7, "W"), (4980, 8, "L"), (5183, 9, "W"), (5438, 10, "W"), (5657, 11, "L"), (5911, 12, "L")]
+    intros_2 = [(3409, 2, 1, 0), (3873, 4, 2, 1), (4267, 6, 3, 2), (4503, 7, 3, 3), (4718, 8, 4, 3),
+                (4992, 9, 4, 4), (5670, 12, 6, 5)]
+    dets, scores = [], []
+    for t, n, res in banners_1 + banners_2:
+        for tile in range(3):
+            how = "texto 'WON'" if res == WIN else "texto 'LOST'"
+            dets += _banner(t + tile, n, res, how=how, tile=tile, frames=2)
+    # uma tela atrasada mostrou o "LOST ROUND 6" 12 s depois
+    dets += _banner(1351, 6, LOSS, how="texto 'LOST'", tile=4, frames=1)
+    for t, n, us, them in intros_1 + intros_2:
+        for tile in range(2):
+            scores.append(ScoreObs(t + 2 * tile, us, them, tile=tile))
+    maps = build_rounds(dets, scores, max_rounds=12)
+    assert letters(maps) == ["LWWWWLWWWLWW", "WLWLWLWLWWLL"]
+    assert maps[0].rounds[6].placeholder and maps[0].rounds[6].how == "placar"
+
+
+def test_never_more_than_max_rounds_per_map():
+    # 14 banners seguidos sem o número legível: vira 12 + 2 (partida nova)
+    dets = []
+    for i in range(14):
+        dets += _banner(30 + i * ROUND_S, None, WIN)
+    maps = build_rounds(dets, max_rounds=12)
+    assert [len(m.rounds) for m in maps] == [12, 2]

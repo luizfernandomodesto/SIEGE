@@ -46,6 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="analisa só este retângulo (desliga a detecção automática das telas), em frações "
                         "(ex.: 0,0,0.5,0.5 = quarto superior esquerdo) ou em pixels")
     g.add_argument("--sem-placar", action="store_true", help="não lê o placar entre os rounds (mais rápido)")
+    g.add_argument("--max-rounds", type=int, default=12, metavar="N",
+                   help="máximo de rounds por partida (padrão: 12)")
     g.add_argument("--fps", type=float, default=2.0, help="quadros analisados por segundo (padrão: 2)")
     g.add_argument("--sem-reanalise", action="store_true",
                    help="não reanalisa trechos onde faltou algum round na sequência")
@@ -107,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             area=args.area,
             rescan=not args.sem_reanalise,
             read_scores=not args.sem_placar,
+            max_rounds=args.max_rounds,
         ),
     )
     print("Carregando o OCR...")

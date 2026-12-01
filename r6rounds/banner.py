@@ -40,6 +40,10 @@ MIN_ALIGNED_GLYPHS = 6
 
 WIN, LOSS = "W", "L"
 
+# Textos grandes das telas ENTRE os rounds ("ROUND 6 / ... / NO BAN PHASE",
+# "ROLE SWAP"...). Nelas "ROUND N" aparece pequeno: não são banner de resultado.
+_BETWEEN_ROUNDS_RE = re.compile(r"PHASE|PHA5E|ROLESWAP|SWAP|BANPH")
+
 # Cabeçalhos que indicam quem venceu o round (sem espaços, maiúsculas).
 OUR_TEAM_LABELS = ("YOURTEAM", "SUAEQUIPE", "SEUTIME", "SUEQUIPO", "TUEQUIPO", "ALLIES", "ALIADOS")
 ENEMY_TEAM_LABELS = (
@@ -47,10 +51,10 @@ ENEMY_TEAM_LABELS = (
     "INIMIGOS", "EQUIPOENEMIGO", "ENEMIGOS", "RIVALES",
 )
 
-_ROUND_RE = re.compile(r"(R[O0QD]U[NM][D0O]|RODADA|RONDA)([0-9OILSZB]{0,2})")
+_ROUND_RE = re.compile(r"(R[O0QDU][UO0Q][NMR][D0O]|RODADA|RONDA)([0-9OILSZBT]{0,2})")
 _WON_RE = re.compile(r"W[O0]N|VENCEU|GANHOU|GAN[O0]|VENCIDA|GANADA")
 _LOST_RE = re.compile(r"L[O0]ST|PERDEU|PERDI[O0]|PERDIDA|PERDIDO")
-_DIGIT_FIX = str.maketrans({"O": "0", "I": "1", "L": "1", "S": "5", "Z": "2", "B": "8"})
+_DIGIT_FIX = str.maketrans({"O": "0", "I": "1", "L": "1", "T": "1", "S": "5", "Z": "2", "B": "8"})
 
 
 def normalize(text: str) -> str:
@@ -274,6 +278,13 @@ def interpret(lines: list[OcrLine], image: np.ndarray) -> Reading | None:
     if not candidates:
         return None
     _, main, (round_no, verb, prefix, _verb_after) = max(candidates, key=lambda c: c[0])
+    # No banner de resultado, "WON/LOST ROUND N" é o maior texto da tela. Nas
+    # telas entre rounds (fase de ban, troca de lado) "ROUND N" é pequeno e há
+    # um texto bem maior embaixo: isso não é resultado de round.
+    if any(_BETWEEN_ROUNDS_RE.search(ln.norm) for ln in lines):
+        return None
+    if main.height < 0.8 * max(ln.height for ln in lines):
+        return None
 
     def overlaps(line: OcrLine) -> bool:
         return line.right > main.left and line.left < main.right
@@ -362,9 +373,22 @@ class BannerReader:
         return unicodedata.normalize("NFKC", str(text)).strip(), float(score)
 
     def read(self, frame: np.ndarray) -> Reading | None:
+        return self.scan(frame)[0]
+
+    def scan(self, frame: np.ndarray):
+        """Um OCR só, duas leituras possíveis: (banner de resultado, tela entre rounds).
+
+        A tela entre rounds ("ROUND N / YOUR TEAM a | b ENEMY TEAM") traz o
+        placar antes do round N. Devolve (Reading | None, RoundIntro | None).
+        """
         crop = crop_fraction(frame, OCR_BAND)
-        reading = interpret(self.ocr(crop), crop)
-        if reading is not None and reading.result is None:
+        lines = self.ocr(crop)
+        reading = interpret(lines, crop)
+        if reading is None:
+            from .scoreboard import read_round_intro
+
+            return None, read_round_intro(self, lines, crop)
+        if reading.result is None:
             # Segunda tentativa com o recorte ampliado (texto pequeno/borrado).
             big = cv2.resize(crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
             second = interpret(self.ocr(big), big)
@@ -372,7 +396,7 @@ class BannerReader:
                 if second.round_no is None:
                     second.round_no = reading.round_no
                 reading = second
-        return reading
+        return reading, None
 
 
 def normalize_frame(frame: np.ndarray) -> np.ndarray:

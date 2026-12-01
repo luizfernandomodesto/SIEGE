@@ -109,3 +109,41 @@ def draw_scoreboard(bg: np.ndarray, us: int, them: int, map_name: str, *, own=CY
         d.rectangle([x1 + 6, y, x1 + 260, y + 14], fill=(40, 40, 44))
         d.text((x1 + 30, y + 2), f"Player{i + 1}.{'100T' if i < 5 else 'CAG'}", font=font(9), fill=(230, 230, 230))
     return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
+
+
+def draw_intro(bg: np.ndarray, round_no: int, us: int, them: int, *, own=CYAN, enemy=RED,
+               big_text: str = "NO BAN PHASE") -> np.ndarray:
+    """Tela entre rounds: "ROUND N" pequeno, placar com ícones e um texto grande (fase de ban, troca de lado).
+
+    Proporções medidas nas telas reais (quadro de 854x480).
+    """
+    img = Image.fromarray(cv2.cvtColor(bg, cv2.COLOR_BGR2RGB))
+    d = ImageDraw.Draw(img)
+    cx = W // 2
+
+    def centered(text, f, y, rgb=(255, 255, 255)):
+        w = d.textlength(text, font=f)
+        d.text((cx - w / 2, y), text, font=f, fill=rgb)
+
+    centered(f"ROUND {round_no}", font(17), int(H * 0.245))
+    top, bottom = int(H * 0.31), int(H * 0.38)
+    d.rectangle([cx - 175, top, cx, bottom], fill=tuple(int(c * 0.6) for c in _rgb(own)))
+    d.rectangle([cx, top, cx + 175, bottom], fill=tuple(int(c * 0.6) for c in _rgb(enemy)))
+    f_label, f_digit = font(16), font(24)
+    y_label, y_digit = top + 8, top + 2
+    d.text((cx - 170, y_label), "YOUR TEAM", font=f_label, fill=(255, 255, 255))
+    lw = d.textlength("ENEMY TEAM", font=f_label)
+    d.text((cx + 170 - lw, y_label), "ENEMY TEAM", font=f_label, fill=(255, 255, 255))
+    # dígitos colados no centro, ícones do lado de fora
+    uw = d.textlength(str(us), font=f_digit)
+    d.text((cx - 10 - uw, y_digit), str(us), font=f_digit, fill=(255, 255, 255))
+    d.text((cx + 10, y_digit), str(them), font=f_digit, fill=(255, 255, 255))
+    ix = int(cx - 24 - uw - 20)
+    d.line([ix, top + 6, ix + 17, bottom - 6], fill=(255, 255, 255), width=3)          # espadas
+    d.line([ix + 17, top + 6, ix, bottom - 6], fill=(255, 255, 255), width=3)
+    tw = d.textlength(str(them), font=f_digit)
+    rx = int(cx + 24 + tw)
+    d.rectangle([rx, top + 11, rx + 11, bottom - 6], fill=(255, 255, 255))          # torre
+    d.rectangle([rx - 2, top + 7, rx + 13, top + 12], fill=(255, 255, 255))
+    centered(big_text, font(30), int(H * 0.41))
+    return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)

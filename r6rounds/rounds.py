@@ -232,9 +232,17 @@ def group_detections(detections: list[Detection]) -> list[RoundEvent]:
 # Sequência de rounds e mapas
 # --------------------------------------------------------------------------
 
-def split_maps(events: list[RoundEvent]) -> list[list[RoundEvent]]:
-    """Separa os rounds em mapas (o número do round volta para 1) e preenche lacunas."""
+def split_maps(events: list[RoundEvent], max_rounds: int = 12) -> list[list[RoundEvent]]:
+    """Separa os rounds em mapas (o número do round volta para 1) e preenche lacunas.
+
+    ``max_rounds``: uma partida nunca passa disso (scrim de 12 rounds). Número
+    maior que isso é leitura errada; a sequência passar disso é partida nova.
+    """
     events = sorted(events, key=lambda e: e.t_start)
+    for ev in events:
+        if ev.round_no is not None and ev.round_no > max_rounds:
+            ev.notes.append(f"número lido como {ev.round_no} (acima de {max_rounds})")
+            ev.round_no = None
     maps: list[list[RoundEvent]] = []
     current: list[RoundEvent] = []
     prev_no = 0
@@ -248,6 +256,9 @@ def split_maps(events: list[RoundEvent]) -> list[list[RoundEvent]]:
     for i, ev in enumerate(events):
         expected = prev_no + 1
         n = ev.round_no
+        if n is None and expected > max_rounds:
+            maps.append(current)
+            current, prev_no, expected = [], 0, 1
         if n is None:
             ev.round_no = expected
             ev.notes.append("número do round inferido pela sequência")
@@ -318,7 +329,8 @@ def _fmt(score: tuple[int, int]) -> str:
     return f"{score[0]}-{score[1]}"
 
 
-def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_no: int) -> None:
+def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_no: int,
+                          max_rounds: int = 12) -> None:
     """Confere/preenche os resultados com as leituras do placar.
 
     Cada leitura (nós, eles) vale para o round nós+eles. Entre duas leituras
@@ -328,7 +340,7 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
     votes: dict[int, Counter] = defaultdict(Counter)
     for obs in scores:
         n = obs.us + obs.them
-        if 1 <= n <= 40:
+        if 1 <= n <= max_rounds:
             votes[n][(obs.us, obs.them)] += 1
 
     anchors: dict[int, tuple[tuple[int, int], float]] = {0: ((0, 0), math.inf)}
@@ -410,14 +422,15 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
         ev.score_after = state
 
 
-def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = None) -> list[MatchMap]:
+def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = None,
+                 max_rounds: int = 12) -> list[MatchMap]:
     apply_color_fallback(detections)
     events = group_detections(detections)
-    maps = split_maps(events)
+    maps = split_maps(events, max_rounds)
     per_map = _assign_scores(maps, scores or [])
     result = []
     for i, (rounds, obs) in enumerate(zip(maps, per_map), start=1):
-        reconcile_with_scores(rounds, obs, i)
+        reconcile_with_scores(rounds, obs, i, max_rounds)
         names = Counter(o.map_name for o in obs if o.map_name)
         result.append(MatchMap(i, rounds, names.most_common(1)[0][0] if names else None))
     return result

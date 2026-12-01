@@ -5,7 +5,8 @@
 - cada tela atrasada 0-4 s em relação às outras (não sincronizadas) e com
   cores de time próprias;
 - round 1 da partida 1 usa os banners reais dos prints;
-- placar entre os rounds em todas as telas;
+- placar depois de cada round e a tela entre rounds ("ROUND N" + placar +
+  "NO BAN PHASE"/"ROLE SWAP"), que NÃO pode ser contada como round;
 - casos difíceis: round com WON/LOST e motivo ilegíveis em todas as telas
   (só o placar resolve), round sem banner em nenhuma tela (a reanálise acha
   o placar) e uma tela que travou num round.
@@ -31,7 +32,8 @@ import synth  # noqa: E402
 from r6rounds.video import ffmpeg_exe  # noqa: E402
 
 CW, CH, FPS = 1280, 720, 5
-GAMEPLAY_S, BANNER_S, SCOREBOARD_S, MAP_GAP_S = 10, 4, 4, 25
+# Tempos como no vídeo real: a tela entre rounds aparece ~11 s depois do banner.
+GAMEPLAY_S, BANNER_S, SCOREBOARD_S, GAP_S, INTRO_S, MAP_GAP_S = 10, 3, 4, 5, 6, 25
 
 MATCHES = [("Villa", "WLLLLLWWLLWW"), ("Clubhouse", "LWWLWLW"), ("Kafe", "WWLW")]
 UNREADABLE = {(1, 5)}     # todas as telas: verbo encoberto, motivo neutro, sem brilho
@@ -62,6 +64,10 @@ def build_schedule():
             add(BANNER_S, "banner", match=m, round=i, won=res == "W", bg=i + m)
             us, them = us + (res == "W"), them + (res == "L")
             add(SCOREBOARD_S, "score", us=us, them=them, map=name, bg=i + m)
+            add(GAP_S, "play", bg=i + m)
+            if i < len(pattern):
+                add(INTRO_S, "intro", round=i + 1, us=us, them=them, bg=i + m + 1,
+                    text="ROLE SWAP" if i + 1 == 7 else ("BAN PHASE" if i % 3 == 0 else "NO BAN PHASE"))
         add(MAP_GAP_S, "play", bg=0)
     return segs, t
 
@@ -95,6 +101,8 @@ def main(path: str) -> None:
                                         glow=(m, i) not in UNREADABLE)
         elif kind == "score":
             img = synth.draw_scoreboard(bg, d["us"], d["them"], d["map"], own=own, enemy=enemy)
+        elif kind == "intro":
+            img = synth.draw_intro(bg, d["round"], d["us"], d["them"], own=own, enemy=enemy, big_text=d["text"])
         else:
             img = bg
         cache[key] = img

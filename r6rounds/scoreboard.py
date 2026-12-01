@@ -19,7 +19,9 @@ from difflib import SequenceMatcher
 import cv2
 import numpy as np
 
-from .banner import LOSS, WIN, BannerReader, OcrLine, crop_fraction, normalize, normalize_frame, team_side
+from .banner import (
+    LOSS, WIN, BannerReader, OcrLine, crop_fraction, normalize, normalize_frame, parse_main_line, team_side,
+)
 
 # Região (frações da tela) com o nome do mapa, os rótulos e os números.
 SCORE_REGION = (0.06, 0.10, 0.52, 0.90)
@@ -70,13 +72,21 @@ def _digits_from_text(text: str) -> int | None:
     return int(s) if _DIGITS.match(s) else None
 
 
-def _digit_images(region: np.ndarray, min_height: float) -> list[np.ndarray]:
-    """Recorta cada dígito branco grande, preto-no-branco, ~40 px de altura, da esquerda para a direita."""
+def _glyphs(region: np.ndarray, min_height: float, adaptive: bool = False) -> list[tuple[int, int, np.ndarray, float]]:
+    """Caracteres brancos grandes da região, da esquerda p/ direita:
+    (x0, x1, imagem preto-no-branco de ~40 px, largura/altura original)."""
     if region.size == 0:
         return []
-    px = region.astype(np.int16)
-    mn = px.min(axis=2)
-    mask = ((mn > 165) & (px.max(axis=2) - mn < 70)).astype(np.uint8) * 255
+    if adaptive:
+        # Texto claro mas não branco puro (ex.: "ROUND N" pequeno): limiar automático (Otsu).
+        gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
+        _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        if mask.mean() > 127:  # o texto tem que ser a parte clara e minoritária
+            return []
+    else:
+        px = region.astype(np.int16)
+        mn = px.min(axis=2)
+        mask = ((mn > 165) & (px.max(axis=2) - mn < 70)).astype(np.uint8) * 255
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     if n <= 1:
         return []
@@ -84,23 +94,27 @@ def _digit_images(region: np.ndarray, min_height: float) -> list[np.ndarray]:
     if tallest < min_height:
         return []
     comps = [k for k in range(1, n) if stats[k, 3] >= 0.6 * tallest and stats[k, 2] <= 1.2 * tallest]
-    # Pedaços que se sobrepõem na horizontal são o mesmo dígito (ex.: um "5" partido).
+    # Pedaços que se sobrepõem na horizontal são o mesmo caractere (ex.: um "5" partido).
     groups: list[list[int]] = []
     for k in sorted(comps, key=lambda k: stats[k, 0]):
-        x0 = stats[k, 0]
-        if groups and x0 <= max(stats[j, 0] + stats[j, 2] for j in groups[-1]) + 1:
+        if groups and stats[k, 0] <= max(stats[j, 0] + stats[j, 2] for j in groups[-1]) + 1:
             groups[-1].append(k)
         else:
             groups.append([k])
-    images = []
+    out = []
     for group in groups:
         keep = np.isin(labels, group).astype(np.uint8) * 255
         ys, xs = np.nonzero(keep)
         glyph = 255 - keep[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        aspect = glyph.shape[1] / glyph.shape[0]
         glyph = cv2.resize(glyph, None, fx=40.0 / glyph.shape[0], fy=40.0 / glyph.shape[0],
                            interpolation=cv2.INTER_NEAREST)
-        images.append(glyph)
-    return images
+        out.append((int(xs.min()), int(xs.max()) + 1, glyph, aspect))
+    return out
+
+
+def _digit_images(region: np.ndarray, min_height: float) -> list[np.ndarray]:
+    return [g[2] for g in _glyphs(region, min_height)]
 
 
 def _read_digit(reader: BannerReader, glyph: np.ndarray) -> str | None:
@@ -162,3 +176,137 @@ def read_scoreboard(reader: BannerReader, tile: np.ndarray) -> Score | None:
         return None
     names = [m for m in (match_map(ln.text) for ln in lines if ln.bottom <= ours.top) if m]
     return Score(us, them, names[0] if names else None)
+
+
+# --------------------------------------------------------------------------
+# Tela entre rounds: "ROUND N" + "YOUR TEAM [ícone] a | b [ícone] ENEMY TEAM"
+# --------------------------------------------------------------------------
+
+@dataclass
+class RoundIntro:
+    """Tela antes do round N (fase de ban, troca de lado...): placar a-b depois do round N-1."""
+
+    round_no: int
+    us: int
+    them: int
+
+
+def _label_edge(line: OcrLine, label: str, other: OcrLine, other_label: str, side: str) -> float:
+    """Borda interna do rótulo ("YOUR TEAM" -> direita, "ENEMY TEAM" -> esquerda).
+
+    O OCR às vezes junta o rótulo com o placar ("2XENEMYTEAM"); aí a largura do
+    rótulo é estimada pela do outro rótulo (ou pela altura), não pela caixa.
+    """
+    def clean(ln: OcrLine, lab: str) -> bool:
+        return len(normalize(ln.text)) <= len(lab) + 1
+
+    if clean(line, label):
+        return line.right if side == "right" else line.left
+    if clean(other, other_label):
+        width = (other.right - other.left) * len(label) / len(other_label)
+    else:
+        width = line.height * 0.62 * len(label)
+    return line.left + width if side == "right" else line.right - width
+
+
+def _digit_options(reader: BannerReader, glyph: np.ndarray, aspect: float) -> list[str]:
+    options = []
+    digit = _read_digit(reader, glyph)
+    if digit is not None:
+        options.append(digit)
+    # O "1" dessa fonte é bem mais estreito que os outros dígitos e que os ícones,
+    # e o reconhecedor às vezes não o lê (ou lê "7").
+    if aspect < 0.45 and "1" not in options:
+        options.append("1")
+    return options
+
+
+def _side_numbers(reader: BannerReader, glyphs: list[tuple[np.ndarray, float]], left_side: bool) -> list[int]:
+    """Números possíveis de um lado, lendo a partir do centro (os ícones ficam do lado de fora)."""
+    if not glyphs:
+        return []
+    numbers = []
+    firsts = _digit_options(reader, *glyphs[0])
+    numbers += [int(d) for d in firsts]
+    if len(glyphs) > 1:
+        for second in _digit_options(reader, *glyphs[1]):
+            for first in firsts:
+                numbers.append(int(second + first) if left_side else int(first + second))
+    return numbers
+
+
+def _round_numbers(reader: BannerReader, line: OcrLine, image: np.ndarray) -> list[int]:
+    """Números possíveis do "ROUND N": o do texto do OCR e os dos últimos caracteres da linha.
+
+    O "ROUND N" dessa tela é pequeno e o número às vezes sai como letra
+    ("ROUNDG", "ROUNOg"); lendo os caracteres isolados (como no placar) dá
+    para recuperar. Quem decide entre as opções é a soma do placar.
+    """
+    numbers = []
+    parsed = parse_main_line(line.text)
+    if parsed and parsed[0] is not None:
+        numbers.append(parsed[0])
+    pad = 0.15 * line.height
+    region = image[int(max(0, line.top - pad)):int(line.bottom + pad),
+                   int(max(0, line.left - pad)):int(line.right + pad)]
+    glyphs = _glyphs(region, min_height=0.5 * line.height)
+    if len(glyphs) < 4:  # letras de "ROUND" não apareceram: texto acinzentado
+        glyphs = _glyphs(region, min_height=0.5 * line.height, adaptive=True)
+    if glyphs:
+        last = _digit_options(reader, glyphs[-1][2], glyphs[-1][3])
+        numbers += [int(d) for d in last]
+        if len(glyphs) >= 3:
+            for tens in _digit_options(reader, glyphs[-2][2], glyphs[-2][3]):
+                numbers += [int(tens + d) for d in last]
+    return [n for n in dict.fromkeys(numbers) if 2 <= n <= 40]
+
+
+def _looks_like_round(text: str) -> bool:
+    s = normalize(text)
+    if len(s) < 4:
+        return False
+    parsed = parse_main_line(text)
+    if parsed and parsed[1] is None:
+        return True
+    return SequenceMatcher(None, s[:5], "ROUND").ratio() >= 0.6
+
+
+def read_round_intro(reader: BannerReader, lines: list[OcrLine], image: np.ndarray) -> RoundIntro | None:
+    labels: dict[str, tuple[float, OcrLine]] = {}
+    for ln in lines:
+        side, score = team_side(ln.text)
+        if side and score > labels.get(side, (0.0, None))[0]:
+            labels[side] = (score, ln)
+    if WIN not in labels or LOSS not in labels:
+        return None
+    ours, theirs = labels[WIN][1], labels[LOSS][1]
+    labels_top = min(ours.top, theirs.top)
+    # "ROUND N" fica logo acima da linha do placar.
+    above = [ln for ln in lines if ln.bottom <= labels_top + 2 and _looks_like_round(ln.text)]
+    if not above:
+        return None
+    round_line = max(above, key=lambda ln: ln.bottom)
+    round_options = _round_numbers(reader, round_line, image)
+    if not round_options:
+        return None
+
+    x0 = _label_edge(ours, "YOURTEAM", theirs, "ENEMYTEAM", "right")
+    x1 = _label_edge(theirs, "ENEMYTEAM", ours, "YOURTEAM", "left")
+    if x1 - x0 < 10:
+        return None
+    h = (ours.height + theirs.height) / 2
+    y0 = int(max(0, labels_top - 0.7 * h))
+    y1 = int(max(ours.bottom, theirs.bottom) + 0.7 * h)
+    region = image[y0:y1, int(max(0, x0)):int(x1)]
+    glyphs = _glyphs(region, min_height=0.6 * h)
+    center = (x1 - x0) / 2
+    left = [(img, asp) for a, b, img, asp in glyphs if (a + b) / 2 < center][::-1]   # do centro para fora
+    right = [(img, asp) for a, b, img, asp in glyphs if (a + b) / 2 >= center]
+    us_options = _side_numbers(reader, left, left_side=True)
+    them_options = _side_numbers(reader, right, left_side=False)
+    for n in round_options:
+        for us in us_options:
+            for them in them_options:
+                if us + them == n - 1:
+                    return RoundIntro(n, us, them)
+    return None
