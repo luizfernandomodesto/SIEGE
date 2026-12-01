@@ -49,6 +49,14 @@ Name: "{autodesktop}\R6 Rounds"; Filename: "{app}\R6Rounds.exe"; Tasks: desktopi
 
 [Run]
 Filename: "{app}\R6Rounds.exe"; Description: "{cm:LaunchProgram,R6 Rounds}"; Flags: nowait postinstall skipifsilent
+; Atualização automática (o programa roda o instalador com /SILENT /atualizacao=1): reabre no fim.
+Filename: "{app}\R6Rounds.exe"; Flags: nowait; Check: IsUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:atualizacao|0}') = '1';
+end;
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"

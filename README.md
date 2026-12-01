@@ -112,8 +112,29 @@ número do banner e pela soma do placar, não pelo horário de cada tela.
    OCR, ffmpeg, yt-dlp e Deno já vêm dentro. Não pede senha de administrador.
 4. Abra o **R6 Rounds** pelo menu Iniciar (ou pelo atalho na área de trabalho).
 
-Para atualizar, baixe e rode o instalador da versão nova por cima. O yt-dlp
-embutido (o que baixa do YouTube) se atualiza sozinho a cada análise.
+## Atualização automática
+
+A partir da versão 0.6.0, ao abrir, o programa confere se há versão nova na
+página de Releases. Se houver, pergunta se pode atualizar: baixa o instalador,
+instala sozinho (sem perguntas) e abre de novo. Também dá para conferir na hora
+no botão **Verificar atualização**. (Quem está numa versão anterior à 0.6.0
+precisa instalar a 0.6.0 manualmente uma vez.) O yt-dlp embutido (o que baixa
+do YouTube) se atualiza sozinho a cada análise.
+
+**Repositório privado:** o GitHub só mostra os Releases de um repositório
+privado para quem tem acesso, então o programa precisa de um *token de leitura*,
+colado uma única vez (ele pede na primeira vez que abrir):
+
+1. No GitHub, logado: foto do perfil → **Settings** → **Developer settings** →
+   **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
+2. Nome: `R6 Rounds`; validade: a que preferir (ex.: 1 ano).
+3. **Repository access** → *Only select repositories* → `SIEGE`.
+4. **Permissions** → *Repository permissions* → **Contents: Read-only** (só isso).
+5. **Generate token**, copie e cole na janela do R6 Rounds.
+
+Esse token só consegue *ler* este repositório; fica guardado em
+`%APPDATA%\R6 Rounds\config.json`. Se o repositório for público, nada disso é
+necessário.
 
 ## Uso
 

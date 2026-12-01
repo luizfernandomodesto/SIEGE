@@ -13,11 +13,11 @@ import webbrowser
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
 from . import __version__
-from .tools import IS_WINDOWS
+from .tools import FROZEN, IS_WINDOWS
 
 BROWSERS = [
     ("Não (vídeo público ou não listado)", None),
@@ -45,10 +45,13 @@ def _load_config() -> dict:
 
 
 def _save_config(data: dict) -> None:
+    """Atualiza as chaves informadas, mantendo as outras (ex.: token do GitHub)."""
     try:
+        merged = _load_config()
+        merged.update(data)
         path = _config_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
 
@@ -92,7 +95,13 @@ class App:
         main.pack(fill="both", expand=True)
         main.columnconfigure(0, weight=1)
 
-        ttk.Label(main, text="R6 Rounds", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        header = ttk.Frame(main)
+        header.grid(row=0, column=0, sticky="ew")
+        header.columnconfigure(0, weight=1)
+        ttk.Label(header, text="R6 Rounds", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        self.update_button = ttk.Button(header, text="Verificar atualização",
+                                        command=lambda: self.check_updates(manual=True))
+        self.update_button.grid(row=0, column=1, sticky="e")
         ttk.Label(main, text="Cole o link da live (grade do Discord ou POV) e clique em Analisar.",
                   style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 12))
 
@@ -153,6 +162,8 @@ class App:
                   style="Muted.TLabel").grid(row=0, column=0, sticky="w")
 
         root.after(100, self.poll)
+        if FROZEN and cfg.get("auto_update", True):
+            root.after(1500, lambda: self.check_updates(manual=False))
 
     # ------------------------------------------------------------- ações
 
@@ -247,9 +258,113 @@ class App:
                     self.run_button.configure(state="normal")
                     self.status.set("Erro.")
                     messagebox.showerror("R6 Rounds", data)
+                elif kind.startswith("update"):
+                    self.on_update_event(kind, data)
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
+
+    # ------------------------------------------------------------- atualização
+
+    def busy(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
+    def check_updates(self, manual: bool) -> None:
+        if not FROZEN:
+            if manual:
+                messagebox.showinfo("R6 Rounds", "Rodando pelo código-fonte: atualize com 'git pull' "
+                                                 "(ou baixe o instalador da página de Releases).")
+            return
+        self.update_button.configure(state="disabled")
+        token = _load_config().get("github_token")
+
+        def worker():
+            from . import updater
+
+            try:
+                self.queue.put(("update_found", (updater.check(token), manual)))
+            except updater.NeedsToken:
+                self.queue.put(("update_token", manual))
+            except Exception as exc:  # sem internet, GitHub fora do ar...
+                self.queue.put(("update_failed", (str(exc), manual)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_update_event(self, kind: str, data) -> None:
+        from . import updater
+
+        if kind == "update_found":
+            self.update_button.configure(state="normal")
+            update, manual = data
+            if update is None:
+                if manual:
+                    messagebox.showinfo("R6 Rounds", f"Você já está com a versão mais nova ({__version__}).")
+                return
+            if self.busy():
+                if manual:
+                    messagebox.showinfo("R6 Rounds", f"Há uma versão nova ({update.version}). Termine a análise "
+                                                     "e clique em 'Verificar atualização' de novo.")
+                return
+            notes = update.notes.splitlines()
+            notes = "\n".join(notes[:12])
+            if not messagebox.askyesno(
+                "Atualização disponível",
+                f"Há uma versão nova do R6 Rounds: {update.version} (você tem {__version__}).\n\n"
+                f"{notes}\n\nAtualizar agora? O programa vai fechar, instalar e abrir de novo.",
+            ):
+                return
+            self.run_button.configure(state="disabled")
+            self.update_button.configure(state="disabled")
+            token = _load_config().get("github_token")
+
+            def worker():
+                try:
+                    path = updater.download(update, token, progress=lambda d, t: self.queue.put(
+                        ("update_progress", (d, t))))
+                    self.queue.put(("update_ready", path))
+                except Exception as exc:
+                    self.queue.put(("update_failed", (str(exc), True)))
+
+            threading.Thread(target=worker, daemon=True).start()
+            self.status.set("Baixando a atualização...")
+        elif kind == "update_progress":
+            done, total = data
+            if total:
+                self.progress.configure(value=100 * done / total)
+                self.status.set(f"Baixando a atualização... {100 * done / total:.0f}% de {total / 1e6:.0f} MB")
+        elif kind == "update_ready":
+            self.status.set("Instalando a atualização...")
+            try:
+                updater.install(data)
+            except Exception as exc:
+                messagebox.showerror("R6 Rounds", f"Não consegui abrir o instalador: {exc}")
+                self.run_button.configure(state="normal")
+                self.update_button.configure(state="normal")
+                return
+            self.root.after(800, self.root.destroy)
+        elif kind == "update_token":
+            self.update_button.configure(state="normal")
+            manual = data
+            cfg = _load_config()
+            if not manual and cfg.get("token_asked"):
+                return  # já perguntou uma vez; não insiste a cada abertura
+            _save_config({"token_asked": True})
+            token = simpledialog.askstring(
+                "Atualização automática",
+                "O repositório do R6 Rounds é privado, então para procurar versões novas o programa\n"
+                "precisa de um token de leitura do GitHub (passo a passo no README, seção\n"
+                "'Atualização automática'). Cole o token aqui, ou cancele para pular:",
+                parent=self.root, show="*",
+            )
+            if token:
+                _save_config({"github_token": token.strip()})
+                self.check_updates(manual=True)
+        elif kind == "update_failed":
+            self.update_button.configure(state="normal")
+            self.run_button.configure(state="normal")
+            message, manual = data
+            if manual:
+                messagebox.showerror("R6 Rounds", f"Não consegui verificar/baixar a atualização:\n{message}")
 
     # ------------------------------------------------------------- resultado
 
