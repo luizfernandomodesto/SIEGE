@@ -118,3 +118,18 @@ def test_install_runs_installer_silently_and_relaunches(monkeypatch, tmp_path):
     updater.install(tmp_path / "R6Rounds-Setup-9.9.9.exe")
     args = calls[0]
     assert "/SILENT" in args and "/atualizacao=1" in args and "/CLOSEAPPLICATIONS" in args
+
+
+def test_download_goes_to_one_fixed_folder_and_is_cleaned_next_time(server, tmp_path, monkeypatch):
+    FakeGitHub.private = False
+    monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(tmp_path))
+    update = updater.check(current="0.5.0", api_url=_api(server))
+    path = updater.download(update)
+    assert path.parent == tmp_path / "r6rounds-update"
+    # pasta antiga (versões até a 0.7.0 criavam uma por atualização)
+    legacy = tmp_path / "r6rounds-update-abc123"
+    legacy.mkdir()
+    (legacy / "R6Rounds-Setup-0.7.0.exe").write_bytes(b"x" * 1000)
+    freed = updater.cleanup_downloads()
+    assert freed == len(PAYLOAD) + 1000
+    assert not (tmp_path / "r6rounds-update").exists() and not legacy.exists()

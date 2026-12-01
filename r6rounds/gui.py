@@ -205,8 +205,21 @@ class App:
         self.results_hint.grid(row=0, column=0, sticky="w")
 
         root.after(100, self.poll)
-        if FROZEN and cfg.get("auto_update", True):
-            root.after(1500, lambda: self.check_updates(manual=False))
+        if FROZEN:
+            threading.Thread(target=self._cleanup, args=(cfg.get("delete_video", True),), daemon=True).start()
+            if cfg.get("auto_update", True):
+                root.after(1500, lambda: self.check_updates(manual=False))
+
+    def _cleanup(self, delete_videos: bool) -> None:
+        """Na abertura: apaga o instalador da última atualização e vídeos que sobraram."""
+        from . import updater
+        from .job import cleanup_videos
+
+        freed = updater.cleanup_downloads()
+        if delete_videos:
+            freed += cleanup_videos()
+        if freed > 50e6:
+            self.log(f"Limpeza: {freed / 1e6:.0f} MB de arquivos temporários apagados.")
 
     # ------------------------------------------------------------- tabela da fila
 

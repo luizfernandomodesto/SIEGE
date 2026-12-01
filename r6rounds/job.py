@@ -45,6 +45,32 @@ class JobResult:
     out_dir: Path
 
 
+# Extensões de vídeo/pedaços que o yt-dlp deixa na pasta de vídeos.
+_VIDEO_LEFTOVERS = ("*.mp4", "*.webm", "*.mkv", "*.part", "*.ytdl", "*.part-Frag*", "*.temp.*")
+
+
+def cleanup_videos(folder: Path | None = None, *, older_than_s: float = 6 * 3600) -> int:
+    """Apaga vídeos baixados que sobraram de análises anteriores (que deram erro
+    ou foram fechadas no meio). Só mexe na pasta de vídeos do próprio programa.
+    Devolve quantos bytes liberou."""
+    import time
+
+    folder = folder or default_videos_dir()
+    if not folder.is_dir():
+        return 0
+    freed, now = 0, time.time()
+    for pattern in _VIDEO_LEFTOVERS:
+        for item in folder.glob(pattern):
+            try:
+                stat = item.stat()
+                if item.is_file() and now - stat.st_mtime >= older_than_s:
+                    item.unlink()
+                    freed += stat.st_size
+            except OSError:
+                pass
+    return freed
+
+
 def firefox_has_login() -> bool:
     """Há um perfil do Firefox com cookies (de onde o yt-dlp consegue ler o login do YouTube)?"""
     candidates = [Path(os.environ.get("APPDATA") or "") / "Mozilla" / "Firefox" / "Profiles",
@@ -91,14 +117,17 @@ def run_job(item: str, reader, settings: JobSettings, *, log=print, on_progress=
         if not path.exists():
             raise FileNotFoundError(f"Arquivo não encontrado: {path}")
         source = VideoSource(path=path, title=path.stem)
-    maps = scan(source, reader, settings.options, log=log, on_progress=on_progress)
-    folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
-    out = write_outputs(source, maps, settings.output_dir / folder)
-    if settings.delete_video and is_url(item):
-        try:
-            source.path.unlink()
-        except OSError:
-            pass
+    try:
+        maps = scan(source, reader, settings.options, log=log, on_progress=on_progress)
+        folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
+        out = write_outputs(source, maps, settings.output_dir / folder)
+    finally:
+        # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
+        if settings.delete_video and is_url(item):
+            try:
+                source.path.unlink()
+            except OSError:
+                pass
     return JobResult(source, maps, out)
 
 

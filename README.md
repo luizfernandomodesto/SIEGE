@@ -136,6 +136,16 @@ Esse token só consegue *ler* este repositório; fica guardado em
 `%APPDATA%\R6 Rounds\config.json`. Se o repositório for público, nada disso é
 necessário.
 
+## O que fica no seu PC
+
+| Onde | O quê | Quando some |
+|---|---|---|
+| `%LOCALAPPDATA%\Programs\R6 Rounds` | o programa | ao desinstalar (cada atualização substitui os arquivos, sem restos) |
+| `Documentos\R6 Rounds\resultados` | os resultados (`mapaN.txt`, relatório, imagens dos banners) | só se você apagar: são seus |
+| `%LOCALAPPDATA%\R6 Rounds\videos` | o vídeo baixado, durante a análise | ao terminar (com "Apagar o vídeo baixado" marcado), também se der erro; sobras de análises interrompidas são apagadas na próxima abertura |
+| pasta temporária do Windows | o instalador de uma atualização | na abertura seguinte do programa |
+| `%APPDATA%\R6 Rounds\config.json` | suas opções e o token do GitHub | ao desinstalar |
+
 ## Uso
 
 1. Cole o link da live na tabela **Fila de vídeos** (ou clique em **Arquivo...**

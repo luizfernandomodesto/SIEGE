@@ -60,3 +60,7 @@ end;
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+; vídeos baixados (cache) e configurações; os resultados em Documentos ficam
+Type: filesandordirs; Name: "{localappdata}\R6 Rounds"
+Type: filesandordirs; Name: "{userappdata}\R6 Rounds"
+Type: filesandordirs; Name: "{%TEMP}\r6rounds-update"

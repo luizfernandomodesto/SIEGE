@@ -88,3 +88,32 @@ def test_other_errors_are_not_retried(monkeypatch, tmp_path):
 def test_chrome_error_message_points_to_firefox():
     message = job.explain_error(RuntimeError(CHROME))
     assert "Chrome" in message and "Firefox" in message and "cookies.txt" in message
+
+
+def test_cleanup_removes_only_old_leftover_videos(tmp_path):
+    import os
+    import time
+
+    old = time.time() - 7 * 3600
+    for name in ("abc_720p.mp4", "abc_720p.mp4.part", "abc.mp4.ytdl"):
+        f = tmp_path / name
+        f.write_bytes(b"x" * 100)
+        os.utime(f, (old, old))
+    (tmp_path / "recente_720p.mp4").write_bytes(b"y" * 100)   # análise em andamento
+    (tmp_path / "anotacoes.txt").write_text("não é vídeo")
+    assert job.cleanup_videos(tmp_path) == 300
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["anotacoes.txt", "recente_720p.mp4"]
+
+
+def test_downloaded_video_is_deleted_even_if_analysis_fails(monkeypatch, tmp_path):
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    monkeypatch.setattr(job, "download", lambda *a, **k: VideoSource(path=video, title="v", video_id="v"))
+
+    def broken_scan(*a, **k):
+        raise RuntimeError("vídeo corrompido")
+    monkeypatch.setattr(job, "scan", broken_scan)
+    settings = job.JobSettings(videos_dir=tmp_path, output_dir=tmp_path / "out", delete_video=True)
+    with pytest.raises(RuntimeError):
+        job.run_job("https://youtu.be/v", None, settings, log=lambda *_: None)
+    assert not video.exists()

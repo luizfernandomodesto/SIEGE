@@ -115,10 +115,38 @@ def _open_asset(update: Update, token: str | None, timeout: float):
         raise
 
 
+def update_folder() -> Path:
+    """Pasta (sempre a mesma) onde o instalador da atualização é baixado."""
+    return Path(tempfile.gettempdir()) / "r6rounds-update"
+
+
+def cleanup_downloads(temp_dir: Path | None = None) -> int:
+    """Apaga instaladores de atualizações anteriores (o instalador não pode se
+    apagar enquanto roda; então quem limpa é o programa, na abertura seguinte).
+    Devolve quantos bytes liberou."""
+    temp_dir = temp_dir or Path(tempfile.gettempdir())
+    freed = 0
+    for folder in [temp_dir / "r6rounds-update", *temp_dir.glob("r6rounds-update-*")]:
+        if not folder.is_dir():
+            continue
+        for item in folder.iterdir():
+            try:
+                size = item.stat().st_size
+                item.unlink()
+                freed += size
+            except OSError:
+                pass  # ainda em uso (instalador rodando): fica para a próxima vez
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
+    return freed
+
+
 def download(update: Update, token: str | None = None, *, folder: Path | None = None,
              progress=None, timeout: float = 60.0) -> Path:
-    """Baixa o instalador para uma pasta temporária. ``progress(baixado, total)``."""
-    folder = folder or Path(tempfile.mkdtemp(prefix="r6rounds-update-"))
+    """Baixa o instalador para a pasta temporária. ``progress(baixado, total)``."""
+    folder = folder or update_folder()
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / update.asset_name
     partial = target.with_suffix(".part")
