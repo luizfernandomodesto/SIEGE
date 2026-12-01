@@ -36,6 +36,7 @@ def main(path: str) -> None:
     bgs = synth.backgrounds()
     real_won_1 = synth.load("won_round1_pov0.jpg")
     real_lost_11 = synth.load("lost_round11_pov3.jpg")
+    lobby = synth.load("lobby_custom_game.png")
     cmd = [ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
            "-s", f"{synth.W}x{synth.H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
            "-crf", "26", "-pix_fmt", "yuv420p", path]
@@ -67,7 +68,7 @@ def main(path: str) -> None:
             us, them = us + (res == "W"), them + (res == "L")
             emit(synth.draw_scoreboard(bg, us, them, "Villa" if map_no == 1 else "Bank", history=pattern[:i]),
                  SCOREBOARD_S)
-        emit(bgs[0], MAP_GAP_S)
+        emit(lobby, MAP_GAP_S)
     proc.stdin.close()
     proc.wait()
     print(MAP1)

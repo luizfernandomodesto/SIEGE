@@ -40,3 +40,6 @@ def test_discord_grid_live_with_three_matches(tmp_path, reader):
     assert maps[0].rounds[4].how in ("placar", "linha do tempo")
     assert maps[1].rounds[2].how in ("placar", "linha do tempo")
     assert all(ev.score_checked for m in maps for ev in m.rounds)
+    # "ROUND 1" no lugar do round 7, sem lobby antes: leitura errada, não remake
+    assert not any(m.remake or m.discarded for m in maps)
+    assert any("sem lobby antes" in n for n in maps[1].rounds[6].notes)

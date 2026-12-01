@@ -73,10 +73,22 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo
 e os da partida recriada (que recomeça do round 1) vêm em seguida. A saída dos
 jogadores às vezes gera um "WON/LOST ROUND N" falso, sempre no round
-imediatamente antes do remake. Ele só é descartado com duas evidências: não
-apareceu a tela do round seguinte depois dele (depois de um round verdadeiro
-ela sempre aparece) **e** o mapa passaria de 12 rounds. Nos outros casos o round
+imediatamente antes do remake. Ele só é descartado com três evidências: o
+lobby apareceu antes do remake, não apareceu a tela do round seguinte depois
+dele (depois de um round verdadeiro ela sempre aparece) **e** o mapa passaria
+de 12 rounds. Nos outros casos o round
 fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
+
+**Remake e partida nova só com o lobby.** Para recriar a partida (ou começar
+outra), os jogadores voltam ao lobby da partida personalizada (PLAY / BACK /
+CUSTOM GAME / ENEMY TEAM / YOUR TEAM). Quando a numeração dos rounds volta para
+trás ou se repete, o programa procura essa tela no vídeo naquele trecho (só
+ali, então quase não custa tempo). Lobby encontrado: é partida nova ou remake,
+e o relatório mostra em que ponto do vídeo ele apareceu. Sem lobby: foi número
+de round mal lido (ex.: "ROUND 11" lido como "ROUND 1"), e o round é só
+renumerado, sem REMAKE e sem descartar nada. Exceção: partida nova depois de
+mais de 7 minutos sem nenhum banner é aceita mesmo sem ver o lobby (troca de
+mapa). Para voltar ao comportamento antigo: `--sem-lobby`.
 
 **Linha do tempo do placar.** O placar (o mesmo do TAB, que também aparece
 depois de cada round) tem no topo, ao lado do nome do mapa, uma célula por
@@ -88,7 +100,7 @@ dúvida, inclusive os de antes do começo da gravação.
 **Remake com o placar recriado.** Às vezes a partida é recriada já com o placar
 (ex.: 2-1) e segue do round em que parou. A saída dos jogadores pode gerar um
 "WON/LOST ROUND N" falso e um placar falso por alguns segundos; quando o mesmo
-round N aparece de novo minutos depois, o primeiro é descartado e o placar
+round N aparece de novo minutos depois, com o lobby no meio, o primeiro é descartado e o placar
 entre os dois é ignorado. Como o lobby recriado pode mostrar os rounds antigos
 em outra ordem, a linha do tempo dele só vale para os rounds jogados depois.
 

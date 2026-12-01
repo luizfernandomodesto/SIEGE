@@ -52,6 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="decodifica todos os quadros do vídeo (mais lento; por padrão, quando o vídeo "
                         "tem quadro-chave a cada ~2 s, só esses são decodificados)")
     g.add_argument("--fps", type=float, default=2.0, help="quadros analisados por segundo (padrão: 2)")
+    g.add_argument("--sem-lobby", action="store_true",
+                   help="não procura a tela de lobby (remake e partida nova decididos só pela numeração dos rounds)")
     g.add_argument("--sem-reanalise", action="store_true",
                    help="não reanalisa trechos onde faltou algum round na sequência")
     g = p.add_argument_group("arquivos")
@@ -114,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
             read_scores=not args.sem_placar,
             max_rounds=args.max_rounds,
             decode="full" if args.decodificar_tudo else "auto",
+            lobby=not args.sem_lobby,
         ),
     )
     print("Carregando o OCR...")

@@ -434,7 +434,7 @@ class App:
                 elif kind == "progress":
                     row_id, pct, label = data
                     row = self._row(row_id)
-                    word = "Analisando" if label == "varredura" else "Reanalisando"
+                    word = {"varredura": "Analisando", "lobby": "Procurando lobby"}.get(label, "Reanalisando")
                     if row is not None:
                         row.status.set(f"{word} {pct:.0f}%")
                         position = self.rows.index(row) + 1

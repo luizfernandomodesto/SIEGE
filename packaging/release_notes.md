@@ -1,3 +1,11 @@
+## Novidades nesta versão
+
+- **Menos REMAKE falso.** Remake (e partida nova) agora exige a tela de lobby no vídeo entre os
+  rounds. Onde a numeração volta para trás, o programa procura o lobby só naquele trecho; se ele
+  não aparece, foi número de round mal lido (ex.: "ROUND 11" lido como "ROUND 1"): o round é
+  renumerado, sem marcar remake e sem descartar nada. O relatório mostra em que ponto do vídeo o
+  lobby apareceu.
+
 ## Como instalar
 
 1. Baixe o arquivo **R6Rounds-Setup-….exe** abaixo, em "Assets".

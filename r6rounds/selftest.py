@@ -60,6 +60,14 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         assert s is not None and (s.us, s.them) == (6, 5), s
         return f"{s.us}-{s.them} {s.map_name}"
 
+    def lobby():
+        from .lobby import read_lobby
+
+        img = cv2.imread(str(ASSETS / "selftest_lobby.png"))
+        assert read_lobby(reader, img), "lobby não reconhecido"
+        assert not read_lobby(reader, cv2.imread(str(ASSETS / "selftest_banner.jpg"))), "banner lido como lobby"
+        return "reconhecido"
+
     def end_to_end():
         from .analyze import Options, scan
         from .report import write_outputs
@@ -91,6 +99,7 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
 
     check("OCR banner", banner)
     check("OCR placar", scoreboard)
+    check("OCR lobby", lobby)
     check("vídeo de ponta a ponta", end_to_end)
 
     if gui:

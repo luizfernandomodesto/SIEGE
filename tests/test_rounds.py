@@ -413,3 +413,92 @@ def test_remake_with_recreated_score_drops_fake_round_and_ignores_reordered_time
     assert letters(maps) == [real]
     assert maps[0].remake and len(maps[0].discarded) == 1
     assert "REMAKE" in maps[0].rounds[3].notes[0]
+
+
+# ---------------------------------------------------------------- lobby: prova de remake / partida nova
+
+def test_same_round_number_again_without_lobby_is_a_misread_not_a_remake():
+    # Round 6 lido como "5" em todas as telas, um round depois do 5 verdadeiro.
+    pattern = "WLWWLWLLWWLW"
+    dets = [d for d in _video(pattern) if d.reading.round_no != 6]
+    dets += _banner(30 + 5 * ROUND_S, 5, pattern[5])
+    # sem procurar o lobby (como antes): parecia remake com placar recriado
+    assert build_rounds(list(dets), max_rounds=12)[0].remake
+    maps = build_rounds(dets, max_rounds=12, lobbies=[])
+    assert letters(maps) == [pattern]
+    assert not maps[0].remake and not maps[0].discarded
+
+
+def test_round_read_as_1_without_lobby_is_not_a_new_map_nor_a_remake():
+    # Último round lido como "ROUND 1": antes virava partida nova e, com o mesmo
+    # nome de mapa no placar, um REMAKE.
+    pattern = "WLWWLWLLWWLW"
+    dets = [d for d in _video(pattern) if d.reading.round_no != 12]
+    dets += _banner(30 + 11 * ROUND_S, 1, pattern[11])
+    scores = _named_scores(pattern, 30.0, "Bank")
+    assert build_rounds(list(dets), list(scores))[0].remake
+    maps = build_rounds(dets, scores, lobbies=[])
+    assert letters(maps) == [pattern] and not maps[0].remake
+    assert any("sem lobby antes" in n for n in maps[0].rounds[11].notes)
+
+
+def test_new_map_after_the_lobby():
+    m1, m2 = "WLW", "LLW"
+    dets = _video(m1, m2, map_gap=150.0)       # troca de mapa rápida (menos que NEW_MAP_GAP_S)
+    t_lobby = 30 + len(m1) * ROUND_S + 60
+    assert letters(build_rounds(list(dets), lobbies=[t_lobby])) == [m1, m2]
+    # sem lobby e tão rápido: seria uma partida só (numeração corrigida)
+    assert len(build_rounds(dets, lobbies=[])) == 1
+
+
+def test_new_map_without_lobby_seen_after_a_long_break():
+    m1, m2 = "WLW", "LLW"
+    maps = build_rounds(_video(m1, m2, map_gap=500.0), lobbies=[])
+    assert letters(maps) == [m1, m2]
+
+
+def test_remake_with_lobby_drops_the_quit_round():
+    before, after = "WL", "LWWLWLWWLW"
+    dets = _video(before + "W")
+    t2 = 30.0 + 3 * ROUND_S + 400.0
+    for i, res in enumerate(after, start=1):
+        dets += _banner(t2 + (i - 1) * ROUND_S, i, res)
+    scores = _named_scores(before + "W", 30.0, "Bank") + _named_scores(after, t2, "Bank")
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[t2 - 300])
+    assert letters(maps) == [before + after] and maps[0].remake and len(maps[0].discarded) == 1
+    assert "lobby no vídeo em" in maps[0].rounds[2].notes[0]
+
+
+def test_remake_without_lobby_seen_keeps_every_round_and_asks_to_check():
+    before, after = "WL", "LWWLWLWWLW"
+    dets = _video(before + "W")
+    t2 = 30.0 + 3 * ROUND_S + 400.0
+    for i, res in enumerate(after, start=1):
+        dets += _banner(t2 + (i - 1) * ROUND_S, i, res)
+    scores = _named_scores(before + "W", 30.0, "Bank") + _named_scores(after, t2, "Bank")
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert not maps[0].discarded              # nada é descartado sem a prova do lobby
+    assert "lobby não foi encontrado" in maps[0].rounds[3].notes[0]
+
+
+def test_replayed_round_needs_the_lobby():
+    real = "WLW" + "LWWLWLWWL"
+    dets = []
+    for i in range(1, 4):
+        dets += _banner(30 + (i - 1) * ROUND_S, i, real[i - 1])
+    t_fake = 30 + 3 * ROUND_S
+    dets += _banner(t_fake, 4, WIN)
+    t_real = t_fake + 600
+    for i in range(4, 13):
+        dets += _banner(t_real + (i - 4) * ROUND_S, i, real[i - 1])
+    maps = build_rounds(dets, max_rounds=12, lobbies=[t_fake + 200])
+    assert letters(maps) == [real] and maps[0].remake and len(maps[0].discarded) == 1
+
+
+def test_lobby_is_searched_only_where_the_numbering_goes_back():
+    from r6rounds.rounds import lobby_suspects
+    pattern = "WLWWLW"
+    assert lobby_suspects(_video(pattern)) == []
+    dets = _video(pattern, "LW")
+    (lo, hi), = lobby_suspects(dets)
+    assert 30 + 5 * ROUND_S < lo < hi < 30 + 6 * ROUND_S + 400

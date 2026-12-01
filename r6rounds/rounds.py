@@ -30,6 +30,43 @@ REPLAYED_ROUND_GAP_S = 90.0
 # Para cada round, quantas das leituras da linha do tempo MAIS ANTIGAS que o
 # cobrem são usadas (depois de um remake a ordem antiga pode vir embaralhada).
 TIMELINE_EARLIEST = 3
+# Remake e partida nova exigem que os jogadores voltem ao lobby. Se o lobby não
+# apareceu entre dois rounds, um número fora da sequência é leitura errada. A
+# única exceção: partida nova depois de tanto tempo sem banner nenhum (troca de
+# mapa leva ~9 min; dois rounds seguidos, no máximo ~5 min).
+NEW_MAP_GAP_S = 420.0
+# Número de round que volta para trás tão perto do anterior não precisa de lobby
+# para ser explicado (é tela atrasada / leitura errada): nem procura.
+LOBBY_MIN_GAP_S = 20.0
+
+
+def lobby_between(lobbies: list[float] | None, a: float, b: float) -> bool:
+    """O lobby apareceu entre os segundos ``a`` e ``b``? Sem informação de lobby
+    (``None``: busca desligada), aceita como antes."""
+    if lobbies is None:
+        return True
+    return any(a <= t <= b for t in lobbies)
+
+
+def _clock(t: float) -> str:
+    t = int(max(0, t))
+    return f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
+
+
+def _lobby_note(lobbies: list[float] | None, a: float, b: float) -> str:
+    seen = [t for t in (lobbies or []) if a <= t <= b]
+    return f" (lobby no vídeo em {_clock(seen[0])})" if seen else ""
+
+
+def lobby_suspects(detections: list["Detection"]) -> list[tuple[float, float]]:
+    """Trechos onde o lobby decide o que aconteceu: entre dois rounds em que o
+    número volta para trás ou se repete (partida nova, remake ou leitura errada)."""
+    events = [e for e in group_detections(list(detections)) if e.round_no is not None]
+    out = []
+    for prev, ev in zip(events, events[1:]):
+        if ev.round_no <= prev.round_no and ev.t_start - prev.t_end >= LOBBY_MIN_GAP_S:
+            out.append((prev.t_end + 2.0, ev.t_start - 5.0))
+    return out
 
 
 @dataclass
@@ -252,11 +289,14 @@ def group_detections(detections: list[Detection]) -> list[RoundEvent]:
 # Sequência de rounds e mapas
 # --------------------------------------------------------------------------
 
-def split_maps(events: list[RoundEvent], max_rounds: int = 12) -> list[list[RoundEvent]]:
+def split_maps(events: list[RoundEvent], max_rounds: int = 12,
+               lobbies: list[float] | None = None) -> list[list[RoundEvent]]:
     """Separa os rounds em mapas (o número do round volta para 1) e preenche lacunas.
 
     ``max_rounds``: uma partida nunca passa disso (scrim de 12 rounds). Número
     maior que isso é leitura errada; a sequência passar disso é partida nova.
+    ``lobbies``: segundos do vídeo em que o lobby apareceu. Com essa informação,
+    número que volta para trás sem lobby no meio é leitura errada, não partida nova.
     """
     events = sorted(events, key=lambda e: e.t_start)
     for ev in events:
@@ -295,9 +335,25 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12) -> list[list[Roun
             if current and following == expected + 1:
                 ev.notes.append(f"número lido como {n}, corrigido para {expected}")
                 ev.round_no = expected
-            elif n <= 2 or not current:
-                if current:
-                    maps.append(current)
+            elif not current:
+                pass
+            elif lobbies is not None:
+                gap = ev.t_start - current[-1].t_end
+                if (lobby_between(lobbies, current[-1].t_end, ev.t_start) or expected > max_rounds
+                        or (n <= 2 and gap >= NEW_MAP_GAP_S)):
+                    maps.append(current)     # partida nova (ou remake: decidido depois)
+                    current = []
+                elif following == expected:
+                    # Sem lobby: não houve partida nova nem remake. A sequência
+                    # segue normal depois deste: ele não é um round (tela atrasada,
+                    # leitura falsa).
+                    continue
+                else:
+                    ev.notes.append(f"número lido como {n}, corrigido para {expected} "
+                                    "(sem lobby antes: não foi partida nova nem remake)")
+                    ev.round_no = expected
+            elif n <= 2:
+                maps.append(current)
                 current = []
             else:
                 ev.notes.append(f"número lido como {n}, corrigido para {expected}")
@@ -397,12 +453,15 @@ def apply_timeline(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds:
             ev.score_checked = True
 
 
-def drop_replayed_rounds(events: list[RoundEvent]) -> tuple[list[RoundEvent], list[tuple[RoundEvent, RoundEvent]]]:
+def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None = None
+                         ) -> tuple[list[RoundEvent], list[tuple[RoundEvent, RoundEvent]]]:
     """Round falso antes de remake com placar recriado.
 
     Os jogadores saem (pode aparecer um "WON/LOST ROUND N" falso), recriam a
     partida com o mesmo placar e o round N é jogado de novo. Se o mesmo número
-    de round aparece de novo bem depois, o primeiro sai da contagem.
+    de round aparece de novo bem depois, com o lobby no meio, o primeiro sai da
+    contagem. Sem lobby no meio é só leitura errada do número (fica para
+    ``split_maps`` corrigir).
     Devolve (eventos que ficam, [(falso, o que substituiu)]).
     """
     events = sorted(events, key=lambda e: e.t_start)
@@ -411,10 +470,12 @@ def drop_replayed_rounds(events: list[RoundEvent]) -> tuple[list[RoundEvent], li
     for ev in events:
         prev = kept[-1] if kept else None
         if (prev is not None and ev.round_no is not None and ev.round_no == prev.round_no
-                and ev.t_start - prev.t_end >= REPLAYED_ROUND_GAP_S):
+                and ev.t_start - prev.t_end >= REPLAYED_ROUND_GAP_S
+                and lobby_between(lobbies, prev.t_end, ev.t_start)):
             prev.notes.append(f"descartado: round falso da saída dos jogadores para o remake "
                               f"(o round {ev.round_no} foi jogado de novo depois)")
-            ev.notes.insert(0, f"REMAKE: partida recriada com o placar; round {ev.round_no} jogado de novo")
+            ev.notes.insert(0, f"REMAKE: partida recriada com o placar; round {ev.round_no} jogado de novo"
+                            + _lobby_note(lobbies, prev.t_end, ev.t_start))
             kept[-1] = ev
             replaced.append((prev, ev))
             continue
@@ -524,14 +585,16 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
 
 
 def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = None,
-                 max_rounds: int = 12) -> list[MatchMap]:
+                 max_rounds: int = 12, lobbies: list[float] | None = None) -> list[MatchMap]:
+    """Monta os mapas. ``lobbies``: segundos em que o lobby apareceu (None = não
+    procurado; aí remake e partida nova são decididos só pela numeração)."""
     apply_color_fallback(detections)
-    events, replaced = drop_replayed_rounds(group_detections(detections))
+    events, replaced = drop_replayed_rounds(group_detections(detections), lobbies)
     scores = list(scores or [])
     # Entre o round falso e o round jogado de novo aparece um placar falso: ignora.
     for fake, real in replaced:
         scores = [o for o in scores if not (fake.t_start <= o.t < real.t_start)]
-    maps = split_maps(events, max_rounds)
+    maps = split_maps(events, max_rounds, lobbies)
     per_map = _assign_scores(maps, scores)
     result = []
     for i, (rounds, obs) in enumerate(zip(maps, per_map), start=1):
@@ -549,14 +612,15 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             match.remake = True
             match.discarded = [f for f, _ in in_map]
         result.append(match)
-    return merge_repeated_maps(result, max_rounds)
+    return merge_repeated_maps(result, max_rounds, lobbies)
 
 
 # --------------------------------------------------------------------------
 # Mapa repetido = mesma partida (remake ou separação errada)
 # --------------------------------------------------------------------------
 
-def merge_repeated_maps(maps: list[MatchMap], max_rounds: int = 12) -> list[MatchMap]:
+def merge_repeated_maps(maps: list[MatchMap], max_rounds: int = 12,
+                        lobbies: list[float] | None = None) -> list[MatchMap]:
     """Nunca há mapa repetido num vídeo: o mesmo mapa duas vezes seguidas é a mesma partida.
 
     - Se a segunda parte recomeça do round 1, foi um REMAKE: os jogadores saem
@@ -570,7 +634,7 @@ def merge_repeated_maps(maps: list[MatchMap], max_rounds: int = 12) -> list[Matc
     for match in maps:
         prev = out[-1] if out else None
         if prev is not None and match.name and prev.name == match.name:
-            out[-1] = _merge_maps(prev, match, max_rounds)
+            out[-1] = _merge_maps(prev, match, max_rounds, lobbies)
         else:
             out.append(match)
     for number, match in enumerate(out, start=1):
@@ -580,9 +644,13 @@ def merge_repeated_maps(maps: list[MatchMap], max_rounds: int = 12) -> list[Matc
     return out
 
 
-def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int) -> MatchMap:
+def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] | None = None) -> MatchMap:
+    real_a = [e for e in a.rounds if not e.placeholder]
     real_b = [e for e in b.rounds if not e.placeholder]
     first_b = real_b[0].round_no if real_b else 1
+    a_end = real_a[-1].t_end if real_a else (a.rounds[-1].t_end if a.rounds else 0.0)
+    b_start = real_b[0].t_start if real_b else (b.rounds[0].t_start if b.rounds else a_end)
+    left = lobby_between(lobbies, a_end, b_start)
     if first_b > 1:
         # Mesma partida separada por engano: fica com o round lido de verdade em cada posição.
         merged = []
@@ -609,7 +677,7 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int) -> MatchMap:
             last.notes.append("último round antes do remake: a partida seguiu depois dele (round válido)")
             if too_many:
                 last.notes.append(f"mapa ficou com {len(kept) + len(b.rounds)} rounds: conferir o remake")
-        elif too_many:
+        elif too_many and left:
             dropped = kept.pop()
             dropped.notes.append(
                 "descartado: round falso da saída dos jogadores para o remake "
@@ -624,7 +692,11 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int) -> MatchMap:
         ev.round_no = offset + game_no
         ev.notes.append(f"depois do remake (no jogo: round {game_no})")
     if b.rounds:
-        b.rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui")
+        if left:
+            b.rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui" + _lobby_note(lobbies, a_end, b_start))
+        else:
+            b.rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui (o mesmo mapa recomeçou do round 1, "
+                                        "mas o lobby não foi encontrado no vídeo: conferir)")
     rounds = kept + b.rounds
     if len(rounds) > max_rounds:
         rounds[-1].notes.append(f"mapa ficou com {len(rounds)} rounds (máximo {max_rounds}): conferir o remake")

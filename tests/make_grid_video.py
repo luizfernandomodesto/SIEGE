@@ -7,9 +7,11 @@
 - round 1 da partida 1 usa os banners reais dos prints;
 - placar depois de cada round e a tela entre rounds ("ROUND N" + placar +
   "NO BAN PHASE"/"ROLE SWAP"), que NÃO pode ser contada como round;
+- entre as partidas, a tela de lobby (print real);
 - casos difíceis: round com WON/LOST e motivo ilegíveis em todas as telas
   (só o placar resolve), round sem banner em nenhuma tela (a reanálise acha
-  o placar) e uma tela que travou num round.
+  o placar), uma tela que travou num round e o último round de uma partida
+  lido como "ROUND 1" em todas as telas (sem lobby antes: não é remake).
 
     python tests/make_grid_video.py saida.mp4
 """
@@ -39,6 +41,7 @@ MATCHES = [("Villa", "WLLLLLWWLLWW"), ("Clubhouse", "LWWLWLW"), ("Kafe", "WWLW")
 UNREADABLE = {(1, 5)}     # todas as telas: verbo encoberto, motivo neutro, sem brilho
 NO_BANNER = {(2, 3)}      # nenhuma tela mostra o banner (só o placar)
 FROZEN = {(1, 8): 3}      # (partida, round): tela que travou e não mostra o banner
+READ_AS_ONE = {(2, 7)}    # banner do round 7 aparece como "ROUND 1" (número mal lido)
 
 OFFSETS = [0.0, 2.0, 4.0, 1.0, 3.0]
 COLORS = [(synth.CYAN, synth.RED), (synth.PURPLE, synth.LIME), (synth.ORANGE, synth.PURPLE),
@@ -68,13 +71,14 @@ def build_schedule():
             if i < len(pattern):
                 add(INTRO_S, "intro", round=i + 1, us=us, them=them, bg=i + m + 1,
                     text="ROLE SWAP" if i + 1 == 7 else ("BAN PHASE" if i % 3 == 0 else "NO BAN PHASE"))
-        add(MAP_GAP_S, "play", bg=0)
+        add(MAP_GAP_S, "lobby", bg=0)
     return segs, t
 
 
 def main(path: str) -> None:
     bgs = synth.backgrounds()
     real_won = [synth.load(f"won_round1_pov{k}.jpg") for k in range(5)]
+    lobby = synth.load("lobby_custom_game.png")
     segs, total = build_schedule()
     starts = [s[0] for s in segs]
     cache: dict = {}
@@ -96,11 +100,13 @@ def main(path: str) -> None:
             elif (m, i) == (1, 1):
                 img = real_won[tile]
             else:
-                img = synth.draw_banner(bg, d["won"], i, own=own, enemy=enemy,
+                img = synth.draw_banner(bg, d["won"], 1 if (m, i) in READ_AS_ONE else i, own=own, enemy=enemy,
                                         hide_verb=(m, i) in UNREADABLE, neutral_reason=(m, i) in UNREADABLE,
                                         glow=(m, i) not in UNREADABLE)
         elif kind == "score":
             img = synth.draw_scoreboard(bg, d["us"], d["them"], d["map"], own=own, enemy=enemy, history=d["history"])
+        elif kind == "lobby":
+            img = lobby
         elif kind == "intro":
             img = synth.draw_intro(bg, d["round"], d["us"], d["them"], own=own, enemy=enemy, big_text=d["text"])
         else:
