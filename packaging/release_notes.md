@@ -1,5 +1,13 @@
 ## Novidades nesta versão
 
+- **Remake só da 2ª metade.** Depois da troca de lado (round 6), o jogo recriado costuma refazer
+  só a 2ª metade: no "vs WC - 7/30" o Kafe parou no começo do round 9, voltou 1-1 (rounds 7 e 8
+  refeitos) e o round 3 do jogo novo era o round 9. Antes o programa achava que era a mesma partida
+  separada por engano e perdia os rounds 9 a 12; agora eles entram como rounds 9-12, com REMAKE
+  marcado e o lobby no relatório.
+
+### Versão 0.8.4
+
 - **Replay/highlight na tela não vira round.** Quando um jogador assiste a um highlight (até do
   mesmo jogo), os banners dele eram contados: no "vs WC - 7/30" isso criou um "Mapa 3" que não
   existe e um REMAKE falso no Border. Agora banner de outro round a menos de 1 minuto de outro

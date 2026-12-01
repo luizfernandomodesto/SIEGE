@@ -696,3 +696,61 @@ def test_two_live_rounds_are_never_that_close():
     # vídeo de uma POV só (todo banner numa tela só): a regra não se aplica
     single = group_detections(_banner(1000, 5, WIN) + _banner(1020, 6, LOSS) + _banner(1200, 7, WIN))
     assert len(drop_unlive(single)[0]) == 3
+
+
+# ---------------------------------------------------------------- remake só da 2ª metade
+
+def _kafe_half_remake(new_results="WLWL", reenacted=False, intro_score=(1, 1), lobbies=(2332.0,)):
+    """"vs WC - 7/30", Kafe (conferido pelo analista): 8 rounds jogados (L W L W L W L W),
+    nosso time saiu no começo do round 9 (sem round falso), lobby em 38:49 e o jogo
+    recriado volta com 1-1 em 39:55: refez só os rounds 7 e 8 (a 2ª metade) e o
+    round N do jogo novo é o round 6+N, indo só até o 6."""
+    played = "LWLWLWLW"
+    times = [496, 760, 1047, 1319, 1556, 1732, 1982, 2200]
+    dets, scores = [], []
+    for n, (t, res) in enumerate(zip(times, played), start=1):
+        for tile in range(3):
+            dets += _banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=tile)
+        if n < len(played):
+            scores.append(ScoreObs(t + 11, played[:n].count(WIN), played[:n].count(LOSS), "Kafe", kind="intro"))
+    if reenacted:   # os dois rounds refeitos às pressas também apareceram
+        for k, t in ((1, 2350), (2, 2380)):
+            res = played[5 + k]
+            dets += sum((_banner(t + tile, k, res, tile=tile) for tile in range(3)), [])
+    scores.append(ScoreObs(2395, *intro_score, "Kafe", kind="intro"))          # "ROUND 3 / 1 | 1"
+    t = 2650
+    us, them = intro_score
+    for k, res in enumerate(new_results, start=3):
+        dets += sum((_banner(t + tile, k, res, tile=tile) for tile in range(3)), [])
+        us, them = us + (res == WIN), them + (res == LOSS)
+        scores.append(ScoreObs(t + 8, us, them, "Kafe", tile=1))
+        t += 230
+    return build_rounds(dets, scores, max_rounds=12, lobbies=list(lobbies))
+
+
+def test_half_remake_after_the_side_swap():
+    maps = _kafe_half_remake()
+    assert letters(maps) == ["LWLWLWLW" + "WLWL"]
+    kafe = maps[0]
+    assert kafe.name == "Kafe" and kafe.remake and len(kafe.rounds) == 12
+    assert "só com a 2ª metade" in kafe.rounds[8].notes[0] and "lobby no vídeo em" in kafe.rounds[8].notes[0]
+    assert [ev.round_no for ev in kafe.rounds] == list(range(1, 13))
+    assert not any(ev.before_recording for ev in kafe.rounds)
+    assert kafe.rounds[-1].score_after == (6, 6)
+
+
+def test_half_remake_with_the_redone_rounds_visible():
+    # Os rounds 1 e 2 do jogo novo (refazendo o 7 e o 8) também foram lidos: não contam de novo.
+    maps = _kafe_half_remake(reenacted=True)
+    assert letters(maps) == ["LWLWLWLW" + "WLWL"]
+    redone = [ev for ev in maps[0].discarded if "refeito no remake" in ev.notes[0]]
+    assert len(redone) == 2
+
+
+def test_score_of_the_recreated_game_decides_half_or_full_restart():
+    # O jogo novo voltou 0-2 no "ROUND 3": não bate com os rounds 7-8 (L W), então
+    # não é remake da 2ª metade. Seria recomeço do zero, mas 8 + 6 passa de 12:
+    # fica como antes (juntado e marcado para conferir).
+    maps = _kafe_half_remake(new_results="WL", intro_score=(0, 2))
+    assert not any("só com a 2ª metade" in n for ev in maps[0].rounds for n in ev.notes)
+    assert maps[0].remake

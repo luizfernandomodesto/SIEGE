@@ -95,6 +95,14 @@ renumerado, sem REMAKE e sem descartar nada. Exceção: partida nova depois de
 mais de 7 minutos sem nenhum banner é aceita mesmo sem ver o lobby (troca de
 mapa). Para voltar ao comportamento antigo: `--sem-lobby`.
 
+**Remake só da 2ª metade.** Os lados trocam depois do round 6. Com remake
+depois disso, o jogo novo costuma recriar só a 2ª metade: refaz às pressas os
+rounds já jogados dela (ex.: o 7 e o 8, voltando a 1-1) e segue, e o round N do
+jogo novo é o round 6+N (vai só até o 6). O programa trata assim todo remake
+depois do round 6, a menos que o placar do jogo novo desminta (não bata com os
+rounds já jogados da 2ª metade). Os rounds refeitos não contam de novo: vale o
+resultado original, e eles ficam em "Descartados".
+
 **Remake sem round falso.** Se os jogadores saem no começo de um round e nenhum
 banner falso aparece, a prova do remake é a tela "ROUND N" com o mesmo placar
 aparecendo de novo, com o lobby no meio: o round N recomeçou.
