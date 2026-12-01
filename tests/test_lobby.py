@@ -67,3 +67,12 @@ def test_words_in_the_wrong_place_are_not_the_lobby():
     lines = [_line("BACK", 0.5, 0.55), _line("CUSTOMGAME", 0.45, 0.2),
              _line("YOURTEAM", 0.2, 0.3), _line("ENEMYTEAM", 0.8, 0.3)]
     assert not is_lobby(lobby_marks(lines, 1000, 320))
+
+
+def test_spawn_selection_screen_is_not_the_lobby(reader):
+    """Print real do "11-4 faze" em 2:05:28 (escolha de spawn, com o mapa ao fundo e a
+    aba "OPERATORS"). A 0.8.1 achou que era lobby e marcou REMAKE no Banco."""
+    img = cv2.imread(os.path.join(DATA, "grid_spawn_select_2-5.webp"))
+    tiles = [img[y:y + h, x:x + w] for x, y, w, h in find_tiles(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))]
+    assert len(tiles) == 5
+    assert not any(read_lobby(reader, tile) for tile in tiles)
