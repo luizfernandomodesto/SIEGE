@@ -299,10 +299,15 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12,
     número que volta para trás sem lobby no meio é leitura errada, não partida nova.
     """
     events = sorted(events, key=lambda e: e.t_start)
+    kept = []
     for ev in events:
         if ev.round_no is not None and ev.round_no > max_rounds:
+            if ev.result == UNKNOWN:
+                continue   # "ROUND 13" sem WON/LOST numa partida de 12: não é banner de resultado
             ev.notes.append(f"número lido como {ev.round_no} (acima de {max_rounds})")
             ev.round_no = None
+        kept.append(ev)
+    events = kept
     maps: list[list[RoundEvent]] = []
     current: list[RoundEvent] = []
     prev_no = 0

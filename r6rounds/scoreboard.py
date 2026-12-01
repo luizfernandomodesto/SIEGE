@@ -314,6 +314,27 @@ def _side_numbers(reader: BannerReader, glyphs: list[tuple[np.ndarray, float]], 
     return numbers
 
 
+def _text_numbers(reader: BannerReader, region: np.ndarray, left_side: bool, limit: int = 15) -> list[int]:
+    """Números de um lado do placar lendo o trecho inteiro com o reconhecedor de texto.
+
+    Serve quando o dígito está num quadro claro (pouco contraste) e não sai
+    como caractere isolado. O ícone do lado de fora às vezes vira "1", "4" ou
+    "X" no texto ("X1", "14", "31"), mas o dígito do placar é sempre o mais
+    perto do centro: é ele que vale (e, para placar de 2 dígitos, os dois).
+    """
+    if region.size == 0 or region.shape[1] < 4:
+        return []
+    text, _ = reader.recognize(region)
+    digits = [c for c in normalize(text).translate(_DIGIT_FIX) if c.isdigit()]
+    if not digits:
+        return []
+    if left_side:
+        options = [digits[-1]] + (["".join(digits[-2:])] if len(digits) >= 2 else [])
+    else:
+        options = [digits[0]] + (["".join(digits[:2])] if len(digits) >= 2 else [])
+    return [n for n in dict.fromkeys(int(o) for o in options) if n <= limit]
+
+
 def _round_numbers(reader: BannerReader, line: OcrLine, image: np.ndarray) -> list[int]:
     """Números possíveis do "ROUND N": o do texto do OCR e os dos últimos caracteres da linha.
 
@@ -383,6 +404,23 @@ def read_round_intro(reader: BannerReader, lines: list[OcrLine], image: np.ndarr
     right = [(img, asp) for a, b, img, asp in glyphs if (a + b) / 2 >= center]
     us_options = _side_numbers(reader, left, left_side=True)
     them_options = _side_numbers(reader, right, left_side=False)
+    found = _match_score(round_options, us_options, them_options)
+    if found is not None:
+        return found
+    # Segunda tentativa: cada lado lido como texto, a partir do centro (o
+    # "ROUND N" fica centralizado em cima da divisão do placar).
+    mid = int(round(round_line.cx))
+    ty0 = int(max(0, labels_top - 0.3 * h))
+    ty1 = int(max(ours.bottom, theirs.bottom) + 0.3 * h)
+    us_options = list(dict.fromkeys(us_options + _text_numbers(
+        reader, image[ty0:ty1, int(max(0, x0)):mid], left_side=True)))
+    them_options = list(dict.fromkeys(them_options + _text_numbers(
+        reader, image[ty0:ty1, mid:int(x1)], left_side=False)))
+    return _match_score(round_options, us_options, them_options)
+
+
+def _match_score(round_options: list[int], us_options: list[int], them_options: list[int]) -> RoundIntro | None:
+    """A primeira combinação em que o placar fecha com o round: nós + eles = N - 1."""
     for n in round_options:
         for us in us_options:
             for them in them_options:

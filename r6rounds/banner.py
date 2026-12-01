@@ -209,6 +209,21 @@ def team_side(text: str) -> tuple[str | None, float]:
     return (WIN, ours) if ours > theirs else (LOSS, theirs)
 
 
+def _team_row_below(lines: list["OcrLine"], main: "OcrLine") -> bool:
+    """Tela entre rounds: embaixo do "ROUND N" vem a linha do placar, com
+    "YOUR TEAM" à esquerda e "ENEMY TEAM" à direita, lado a lado. Nenhum banner
+    de resultado tem isso (embaixo dele vem um motivo só, centralizado)."""
+    below = [ln for ln in lines if ln is not main and ln.top >= main.bottom - 0.3 * main.height]
+    ours = [ln for ln in below if team_side(ln.text)[0] == WIN and ln.cx < main.cx]
+    theirs = [ln for ln in below if team_side(ln.text)[0] == LOSS and ln.cx > main.cx]
+    for a in ours:
+        for b in theirs:
+            same_row = abs((a.top + a.bottom) - (b.top + b.bottom)) / 2 <= 0.7 * max(a.height, b.height)
+            if same_row and a.right <= main.cx <= b.left:
+                return True
+    return False
+
+
 # Motivos de fim de round que só acontecem de um lado.
 _REASONS = ((WIN, "ENEMIESELIMINATED"), (LOSS, "YOURTEAMHASBEENELIMINATED"))
 
@@ -294,6 +309,11 @@ def interpret(lines: list[OcrLine], image: np.ndarray) -> Reading | None:
     if any(_BETWEEN_ROUNDS_RE.search(ln.norm) for ln in lines):
         return None
     if main.height < 0.8 * max(ln.height for ln in lines):
+        return None
+    # Sem WON/LOST e com a linha "YOUR TEAM a | b ENEMY TEAM" embaixo: é a tela
+    # entre rounds (às vezes sem o texto grande da fase de ban, ou com ele ainda
+    # escondido atrás do placar).
+    if verb is None and _team_row_below(lines, main):
         return None
 
     def overlaps(line: OcrLine) -> bool:

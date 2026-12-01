@@ -502,3 +502,45 @@ def test_lobby_is_searched_only_where_the_numbering_goes_back():
     dets = _video(pattern, "LW")
     (lo, hi), = lobby_suspects(dets)
     assert 30 + 5 * ROUND_S < lo < hi < 30 + 6 * ROUND_S + 400
+
+
+# ---------------------------------------------------------------- live real "11-4 faze" (0.7.1)
+
+def test_real_live_faze_three_maps_without_remake():
+    """Execução real da 0.7.1: as telas entre rounds sem "NO BAN PHASE" foram
+    lidas como banner "ROUND N" e cada round apareceu duas vezes (REMAKE falso
+    em quase todo round). Agora essas telas dão só o placar. Covil começou no
+    0-3; nenhum dos três mapas teve remake (conferido pelo analista)."""
+    truth = ["LLLWWWWLLWWW", "LWLWLWWLLLWL", "LLWWLLLLLLL"]
+    names = ["Lair", "Fortress", "Bank"]
+    banners = [
+        [(190, 4), (646, 6), (960, 7), (1407, 9), (1957, 11), (2202, 12)],
+        [(2749, 1), (3049, 2), (3297, 3), (3563, 4), (3795, 5), (4424, 7), (4672, 8), (4911, 9), (5150, 10),
+         (5353, 11), (5560, 12)],
+        [(6059, 1), (6339, 2), (6562, 3), (6814, 4), (7040, 5), (7214, 6), (7678, 8), (7859, 9), (8118, 10),
+         (8348, 11)],
+    ]
+    intros = [   # (segundo, round N da tela): placar depois do round N-1
+        [(201, 5), (423, 6), (970, 8), (1199, 9), (1418, 10), (1968, 12), (2213, 13)],
+        [(2760, 2), (3308, 4), (3806, 6), (4150, 7), (4434, 8), (4922, 10), (5160, 11), (5363, 12)],
+        [(6070, 2), (6350, 3), (7224, 7), (7523, 8), (7870, 10), (8129, 11)],
+    ]
+    dets, scores = [], []
+    for pattern, name, bans, ints in zip(truth, names, banners, intros):
+        for t, n in bans:
+            res = pattern[n - 1]
+            for tile in range(3):
+                dets += _banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'",
+                                tile=tile, frames=2)
+        for t, n in ints:
+            played = pattern[:n - 1]
+            scores.append(ScoreObs(t, played.count(WIN), played.count(LOSS), tile=0, kind="intro"))
+        last_t, last_n = bans[-1]
+        played = pattern[:last_n]
+        scores.append(ScoreObs(last_t + 8, played.count(WIN), played.count(LOSS), name, tile=1))
+    for lobbies in (None, [2450.0, 5800.0]):
+        maps = build_rounds(list(dets), list(scores), max_rounds=12, lobbies=lobbies)
+        assert letters(maps) == truth
+        assert [m.name for m in maps] == names
+        assert not any(m.remake or m.discarded for m in maps)
+        assert all(ev.before_recording for ev in maps[0].rounds[:3])

@@ -61,8 +61,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    comparada com outros rounds da mesma tela.
 5. **Confere tudo pelo placar**: o placar que aparece depois do round e o da
    tela entre rounds ("ROUND 6 / YOUR TEAM 4 | 1 ENEMY TEAM / NO BAN PHASE",
-   ou "ROLE SWAP"), que **não** é contada como round. Diz de que lado o ponto
-   foi somado: se o banner ficou em dúvida, ou nem apareceu, o placar decide.
+   ou "ROLE SWAP"; às vezes sem esse texto grande), que **não** é contada como
+   round: ela é reconhecida pela linha "YOUR TEAM a | b ENEMY TEAM" embaixo do
+   "ROUND N", e nenhum banner de resultado tem isso. O placar diz de que lado
+   o ponto foi somado: se o banner ficou em dúvida, ou nem apareceu, o placar decide.
    Se banner e placar discordam, o round vai para "Conferir".
 6. Separa as partidas (o round volta para 1; uma partida tem no máximo 12
    rounds, dá para mudar em "Máx. rounds por partida"), lê o nome do mapa no placar e,

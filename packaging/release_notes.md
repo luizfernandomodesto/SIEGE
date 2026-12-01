@@ -1,5 +1,11 @@
 ## Novidades nesta versão
 
+- **Corrige o REMAKE falso em quase todo round.** Em algumas lives a tela entre rounds
+  ("ROUND 6 / YOUR TEAM 2 | 3 ENEMY TEAM") aparece sem o texto grande "NO BAN PHASE" (ou com ele
+  escondido atrás do placar), e ela era lida como banner de resultado: cada round aparecia duas
+  vezes e o programa achava que a partida tinha sido recriada. Agora essa tela é reconhecida pela
+  linha "YOUR TEAM … ENEMY TEAM" embaixo do "ROUND N" e serve só para ler o placar (inclusive
+  quando o número do inimigo fica num quadro claro).
 - **Menos REMAKE falso.** Remake (e partida nova) agora exige a tela de lobby no vídeo entre os
   rounds. Onde a numeração volta para trás, o programa procura o lobby só naquele trecho; se ele
   não aparece, foi número de round mal lido (ex.: "ROUND 11" lido como "ROUND 1"): o round é

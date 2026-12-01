@@ -1,8 +1,14 @@
-"""Recortes reais da primeira execução no vídeo "11 - 4 - CAG", conferidos com o gabarito.
+"""Recortes reais de execuções em lives de verdade, conferidos pelo analista.
+
+real_run1: primeira execução no vídeo "11 - 4 - CAG" (telas entre rounds com
+           "NO BAN PHASE" / "ROLE SWAP" bem visíveis).
+real_run2: execução da 0.7.1 no vídeo "11-4 faze": telas entre rounds SEM o
+           texto grande (ou com ele escondido atrás do placar), que foram lidas
+           como banner "ROUND N" e geraram REMAKE falso em quase todo round.
 
 banner_roundNN_R_*.jpg   banner de resultado do round NN (R = W ou L)
 intro_roundNN_A-B_*.jpg  tela entre rounds antes do round NN, com placar A-B
-                         (fase de ban / troca de lado: NÃO é resultado de round)
+                         (NÃO é resultado de round)
 
 São recortes da faixa do banner (OCR_BAND) de uma tela da grade em 720p.
 """
@@ -17,9 +23,9 @@ import pytest
 from r6rounds.banner import interpret
 from r6rounds.scoreboard import read_round_intro
 
-DATA = os.path.join(os.path.dirname(__file__), "data", "real_run1")
-BANNERS = sorted(glob.glob(os.path.join(DATA, "banner_*.jpg")))
-INTROS = sorted(glob.glob(os.path.join(DATA, "intro_*.jpg")))
+DATA = os.path.join(os.path.dirname(__file__), "data")
+BANNERS = sorted(glob.glob(os.path.join(DATA, "real_run[12]", "banner_*.jpg")))
+INTROS = sorted(glob.glob(os.path.join(DATA, "real_run[12]", "intro_*.jpg")))
 
 
 @pytest.fixture(scope="module")
@@ -62,4 +68,4 @@ def test_between_rounds_screen_gives_the_score(reader):
             # quando lê, tem que ler certo (a soma confere com o round)
             assert (intro.round_no, intro.us, intro.them) == (n, us, them), path
             good.append(path)
-    assert len(good) >= len(INTROS) - 1
+    assert len(good) >= len(INTROS) - 2
