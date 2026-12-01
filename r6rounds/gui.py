@@ -1,4 +1,4 @@
-"""Janela do programa: cola o link, clica em Analisar, copia o W/L de cada partida."""
+"""Janela do programa: uma fila de vídeos (como uma tabela) e o W/L de cada partida."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import sys
 import threading
 import traceback
 import webbrowser
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import tkinter as tk
@@ -32,6 +33,9 @@ BROWSERS = [
 QUALITIES = ["720", "1080", "480"]
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+
+# Situação de cada linha da fila
+NEW, QUEUED, RUNNING, DONE, FAILED = "novo", "fila", "rodando", "pronto", "erro"
 
 
 def _config_path() -> Path:
@@ -67,17 +71,37 @@ def open_path(path: Path) -> None:
         webbrowser.open(path.resolve().as_uri())
 
 
+@dataclass
+class QueueRow:
+    """Uma linha da tabela: um vídeo da fila."""
+
+    id: int
+    link: tk.StringVar
+    start: tk.StringVar
+    end: tk.StringVar
+    status: tk.StringVar
+    widgets: list = field(default_factory=list)
+    state: str = NEW
+    error: str | None = None
+    result: object | None = None
+    result_frame: object | None = None
+
+
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.queue: queue.Queue = queue.Queue()
+        self.queue: queue.Queue = queue.Queue()     # mensagens do trabalho -> janela
+        self.jobs: queue.Queue = queue.Queue()      # janela -> trabalho (próximo vídeo)
         self.worker: threading.Thread | None = None
-        self.result = None
         self.reader = None
+        self.rows: list[QueueRow] = []
+        self.next_row_id = 1
+        self.current: QueueRow | None = None
+        self.cookies_path: str | None = None
         cfg = _load_config()
 
         root.title(f"R6 Rounds {__version__}")
-        root.minsize(640, 560)
+        root.minsize(900, 700)
         try:
             if IS_WINDOWS and (ASSETS / "r6rounds.ico").exists():
                 root.iconbitmap(default=str(ASSETS / "r6rounds.ico"))
@@ -90,8 +114,11 @@ class App:
             style.theme_use("vista")
         style.configure("Title.TLabel", font=("Segoe UI", 15, "bold"))
         style.configure("Muted.TLabel", foreground="#6e6e73")
+        style.configure("Head.TLabel", foreground="#6e6e73", font=("Segoe UI", 9, "bold"))
         style.configure("Map.TLabel", font=("Segoe UI", 10, "bold"))
         style.configure("Run.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 6))
+        style.configure("Ok.TLabel", foreground="#1f9d55")
+        style.configure("Err.TLabel", foreground="#d64545")
 
         main = ttk.Frame(root, padding=16)
         main.pack(fill="both", expand=True)
@@ -104,129 +131,236 @@ class App:
         self.update_button = ttk.Button(header, text="Verificar atualização",
                                         command=lambda: self.check_updates(manual=True))
         self.update_button.grid(row=0, column=1, sticky="e")
-        ttk.Label(main, text="Cole o link da live (grade do Discord ou POV) e clique em Analisar.",
-                  style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 12))
+        ttk.Label(main, text="Cole os links das lives (grade do Discord ou POV). Use o + para pôr mais vídeos "
+                             "na fila; eles são analisados um depois do outro.",
+                  style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 10))
 
+        # ---- fila (tabela) ----
+        table_box = ttk.LabelFrame(main, text="Fila de vídeos", padding=(10, 6))
+        table_box.grid(row=2, column=0, sticky="ew")
+        table_box.columnconfigure(0, weight=1)
+        self.table = ttk.Frame(table_box)
+        self.table.grid(row=0, column=0, sticky="ew")
+        self.table.columnconfigure(1, weight=1)
+        for col, (text, width) in enumerate([("#", 3), ("Link do YouTube ou arquivo", 0), ("", 0),
+                                             ("Início", 0), ("Fim", 0), ("Situação", 0), ("", 0)]):
+            ttk.Label(self.table, text=text, style="Head.TLabel").grid(row=0, column=col, sticky="w", padx=2)
+        self.add_button = ttk.Button(table_box, text="+  Adicionar vídeo", command=self.add_row)
+        self.add_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.add_row(cfg.get("last_link", "") if cfg.get("last_link") else "")
+
+        # ---- opções (valem para a fila toda) ----
         form = ttk.Frame(main)
-        form.grid(row=2, column=0, sticky="ew")
-        form.columnconfigure(1, weight=1)
-
-        ttk.Label(form, text="Link do YouTube ou arquivo:").grid(row=0, column=0, sticky="w", padx=(0, 8))
-        self.link = tk.StringVar(value=cfg.get("last_link", ""))
-        entry = ttk.Entry(form, textvariable=self.link)
-        entry.grid(row=0, column=1, sticky="ew")
-        ttk.Button(form, text="Arquivo...", command=self.pick_file).grid(row=0, column=2, padx=(6, 0))
-        entry.focus_set()
-
-        ttk.Label(form, text="Vídeo privado?").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=(8, 0))
+        form.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        ttk.Label(form, text="Vídeo privado?").grid(row=0, column=0, sticky="w", padx=(0, 8))
         saved = cfg.get("browser", BROWSERS[0][0])
         self.browser = tk.StringVar(value=saved if saved in dict(BROWSERS) else BROWSERS[0][0])
         ttk.Combobox(form, textvariable=self.browser, values=[b[0] for b in BROWSERS], state="readonly",
-                     width=46).grid(row=1, column=1, sticky="w", pady=(8, 0))
-
+                     width=46).grid(row=0, column=1, sticky="w")
         extra = ttk.Frame(form)
-        extra.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Label(extra, text="Trecho (opcional):  início").pack(side="left")
-        self.start = tk.StringVar()
-        ttk.Entry(extra, textvariable=self.start, width=9).pack(side="left", padx=(4, 8))
-        ttk.Label(extra, text="fim").pack(side="left")
-        self.end = tk.StringVar()
-        ttk.Entry(extra, textvariable=self.end, width=9).pack(side="left", padx=(4, 16))
+        extra.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(extra, text="Qualidade").pack(side="left")
         self.quality = tk.StringVar(value=cfg.get("quality", "720"))
         ttk.Combobox(extra, textvariable=self.quality, values=QUALITIES, state="readonly",
                      width=6).pack(side="left", padx=(4, 16))
         ttk.Label(extra, text="Máx. rounds por partida").pack(side="left")
         self.max_rounds = tk.StringVar(value=str(cfg.get("max_rounds", 12)))
-        ttk.Spinbox(extra, textvariable=self.max_rounds, from_=1, to=30, width=4).pack(side="left", padx=(4, 0))
-
+        ttk.Spinbox(extra, textvariable=self.max_rounds, from_=1, to=30, width=4).pack(side="left", padx=(4, 16))
         self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
-        ttk.Checkbutton(form, text="Apagar o vídeo baixado no final (economiza espaço)",
-                        variable=self.delete_video).grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(extra, text="Apagar o vídeo baixado no final (economiza espaço)",
+                        variable=self.delete_video).pack(side="left")
 
+        # ---- ações ----
         actions = ttk.Frame(main)
-        actions.grid(row=3, column=0, sticky="ew", pady=(14, 6))
+        actions.grid(row=4, column=0, sticky="ew", pady=(12, 4))
         actions.columnconfigure(1, weight=1)
-        self.run_button = ttk.Button(actions, text="Analisar", style="Run.TButton", command=self.start_job)
+        self.run_button = ttk.Button(actions, text="Analisar fila", style="Run.TButton", command=self.start_queue)
         self.run_button.grid(row=0, column=0)
         self.progress = ttk.Progressbar(actions, mode="determinate", maximum=100)
         self.progress.grid(row=0, column=1, sticky="ew", padx=(12, 0))
         self.status = tk.StringVar(value="Pronto.")
-        ttk.Label(main, textvariable=self.status, style="Muted.TLabel").grid(row=4, column=0, sticky="w")
+        ttk.Label(main, textvariable=self.status, style="Muted.TLabel").grid(row=5, column=0, sticky="w")
 
-        self.log_box = ScrolledText(main, height=9, font=("Consolas", 9), state="disabled", wrap="word")
-        self.log_box.grid(row=5, column=0, sticky="nsew", pady=(6, 10))
-        main.rowconfigure(5, weight=1)
+        self.log_box = ScrolledText(main, height=6, font=("Consolas", 9), state="disabled", wrap="word")
+        self.log_box.grid(row=6, column=0, sticky="nsew", pady=(6, 8))
 
-        self.results = ttk.LabelFrame(main, text="Resultado", padding=10)
-        self.results.grid(row=6, column=0, sticky="ew")
-        self.results.columnconfigure(1, weight=1)
-        ttk.Label(self.results, text="As partidas aparecem aqui no final da análise.",
-                  style="Muted.TLabel").grid(row=0, column=0, sticky="w")
+        # ---- resultados (rolável, um bloco por vídeo) ----
+        results_box = ttk.LabelFrame(main, text="Resultados", padding=(8, 6))
+        results_box.grid(row=7, column=0, sticky="nsew")
+        main.rowconfigure(7, weight=1)
+        results_box.columnconfigure(0, weight=1)
+        results_box.rowconfigure(0, weight=1)
+        canvas = tk.Canvas(results_box, highlightthickness=0, height=180)
+        scroll = ttk.Scrollbar(results_box, orient="vertical", command=canvas.yview)
+        self.results = ttk.Frame(canvas)
+        self.results.columnconfigure(0, weight=1)
+        self.results.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        window = canvas.create_window((0, 0), window=self.results, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+        canvas.configure(yscrollcommand=scroll.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.results_hint = ttk.Label(self.results, text="As partidas de cada vídeo aparecem aqui quando ele "
+                                                         "termina.", style="Muted.TLabel")
+        self.results_hint.grid(row=0, column=0, sticky="w")
 
         root.after(100, self.poll)
         if FROZEN and cfg.get("auto_update", True):
             root.after(1500, lambda: self.check_updates(manual=False))
 
-    # ------------------------------------------------------------- ações
+    # ------------------------------------------------------------- tabela da fila
 
-    def pick_file(self) -> None:
+    def add_row(self, link: str = "") -> QueueRow:
+        row = QueueRow(self.next_row_id, tk.StringVar(value=link), tk.StringVar(), tk.StringVar(),
+                       tk.StringVar(value=""))
+        self.next_row_id += 1
+        self.rows.append(row)
+        r = len(self.rows)
+        number = ttk.Label(self.table, text=str(r))
+        entry = ttk.Entry(self.table, textvariable=row.link)
+        file_button = ttk.Button(self.table, text="Arquivo...", width=9, command=lambda: self.pick_file(row))
+        start = ttk.Entry(self.table, textvariable=row.start, width=8)
+        end = ttk.Entry(self.table, textvariable=row.end, width=8)
+        status = ttk.Label(self.table, textvariable=row.status, width=22, cursor="hand2")
+        status.bind("<Button-1>", lambda _e: self.show_row_error(row))
+        remove = ttk.Button(self.table, text="✕", width=3, command=lambda: self.remove_row(row))
+        row.widgets = [number, entry, file_button, start, end, status, remove]
+        # Vídeo colado enquanto a fila roda: entra no fim da fila na hora.
+        row.link.trace_add("write", lambda *_: self._auto_queue(row))
+        self._grid_rows()
+        self._auto_queue(row)
+        entry.focus_set()
+        return row
+
+    def _grid_rows(self) -> None:
+        for r, row in enumerate(self.rows, start=1):
+            for col, widget in enumerate(row.widgets):
+                widget.grid(row=r, column=col, sticky="ew" if col == 1 else "w", padx=2, pady=2)
+            row.widgets[0].configure(text=str(r))
+
+    def _auto_queue(self, row: QueueRow) -> None:
+        if self.busy() and row.state == NEW and row.link.get().strip():
+            self.set_row_state(row, QUEUED)
+
+    def remove_row(self, row: QueueRow) -> None:
+        if row.state == RUNNING:
+            return
+        for widget in row.widgets:
+            widget.destroy()
+        if row.result_frame is not None:
+            row.result_frame.destroy()
+        self.rows.remove(row)
+        if not self.rows:
+            self.add_row()
+        self._grid_rows()
+
+    def set_row_state(self, row: QueueRow, state: str, text: str | None = None) -> None:
+        row.state = state
+        labels = {NEW: "", QUEUED: "Na fila", RUNNING: "Começando...", DONE: "Pronto ✓", FAILED: "Erro ✗ (clique)"}
+        row.status.set(text if text is not None else labels[state])
+        editable = state in (NEW, QUEUED, FAILED, DONE)
+        for widget in row.widgets[1:5]:
+            widget.configure(state="normal" if editable else "disabled")
+        row.widgets[6].configure(state="disabled" if state == RUNNING else "normal")
+        row.widgets[5].configure(style="Ok.TLabel" if state == DONE else "Err.TLabel" if state == FAILED else "TLabel")
+
+    def show_row_error(self, row: QueueRow) -> None:
+        if row.state == FAILED and row.error:
+            messagebox.showerror("R6 Rounds", row.error)
+
+    def pick_file(self, row: QueueRow) -> None:
         path = filedialog.askopenfilename(
             title="Escolha o vídeo",
             filetypes=[("Vídeos", "*.mp4 *.mkv *.webm *.mov *.avi *.flv"), ("Todos os arquivos", "*.*")],
         )
         if path:
-            self.link.set(path)
+            row.link.set(path)
+
+    # ------------------------------------------------------------- execução
 
     def log(self, text: str) -> None:
         self.queue.put(("log", text))
 
-    def start_job(self) -> None:
-        link = self.link.get().strip().strip('"')
-        if not link:
-            messagebox.showinfo("R6 Rounds", "Cole o link do vídeo do YouTube (ou escolha um arquivo).")
-            return
-        from .video import parse_time
+    def busy(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
 
-        try:
-            start, end = parse_time(self.start.get()), parse_time(self.end.get())
-        except ValueError:
-            messagebox.showerror("R6 Rounds", "Trecho inválido. Use por exemplo 53:00 ou 1:40:00.")
+    def start_queue(self) -> None:
+        if self.busy():
             return
+        pending = [r for r in self.rows if r.link.get().strip() and r.state != DONE]
+        if not pending:
+            if any(r.state == DONE for r in self.rows) and messagebox.askyesno(
+                    "R6 Rounds", "Todos os vídeos da fila já foram analisados. Analisar de novo?"):
+                pending = [r for r in self.rows if r.link.get().strip()]
+            else:
+                if not any(r.link.get().strip() for r in self.rows):
+                    messagebox.showinfo("R6 Rounds", "Cole o link de pelo menos um vídeo (ou escolha um arquivo).")
+                return
         browser = dict(BROWSERS).get(self.browser.get())
-        cookies = None
+        self.cookies_path = None
         if browser == COOKIES_FILE:
-            browser = None
-            cookies = filedialog.askopenfilename(
+            self.cookies_path = filedialog.askopenfilename(
                 title="Arquivo cookies.txt exportado do navegador (logado no YouTube)",
                 initialfile=_load_config().get("cookies_file", ""),
                 filetypes=[("cookies.txt", "*.txt"), ("Todos os arquivos", "*.*")],
             )
-            if not cookies:
+            if not self.cookies_path:
                 return
-            _save_config({"cookies_file": cookies})
-        try:
-            max_rounds = int(self.max_rounds.get())
-            assert 1 <= max_rounds <= 30
-        except (ValueError, AssertionError):
+            _save_config({"cookies_file": self.cookies_path})
+        if self._max_rounds() is None:
             messagebox.showerror("R6 Rounds", "Máx. rounds por partida deve ser um número entre 1 e 30.")
             return
-        _save_config({"last_link": link, "browser": self.browser.get(), "quality": self.quality.get(),
-                      "delete_video": self.delete_video.get(), "max_rounds": max_rounds})
+        _save_config({"last_link": pending[0].link.get().strip(), "browser": self.browser.get(),
+                      "quality": self.quality.get(), "delete_video": self.delete_video.get(),
+                      "max_rounds": self._max_rounds()})
+        for row in pending:
+            self.set_row_state(row, QUEUED)
         self.run_button.configure(state="disabled")
         self.progress.configure(value=0)
-        self.clear_results()
-        self.log_box.configure(state="normal")
-        self.log_box.delete("1.0", "end")
-        self.log_box.configure(state="disabled")
-        self.worker = threading.Thread(
-            target=self.work,
-            args=(link, browser, start, end, int(self.quality.get()), self.delete_video.get(), max_rounds, cookies),
-            daemon=True,
-        )
+        self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
-    def work(self, link, browser, start, end, quality, delete_video, max_rounds=12, cookies=None) -> None:
+    def _max_rounds(self) -> int | None:
+        try:
+            value = int(self.max_rounds.get())
+        except ValueError:
+            return None
+        return value if 1 <= value <= 30 else None
+
+    def _next_job(self) -> None:
+        """Chamado na janela quando o trabalho pede o próximo vídeo da fila."""
+        from .video import parse_time
+
+        self.current = None
+        for row in self.rows:
+            # vídeos adicionados durante a análise também entram, na ordem da tabela
+            if row.state not in (QUEUED, NEW) or not row.link.get().strip():
+                continue
+            try:
+                start, end = parse_time(row.start.get()), parse_time(row.end.get())
+            except ValueError:
+                row.error = "Trecho inválido. Use por exemplo 53:00 ou 1:40:00."
+                self.set_row_state(row, FAILED)
+                continue
+            browser = dict(BROWSERS).get(self.browser.get())
+            job = {
+                "row": row.id, "link": row.link.get().strip().strip('"'), "start": start, "end": end,
+                "browser": None if browser == COOKIES_FILE else browser,
+                "cookies": self.cookies_path if browser == COOKIES_FILE else None,
+                "quality": int(self.quality.get()), "delete_video": self.delete_video.get(),
+                "max_rounds": self._max_rounds() or 12,
+            }
+            self.current = row
+            row.error = None
+            self.set_row_state(row, RUNNING)
+            position = self.rows.index(row) + 1
+            self.status.set(f"Vídeo {position} de {len(self.rows)}: começando...")
+            self.progress.configure(value=0)
+            self.jobs.put(job)
+            return
+        self.jobs.put(None)
+
+    def work(self) -> None:
         from .analyze import Options
         from .job import JobSettings, explain_error, run_job
 
@@ -236,18 +370,35 @@ class App:
                 from .banner import BannerReader
 
                 self.reader = BannerReader()
-            settings = JobSettings(browser=browser, cookies=cookies, max_height=quality, delete_video=delete_video,
-                                   options=Options(start=start, end=end, max_rounds=max_rounds))
-            self.queue.put(("status", "Baixando o vídeo..." if not os.path.exists(link) else "Analisando..."))
-
-            def on_progress(pct: float, label: str) -> None:
-                self.queue.put(("progress", (pct, label)))
-
-            result = run_job(link, self.reader, settings, log=self.log, on_progress=on_progress)
-            self.queue.put(("done", result))
-        except BaseException as exc:  # noqa: BLE001 - mostra qualquer erro na janela
+        except BaseException as exc:  # noqa: BLE001
             self.log(traceback.format_exc())
-            self.queue.put(("error", explain_error(exc)))
+            self.queue.put(("fatal", explain_error(exc)))
+            return
+        while True:
+            self.queue.put(("next_job", None))
+            job = self.jobs.get()
+            if job is None:
+                break
+            self.log(f"\n=== {job['link']} ===")
+            settings = JobSettings(
+                browser=job["browser"], cookies=job["cookies"], max_height=job["quality"],
+                delete_video=job["delete_video"],
+                options=Options(start=job["start"], end=job["end"], max_rounds=job["max_rounds"]),
+            )
+
+            def on_progress(pct: float, label: str, row_id=job["row"]) -> None:
+                self.queue.put(("progress", (row_id, pct, label)))
+
+            try:
+                result = run_job(job["link"], self.reader, settings, log=self.log, on_progress=on_progress)
+                self.queue.put(("row_done", (job["row"], result)))
+            except BaseException as exc:  # noqa: BLE001 - um vídeo com erro não para a fila
+                self.log(traceback.format_exc())
+                self.queue.put(("row_error", (job["row"], explain_error(exc))))
+        self.queue.put(("queue_done", None))
+
+    def _row(self, row_id: int) -> QueueRow | None:
+        return next((r for r in self.rows if r.id == row_id), None)
 
     def poll(self) -> None:
         try:
@@ -258,19 +409,54 @@ class App:
                     self.log_box.insert("end", data.rstrip() + "\n")
                     self.log_box.see("end")
                     self.log_box.configure(state="disabled")
-                    if data.strip().startswith("baixando"):
-                        self.status.set(data.strip().capitalize())
+                    text = data.strip()
+                    if text.startswith("baixando") and self.current is not None:
+                        pct = text.split("...")[-1].split("%")[0].strip()
+                        self.current.status.set(f"Baixando {pct}%")
+                        self.status.set(text.capitalize())
                 elif kind == "status":
                     self.status.set(data)
+                elif kind == "next_job":
+                    self._next_job()
                 elif kind == "progress":
-                    pct, label = data
+                    row_id, pct, label = data
+                    row = self._row(row_id)
+                    word = "Analisando" if label == "varredura" else "Reanalisando"
+                    if row is not None:
+                        row.status.set(f"{word} {pct:.0f}%")
+                        position = self.rows.index(row) + 1
+                        self.status.set(f"Vídeo {position} de {len(self.rows)}: {word.lower()}... {pct:.0f}%")
                     self.progress.configure(value=pct)
-                    self.status.set(f"{'Analisando' if label == 'varredura' else 'Reanalisando trechos'}... {pct:.0f}%")
-                elif kind == "done":
-                    self.show_result(data)
-                elif kind == "error":
+                elif kind == "row_done":
+                    row_id, result = data
+                    row = self._row(row_id)
+                    if row is not None:
+                        row.result = result
+                        self.set_row_state(row, DONE)
+                        self.show_result(row, result)
+                elif kind == "row_error":
+                    row_id, message = data
+                    row = self._row(row_id)
+                    if row is not None:
+                        row.error = message
+                        self.set_row_state(row, FAILED)
+                elif kind == "queue_done":
+                    self.current = None
                     self.run_button.configure(state="normal")
-                    self.status.set("Erro.")
+                    self.progress.configure(value=100)
+                    done = sum(r.state == DONE for r in self.rows)
+                    failed = [r for r in self.rows if r.state == FAILED]
+                    summary = f"Fila terminada: {done} vídeo(s) analisado(s)."
+                    if failed:
+                        summary += f" {len(failed)} com erro (clique em 'Erro' na tabela para ver)."
+                    self.status.set(summary)
+                    if failed and len(failed) == len([r for r in self.rows if r.link.get().strip()]):
+                        messagebox.showerror("R6 Rounds", failed[0].error or "Erro.")
+                elif kind == "fatal":
+                    self.run_button.configure(state="normal")
+                    for row in self.rows:
+                        if row.state in (QUEUED, RUNNING):
+                            self.set_row_state(row, NEW)
                     messagebox.showerror("R6 Rounds", data)
                 elif kind.startswith("update"):
                     self.on_update_event(kind, data)
@@ -279,9 +465,6 @@ class App:
         self.root.after(100, self.poll)
 
     # ------------------------------------------------------------- atualização
-
-    def busy(self) -> bool:
-        return self.worker is not None and self.worker.is_alive()
 
     def check_updates(self, manual: bool) -> None:
         if not FROZEN:
@@ -316,11 +499,10 @@ class App:
                 return
             if self.busy():
                 if manual:
-                    messagebox.showinfo("R6 Rounds", f"Há uma versão nova ({update.version}). Termine a análise "
-                                                     "e clique em 'Verificar atualização' de novo.")
+                    messagebox.showinfo("R6 Rounds", f"Há uma versão nova ({update.version}). Espere a fila "
+                                                     "terminar e clique em 'Verificar atualização' de novo.")
                 return
-            notes = update.notes.splitlines()
-            notes = "\n".join(notes[:12])
+            notes = "\n".join(update.notes.splitlines()[:12])
             if not messagebox.askyesno(
                 "Atualização disponível",
                 f"Há uma versão nova do R6 Rounds: {update.version} (você tem {__version__}).\n\n"
@@ -375,16 +557,13 @@ class App:
                 self.check_updates(manual=True)
         elif kind == "update_failed":
             self.update_button.configure(state="normal")
-            self.run_button.configure(state="normal")
+            if not self.busy():
+                self.run_button.configure(state="normal")
             message, manual = data
             if manual:
                 messagebox.showerror("R6 Rounds", f"Não consegui verificar/baixar a atualização:\n{message}")
 
-    # ------------------------------------------------------------- resultado
-
-    def clear_results(self) -> None:
-        for child in self.results.winfo_children():
-            child.destroy()
+    # ------------------------------------------------------------- resultados
 
     def copy(self, text: str) -> None:
         self.root.clipboard_clear()
@@ -392,42 +571,41 @@ class App:
         self.root.update()
         self.status.set("Copiado! Cole na coluna da planilha (Ctrl+V).")
 
-    def show_result(self, result) -> None:
+    def show_result(self, row: QueueRow, result) -> None:
         from .report import score_line
 
-        self.result = result
-        self.run_button.configure(state="normal")
-        self.progress.configure(value=100)
-        self.clear_results()
+        if self.results_hint is not None:
+            self.results_hint.destroy()
+            self.results_hint = None
+        if row.result_frame is not None:
+            row.result_frame.destroy()
+        position = self.rows.index(row) + 1
+        box = ttk.LabelFrame(self.results, text=f"Vídeo {position}: {result.source.title}", padding=(10, 6))
+        box.grid(row=row.id, column=0, sticky="ew", pady=(0, 8))
+        box.columnconfigure(1, weight=1)
+        row.result_frame = box
         if not result.maps:
-            self.status.set("Terminado: nenhum banner de fim de round encontrado.")
-            ttk.Label(self.results, text="Nenhum round encontrado. Confira o link/trecho do vídeo.").grid(
+            ttk.Label(box, text="Nenhum round encontrado. Confira o link/trecho do vídeo.").grid(
                 row=0, column=0, sticky="w")
-        else:
-            total_review = 0
-            for row, match in enumerate(result.maps):
-                title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
-                if match.remake:
-                    title += " - remake"
-                ttk.Label(self.results, text=title, style="Map.TLabel").grid(row=row, column=0, sticky="w",
-                                                                              padx=(0, 10), pady=2)
-                letters = " ".join(ev.result for ev in match.rounds)
-                ttk.Label(self.results, text=f"{score_line(match)}    {letters}", font=("Consolas", 10)).grid(
-                    row=row, column=1, sticky="w")
-                ttk.Button(self.results, text="Copiar",
-                           command=lambda m=match: self.copy("\n".join(ev.result for ev in m.rounds))).grid(
-                    row=row, column=2, padx=(8, 0), pady=2)
-                total_review += sum(ev.result == "?" for ev in match.rounds)
-            buttons = ttk.Frame(self.results)
-            buttons.grid(row=len(result.maps), column=0, columnspan=3, sticky="w", pady=(10, 0))
-            ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
-                       command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
-            ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(
-                side="left", padx=(8, 0))
-            done = f"Terminado: {len(result.maps)} partida(s)."
-            if total_review:
-                done += f" {total_review} round(s) com '?': confira no relatório."
-            self.status.set(done)
+        for r, match in enumerate(result.maps):
+            title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+            if match.remake:
+                title += " - remake"
+            ttk.Label(box, text=title, style="Map.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 10), pady=2)
+            letters = " ".join(ev.result for ev in match.rounds)
+            ttk.Label(box, text=f"{score_line(match)}    {letters}", font=("Consolas", 10)).grid(
+                row=r, column=1, sticky="w")
+            ttk.Button(box, text="Copiar", command=lambda m=match: self.copy("\n".join(ev.result for ev in m.rounds))
+                       ).grid(row=r, column=2, padx=(8, 0), pady=2)
+        buttons = ttk.Frame(box)
+        buttons.grid(row=len(result.maps), column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
+                   command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
+        ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
+        review = sum(ev.result == "?" for m in result.maps for ev in m.rounds)
+        if review:
+            ttk.Label(buttons, text=f"{review} round(s) com '?': confira no relatório",
+                      style="Err.TLabel").pack(side="left", padx=(12, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
 
 

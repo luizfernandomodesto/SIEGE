@@ -138,13 +138,19 @@ necessário.
 
 ## Uso
 
-1. Cole o link da live (ou clique em **Arquivo...** para um vídeo do computador).
+1. Cole o link da live na tabela **Fila de vídeos** (ou clique em **Arquivo...**
+   para um vídeo do computador). Para analisar vários, clique em
+   **+ Adicionar vídeo** e cole o próximo link na linha nova; eles são
+   analisados um depois do outro (dá para adicionar mais enquanto a fila roda).
+   Cada linha mostra a situação (na fila, baixando, analisando, pronto, erro) e
+   pode ter seu próprio trecho (início/fim). Um vídeo com erro não para a fila:
+   clique em "Erro" para ver o motivo.
 2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
    YouTube (de preferência Firefox). Não listado não precisa.
-3. Opcional: trecho (início/fim) se quiser só uma parte da live.
-4. Clique em **Analisar**. No fim aparece cada partida com o placar e um botão
-   **Copiar**: clique e cole na coluna da planilha (Ctrl+V).
-5. **Abrir relatório** mostra a imagem do banner de cada round, o placar e o
+3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em
+   "Resultados" cada partida com o placar e um botão **Copiar**: clique e cole
+   na coluna da planilha (Ctrl+V).
+4. **Abrir relatório** mostra a imagem do banner de cada round, o placar e o
    link para aquele momento do vídeo.
 
 Os resultados ficam em `Documentos\R6 Rounds\resultados`.
