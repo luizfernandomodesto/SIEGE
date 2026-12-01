@@ -99,6 +99,14 @@ mapa). Para voltar ao comportamento antigo: `--sem-lobby`.
 banner falso aparece, a prova do remake é a tela "ROUND N" com o mesmo placar
 aparecendo de novo, com o lobby no meio: o round N recomeçou.
 
+**Replay / highlight na tela.** Se um jogador assiste a um replay ou highlight
+(até do mesmo jogo), os banners dele aparecem no vídeo. Ao vivo, dois banners de
+rounds diferentes nunca vêm com menos de 1 minuto entre eles, e cada round
+aparece em várias telas da grade; banner colado em outro e visto numa tela só é
+ignorado. Também não é remake um round "jogado de novo" que aparece numa tela
+só quando o original apareceu em várias. Os ignorados ficam listados no
+relatório. (Em vídeo de uma POV só essa regra não vale.)
+
 **Último round do mapa.** Se depois do último round encontrado aparece a tela
 do round seguinte (ex.: "ROUND 12 / 2 | 9"), o programa reanalisa os minutos
 seguintes atrás do banner que escapou.

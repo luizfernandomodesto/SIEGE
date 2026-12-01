@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Replay/highlight na tela não vira round.** Quando um jogador assiste a um highlight (até do
+  mesmo jogo), os banners dele eram contados: no "vs WC - 7/30" isso criou um "Mapa 3" que não
+  existe e um REMAKE falso no Border. Agora banner de outro round a menos de 1 minuto de outro
+  banner, visto numa tela só, é ignorado (ao vivo isso é impossível), e round "jogado de novo"
+  numa tela só, quando o original apareceu em várias, não é remake. Os ignorados aparecem no
+  relatório, em "Descartados".
+
+### Versão 0.8.3
+
 - **Imagem do lobby com a legenda certa.** No relatório, o lobby antes do primeiro round de um mapa
   aparece como "partida criada" e o do meio do mapa como "REMAKE (partida recriada)".
 

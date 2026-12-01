@@ -38,6 +38,10 @@ NEW_MAP_GAP_S = 420.0
 # Número de round que volta para trás tão perto do anterior não precisa de lobby
 # para ser explicado (é tela atrasada / leitura errada): nem procura.
 LOBBY_MIN_GAP_S = 20.0
+# Ao vivo, entre dois banners de rounds diferentes passa bem mais que isso (tela
+# entre rounds, escolha de operador, preparação, ação). Banners de números
+# diferentes mais próximos são de replay/highlight (ou leitura errada).
+LIVE_ROUND_MIN_GAP_S = 60.0
 
 
 def lobby_between(lobbies: list[float] | None, a: float, b: float) -> bool:
@@ -58,12 +62,42 @@ def _lobby_note(lobbies: list[float] | None, a: float, b: float) -> str:
     return f" (lobby no vídeo em {_clock(seen[0])})" if seen else ""
 
 
+def drop_unlive(events: list["RoundEvent"]) -> tuple[list["RoundEvent"], list["RoundEvent"]]:
+    """Tira banners que não são do jogo ao vivo: replay/highlight assistido na tela.
+
+    Dois banners de rounds diferentes com menos de LIVE_ROUND_MIN_GAP_S entre
+    eles não podem ser os dois ao vivo. Os que apareceram numa tela só saem
+    (o replay costuma estar na tela de um jogador só); se todos foram vistos
+    numa tela só, saem todos. Só vale em vídeo com grade: com uma POV só, todo
+    banner aparece numa tela só e isso não diz nada. Devolve (que ficam, ignorados).
+    """
+    events = sorted(events, key=lambda e: e.t_start)
+    seen_on = sorted(e.tiles_total for e in events if e.tiles_total > 0)
+    if not seen_on or seen_on[len(seen_on) // 2] < 2:
+        return events, []
+    burst = set()
+    for a, b in zip(events, events[1:]):
+        if (a.round_no is not None and b.round_no is not None and a.round_no != b.round_no
+                and b.t_start - a.t_end < LIVE_ROUND_MIN_GAP_S):
+            burst.update((id(a), id(b)))
+    kept, ignored = [], []
+    for ev in events:
+        if id(ev) in burst and ev.tiles_total <= 1:
+            ev.notes.insert(0, "ignorado: banner visto numa tela só, colado em banner de outro round "
+                               "(replay/highlight na tela, não é o jogo ao vivo)")
+            ignored.append(ev)
+        else:
+            kept.append(ev)
+    return kept, ignored
+
+
 def lobby_suspects(detections: list["Detection"], scores: list["ScoreObs"] | None = None
                    ) -> list[tuple[float, float]]:
     """Trechos onde o lobby decide o que aconteceu: entre dois rounds em que o
     número volta para trás ou se repete (partida nova, remake ou leitura errada),
     e entre duas telas iguais de "ROUND N" (o round N recomeçou: remake)."""
-    events = [e for e in group_detections(list(detections)) if e.round_no is not None]
+    live, _ = drop_unlive(group_detections(list(detections)))
+    events = [e for e in live if e.round_no is not None]
     out = []
     for prev, ev in zip(events, events[1:]):
         if ev.round_no <= prev.round_no and ev.t_start - prev.t_end >= LOBBY_MIN_GAP_S:
@@ -493,7 +527,8 @@ def apply_timeline(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds:
             ev.score_checked = True
 
 
-def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None = None
+def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None = None,
+                         ignored: list[RoundEvent] | None = None
                          ) -> tuple[list[RoundEvent], list[tuple[RoundEvent, RoundEvent]]]:
     """Round falso antes de remake com placar recriado.
 
@@ -502,6 +537,9 @@ def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None =
     de round aparece de novo bem depois, com o lobby no meio, o primeiro sai da
     contagem. Sem lobby no meio é só leitura errada do número (fica para
     ``split_maps`` corrigir).
+    Num remake todos voltam a jogar: se o round tinha sido visto em várias telas
+    e o "jogado de novo" aparece numa tela só, é replay/highlight na tela de um
+    jogador, não remake (vai para ``ignored``).
     Devolve (eventos que ficam, [(falso, o que substituiu)]).
     """
     events = sorted(events, key=lambda e: e.t_start)
@@ -509,6 +547,15 @@ def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None =
     replaced: list[tuple[RoundEvent, RoundEvent]] = []
     for ev in events:
         prev = kept[-1] if kept else None
+        if (prev is not None and ev.round_no is not None and ev.round_no == prev.round_no
+                and ev.t_start - prev.t_end >= REPLAYED_ROUND_GAP_S
+                and lobby_between(lobbies, prev.t_end, ev.t_start)
+                and ev.tiles_total <= 1 < prev.tiles_total):
+            ev.notes.insert(0, f"ignorado: round {ev.round_no} de novo, mas numa tela só (antes, em "
+                               f"{prev.tiles_total} telas): replay/highlight na tela, não remake")
+            if ignored is not None:
+                ignored.append(ev)
+            continue
         if (prev is not None and ev.round_no is not None and ev.round_no == prev.round_no
                 and ev.t_start - prev.t_end >= REPLAYED_ROUND_GAP_S
                 and lobby_between(lobbies, prev.t_end, ev.t_start)):
@@ -629,7 +676,8 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     """Monta os mapas. ``lobbies``: segundos em que o lobby apareceu (None = não
     procurado; aí remake e partida nova são decididos só pela numeração)."""
     apply_color_fallback(detections)
-    events, replaced = drop_replayed_rounds(group_detections(detections), lobbies)
+    events, ignored = drop_unlive(group_detections(detections))
+    events, replaced = drop_replayed_rounds(events, lobbies, ignored)
     scores = list(scores or [])
     # Entre o round falso e o round jogado de novo aparece um placar falso: ignora.
     for fake, real in replaced:
@@ -681,7 +729,19 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             if target is not None:
                 target.notes.insert(0, note)
         result.append(match)
-    return merge_repeated_maps(result, max_rounds, lobbies)
+    merged = merge_repeated_maps(result, max_rounds, lobbies)
+    # Banners ignorados (replay/highlight) aparecem no relatório, no mapa em que caíram.
+    for ev in ignored:
+        target = None
+        for match in merged:
+            if any(not e.placeholder and e.t_start <= ev.t_start for e in match.rounds):
+                target = match
+        if target is None and merged:
+            target = merged[0]
+        if target is not None:
+            ev.map_no = target.number
+            target.discarded.append(ev)
+    return merged
 
 
 # --------------------------------------------------------------------------

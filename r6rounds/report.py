@@ -222,7 +222,7 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
             parts.append(f"<p class='muted'>{esc(lobby_label(match, t))}, visto em {when}:</p>"
                          f"<a href='{img}'><img class='lobby' src='{img}' alt='Lobby em {format_time(t)}'></a>")
         if match.discarded:
-            parts.append("<p class='muted'>Descartados (remake): " + "; ".join(
+            parts.append("<p class='muted'>Descartados (remake / replay na tela): " + "; ".join(
                 f"{esc(ev.result)} em {format_time(ev.t_start)} &mdash; {esc('; '.join(ev.notes))}"
                 for ev in match.discarded) + "</p>")
     parts.append("</main></body></html>")

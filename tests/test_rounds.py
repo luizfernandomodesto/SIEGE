@@ -635,3 +635,64 @@ def test_real_live_falcons_three_maps_right_first_time():
     assert letters(maps) == truth
     assert [m.name for m in maps] == names
     assert not any(m.remake or m.discarded for m in maps)
+
+
+def test_real_live_vs_wc_highlight_on_screen_is_not_a_round():
+    """"vs WC - 7/30" na 0.8.2: depois do Border (12 rounds), já no lobby, um
+    jogador abriu um highlight do mesmo jogo. Na tela dele apareceram "WON ROUND
+    12" (2:06:17) e "WON ROUND 6" (2:06:36), cada um numa tela só. Viraram um
+    REMAKE falso no Border e um "Mapa 3" inexistente com 5 '?'."""
+    truth = ["LWLWLWLW", "WWWWWLWWWLWW", "LLWLLWLLWWLL"]
+    names = ["Kafe", "Border", "Nighthaven Labs"]
+    banners = [   # (segundo, round, telas)
+        [(496, 1, 3), (1047, 3, 3), (1319, 4, 3), (1556, 5, 1), (1732, 6, 3), (1982, 7, 3), (2200, 8, 3)],
+        [(4165, 1, 1), (4338, 2, 3), (4557, 3, 3), (4787, 4, 3), (5154, 5, 3), (5319, 6, 3), (5615, 7, 3),
+         (6001, 8, 3), (6185, 9, 3), (6378, 10, 3), (6616, 11, 3), (6814, 12, 3)],
+        [(7978, 1, 3), (8279, 2, 3), (8466, 3, 4), (8702, 4, 3), (8912, 5, 3), (9175, 6, 3), (9448, 7, 3),
+         (9650, 8, 4), (9836, 9, 4), (10290, 11, 3), (10443, 12, 4)],
+    ]
+    dets, scores = [], []
+    for pattern, name, bans in zip(truth, names, banners):
+        for t, n, tiles in bans:
+            res = pattern[n - 1]
+            for tile in range(tiles):
+                dets += _banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'",
+                                tile=tile, frames=2)
+            if n < len(pattern):
+                played = pattern[:n]
+                scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
+        scores.append(ScoreObs(bans[-1][0] + 8, pattern.count(WIN), pattern.count(LOSS), name, tile=1))
+    # Kafe 2 e Nighthaven 10 sem banner: só a tela do round seguinte (feita acima) e o placar
+    highlight = _banner(7577, 12, WIN, tile=2, frames=2) + _banner(7596, 6, WIN, tile=2, frames=2)
+    lobbies = [2332.0, 7449.0, 7602.0]
+
+    maps = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=lobbies)
+    assert letters(maps) == truth
+    assert [m.name for m in maps] == names
+    assert not any(m.remake for m in maps)
+    ignored = maps[1].discarded
+    assert len(ignored) == 2 and all(ev.notes[0].startswith("ignorado") for ev in ignored)
+
+    # Só o "ROUND 12" do highlight (sem o 6 colado): ainda não é remake, porque
+    # o round 12 de verdade foi visto em 3 telas e esse numa tela só.
+    maps = build_rounds(dets + highlight[:2], scores, max_rounds=12, lobbies=lobbies)
+    assert letters(maps) == truth and not any(m.remake for m in maps)
+
+
+def test_two_live_rounds_are_never_that_close():
+    from r6rounds.rounds import drop_unlive
+
+    def live(t, n):   # round ao vivo, visto em 3 telas da grade
+        return sum((_banner(t + k, n, WIN, tile=k) for k in range(3)), [])
+
+    events = group_detections(live(500, 3) + live(800, 4) + _banner(1000, 5, WIN, tile=0)
+                              + _banner(1020, 9, LOSS, tile=1) + live(1200, 6))
+    kept, ignored = drop_unlive(events)
+    assert [e.round_no for e in kept] == [3, 4, 6] and sorted(e.round_no for e in ignored) == [5, 9]
+    # visto em várias telas: fica (o banner do lado é que é o replay)
+    strong = group_detections(live(500, 4) + live(1000, 5) + _banner(1025, 9, LOSS, tile=2))
+    kept, ignored = drop_unlive(strong)
+    assert [e.round_no for e in kept] == [4, 5] and [e.round_no for e in ignored] == [9]
+    # vídeo de uma POV só (todo banner numa tela só): a regra não se aplica
+    single = group_detections(_banner(1000, 5, WIN) + _banner(1020, 6, LOSS) + _banner(1200, 7, WIN))
+    assert len(drop_unlive(single)[0]) == 3
