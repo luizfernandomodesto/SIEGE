@@ -6,6 +6,9 @@
   vezes e o programa achava que a partida tinha sido recriada. Agora essa tela é reconhecida pela
   linha "YOUR TEAM … ENEMY TEAM" embaixo do "ROUND N" e serve só para ler o placar (inclusive
   quando o número do inimigo fica num quadro claro).
+- **"NOT IN THE VOD".** Rounds jogados antes de a gravação começar (ex.: o vídeo começa com 0-3)
+  saem com a letra decidida pelo placar e, do lado, "NOT IN THE VOD" (ex.: "L NOT IN THE VOD"),
+  no "Copiar", no mapaN.txt e no resultado.txt. Na janela eles aparecem com "*".
 - **Menos REMAKE falso.** Remake (e partida nova) agora exige a tela de lobby no vídeo entre os
   rounds. Onde a numeração volta para trás, o programa procura o lobby só naquele trecho; se ele
   não aparece, foi número de round mal lido (ex.: "ROUND 11" lido como "ROUND 1"): o round é

@@ -544,3 +544,16 @@ def test_real_live_faze_three_maps_without_remake():
         assert [m.name for m in maps] == names
         assert not any(m.remake or m.discarded for m in maps)
         assert all(ev.before_recording for ev in maps[0].rounds[:3])
+
+
+def test_rounds_before_the_recording_go_to_the_sheet_marked(tmp_path):
+    from r6rounds.report import sheet_text, write_outputs
+    from r6rounds.video import VideoSource
+
+    maps = _mid_recording("LLLWWWWLLWWW", first_seen=4, scores_from=4)
+    assert sheet_text(maps[0]).splitlines()[:5] == [
+        "L NOT IN THE VOD", "L NOT IN THE VOD", "L NOT IN THE VOD", "W", "W"]
+    out = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="v"), maps, tmp_path / "out")
+    assert (out / "mapa1.txt").read_text().splitlines()[2:4] == ["L NOT IN THE VOD", "W"]
+    assert "L NOT IN THE VOD" in (out / "resultado.txt").read_text()
+    assert maps[0].letters == "LLLWWWWLLWWW"

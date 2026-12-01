@@ -585,7 +585,7 @@ class App:
         self.status.set("Copiado! Cole na coluna da planilha (Ctrl+V).")
 
     def show_result(self, row: QueueRow, result) -> None:
-        from .report import score_line
+        from .report import score_line, sheet_text
 
         if self.results_hint is not None:
             self.results_hint.destroy()
@@ -605,16 +605,20 @@ class App:
             if match.remake:
                 title += " - remake"
             ttk.Label(box, text=title, style="Map.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 10), pady=2)
-            letters = " ".join(ev.result for ev in match.rounds)
+            # "*" = round antes do começo da gravação (vai como "NOT IN THE VOD" ao copiar)
+            letters = " ".join(ev.result + ("*" if ev.before_recording else "") for ev in match.rounds)
             ttk.Label(box, text=f"{score_line(match)}    {letters}", font=("Consolas", 10)).grid(
                 row=r, column=1, sticky="w")
-            ttk.Button(box, text="Copiar", command=lambda m=match: self.copy("\n".join(ev.result for ev in m.rounds))
+            ttk.Button(box, text="Copiar", command=lambda m=match: self.copy(sheet_text(m))
                        ).grid(row=r, column=2, padx=(8, 0), pady=2)
         buttons = ttk.Frame(box)
         buttons.grid(row=len(result.maps), column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
+        if any(ev.before_recording for m in result.maps for ev in m.rounds):
+            ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",
+                      style="Muted.TLabel").pack(side="left", padx=(12, 0))
         review = sum(ev.result == "?" for m in result.maps for ev in m.rounds)
         if review:
             ttk.Label(buttons, text=f"{review} round(s) com '?': confira no relatório",

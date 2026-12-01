@@ -110,7 +110,9 @@ em outra ordem, a linha do tempo dele só vale para os rounds jogados depois.
 0-0, então o primeiro placar que aparece no vídeo diz o que aconteceu antes:
 3-0 significa que os rounds 1, 2 e 3 foram W (0-3: L L L). Se for misto (ex.:
 2-1), a ordem vem da linha do tempo do placar; se ela não for lida, esses
-rounds saem como `?`.
+rounds saem como `?`. Na planilha esses rounds vão com "NOT IN THE VOD" do lado
+da letra (ex.: `L NOT IN THE VOD`), para ficar claro que não estão no vídeo; na
+janela aparecem com `*`.
 
 **As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
 número do banner e pela soma do placar, não pelo horário de cada tela.

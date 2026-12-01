@@ -44,6 +44,20 @@ def tiles_text(ev: RoundEvent) -> str:
 
 _INFO_NOTES = ("depois do remake",)
 
+# Round jogado antes de a gravação começar: o resultado vem do placar, mas o
+# round não está no vídeo. Vai junto da letra na planilha.
+NOT_IN_VOD = "NOT IN THE VOD"
+
+
+def sheet_value(ev: RoundEvent) -> str:
+    """O que vai na linha da planilha: a letra, e "NOT IN THE VOD" se o round não está no vídeo."""
+    return f"{ev.result} {NOT_IN_VOD}" if ev.before_recording else ev.result
+
+
+def sheet_text(match: MatchMap) -> str:
+    """Coluna do mapa para colar na planilha (uma linha por round)."""
+    return "\n".join(sheet_value(ev) for ev in match.rounds)
+
 
 def needs_review(ev: RoundEvent) -> bool:
     """'?', conflito explícito, remake, ou observação que o placar não confirmou."""
@@ -61,7 +75,7 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
     for match in maps:
         lines.append("")
         lines.append(f"{map_title(match)}: {len(match.rounds)} rounds  ({score_line(match)})")
-        lines.extend(ev.result for ev in match.rounds)
+        lines.extend(sheet_value(ev) for ev in match.rounds)
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
     doubtful += [(m, ev) for m in maps for ev in m.discarded]
     if doubtful:
@@ -85,8 +99,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> P
         old.unlink()
 
     for match in maps:
-        (out_dir / f"mapa{match.number}.txt").write_text(
-            "\n".join(ev.result for ev in match.rounds) + "\n", encoding="utf-8")
+        (out_dir / f"mapa{match.number}.txt").write_text(sheet_text(match) + "\n", encoding="utf-8")
         for ev in match.rounds:
             if ev.thumb is not None:
                 cv2.imwrite(str(banners / f"mapa{match.number}_round{ev.round_no:02d}.jpg"), ev.thumb,
@@ -161,7 +174,8 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
         parts.append(f"<h2>{esc(map_title(match))} <span class='muted'>&middot; {len(match.rounds)} rounds "
                      f"&middot; {esc(score_line(match))}</span></h2>")
         parts.append("<div class='strip'>" + "".join(
-            f"<div class='chip {esc(ev.result)}' title='Round {ev.round_no}'>{esc(ev.result)}</div>" for ev in match.rounds
+            f"<div class='chip {esc(ev.result)}' title='Round {ev.round_no}"
+            f"{' (' + NOT_IN_VOD + ')' if ev.before_recording else ''}'>{esc(ev.result)}</div>" for ev in match.rounds
         ) + "</div>")
         parts.append("<div class='wrap'><table><tr><th>Round</th><th>Resultado</th><th>Placar depois</th>"
                      "<th>Momento</th><th>Banner</th><th>Telas</th><th>Como</th><th>Observações</th></tr>")
@@ -180,7 +194,8 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
             row_class = " class='review'" if needs_review(ev) else ""
             parts.append(
                 f"<tr{row_class}><td>{ev.round_no}</td>"
-                f"<td><span class='chip {esc(ev.result)}'>{esc(ev.result)}</span></td>"
+                f"<td><span class='chip {esc(ev.result)}'>{esc(ev.result)}</span>"
+                f"{' <span class=muted>' + NOT_IN_VOD + '</span>' if ev.before_recording else ''}</td>"
                 f"<td>{score}</td><td>{when}</td><td>{img_tag}</td><td>{esc(tiles_text(ev))}</td>"
                 f"<td>{esc(ev.how)}</td><td>{esc('; '.join(ev.notes))}</td></tr>"
             )
