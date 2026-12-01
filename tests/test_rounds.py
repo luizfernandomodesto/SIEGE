@@ -754,3 +754,37 @@ def test_score_of_the_recreated_game_decides_half_or_full_restart():
     maps = _kafe_half_remake(new_results="WL", intro_score=(0, 2))
     assert not any("só com a 2ª metade" in n for ev in maps[0].rounds for n in ev.notes)
     assert maps[0].remake
+
+
+def test_real_live_vs_wc_kafe_half_remake():
+    """Gabarito do analista para o Kafe do "vs WC - 7/30": L L W W L W L W | L W L W.
+    Rounds 1-8 no jogo original (round 2 sem banner), nosso time saiu no começo
+    do round 9, lobby (38:49) e o jogo recriado voltou 1-1 em 39:55 (refez o 7 e
+    o 8); os rounds 3-6 do jogo novo são os rounds 9-12. Na 0.8.2 o placar 1-1
+    do jogo novo (antes do primeiro banner dele) foi usado na partida antiga e
+    trocou os rounds 2 e 3; e os rounds 9-12 sumiram."""
+    truth = "LLWWLWLWLWLW"
+    first = [(496, 1), (1047, 3), (1319, 4), (1556, 5), (1732, 6), (1982, 7), (2200, 8)]
+    dets, scores = [], []
+    for t, n in first:
+        res = truth[n - 1]
+        for tile in range(1 if n == 5 else 3):
+            dets += _banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=tile)
+        played = truth[:n]
+        if n < 8:
+            scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
+    scores.append(ScoreObs(1060, 1, 2, "Kafe", tile=1, timeline=("L", "L", "W")))   # TAB depois do round 3
+    # jogo recriado: tela "ROUND 3 / 1 | 1" e um TAB dele, antes do primeiro banner
+    scores += [ScoreObs(2395, 1, 1, kind="intro"), ScoreObs(2410, 1, 1, "Kafe", tile=2, timeline=("L", "W"))]
+    t = 2650
+    new_game = "LW"
+    for k in range(3, 7):
+        res = truth[5 + k]
+        new_game += res
+        dets += sum((_banner(t + tile, k, res, tile=tile) for tile in range(3)), [])
+        scores.append(ScoreObs(t + 8, new_game.count(WIN), new_game.count(LOSS), "Kafe", tile=1,
+                               timeline=tuple(new_game)))
+        t += 230
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[2329.0])
+    assert letters(maps) == [truth]
+    assert maps[0].remake and "só com a 2ª metade" in maps[0].rounds[8].notes[0]

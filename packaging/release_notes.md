@@ -5,6 +5,10 @@
   refeitos) e o round 3 do jogo novo era o round 9. Antes o programa achava que era a mesma partida
   separada por engano e perdia os rounds 9 a 12; agora eles entram como rounds 9-12, com REMAKE
   marcado e o lobby no relatório.
+- **Placar depois do lobby é da partida seguinte.** A tela "ROUND 3 / 1 | 1" do jogo recriado
+  aparece antes do primeiro banner dele e era usada na partida antiga: no Kafe isso trocou os
+  rounds 2 e 3 (o banner estava certo). Agora o que aparece depois de um lobby vale só para o
+  jogo recriado ou o mapa novo.
 
 ### Versão 0.8.4
 

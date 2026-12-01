@@ -472,11 +472,26 @@ def missing_round(map_no: int, round_no: int, before: float) -> RoundEvent:
 # Placar
 # --------------------------------------------------------------------------
 
-def _assign_scores(maps: list[list[RoundEvent]], scores: list[ScoreObs]) -> list[list[ScoreObs]]:
+def _assign_scores(maps: list[list[RoundEvent]], scores: list[ScoreObs],
+                   lobbies: list[float] | None = None) -> list[list[ScoreObs]]:
+    """Cada leitura do placar vai para o mapa (ou parte do mapa) em andamento.
+
+    Depois de um lobby, o que aparece já é da partida seguinte (mapa novo ou
+    jogo recriado), mesmo antes do primeiro banner dela: a tela "ROUND 3 / 1 | 1"
+    de um jogo recriado não pode corrigir os rounds da partida antiga.
+    """
     starts = []
+    prev_end = None
     for rounds in maps:
-        real = [e.t_start for e in rounds if not e.placeholder]
-        starts.append(min(real) if real else (rounds[0].t_start if rounds else 0.0))
+        real = [e for e in rounds if not e.placeholder]
+        start = min(e.t_start for e in real) if real else (rounds[0].t_start if rounds else 0.0)
+        if lobbies and prev_end is not None:
+            after = [t for t in lobbies if prev_end < t < start]
+            if after:
+                start = min(after)
+        starts.append(start)
+        if real:
+            prev_end = max(e.t_end for e in real)
     out: list[list[ScoreObs]] = [[] for _ in maps]
     for obs in scores:
         idx = 0
@@ -695,7 +710,7 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
         for a, b in restarts:
             scores = [o for o in scores if not (a[-1].t < o.t < b[0].t)]
     maps = split_maps(events, max_rounds, lobbies)
-    per_map = _assign_scores(maps, scores)
+    per_map = _assign_scores(maps, scores, lobbies)
     result = []
     for i, (rounds, obs) in enumerate(zip(maps, per_map), start=1):
         in_map = [(f, r) for f, r in replaced if r in rounds]
