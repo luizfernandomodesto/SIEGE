@@ -19,7 +19,8 @@ def safe_name(text: str, limit: int = 60) -> str:
 
 
 def map_title(match: MatchMap) -> str:
-    return f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+    title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+    return title + (" - teve REMAKE" if match.remake else "")
 
 
 def score_line(match: MatchMap) -> str:
@@ -41,11 +42,15 @@ def tiles_text(ev: RoundEvent) -> str:
     return f"{ev.tiles_agree}/{ev.tiles_total}"
 
 
+_INFO_NOTES = ("depois do remake",)
+
+
 def needs_review(ev: RoundEvent) -> bool:
-    """'?', conflito explícito, ou observação que o placar não confirmou."""
-    if ev.result == UNKNOWN or any("conferir" in n for n in ev.notes):
+    """'?', conflito explícito, remake, ou observação que o placar não confirmou."""
+    if ev.result == UNKNOWN or any("conferir" in n or "REMAKE" in n for n in ev.notes):
         return True
-    return bool(ev.notes) and not ev.score_checked
+    notes = [n for n in ev.notes if not n.startswith(_INFO_NOTES)]
+    return bool(notes) and not ev.score_checked
 
 
 def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
@@ -58,12 +63,14 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
         lines.append(f"{map_title(match)}: {len(match.rounds)} rounds  ({score_line(match)})")
         lines.extend(ev.result for ev in match.rounds)
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
+    doubtful += [(m, ev) for m in maps for ev in m.discarded]
     if doubtful:
         lines.append("")
         lines.append("Conferir manualmente:")
         for m, ev in doubtful:
             when = "" if ev.placeholder else f" em {format_time(ev.t_start)}"
-            lines.append(f"  Mapa {m.number} round {ev.round_no}{when}: {ev.result}  "
+            label = f"round {ev.round_no}" if ev not in m.discarded else "round DESCARTADO"
+            lines.append(f"  Mapa {m.number} {label}{when}: {ev.result}  "
                          f"({'; '.join(ev.notes) or 'resultado não lido'})")
     return "\n".join(lines)
 
@@ -96,9 +103,11 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> P
             "motivo_lido", "observacoes",
         ])
         for match in maps:
-            for ev in match.rounds:
+            for ev in match.rounds + match.discarded:
+                discarded = ev in match.discarded
                 writer.writerow([
-                    match.number, match.name or "", ev.round_no, ev.result, score_text(ev),
+                    match.number, match.name or "", "" if discarded else ev.round_no,
+                    f"descartado ({ev.result})" if discarded else ev.result, "" if discarded else score_text(ev),
                     "sim" if ev.score_checked else "",
                     "" if ev.placeholder else format_time(ev.t_start),
                     "" if ev.placeholder else int(ev.t_start),
@@ -176,5 +185,9 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
                 f"<td>{esc(ev.how)}</td><td>{esc('; '.join(ev.notes))}</td></tr>"
             )
         parts.append("</table></div>")
+        if match.discarded:
+            parts.append("<p class='muted'>Descartados (remake): " + "; ".join(
+                f"{esc(ev.result)} em {format_time(ev.t_start)} &mdash; {esc('; '.join(ev.notes))}"
+                for ev in match.discarded) + "</p>")
     parts.append("</main></body></html>")
     path.write_text("\n".join(parts), encoding="utf-8")

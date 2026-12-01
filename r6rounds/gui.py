@@ -278,6 +278,8 @@ class App:
             total_review = 0
             for row, match in enumerate(result.maps):
                 title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+                if match.remake:
+                    title += " - remake"
                 ttk.Label(self.results, text=title, style="Map.TLabel").grid(row=row, column=0, sticky="w",
                                                                               padx=(0, 10), pady=2)
                 letters = " ".join(ev.result for ev in match.rounds)

@@ -233,3 +233,57 @@ def test_never_more_than_max_rounds_per_map():
         dets += _banner(30 + i * ROUND_S, None, WIN)
     maps = build_rounds(dets, max_rounds=12)
     assert [len(m.rounds) for m in maps] == [12, 2]
+
+
+# ---------------------------------------------------------------- mapa repetido / remake
+
+def _named_scores(pattern, t0, name):
+    return _scores(pattern, t0=t0, map_name=name)
+
+
+def test_same_map_split_by_mistake_is_joined():
+    # 1ª execução real: "Villa" saiu como dois mapas (1 round + o resto)
+    pattern = "WLWLWLWLWWLL"
+    dets = _video(pattern)
+    # um round 1 errado no meio faz a sequência "resetar"
+    dets += _banner(30 + 1 * ROUND_S + 20, 1, WIN, frames=1)
+    scores = _named_scores(pattern, 30.0, "Villa")
+    maps = build_rounds(dets, scores)
+    assert [m.name for m in maps] == ["Villa"]
+    assert letters(maps) == [pattern]
+
+
+def test_remake_continues_the_map_and_drops_the_quit_round():
+    # 2 rounds jogados, no round 3 o outro time sai para o remake ("WON ROUND 3" falso);
+    # a partida recriada recomeça do round 1 e vai até o 10 (2 + 10 = 12).
+    before, after = "WL", "LWWLWLWWLW"
+    dets = _video(before + "W")          # rounds 1, 2 e o round 3 falso
+    t2 = 30.0 + 3 * ROUND_S + 400.0
+    for i, res in enumerate(after, start=1):
+        dets += _banner(t2 + (i - 1) * ROUND_S, i, res)
+    scores = _named_scores(before + "W", 30.0, "Bank") + _named_scores(after, t2, "Bank")
+    maps = build_rounds(dets, scores, max_rounds=12)
+    assert len(maps) == 1 and maps[0].name == "Bank" and maps[0].remake
+    assert letters(maps) == [before + after]
+    assert len(maps[0].discarded) == 1 and maps[0].discarded[0].result == WIN
+    assert "REMAKE" in maps[0].rounds[2].notes[0]
+
+
+def test_remake_between_rounds_keeps_every_round_but_flags_the_last():
+    before, after = "WLW", "LWWLWLWWL"   # 3 + 9 = 12: nenhum round falso
+    dets = _video(before)
+    t2 = 30.0 + 3 * ROUND_S + 400.0
+    for i, res in enumerate(after, start=1):
+        dets += _banner(t2 + (i - 1) * ROUND_S, i, res)
+    scores = _named_scores(before, 30.0, "Bank") + _named_scores(after, t2, "Bank")
+    maps = build_rounds(dets, scores, max_rounds=12)
+    assert letters(maps) == [before + after] and not maps[0].discarded
+    assert any("conferir" in n for n in maps[0].rounds[2].notes)
+
+
+def test_different_maps_stay_separate():
+    m1, m2 = "WLW", "LLW"
+    dets = _video(m1, m2, map_gap=400.0)
+    t2 = 30.0 + len(m1) * ROUND_S + 400.0
+    maps = build_rounds(dets, _named_scores(m1, 30.0, "Bank") + _named_scores(m2, t2, "Villa"))
+    assert [m.name for m in maps] == ["Bank", "Villa"] and not any(m.remake for m in maps)

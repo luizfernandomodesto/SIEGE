@@ -21,6 +21,9 @@ SAME_ROUND_GAP = 30.0
 STRONG_BANNER_TILES = 3
 # Quantos rounds sem banner, no fim de uma partida, o placar pode acrescentar.
 MAX_ROUNDS_FROM_SCORE = 3
+# Um "round 1" a menos de 1 minuto do round anterior não é partida nova nem
+# remake (sair e recriar a partida leva minutos): é leitura fora de sequência.
+OUTLIER_GAP_S = 60.0
 
 
 @dataclass
@@ -82,6 +85,8 @@ class MatchMap:
     number: int
     rounds: list[RoundEvent]
     name: str | None = None
+    remake: bool = False                       # a partida foi recriada no meio
+    discarded: list[RoundEvent] = field(default_factory=list)   # rounds que não contam
 
     @property
     def wins(self) -> int:
@@ -265,6 +270,11 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12) -> list[list[Roun
         elif n > expected + 3 and current and next_known(i) == expected + 1:
             ev.notes.append(f"número lido como {n}, corrigido para {expected}")
             ev.round_no = expected
+        elif (n < expected and current and next_known(i) == expected
+              and ev.t_start - current[-1].t_end <= OUTLIER_GAP_S):
+            # Leitura fora da sequência logo depois do round anterior (tela
+            # atrasada, número mal lido) e a sequência segue normal depois: ignora.
+            continue
         elif n < expected:
             following = next_known(i)
             if current and following == expected + 1:
@@ -433,7 +443,77 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
         reconcile_with_scores(rounds, obs, i, max_rounds)
         names = Counter(o.map_name for o in obs if o.map_name)
         result.append(MatchMap(i, rounds, names.most_common(1)[0][0] if names else None))
-    return result
+    return merge_repeated_maps(result, max_rounds)
+
+
+# --------------------------------------------------------------------------
+# Mapa repetido = mesma partida (remake ou separação errada)
+# --------------------------------------------------------------------------
+
+def merge_repeated_maps(maps: list[MatchMap], max_rounds: int = 12) -> list[MatchMap]:
+    """Nunca há mapa repetido num vídeo: o mesmo mapa duas vezes seguidas é a mesma partida.
+
+    - Se a segunda parte recomeça do round 1, foi um REMAKE: os jogadores saem
+      (o que pode gerar um "WON/LOST ROUND N" falso) e a partida recriada
+      recomeça do round 1, mas só até completar o total. Os rounds de antes
+      continuam valendo; os do remake vêm em seguida.
+    - Se não recomeça do round 1, a partida foi separada por engano: junta e
+      segue a numeração.
+    """
+    out: list[MatchMap] = []
+    for match in maps:
+        prev = out[-1] if out else None
+        if prev is not None and match.name and prev.name == match.name:
+            out[-1] = _merge_maps(prev, match, max_rounds)
+        else:
+            out.append(match)
+    for number, match in enumerate(out, start=1):
+        match.number = number
+        for ev in match.rounds + match.discarded:
+            ev.map_no = number
+    return out
+
+
+def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int) -> MatchMap:
+    real_b = [e for e in b.rounds if not e.placeholder]
+    first_b = real_b[0].round_no if real_b else 1
+    if first_b > 1:
+        # Mesma partida separada por engano: fica com o round lido de verdade em cada posição.
+        merged = []
+        for n in range(1, max(len(a.rounds), len(b.rounds)) + 1):
+            ea = a.rounds[n - 1] if n <= len(a.rounds) else None
+            eb = b.rounds[n - 1] if n <= len(b.rounds) else None
+            merged.append(ea if ea is not None and (not ea.placeholder or eb is None or eb.placeholder) else eb)
+        real_b[0].notes.append("partida tinha sido separada por engano; juntada (mesmo mapa)")
+        return MatchMap(a.number, merged, a.name, a.remake or b.remake, a.discarded + b.discarded)
+
+    kept = list(a.rounds)
+    discarded = list(a.discarded)
+    if kept and len(kept) + len(b.rounds) > max_rounds:
+        dropped = kept.pop()
+        dropped.notes.append("descartado: round encerrado pela saída dos jogadores para o remake")
+        discarded.append(dropped)
+    elif kept:
+        kept[-1].notes.append("último round antes do remake: pode ter sido decidido pela saída dos jogadores, conferir")
+    offset = len(kept)
+    for ev in b.rounds:
+        game_no = ev.round_no
+        ev.round_no = offset + game_no
+        ev.notes.append(f"depois do remake (no jogo: round {game_no})")
+    if b.rounds:
+        b.rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui")
+    rounds = kept + b.rounds
+    if len(rounds) > max_rounds:
+        rounds[-1].notes.append(f"mapa ficou com {len(rounds)} rounds (máximo {max_rounds}): conferir o remake")
+    # Placar do mapa inteiro (o do jogo recomeça do 0-0 no remake).
+    state: tuple[int, int] | None = (0, 0)
+    for ev in rounds:
+        if state is not None and ev.result in (WIN, LOSS):
+            state = (state[0] + (ev.result == WIN), state[1] + (ev.result == LOSS))
+        else:
+            state = None
+        ev.score_after = state
+    return MatchMap(a.number, rounds, a.name, True, discarded + b.discarded)
 
 
 def gap_windows(

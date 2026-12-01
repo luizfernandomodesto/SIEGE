@@ -52,6 +52,40 @@ def _bands(profile: np.ndarray, empty: float, min_len: int) -> list[tuple[int, i
     return bands
 
 
+def _xy_cut(bright: np.ndarray, box: tuple[int, int, int, int], min_h: int, min_w: int,
+            depth: int = 0) -> list[tuple[int, int, int, int]]:
+    """Corta recursivamente pelas faixas inteiramente escuras (linhas, depois colunas).
+
+    Assim funciona também quando a live mostra algo ao lado da grade (chat,
+    painel): primeiro separa a grade do painel, depois as fileiras, depois as telas.
+    """
+    x0, y0, x1, y1 = box
+    region = bright[y0:y1, x0:x1]
+    rows = _bands(region.mean(axis=1), 0.01, min_h)
+    cols = _bands(region.mean(axis=0), 0.02, min_w)
+    if not rows or not cols:
+        return []
+    if depth >= 6 or (len(rows) == 1 and len(cols) == 1):
+        (ry0, ry1), (cx0, cx1) = rows[0], cols[0]
+        cell = region[ry0:ry1, cx0:cx1]
+        # apara linhas/colunas quase vazias nas bordas da tela
+        keep_rows = np.nonzero(cell.mean(axis=1) > 0.02)[0]
+        keep_cols = np.nonzero(cell.mean(axis=0) > 0.02)[0]
+        if len(keep_rows) == 0 or len(keep_cols) == 0:
+            return []
+        return [(x0 + cx0 + keep_cols[0], y0 + ry0 + keep_rows[0],
+                 keep_cols[-1] - keep_cols[0] + 1, keep_rows[-1] - keep_rows[0] + 1)]
+    pieces: list[tuple[int, int, int, int]] = []
+    if len(rows) > 1:
+        for a, b in rows:
+            pieces += _xy_cut(bright, (x0, y0 + a, x1, y0 + b), min_h, min_w, depth + 1)
+    else:
+        (ra, rb) = rows[0]
+        for a, b in cols:
+            pieces += _xy_cut(bright, (x0 + a, y0 + ra, x0 + b, y0 + rb), min_h, min_w, depth + 1)
+    return pieces
+
+
 def find_tiles(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     """Retângulos (x, y, l, a) das telas numa imagem em tons de cinza.
 
@@ -60,22 +94,15 @@ def find_tiles(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     Se não achar uma grade (vídeo de um POV só), devolve o quadro inteiro.
     """
     height, width = gray.shape[:2]
-    bright = gray > DARK
-    rects = []
-    for y0, y1 in _bands(bright.mean(axis=1), 0.01, int(0.05 * height)):
-        band = bright[y0:y1]
-        for x0, x1 in _bands(band.mean(axis=0), 0.02, int(0.05 * width)):
-            cell = bright[y0:y1, x0:x1]
-            rows = np.nonzero(cell.mean(axis=1) > 0.02)[0]
-            if len(rows) == 0:
-                continue
-            ty0, ty1 = y0 + rows[0], y0 + rows[-1] + 1
-            w, h = x1 - x0, ty1 - ty0
-            if w * h < MIN_AREA * width * height or not ASPECT[0] <= w / h <= ASPECT[1]:
-                continue
-            rects.append((x0, ty0, w, h))
+    bright = (gray > DARK).astype(np.float32)
+    rects = [
+        (x, y, w, h)
+        for x, y, w, h in _xy_cut(bright, (0, 0, width, height), int(0.05 * height), int(0.05 * width))
+        if w * h >= MIN_AREA * width * height and ASPECT[0] <= w / h <= ASPECT[1]
+    ]
     if not rects or any(w * h > 0.8 * width * height for _, _, w, h in rects):
         return [(0, 0, width, height)]
+    rects.sort(key=lambda r: (round(r[1] / (0.25 * height)), r[0]))
     return rects
 
 

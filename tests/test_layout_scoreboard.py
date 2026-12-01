@@ -80,3 +80,17 @@ def test_reads_synthetic_scoreboards(reader, us, them, colors):
                                         ("BOMB", None), ("Kasan.100T", None)])
 def test_match_map(text, name):
     assert match_map(text) == name
+
+
+def test_grid_with_chat_panel_beside_it():
+    # Na live às vezes aparece o chat (ou outro painel) ao lado da grade: antes
+    # a detecção desistia e usava o quadro inteiro como uma tela só.
+    img = cv2.imread(os.path.join(DATA, "grid_won_round1.webp"))
+    canvas = np.zeros((1080, 1920, 3), np.uint8)
+    canvas[219:861, 0:1400] = cv2.resize(img[100:980, :], (1400, 642))
+    canvas[:, 1440:1920] = (40, 38, 36)
+    for y in range(40, 1060, 34):
+        cv2.putText(canvas, "usuario: mensagem do chat", (1460, y), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1)
+    tiles = LayoutTracker().update(canvas)
+    assert len(tiles) == 5
+    assert all(t.x + t.w <= 1400 for t in tiles)
