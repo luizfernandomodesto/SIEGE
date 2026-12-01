@@ -206,7 +206,7 @@ def scan(
                         window.add(det)
                     elif intro is not None:
                         # Tela entre rounds: placar depois do round anterior.
-                        scores.append(ScoreObs(t, intro.us, intro.them, None, tile.id))
+                        scores.append(ScoreObs(t, intro.us, intro.them, None, tile.id, kind="intro"))
                         intro_seen[tile.id] = t
                         if window.count == 0:
                             window = None  # não era banner de resultado
@@ -268,7 +268,8 @@ def rescan(
                         found.append(Detection(t, reading, _thumb(norm), RESCAN_TILE_OFFSET + tile.id))
                         continue
                     if intro is not None:
-                        scores.append(ScoreObs(t, intro.us, intro.them, None, RESCAN_TILE_OFFSET + tile.id))
+                        scores.append(ScoreObs(t, intro.us, intro.them, None, RESCAN_TILE_OFFSET + tile.id,
+                                               kind="intro"))
                         continue
                 if opts.read_scores and t - last_score.get(tile.id, -1e9) >= 3.0:
                     last_score[tile.id] = t

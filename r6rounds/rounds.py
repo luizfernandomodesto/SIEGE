@@ -43,6 +43,9 @@ class ScoreObs:
     them: int
     map_name: str | None = None
     tile: int = 0
+    # "placar": placar logo depois do round (aparece até depois de um round falso)
+    # "intro": tela antes do round seguinte ("ROUND N" + placar + BAN PHASE / ROLE SWAP)
+    kind: str = "placar"
 
 
 @dataclass
@@ -87,6 +90,9 @@ class MatchMap:
     name: str | None = None
     remake: bool = False                       # a partida foi recriada no meio
     discarded: list[RoundEvent] = field(default_factory=list)   # rounds que não contam
+    # Rounds N cuja tela de abertura ("ROUND N" + placar) apareceu: prova que o
+    # round N-1 terminou de verdade e a partida seguiu.
+    intro_rounds: set[int] = field(default_factory=set)
 
     @property
     def wins(self) -> int:
@@ -442,7 +448,9 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     for i, (rounds, obs) in enumerate(zip(maps, per_map), start=1):
         reconcile_with_scores(rounds, obs, i, max_rounds)
         names = Counter(o.map_name for o in obs if o.map_name)
-        result.append(MatchMap(i, rounds, names.most_common(1)[0][0] if names else None))
+        intro_rounds = {o.us + o.them + 1 for o in obs if o.kind == "intro"}
+        result.append(MatchMap(i, rounds, names.most_common(1)[0][0] if names else None,
+                               intro_rounds=intro_rounds))
     return merge_repeated_maps(result, max_rounds)
 
 
@@ -485,16 +493,33 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int) -> MatchMap:
             eb = b.rounds[n - 1] if n <= len(b.rounds) else None
             merged.append(ea if ea is not None and (not ea.placeholder or eb is None or eb.placeholder) else eb)
         real_b[0].notes.append("partida tinha sido separada por engano; juntada (mesmo mapa)")
-        return MatchMap(a.number, merged, a.name, a.remake or b.remake, a.discarded + b.discarded)
+        return MatchMap(a.number, merged, a.name, a.remake or b.remake, a.discarded + b.discarded,
+                        a.intro_rounds | b.intro_rounds)
 
+    # Remake. Às vezes a saída dos jogadores gera um "WON/LOST ROUND N" falso, e
+    # se existir é sempre o round imediatamente antes do remake. Um round
+    # verdadeiro é seguido pela tela do round seguinte; o falso não (todo mundo
+    # saiu). Só descarta com as duas evidências: sem essa tela E o mapa passaria
+    # do máximo de rounds.
     kept = list(a.rounds)
     discarded = list(a.discarded)
-    if kept and len(kept) + len(b.rounds) > max_rounds:
-        dropped = kept.pop()
-        dropped.notes.append("descartado: round encerrado pela saída dos jogadores para o remake")
-        discarded.append(dropped)
-    elif kept:
-        kept[-1].notes.append("último round antes do remake: pode ter sido decidido pela saída dos jogadores, conferir")
+    if kept:
+        last = kept[-1]
+        followed = (last.round_no + 1) in a.intro_rounds
+        too_many = len(kept) + len(b.rounds) > max_rounds
+        if followed:
+            last.notes.append("último round antes do remake: a partida seguiu depois dele (round válido)")
+            if too_many:
+                last.notes.append(f"mapa ficou com {len(kept) + len(b.rounds)} rounds: conferir o remake")
+        elif too_many:
+            dropped = kept.pop()
+            dropped.notes.append(
+                "descartado: round falso da saída dos jogadores para o remake "
+                f"(não apareceu a tela do round seguinte e o mapa passaria de {max_rounds} rounds)")
+            discarded.append(dropped)
+        else:
+            last.notes.append("último round antes do remake: pode ter sido gerado pela saída dos jogadores "
+                              "(não apareceu a tela do round seguinte), conferir")
     offset = len(kept)
     for ev in b.rounds:
         game_no = ev.round_no
@@ -513,7 +538,7 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int) -> MatchMap:
         else:
             state = None
         ev.score_after = state
-    return MatchMap(a.number, rounds, a.name, True, discarded + b.discarded)
+    return MatchMap(a.number, rounds, a.name, True, discarded + b.discarded, a.intro_rounds)
 
 
 def gap_windows(

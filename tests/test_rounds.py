@@ -269,6 +269,39 @@ def test_remake_continues_the_map_and_drops_the_quit_round():
     assert "REMAKE" in maps[0].rounds[2].notes[0]
 
 
+def _intro(t, n, us, them, name=None):
+    return ScoreObs(t, us, them, name, kind="intro")
+
+
+def test_round_followed_by_next_round_screen_is_never_discarded():
+    # O mapa passaria de 12 (um round a mais lido em outro lugar), mas o último
+    # round antes do remake foi seguido da tela "ROUND 4": é verdadeiro, fica.
+    before, after = "WLW", "LWWLWLWWLW"   # 3 + 10 = 13
+    dets = _video(before)
+    t2 = 30.0 + 3 * ROUND_S + 400.0
+    for i, res in enumerate(after, start=1):
+        dets += _banner(t2 + (i - 1) * ROUND_S, i, res)
+    scores = _named_scores(before, 30.0, "Bank") + _named_scores(after, t2, "Bank")
+    scores.append(_intro(30.0 + 2 * ROUND_S + 40, 4, 2, 1))
+    maps = build_rounds(dets, scores, max_rounds=12)
+    assert letters(maps) == [before + after] and not maps[0].discarded
+    assert any("conferir o remake" in n for n in maps[0].rounds[2].notes)
+
+
+def test_fake_round_kept_when_map_would_not_exceed_the_cap():
+    # Round falso existe, mas a partida terminou antes dos 12: não dá para ter
+    # certeza, então mantém e marca para conferir.
+    before, after = "WLW", "LWWL"
+    dets = _video(before)
+    t2 = 30.0 + 3 * ROUND_S + 400.0
+    for i, res in enumerate(after, start=1):
+        dets += _banner(t2 + (i - 1) * ROUND_S, i, res)
+    scores = _named_scores(before, 30.0, "Bank") + _named_scores(after, t2, "Bank")
+    maps = build_rounds(dets, scores, max_rounds=12)
+    assert letters(maps) == [before + after] and not maps[0].discarded
+    assert any("pode ter sido gerado pela saída" in n for n in maps[0].rounds[2].notes)
+
+
 def test_remake_between_rounds_keeps_every_round_but_flags_the_last():
     before, after = "WLW", "LWWLWLWWL"   # 3 + 9 = 12: nenhum round falso
     dets = _video(before)

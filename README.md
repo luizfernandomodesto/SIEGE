@@ -71,9 +71,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo
-e os da partida recriada (que recomeça do round 1) vêm em seguida. Se isso
-passar de 12, o último round antes do remake (o "WON/LOST" gerado pela saída
-dos jogadores) é descartado. O mapa sai marcado "teve REMAKE" para conferir.
+e os da partida recriada (que recomeça do round 1) vêm em seguida. A saída dos
+jogadores às vezes gera um "WON/LOST ROUND N" falso, sempre no round
+imediatamente antes do remake. Ele só é descartado com duas evidências: não
+apareceu a tela do round seguinte depois dele (depois de um round verdadeiro
+ela sempre aparece) **e** o mapa passaria de 12 rounds. Nos outros casos o round
+fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 
 **As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
 número do banner e pela soma do placar, não pelo horário de cada tela.
