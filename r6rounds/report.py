@@ -104,6 +104,8 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> P
             if ev.thumb is not None:
                 cv2.imwrite(str(banners / f"mapa{match.number}_round{ev.round_no:02d}.jpg"), ev.thumb,
                             [cv2.IMWRITE_JPEG_QUALITY, 85])
+        for t, img in match.lobby_shots:
+            cv2.imwrite(str(banners / _lobby_file(match, t)), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
 
     (out_dir / "resultado.txt").write_text(summary_text(source, maps) + "\n", encoding="utf-8")
 
@@ -133,6 +135,10 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> P
     return out_dir
 
 
+def _lobby_file(match: MatchMap, t: float) -> str:
+    return f"lobby_mapa{match.number}_{int(t):05d}s.jpg"
+
+
 _CSS = """
 :root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#e5e5ea; --w:#1f9d55; --l:#d64545; --u:#b7791f; }
 @media (prefers-color-scheme: dark) {
@@ -151,6 +157,7 @@ table { border-collapse:collapse; width:100%; }
 th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
 th { font-size:12px; color:var(--muted); font-weight:600; }
 td img { height:64px; border-radius:4px; display:block; }
+img.lobby { height:120px; border-radius:4px; display:block; margin-bottom:8px; }
 .ok { color:var(--w); font-weight:600; }
 .review td { background:color-mix(in srgb, var(--u) 12%, transparent); }
 a { color:inherit; }
@@ -200,6 +207,12 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
                 f"<td>{esc(ev.how)}</td><td>{esc('; '.join(ev.notes))}</td></tr>"
             )
         parts.append("</table></div>")
+        for t, _ in match.lobby_shots:
+            img = f"banners/{_lobby_file(match, t)}"
+            link = source.link_at(t)
+            when = f"<a href='{esc(link)}'>{format_time(t)}</a>" if link else format_time(t)
+            parts.append(f"<p class='muted'>Lobby (partida recriada / partida nova) visto em {when}:</p>"
+                         f"<a href='{img}'><img class='lobby' src='{img}' alt='Lobby em {format_time(t)}'></a>")
         if match.discarded:
             parts.append("<p class='muted'>Descartados (remake): " + "; ".join(
                 f"{esc(ev.result)} em {format_time(ev.t_start)} &mdash; {esc('; '.join(ev.notes))}"

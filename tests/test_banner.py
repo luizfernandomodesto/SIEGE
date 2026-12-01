@@ -76,12 +76,21 @@ def test_enemy_header_inverts_verb():
 
 
 def test_reason_decides_when_verb_is_unreadable():
-    win = [_line("ROUND 3", 200, 60, 340, 90), _line("ENEMIES ELIMINATED", 190, 95, 310, 105)]
-    loss = [_line("ROUND 4", 200, 60, 340, 90), _line("YOUR TEAM HAS BEEN ELIMINATED", 170, 95, 330, 105)]
-    neutral = [_line("ROUND 5", 200, 60, 340, 90), _line("TIME EXPIRED", 220, 95, 290, 105)]
+    # linha principal na altura do banner real (centro a ~50% do recorte)
+    win = [_line("ROUND 3", 200, 90, 340, 120), _line("ENEMIES ELIMINATED", 190, 125, 310, 135)]
+    loss = [_line("ROUND 4", 200, 90, 340, 120), _line("YOUR TEAM HAS BEEN ELIMINATED", 170, 125, 330, 135)]
+    neutral = [_line("ROUND 5", 200, 90, 340, 120), _line("TIME EXPIRED", 220, 125, 290, 135)]
     assert interpret(win, IMG).result == WIN
     assert interpret(loss, IMG).result == LOSS
     assert interpret(neutral, IMG).result is None
+
+
+def test_round_line_high_up_without_won_lost_is_the_between_rounds_screen():
+    # "ROUND 9" no alto (centro a ~29%), sem WON/LOST e sem a linha do placar
+    # (tela ainda entrando): não é banner de resultado.
+    assert interpret([_line("ROUND 9", 210, 48, 290, 68)], IMG) is None
+    # com WON/LOST continua sendo banner, em qualquer altura
+    assert interpret([_line("WON ROUND 9", 160, 48, 340, 78)], IMG).result == WIN
 
 
 @pytest.mark.parametrize("text, side", [

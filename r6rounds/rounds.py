@@ -58,14 +58,45 @@ def _lobby_note(lobbies: list[float] | None, a: float, b: float) -> str:
     return f" (lobby no vídeo em {_clock(seen[0])})" if seen else ""
 
 
-def lobby_suspects(detections: list["Detection"]) -> list[tuple[float, float]]:
+def lobby_suspects(detections: list["Detection"], scores: list["ScoreObs"] | None = None
+                   ) -> list[tuple[float, float]]:
     """Trechos onde o lobby decide o que aconteceu: entre dois rounds em que o
-    número volta para trás ou se repete (partida nova, remake ou leitura errada)."""
+    número volta para trás ou se repete (partida nova, remake ou leitura errada),
+    e entre duas telas iguais de "ROUND N" (o round N recomeçou: remake)."""
     events = [e for e in group_detections(list(detections)) if e.round_no is not None]
     out = []
     for prev, ev in zip(events, events[1:]):
         if ev.round_no <= prev.round_no and ev.t_start - prev.t_end >= LOBBY_MIN_GAP_S:
             out.append((prev.t_end + 2.0, ev.t_start - 5.0))
+    for first, second in _repeated_intros(scores or []):
+        out.append((first[-1].t + 2.0, second[0].t - 2.0))
+    return sorted(out)
+
+
+def _intro_screens(scores: list["ScoreObs"]) -> list[list["ScoreObs"]]:
+    """Leituras da tela entre rounds agrupadas por aparição (telas e quadros vizinhos)."""
+    intros = sorted((o for o in scores if o.kind == "intro"), key=lambda o: o.t)
+    screens: list[list[ScoreObs]] = []
+    for obs in intros:
+        if screens and obs.t - screens[-1][-1].t <= SAME_ROUND_GAP:
+            screens[-1].append(obs)
+        else:
+            screens.append([obs])
+    return screens
+
+
+def _screen_score(screen: list["ScoreObs"]) -> tuple[int, int]:
+    return Counter((o.us, o.them) for o in screen).most_common(1)[0][0]
+
+
+def _repeated_intros(scores: list["ScoreObs"]) -> list[tuple[list["ScoreObs"], list["ScoreObs"]]]:
+    """Duas aparições seguidas da MESMA tela "ROUND N" (mesmo placar), bem
+    separadas: o round N começou, a partida foi recriada e o round N recomeçou."""
+    screens = _intro_screens(scores)
+    out = []
+    for a, b in zip(screens, screens[1:]):
+        if _screen_score(a) == _screen_score(b) and b[0].t - a[-1].t >= REPLAYED_ROUND_GAP_S:
+            out.append((a, b))
     return out
 
 
@@ -139,6 +170,10 @@ class MatchMap:
     # Rounds N cuja tela de abertura ("ROUND N" + placar) apareceu: prova que o
     # round N-1 terminou de verdade e a partida seguiu.
     intro_rounds: set[int] = field(default_factory=set)
+    # Último momento em que a tela do round N apareceu (N -> segundo do vídeo).
+    intro_times: dict[int, float] = field(default_factory=dict)
+    # Telas de lobby vistas antes dos rounds deste mapa: (segundo, imagem), para o relatório.
+    lobby_shots: list = field(default_factory=list)
 
     @property
     def wins(self) -> int:
@@ -599,23 +634,52 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     # Entre o round falso e o round jogado de novo aparece um placar falso: ignora.
     for fake, real in replaced:
         scores = [o for o in scores if not (fake.t_start <= o.t < real.t_start)]
+    # Round recomeçado sem banner falso: a mesma tela "ROUND N" duas vezes, com o
+    # lobby no meio. O que aparecer entre as duas é do round abandonado.
+    restarts = []
+    if lobbies is not None:
+        for a, b in _repeated_intros(scores):
+            if lobby_between(lobbies, a[-1].t, b[0].t) and not any(
+                    a[-1].t <= real.t_start <= b[0].t + 600 for _, real in replaced):
+                restarts.append((a, b))
+        for a, b in restarts:
+            scores = [o for o in scores if not (a[-1].t < o.t < b[0].t)]
     maps = split_maps(events, max_rounds, lobbies)
     per_map = _assign_scores(maps, scores)
     result = []
     for i, (rounds, obs) in enumerate(zip(maps, per_map), start=1):
         in_map = [(f, r) for f, r in replaced if r in rounds]
         replayed_from = (in_map[0][1].round_no, in_map[0][1].t_start) if in_map else None
+        obs_ids = {id(o) for o in obs}
+        restart = next(((a, b) for a, b in restarts if id(b[0]) in obs_ids), None)
+        if restart is not None and replayed_from is None:
+            us, them = _screen_score(restart[1])
+            replayed_from = (us + them + 1, restart[1][0].t)
         if replayed_from:
             apply_timeline(rounds, obs, max_rounds, replayed_from)
             obs = [o for o in obs if not o.timeline]   # já usadas, com o cuidado do remake
         reconcile_with_scores(rounds, obs, i, max_rounds)
         names = Counter(o.map_name for o in obs if o.map_name)
         intro_rounds = {o.us + o.them + 1 for o in obs if o.kind == "intro"}
+        intro_times: dict[int, float] = {}
+        for o in obs:
+            if o.kind == "intro":
+                intro_times[o.us + o.them + 1] = max(o.t, intro_times.get(o.us + o.them + 1, o.t))
         match = MatchMap(i, rounds, names.most_common(1)[0][0] if names else None,
-                         intro_rounds=intro_rounds)
+                         intro_rounds=intro_rounds, intro_times=intro_times)
         if in_map:
             match.remake = True
             match.discarded = [f for f, _ in in_map]
+        if restart is not None and not in_map:
+            a, b = restart
+            us, them = _screen_score(b)
+            n = us + them + 1
+            match.remake = True
+            target = next((ev for ev in rounds if ev.round_no == n), None)
+            note = (f"REMAKE: o round {n} começou, a partida foi recriada com o placar {us}-{them} e o round {n} "
+                    f"recomeçou{_lobby_note(lobbies, a[-1].t, b[0].t)}")
+            if target is not None:
+                target.notes.insert(0, note)
         result.append(match)
     return merge_repeated_maps(result, max_rounds, lobbies)
 
@@ -665,7 +729,7 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
             merged.append(ea if ea is not None and (not ea.placeholder or eb is None or eb.placeholder) else eb)
         real_b[0].notes.append("partida tinha sido separada por engano; juntada (mesmo mapa)")
         return MatchMap(a.number, merged, a.name, a.remake or b.remake, a.discarded + b.discarded,
-                        a.intro_rounds | b.intro_rounds)
+                        a.intro_rounds | b.intro_rounds, {**a.intro_times, **b.intro_times})
 
     # Remake. Às vezes a saída dos jogadores gera um "WON/LOST ROUND N" falso, e
     # se existir é sempre o round imediatamente antes do remake. Um round
@@ -713,23 +777,32 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
         else:
             state = None
         ev.score_after = state
-    return MatchMap(a.number, rounds, a.name, True, discarded + b.discarded, a.intro_rounds)
+    intro_times = dict(a.intro_times)
+    intro_times.update({offset + n: t for n, t in b.intro_times.items()})
+    return MatchMap(a.number, rounds, a.name, True, discarded + b.discarded, a.intro_rounds, intro_times)
 
 
 def gap_windows(
-    maps: list[MatchMap], video_start: float, max_round_seconds: float = 330.0
+    maps: list[MatchMap], video_start: float, max_round_seconds: float = 330.0, max_rounds: int = 12
 ) -> list[tuple[float, float]]:
     """Trechos do vídeo a reanalisar: rounds ainda em dúvida.
 
     Para round cujo banner não apareceu, o trecho vai do round anterior ao
     seguinte (``max_round_seconds`` é um teto generoso para a duração de um
     round). Para banner lido mas sem resultado, os segundos em volta dele
-    (onde também aparece o placar).
+    (onde também aparece o placar). E depois do último round de um mapa, se a
+    tela do round seguinte apareceu: o banner dele pode ter escapado.
     """
     windows = []
     prev_map_end = video_start
     for match in maps:
         rounds = match.rounds
+        nxt = len(rounds) + 1
+        last_real = max((e.t_end for e in rounds if not e.placeholder), default=None)
+        if nxt <= max_rounds and nxt in match.intro_times and (
+                last_real is None or match.intro_times[nxt] > last_real):
+            t_intro = match.intro_times[nxt]
+            windows.append((t_intro, t_intro + max_round_seconds))
         i = 0
         while i < len(rounds):
             ev = rounds[i]

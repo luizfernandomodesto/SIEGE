@@ -4,11 +4,12 @@ import glob
 import os
 
 import cv2
+import numpy as np
 import pytest
 
-from r6rounds.banner import BannerReader
+from r6rounds.banner import BannerReader, OcrLine
 from r6rounds.layout import find_tiles
-from r6rounds.lobby import looks_like_lobby, read_lobby
+from r6rounds.lobby import is_lobby, lobby_marks, read_lobby
 
 DATA = os.path.join(os.path.dirname(__file__), "data")
 
@@ -37,13 +38,32 @@ def test_game_screens_are_not_the_lobby(reader):
     assert not [i for i, tile in enumerate(tiles) if read_lobby(reader, tile)]
 
 
-@pytest.mark.parametrize("texts, lobby", [
-    (["PLAT", "BACK", "DUSTOMGAME", "ENENTTEAL"], True),
-    (["BACK", "ENEMYTEAM", "DUETEAN"], True),
-    (["PLAY", "OPERATORS", "BATTLE PASS", "LOCKER"], True),
-    (["YOUR TEAM", "ENEMY TEAM"], False),          # tela entre rounds / banner
-    (["BANK", "YOURTEAM"], False),                 # nome do mapa parece "BACK"
-    (["BACK"], False),
+def _line(text, x, y, w=0.12, h=0.08):
+    """Linha do OCR em frações do recorte de cima da tela (1000 x 320)."""
+    x0, x1, y0, y1 = (x - w / 2) * 1000, (x + w / 2) * 1000, (y - h / 2) * 320, (y + h / 2) * 320
+    return OcrLine(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], np.float32), text, 0.9)
+
+
+LOBBY = [_line("PLAT", 0.06, 0.25), _line("BACK", 0.09, 0.55), _line("DUSTOMGAME", 0.45, 0.59),
+         _line("ENEMY TEAM", 0.19, 0.85), _line("YOUETEAM", 0.81, 0.85)]
+
+
+@pytest.mark.parametrize("keep, lobby", [
+    ({0, 1, 2, 3, 4}, True),
+    ({1, 2}, True),            # BACK + CUSTOM GAME
+    ({1, 3, 4}, True),         # BACK + os dois times nas pontas
+    ({2, 3, 4}, True),         # CUSTOM GAME + os dois times
+    ({3, 4}, False),           # só os nomes dos times (tela da partida também tem)
+    ({0, 1}, False),           # PLAY + BACK
+    ({2}, False),
 ])
-def test_lobby_words(texts, lobby):
-    assert looks_like_lobby(texts) == lobby
+def test_lobby_needs_the_lobby_layout(keep, lobby):
+    lines = [ln for i, ln in enumerate(LOBBY) if i in keep]
+    assert is_lobby(lobby_marks(lines, 1000, 320)) == lobby
+
+
+def test_words_in_the_wrong_place_are_not_the_lobby():
+    # As mesmas palavras, mas "BACK" no centro e os times no alto: não é o lobby.
+    lines = [_line("BACK", 0.5, 0.55), _line("CUSTOMGAME", 0.45, 0.2),
+             _line("YOURTEAM", 0.2, 0.3), _line("ENEMYTEAM", 0.8, 0.3)]
+    assert not is_lobby(lobby_marks(lines, 1000, 320))

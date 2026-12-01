@@ -10,6 +10,11 @@ lobby da partida personalizada::
 
 Então "lobby entre dois rounds" é a prova de que a partida foi recriada (ou
 acabou). Sem lobby, um número de round fora da sequência é leitura errada.
+
+Não basta achar as palavras: telas da partida também têm "YOUR TEAM",
+"ENEMY TEAM" e outros textos. Vale o arranjo do lobby: "BACK" no canto
+esquerdo, "CUSTOM GAME" no centro e os nomes dos dois times nas pontas,
+logo abaixo.
 """
 
 from __future__ import annotations
@@ -23,52 +28,55 @@ from .banner import crop_fraction, normalize
 
 # Parte de cima da tela: barra do menu, "BACK", "CUSTOM GAME" e os nomes dos times.
 LOBBY_BAND = (0.0, 0.0, 1.0, 0.32)
-
-# Palavras do menu: só aparecem fora da partida.
-MENU_WORDS = ("CUSTOMGAME", "PARTIDAPERSONALIZADA", "BACK", "VOLTAR", "OPERATORS", "OPERADORES",
-              "BATTLEPASS", "PASSEDEBATALHA", "LOCKER", "CAREER", "CARREIRA", "ESPORTS", "PLAY", "JOGAR", "SHOP",
-              "LOJA")
-# Aparecem no lobby, mas também dentro da partida (banner, tela entre rounds).
-TEAM_WORDS = ("ENEMYTEAM", "YOURTEAM", "EQUIPEINIMIGA", "SUAEQUIPE")
-# Palavras curtas confundem com qualquer coisa ("BANK" ~ "BACK"): só valem exatas.
-SHORT = 5
 # Largura do recorte para o OCR. O texto do menu é pequeno: numa tela da grade
 # (~420 px de largura) precisa ser ampliado, e ampliar com interpolação suave
 # lê bem melhor que o quadro normalizado.
 OCR_WIDTHS = (1000, 1300)
 
+CUSTOM_GAME = ("CUSTOMGAME", "PARTIDAPERSONALIZADA", "JOGOPERSONALIZADO")
+BACK = ("BACK", "VOLTAR")
+TEAMS = ("ENEMYTEAM", "YOURTEAM", "EQUIPEINIMIGA", "SUAEQUIPE")
+
 
 def _similar(text: str, word: str) -> bool:
     if text == word:
         return True
-    if len(word) < SHORT:
+    if len(word) < 5:      # palavra curta ("BACK") confunde com tudo ("BANK"): só exata
         return False
     if word in text and len(text) <= len(word) + 4:
         return True
     return SequenceMatcher(None, text, word).ratio() >= 0.72
 
 
-def lobby_words(texts: list[str]) -> set[str]:
-    """Palavras do lobby encontradas nos textos do OCR (tolerante a erros de leitura)."""
-    found = set()
-    for raw in texts:
-        text = normalize(raw)
-        if not text:
-            continue
-        for word in MENU_WORDS + TEAM_WORDS:
-            if _similar(text, word):
-                found.add(word)
-    return found
+def _matches(text: str, words: tuple[str, ...]) -> bool:
+    text = normalize(text)
+    return bool(text) and any(_similar(text, w) for w in words)
 
 
-def _is_lobby(found: set[str]) -> bool:
-    """Pelo menos duas palavras, e uma delas é do menu (o nome dos times sozinho
-    aparece também dentro da partida)."""
-    return len(found) >= 2 and any(w in MENU_WORDS for w in found)
+def lobby_marks(lines, width: float, height: float) -> set[str]:
+    """Partes do lobby encontradas no lugar certo (frações do recorte de cima da tela).
+
+    Medidas no print real, em vários tamanhos: BACK em x≈0,09 y≈0,55; CUSTOM
+    GAME em x≈0,45 y≈0,59; os times em x≈0,19 e x≈0,81, y≈0,85.
+    """
+    marks = set()
+    for line in lines:
+        x, y = line.cx / width, (line.top + line.bottom) / 2 / height
+        if _matches(line.text, BACK) and x < 0.25 and 0.35 < y < 0.75:
+            marks.add("back")
+        elif _matches(line.text, CUSTOM_GAME) and 0.3 < x < 0.65 and 0.35 < y < 0.8:
+            marks.add("custom")
+        elif _matches(line.text, TEAMS) and y > 0.65:
+            if x < 0.35:
+                marks.add("team_left")
+            elif x > 0.65:
+                marks.add("team_right")
+    return marks
 
 
-def looks_like_lobby(texts: list[str]) -> bool:
-    return _is_lobby(lobby_words(texts))
+def is_lobby(marks: set[str]) -> bool:
+    teams = {"team_left", "team_right"} <= marks
+    return ("back" in marks and ("custom" in marks or teams)) or ("custom" in marks and teams)
 
 
 def _prepare(tile: np.ndarray, width: int) -> np.ndarray:
@@ -79,12 +87,13 @@ def _prepare(tile: np.ndarray, width: int) -> np.ndarray:
 
 
 def read_lobby(reader, tile: np.ndarray) -> bool:
-    """A tela (uma POV da grade, no tamanho original) mostra o lobby/menu do jogo?"""
-    found: set[str] = set()
+    """A tela (uma POV da grade, no tamanho original) mostra o lobby da partida personalizada?"""
+    marks: set[str] = set()
     for width in OCR_WIDTHS:
-        found |= lobby_words([line.text for line in reader.ocr(_prepare(tile, width))])
-        if _is_lobby(found):
+        crop = _prepare(tile, width)
+        marks |= lobby_marks(reader.ocr(crop), crop.shape[1], crop.shape[0])
+        if is_lobby(marks):
             return True
-        if not found:
-            return False   # nada parecido com o menu: não insiste
+        if not marks:
+            return False   # nada do lobby no lugar certo: não insiste
     return False

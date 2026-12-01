@@ -85,12 +85,22 @@ fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 outra), os jogadores voltam ao lobby da partida personalizada (PLAY / BACK /
 CUSTOM GAME / ENEMY TEAM / YOUR TEAM). Quando a numeração dos rounds volta para
 trás ou se repete, o programa procura essa tela no vídeo naquele trecho (só
-ali, então quase não custa tempo). Lobby encontrado: é partida nova ou remake,
-e o relatório mostra em que ponto do vídeo ele apareceu. Sem lobby: foi número
+ali, então quase não custa tempo). Não bastam as palavras: vale o arranjo do
+lobby (BACK no canto, CUSTOM GAME no centro, os dois times nas pontas), visto
+em dois momentos diferentes. Lobby encontrado: é partida nova ou remake, e o
+relatório mostra em que ponto do vídeo ele apareceu, com a imagem da tela. Sem lobby: foi número
 de round mal lido (ex.: "ROUND 11" lido como "ROUND 1"), e o round é só
 renumerado, sem REMAKE e sem descartar nada. Exceção: partida nova depois de
 mais de 7 minutos sem nenhum banner é aceita mesmo sem ver o lobby (troca de
 mapa). Para voltar ao comportamento antigo: `--sem-lobby`.
+
+**Remake sem round falso.** Se os jogadores saem no começo de um round e nenhum
+banner falso aparece, a prova do remake é a tela "ROUND N" com o mesmo placar
+aparecendo de novo, com o lobby no meio: o round N recomeçou.
+
+**Último round do mapa.** Se depois do último round encontrado aparece a tela
+do round seguinte (ex.: "ROUND 12 / 2 | 9"), o programa reanalisa os minutos
+seguintes atrás do banner que escapou.
 
 **Linha do tempo do placar.** O placar (o mesmo do TAB, que também aparece
 depois de cada round) tem no topo, ao lado do nome do mapa, uma célula por

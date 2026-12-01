@@ -545,6 +545,22 @@ def test_real_live_faze_three_maps_without_remake():
         assert not any(m.remake or m.discarded for m in maps)
         assert all(ev.before_recording for ev in maps[0].rounds[:3])
 
+    # O remake de verdade (conferido pelo analista): no Fortress o round 1 acabou,
+    # o round 2 começou, os jogadores saíram, lobby, e o round 2 recomeçou com o
+    # placar 0-1. Nenhum banner falso foi lido: a prova é a tela "ROUND 2 / 0 | 1"
+    # aparecendo de novo depois do lobby.
+    restarted = scores + [ScoreObs(3000, 0, 1, tile=0, kind="intro"), ScoreObs(3001, 0, 1, tile=1, kind="intro")]
+    maps = build_rounds(list(dets), restarted, max_rounds=12, lobbies=[2450.0, 2900.0, 5800.0])
+    assert letters(maps) == truth
+    assert [m.remake for m in maps] == [False, True, False] and not maps[1].discarded
+    assert "REMAKE" in maps[1].rounds[1].notes[0] and "lobby no vídeo em" in maps[1].rounds[1].notes[0]
+    # sem o lobby entre as duas telas: não é remake
+    maps = build_rounds(list(dets), restarted, max_rounds=12, lobbies=[2450.0, 5800.0])
+    assert not any(m.remake for m in maps)
+    # o lobby é procurado entre as duas telas iguais
+    from r6rounds.rounds import lobby_suspects
+    assert any(2760 < lo < hi < 3000 for lo, hi in lobby_suspects(dets, restarted))
+
 
 def test_rounds_before_the_recording_go_to_the_sheet_marked(tmp_path):
     from r6rounds.report import sheet_text, write_outputs
@@ -557,3 +573,19 @@ def test_rounds_before_the_recording_go_to_the_sheet_marked(tmp_path):
     assert (out / "mapa1.txt").read_text().splitlines()[2:4] == ["L NOT IN THE VOD", "W"]
     assert "L NOT IN THE VOD" in (out / "resultado.txt").read_text()
     assert maps[0].letters == "LLLWWWWLLWWW"
+
+
+def test_last_round_is_searched_again_when_its_screen_appeared():
+    # Banco: o banner do round 11 foi lido, a tela "ROUND 12 / 2 | 9" apareceu,
+    # mas o banner do round 12 escapou: a reanálise procura depois da tela.
+    pattern = "LLWWLLLLLLL"
+    dets = _video(pattern)
+    t_intro = 30 + 10 * ROUND_S + 15
+    scores = [ScoreObs(t_intro, 2, 9, kind="intro")]
+    maps = build_rounds(dets, scores)
+    assert len(maps[0].rounds) == 11
+    windows = gap_windows(maps, 0.0)
+    assert any(lo <= t_intro + 1 and hi >= t_intro + 200 for lo, hi in windows)
+    # com o banner achado na reanálise, o mapa fica com 12
+    maps = build_rounds(dets + _banner(30 + 11 * ROUND_S, 12, LOSS), scores)
+    assert letters(maps) == [pattern + "L"] and gap_windows(maps, 0.0) == []

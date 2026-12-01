@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **REMAKE falso (de novo) corrigido.** Algumas telas entre rounds ainda eram lidas como banner
+  quando apareciam numa tela só, no meio da animação; agora a posição do "ROUND N" (mais alto
+  que no banner) já basta para reconhecê-las. O detector de lobby ficou bem mais exigente: precisa
+  do arranjo do lobby (BACK, CUSTOM GAME, os dois times) e de vê-lo em dois momentos; o relatório
+  mostra a imagem de cada lobby encontrado.
+- **Remake sem round falso.** A mesma tela "ROUND N" com o mesmo placar aparecendo de novo depois
+  do lobby marca o remake (o round N recomeçou).
+- **Último round do mapa.** Se a tela do round seguinte aparece depois do último round encontrado,
+  o programa procura de novo o banner que escapou.
+
+### Versão 0.8.1
+
 - **Corrige o REMAKE falso em quase todo round.** Em algumas lives a tela entre rounds
   ("ROUND 6 / YOUR TEAM 2 | 3 ENEMY TEAM") aparece sem o texto grande "NO BAN PHASE" (ou com ele
   escondido atrás do placar), e ela era lida como banner de resultado: cada round aparecia duas

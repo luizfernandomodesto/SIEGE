@@ -46,6 +46,11 @@ MAX_KEYFRAME_INTERVAL_S = 2.1
 # Procura do lobby: um quadro a cada tantos segundos, uma tela por quadro
 # (revezando). O lobby fica na tela por bem mais que isso.
 LOBBY_STEP_S = 3.0
+# O lobby só vale se for visto de novo (em qualquer tela) pelo menos tanto tempo
+# depois, e no máximo até LOBBY_CONFIRM_WINDOW_S: telas da partida que passam
+# rápido não confirmam.
+LOBBY_CONFIRM_MIN_S = 5.0
+LOBBY_CONFIRM_WINDOW_S = 45.0
 
 
 @dataclass
@@ -299,11 +304,11 @@ def scan(
     if tracker is not None:
         stats.layout_changes = tracker.changes
     lobbies = LobbySearch(source, reader, opts, keyframes_only, log=log, on_progress=on_progress, stats=stats)
-    lobbies.search(detections, start, end)
+    lobbies.search(detections, scores, start, end)
     maps = build_rounds(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times)
 
     if opts.rescan:
-        windows = gap_windows(maps, start)
+        windows = gap_windows(maps, start, max_rounds=opts.max_rounds)
         windows = [(max(lo, start), min(hi, end)) for lo, hi in windows if min(hi, end) > max(lo, start)]
         if windows:
             total = sum(hi - lo for lo, hi in windows)
@@ -312,9 +317,10 @@ def scan(
             extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log, on_progress=on_progress,
                                               stats=stats)
             if extra_dets or extra_scores:
-                lobbies.search(detections + extra_dets, start, end)
+                lobbies.search(detections + extra_dets, scores + extra_scores, start, end)
                 maps = build_rounds(detections + extra_dets, scores + extra_scores, max_rounds=opts.max_rounds,
                                     lobbies=lobbies.times)
+    lobbies.attach(maps)
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
         f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas; "
         f"tempo {format_time(time.time() - t_begin)}")
@@ -335,16 +341,17 @@ class LobbySearch:
         self.log, self.on_progress = log, on_progress
         self.stats = stats or ScanStats()
         self.times: list[float] | None = [] if opts.lobby else None
+        self.shots: dict[float, np.ndarray] = {}
         self.searched: list[tuple[float, float]] = []
 
     def _already(self, lo: float, hi: float) -> bool:
         return any(a <= lo + 5 and hi - 5 <= b for a, b in self.searched)
 
-    def search(self, detections: list[Detection], start: float, end: float) -> None:
+    def search(self, detections: list[Detection], scores: list[ScoreObs], start: float, end: float) -> None:
         if self.times is None:
             return
         todo = []
-        for lo, hi in lobby_suspects(detections):
+        for lo, hi in lobby_suspects(detections, scores):
             lo, hi = max(lo, start), min(hi, end)
             if hi - lo >= LOBBY_STEP_S and not self._already(lo, hi):
                 todo.append((lo, hi))
@@ -366,8 +373,12 @@ class LobbySearch:
     def _find(self, lo: float, hi: float) -> float | None:
         tracker = None
         turn = 0
-        for t, frame in iter_frames(self.source.path, 1.0 / LOBBY_STEP_S, start=lo, end=hi,
-                                    max_height=self.opts.max_height, keyframes_only=self.keyframes_only):
+        first: tuple[float, np.ndarray] | None = None
+        for t, frame in iter_frames(self.source.path, 1.0 / LOBBY_STEP_S, start=lo,
+                                    end=hi + LOBBY_CONFIRM_WINDOW_S, max_height=self.opts.max_height,
+                                    keyframes_only=self.keyframes_only):
+            if first is None and t > hi:
+                break
             if tracker is None:
                 tracker = _make_tracker(self.source, self.opts, frame)
             tiles = [tile for tile in tracker.update(frame) if tile.w >= 60 and tile.h >= 40]
@@ -378,9 +389,25 @@ class LobbySearch:
             tile = tiles[turn % len(tiles)]
             turn += 1
             self.stats.lobby_ocr += 1
-            if read_lobby(self.reader, tile.crop(frame)):
-                return t
+            img = tile.crop(frame)
+            if read_lobby(self.reader, img):
+                if first is None:
+                    first = (t, cv2.resize(img, (360, max(1, round(360 * img.shape[0] / img.shape[1]))),
+                                           interpolation=cv2.INTER_AREA))
+                elif t - first[0] >= LOBBY_CONFIRM_MIN_S:
+                    self.shots[first[0]] = first[1]
+                    return first[0]
+            elif first is not None and t - first[0] > LOBBY_CONFIRM_WINDOW_S:
+                first = None   # não se confirmou: era outra tela parecida, segue procurando
         return None
+
+    def attach(self, maps: list[MatchMap]) -> None:
+        """Guarda a imagem de cada lobby no mapa cujo próximo round vem depois dele."""
+        for t, img in sorted(self.shots.items()):
+            for match in maps:
+                if any(not ev.placeholder and ev.t_start > t for ev in match.rounds):
+                    match.lobby_shots.append((t, img))
+                    break
 
 
 def rescan(

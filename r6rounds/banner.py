@@ -37,6 +37,9 @@ OCR_BAND = (0.15, 0.18, 0.85, 0.68)
 # Altura de uma letra da linha "WON ROUND 1" em relação à altura do quadro.
 GLYPH_HEIGHT = 0.05
 MIN_ALIGNED_GLYPHS = 6
+# Centro da linha "ROUND N" acima disso (fração da altura do OCR_BAND) e sem
+# WON/LOST: é a tela entre rounds, não o banner de resultado.
+BETWEEN_ROUNDS_MAX_Y = 0.40
 
 WIN, LOSS = "W", "L"
 
@@ -314,6 +317,11 @@ def interpret(lines: list[OcrLine], image: np.ndarray) -> Reading | None:
     # entre rounds (às vezes sem o texto grande da fase de ban, ou com ele ainda
     # escondido atrás do placar).
     if verb is None and _team_row_below(lines, main):
+        return None
+    # Mesmo sem a linha do placar (a tela ainda entrando, só numa tela da
+    # grade): o "ROUND N" da tela entre rounds fica bem mais alto que a linha
+    # "WON/LOST ROUND N" do banner (centro a ~29% do recorte, contra ~50%).
+    if verb is None and (main.top + main.bottom) / 2 < BETWEEN_ROUNDS_MAX_Y * image.shape[0]:
         return None
 
     def overlaps(line: OcrLine) -> bool:
