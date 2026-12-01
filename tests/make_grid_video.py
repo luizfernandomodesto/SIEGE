@@ -112,6 +112,8 @@ def main(path: str) -> None:
     match3_start = next(s[0] for s in segs if s[2] == "banner" and s[3]["match"] == 3) - GAMEPLAY_S - 5
     cmd = [ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
            "-s", f"{CW}x{CH}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast",
+           # quadro-chave fixo a cada 2 s, como nas lives do YouTube
+           "-g", str(2 * FPS), "-keyint_min", str(2 * FPS), "-sc_threshold", "0",
            "-crf", "24", "-pix_fmt", "yuv420p", path]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     resized: dict = {}

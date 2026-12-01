@@ -9,11 +9,13 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .banner import MIN_ALIGNED_GLYPHS, OCR_BAND, BannerReader, aligned_white_glyphs, crop_fraction, normalize_frame
+from .banner import (
+    MIN_ALIGNED_GLYPHS, OCR_BAND, PREFILTER_BAND, BannerReader, aligned_white_glyphs, crop_fraction, normalize_frame,
+)
 from .layout import LayoutTracker
 from .rounds import Detection, MatchMap, ScoreObs, build_rounds, gap_windows
 from .scoreboard import read_scoreboard
-from .video import VideoSource, format_time, iter_frames, parse_area, probe
+from .video import VideoSource, format_time, iter_frames, keyframe_interval, parse_area, probe
 
 # Depois do primeiro banner de um round, procura o placar por este tempo.
 SCORE_WATCH_S = 40.0
@@ -30,6 +32,16 @@ RESCAN_TILE_OFFSET = 1000
 INTRO_CONTINUOUS_S = 3.0
 # OCRs por tela em cada round (inclui tentativas que não leram nada).
 MAX_ATTEMPTS_PER_TILE = 4
+# Tentativas de ler o placar pós-round por round. A tela entre rounds já traz o
+# placar; o pós-round serve mais para o nome do mapa e como reserva.
+SCORE_BUDGET = 4
+SCORE_BUDGET_WITH_INTROS = 2
+SCORE_INTERVAL_S = 3.0
+SCORE_AFTER_BANNER_S = 12.0
+# Mesma imagem (diferença média menor que isso, em 0-255) na mesma tela: não lê de novo.
+SAME_IMAGE_DIFF = 3.0
+# Decodifica só quadros-chave se eles vierem pelo menos a cada tantos segundos.
+MAX_KEYFRAME_INTERVAL_S = 2.1
 
 
 @dataclass
@@ -42,6 +54,7 @@ class Options:
     max_height: int = 1080
     read_scores: bool = True
     max_rounds: int = 12          # rounds no máximo por partida (scrim de 12 rounds)
+    decode: str = "auto"          # "auto", "keyframes" (só quadros-chave) ou "full"
 
 
 @dataclass
@@ -49,6 +62,7 @@ class ScanStats:
     tiles_seen: Counter = field(default_factory=Counter)
     banner_ocr: int = 0
     score_ocr: int = 0
+    skipped_same_image: int = 0
     layout_changes: int = 0
 
 
@@ -83,8 +97,9 @@ class Progress:
 class RoundWindow:
     """Estado de um round enquanto os banners e o placar aparecem nas telas."""
 
-    def __init__(self, t: float):
+    def __init__(self, t: float, score_budget: int = SCORE_BUDGET):
         self.start = t
+        self.score_budget = score_budget
         self.last_banner = t
         self.reads_per_tile: Counter = Counter()
         self.attempts: Counter = Counter()
@@ -126,13 +141,17 @@ class RoundWindow:
                 and self.attempts[tile] < MAX_ATTEMPTS_PER_TILE)
 
     def wants_score(self, tile: int, t: float, interval: float) -> bool:
-        return (not self.score_done and t - self.start <= SCORE_WATCH_S
+        # O placar aparece na mesma tela logo depois que o banner some: só tenta
+        # nas telas que acabaram de mostrar o banner deste round.
+        seen = self.tile_seen.get(tile)
+        return (not self.score_done and self.score_budget > 0 and seen is not None
+                and 0 < t - seen <= SCORE_AFTER_BANNER_S
                 and t - self.score_tries.get(tile, -1e9) >= interval)
 
     def add_score(self, us: int, them: int) -> None:
         self.scores[(us, them)] += 1
         n = self.round_no
-        if self.scores[(us, them)] >= 2 and (n is None or us + them == n):
+        if (n is not None and us + them == n) or self.scores[(us, them)] >= 2:
             self.score_done = True
 
 
@@ -143,6 +162,40 @@ def _make_tracker(source: VideoSource, opts: Options, frame: np.ndarray) -> Layo
     x, y, w, h = parse_area(opts.area, width, height)
     sx, sy = frame.shape[1] / width, frame.shape[0] / height
     return LayoutTracker(fixed_area=(int(x * sx), int(y * sy), int(w * sx), int(h * sy)))
+
+
+class _SameImage:
+    """Lembra a última imagem lida em cada tela para não repetir o OCR da mesma coisa."""
+
+    def __init__(self):
+        self.last: dict[int, tuple[float, np.ndarray]] = {}
+
+    @staticmethod
+    def signature(tile: np.ndarray) -> np.ndarray:
+        band = cv2.cvtColor(crop_fraction(tile, PREFILTER_BAND), cv2.COLOR_BGR2GRAY)
+        return cv2.resize(band, (48, 16), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+    def seen(self, tile_id: int, t: float, sig: np.ndarray) -> bool:
+        prev = self.last.get(tile_id)
+        return prev is not None and t - prev[0] <= 60 and float(np.abs(sig - prev[1]).mean()) < SAME_IMAGE_DIFF
+
+    def remember(self, tile_id: int, t: float, sig: np.ndarray) -> None:
+        self.last[tile_id] = (t, sig)
+
+
+def _decode_plan(source: VideoSource, opts: Options, start: float, log) -> tuple[bool, float]:
+    """(só quadros-chave?, quadros por segundo analisados)."""
+    if opts.decode == "full":
+        return False, opts.fps
+    gop = keyframe_interval(source.path, start)
+    if opts.decode == "keyframes" or (gop is not None and gop <= MAX_KEYFRAME_INTERVAL_S):
+        if gop:
+            log(f"  quadros-chave a cada {gop:.1f} s: decodificando só eles (mais rápido e mais leve)")
+            return True, min(opts.fps, 1.0 / gop)
+        return True, 0.5
+    if gop is not None:
+        log(f"  quadros-chave a cada {gop:.1f} s: decodificando o vídeo inteiro")
+    return False, opts.fps
 
 
 def scan(
@@ -157,6 +210,8 @@ def scan(
     start = opts.start or 0.0
     end = opts.end if opts.end is not None else (duration or 0.0)
     log(f"Analisando '{source.title}' ({format_time(start)} até {format_time(end)})...")
+    t_begin = time.time()
+    keyframes_only, fps = _decode_plan(source, opts, start, log)
 
     detections: list[Detection] = []
     scores: list[ScoreObs] = []
@@ -165,9 +220,14 @@ def scan(
     window: RoundWindow | None = None
     windows_without_score = 0
     intro_seen: dict[int, float] = {}   # tela -> último quadro da tela entre rounds já lida
+    last_intro_t = -1e9
+    same = _SameImage()
+    # Tolerância de "continua na mesma tela" proporcional ao intervalo entre quadros.
+    continuous = max(INTRO_CONTINUOUS_S, 1.6 / fps)
     progress = Progress(start, end, "varredura", log, callback=on_progress)
 
-    for t, frame in iter_frames(source.path, opts.fps, start=start, end=opts.end, max_height=opts.max_height):
+    for t, frame in iter_frames(source.path, fps, start=start, end=opts.end, max_height=opts.max_height,
+                                keyframes_only=keyframes_only):
         if tracker is None:
             tracker = _make_tracker(source, opts, frame)
         tiles = tracker.update(frame)
@@ -177,7 +237,8 @@ def scan(
             windows_without_score = 0 if window.scores else windows_without_score + 1
             window = None
         # Se o placar nunca aparece, tenta menos vezes para não desperdiçar tempo.
-        score_interval = 2.0 if windows_without_score < 3 else 6.0
+        score_interval = max(SCORE_INTERVAL_S, 1.0 / fps) if windows_without_score < 3 else 6.0
+        budget = SCORE_BUDGET_WITH_INTROS if t - last_intro_t < 360 else SCORE_BUDGET
 
         for tile in tiles:
             img = tile.crop(frame)
@@ -185,7 +246,7 @@ def scan(
                 continue
             if aligned_white_glyphs(img) >= MIN_ALIGNED_GLYPHS:
                 if tile.id in intro_seen:
-                    if t - intro_seen[tile.id] <= INTRO_CONTINUOUS_S:
+                    if t - intro_seen[tile.id] <= continuous:
                         intro_seen[tile.id] = t
                         continue
                     del intro_seen[tile.id]
@@ -193,9 +254,14 @@ def scan(
                     windows_without_score = 0 if window.scores else windows_without_score + 1
                     window = None
                 if window is None:
-                    window = RoundWindow(t)
+                    window = RoundWindow(t, budget)
                 window.tile_seen[tile.id] = t
                 if window.wants_banner(tile.id, len(tiles)):
+                    sig = same.signature(img)
+                    if same.seen(tile.id, t, sig):
+                        stats.skipped_same_image += 1
+                        continue
+                    same.remember(tile.id, t, sig)
                     norm = normalize_frame(img)
                     stats.banner_ocr += 1
                     window.attempts[tile.id] += 1
@@ -208,12 +274,14 @@ def scan(
                         # Tela entre rounds: placar depois do round anterior.
                         scores.append(ScoreObs(t, intro.us, intro.them, None, tile.id, kind="intro"))
                         intro_seen[tile.id] = t
+                        last_intro_t = t
                         if window.count == 0:
                             window = None  # não era banner de resultado
                 elif window.banner_done(len(tiles)):
                     window.last_banner = t
             elif opts.read_scores and window is not None and window.wants_score(tile.id, t, score_interval):
                 window.score_tries[tile.id] = t
+                window.score_budget -= 1
                 stats.score_ocr += 1
                 score = read_scoreboard(reader, img)
                 if score is not None:
@@ -232,9 +300,12 @@ def scan(
             total = sum(hi - lo for lo, hi in windows)
             log(f"Rounds em dúvida; reanalisando {len(windows)} trecho(s) "
                 f"({format_time(total)} de vídeo) com mais cuidado...")
-            extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log, on_progress=on_progress)
+            extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log, on_progress=on_progress,
+                                              stats=stats)
             if extra_dets or extra_scores:
                 maps = build_rounds(detections + extra_dets, scores + extra_scores, max_rounds=opts.max_rounds)
+    log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares; "
+        f"{stats.skipped_same_image} repetidas evitadas; tempo {format_time(time.time() - t_begin)}")
     return maps
 
 
@@ -246,14 +317,18 @@ def rescan(
     *,
     log=print,
     on_progress=None,
+    stats: ScanStats | None = None,
 ) -> tuple[list[Detection], list[ScoreObs]]:
-    """Segunda passada só nos trechos suspeitos: pré-filtro relaxado e placar a cada 3 s."""
+    """Segunda passada só nos trechos suspeitos (vídeo inteiro decodificado, pré-filtro
+    um pouco mais tolerante, placar a cada 6 s)."""
+    stats = stats or ScanStats()
     found: list[Detection] = []
     scores: list[ScoreObs] = []
     for lo, hi in windows:
         progress = Progress(lo, hi, "reanálise", log, step=50, callback=on_progress)
         tracker = None
         last_score: dict[int, float] = {}
+        same = _SameImage()
         for t, frame in iter_frames(source.path, 1.0, start=lo, end=hi, max_height=opts.max_height):
             if tracker is None:
                 tracker = _make_tracker(source, opts, frame)
@@ -261,7 +336,13 @@ def rescan(
                 img = tile.crop(frame)
                 if img.shape[0] < 40 or img.shape[1] < 60:
                     continue
-                if aligned_white_glyphs(img) >= 3:
+                if aligned_white_glyphs(img, min_chain=5) >= 5:
+                    sig = same.signature(img)
+                    if same.seen(tile.id, t, sig):
+                        stats.skipped_same_image += 1
+                        continue
+                    same.remember(tile.id, t, sig)
+                    stats.banner_ocr += 1
                     norm = normalize_frame(img)
                     reading, intro = reader.scan(norm)
                     if reading is not None:
@@ -271,8 +352,9 @@ def rescan(
                         scores.append(ScoreObs(t, intro.us, intro.them, None, RESCAN_TILE_OFFSET + tile.id,
                                                kind="intro"))
                         continue
-                if opts.read_scores and t - last_score.get(tile.id, -1e9) >= 3.0:
+                if opts.read_scores and t - last_score.get(tile.id, -1e9) >= 6.0:
                     last_score[tile.id] = t
+                    stats.score_ocr += 1
                     score = read_scoreboard(reader, img)
                     if score is not None:
                         scores.append(ScoreObs(t, score.us, score.them, score.map_name, RESCAN_TILE_OFFSET + tile.id))

@@ -72,46 +72,56 @@ def crop_fraction(frame: np.ndarray, band: tuple[float, float, float, float]) ->
 # Pré-filtro barato: procura uma fileira de letras brancas grandes alinhadas.
 # --------------------------------------------------------------------------
 
-def _longest_glyph_chain(stats: np.ndarray, glyph_h: float) -> int:
+def _longest_glyph_chain(stats: np.ndarray, glyph_h: float, band_w: int, min_chain: int) -> int:
+    """Maior fileira de letras alinhadas que esteja CENTRALIZADA na faixa.
+
+    O banner de resultado e a tela entre rounds são sempre centralizados; texto
+    branco do HUD, kill feed etc. fica fora do centro e não dispara o OCR.
+    """
     comps = [
         s for s in stats
         if 0.55 * glyph_h <= s[3] <= 1.6 * glyph_h          # altura de letra
         and s[2] <= 1.9 * glyph_h                            # não muito larga
         and s[4] >= 0.12 * s[2] * s[3]                       # preenchimento mínimo
     ]
-    if len(comps) < MIN_ALIGNED_GLYPHS:
-        return len(comps)
+    if len(comps) < min_chain:
+        return 0
     best = 0
+    center = band_w / 2
     for ref in comps:
         base = ref[1] + ref[3]
         row = sorted(
             (c for c in comps if abs((c[1] + c[3]) - base) <= 0.25 * glyph_h),
             key=lambda c: c[0],
         )
-        chain = 1
-        for prev, cur in zip(row, row[1:]):
-            gap = cur[0] - (prev[0] + prev[2])
-            chain = chain + 1 if gap <= 1.3 * glyph_h else 1
-            best = max(best, chain)
-        best = max(best, chain)
+        start = 0
+        for i in range(1, len(row) + 1):
+            if i == len(row) or row[i][0] - (row[i - 1][0] + row[i - 1][2]) > 1.3 * glyph_h:
+                run = row[start:i]
+                left, right = run[0][0], run[-1][0] + run[-1][2]
+                if abs((left + right) / 2 - center) <= 0.2 * band_w:
+                    best = max(best, len(run))
+                start = i
     return best
 
 
-def aligned_white_glyphs(frame: np.ndarray) -> int:
-    """Quantas letras brancas grandes alinhadas existem na faixa do banner.
+def aligned_white_glyphs(frame: np.ndarray, min_chain: int = MIN_ALIGNED_GLYPHS) -> int:
+    """Quantas letras brancas grandes alinhadas e centralizadas existem na faixa do banner.
 
     "WON ROUND 1" dá 9. Gameplay normal dá 0-2. Custa ~1 ms por quadro.
     """
-    band = crop_fraction(frame, PREFILTER_BAND).astype(np.int16)
+    band = crop_fraction(frame, PREFILTER_BAND)
     glyph_h = frame.shape[0] * GLYPH_HEIGHT
     mn = band.min(axis=2)
-    spread = band.max(axis=2) - mn
+    spread = band.max(axis=2) - mn  # uint8: max >= min, sem estouro
     best = 0
     # Dois limiares: o mais alto separa o texto branco de fundos claros.
     for threshold in (185, 225):
         mask = ((mn > threshold) & (spread < 45)).astype(np.uint8)
+        if mask.sum() < min_chain * glyph_h * 2:
+            continue  # pouco branco: não há letras suficientes
         _, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-        best = max(best, _longest_glyph_chain(stats[1:], glyph_h))
+        best = max(best, _longest_glyph_chain(stats[1:], glyph_h, band.shape[1], min_chain))
         if best >= MIN_ALIGNED_GLYPHS:
             break
     return best
@@ -343,13 +353,44 @@ def interpret(lines: list[OcrLine], image: np.ndarray) -> Reading | None:
     )
 
 
+def _limit_onnx_threads(threads: int) -> None:
+    """Limita os núcleos usados pelo ONNX Runtime no OCR.
+
+    O padrão usa todos os núcleos físicos; com imagens pequenas, 2 núcleos são
+    tão rápidos quanto (às vezes mais) e gastam metade da CPU.
+    """
+    import sys
+
+    import onnxruntime
+
+    original = onnxruntime.SessionOptions
+
+    def limited_options():
+        options = original()
+        options.intra_op_num_threads = threads
+        options.inter_op_num_threads = 1
+        return options
+
+    for name, module in list(sys.modules.items()):
+        if name.startswith("rapidocr_onnxruntime") and getattr(module, "SessionOptions", None) is original:
+            module.SessionOptions = limited_options
+
+
 class BannerReader:
     """OCR do banner (RapidOCR / ONNX Runtime, roda só na CPU)."""
 
-    def __init__(self):
+    def __init__(self, threads: int = 2):
         from rapidocr_onnxruntime import RapidOCR
 
-        self._engine = RapidOCR()
+        _limit_onnx_threads(threads)
+        try:
+            # O padrão amplia a imagem até o lado menor ter 736 px (o recorte de
+            # ~600x240 vira ~1800x736): 360 acerta o mesmo nos recortes reais e
+            # gasta menos da metade do tempo.
+            self._engine = RapidOCR(det_limit_side_len=360, det_limit_type="min",
+                                    det_model_path=None, use_angle_cls=False)
+        except Exception:  # outra versão do RapidOCR, com outros parâmetros
+            self._engine = RapidOCR()
 
     def ocr(self, image: np.ndarray) -> list[OcrLine]:
         result, _ = self._engine(image, use_cls=False)

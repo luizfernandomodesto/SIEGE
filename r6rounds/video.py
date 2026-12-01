@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -166,6 +167,33 @@ def parse_area(spec: str | None, width: int, height: int) -> tuple[int, int, int
     return x, y, w - w % 2, h - h % 2
 
 
+def decode_threads() -> int:
+    """Núcleos para o ffmpeg decodificar: metade dos disponíveis, entre 2 e 4."""
+    return max(2, min(4, (os.cpu_count() or 4) // 2))
+
+
+def keyframe_interval(path: Path, start: float = 0.0, seconds: float = 240.0) -> float | None:
+    """Intervalo típico (s) entre quadros-chave, medido num trecho do vídeo.
+
+    Decodificar só os quadros-chave é ~7x mais rápido; vale a pena quando eles
+    vêm a cada ~2 s (o banner fica ~3-4 s na tela).
+    """
+    cmd = [ffmpeg_exe(), "-hide_banner", "-nostdin", "-skip_frame", "nokey"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    cmd += ["-i", str(path), "-t", f"{seconds:.0f}", "-an", "-vf", "showinfo", "-f", "null", "-"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300, **hidden())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    times = [float(x) for x in re.findall(r"pts_time:\s*([0-9.]+)", proc.stderr)]
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    if len(gaps) < 5:
+        return None
+    # usa um percentil alto: um intervalo longo de vez em quando já pode esconder um banner
+    return gaps[int(0.9 * (len(gaps) - 1))]
+
+
 def iter_frames(
     path: Path,
     fps: float,
@@ -174,8 +202,13 @@ def iter_frames(
     end: float | None = None,
     max_height: int = 1080,
     hwaccel: bool = True,
+    keyframes_only: bool = False,
 ) -> Iterator[tuple[float, np.ndarray]]:
-    """Gera (tempo_em_segundos, quadro BGR inteiro, no máximo ``max_height`` de altura)."""
+    """Gera (tempo_em_segundos, quadro BGR inteiro, no máximo ``max_height`` de altura).
+
+    ``keyframes_only``: decodifica só os quadros-chave (muito mais leve); use
+    ``fps`` igual a 1 / intervalo entre eles.
+    """
     width, height, _ = probe(path)
     if height > max_height:
         out_h = max_height
@@ -187,9 +220,11 @@ def iter_frames(
         filters.append(f"scale={out_w}:{out_h}:flags=area")
 
     start = start or 0.0
-    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin"]
+    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", str(decode_threads())]
     if hwaccel:
         cmd += ["-hwaccel", "auto"]  # usa a GPU para decodificar, se houver
+    if keyframes_only:
+        cmd += ["-skip_frame", "nokey"]
     if start > 0:
         cmd += ["-ss", f"{start:.3f}"]
     cmd += ["-i", str(path)]
@@ -214,4 +249,5 @@ def iter_frames(
         proc.wait()
     if index == 0 and hwaccel:
         # Decodificação por GPU falhou nesta máquina: tenta de novo só com CPU.
-        yield from iter_frames(path, fps, start=start, end=end, max_height=max_height, hwaccel=False)
+        yield from iter_frames(path, fps, start=start, end=end, max_height=max_height, hwaccel=False,
+                               keyframes_only=keyframes_only)

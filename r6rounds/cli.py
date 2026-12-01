@@ -48,6 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--sem-placar", action="store_true", help="não lê o placar entre os rounds (mais rápido)")
     g.add_argument("--max-rounds", type=int, default=12, metavar="N",
                    help="máximo de rounds por partida (padrão: 12)")
+    g.add_argument("--decodificar-tudo", action="store_true",
+                   help="decodifica todos os quadros do vídeo (mais lento; por padrão, quando o vídeo "
+                        "tem quadro-chave a cada ~2 s, só esses são decodificados)")
     g.add_argument("--fps", type=float, default=2.0, help="quadros analisados por segundo (padrão: 2)")
     g.add_argument("--sem-reanalise", action="store_true",
                    help="não reanalisa trechos onde faltou algum round na sequência")
@@ -110,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             rescan=not args.sem_reanalise,
             read_scores=not args.sem_placar,
             max_rounds=args.max_rounds,
+            decode="full" if args.decodificar_tudo else "auto",
         ),
     )
     print("Carregando o OCR...")

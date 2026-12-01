@@ -173,8 +173,12 @@ rodada; use `--apagar-video` para não guardar.
 - Se a detecção automática das telas atrapalhar (layout muito diferente), use
   `--area x,y,largura,altura` para analisar só um retângulo, em frações da tela.
   Ex.: `--area 0,0.165,0.333,0.33` = tela de cima à esquerda da grade de 5.
-- Tempo: uma live de 1h40 em 720p leva uns 5 a 10 minutos depois do download
-  (a GPU é usada para decodificar o vídeo quando disponível).
+- Desempenho: o programa mede o intervalo entre quadros-chave do vídeo e, se
+  for de ~2 s (o normal em lives do YouTube), decodifica só esses quadros (~7x
+  mais leve). O OCR usa 2 núcleos e o ffmpeg até 4, para não travar o PC; a
+  mesma imagem não é lida duas vezes e o placar só é procurado logo depois do
+  banner. No fim do log aparece quantas leituras de texto foram feitas e o tempo.
+  Para forçar a decodificação de todos os quadros: `--decodificar-tudo`.
 - `--sem-placar` pula a leitura do placar (mais rápido, menos conferência).
 - O último round de uma partida só é encontrado se aparecer o banner ou o
   placar dele: confira se a quantidade de rounds bate.
