@@ -510,20 +510,22 @@ def test_real_live_faze_three_maps_without_remake():
     """Execução real da 0.7.1: as telas entre rounds sem "NO BAN PHASE" foram
     lidas como banner "ROUND N" e cada round apareceu duas vezes (REMAKE falso
     em quase todo round). Agora essas telas dão só o placar. Covil começou no
-    0-3; nenhum dos três mapas teve remake (conferido pelo analista)."""
-    truth = ["LLLWWWWLLWWW", "LWLWLWWLLLWL", "LLWWLLLLLLL"]
+    0-3; nenhum dos três mapas teve remake (conferido pelo analista). O round
+    12 do Banco (L) só foi achado pela 0.8.2, na reanálise depois da tela
+    "ROUND 12"; gabarito completo conferido pelo analista."""
+    truth = ["LLLWWWWLLWWW", "LWLWLWWLLLWL", "LLWWLLLLLLLL"]
     names = ["Lair", "Fortress", "Bank"]
     banners = [
         [(190, 4), (646, 6), (960, 7), (1407, 9), (1957, 11), (2202, 12)],
         [(2749, 1), (3049, 2), (3297, 3), (3563, 4), (3795, 5), (4424, 7), (4672, 8), (4911, 9), (5150, 10),
          (5353, 11), (5560, 12)],
         [(6059, 1), (6339, 2), (6562, 3), (6814, 4), (7040, 5), (7214, 6), (7678, 8), (7859, 9), (8118, 10),
-         (8348, 11)],
+         (8348, 11), (8592, 12)],
     ]
     intros = [   # (segundo, round N da tela): placar depois do round N-1
         [(201, 5), (423, 6), (970, 8), (1199, 9), (1418, 10), (1968, 12), (2213, 13)],
         [(2760, 2), (3308, 4), (3806, 6), (4150, 7), (4434, 8), (4922, 10), (5160, 11), (5363, 12)],
-        [(6070, 2), (6350, 3), (7224, 7), (7523, 8), (7870, 10), (8129, 11)],
+        [(6070, 2), (6350, 3), (7224, 7), (7523, 8), (7870, 10), (8129, 11), (8359, 12)],
     ]
     dets, scores = [], []
     for pattern, name, bans, ints in zip(truth, names, banners, intros):
