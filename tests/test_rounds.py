@@ -600,3 +600,38 @@ def test_lobby_image_says_created_or_recreated():
     first = maps[0].rounds[0].t_start
     assert "partida criada" in lobby_label(maps[0], first - 200)       # antes do round 1: criação
     assert "REMAKE" in lobby_label(maps[0], maps[0].rounds[2].t_start + 60)  # no meio do mapa
+
+
+def test_real_live_falcons_three_maps_right_first_time():
+    """"falcons 11-5" na 0.8.3: tudo certo de primeira (conferido pelo analista).
+    Três mapas de 12 rounds, sem remake; banners de Bank 5 e Fortress 5 e 6 não
+    apareceram e o placar resolveu. Lobbies antes de Bank e de Fortress."""
+    truth = ["WLLLLLWWLLWW", "WLWLLLWLWWLL", "LWLLLLWLWWLW"]
+    names = ["Clubhouse", "Bank", "Fortress"]
+    banners = [
+        [510, 716, 958, 1339, 1588, 1825, 2122, 2361, 2615, 2895, 3158, 3415],
+        [4205, 4431, 4628, 4902, None, 5453, 5738, 5920, 6166, 6438, 6657, 6870],
+        [7679, 7939, 8185, 8426, None, None, 9155, 9366, 9587, 9852, 10101, 10342],
+    ]
+    dets, scores = [], []
+    for pattern, name, times in zip(truth, names, banners):
+        t_round = 0.0
+        for n, t in enumerate(times, start=1):
+            res, played = pattern[n - 1], pattern[:n]
+            if t is not None:
+                t_round = t
+                for tile in range(3):
+                    dets += _banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'",
+                                    tile=tile, frames=2)
+                if n < 12:   # tela "ROUND n+1" com o placar, ~11 s depois do banner
+                    scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
+            else:
+                # banner perdido: só o placar (com a linha do tempo) depois do round
+                t_round += 220
+                scores.append(ScoreObs(t_round + 12, played.count(WIN), played.count(LOSS), name, tile=1,
+                                       timeline=tuple(played)))
+        scores.append(ScoreObs(times[-1] + 8, pattern.count(WIN), pattern.count(LOSS), name, tile=1))
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[3547.0, 6932.0])
+    assert letters(maps) == truth
+    assert [m.name for m in maps] == names
+    assert not any(m.remake or m.discarded for m in maps)
