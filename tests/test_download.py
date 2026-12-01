@@ -30,3 +30,61 @@ def test_download_reports_ytdlp_error(tmp_path, monkeypatch):
         assert "ERROR" in str(exc)
     else:
         raise AssertionError("deveria falhar")
+
+
+# ---------------------------------------------------------------- login do YouTube
+
+import pytest  # noqa: E402
+
+from r6rounds import job  # noqa: E402
+from r6rounds.video import VideoSource  # noqa: E402
+
+BOT = "ERROR: [youtube] edLh24A8LeU: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies"
+CHROME = ("ERROR: Could not copy Chrome cookie database. See  https://github.com/yt-dlp/yt-dlp/issues/7271  "
+          "for more info")
+
+
+def _fake_download(errors):
+    calls = []
+
+    def download(url, folder, *, cookies=None, browser=None, max_height=720, log=print, update=True):
+        calls.append(browser)
+        if errors:
+            raise RuntimeError(errors.pop(0))
+        return VideoSource(path=folder / "v.mp4", title="v", video_id="v")
+    return download, calls
+
+
+@pytest.mark.parametrize("browser, error", [(None, BOT), ("chrome", CHROME), ("edge", BOT)])
+def test_falls_back_to_firefox_login(monkeypatch, tmp_path, browser, error):
+    download, calls = _fake_download([error])
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: True)
+    logs = []
+    settings = job.JobSettings(browser=browser, videos_dir=tmp_path)
+    source = job._download("https://youtu.be/x", settings, logs.append)
+    assert source.title == "v" and calls == [browser, "firefox"]
+    assert any("Firefox" in line for line in logs)
+
+
+def test_no_fallback_without_firefox(monkeypatch, tmp_path):
+    download, calls = _fake_download([BOT])
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: False)
+    with pytest.raises(RuntimeError):
+        job._download("https://youtu.be/x", job.JobSettings(videos_dir=tmp_path), print)
+    assert calls == [None]
+
+
+def test_other_errors_are_not_retried(monkeypatch, tmp_path):
+    download, calls = _fake_download(["ERROR: Video unavailable"])
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: True)
+    with pytest.raises(RuntimeError):
+        job._download("https://youtu.be/x", job.JobSettings(videos_dir=tmp_path), print)
+    assert calls == [None]
+
+
+def test_chrome_error_message_points_to_firefox():
+    message = job.explain_error(RuntimeError(CHROME))
+    assert "Chrome" in message and "Firefox" in message and "cookies.txt" in message

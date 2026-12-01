@@ -19,11 +19,13 @@ from tkinter.scrolledtext import ScrolledText
 from . import __version__
 from .tools import FROZEN, IS_WINDOWS
 
+COOKIES_FILE = "__cookies_file__"
 BROWSERS = [
     ("Não (vídeo público ou não listado)", None),
-    ("Sim, logado no Firefox", "firefox"),
-    ("Sim, logado no Chrome", "chrome"),
-    ("Sim, logado no Edge", "edge"),
+    ("Sim, logado no Firefox (recomendado)", "firefox"),
+    ("Sim, usar arquivo cookies.txt", COOKIES_FILE),
+    ("Sim, logado no Chrome (costuma falhar no Windows)", "chrome"),
+    ("Sim, logado no Edge (costuma falhar no Windows)", "edge"),
     ("Sim, logado no Brave", "brave"),
     ("Sim, logado no Opera", "opera"),
 ]
@@ -117,9 +119,10 @@ class App:
         entry.focus_set()
 
         ttk.Label(form, text="Vídeo privado?").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=(8, 0))
-        self.browser = tk.StringVar(value=cfg.get("browser", BROWSERS[0][0]))
+        saved = cfg.get("browser", BROWSERS[0][0])
+        self.browser = tk.StringVar(value=saved if saved in dict(BROWSERS) else BROWSERS[0][0])
         ttk.Combobox(form, textvariable=self.browser, values=[b[0] for b in BROWSERS], state="readonly",
-                     width=36).grid(row=1, column=1, sticky="w", pady=(8, 0))
+                     width=46).grid(row=1, column=1, sticky="w", pady=(8, 0))
 
         extra = ttk.Frame(form)
         extra.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
@@ -191,6 +194,17 @@ class App:
             messagebox.showerror("R6 Rounds", "Trecho inválido. Use por exemplo 53:00 ou 1:40:00.")
             return
         browser = dict(BROWSERS).get(self.browser.get())
+        cookies = None
+        if browser == COOKIES_FILE:
+            browser = None
+            cookies = filedialog.askopenfilename(
+                title="Arquivo cookies.txt exportado do navegador (logado no YouTube)",
+                initialfile=_load_config().get("cookies_file", ""),
+                filetypes=[("cookies.txt", "*.txt"), ("Todos os arquivos", "*.*")],
+            )
+            if not cookies:
+                return
+            _save_config({"cookies_file": cookies})
         try:
             max_rounds = int(self.max_rounds.get())
             assert 1 <= max_rounds <= 30
@@ -207,12 +221,12 @@ class App:
         self.log_box.configure(state="disabled")
         self.worker = threading.Thread(
             target=self.work,
-            args=(link, browser, start, end, int(self.quality.get()), self.delete_video.get(), max_rounds),
+            args=(link, browser, start, end, int(self.quality.get()), self.delete_video.get(), max_rounds, cookies),
             daemon=True,
         )
         self.worker.start()
 
-    def work(self, link, browser, start, end, quality, delete_video, max_rounds=12) -> None:
+    def work(self, link, browser, start, end, quality, delete_video, max_rounds=12, cookies=None) -> None:
         from .analyze import Options
         from .job import JobSettings, explain_error, run_job
 
@@ -222,7 +236,7 @@ class App:
                 from .banner import BannerReader
 
                 self.reader = BannerReader()
-            settings = JobSettings(browser=browser, max_height=quality, delete_video=delete_video,
+            settings = JobSettings(browser=browser, cookies=cookies, max_height=quality, delete_video=delete_video,
                                    options=Options(start=start, end=end, max_rounds=max_rounds))
             self.queue.put(("status", "Baixando o vídeo..." if not os.path.exists(link) else "Analisando..."))
 

@@ -178,12 +178,15 @@ Todas as opções: `python -m r6rounds --help`. Se o yt-dlp reclamar de
 ### Vídeos privados
 
 - **Não listados** não precisam de login: basta o link.
-- **Privados** precisam da sua conta:
+- O YouTube às vezes pede login para liberar o download **até de vídeo não
+  listado** ("Sign in to confirm you're not a bot"). Se o Firefox estiver
+  instalado e logado no YouTube, o programa tenta sozinho com o login dele.
+- **Privados** (ou quando o YouTube pede login) precisam da sua conta:
   - Na janela, escolha "Sim, logado no Firefox" (na linha de comando:
-    `--navegador firefox`). O Firefox é o que funciona melhor: no Windows o
-    Chrome e o Edge protegem os cookies e o yt-dlp frequentemente não consegue
-    lê-los (se for usá-los, feche o navegador antes).
-  - Linha de comando, alternativa: `--cookies cookies.txt`. Com o YouTube aberto e logado, exporte os cookies
+    `--navegador firefox`). **No Windows o Chrome e o Edge não funcionam**: eles
+    não deixam outros programas lerem o login, nem com o navegador fechado.
+  - Ou "Sim, usar arquivo cookies.txt" (na linha de comando: `--cookies cookies.txt`).
+    Com o YouTube aberto e logado, exporte os cookies
     com a extensão "Get cookies.txt LOCALLY" e passe o arquivo.
     **Esse arquivo dá acesso à sua conta: não compartilhe nem envie para o Git.**
 

@@ -45,12 +45,47 @@ class JobResult:
     out_dir: Path
 
 
+def firefox_has_login() -> bool:
+    """Há um perfil do Firefox com cookies (de onde o yt-dlp consegue ler o login do YouTube)?"""
+    candidates = [Path(os.environ.get("APPDATA") or "") / "Mozilla" / "Firefox" / "Profiles",
+                  Path.home() / ".mozilla" / "firefox",
+                  Path.home() / "Library" / "Application Support" / "Firefox" / "Profiles"]
+    return any(base.is_dir() and any(base.glob("*/cookies.sqlite")) for base in candidates)
+
+
+def _needs_login(exc: BaseException) -> bool:
+    low = str(exc).lower()
+    return any(k in low for k in ("sign in to confirm", "not a bot", "private video", "this video is private",
+                                  "login required", "members-only"))
+
+
+def _browser_login_failed(exc: BaseException) -> bool:
+    low = str(exc).lower()
+    return "cookie" in low and any(k in low for k in ("decrypt", "could not copy", "dpapi", "permission",
+                                                      "7271", "10927", "app-bound"))
+
+
+def _download(item: str, settings: JobSettings, log):
+    try:
+        return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
+                        max_height=settings.max_height, log=log, update=settings.update_ytdlp)
+    except Exception as exc:
+        # O YouTube pediu login (às vezes até em vídeo não listado) ou o navegador
+        # escolhido não deixou ler o login (Chrome/Edge no Windows): tenta o Firefox.
+        if (settings.cookies or (settings.browser or "") == "firefox"
+                or not (_needs_login(exc) or _browser_login_failed(exc)) or not firefox_has_login()):
+            raise
+        log("O YouTube pediu login (ou não deu para ler o login do navegador escolhido): "
+            "tentando com o login do Firefox...")
+        return download(item, settings.videos_dir, browser="firefox", max_height=settings.max_height,
+                        log=log, update=False)
+
+
 def run_job(item: str, reader, settings: JobSettings, *, log=print, on_progress=None) -> JobResult:
     item = item.strip().strip('"')
     if is_url(item):
         log(f"Baixando {item} ...")
-        source = download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
-                          max_height=settings.max_height, log=log, update=settings.update_ytdlp)
+        source = _download(item, settings, log)
     else:
         path = Path(item)
         if not path.exists():
@@ -71,15 +106,17 @@ def explain_error(exc: BaseException) -> str:
     """Mensagem em português, com a dica do que fazer, para os erros mais comuns."""
     text = str(exc)
     low = text.lower()
+    firefox_tip = ("Instale o Firefox, entre no YouTube nele (com a conta que vê o vídeo) e escolha "
+                   "'Sim, logado no Firefox'. Outra opção: 'Sim, usar arquivo cookies.txt' (veja o README).")
+    if _browser_login_failed(exc):
+        return ("Não consegui ler o login desse navegador: no Windows o Chrome e o Edge não deixam "
+                "outros programas lerem o login do YouTube (nem com o navegador fechado, nas versões "
+                "novas).\n\n" + firefox_tip)
     if "sign in to confirm" in low or "not a bot" in low:
-        return ("O YouTube pediu login para liberar o vídeo. Escolha o navegador onde você está logado "
-                "no YouTube (de preferência Firefox) e tente de novo.")
+        return ("O YouTube pediu login para liberar o download (isso acontece até com vídeo não listado). "
+                + firefox_tip)
     if "private video" in low or "members-only" in low or "this video is private" in low:
-        return ("Vídeo privado: escolha o navegador onde você está logado no YouTube com a conta que tem "
-                "acesso (de preferência Firefox) e tente de novo.")
-    if "cookie" in low and ("decrypt" in low or "could not copy" in low or "permission" in low or "dpapi" in low):
-        return ("Não consegui ler o login desse navegador. No Windows o Chrome/Edge protegem os cookies: "
-                "use o Firefox (logado no YouTube), ou feche o Chrome/Edge totalmente e tente de novo.")
+        return "Vídeo privado: o YouTube precisa do login da conta que tem acesso. " + firefox_tip
     if "unable to download" in low or "http error 403" in low:
         return f"O YouTube recusou o download. Tente de novo em alguns minutos.\n({text})"
     if "is not a valid url" in low or "unsupported url" in low:
