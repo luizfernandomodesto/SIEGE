@@ -1,5 +1,10 @@
 ## Novidades nesta versão
 
+- **Imagem do lobby com a legenda certa.** No relatório, o lobby antes do primeiro round de um mapa
+  aparece como "partida criada" e o do meio do mapa como "REMAKE (partida recriada)".
+
+### Versão 0.8.2
+
 - **REMAKE falso (de novo) corrigido.** Algumas telas entre rounds ainda eram lidas como banner
   quando apareciam numa tela só, no meio da animação; agora a posição do "ROUND N" (mais alto
   que no banner) já basta para reconhecê-las. O detector de lobby ficou bem mais exigente: precisa

@@ -589,3 +589,12 @@ def test_last_round_is_searched_again_when_its_screen_appeared():
     # com o banner achado na reanálise, o mapa fica com 12
     maps = build_rounds(dets + _banner(30 + 11 * ROUND_S, 12, LOSS), scores)
     assert letters(maps) == [pattern + "L"] and gap_windows(maps, 0.0) == []
+
+
+def test_lobby_image_says_created_or_recreated():
+    from r6rounds.report import lobby_label
+
+    maps = build_rounds(_video("WLWLWL"))
+    first = maps[0].rounds[0].t_start
+    assert "partida criada" in lobby_label(maps[0], first - 200)       # antes do round 1: criação
+    assert "REMAKE" in lobby_label(maps[0], maps[0].rounds[2].t_start + 60)  # no meio do mapa

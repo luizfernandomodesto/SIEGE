@@ -88,7 +88,8 @@ trás ou se repete, o programa procura essa tela no vídeo naquele trecho (só
 ali, então quase não custa tempo). Não bastam as palavras: vale o arranjo do
 lobby (BACK no canto, CUSTOM GAME no centro, os dois times nas pontas), visto
 em dois momentos diferentes. Lobby encontrado: é partida nova ou remake, e o
-relatório mostra em que ponto do vídeo ele apareceu, com a imagem da tela. Sem lobby: foi número
+relatório mostra em que ponto do vídeo ele apareceu, com a imagem da tela
+(lobby antes do primeiro round do mapa = partida criada; no meio = REMAKE). Sem lobby: foi número
 de round mal lido (ex.: "ROUND 11" lido como "ROUND 1"), e o round é só
 renumerado, sem REMAKE e sem descartar nada. Exceção: partida nova depois de
 mais de 7 minutos sem nenhum banner é aceita mesmo sem ver o lobby (troca de

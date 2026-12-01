@@ -135,6 +135,14 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> P
     return out_dir
 
 
+def lobby_label(match: MatchMap, t: float) -> str:
+    """Lobby antes do primeiro round do mapa = a partida foi criada; depois de
+    algum round do mapa = a partida foi recriada (remake)."""
+    if any(not ev.placeholder and ev.t_start < t for ev in match.rounds):
+        return "Lobby do REMAKE (partida recriada no meio do mapa)"
+    return "Lobby antes do primeiro round (partida criada, começo do mapa)"
+
+
 def _lobby_file(match: MatchMap, t: float) -> str:
     return f"lobby_mapa{match.number}_{int(t):05d}s.jpg"
 
@@ -211,7 +219,7 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
             img = f"banners/{_lobby_file(match, t)}"
             link = source.link_at(t)
             when = f"<a href='{esc(link)}'>{format_time(t)}</a>" if link else format_time(t)
-            parts.append(f"<p class='muted'>Lobby (partida recriada / partida nova) visto em {when}:</p>"
+            parts.append(f"<p class='muted'>{esc(lobby_label(match, t))}, visto em {when}:</p>"
                          f"<a href='{img}'><img class='lobby' src='{img}' alt='Lobby em {format_time(t)}'></a>")
         if match.discarded:
             parts.append("<p class='muted'>Descartados (remake): " + "; ".join(
