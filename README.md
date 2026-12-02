@@ -81,6 +81,16 @@ dele (depois de um round verdadeiro ela sempre aparece) **e** o mapa passaria
 de 12 rounds. Nos outros casos o round
 fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 
+**Conferir com os gabaritos.** Em "Gabaritos", escolha a sua planilha de
+gabaritos (um round por linha: Team Name | Round Number | Mapa | W OR L | Date;
+os títulos das colunas podem estar em qualquer ordem, e em português também).
+Depois de cada vídeo, o programa procura a mesma partida (mesma data e mesmo
+mapa; o adversário desempata, por nome ou iniciais: "C9" acha "Cloud9") e
+mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa; clique em
+ERROU para ver os rounds diferentes, que também ficam no `gabarito.txt`. Rounds
+em branco no gabarito não são conferidos. A planilha é lida só depois da
+análise, para comparar: ela nunca entra na análise.
+
 **Remake e partida nova só com o lobby.** Para recriar a partida (ou começar
 outra), os jogadores voltam ao lobby da partida personalizada (PLAY / BACK /
 CUSTOM GAME / ENEMY TEAM / YOUR TEAM). Quando a numeração dos rounds volta para

@@ -43,6 +43,33 @@ class JobResult:
     source: VideoSource
     maps: list[MatchMap]
     out_dir: Path
+    # Conferência com a planilha de gabaritos (feita DEPOIS da análise; None = sem planilha).
+    checks: list | None = None
+
+
+def check_answers(result: JobResult, answers_file: str | None, *, log=print) -> None:
+    """Confere o resultado com a planilha de gabaritos, se houver, e grava gabarito.txt.
+
+    Só compara: a planilha nunca é passada para a análise."""
+    if not answers_file:
+        return
+    from .answers import checks_text, compare, load_answer_keys
+
+    try:
+        keys = load_answer_keys(answers_file)
+    except Exception as exc:  # noqa: BLE001 - planilha aberta/corrompida: a análise vale do mesmo jeito
+        log(f"Gabaritos: não consegui ler {Path(answers_file).name} ({exc}).")
+        return
+    result.checks = compare(result.maps, result.source, keys)
+    text = checks_text(result.checks)
+    log("Gabarito:\n  " + text.replace("\n", "\n  "))
+    try:
+        (result.out_dir / "gabarito.txt").write_text(
+            f"Vídeo: {result.source.title}\nPlanilha de gabaritos: {answers_file}\n\n{text}\n", encoding="utf-8")
+        with open(result.out_dir / "resultado.txt", "a", encoding="utf-8") as fh:
+            fh.write(f"\nGabarito:\n{text}\n")
+    except OSError:
+        pass
 
 
 # Extensões de vídeo/pedaços que o yt-dlp deixa na pasta de vídeos.

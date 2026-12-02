@@ -90,7 +90,8 @@ def download(
         # Vídeo em pedaços: baixa 4 de cada vez.
         "--concurrent-fragments", "4",
         # dia da live (release_date) ou do envio (upload_date); o título por último (pode ter de tudo)
-        "--print", "before_dl:R6META %(id)s\t%(webpage_url)s\t%(release_date|)s\t%(upload_date|)s\t%(title)s",
+        "--print", "before_dl:R6META %(id)s\t%(webpage_url)s\t%(release_timestamp|)s\t%(timestamp|)s"
+                   "\t%(release_date|)s\t%(upload_date|)s\t%(title)s",
         "--print", "after_move:R6FILE %(filepath)s",
         "--no-simulate",
         "--progress-template",
@@ -117,8 +118,9 @@ def download(
     for raw in proc.stdout:
         line = raw.rstrip("\r\n")
         if line.startswith("R6META "):
-            vid, page, released, uploaded, title = (line[7:].split("\t", 4) + ["", "", "", ""])[:5]
-            meta.update(id=vid, page=page, title=title, date=_iso_date(released) or _iso_date(uploaded))
+            vid, page, rel_ts, up_ts, released, uploaded, title = (line[7:].split("\t", 6) + [""] * 6)[:7]
+            meta.update(id=vid, page=page, title=title,
+                        date=video_date(title, _to_float(rel_ts) or _to_float(up_ts), released or uploaded))
         elif line.startswith("R6FILE "):
             meta["file"] = line[7:].strip()
         elif line.startswith("R6PROG "):
@@ -146,6 +148,44 @@ def download(
         page_url=meta.get("page") or url,
         date=meta.get("date"),
     )
+
+
+def video_date(title: str, timestamp: float | None = None, yyyymmdd: str | None = None) -> str | None:
+    """Dia da partida (AAAA-MM-DD).
+
+    Referência: o início da live no fuso deste PC (o yt-dlp dá a data em UTC:
+    live às 22h de Brasília cairia no dia seguinte). Se o título tem a data
+    ("SR 6/22", "11 - 4 - CAG"), vale ela, com o ano da live, desde que fique a
+    até 3 dias da referência (mês/dia ou dia/mês, o que chegar mais perto).
+    """
+    import datetime as dt
+
+    ref = None
+    if timestamp:
+        try:
+            ref = dt.datetime.fromtimestamp(timestamp).date()
+        except (OverflowError, OSError, ValueError):
+            ref = None
+    if ref is None and _iso_date(yyyymmdd or ""):
+        ref = dt.date.fromisoformat(_iso_date(yyyymmdd))
+    if ref is None:
+        return None
+    match = re.search(r"(?<!\d)(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\s*[-/.]\s*\d)(?!\d)", title or "")
+    if match:
+        a, b = int(match.group(1)), int(match.group(2))
+        best = None
+        for month, day in ((a, b), (b, a)):          # mês/dia primeiro (como nos títulos)
+            for year in (ref.year, ref.year - 1, ref.year + 1):
+                try:
+                    candidate = dt.date(year, month, day)
+                except ValueError:
+                    continue
+                gap = abs((candidate - ref).days)
+                if gap <= 3 and (best is None or gap < best[0]):
+                    best = (gap, candidate)
+        if best:
+            return best[1].isoformat()
+    return ref.isoformat()
 
 
 def _iso_date(value: str) -> str | None:

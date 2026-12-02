@@ -54,6 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="decodifica todos os quadros do vídeo (mais lento; por padrão, quando o vídeo "
                         "tem quadro-chave a cada ~2 s, só esses são decodificados)")
     g.add_argument("--fps", type=float, default=2.0, help="quadros analisados por segundo (padrão: 2)")
+    g.add_argument("--gabarito", metavar="PLANILHA",
+                   help="planilha de gabaritos (Team Name | Round Number | Mapa | W OR L | Date): depois de cada "
+                        "vídeo, confere e mostra ACERTOU/ERROU por mapa (não é usada na análise)")
     g.add_argument("--sem-lobby", action="store_true",
                    help="não procura a tela de lobby (remake e partida nova decididos só pela numeração dos rounds)")
     g.add_argument("--sem-reanalise", action="store_true",
@@ -121,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     # Imports pesados só depois de validar os argumentos.
     from .analyze import Options
     from .banner import BannerReader
-    from .job import JobSettings, explain_error, run_job
+    from .job import JobSettings, check_answers, explain_error, run_job
     from .report import summary_text
 
     settings = JobSettings(
@@ -157,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nERRO ao processar {item}: {explain_error(exc)}", file=sys.stderr)
             status = 1
             continue
+        check_answers(result, args.gabarito, log=print)   # depois da análise; não interfere nela
         print("\n" + "=" * 60)
         print(summary_text(result.source, result.maps))
         print("=" * 60)

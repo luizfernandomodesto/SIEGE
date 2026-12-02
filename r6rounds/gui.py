@@ -119,6 +119,8 @@ class App:
         style.configure("Run.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 6))
         style.configure("Ok.TLabel", foreground="#1f9d55")
         style.configure("Err.TLabel", foreground="#d64545")
+        style.configure("Hit.TLabel", foreground="#1f9d55", font=("Segoe UI", 10, "bold"))
+        style.configure("Miss.TLabel", foreground="#d64545", font=("Segoe UI", 10, "bold"))
 
         main = ttk.Frame(root, padding=16)
         main.pack(fill="both", expand=True)
@@ -175,6 +177,16 @@ class App:
         self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
         ttk.Checkbutton(extra, text="Apagar o vídeo baixado no final (economiza espaço)",
                         variable=self.delete_video).pack(side="left")
+        # Gabaritos: só para conferir DEPOIS da análise (nunca entram nela).
+        answers = ttk.Frame(form)
+        answers.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(answers, text="Gabaritos").pack(side="left")
+        self.answers_file = tk.StringVar(value=cfg.get("answers_file", ""))
+        ttk.Entry(answers, textvariable=self.answers_file, state="readonly", width=60).pack(side="left", padx=(4, 4))
+        ttk.Button(answers, text="Escolher planilha...", command=self.pick_answers).pack(side="left")
+        ttk.Button(answers, text="Tirar", width=6, command=lambda: self.set_answers("")).pack(side="left", padx=(4, 0))
+        ttk.Label(answers, text="(confere ACERTOU/ERROU depois de cada vídeo; não é usado na análise)",
+                  style="Muted.TLabel").pack(side="left", padx=(8, 0))
 
         # ---- ações ----
         actions = ttk.Frame(main)
@@ -279,6 +291,30 @@ class App:
                 self.set_row_state(row, DUPLICATE, f"Repetido (= linha {number})")
                 return True
         return False
+
+    def pick_answers(self) -> None:
+        from .answers import ANSWERS_TYPES, load_answer_keys
+
+        path = filedialog.askopenfilename(title="Planilha de gabaritos (Team Name | Round Number | Mapa | W OR L "
+                                                "| Date)", filetypes=ANSWERS_TYPES)
+        if not path:
+            return
+        try:
+            keys = load_answer_keys(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("R6 Rounds", f"Não consegui ler a planilha de gabaritos:\n{exc}")
+            return
+        if not keys:
+            messagebox.showwarning("R6 Rounds", "Não achei gabaritos nessa planilha. Ela precisa ter as colunas "
+                                                "do mapa, do resultado (W/L) e da data, com títulos na primeira "
+                                                "linha (ex.: Team Name, Round Number, Mapa, W OR L, Date).")
+            return
+        self.set_answers(path)
+        self.status.set(f"Gabaritos: {len(keys)} mapa(s) com gabarito em {Path(path).name}.")
+
+    def set_answers(self, path: str) -> None:
+        self.answers_file.set(path)
+        _save_config({"answers_file": path})
 
     def import_spreadsheet(self) -> None:
         """Puxa os links de uma planilha (um vídeo por linha) para a fila, sem repetir vídeo."""
@@ -441,6 +477,7 @@ class App:
                 "cookies": self.cookies_path if browser == COOKIES_FILE else None,
                 "quality": int(self.quality.get()), "delete_video": self.delete_video.get(),
                 "max_rounds": self._max_rounds() or 12,
+                "answers_file": self.answers_file.get().strip() or None,
             }
             row.error = None
             self.set_row_state(row, RUNNING)
@@ -458,7 +495,7 @@ class App:
         from concurrent.futures import ThreadPoolExecutor
 
         from .analyze import Options
-        from .job import JobSettings, analyze_video, explain_error, fetch_video
+        from .job import JobSettings, analyze_video, check_answers, explain_error, fetch_video
 
         try:
             if self.reader is None:
@@ -511,6 +548,8 @@ class App:
             try:
                 result = analyze_video(fetched, self.reader, settings_for(job), log=self.row_log(job["row"]),
                                        on_progress=on_progress)
+                # Só agora, com a análise pronta, a planilha de gabaritos é lida e comparada.
+                check_answers(result, job["answers_file"], log=self.log)
                 self.queue.put(("row_done", (job["row"], result)))
             except BaseException as exc:  # noqa: BLE001
                 self.log(traceback.format_exc())
@@ -720,11 +759,21 @@ class App:
         if not result.maps:
             ttk.Label(box, text="Nenhum round encontrado. Confira o link/trecho do vídeo.").grid(
                 row=0, column=0, sticky="w")
+        checks = {c.map_number: c for c in (getattr(result, "checks", None) or [])}
         for r, match in enumerate(result.maps):
             title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
             if match.remake:
                 title += " - remake"
-            ttk.Label(box, text=title, style="Map.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 10), pady=2)
+            head = ttk.Frame(box)
+            head.grid(row=r, column=0, sticky="w", padx=(0, 10), pady=2)
+            check = checks.get(match.number)
+            if check is not None and check.status is not None:
+                # Conferência com a planilha de gabaritos (feita depois da análise).
+                mark = ttk.Label(head, text=check.status, style="Hit.TLabel" if check.status == "ACERTOU"
+                                 else "Miss.TLabel", cursor="hand2")
+                mark.pack(side="left", padx=(0, 6))
+                mark.bind("<Button-1>", lambda _e, c=check: messagebox.showinfo("Gabarito", c.text()))
+            ttk.Label(head, text=title, style="Map.TLabel").pack(side="left")
             # "*" = round antes do começo da gravação (vai como "NOT IN THE VOD" ao copiar)
             letters = " ".join(ev.result + ("*" if ev.before_recording else "") for ev in match.rounds)
             ttk.Label(box, text=f"{score_line(match)}    {letters}", font=("Consolas", 10)).grid(

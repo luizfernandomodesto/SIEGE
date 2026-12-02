@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Conferir com a planilha de gabaritos.** Na janela, "Gabaritos > Escolher planilha..." (o modelo
+  Team Name | Round Number | Mapa | W OR L | Date, um round por linha). Depois de cada vídeo, o
+  programa procura a mesma partida (mesma data e mesmo mapa; o adversário desempata, e "C9" acha
+  "Cloud9") e mostra **ACERTOU** em verde ou **ERROU** em vermelho antes de cada mapa. Clique em
+  ERROU para ver os rounds diferentes; eles também ficam no `gabarito.txt` da pasta do vídeo.
+  Rounds em branco no gabarito não são conferidos. A planilha só é usada para conferir, depois da
+  análise: ela não entra na análise e não muda nada no resultado.
+- **Data da partida certa à noite.** A data vinha do horário da live em UTC (live depois das 21h de
+  Brasília caía no dia seguinte). Agora usa o fuso do seu PC e a data do título ("C9 6/16").
+
+### Versão 0.9.4
+
 - **O ícone da área de trabalho não sai mais do lugar ao atualizar.** O instalador recriava o atalho
   a cada atualização, e o Windows o jogava para o canto esquerdo. Agora a atualização não mexe no
   atalho (ele continua funcionando, aponta para o mesmo programa). Vale a partir desta atualização.

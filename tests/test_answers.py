@@ -1,0 +1,136 @@
+"""Gabaritos: a planilha do analista só é usada para conferir, depois da análise."""
+
+import datetime as dt
+
+from test_links import _xlsx
+from test_rounds import _video
+
+from r6rounds.answers import HIT, MISS, canonical_map, compare, load_answer_keys, opponent_score
+from r6rounds.rounds import build_rounds
+from r6rounds.video import VideoSource
+
+BANK = "lwlwllwwllll"
+CHALET = "wlwwllwwwlww"
+OUTLAST = "lwwww"          # gabarito pela metade: só os 5 primeiros rounds preenchidos
+
+
+def _sheet(path):
+    """Planilha no modelo do analista: Team Name | Round Number | Mapa | W OR L | Date."""
+    cells = [("A1", "Team Name", "s", None), ("B1", "Round Number", "s", None), ("C1", "Mapa", "s", None),
+             ("D1", "W OR L", "s", None), ("E1", "Date", "s", None)]
+    r = 2
+
+    def block(team, mapa, results, date, kind="s", count=12):
+        nonlocal r
+        for n in range(1, count + 1):
+            res = results[n - 1] if n <= len(results) else ""
+            cells.extend([(f"A{r}", team, "s", None), (f"B{r}", str(n), "n", None), (f"C{r}", mapa, "s", None),
+                          (f"D{r}", res, "s", None), (f"E{r}", date, kind, None)])
+            r += 1
+    block("FaZe", "Bank", BANK, "05/03/26")                          # data como texto (mês/dia/ano)
+    block("FaZe", "Chalet", CHALET, str((dt.date(2026, 5, 3) - dt.date(1899, 12, 30)).days), kind="n")  # data do Excel
+    block("Cloud9", "", "", "10/06/26")                              # sem gabarito: mapa e W/L em branco
+    block("Outlast", "Chalet", OUTLAST, "08/27/26")                  # pela metade
+    block("FaZe", "Labs", "lwlw" * 3, "05/03/26")
+    _xlsx(path, [("Gabaritos", cells)])
+
+
+def _maps(*patterns_and_names):
+    maps = build_rounds(_video(*[p for p, _ in patterns_and_names]))
+    for m, (_, name) in zip(maps, patterns_and_names):
+        m.name = name
+    return maps
+
+
+def test_reads_the_analyst_spreadsheet(tmp_path):
+    _sheet(tmp_path / "gabaritos.xlsx")
+    keys = load_answer_keys(tmp_path / "gabaritos.xlsx")
+    assert [(k.opponent, k.date.isoformat(), k.map_name, len(k.results)) for k in keys] == [
+        ("FaZe", "2026-05-03", "Bank", 12), ("FaZe", "2026-05-03", "Chalet", 12),
+        ("Outlast", "2026-08-27", "Chalet", 5), ("FaZe", "2026-05-03", "Nighthaven Labs", 12)]
+    assert keys[0].results[1] == "L" and keys[0].results[2] == "W"
+    assert keys[2].partial and not keys[0].partial
+
+
+def test_right_and_wrong_maps(tmp_path):
+    _sheet(tmp_path / "gabaritos.xlsx")
+    keys = load_answer_keys(tmp_path / "gabaritos.xlsx")
+    wrong_chalet = CHALET.upper()[:6] + ("L" if CHALET[6] == "w" else "W") + CHALET.upper()[7:]
+    maps = _maps((BANK.upper(), "Bank"), (wrong_chalet, "Chalet"), ("LWLWLWLWLWLW", "Nighthaven Labs"))
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    checks = compare(maps, source, keys)
+    assert [c.status for c in checks] == [HIT, MISS, HIT]
+    assert checks[1].differences == ["round 7: programa L, gabarito W"]
+    assert "ACERTOU" in checks[0].text() and "round 7" in checks[1].text()
+
+
+def test_partial_answer_key_checks_only_the_filled_rounds(tmp_path):
+    _sheet(tmp_path / "gabaritos.xlsx")
+    keys = load_answer_keys(tmp_path / "gabaritos.xlsx")
+    maps = _maps(("LWWWWLLWWLLW", "Chalet"))
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="Outlast 8/27", date="2026-08-27"), keys)
+    assert checks[0].status == HIT and checks[0].compared == 5 and "parcial" in checks[0].text()
+
+
+def test_missing_rounds_and_no_answer_key(tmp_path):
+    _sheet(tmp_path / "gabaritos.xlsx")
+    keys = load_answer_keys(tmp_path / "gabaritos.xlsx")
+    maps = _maps((BANK.upper()[:11], "Bank"), ("WWWW", "Oregon"))
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03"), keys)
+    assert checks[0].status == MISS and checks[0].differences == ["round 12: programa não encontrou o round, gabarito L"]
+    assert checks[1].status is None and "nenhum gabarito de Oregon" in checks[1].text()
+    # vídeo de outro dia: nada a conferir
+    other = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="x", date="2026-05-04"), keys)
+    assert all(c.status is None for c in other)
+
+
+def test_opponent_breaks_ties_on_the_same_day_and_map(tmp_path):
+    path = tmp_path / "g.csv"
+    path.write_text("Team Name;Round Number;Mapa;W OR L;Date\n"
+                    + "".join(f"FaZe;{n};Bank;w;06/16/26\n" for n in range(1, 13))
+                    + "".join(f"Cloud9;{n};Bank;l;06/16/26\n" for n in range(1, 13)), encoding="utf-8")
+    keys = load_answer_keys(path)
+    maps = _maps(("L" * 12, "Bank"))
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="C9 6/16", date="2026-06-16"), keys)
+    assert checks[0].status == HIT and checks[0].key.opponent == "Cloud9"
+
+
+def test_names():
+    assert canonical_map("Labs") == canonical_map("Nighthaven Labs") == "Nighthaven Labs"
+    assert canonical_map("Covil") == canonical_map("LAIR") == "Lair"
+    assert opponent_score("C9", "Cloud9") > 0 and opponent_score("SR", "Shopify Rebellion") > 0
+    assert opponent_score("faze", "FaZe") > opponent_score("C9", "FaZe") == 0
+
+
+def test_answer_keys_never_reach_the_analysis():
+    """O gabarito só é usado para conferir depois: nada na análise recebe a planilha."""
+    import dataclasses
+    import inspect
+
+    from r6rounds.analyze import Options, scan
+    from r6rounds.job import JobSettings, analyze_video
+    from r6rounds.rounds import build_rounds
+
+    for fn in (scan, build_rounds, analyze_video):
+        assert not any(w in p for p in inspect.signature(fn).parameters for w in ("answer", "gabarito", "key"))
+    for cls in (Options, JobSettings):
+        assert not any(w in f.name for f in dataclasses.fields(cls) for w in ("answer", "gabarito"))
+
+
+def test_check_writes_gabarito_txt_after_the_analysis(tmp_path):
+    from r6rounds.job import JobResult, check_answers
+    from r6rounds.report import write_outputs
+
+    _sheet(tmp_path / "gabaritos.xlsx")
+    maps = _maps((BANK.upper(), "Bank"))
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    out = write_outputs(source, maps, tmp_path / "out")
+    before = (out / "planilha.xlsx").read_bytes()
+    result = JobResult(source, maps, out)
+    logs = []
+    check_answers(result, str(tmp_path / "gabaritos.xlsx"), log=logs.append)
+    assert result.checks[0].status == HIT
+    assert "ACERTOU" in (out / "gabarito.txt").read_text() and "Gabarito:" in (out / "resultado.txt").read_text()
+    assert (out / "planilha.xlsx").read_bytes() == before            # resultado da análise intocado
+    check_answers(result, str(tmp_path / "nao_existe.xlsx"), log=logs.append)   # planilha sumiu: só avisa
+    assert any("não consegui ler" in line for line in logs)

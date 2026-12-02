@@ -58,6 +58,8 @@ def _xlsx(path, sheets):
                     xml = f'<c r="{ref}" t="s"><v>{len(shared) - 1}</v></c>'
                 elif kind == "f":
                     xml = f'<c r="{ref}" t="str"><f>{text}</f><v>link</v></c>'
+                elif kind == "n":
+                    xml = f'<c r="{ref}"><v>{text}</v></c>'
                 else:
                     xml = f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>'
                 rows.setdefault(int("".join(ch for ch in ref if ch.isdigit())), []).append(xml)
