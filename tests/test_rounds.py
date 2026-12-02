@@ -780,3 +780,42 @@ def test_score_of_the_recreated_game_decides_half_or_full_restart():
     maps = _kafe_half_remake(new_results="WL", intro_score=(0, 2))
     assert not any("só com a 2ª metade" in n for ev in maps[0].rounds for n in ev.notes)
     assert maps[0].remake
+
+
+def test_real_live_wc_7_29_restart_remake_right_first_time():
+    """"wc 7/29" na 0.8.5: tudo certo de primeira, inclusive o remake (conferido
+    pelo analista). Bank: o round 1 acabou (W), o round 2 começou, lobby em
+    1:15:02 e o round 2 recomeçou com 1-0, sem banner falso: a prova é a tela
+    "ROUND 2 / 1 | 0" de novo depois do lobby. Consulate 5 e 6 sem banner (o
+    placar resolveu). Horários e telas do rounds.csv da execução."""
+    truth = ["LLLLLWWLLWWL", "WWLWLLWWLLWW", "LWWWLWLWWWLW"]
+    names = ["Consulate", "Bank", "Lair"]
+    banners = [   # (segundo, round, telas)
+        [(371, 1, 1), (822, 2, 3), (1078, 3, 2), (1387, 4, 3), (2203, 7, 4), (2449, 8, 3), (2691, 9, 3),
+         (2940, 10, 3), (3198, 11, 1), (3385, 12, 3)],
+        [(4314, 1, 3), (4892, 2, 3), (5093, 3, 3), (5332, 4, 4), (5593, 5, 4), (5779, 6, 3), (6123, 7, 4),
+         (6461, 8, 3), (6686, 9, 3), (6889, 10, 3), (7155, 11, 3), (7416, 12, 3)],
+        [(8437, 1, 3), (8673, 2, 3), (8863, 3, 3), (9263, 4, 3), (9527, 5, 3), (9744, 6, 4), (9945, 7, 2),
+         (10143, 8, 4), (10365, 9, 3), (10584, 10, 3), (10852, 11, 3), (11059, 12, 3)],
+    ]
+    dets, scores = [], []
+    for pattern, name, bans in zip(truth, names, banners):
+        for t, n, tiles in bans:
+            res = pattern[n - 1]
+            dets += sum((_banner(t + k, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=k)
+                         for k in range(tiles)), [])
+            if n < 12:
+                played = pattern[:n]
+                scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
+        scores.append(ScoreObs(bans[-1][0] + 8, pattern.count(WIN), pattern.count(LOSS), name, tile=1))
+    for n, t in ((5, 1662), (6, 1942)):     # Consulate 5 e 6: só o placar com a linha do tempo
+        played = truth[0][:n]
+        scores.append(ScoreObs(t, played.count(WIN), played.count(LOSS), "Consulate", tile=1,
+                               timeline=tuple(played)))
+    scores.append(ScoreObs(4700, 1, 0, kind="intro"))   # Bank: "ROUND 2 / 1 | 0" de novo, depois do lobby
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[3516.0, 4502.0, 7616.0])
+    assert letters(maps) == truth
+    assert [m.name for m in maps] == names
+    assert [m.remake for m in maps] == [False, True, False]
+    assert maps[1].rounds[1].notes[0].startswith("REMAKE: o round 2 começou")
+    assert not any(m.discarded for m in maps)
