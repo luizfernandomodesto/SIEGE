@@ -109,11 +109,18 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
             from .gui import build
 
             root = tk.Tk()
-            build(root)
+            app = build(root)
             root.update()
             size = f"{root.winfo_width()}x{root.winfo_height()}"
+            # fila com muitos vídeos (planilha importada): o resto da janela continua visível
+            while len(app.rows) < 30:
+                app.add_row(f"https://www.youtube.com/live/TESTE{len(app.rows):06d}")
+            root.update()
+            bottom = app.run_button.winfo_rooty() + app.run_button.winfo_height()
+            assert app.run_button.winfo_ismapped() and bottom <= root.winfo_rooty() + root.winfo_height(), \
+                "com 30 vídeos na fila o botão 'Analisar fila' saiu da janela"
             root.destroy()
-            return f"janela abriu ({size})"
+            return f"janela abriu ({size}); com 30 vídeos na fila o resto continua visível"
 
         check("janela", window)
 

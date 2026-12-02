@@ -1,5 +1,12 @@
 ## Novidades nesta versão
 
+- **Fila com muitos vídeos não esconde mais o resto da janela.** Com uma planilha de links grande, a
+  tabela da fila crescia e empurrava as opções, o botão "Analisar fila", os gabaritos e os
+  resultados para fora da tela. Agora a fila mostra até ~8 vídeos e ganha barra de rolagem (a roda
+  do mouse rola a fila ou os resultados, o que estiver embaixo do mouse).
+
+### Versão 0.9.5
+
 - **Conferir com a planilha de gabaritos.** Na janela, "Gabaritos > Escolher planilha..." (o modelo
   Team Name | Round Number | Mapa | W OR L | Date, um round por linha). Depois de cada vídeo, o
   programa procura a mesma partida (mesma data e mesmo mapa; o adversário desempata, e "C9" acha

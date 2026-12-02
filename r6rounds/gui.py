@@ -37,6 +37,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 # Situação de cada linha da fila
 NEW, QUEUED, RUNNING, DONE, FAILED = "novo", "fila", "rodando", "pronto", "erro"
 DUPLICATE = "repetido"   # mesmo vídeo de outra linha da fila: não é analisado de novo
+TABLE_VISIBLE_ROWS = 8   # a partir disso a fila ganha barra de rolagem
 
 
 def _config_path() -> Path:
@@ -141,9 +142,20 @@ class App:
         table_box = ttk.LabelFrame(main, text="Fila de vídeos", padding=(10, 6))
         table_box.grid(row=2, column=0, sticky="ew")
         table_box.columnconfigure(0, weight=1)
-        self.table = ttk.Frame(table_box)
-        self.table.grid(row=0, column=0, sticky="ew")
+        # A tabela fica dentro de uma área com rolagem: com muitos vídeos (planilha
+        # importada) ela não empurra o resto da janela para fora da tela.
+        self.table_canvas = tk.Canvas(table_box, highlightthickness=0, height=60)
+        self.table_scroll = ttk.Scrollbar(table_box, orient="vertical", command=self.table_canvas.yview)
+        self.table = ttk.Frame(self.table_canvas)
         self.table.columnconfigure(1, weight=1)
+        table_window = self.table_canvas.create_window((0, 0), window=self.table, anchor="nw")
+        self.table.bind("<Configure>", lambda _e: self._fit_table())
+        self.table_canvas.bind("<Configure>",
+                               lambda e: self.table_canvas.itemconfigure(table_window, width=e.width))
+        self.table_canvas.configure(yscrollcommand=self.table_scroll.set)
+        self.table_canvas.grid(row=0, column=0, sticky="ew")
+        self.table_scroll.grid(row=0, column=1, sticky="ns")
+        self.table_scroll.grid_remove()
         for col, (text, width) in enumerate([("#", 3), ("Link do YouTube ou arquivo", 0), ("", 0),
                                              ("Início", 0), ("Fim", 0), ("Situação", 0), ("", 0)]):
             ttk.Label(self.table, text=text, style="Head.TLabel").grid(row=0, column=col, sticky="w", padx=2)
@@ -199,7 +211,8 @@ class App:
         self.status = tk.StringVar(value="Pronto.")
         ttk.Label(main, textvariable=self.status, style="Muted.TLabel").grid(row=5, column=0, sticky="w")
 
-        self.log_box = ScrolledText(main, height=6, font=("Consolas", 9), state="disabled", wrap="word")
+        small_screen = root.winfo_screenheight() < 900   # notebook: log e resultados mais baixos
+        self.log_box = ScrolledText(main, height=3 if small_screen else 6, font=("Consolas", 9), state="disabled", wrap="word")
         self.log_box.grid(row=6, column=0, sticky="nsew", pady=(6, 8))
 
         # ---- resultados (rolável, um bloco por vídeo) ----
@@ -208,7 +221,7 @@ class App:
         main.rowconfigure(7, weight=1)
         results_box.columnconfigure(0, weight=1)
         results_box.rowconfigure(0, weight=1)
-        canvas = tk.Canvas(results_box, highlightthickness=0, height=180)
+        canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0, height=90 if small_screen else 180)
         scroll = ttk.Scrollbar(results_box, orient="vertical", command=canvas.yview)
         self.results = ttk.Frame(canvas)
         self.results.columnconfigure(0, weight=1)
@@ -222,6 +235,8 @@ class App:
                                                          "termina.", style="Muted.TLabel")
         self.results_hint.grid(row=0, column=0, sticky="w")
 
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            root.bind_all(sequence, self._on_wheel, add="+")
         root.after(100, self.poll)
         if FROZEN:
             threading.Thread(target=self._cleanup, args=(cfg.get("delete_video", True),), daemon=True).start()
@@ -261,6 +276,7 @@ class App:
         self._grid_rows()
         self._auto_queue(row)
         entry.focus_set()
+        self.root.after_idle(lambda: self.table_canvas.yview_moveto(1.0))   # mostra a linha nova
         return row
 
     def _grid_rows(self) -> None:
@@ -268,6 +284,30 @@ class App:
             for col, widget in enumerate(row.widgets):
                 widget.grid(row=r, column=col, sticky="ew" if col == 1 else "w", padx=2, pady=2)
             row.widgets[0].configure(text=str(r))
+
+    def _fit_table(self) -> None:
+        """Altura da área da fila: a tabela inteira até ~8 vídeos; mais que isso, rola."""
+        self.table_canvas.configure(scrollregion=self.table_canvas.bbox("all"))
+        needed = self.table.winfo_reqheight()
+        row_h = max((w.winfo_reqheight() for r in self.rows[:1] for w in r.widgets), default=26) + 4
+        limit = int(row_h * (TABLE_VISIBLE_ROWS + 0.8))
+        limit = min(limit, max(int(row_h * 3.8), int(self.root.winfo_screenheight() * 0.3)))   # tela pequena
+        self.table_canvas.configure(height=min(needed, limit))
+        if needed > limit:
+            self.table_scroll.grid()
+        else:
+            self.table_scroll.grid_remove()
+            self.table_canvas.yview_moveto(0)
+
+    def _on_wheel(self, event) -> None:
+        """Roda do mouse: rola a área com rolagem (fila ou resultados) que está embaixo do mouse."""
+        widget = self.root.winfo_containing(event.x_root, event.y_root)
+        up = getattr(event, "delta", 0) > 0 or getattr(event, "num", 0) == 4
+        while widget is not None:
+            if widget in (self.table_canvas, self.results_canvas):
+                widget.yview_scroll(-1 if up else 1, "units")
+                return
+            widget = widget.master
 
     def _link_changed(self, row: QueueRow) -> None:
         if row.state == DUPLICATE:
