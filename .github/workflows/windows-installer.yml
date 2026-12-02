@@ -13,12 +13,23 @@ concurrency:
   group: windows-installer-${{ github.ref }}
   cancel-in-progress: true
 
-# Os testes e o instalador rodam ao mesmo tempo, em duas máquinas Windows. A
-# versão só é publicada se os dois passarem (job "publicar").
+# Os testes (em duas máquinas: os vídeos de ponta a ponta numa, o resto na
+# outra) e o instalador rodam ao mesmo tempo. A versão só é publicada se tudo
+# passar (job "publicar"). Dividir os testes entre os núcleos de UMA máquina
+# deixou mais lento: os testes de vídeo já usam vários núcleos cada.
 jobs:
   testes:
+    name: testes (${{ matrix.grupo.nome }})
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        grupo:
+          - nome: vídeos de ponta a ponta
+            args: tests/test_end_to_end.py
+          - nome: demais testes
+            args: tests --ignore=tests/test_end_to_end.py
     defaults:
       run:
         shell: pwsh
@@ -36,9 +47,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
-      - name: Testes (divididos entre os núcleos da máquina)
+      - name: Testes
         run: |
-          python -m pytest -q -p no:cacheprovider -n auto tests 2>&1 | Tee-Object -FilePath pytest.log
+          python -m pytest -q -p no:cacheprovider ${{ matrix.grupo.args }} 2>&1 | Tee-Object -FilePath pytest.log
           if ($LASTEXITCODE -ne 0) { ./packaging/ci_error.ps1 "Testes falharam" pytest.log; exit 1 }
 
   instalador:
