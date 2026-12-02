@@ -84,8 +84,10 @@ fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 **Conferir com os gabaritos.** Em "Gabaritos", escolha a sua planilha de
 gabaritos (um round por linha: Team Name | Round Number | Mapa | W OR L | Date;
 os títulos das colunas podem estar em qualquer ordem, e em português também).
-Depois de cada vídeo, o programa procura a mesma partida (mesma data e mesmo
-mapa; o adversário desempata, por nome ou iniciais: "C9" acha "Cloud9") e
+Depois de cada vídeo, o programa procura a mesma partida: mesmo mapa, mesmo
+adversário (o do título do vídeo; por nome ou iniciais: "C9" acha "Cloud9") e
+mesma data (a de publicação da live; 1 dia de diferença é aceito); gabarito de
+outro time nunca é usado. Ele
 mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa; clique em
 ERROU para ver os rounds diferentes, que também ficam no `gabarito.txt`. Rounds
 em branco no gabarito não são conferidos. A planilha é lida só depois da
@@ -276,7 +278,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 5 colunas: **Round**, **Mapa**, **Resultado**, **Adversário** e **Data** (mapa, adversário e data repetidos em cada linha); uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SR, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WC); a data é a do vídeo no YouTube (dia da live), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (5 colunas)** para colar direto noutra planilha |
+| `planilha.xlsx` | Planilha com 5 colunas: **Round**, **Mapa**, **Resultado**, **Adversário** e **Data** (mapa, adversário e data repetidos em cada linha); uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SR, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WC); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (5 colunas)** para colar direto noutra planilha |
 | `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 5 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar e a lista do que conferir |

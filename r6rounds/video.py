@@ -151,41 +151,20 @@ def download(
 
 
 def video_date(title: str, timestamp: float | None = None, yyyymmdd: str | None = None) -> str | None:
-    """Dia da partida (AAAA-MM-DD).
+    """Dia da partida (AAAA-MM-DD): o dia em que a live começou, no fuso deste PC.
 
-    Referência: o início da live no fuso deste PC (o yt-dlp dá a data em UTC:
-    live às 22h de Brasília cairia no dia seguinte). Se o título tem a data
-    ("SR 6/22", "11 - 4 - CAG"), vale ela, com o ano da live, desde que fique a
-    até 3 dias da referência (mês/dia ou dia/mês, o que chegar mais perto).
+    É a data de publicação do vídeo. A data escrita no título NÃO é usada (às
+    vezes vem errada). O yt-dlp dá release_date em UTC (live às 22h de Brasília
+    cairia no dia seguinte), por isso a conta é feita com o horário de início.
     """
     import datetime as dt
 
-    ref = None
     if timestamp:
         try:
-            ref = dt.datetime.fromtimestamp(timestamp).date()
+            return dt.datetime.fromtimestamp(timestamp).date().isoformat()
         except (OverflowError, OSError, ValueError):
-            ref = None
-    if ref is None and _iso_date(yyyymmdd or ""):
-        ref = dt.date.fromisoformat(_iso_date(yyyymmdd))
-    if ref is None:
-        return None
-    match = re.search(r"(?<!\d)(\d{1,2})\s*[-/.]\s*(\d{1,2})(?!\s*[-/.]\s*\d)(?!\d)", title or "")
-    if match:
-        a, b = int(match.group(1)), int(match.group(2))
-        best = None
-        for month, day in ((a, b), (b, a)):          # mês/dia primeiro (como nos títulos)
-            for year in (ref.year, ref.year - 1, ref.year + 1):
-                try:
-                    candidate = dt.date(year, month, day)
-                except ValueError:
-                    continue
-                gap = abs((candidate - ref).days)
-                if gap <= 3 and (best is None or gap < best[0]):
-                    best = (gap, candidate)
-        if best:
-            return best[1].isoformat()
-    return ref.isoformat()
+            pass
+    return _iso_date(yyyymmdd or "")
 
 
 def _iso_date(value: str) -> str | None:

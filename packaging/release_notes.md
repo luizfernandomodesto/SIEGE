@@ -1,5 +1,12 @@
 ## Novidades nesta versão
 
+- **Gabarito só do mesmo adversário.** O "SESH 6/16" deu ERROU em tudo porque foi comparado com o
+  gabarito de outro time (C9, no dia 16). Agora o adversário do título tem que bater com o da
+  planilha (nome ou iniciais): gabarito de outro time nunca é usado; sem gabarito do adversário,
+  o mapa fica sem marca (e o motivo vai para o gabarito.txt).
+- **Data = data de publicação da live**, não a do título (que às vezes vem errada). Vale também
+  para a coluna Data das planilhas.
+
 - **Nome do conjunto.** Em cima da fila, "Nome do conjunto" (ex.: julho): os resultados de todos os
   vídeos da fila ficam juntos em `resultados\julho\`, com a planilha geral do conjunto (por data).
   Nome repetido não é aceito (nem com maiúsculas diferentes); o nome fica reservado assim que a

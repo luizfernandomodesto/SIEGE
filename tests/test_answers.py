@@ -134,3 +134,40 @@ def test_check_writes_gabarito_txt_after_the_analysis(tmp_path):
     assert (out / "planilha.xlsx").read_bytes() == before            # resultado da análise intocado
     check_answers(result, str(tmp_path / "nao_existe.xlsx"), log=logs.append)   # planilha sumiu: só avisa
     assert any("não consegui ler" in line for line in logs)
+
+
+def test_never_compares_with_another_teams_answer_key(tmp_path):
+    """"SESH 6/16" (o título errou o dia): a live foi em 17/06, contra o SESH.
+    No dia 16 havia gabaritos de Fortress e Bank contra a C9: antes o programa
+    comparou com eles e deu ERROU em tudo."""
+    sesh = {"Fortress": "wwwwwwwwlwww", "Lair": "lwlwwwwwwwww", "Bank": "lwwwwwwwlwlw"}
+    lines = ["Team Name;Round Number;Mapa;W OR L;Date"]
+    for mapa in ("Fortress", "Bank"):
+        lines += [f"Cloud9;{n};{mapa};{'l' if n % 2 else 'w'};06/16/26" for n in range(1, 13)]
+    for mapa, res in sesh.items():
+        lines += [f"SESH;{n};{mapa};{r};06/17/26" for n, r in enumerate(res, start=1)]
+    path = tmp_path / "g.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    keys = load_answer_keys(path)
+    maps = _maps(*[(res.upper(), mapa) for mapa, res in sesh.items()])
+    # data de publicação (certa): 17/06
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="SESH 6/16", date="2026-06-17"), keys)
+    assert [c.status for c in checks] == [HIT, HIT, HIT] and all(c.key.opponent == "SESH" for c in checks)
+    # mesmo se a data viesse um dia antes, nunca compara com o gabarito da C9
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="SESH 6/16", date="2026-06-16"), keys)
+    assert [c.status for c in checks] == [HIT, HIT, HIT] and all(c.key.opponent == "SESH" for c in checks)
+    # outro adversário no título: sem gabarito (e não ERROU)
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="FaZe 6/17", date="2026-06-17"), keys)
+    assert all(c.status is None for c in checks)
+    assert "contra SESH, não contra FaZe" in checks[0].text()
+
+
+def test_match_date_is_the_publication_date_not_the_title():
+    import time
+
+    from r6rounds.video import video_date
+
+    start = time.mktime((2026, 6, 17, 21, 30, 0, 0, 0, -1))        # 21h30 deste PC, 17/06
+    assert video_date("SESH 6/16", start) == "2026-06-17"           # o título errou o dia
+    assert video_date("x", None, "20260617") == "2026-06-17"
+    assert video_date("x", None, None) is None

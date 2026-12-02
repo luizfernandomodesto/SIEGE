@@ -308,22 +308,41 @@ class MapCheck:
 
 def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, opponent: str | None
              ) -> tuple[AnswerKey | None, str]:
+    """Gabarito do mesmo mapa, no dia do vídeo, CONTRA O MESMO ADVERSÁRIO.
+
+    O adversário (do título do vídeo) tem que bater com o da planilha, pelo nome
+    ou pelas iniciais ("C9" ~ "Cloud9"): gabarito de outro time nunca é usado,
+    mesmo com data e mapa iguais. Com o adversário batendo pelo nome, aceita 1
+    dia de diferença (live depois da meia-noite). Sem adversário no título, vale
+    só data + mapa, e só se houver um gabarito possível.
+    """
     if not map_name:
         return None, "nome do mapa não foi lido"
     if not date_iso:
         return None, "data do vídeo desconhecida"
     date = dt.date.fromisoformat(date_iso)
     target = canonical_map(map_name)
-    candidates = [k for k in keys if k.date == date and k.map_name == target]
-    if not candidates:
-        return None, f"nenhum gabarito de {target} em {date_iso}"
-    if len(candidates) == 1:
-        return candidates[0], ""
-    scored = sorted(((opponent_score(opponent, k.opponent), i, k) for i, k in enumerate(candidates)),
-                    key=lambda x: (-x[0], x[1]))
-    if scored[0][0] > 0 and scored[0][0] > scored[1][0]:
-        return scored[0][2], ""
-    return None, f"mais de um gabarito de {target} em {date_iso}: não deu para saber qual"
+    same_map = [k for k in keys if k.map_name == target]
+    on_day = [k for k in same_map if k.date == date]
+    if not _plain(opponent):
+        if len(on_day) == 1:
+            return on_day[0], ""
+        if not on_day:
+            return None, f"nenhum gabarito de {target} em {date_iso}"
+        return None, f"mais de um gabarito de {target} em {date_iso} e o título não diz o adversário"
+    for pool, minimum in ((on_day, 0.0), ([k for k in same_map if abs((k.date - date).days) == 1], 2.0)):
+        scored = sorted(((opponent_score(opponent, k.opponent), i, k) for i, k in enumerate(pool)),
+                        key=lambda x: (-x[0], x[1]))
+        scored = [x for x in scored if x[0] > minimum]
+        if scored:
+            if len(scored) > 1 and scored[0][0] == scored[1][0]:
+                return None, f"mais de um gabarito de {target} contra {opponent} perto de {date_iso}"
+            return scored[0][2], ""
+    others = sorted({k.opponent for k in on_day if k.opponent})
+    if others:
+        return None, (f"o gabarito de {target} em {date_iso} é contra {', '.join(others)}, "
+                      f"não contra {opponent} (do título do vídeo)")
+    return None, f"nenhum gabarito de {target} contra {opponent} em {date_iso}"
 
 
 def compare(maps, source, keys: list[AnswerKey]) -> list[MapCheck]:
