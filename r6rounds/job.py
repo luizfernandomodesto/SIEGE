@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .analyze import Options, ScanStats, scan, timing_text
-from .report import safe_name, write_outputs
+from .report import COMBINED_SHEET_FILE, safe_name, write_combined_sheet, write_outputs
 from .rounds import MatchMap
 from .tools import FROZEN
 from .video import VideoSource, download, is_url
@@ -177,6 +177,9 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
         out = write_outputs(source, maps, settings.output_dir / folder,
                             timing=timing_text(stats, fetched.download_s))
+        # Planilha geral: todos os vídeos da pasta de resultados, por data.
+        if write_combined_sheet(settings.output_dir) is None:
+            log(f"Planilha geral não atualizada ({COMBINED_SHEET_FILE} aberta no Excel?).")
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
         discard_video(fetched, settings)

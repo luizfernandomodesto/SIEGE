@@ -993,3 +993,27 @@ def test_real_live_c9_6_16_right_first_time():
     assert [m.name for m in maps] == names
     assert not any(m.remake or m.discarded for m in maps)
     assert not any(ev.before_recording for m in maps for ev in m.rounds)
+
+
+def test_combined_spreadsheet_sorted_from_oldest_to_newest(tmp_path):
+    """planilha_geral.xlsx: todos os vídeos da pasta de resultados, da data mais antiga para a mais nova."""
+    from r6rounds.report import COMBINED_SHEET_FILE, combined_rows, combined_tsv, write_combined_sheet, write_outputs
+    from r6rounds.video import VideoSource
+
+    results = tmp_path / "resultados"
+    videos = [("SR 6/22", "2026-06-22", "Lair", "WWL"), ("C9 6/16", "2026-06-16", "Border", "LW"),
+              ("local", None, "Bank", "W"), ("M80 6/21", "2026-06-21", "Kafe", "WLW")]
+    for i, (title, date, name, pattern) in enumerate(videos):
+        maps = build_rounds(_video(pattern))
+        maps[0].name = name
+        write_outputs(VideoSource(path=tmp_path / "v.mp4", title=title, date=date), maps, results / f"v{i}")
+    path = write_combined_sheet(results)
+    assert path == results / COMBINED_SHEET_FILE and path.exists()
+    rows = combined_rows(results)
+    assert [(r[4], r[1], r[0]) for r in rows] == [
+        ("2026-06-16", "Border", 1), ("2026-06-16", "Border", 2),
+        ("2026-06-21", "Kafe", 1), ("2026-06-21", "Kafe", 2), ("2026-06-21", "Kafe", 3),
+        ("2026-06-22", "Lair", 1), ("2026-06-22", "Lair", 2), ("2026-06-22", "Lair", 3),
+        (None, "Bank", 1)]                                   # sem data (arquivo do computador): no fim
+    assert rows[0][2:4] == ("L", "C9")
+    assert combined_tsv(results).splitlines()[0] == "1\tBorder\tL\tC9\t2026-06-16"

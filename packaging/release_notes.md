@@ -1,5 +1,9 @@
 ## Novidades nesta versão
 
+- **Planilha geral, por data.** Além da planilha de cada vídeo, a pasta de resultados tem um
+  `planilha_geral.xlsx` com todos os vídeos já analisados, da data mais antiga para a mais nova
+  (mesmas 5 colunas). Ela é refeita a cada vídeo que termina. Na janela, em "Resultados": "Abrir
+  planilha geral" e "Copiar planilha geral".
 - **Fila com muitos vídeos não esconde mais o resto da janela.** Com uma planilha de links grande, a
   tabela da fila crescia e empurrava as opções, o botão "Analisar fila", os gabaritos e os
   resultados para fora da tela. Agora a fila mostra até ~8 vídeos e ganha barra de rolagem (a roda

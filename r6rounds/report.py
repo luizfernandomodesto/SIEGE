@@ -105,6 +105,61 @@ def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None) -> str:
 
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None) -> None:
     """Planilha do Excel (.xlsx) com Round | Mapa | Resultado | Adversário | Data (AAAA-MM-DD), sem biblioteca extra."""
+    iso = source.date if source else None
+    _write_xlsx([(n, name, result, opponent, iso) for n, name, result, opponent, _ in sheet_rows(maps, source)],
+                path)
+
+
+COMBINED_SHEET_FILE = "planilha_geral.xlsx"
+
+
+def combined_rows(results_dir: Path) -> list[tuple[int, str, str, str, str | None]]:
+    """Todas as planilhas de vídeo da pasta de resultados juntas, da data mais antiga para a mais nova.
+
+    Mesmo dia: um vídeo depois do outro (cada vídeo com seus mapas e rounds na ordem).
+    Vídeo sem data (arquivo do computador) fica no fim."""
+    import datetime
+
+    from .answers import read_tables
+
+    found = []
+    for n_video, sheet in enumerate(sorted(results_dir.glob(f"*/{SHEET_FILE}"))):
+        try:
+            table = read_tables(sheet)[0]
+        except Exception:  # noqa: BLE001 - planilha corrompida/aberta: fica de fora desta vez
+            continue
+        for n_row, row in enumerate(table[1:]):
+            row = (row + [""] * 5)[:5]
+            if not row[0].strip().isdigit():
+                continue
+            iso = None
+            if re.fullmatch(r"\d+(\.\d+)?", row[4].strip()):
+                iso = (datetime.date(1899, 12, 30) + datetime.timedelta(days=int(float(row[4])))).isoformat()
+            elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", row[4].strip()):
+                iso = row[4].strip()
+            found.append(((iso is None, iso or "", n_video, n_row), (int(row[0]), row[1], row[2], row[3], iso)))
+    return [r for _, r in sorted(found, key=lambda x: x[0])]
+
+
+def combined_tsv(results_dir: Path) -> str:
+    return "\n".join("\t".join("" if v is None else str(v) for v in row) for row in combined_rows(results_dir))
+
+
+def write_combined_sheet(results_dir: Path) -> Path | None:
+    """Refaz a planilha geral (todos os vídeos, por data). None se não deu (ex.: aberta no Excel)."""
+    rows = combined_rows(results_dir)
+    if not rows:
+        return None
+    path = results_dir / COMBINED_SHEET_FILE
+    try:
+        _write_xlsx(rows, path)
+    except OSError:
+        return None
+    return path
+
+
+def _write_xlsx(data: list[tuple[int, str, str, str, str | None]], path: Path) -> None:
+    """Round | Mapa | Resultado | Adversário | Data, uma linha por round (data como data do Excel)."""
     import datetime
     import zipfile
     from xml.sax.saxutils import escape
@@ -122,9 +177,8 @@ def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = N
         serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
         return cell(ref, serial, 2)
 
-    iso = source.date if source else None
     rows = [f'<row r="1">{"".join(cell(c + "1", h, 1) for c, h in zip("ABCDE", SHEET_HEADER))}</row>']
-    for i, (n, name, result, opponent, _) in enumerate(sheet_rows(maps, source), start=2):
+    for i, (n, name, result, opponent, iso) in enumerate(data, start=2):
         rows.append(f'<row r="{i}">{cell(f"A{i}", n)}{cell(f"B{i}", name)}{cell(f"C{i}", result)}'
                     f'{cell(f"D{i}", opponent)}{date_cell(f"E{i}", iso)}</row>')
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"

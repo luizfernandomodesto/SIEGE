@@ -220,7 +220,13 @@ class App:
         results_box.grid(row=7, column=0, sticky="nsew")
         main.rowconfigure(7, weight=1)
         results_box.columnconfigure(0, weight=1)
-        results_box.rowconfigure(0, weight=1)
+        results_box.rowconfigure(1, weight=1)
+        overall = ttk.Frame(results_box)
+        overall.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        ttk.Button(overall, text="Abrir planilha geral", command=self.open_combined).pack(side="left")
+        ttk.Button(overall, text="Copiar planilha geral", command=self.copy_combined).pack(side="left", padx=(8, 0))
+        ttk.Label(overall, text="(todos os vídeos já analisados, da data mais antiga para a mais nova)",
+                  style="Muted.TLabel").pack(side="left", padx=(8, 0))
         canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0, height=90 if small_screen else 180)
         scroll = ttk.Scrollbar(results_box, orient="vertical", command=canvas.yview)
         self.results = ttk.Frame(canvas)
@@ -229,8 +235,8 @@ class App:
         window = canvas.create_window((0, 0), window=self.results, anchor="nw")
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
         canvas.configure(yscrollcommand=scroll.set)
-        canvas.grid(row=0, column=0, sticky="nsew")
-        scroll.grid(row=0, column=1, sticky="ns")
+        canvas.grid(row=1, column=0, sticky="nsew")
+        scroll.grid(row=1, column=1, sticky="ns")
         self.results_hint = ttk.Label(self.results, text="As partidas de cada vídeo aparecem aqui quando ele "
                                                          "termina.", style="Muted.TLabel")
         self.results_hint.grid(row=0, column=0, sticky="w")
@@ -331,6 +337,28 @@ class App:
                 self.set_row_state(row, DUPLICATE, f"Repetido (= linha {number})")
                 return True
         return False
+
+    def open_combined(self) -> None:
+        from .job import default_output_dir
+        from .report import write_combined_sheet
+
+        path = write_combined_sheet(default_output_dir())
+        if path is None:
+            messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados (ou a planilha geral está aberta no "
+                                             "Excel: feche e tente de novo).")
+            return
+        open_path(path)
+
+    def copy_combined(self) -> None:
+        from .job import default_output_dir
+        from .report import combined_tsv
+
+        text = combined_tsv(default_output_dir())
+        if not text:
+            messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
+            return
+        self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
+                        "planilha (Ctrl+V), preenche 5 colunas.")
 
     def pick_answers(self) -> None:
         from .answers import ANSWERS_TYPES, load_answer_keys
