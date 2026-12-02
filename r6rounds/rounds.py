@@ -446,10 +446,16 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12,
     for map_no, rounds in enumerate(maps, start=1):
         out: list[RoundEvent] = []
         expected = 1
+        # Só o primeiro mapa do vídeo pode ter começado antes da gravação: os
+        # seguintes começaram com o vídeo já rodando (e se o lobby apareceu antes
+        # do primeiro mapa, o começo dele também está no vídeo).
+        first_real = next((e.t_start for e in rounds if e.round_no is not None), None)
+        may_predate = map_no == 1 and not (
+            lobbies and first_real is not None and any(t < first_real for t in lobbies))
         for ev in rounds:
             while ev.round_no > expected:
                 missing = missing_round(map_no, expected, ev.t_start)
-                if all(e.placeholder for e in out):
+                if may_predate and all(e.placeholder for e in out):
                     # Nada antes deste round na partida: a gravação provavelmente
                     # começou com a partida em andamento.
                     missing.notes = ["início da partida não está no vídeo (gravação começou depois?)"]

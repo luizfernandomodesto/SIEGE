@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **"NOT IN THE VOD" só onde é verdade.** Round sem banner no começo de um mapa só é marcado como
+  antes da gravação no primeiro mapa do vídeo (e se o lobby não apareceu antes dele). No "SR 6/22"
+  o round 1 do Fortress estava marcado, mas o Fortress veio depois do Covil: o round está no vídeo.
+- **Análise mais rápida nas lives com quadro-chave a cada 5 s** (as de vocês): o ffmpeg decodifica
+  bem mais à frente da análise (antes parava a cada ~4 s de vídeo esperando a leitura de texto) e
+  usa até 6 núcleos. Os quadros analisados são os mesmos: resultado idêntico ao da 0.9.1, conferido
+  nos vídeos de teste nesse modo.
+
+### Versão 0.9.1
+
 - **Mais rápido, com resultado idêntico ao da 0.8.5.**
   - Download em 4 pedaços ao mesmo tempo (o YouTube limita a velocidade de cada conexão). Se esse
     modo falhar, o programa baixa do jeito de antes, sozinho. O arquivo baixado é o mesmo.

@@ -46,3 +46,23 @@ def test_discord_grid_live_with_three_matches(tmp_path, reader):
     # "ROUND 1" no lugar do round 7, sem lobby antes: leitura errada, não remake
     assert not any(m.remake or m.discarded for m in maps)
     assert any("sem lobby antes" in n for n in maps[1].rounds[6].notes)
+
+
+def test_grid_live_with_keyframes_every_5_s(tmp_path, reader):
+    """Como as lives de vocês ("quadros-chave a cada 5.0 s"): o vídeo inteiro é
+    decodificado. Mesmo resultado, e todas as decisões congeladas."""
+    import subprocess
+
+    from r6rounds.tools import ffmpeg_exe, hidden
+
+    grid = tmp_path / "grid.mp4"
+    make_grid_video.main(str(grid))
+    video = tmp_path / "grid30_gop5.mp4"
+    subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(grid), "-vf", "fps=30", "-c:v", "libx264",
+                    "-preset", "veryfast", "-g", "150", "-keyint_min", "150", "-sc_threshold", "0", "-bf", "2",
+                    "-crf", "24", "-pix_fmt", "yuv420p", str(video)], check=True, **hidden())
+    logs = []
+    maps = scan(VideoSource(path=video, title="grade"), reader, Options(), log=logs.append)
+    assert any("decodificando o vídeo inteiro" in line for line in logs)
+    assert [m.letters for m in maps] == [p for _, p in make_grid_video.MATCHES]
+    golden.check("grid_3_matches_keyframes_5s", maps)

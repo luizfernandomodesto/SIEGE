@@ -819,3 +819,29 @@ def test_real_live_wc_7_29_restart_remake_right_first_time():
     assert [m.remake for m in maps] == [False, True, False]
     assert maps[1].rounds[1].notes[0].startswith("REMAKE: o round 2 começou")
     assert not any(m.discarded for m in maps)
+
+
+def test_rounds_missing_at_the_start_of_a_later_map_are_in_the_vod():
+    """"SR 6/22" (0.9.1): o banner do round 1 do Fortress (55:27-59:00) não foi
+    achado; o round 1 saiu certo (L, pela linha do tempo), mas marcado "NOT IN
+    THE VOD". O Fortress veio depois do Covil, com o lobby de criação em 50:41:
+    o começo dele está no vídeo."""
+    first, second = "WWWLLWWLLLLW", "LWLLLLLWWWLW"
+    dets = _video(first, second, map_gap=600.0)
+    t2 = 30 + len(first) * ROUND_S + 600
+    dets = [d for d in dets if not (d.t >= t2 - 5 and d.reading.round_no == 1)]   # round 1 do 2º mapa
+    scores = [_timeline_obs(second, 2, t2 + ROUND_S + 12)]
+    for lobbies in (None, [t2 - 400]):
+        maps = build_rounds(list(dets), list(scores), lobbies=lobbies)
+        assert letters(maps) == [first, second]
+        assert not maps[1].rounds[0].before_recording
+        assert "início da partida" not in " ".join(maps[1].rounds[0].notes)
+
+
+def test_first_map_after_a_lobby_started_in_the_vod():
+    pattern = "WWWLWLLWWLWL"
+    dets = [d for d in _video(pattern) if d.reading.round_no >= 4]
+    scores = [ScoreObs(30 + 3 * ROUND_S + 12, 3, 0)]
+    assert _mid_recording(pattern, first_seen=4, scores_from=3)[0].rounds[0].before_recording
+    maps = build_rounds(dets, scores, lobbies=[10.0])      # lobby antes do primeiro round lido
+    assert letters(maps) == [pattern] and not maps[0].rounds[0].before_recording

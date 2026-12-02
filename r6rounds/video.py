@@ -15,8 +15,10 @@ import numpy as np
 
 from .tools import deno_exe, ffmpeg_exe, hidden, update_ytdlp, ytdlp_command
 
-# Quantos quadros o ffmpeg pode decodificar à frente da análise (720p: ~2,8 MB cada).
-PREFETCH_FRAMES = 8
+# Quanta memória (bytes) os quadros decodificados à frente da análise podem
+# ocupar. Grande o bastante para o ffmpeg seguir decodificando durante uma
+# rajada de leituras de texto (720p: ~2,8 MB por quadro, ~90 quadros).
+PREFETCH_BYTES = 256 * 1024 * 1024
 
 
 @dataclass
@@ -183,8 +185,12 @@ def parse_area(spec: str | None, width: int, height: int) -> tuple[int, int, int
 
 
 def decode_threads() -> int:
-    """Núcleos para o ffmpeg decodificar: metade dos disponíveis, entre 2 e 4."""
-    return max(2, min(4, (os.cpu_count() or 4) // 2))
+    """Núcleos para o ffmpeg decodificar: metade dos disponíveis, entre 2 e 6.
+
+    Quando os quadros-chave são espaçados (ex.: a cada 5 s), o vídeo inteiro
+    precisa ser decodificado, e isso é boa parte do tempo da análise. Os
+    quadros saem idênticos com qualquer número de núcleos."""
+    return max(2, min(6, (os.cpu_count() or 4) // 2))
 
 
 def keyframe_interval(path: Path, start: float = 0.0, seconds: float = 240.0) -> float | None:
@@ -252,7 +258,7 @@ def iter_frames(
                             **hidden())
     # Uma thread lê os quadros do ffmpeg para uma fila: assim ele decodifica os
     # próximos enquanto a análise trabalha no atual (antes um esperava o outro).
-    frames: queue.Queue = queue.Queue(maxsize=PREFETCH_FRAMES)
+    frames: queue.Queue = queue.Queue(maxsize=max(8, min(512, PREFETCH_BYTES // frame_bytes)))
     stop = threading.Event()
 
     def reader() -> None:
