@@ -1,5 +1,6 @@
 """Gera VODs sintéticos e confere o W/L de cada round, de ponta a ponta."""
 
+import golden
 import make_grid_video
 import make_synthetic_video
 import pytest
@@ -21,6 +22,7 @@ def test_single_pov_vod(tmp_path, reader):
     source = VideoSource(path=video, title="sintetico")
     maps = scan(source, reader, Options(), log=lambda *_: None)
     assert [m.letters for m in maps] == [make_synthetic_video.MAP1, make_synthetic_video.MAP2]
+    golden.check("single_pov", maps)
 
     out = write_outputs(source, maps, tmp_path / "out")
     assert (out / "mapa1.txt").read_text().split() == list(make_synthetic_video.MAP1)
@@ -35,6 +37,7 @@ def test_discord_grid_live_with_three_matches(tmp_path, reader):
     make_grid_video.main(str(video))
     maps = scan(VideoSource(path=video, title="grade"), reader, Options(), log=lambda *_: None)
     assert [m.letters for m in maps] == [p for _, p in make_grid_video.MATCHES]
+    golden.check("grid_3_matches", maps)
     assert [m.name for m in maps] == [n for n, _ in make_grid_video.MATCHES]
     # round ilegível em todas as telas e round sem banner: os dois resolvidos pelo placar
     assert maps[0].rounds[4].how in ("placar", "linha do tempo")

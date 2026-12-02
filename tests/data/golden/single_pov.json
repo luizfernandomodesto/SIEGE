@@ -1,0 +1,459 @@
+[
+ {
+  "name": "Villa",
+  "remake": false,
+  "letters": "WLLLLLWWLLWW",
+  "rounds": [
+   {
+    "round": 1,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 12.0,
+    "score_after": [
+     1,
+     0
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 2,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 31.0,
+    "score_after": [
+     1,
+     1
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 3,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 50.0,
+    "score_after": [
+     1,
+     2
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 4,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 69.0,
+    "score_after": [
+     1,
+     3
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 5,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 88.0,
+    "score_after": [
+     1,
+     4
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 6,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 107.0,
+    "score_after": [
+     1,
+     5
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 7,
+    "result": "W",
+    "how": "texto do motivo",
+    "t": 126.0,
+    "score_after": [
+     2,
+     5
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 8,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 145.0,
+    "score_after": [
+     3,
+     5
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 9,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 164.0,
+    "score_after": [
+     3,
+     6
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 10,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 183.0,
+    "score_after": [
+     3,
+     7
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 11,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 202.0,
+    "score_after": [
+     4,
+     7
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 12,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 221.0,
+    "score_after": [
+     5,
+     7
+    ],
+    "score_checked": false,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   }
+  ],
+  "discarded": [],
+  "lobbies": []
+ },
+ {
+  "name": "Bank",
+  "remake": false,
+  "letters": "LWWLWLWWWWLW",
+  "rounds": [
+   {
+    "round": 1,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 290.0,
+    "score_after": [
+     0,
+     1
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 2,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 309.0,
+    "score_after": [
+     1,
+     1
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 3,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 328.0,
+    "score_after": [
+     2,
+     1
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 4,
+    "result": "L",
+    "how": "linha do tempo",
+    "t": 366.0,
+    "score_after": [
+     2,
+     2
+    ],
+    "score_checked": true,
+    "tiles": [
+     0,
+     0
+    ],
+    "placeholder": true,
+    "before_recording": false,
+    "notes": [
+     "banner não encontrado no vídeo",
+     "decidido pela linha do tempo do placar"
+    ]
+   },
+   {
+    "round": 5,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 366.0,
+    "score_after": [
+     3,
+     2
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 6,
+    "result": "L",
+    "how": "cor do brilho",
+    "t": 385.0,
+    "score_after": [
+     3,
+     3
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": [
+     "WON/LOST ilegível; decidido pela cor do banner"
+    ]
+   },
+   {
+    "round": 7,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 404.0,
+    "score_after": [
+     4,
+     3
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 8,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 423.0,
+    "score_after": [
+     5,
+     3
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 9,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 442.0,
+    "score_after": [
+     6,
+     3
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 10,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 461.0,
+    "score_after": [
+     7,
+     3
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 11,
+    "result": "L",
+    "how": "texto 'LOST'",
+    "t": 480.0,
+    "score_after": [
+     7,
+     4
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   },
+   {
+    "round": 12,
+    "result": "W",
+    "how": "texto 'WON'",
+    "t": 499.0,
+    "score_after": [
+     8,
+     4
+    ],
+    "score_checked": true,
+    "tiles": [
+     1,
+     1
+    ],
+    "placeholder": false,
+    "before_recording": false,
+    "notes": []
+   }
+  ],
+  "discarded": [],
+  "lobbies": [
+   229.0
+  ]
+ }
+]

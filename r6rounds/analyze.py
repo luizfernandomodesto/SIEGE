@@ -41,13 +41,6 @@ SCORE_INTERVAL_S = 3.0
 SCORE_AFTER_BANNER_S = 12.0
 # Mesma imagem (diferença média menor que isso, em 0-255) na mesma tela: não lê de novo.
 SAME_IMAGE_DIFF = 3.0
-# A tela entre rounds aparece em todas as telas da grade quase ao mesmo tempo.
-# Lida (com placar válido) em INTRO_READS_ENOUGH telas nos últimos INTRO_SHARE_S
-# segundos, e com o banner do round anterior já confirmado, as outras telas não
-# precisam ser lidas de novo.
-INTRO_SHARE_S = 15.0
-INTRO_READS_ENOUGH = 2
-BANNER_CONFIRMED_RECENT_S = 45.0
 # Decodifica só quadros-chave se eles vierem pelo menos a cada tantos segundos.
 MAX_KEYFRAME_INTERVAL_S = 2.1
 # Procura do lobby: um quadro a cada tantos segundos, uma tela por quadro
@@ -81,7 +74,6 @@ class ScanStats:
     score_ocr: int = 0
     lobby_ocr: int = 0
     skipped_same_image: int = 0
-    skipped_intro: int = 0
     layout_changes: int = 0
     # Tempo (segundos) de cada etapa, para o resumo e para saber onde o tempo vai.
     t_scan: float = 0.0       # varredura do vídeo inteiro
@@ -247,14 +239,6 @@ def scan(
     windows_without_score = 0
     intro_seen: dict[int, float] = {}   # tela -> último quadro da tela entre rounds já lida
     last_intro_t = -1e9
-    intro_reads: list[tuple[float, int, tuple[int, int]]] = []   # (segundo, tela, placar) lidos
-    banner_confirmed_t = -1e9
-
-    def intro_already_read(t: float, tile_id: int) -> bool:
-        recent = [(tl, sc) for ti, tl, sc in intro_reads if t - ti <= INTRO_SHARE_S and tl != tile_id]
-        return (t - banner_confirmed_t <= BANNER_CONFIRMED_RECENT_S
-                and len({tl for tl, _ in recent}) >= INTRO_READS_ENOUGH
-                and len({sc for _, sc in recent}) == 1)
 
     same = _SameImage()
     # Tolerância de "continua na mesma tela" proporcional ao intervalo entre quadros.
@@ -285,11 +269,6 @@ def scan(
                         intro_seen[tile.id] = t
                         continue
                     del intro_seen[tile.id]
-                if intro_already_read(t, tile.id):
-                    # Outras telas já leram esta tela entre rounds: esta é a mesma.
-                    intro_seen[tile.id] = t
-                    stats.skipped_intro += 1
-                    continue
                 if window is not None and window.is_new_round(tile.id, t):
                     windows_without_score = 0 if window.scores else windows_without_score + 1
                     window = None
@@ -312,12 +291,9 @@ def scan(
                         det = Detection(t, reading, _thumb(norm), tile.id)
                         detections.append(det)
                         window.add(det)
-                        if window.banner_done(len(tiles)):
-                            banner_confirmed_t = t
                     elif intro is not None:
                         # Tela entre rounds: placar depois do round anterior.
                         scores.append(ScoreObs(t, intro.us, intro.them, None, tile.id, kind="intro"))
-                        intro_reads.append((t, tile.id, (intro.us, intro.them)))
                         intro_seen[tile.id] = t
                         last_intro_t = t
                         if window.count == 0:
@@ -362,7 +338,7 @@ def scan(
     lobbies.attach(maps)
     stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
-        f"{stats.lobby_ocr} lobby; {stats.skipped_same_image + stats.skipped_intro} repetidas evitadas")
+        f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas")
     log(f"  tempo: {timing_text(stats)}")
     return maps
 
@@ -409,7 +385,7 @@ class LobbySearch:
         if self.times is None:
             return
         todo = []
-        for lo, hi in lobby_suspects(detections, scores, self.opts.max_rounds):
+        for lo, hi in lobby_suspects(detections, scores):
             lo, hi = max(lo, start), min(hi, end)
             if hi - lo >= LOBBY_STEP_S and not self._already(lo, hi):
                 todo.append((lo, hi))

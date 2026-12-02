@@ -1,12 +1,14 @@
 ## Novidades nesta versão
 
-- **Mais rápido, com a mesma precisão.**
+- **Mais rápido, com resultado idêntico ao da 0.8.5.**
   - Download em 4 pedaços ao mesmo tempo (o YouTube limita a velocidade de cada conexão). Se esse
-    modo falhar, o programa baixa do jeito de antes, sozinho.
+    modo falhar, o programa baixa do jeito de antes, sozinho. O arquivo baixado é o mesmo.
   - Na fila, o próximo vídeo já vai baixando enquanto o atual é analisado.
-  - Análise ~30% mais rápida (no teste com uma live de 2 h): o filtro que acha os banners ficou
-    3,7x mais rápido, a tela entre rounds não é relida nas 5 telas, o lobby não é procurado na troca
-    de um mapa completo, e o vídeo é decodificado enquanto a análise trabalha.
+  - A análise faz as mesmas contas mais rápido (filtro dos banners 3,7x mais rápido; o vídeo é
+    decodificado enquanto a análise trabalha). Nenhuma decisão muda: conferido rodando a 0.8.5 e
+    esta versão nos mesmos vídeos de teste, com todos os arquivos de resultado iguais.
+  - A 0.9.0 também pulava algumas leituras repetidas; isso foi tirado porque não dava para
+    garantir resultado idêntico.
   - O `resultado.txt` mostra no fim quanto tempo levou cada etapa (download, varredura, lobby,
     reanálise).
 

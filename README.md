@@ -280,9 +280,10 @@ rodada; use `--apagar-video` para não guardar.
   for de ~2 s (o normal em lives do YouTube), decodifica só esses quadros (~7x
   mais leve), e o ffmpeg decodifica os próximos enquanto a análise trabalha no
   atual. O OCR usa 2 núcleos e o ffmpeg até 4, para não travar o PC; a mesma
-  imagem não é lida duas vezes, a tela entre rounds não é relida em todas as
-  telas da grade, o placar só é procurado logo depois do banner e o lobby não é
-  procurado na troca de um mapa completo (12 rounds) para o seguinte.
+  imagem não é lida duas vezes e o placar só é procurado logo depois do banner.
+  Regra para mudanças de velocidade: o resultado tem que sair idêntico. Os
+  vídeos de teste têm um "gabarito congelado" (todas as decisões de cada
+  round) e uma mudança que altere qualquer decisão não passa nos testes.
   O download baixa 4 pedaços do vídeo ao mesmo tempo (se falhar, tenta do jeito
   simples) e, na fila, o próximo vídeo já vai baixando enquanto o atual é
   analisado. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
