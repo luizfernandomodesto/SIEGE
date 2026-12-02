@@ -50,11 +50,14 @@ CHROME = ("ERROR: Could not copy Chrome cookie database. See  https://github.com
           "for more info")
 
 
-def _fake_download(errors):
+def _fake_download(errors, japan_seen=None):
     calls = []
 
-    def download(url, folder, *, cookies=None, browser=None, max_height=720, log=print, update=True, fast=True):
+    def download(url, folder, *, cookies=None, browser=None, max_height=720, log=print, update=True, fast=True,
+                 japan=False):
         calls.append(browser if fast else (browser, "simples"))
+        if japan_seen is not None:
+            japan_seen.append(japan)
         if errors:
             raise RuntimeError(errors.pop(0))
         return VideoSource(path=folder / "v.mp4", title="v", video_id="v")
@@ -71,6 +74,16 @@ def test_falls_back_to_firefox_login(monkeypatch, tmp_path, browser, error):
     source = job._download("https://youtu.be/x", settings, logs.append)
     assert source.title == "v" and calls == [browser, "firefox"]
     assert any("Firefox" in line for line in logs)
+
+
+def test_japan_option_reaches_every_download_attempt(monkeypatch, tmp_path):
+    # live no Japão: rápido, simples e Firefox, todos calculam a data no horário do Japão
+    seen = []
+    download, calls = _fake_download(["ERROR: falhou", BOT], seen)
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: True)
+    job._download("https://youtu.be/x", job.JobSettings(videos_dir=tmp_path, japan=True), print)
+    assert calls == [None, (None, "simples"), "firefox"] and seen == [True, True, True]
 
 
 def test_no_fallback_without_firefox(monkeypatch, tmp_path):

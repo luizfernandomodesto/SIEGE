@@ -171,3 +171,15 @@ def test_match_date_is_the_publication_date_not_the_title():
     assert video_date("SESH 6/16", start) == "2026-06-17"           # o título errou o dia
     assert video_date("x", None, "20260617") == "2026-06-17"
     assert video_date("x", None, None) is None
+
+
+def test_japan_live_uses_the_day_in_japan():
+    import calendar
+
+    from r6rounds.video import video_date
+
+    # 22h de Brasília do dia 9 = 01h UTC do dia 10 = 10h do dia 10 no Japão
+    start = calendar.timegm((2026, 7, 10, 1, 0, 0))
+    assert video_date("x", start, "20260710", japan=True) == "2026-07-10"
+    assert video_date("x", calendar.timegm((2026, 7, 10, 14, 59, 0)), japan=True) == "2026-07-10"   # 23h59 no Japão
+    assert video_date("x", calendar.timegm((2026, 7, 10, 15, 0, 0)), japan=True) == "2026-07-11"    # meia-noite lá

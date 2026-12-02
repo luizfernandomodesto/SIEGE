@@ -86,7 +86,8 @@ gabaritos (um round por linha: Team Name | Round Number | Mapa | W OR L | Date;
 os títulos das colunas podem estar em qualquer ordem, e em português também).
 Depois de cada vídeo, o programa procura a mesma partida: mesmo mapa, mesmo
 adversário (o do título do vídeo; por nome ou iniciais: "C9" acha "Cloud9") e
-mesma data (a de publicação da live; 1 dia de diferença é aceito); gabarito de
+mesma data (a de publicação da live, ou o dia no Japão para as lives marcadas
+"Japão"; 1 dia de diferença é aceito); gabarito de
 outro time nunca é usado. Ele
 mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa; clique em
 ERROU para ver os rounds diferentes, que também ficam no `gabarito.txt`. Rounds
@@ -221,6 +222,10 @@ necessário.
    com outro horário (`...?si=...&t=3064` e `...?si=...&t=6505`) contam como um
    só; na planilha ele entra uma vez, e se for digitado de novo na fila a linha
    fica "Repetido (= linha N)".
+   **Japão:** marque a caixinha da linha nas lives jogadas no Japão. A data do
+   vídeo (gabarito e planilhas) passa a ser o dia no horário do Japão: essas
+   lives começam antes da meia-noite daqui e terminam depois, mas lá é um dia
+   só. Sem marcar, vale o dia em que a live começou no horário do seu PC.
 2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
    YouTube (de preferência Firefox). Não listado não precisa.
 3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em
@@ -247,6 +252,8 @@ Vídeo **privado** (usa o login do YouTube do navegador):
 ```bash
 python -m r6rounds "LINK" --navegador firefox
 ```
+
+Live jogada no Japão (a data vira o dia no horário do Japão): `--japao`.
 
 Só um trecho do vídeo (por exemplo, só a segunda partida):
 

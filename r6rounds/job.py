@@ -63,6 +63,8 @@ class JobSettings:
     videos_dir: Path = field(default_factory=default_videos_dir)
     delete_video: bool = False
     update_ytdlp: bool = True
+    # Live no Japão: a data do vídeo (gabarito e planilha) é o dia no horário do Japão.
+    japan: bool = False
     options: Options = field(default_factory=Options)
 
 
@@ -150,7 +152,8 @@ def _download(item: str, settings: JobSettings, log):
     try:
         try:
             return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
-                            max_height=settings.max_height, log=log, update=settings.update_ytdlp)
+                            max_height=settings.max_height, log=log, update=settings.update_ytdlp,
+                            japan=settings.japan)
         except Exception as exc:
             if _needs_login(exc) or _browser_login_failed(exc):
                 raise
@@ -158,7 +161,8 @@ def _download(item: str, settings: JobSettings, log):
             # motivo: tenta do jeito simples antes de desistir.
             log(f"O download rápido falhou ({exc}); tentando o download simples...")
             return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
-                            max_height=settings.max_height, log=log, update=False, fast=False)
+                            max_height=settings.max_height, log=log, update=False, fast=False,
+                            japan=settings.japan)
     except Exception as exc:
         # O YouTube pediu login (às vezes até em vídeo não listado) ou o navegador
         # escolhido não deixou ler o login (Chrome/Edge no Windows): tenta o Firefox.
@@ -168,7 +172,7 @@ def _download(item: str, settings: JobSettings, log):
         log("O YouTube pediu login (ou não deu para ler o login do navegador escolhido): "
             "tentando com o login do Firefox...")
         return download(item, settings.videos_dir, browser="firefox", max_height=settings.max_height,
-                        log=log, update=False)
+                        log=log, update=False, japan=settings.japan)
 
 
 @dataclass

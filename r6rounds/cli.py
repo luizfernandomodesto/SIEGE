@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--gabarito", metavar="PLANILHA",
                    help="planilha de gabaritos (Team Name | Round Number | Mapa | W OR L | Date): depois de cada "
                         "vídeo, confere e mostra ACERTOU/ERROU por mapa (não é usada na análise)")
+    g.add_argument("--japao", action="store_true",
+                   help="lives no Japão: a data dos vídeos (gabarito e planilha) é o dia no horário do Japão")
     g.add_argument("--sem-lobby", action="store_true",
                    help="não procura a tela de lobby (remake e partida nova decididos só pela numeração dos rounds)")
     g.add_argument("--sem-reanalise", action="store_true",
@@ -146,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         results_root=Path(args.saida),
         videos_dir=Path(args.pasta_videos),
         delete_video=args.apagar_video,
+        japan=args.japao,
         options=Options(
             fps=args.fps,
             start=parse_time(args.inicio),

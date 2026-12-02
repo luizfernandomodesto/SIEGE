@@ -1,11 +1,19 @@
 ## Novidades nesta versão
 
+- **Caixinha "Japão" em cada vídeo da fila.** Marque nas lives jogadas no Japão: a data do
+  vídeo (para o gabarito e as planilhas) passa a ser o dia no horário do Japão, já que essas
+  lives começam antes da meia-noite daqui e terminam depois. Sem marcar, nada muda.
+
+### Versão 0.9.8
+
 - **Gabarito só do mesmo adversário.** O "SESH 6/16" deu ERROU em tudo porque foi comparado com o
   gabarito de outro time (C9, no dia 16). Agora o adversário do título tem que bater com o da
   planilha (nome ou iniciais): gabarito de outro time nunca é usado; sem gabarito do adversário,
   o mapa fica sem marca (e o motivo vai para o gabarito.txt).
 - **Data = data de publicação da live**, não a do título (que às vezes vem errada). Vale também
   para a coluna Data das planilhas.
+
+### Versão 0.9.7
 
 - **Nome do conjunto.** Em cima da fila, "Nome do conjunto" (ex.: julho): os resultados de todos os
   vídeos da fila ficam juntos em `resultados\julho\`, com a planilha geral do conjunto (por data).

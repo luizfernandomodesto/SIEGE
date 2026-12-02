@@ -38,6 +38,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 NEW, QUEUED, RUNNING, DONE, FAILED = "novo", "fila", "rodando", "pronto", "erro"
 DUPLICATE = "repetido"   # mesmo vídeo de outra linha da fila: não é analisado de novo
 TABLE_VISIBLE_ROWS = 8   # a partir disso a fila ganha barra de rolagem
+JAPAN_COL = 5            # coluna da caixinha "Japão" na tabela da fila
 
 
 def _config_path() -> Path:
@@ -82,6 +83,7 @@ class QueueRow:
     start: tk.StringVar
     end: tk.StringVar
     status: tk.StringVar
+    japan: tk.BooleanVar | None = None   # live no Japão (a data é a do horário do Japão)
     widgets: list = field(default_factory=list)
     state: str = NEW
     error: str | None = None
@@ -168,7 +170,7 @@ class App:
         self.table_scroll.grid(row=1, column=1, sticky="ns")
         self.table_scroll.grid_remove()
         for col, (text, width) in enumerate([("#", 3), ("Link do YouTube ou arquivo", 0), ("", 0),
-                                             ("Início", 0), ("Fim", 0), ("Situação", 0), ("", 0)]):
+                                             ("Início", 0), ("Fim", 0), ("Japão", 0), ("Situação", 0), ("", 0)]):
             ttk.Label(self.table, text=text, style="Head.TLabel").grid(row=0, column=col, sticky="w", padx=2)
         table_buttons = ttk.Frame(table_box)
         table_buttons.grid(row=2, column=0, sticky="w", pady=(6, 0))
@@ -176,7 +178,8 @@ class App:
         self.add_button.pack(side="left")
         ttk.Button(table_buttons, text="Importar planilha...", command=self.import_spreadsheet).pack(
             side="left", padx=(8, 0))
-        ttk.Label(table_buttons, text="(um link por linha; links repetidos do mesmo vídeo entram uma vez só)",
+        ttk.Label(table_buttons, text="(um link por linha; vídeo repetido entra uma vez só. "
+                                      "Japão: live jogada no Japão, vale a data de lá)",
                   style="Muted.TLabel").pack(side="left", padx=(8, 0))
         self.add_row(cfg.get("last_link", "") if cfg.get("last_link") else "")
 
@@ -275,7 +278,7 @@ class App:
 
     def add_row(self, link: str = "") -> QueueRow:
         row = QueueRow(self.next_row_id, tk.StringVar(value=link), tk.StringVar(), tk.StringVar(),
-                       tk.StringVar(value=""))
+                       tk.StringVar(value=""), tk.BooleanVar(value=False))
         self.next_row_id += 1
         self.rows.append(row)
         r = len(self.rows)
@@ -284,10 +287,11 @@ class App:
         file_button = ttk.Button(self.table, text="Arquivo...", width=9, command=lambda: self.pick_file(row))
         start = ttk.Entry(self.table, textvariable=row.start, width=8)
         end = ttk.Entry(self.table, textvariable=row.end, width=8)
+        japan = ttk.Checkbutton(self.table, variable=row.japan)
         status = ttk.Label(self.table, textvariable=row.status, width=22, cursor="hand2")
         status.bind("<Button-1>", lambda _e: self.show_row_error(row))
         remove = ttk.Button(self.table, text="✕", width=3, command=lambda: self.remove_row(row))
-        row.widgets = [number, entry, file_button, start, end, status, remove]
+        row.widgets = [number, entry, file_button, start, end, japan, status, remove]
         # Vídeo colado enquanto a fila roda: entra no fim da fila na hora.
         row.link.trace_add("write", lambda *_: self._link_changed(row))
         self._grid_rows()
@@ -299,7 +303,8 @@ class App:
     def _grid_rows(self) -> None:
         for r, row in enumerate(self.rows, start=1):
             for col, widget in enumerate(row.widgets):
-                widget.grid(row=r, column=col, sticky="ew" if col == 1 else "w", padx=2, pady=2)
+                widget.grid(row=r, column=col, sticky="ew" if col == 1 else "w",
+                            padx=(10, 2) if col == JAPAN_COL else 2, pady=2)
             row.widgets[0].configure(text=str(r))
 
     def _fit_table(self) -> None:
@@ -449,10 +454,10 @@ class App:
                   DUPLICATE: "Repetido"}
         row.status.set(text if text is not None else labels[state])
         editable = state in (NEW, QUEUED, FAILED, DONE, DUPLICATE)
-        for widget in row.widgets[1:5]:
+        for widget in row.widgets[1:JAPAN_COL + 1]:
             widget.configure(state="normal" if editable else "disabled")
-        row.widgets[6].configure(state="disabled" if state == RUNNING else "normal")
-        row.widgets[5].configure(style="Ok.TLabel" if state == DONE else "Err.TLabel" if state == FAILED else "TLabel")
+        row.widgets[-1].configure(state="disabled" if state == RUNNING else "normal")
+        row.widgets[-2].configure(style="Ok.TLabel" if state == DONE else "Err.TLabel" if state == FAILED else "TLabel")
 
     def show_row_error(self, row: QueueRow) -> None:
         if row.state == FAILED and row.error:
@@ -586,6 +591,7 @@ class App:
                 "max_rounds": self._max_rounds() or 12,
                 "answers_file": self.answers_file.get().strip() or None,
                 "output_dir": str(self.results_folder()),
+                "japan": bool(row.japan.get()),
             }
             row.error = None
             self.set_row_state(row, RUNNING)
@@ -633,6 +639,7 @@ class App:
                 update_ytdlp=job is first_job,
                 output_dir=Path(job["output_dir"]),
                 results_root=default_output_dir(),
+                japan=job["japan"],
                 options=Options(start=job["start"], end=job["end"], max_rounds=job["max_rounds"]),
             )
 

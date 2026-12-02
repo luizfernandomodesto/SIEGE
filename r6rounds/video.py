@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import os
 import queue
 import re
@@ -19,6 +20,9 @@ from .tools import deno_exe, ffmpeg_exe, hidden, update_ytdlp, ytdlp_command
 # ocupar. Grande o bastante para o ffmpeg seguir decodificando durante uma
 # rajada de leituras de texto (720p: ~2,8 MB por quadro, ~90 quadros).
 PREFETCH_BYTES = 256 * 1024 * 1024
+
+# Horário do Japão (UTC+9, sem horário de verão): data das lives marcadas "Japão".
+JAPAN_TZ = datetime.timezone(datetime.timedelta(hours=9), "JST")
 
 
 @dataclass
@@ -67,6 +71,7 @@ def download(
     log=print,
     update: bool = True,
     fast: bool = True,
+    japan: bool = False,
 ) -> VideoSource:
     """Baixa só a trilha de vídeo (sem áudio) com o yt-dlp, na qualidade pedida (padrão 720p).
 
@@ -75,6 +80,8 @@ def download(
 
     ``fast``: baixa em pedaços, 4 ao mesmo tempo. O YouTube limita a velocidade
     de cada conexão, então várias conexões juntas baixam bem mais rápido.
+
+    ``japan``: live no Japão; a data do vídeo é o dia no horário do Japão.
     """
     folder.mkdir(parents=True, exist_ok=True)
     if update:
@@ -120,7 +127,8 @@ def download(
         if line.startswith("R6META "):
             vid, page, rel_ts, up_ts, released, uploaded, title = (line[7:].split("\t", 6) + [""] * 6)[:7]
             meta.update(id=vid, page=page, title=title,
-                        date=video_date(title, _to_float(rel_ts) or _to_float(up_ts), released or uploaded))
+                        date=video_date(title, _to_float(rel_ts) or _to_float(up_ts), released or uploaded,
+                                         japan=japan))
         elif line.startswith("R6FILE "):
             meta["file"] = line[7:].strip()
         elif line.startswith("R6PROG "):
@@ -150,17 +158,24 @@ def download(
     )
 
 
-def video_date(title: str, timestamp: float | None = None, yyyymmdd: str | None = None) -> str | None:
+def video_date(title: str, timestamp: float | None = None, yyyymmdd: str | None = None, *,
+               japan: bool = False) -> str | None:
     """Dia da partida (AAAA-MM-DD): o dia em que a live começou, no fuso deste PC.
 
     É a data de publicação do vídeo. A data escrita no título NÃO é usada (às
     vezes vem errada). O yt-dlp dá release_date em UTC (live às 22h de Brasília
     cairia no dia seguinte), por isso a conta é feita com o horário de início.
+
+    ``japan``: live jogada no Japão. Ela pode começar antes da meia-noite daqui
+    e terminar depois; vale o dia no horário do Japão (UTC+9, sem horário de
+    verão), que é um só para a live inteira.
     """
     import datetime as dt
 
     if timestamp:
         try:
+            if japan:
+                return dt.datetime.fromtimestamp(timestamp, JAPAN_TZ).date().isoformat()
             return dt.datetime.fromtimestamp(timestamp).date().isoformat()
         except (OverflowError, OSError, ValueError):
             pass
