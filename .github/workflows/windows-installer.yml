@@ -13,8 +13,8 @@ concurrency:
   group: windows-installer-${{ github.ref }}
   cancel-in-progress: true
 
-# Os testes (em duas máquinas: os vídeos de ponta a ponta numa, o resto na
-# outra) e o instalador rodam ao mesmo tempo. A versão só é publicada se tudo
+# Os testes (em várias máquinas: cada vídeo de ponta a ponta numa, o resto
+# noutra) e o instalador rodam ao mesmo tempo. A versão só é publicada se tudo
 # passar (job "publicar"). Dividir os testes entre os núcleos de UMA máquina
 # deixou mais lento: os testes de vídeo já usam vários núcleos cada.
 jobs:
@@ -26,8 +26,12 @@ jobs:
       fail-fast: true
       matrix:
         grupo:
-          - nome: vídeos de ponta a ponta
-            args: tests/test_end_to_end.py
+          - nome: vídeo POV única
+            args: tests/test_end_to_end.py::test_single_pov_vod
+          - nome: vídeo grade
+            args: tests/test_end_to_end.py::test_discord_grid_live_with_three_matches
+          - nome: vídeo quadro-chave 5 s
+            args: tests/test_end_to_end.py::test_grid_live_with_keyframes_every_5_s
           - nome: demais testes
             args: tests --ignore=tests/test_end_to_end.py
     defaults:
