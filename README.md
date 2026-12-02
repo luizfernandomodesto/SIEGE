@@ -208,6 +208,10 @@ necessário.
    Cada linha mostra a situação (na fila, baixando, analisando, pronto, erro) e
    pode ter seu próprio trecho (início/fim). Um vídeo com erro não para a fila:
    clique em "Erro" para ver o motivo.
+   **Nome do conjunto** (em cima da fila, ex.: "julho"): os resultados de todos
+   os vídeos da fila ficam juntos em `resultados\julho\`, com a planilha geral
+   do conjunto. Nome repetido não é aceito. Em branco, os resultados vão direto
+   para `resultados\`.
    **Muitos vídeos de uma vez:** clique em **Importar planilha...** e escolha
    uma planilha com um link por linha (Excel .xlsx, Google Sheets baixado como
    .xlsx ou .csv, .ods, .csv ou .txt; vale também o link "por trás" do texto da
@@ -308,6 +312,9 @@ rodada; use `--apagar-video` para não guardar.
   analisado. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
   cada etapa e quantas leituras de texto foram feitas.
   Para forçar a decodificação de todos os quadros: `--decodificar-tudo`.
+- Enquanto a fila roda, o Windows não entra em suspensão automática (a tela
+  ainda pode apagar). Suspender de propósito ou fechar a tampa do notebook
+  ainda para o processo.
 - `--sem-placar` pula a leitura do placar (mais rápido, menos conferência).
 - O último round de uma partida só é encontrado se aparecer o banner ou o
   placar dele: confira se a quantidade de rounds bate.

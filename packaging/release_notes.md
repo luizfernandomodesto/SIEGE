@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Nome do conjunto.** Em cima da fila, "Nome do conjunto" (ex.: julho): os resultados de todos os
+  vídeos da fila ficam juntos em `resultados\julho\`, com a planilha geral do conjunto (por data).
+  Nome repetido não é aceito (nem com maiúsculas diferentes); o nome fica reservado assim que a
+  fila começa. A planilha geral em `resultados\` junta todos os conjuntos.
+- **O PC não entra em suspensão no meio da fila.** Enquanto a fila roda, o programa avisa o Windows
+  que está trabalhando (como um player de vídeo faz), então a suspensão automática por inatividade
+  não acontece; a tela ainda pode apagar, sem atrapalhar. Quando a fila termina, tudo volta ao
+  normal. Suspender de propósito (menu Iniciar, fechar a tampa do notebook) ainda para tudo.
+
+### Versão 0.9.6
+
 - **Planilha geral, por data.** Além da planilha de cada vídeo, a pasta de resultados tem um
   `planilha_geral.xlsx` com todos os vídeos já analisados, da data mais antiga para a mais nova
   (mesmas 5 colunas). Ela é refeita a cada vídeo que termina. Na janela, em "Resultados": "Abrir

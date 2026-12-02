@@ -19,6 +19,32 @@ def default_output_dir() -> Path:
     return Path("resultados")
 
 
+# Nome de pasta que o Windows não aceita.
+_BAD_NAME_CHARS = '<>:"/\\|?*'
+_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def set_name_problem(name: str, results_root: Path, claimed: str | None = None) -> str | None:
+    """Por que esse nome de conjunto não serve (None = serve).
+
+    Nome repetido não é aceito (sem diferença entre maiúsculas e minúsculas, como
+    no Windows), a não ser o conjunto que esta sessão do programa já está usando."""
+    name = name.strip()
+    if not name:
+        return "Dê um nome para o conjunto."
+    bad = sorted({ch for ch in name if ch in _BAD_NAME_CHARS or ord(ch) < 32})
+    if bad:
+        return f"O nome não pode ter estes caracteres: {' '.join(bad)}"
+    if name.endswith(".") or name.split(".")[0].upper() in _RESERVED or name in (".", ".."):
+        return "Esse nome não pode ser usado como pasta no Windows. Escolha outro."
+    if claimed and claimed.casefold() == name.casefold():
+        return None
+    if results_root.is_dir() and any(p.is_dir() and p.name.casefold() == name.casefold()
+                                     for p in results_root.iterdir()):
+        return f"Já existe um conjunto chamado \"{name}\" em {results_root}. Escolha outro nome."
+    return None
+
+
 def default_videos_dir() -> Path:
     if FROZEN:
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache")
@@ -32,6 +58,8 @@ class JobSettings:
     browser: str | None = None
     max_height: int = 720
     output_dir: Path = field(default_factory=default_output_dir)
+    # Pasta de resultados de cima (a do conjunto fica dentro dela); None = a própria output_dir.
+    results_root: Path | None = None
     videos_dir: Path = field(default_factory=default_videos_dir)
     delete_video: bool = False
     update_ytdlp: bool = True
@@ -177,9 +205,10 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
         out = write_outputs(source, maps, settings.output_dir / folder,
                             timing=timing_text(stats, fetched.download_s))
-        # Planilha geral: todos os vídeos da pasta de resultados, por data.
-        if write_combined_sheet(settings.output_dir) is None:
-            log(f"Planilha geral não atualizada ({COMBINED_SHEET_FILE} aberta no Excel?).")
+        # Planilha geral, por data: a do conjunto e a de todos os resultados.
+        for folder in dict.fromkeys([settings.output_dir, settings.results_root or settings.output_dir]):
+            if folder.is_dir() and write_combined_sheet(folder) is None:
+                log(f"Planilha geral não atualizada ({folder / COMBINED_SHEET_FILE} aberta no Excel?).")
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
         discard_video(fetched, settings)

@@ -142,6 +142,17 @@ class App:
         table_box = ttk.LabelFrame(main, text="Fila de vídeos", padding=(10, 6))
         table_box.grid(row=2, column=0, sticky="ew")
         table_box.columnconfigure(0, weight=1)
+        # Nome do conjunto: os resultados de todos os vídeos da fila vão para resultados\<nome>.
+        set_row = ttk.Frame(table_box)
+        set_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        ttk.Label(set_row, text="Nome do conjunto").pack(side="left")
+        self.set_name = tk.StringVar()
+        self.claimed_set: str | None = None       # conjunto reservado por esta sessão do programa
+        self.set_entry = ttk.Entry(set_row, textvariable=self.set_name, width=28)
+        self.set_entry.pack(side="left", padx=(6, 8))
+        ttk.Label(set_row, text="(ex.: julho; os resultados destes vídeos ficam juntos em resultados\\<nome>. "
+                                "Nome repetido não é aceito. Em branco: direto em resultados)",
+                  style="Muted.TLabel").pack(side="left")
         # A tabela fica dentro de uma área com rolagem: com muitos vídeos (planilha
         # importada) ela não empurra o resto da janela para fora da tela.
         self.table_canvas = tk.Canvas(table_box, highlightthickness=0, height=60)
@@ -153,14 +164,14 @@ class App:
         self.table_canvas.bind("<Configure>",
                                lambda e: self.table_canvas.itemconfigure(table_window, width=e.width))
         self.table_canvas.configure(yscrollcommand=self.table_scroll.set)
-        self.table_canvas.grid(row=0, column=0, sticky="ew")
-        self.table_scroll.grid(row=0, column=1, sticky="ns")
+        self.table_canvas.grid(row=1, column=0, sticky="ew")
+        self.table_scroll.grid(row=1, column=1, sticky="ns")
         self.table_scroll.grid_remove()
         for col, (text, width) in enumerate([("#", 3), ("Link do YouTube ou arquivo", 0), ("", 0),
                                              ("Início", 0), ("Fim", 0), ("Situação", 0), ("", 0)]):
             ttk.Label(self.table, text=text, style="Head.TLabel").grid(row=0, column=col, sticky="w", padx=2)
         table_buttons = ttk.Frame(table_box)
-        table_buttons.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        table_buttons.grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.add_button = ttk.Button(table_buttons, text="+  Adicionar vídeo", command=self.add_row)
         self.add_button.pack(side="left")
         ttk.Button(table_buttons, text="Importar planilha...", command=self.import_spreadsheet).pack(
@@ -225,8 +236,8 @@ class App:
         overall.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         ttk.Button(overall, text="Abrir planilha geral", command=self.open_combined).pack(side="left")
         ttk.Button(overall, text="Copiar planilha geral", command=self.copy_combined).pack(side="left", padx=(8, 0))
-        ttk.Label(overall, text="(todos os vídeos já analisados, da data mais antiga para a mais nova)",
-                  style="Muted.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Label(overall, text="(todos os vídeos do conjunto, ou de todos os resultados se não houver conjunto, "
+                                "da data mais antiga para a mais nova)", style="Muted.TLabel").pack(side="left", padx=(8, 0))
         canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0, height=90 if small_screen else 180)
         scroll = ttk.Scrollbar(results_box, orient="vertical", command=canvas.yview)
         self.results = ttk.Frame(canvas)
@@ -339,10 +350,9 @@ class App:
         return False
 
     def open_combined(self) -> None:
-        from .job import default_output_dir
         from .report import write_combined_sheet
 
-        path = write_combined_sheet(default_output_dir())
+        path = write_combined_sheet(self.results_folder())
         if path is None:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados (ou a planilha geral está aberta no "
                                              "Excel: feche e tente de novo).")
@@ -350,10 +360,9 @@ class App:
         open_path(path)
 
     def copy_combined(self) -> None:
-        from .job import default_output_dir
         from .report import combined_tsv
 
-        text = combined_tsv(default_output_dir())
+        text = combined_tsv(self.results_folder())
         if not text:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
             return
@@ -491,6 +500,8 @@ class App:
         if self._max_rounds() is None:
             messagebox.showerror("R6 Rounds", "Máx. rounds por partida deve ser um número entre 1 e 30.")
             return
+        if not self._claim_set():
+            return
         _save_config({"last_link": pending[0].link.get().strip(), "browser": self.browser.get(),
                       "quality": self.quality.get(), "delete_video": self.delete_video.get(),
                       "max_rounds": self._max_rounds()})
@@ -509,9 +520,37 @@ class App:
         if not any(r.state == QUEUED for r in pending):
             return
         self.run_button.configure(state="disabled")
+        self.set_entry.configure(state="disabled")      # o conjunto não muda no meio da fila
         self.progress.configure(value=0)
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
+
+    def _claim_set(self) -> bool:
+        """Confere e reserva o nome do conjunto (a pasta é criada já, para o nome não ser reusado)."""
+        from .job import default_output_dir, set_name_problem
+
+        name = self.set_name.get().strip()
+        if not name:
+            self.claimed_set = None
+            return True
+        root = default_output_dir()
+        problem = set_name_problem(name, root, self.claimed_set)
+        if problem:
+            messagebox.showerror("R6 Rounds", problem)
+            self.set_entry.focus_set()
+            return False
+        if not (self.claimed_set and self.claimed_set.casefold() == name.casefold()):
+            (root / name).mkdir(parents=True, exist_ok=True)
+            self.claimed_set = name
+            self.log(f"Conjunto \"{name}\": resultados em {root / name}")
+        self.set_name.set(self.claimed_set)
+        return True
+
+    def results_folder(self) -> Path:
+        from .job import default_output_dir
+
+        root = default_output_dir()
+        return root / self.claimed_set if self.claimed_set else root
 
     def _max_rounds(self) -> int | None:
         try:
@@ -546,6 +585,7 @@ class App:
                 "quality": int(self.quality.get()), "delete_video": self.delete_video.get(),
                 "max_rounds": self._max_rounds() or 12,
                 "answers_file": self.answers_file.get().strip() or None,
+                "output_dir": str(self.results_folder()),
             }
             row.error = None
             self.set_row_state(row, RUNNING)
@@ -560,10 +600,20 @@ class App:
         self.jobs.put(None)
 
     def work(self) -> None:
+        """Roda a fila (numa thread própria). O PC não suspende enquanto isso."""
+        from .power import stay_awake
+
+        try:
+            with stay_awake(self.log):
+                self._work()
+        finally:
+            self.queue.put(("queue_done", None))
+
+    def _work(self) -> None:
         from concurrent.futures import ThreadPoolExecutor
 
         from .analyze import Options
-        from .job import JobSettings, analyze_video, check_answers, explain_error, fetch_video
+        from .job import JobSettings, analyze_video, check_answers, default_output_dir, explain_error, fetch_video
 
         try:
             if self.reader is None:
@@ -581,6 +631,8 @@ class App:
                 delete_video=job["delete_video"],
                 # o yt-dlp se atualiza só no primeiro download da fila
                 update_ytdlp=job is first_job,
+                output_dir=Path(job["output_dir"]),
+                results_root=default_output_dir(),
                 options=Options(start=job["start"], end=job["end"], max_rounds=job["max_rounds"]),
             )
 
@@ -624,7 +676,6 @@ class App:
                 self.queue.put(("row_error", (job["row"], explain_error(exc))))
             job, future = following, following_future
         downloader.shutdown(wait=True)
-        self.queue.put(("queue_done", None))
 
     def row_log(self, row_id: int):
         """Log de um vídeo da fila: o andamento do download vai para a linha dele."""
@@ -683,6 +734,7 @@ class App:
                         self.set_row_state(row, FAILED)
                 elif kind == "queue_done":
                     self.run_button.configure(state="normal")
+                    self.set_entry.configure(state="normal")
                     self.progress.configure(value=100)
                     done = sum(r.state == DONE for r in self.rows)
                     failed = [r for r in self.rows if r.state == FAILED]
@@ -694,6 +746,7 @@ class App:
                         messagebox.showerror("R6 Rounds", failed[0].error or "Erro.")
                 elif kind == "fatal":
                     self.run_button.configure(state="normal")
+                    self.set_entry.configure(state="normal")
                     for row in self.rows:
                         if row.state in (QUEUED, RUNNING):
                             self.set_row_state(row, NEW)

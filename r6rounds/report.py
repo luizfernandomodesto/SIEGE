@@ -114,7 +114,7 @@ COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 
 
 def combined_rows(results_dir: Path) -> list[tuple[int, str, str, str, str | None]]:
-    """Todas as planilhas de vídeo da pasta de resultados juntas, da data mais antiga para a mais nova.
+    """Todas as planilhas de vídeo da pasta (e dos conjuntos dentro dela), da data mais antiga para a mais nova.
 
     Mesmo dia: um vídeo depois do outro (cada vídeo com seus mapas e rounds na ordem).
     Vídeo sem data (arquivo do computador) fica no fim."""
@@ -123,7 +123,7 @@ def combined_rows(results_dir: Path) -> list[tuple[int, str, str, str, str | Non
     from .answers import read_tables
 
     found = []
-    for n_video, sheet in enumerate(sorted(results_dir.glob(f"*/{SHEET_FILE}"))):
+    for n_video, sheet in enumerate(sorted(results_dir.glob(f"**/{SHEET_FILE}"))):
         try:
             table = read_tables(sheet)[0]
         except Exception:  # noqa: BLE001 - planilha corrompida/aberta: fica de fora desta vez

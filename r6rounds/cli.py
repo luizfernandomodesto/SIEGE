@@ -54,6 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="decodifica todos os quadros do vídeo (mais lento; por padrão, quando o vídeo "
                         "tem quadro-chave a cada ~2 s, só esses são decodificados)")
     g.add_argument("--fps", type=float, default=2.0, help="quadros analisados por segundo (padrão: 2)")
+    g.add_argument("--conjunto", metavar="NOME",
+                   help="nome do conjunto: os resultados vão para <pasta de resultados>/NOME (nome repetido não "
+                        "é aceito)")
     g.add_argument("--gabarito", metavar="PLANILHA",
                    help="planilha de gabaritos (Team Name | Round Number | Mapa | W OR L | Date): depois de cada "
                         "vídeo, confere e mostra ACERTOU/ERROU por mapa (não é usada na análise)")
@@ -124,14 +127,23 @@ def main(argv: list[str] | None = None) -> int:
     # Imports pesados só depois de validar os argumentos.
     from .analyze import Options
     from .banner import BannerReader
-    from .job import JobSettings, check_answers, explain_error, run_job
-    from .report import summary_text
+    from .job import JobSettings, set_name_problem
+    from .power import stay_awake
 
+    output_dir = Path(args.saida)
+    if args.conjunto:
+        problem = set_name_problem(args.conjunto, output_dir)
+        if problem:
+            print(f"ERRO: {problem}", file=sys.stderr)
+            return 2
+        output_dir = output_dir / args.conjunto.strip()
+        output_dir.mkdir(parents=True, exist_ok=True)
     settings = JobSettings(
         cookies=args.cookies,
         browser=args.navegador,
         max_height=args.qualidade,
-        output_dir=Path(args.saida),
+        output_dir=output_dir,
+        results_root=Path(args.saida),
         videos_dir=Path(args.pasta_videos),
         delete_video=args.apagar_video,
         options=Options(
@@ -149,6 +161,17 @@ def main(argv: list[str] | None = None) -> int:
     videos = expand_inputs(args.videos)
     print("Carregando o OCR...")
     reader = BannerReader()
+    with stay_awake(print):
+        status = _run_all(videos, reader, settings, args)
+    if interactive_mode:
+        _ask("\nPressione Enter para fechar.")
+    return status
+
+
+def _run_all(videos, reader, settings, args) -> int:
+    from .job import check_answers, explain_error, run_job
+    from .report import summary_text
+
     status = 0
     for item in videos:
         try:
@@ -167,8 +190,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Arquivos salvos em: {result.out_dir.resolve()}")
         print("  mapaN.txt      -> uma letra por linha, pronto para colar na planilha")
         print("  relatorio.html -> imagem de cada banner, placar e link para o momento no vídeo")
-    if interactive_mode:
-        _ask("\nPressione Enter para fechar.")
     return status
 
 

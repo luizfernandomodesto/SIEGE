@@ -1017,3 +1017,33 @@ def test_combined_spreadsheet_sorted_from_oldest_to_newest(tmp_path):
         (None, "Bank", 1)]                                   # sem data (arquivo do computador): no fim
     assert rows[0][2:4] == ("L", "C9")
     assert combined_tsv(results).splitlines()[0] == "1\tBorder\tL\tC9\t2026-06-16"
+
+
+def test_analysis_set_names(tmp_path):
+    """Conjunto: resultados em resultados/<nome>; nome repetido não é aceito."""
+    from r6rounds.job import set_name_problem
+
+    root = tmp_path / "resultados"
+    assert set_name_problem("julho", root) is None                      # pasta ainda nem existe
+    (root / "Julho").mkdir(parents=True)
+    assert "Já existe" in set_name_problem("julho", root)               # sem diferença de maiúsculas
+    assert "Já existe" in set_name_problem("  JULHO ", root)
+    assert set_name_problem("julho", root, claimed="Julho") is None     # o desta sessão pode continuar
+    assert set_name_problem("agosto", root) is None
+    assert "caracteres" in set_name_problem("jul/ago", root)
+    assert set_name_problem("CON", root) and set_name_problem("", root)
+
+
+def test_combined_sheet_of_a_set_and_of_everything(tmp_path):
+    from r6rounds.report import combined_rows, write_outputs
+    from r6rounds.video import VideoSource
+
+    root = tmp_path / "resultados"
+    for folder, title, date, name in ((root / "julho" / "a", "SR 6/22", "2026-06-22", "Lair"),
+                                      (root / "julho" / "b", "C9 6/16", "2026-06-16", "Border"),
+                                      (root / "agosto" / "c", "M80 6/10", "2026-06-10", "Kafe")):
+        maps = build_rounds(_video("WL"))
+        maps[0].name = name
+        write_outputs(VideoSource(path=tmp_path / "v.mp4", title=title, date=date), maps, folder)
+    assert [r[1] for r in combined_rows(root / "julho")] == ["Border", "Border", "Lair", "Lair"]
+    assert [r[1] for r in combined_rows(root)][:2] == ["Kafe", "Kafe"]     # todos os conjuntos, por data
