@@ -262,6 +262,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
+| `planilha.xlsx` | Planilha com 3 colunas: **Round**, **Mapa** (repetido em cada linha) e **Resultado**; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). Na janela: **Abrir planilha**, ou **Copiar tudo (3 colunas)** para colar direto noutra planilha |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar e a lista do que conferir |
 | `relatorio.html` | Tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |

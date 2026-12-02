@@ -3,6 +3,9 @@
 - **Importar planilha com os links.** Botão "Importar planilha..." embaixo da fila: escolha uma
   planilha com um link de vídeo por linha (Excel .xlsx, Google Sheets baixado como .xlsx ou .csv,
   .ods, .csv, .txt). Lê o texto das células e também o link "por trás" do texto (hiperlink).
+- **Resultado em planilha (3 colunas).** Cada vídeo gera um `planilha.xlsx` com Round | Mapa |
+  Resultado, uma linha por round (2 mapas de 12 rounds = 24 linhas). Na janela, cada vídeo tem
+  "Abrir planilha" e "Copiar tudo (3 colunas)" (cola direto no Excel / Google Sheets).
 - **Sem vídeo repetido.** Links do mesmo vídeo com horário diferente (`?si=...&t=3064` e
   `?si=...&t=6505`) contam como um vídeo só: na planilha, entra uma vez; digitado na fila de novo,
   a linha fica "Repetido (= linha N)" e não é analisada duas vezes.

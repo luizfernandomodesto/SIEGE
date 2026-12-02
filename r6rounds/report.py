@@ -54,6 +54,87 @@ def sheet_value(ev: RoundEvent) -> str:
     return f"{ev.result} {NOT_IN_VOD}" if ev.before_recording else ev.result
 
 
+SHEET_FILE = "planilha.xlsx"
+SHEET_HEADER = ("Round", "Mapa", "Resultado")
+
+
+def sheet_rows(maps: list[MatchMap]) -> list[tuple[int, str, str]]:
+    """Uma linha por round, um mapa depois do outro: (round, mapa, resultado)."""
+    return [(ev.round_no, m.name or f"Mapa {m.number}", sheet_value(ev)) for m in maps for ev in m.rounds]
+
+
+def sheet_tsv(maps: list[MatchMap]) -> str:
+    """As 3 colunas separadas por tabulação: colando no Excel/Google Sheets cada uma vai para sua coluna."""
+    return "\n".join(f"{n}\t{name}\t{result}" for n, name, result in sheet_rows(maps))
+
+
+def write_sheet(maps: list[MatchMap], path: Path) -> None:
+    """Planilha do Excel (.xlsx) com Round | Mapa | Resultado, sem precisar de nenhuma biblioteca."""
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    def cell(ref: str, value, style: int = 0) -> str:
+        s = f' s="{style}"' if style else ""
+        if isinstance(value, int):
+            return f'<c r="{ref}"{s}><v>{value}</v></c>'
+        return f'<c r="{ref}" t="inlineStr"{s}><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
+
+    rows = [f'<row r="1">{"".join(cell(c + "1", h, 1) for c, h in zip("ABC", SHEET_HEADER))}</row>']
+    for i, (n, name, result) in enumerate(sheet_rows(maps), start=2):
+        rows.append(f'<row r="{i}">{cell(f"A{i}", n)}{cell(f"B{i}", name)}{cell(f"C{i}", result)}</row>')
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
+    sheet = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="{main}">'
+             '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+             'state="frozen"/></sheetView></sheetViews>'
+             '<cols><col min="1" max="1" width="9" customWidth="1"/><col min="2" max="2" width="22" customWidth="1"/>'
+             '<col min="3" max="3" width="20" customWidth="1"/></cols>'
+             f'<sheetData>{"".join(rows)}</sheetData></worksheet>')
+    files = {
+        "[Content_Types].xml": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '<Override PartName="/xl/styles.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            '</Types>'),
+        "_rels/.rels": (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="{pkg}">'
+            f'<Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
+        "xl/workbook.xml": (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="{main}" xmlns:r="{rel}">'
+            '<sheets><sheet name="Rounds" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+        "xl/_rels/workbook.xml.rels": (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="{pkg}">'
+            f'<Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>'),
+        "xl/styles.xml": (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="{main}">'
+            '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
+            '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+            '<fills count="2"><fill><patternFill patternType="none"/></fill>'
+            '<fill><patternFill patternType="gray125"/></fill></fills>'
+            '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+            '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            '</styleSheet>'),
+        "xl/worksheets/sheet1.xml": sheet,
+    }
+    tmp = path.with_suffix(".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    tmp.replace(path)
+
+
 def sheet_text(match: MatchMap) -> str:
     """Coluna do mapa para colar na planilha (uma linha por round)."""
     return "\n".join(sheet_value(ev) for ev in match.rounds)
@@ -134,6 +215,10 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                     ev.main_text, ev.reason_text, "; ".join(ev.notes),
                 ])
 
+    try:
+        write_sheet(maps, out_dir / SHEET_FILE)
+    except OSError:
+        pass   # planilha aberta no Excel (arquivo travado): os outros arquivos ficam
     _write_html(source, maps, out_dir / "relatorio.html")
     return out_dir
 

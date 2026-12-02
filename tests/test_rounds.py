@@ -917,3 +917,29 @@ def test_real_live_m80_6_21_right_first_time():
     assert [m.name for m in maps] == names
     assert not any(m.remake or m.discarded for m in maps)
     assert not any(ev.before_recording for m in maps for ev in m.rounds)
+
+
+def test_spreadsheet_with_round_map_and_result(tmp_path):
+    """planilha.xlsx: Round | Mapa | Resultado, uma linha por round, um mapa depois do outro."""
+    import zipfile
+    from xml.etree import ElementTree
+
+    from r6rounds.report import SHEET_FILE, sheet_tsv, write_outputs
+    from r6rounds.video import VideoSource
+
+    maps = _mid_recording("WWWLWLLWWLWL", first_seen=4, scores_from=3)      # começa no 3-0
+    maps += build_rounds(_video("LWW"))
+    maps[1].number = 2
+    maps[0].name = "Villa"
+    out = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="v"), maps, tmp_path / "out")
+    with zipfile.ZipFile(out / SHEET_FILE) as zf:
+        assert "[Content_Types].xml" in zf.namelist()
+        root = ElementTree.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    rows = [[(c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t"))) for c in row.iter(f"{ns}c")]
+            for row in root.iter(f"{ns}row")]
+    assert rows[0] == ["Round", "Mapa", "Resultado"]
+    assert len(rows) == 1 + 12 + 3 and all(len(r) == 3 for r in rows)
+    assert rows[1] == ["1", "Villa", "W NOT IN THE VOD"] and rows[4] == ["4", "Villa", "L"]
+    assert rows[13] == ["1", "Mapa 2", "L"] and rows[15] == ["3", "Mapa 2", "W"]
+    assert sheet_tsv(maps).splitlines()[12] == "1\tMapa 2\tL"
