@@ -845,3 +845,41 @@ def test_first_map_after_a_lobby_started_in_the_vod():
     assert _mid_recording(pattern, first_seen=4, scores_from=3)[0].rounds[0].before_recording
     maps = build_rounds(dets, scores, lobbies=[10.0])      # lobby antes do primeiro round lido
     assert letters(maps) == [pattern] and not maps[0].rounds[0].before_recording
+
+
+def test_real_live_sr_6_22_right_with_fortress_round_1_in_the_vod():
+    """"SR 6/22" na 0.9.1: W/L todos certos (conferido pelo analista). Sem banner:
+    Covil 4 e Fortress 1, 3 e 5 (a linha do tempo do placar resolveu). Um banner
+    de outro round numa tela só, 36 s depois do round 6 do Covil, foi ignorado.
+    O round 1 do Fortress (55:27-59:00) está no vídeo: o Fortress veio depois do
+    Covil, com o lobby em 50:41. Horários e telas do rounds.csv da execução."""
+    truth = ["WWWLLWWLLLLW", "LWLLLLLWWWLW", "LLLLLLLLWWLW"]
+    banners = [   # (segundo, round, telas); None = banner não encontrado
+        [(159, 1, 3), (375, 2, 3), (555, 3, 3), (830, 4, None), (1104, 5, 3), (1350, 6, 3), (1632, 7, 3),
+         (1832, 8, 3), (2087, 9, 1), (2384, 10, 4), (2666, 11, 3), (2907, 12, 3)],
+        [(3540, 1, None), (3738, 2, 1), (3970, 3, None), (4201, 4, 3), (4380, 5, None), (4562, 6, 3),
+         (4808, 7, 3), (4990, 8, 3), (5128, 9, 3), (5366, 10, 3), (5574, 11, 3), (5790, 12, 3)],
+        [(6495, 1, 3), (6693, 2, 3), (6945, 3, 3), (7116, 4, 3), (7313, 5, 3), (7484, 6, 3), (7687, 7, 3),
+         (7934, 8, 3), (8138, 9, 3), (8333, 10, 3), (8522, 11, 3), (8713, 12, 3)],
+    ]
+    names = ["Lair", "Fortress", "Border"]
+    dets, scores = [], []
+    for pattern, name, bans in zip(truth, names, banners):
+        for t, n, tiles in bans:
+            res, played = pattern[n - 1], pattern[:n]
+            if tiles is None:   # só o placar com a linha do tempo, depois do round
+                scores.append(ScoreObs(t + 12, played.count(WIN), played.count(LOSS), name, tile=1,
+                                       timeline=tuple(played)))
+                continue
+            dets += sum((_banner(t + k, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=k)
+                         for k in range(tiles)), [])
+            if n < 12:
+                scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
+        scores.append(ScoreObs(bans[-1][0] + 8, pattern.count(WIN), pattern.count(LOSS), name, tile=1))
+    highlight = _banner(1386, 2, LOSS, tile=2, frames=2)
+    maps = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[3041.0, 5852.0])
+    assert letters(maps) == truth
+    assert [m.name for m in maps] == names
+    assert not any(m.remake for m in maps)
+    assert not any(ev.before_recording for m in maps for ev in m.rounds)
+    assert len(maps[0].discarded) == 1 and maps[0].discarded[0].notes[0].startswith("ignorado")
