@@ -278,9 +278,15 @@ rodada; use `--apagar-video` para não guardar.
   Ex.: `--area 0,0.165,0.333,0.33` = tela de cima à esquerda da grade de 5.
 - Desempenho: o programa mede o intervalo entre quadros-chave do vídeo e, se
   for de ~2 s (o normal em lives do YouTube), decodifica só esses quadros (~7x
-  mais leve). O OCR usa 2 núcleos e o ffmpeg até 4, para não travar o PC; a
-  mesma imagem não é lida duas vezes e o placar só é procurado logo depois do
-  banner. No fim do log aparece quantas leituras de texto foram feitas e o tempo.
+  mais leve), e o ffmpeg decodifica os próximos enquanto a análise trabalha no
+  atual. O OCR usa 2 núcleos e o ffmpeg até 4, para não travar o PC; a mesma
+  imagem não é lida duas vezes, a tela entre rounds não é relida em todas as
+  telas da grade, o placar só é procurado logo depois do banner e o lobby não é
+  procurado na troca de um mapa completo (12 rounds) para o seguinte.
+  O download baixa 4 pedaços do vídeo ao mesmo tempo (se falhar, tenta do jeito
+  simples) e, na fila, o próximo vídeo já vai baixando enquanto o atual é
+  analisado. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
+  cada etapa e quantas leituras de texto foram feitas.
   Para forçar a decodificação de todos os quadros: `--decodificar-tudo`.
 - `--sem-placar` pula a leitura do placar (mais rápido, menos conferência).
 - O último round de uma partida só é encontrado se aparecer o banner ou o

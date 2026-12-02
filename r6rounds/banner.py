@@ -115,13 +115,17 @@ def aligned_white_glyphs(frame: np.ndarray, min_chain: int = MIN_ALIGNED_GLYPHS)
     """
     band = crop_fraction(frame, PREFILTER_BAND)
     glyph_h = frame.shape[0] * GLYPH_HEIGHT
-    mn = band.min(axis=2)
-    spread = band.max(axis=2) - mn  # uint8: max >= min, sem estouro
+    # Mínimo e máximo entre os canais de cor com o OpenCV (bem mais rápido que
+    # numpy .min(axis=2), e dá o mesmo resultado).
+    b, g, r = cv2.split(np.ascontiguousarray(band))
+    mn = cv2.min(cv2.min(b, g), r)
+    spread = cv2.subtract(cv2.max(cv2.max(b, g), r), mn)  # max >= min, sem estouro
+    grayish = cv2.compare(spread, 45, cv2.CMP_LT)
     best = 0
     # Dois limiares: o mais alto separa o texto branco de fundos claros.
     for threshold in (185, 225):
-        mask = ((mn > threshold) & (spread < 45)).astype(np.uint8)
-        if mask.sum() < min_chain * glyph_h * 2:
+        mask = cv2.bitwise_and(cv2.compare(mn, threshold, cv2.CMP_GT), grayish)
+        if cv2.countNonZero(mask) < min_chain * glyph_h * 2:
             continue  # pouco branco: não há letras suficientes
         _, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         best = max(best, _longest_glyph_chain(stats[1:], glyph_h, band.shape[1], min_chain))

@@ -47,8 +47,8 @@ CHROME = ("ERROR: Could not copy Chrome cookie database. See  https://github.com
 def _fake_download(errors):
     calls = []
 
-    def download(url, folder, *, cookies=None, browser=None, max_height=720, log=print, update=True):
-        calls.append(browser)
+    def download(url, folder, *, cookies=None, browser=None, max_height=720, log=print, update=True, fast=True):
+        calls.append(browser if fast else (browser, "simples"))
         if errors:
             raise RuntimeError(errors.pop(0))
         return VideoSource(path=folder / "v.mp4", title="v", video_id="v")
@@ -76,13 +76,31 @@ def test_no_fallback_without_firefox(monkeypatch, tmp_path):
     assert calls == [None]
 
 
-def test_other_errors_are_not_retried(monkeypatch, tmp_path):
-    download, calls = _fake_download(["ERROR: Video unavailable"])
+def test_other_errors_are_not_retried_with_firefox(monkeypatch, tmp_path):
+    # Erro que não é de login: tenta o download simples uma vez, e não o Firefox.
+    download, calls = _fake_download(["ERROR: Video unavailable", "ERROR: Video unavailable"])
     monkeypatch.setattr(job, "download", download)
     monkeypatch.setattr(job, "firefox_has_login", lambda: True)
     with pytest.raises(RuntimeError):
         job._download("https://youtu.be/x", job.JobSettings(videos_dir=tmp_path), print)
-    assert calls == [None]
+    assert calls == [None, (None, "simples")]
+
+
+def test_fast_download_failure_falls_back_to_simple_download(monkeypatch, tmp_path):
+    download, calls = _fake_download(["ERROR: fragment 12 not found, unable to continue"])
+    monkeypatch.setattr(job, "download", download)
+    logs = []
+    source = job._download("https://youtu.be/x", job.JobSettings(videos_dir=tmp_path), logs.append)
+    assert source.title == "v" and calls == [None, (None, "simples")]
+    assert any("download simples" in line for line in logs)
+
+
+def test_login_errors_skip_the_simple_download(monkeypatch, tmp_path):
+    download, calls = _fake_download([BOT])
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: True)
+    job._download("https://youtu.be/x", job.JobSettings(videos_dir=tmp_path), print)
+    assert calls == [None, "firefox"]
 
 
 def test_chrome_error_message_points_to_firefox():

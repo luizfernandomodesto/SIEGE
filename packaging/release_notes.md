@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Mais rápido, com a mesma precisão.**
+  - Download em 4 pedaços ao mesmo tempo (o YouTube limita a velocidade de cada conexão). Se esse
+    modo falhar, o programa baixa do jeito de antes, sozinho.
+  - Na fila, o próximo vídeo já vai baixando enquanto o atual é analisado.
+  - Análise ~30% mais rápida (no teste com uma live de 2 h): o filtro que acha os banners ficou
+    3,7x mais rápido, a tela entre rounds não é relida nas 5 telas, o lobby não é procurado na troca
+    de um mapa completo, e o vídeo é decodificado enquanto a análise trabalha.
+  - O `resultado.txt` mostra no fim quanto tempo levou cada etapa (download, varredura, lobby,
+    reanálise).
+
+### Versão 0.8.5
+
 - **Remake só da 2ª metade.** Depois da troca de lado (round 6), o jogo recriado costuma refazer
   só a 2ª metade: no "vs WC - 7/30" o Kafe parou no começo do round 9, voltou 1-1 (rounds 7 e 8
   refeitos) e o round 3 do jogo novo era o round 9. Antes o programa achava que era a mesma partida

@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .analyze import Options, scan
+from .analyze import Options, ScanStats, scan, timing_text
 from .report import safe_name, write_outputs
 from .rounds import MatchMap
 from .tools import FROZEN
@@ -93,8 +93,17 @@ def _browser_login_failed(exc: BaseException) -> bool:
 
 def _download(item: str, settings: JobSettings, log):
     try:
-        return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
-                        max_height=settings.max_height, log=log, update=settings.update_ytdlp)
+        try:
+            return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
+                            max_height=settings.max_height, log=log, update=settings.update_ytdlp)
+        except Exception as exc:
+            if _needs_login(exc) or _browser_login_failed(exc):
+                raise
+            # O download rápido (em pedaços, vários ao mesmo tempo) falhou por outro
+            # motivo: tenta do jeito simples antes de desistir.
+            log(f"O download rápido falhou ({exc}); tentando o download simples...")
+            return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
+                            max_height=settings.max_height, log=log, update=False, fast=False)
     except Exception as exc:
         # O YouTube pediu login (às vezes até em vídeo não listado) ou o navegador
         # escolhido não deixou ler o login (Chrome/Edge no Windows): tenta o Firefox.
@@ -107,28 +116,56 @@ def _download(item: str, settings: JobSettings, log):
                         log=log, update=False)
 
 
-def run_job(item: str, reader, settings: JobSettings, *, log=print, on_progress=None) -> JobResult:
+@dataclass
+class Fetched:
+    """Vídeo pronto para analisar (baixado ou arquivo local)."""
+
+    item: str
+    source: VideoSource
+    download_s: float | None = None   # quanto tempo levou o download (None: arquivo local)
+
+
+def fetch_video(item: str, settings: JobSettings, *, log=print) -> Fetched:
+    """Primeira etapa: baixa o vídeo (ou confere o arquivo local)."""
+    import time
+
     item = item.strip().strip('"')
     if is_url(item):
         log(f"Baixando {item} ...")
+        t0 = time.time()
         source = _download(item, settings, log)
-    else:
-        path = Path(item)
-        if not path.exists():
-            raise FileNotFoundError(f"Arquivo não encontrado: {path}")
-        source = VideoSource(path=path, title=path.stem)
+        return Fetched(item, source, time.time() - t0)
+    path = Path(item)
+    if not path.exists():
+        raise FileNotFoundError(f"Arquivo não encontrado: {path}")
+    return Fetched(item, VideoSource(path=path, title=path.stem))
+
+
+def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print, on_progress=None) -> JobResult:
+    """Segunda etapa: analisa e grava os arquivos (e apaga o vídeo baixado, se pedido)."""
+    source = fetched.source
     try:
-        maps = scan(source, reader, settings.options, log=log, on_progress=on_progress)
+        stats = ScanStats()
+        maps = scan(source, reader, settings.options, log=log, on_progress=on_progress, stats=stats)
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
-        out = write_outputs(source, maps, settings.output_dir / folder)
+        out = write_outputs(source, maps, settings.output_dir / folder,
+                            timing=timing_text(stats, fetched.download_s))
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
-        if settings.delete_video and is_url(item):
-            try:
-                source.path.unlink()
-            except OSError:
-                pass
+        discard_video(fetched, settings)
     return JobResult(source, maps, out)
+
+
+def discard_video(fetched: Fetched, settings: JobSettings) -> None:
+    if settings.delete_video and is_url(fetched.item):
+        try:
+            fetched.source.path.unlink()
+        except OSError:
+            pass
+
+
+def run_job(item: str, reader, settings: JobSettings, *, log=print, on_progress=None) -> JobResult:
+    return analyze_video(fetch_video(item, settings, log=log), reader, settings, log=log, on_progress=on_progress)
 
 
 def explain_error(exc: BaseException) -> str:

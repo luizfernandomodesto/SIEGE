@@ -89,7 +89,7 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
     return "\n".join(lines)
 
 
-def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> Path:
+def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timing: str | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     banners = out_dir / "banners"
     banners.mkdir(exist_ok=True)
@@ -107,7 +107,10 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path) -> P
         for t, img in match.lobby_shots:
             cv2.imwrite(str(banners / _lobby_file(match, t)), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
 
-    (out_dir / "resultado.txt").write_text(summary_text(source, maps) + "\n", encoding="utf-8")
+    summary = summary_text(source, maps)
+    if timing:
+        summary += f"\n\nTempo: {timing}"
+    (out_dir / "resultado.txt").write_text(summary + "\n", encoding="utf-8")
 
     # ';' + BOM: abre direto no Excel em português.
     with open(out_dir / "rounds.csv", "w", newline="", encoding="utf-8-sig") as fh:

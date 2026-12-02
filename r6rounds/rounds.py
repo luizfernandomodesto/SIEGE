@@ -91,15 +91,21 @@ def drop_unlive(events: list["RoundEvent"]) -> tuple[list["RoundEvent"], list["R
     return kept, ignored
 
 
-def lobby_suspects(detections: list["Detection"], scores: list["ScoreObs"] | None = None
-                   ) -> list[tuple[float, float]]:
+def lobby_suspects(detections: list["Detection"], scores: list["ScoreObs"] | None = None,
+                   max_rounds: int = 12) -> list[tuple[float, float]]:
     """Trechos onde o lobby decide o que aconteceu: entre dois rounds em que o
     número volta para trás ou se repete (partida nova, remake ou leitura errada),
-    e entre duas telas iguais de "ROUND N" (o round N recomeçou: remake)."""
+    e entre duas telas iguais de "ROUND N" (o round N recomeçou: remake).
+
+    Depois do último round possível (12) a partida acabou: o número voltar para
+    trás é mapa novo com ou sem lobby, então ali nem procura (é o trecho mais
+    longo do vídeo, a troca de mapa)."""
     live, _ = drop_unlive(group_detections(list(detections)))
     events = [e for e in live if e.round_no is not None]
     out = []
     for prev, ev in zip(events, events[1:]):
+        if prev.round_no >= max_rounds and ev.round_no < prev.round_no:
+            continue
         if ev.round_no <= prev.round_no and ev.t_start - prev.t_end >= LOBBY_MIN_GAP_S:
             out.append((prev.t_end + 2.0, ev.t_start - 5.0))
     for first, second in _repeated_intros(scores or []):

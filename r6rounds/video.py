@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import queue
 import re
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -12,6 +14,9 @@ from typing import Iterator
 import numpy as np
 
 from .tools import deno_exe, ffmpeg_exe, hidden, update_ytdlp, ytdlp_command
+
+# Quantos quadros o ffmpeg pode decodificar à frente da análise (720p: ~2,8 MB cada).
+PREFETCH_FRAMES = 8
 
 
 @dataclass
@@ -58,11 +63,15 @@ def download(
     max_height: int = 720,
     log=print,
     update: bool = True,
+    fast: bool = True,
 ) -> VideoSource:
     """Baixa só a trilha de vídeo (sem áudio) com o yt-dlp, na qualidade pedida (padrão 720p).
 
     Roda o yt-dlp como programa separado: no instalador ele é um .exe que se
     atualiza sozinho (o YouTube muda com frequência e versões velhas param de baixar).
+
+    ``fast``: baixa em pedaços, 4 ao mesmo tempo. O YouTube limita a velocidade
+    de cada conexão, então várias conexões juntas baixam bem mais rápido.
     """
     folder.mkdir(parents=True, exist_ok=True)
     if update:
@@ -75,12 +84,18 @@ def download(
         "-o", str(folder / "%(id)s_%(height)sp.%(ext)s"),
         "--ffmpeg-location", ffmpeg_exe(),
         "--retries", "10", "--fragment-retries", "10",
+        # Vídeo em pedaços: baixa 4 de cada vez.
+        "--concurrent-fragments", "4",
         "--print", "before_dl:R6META %(id)s\t%(webpage_url)s\t%(title)s",
         "--print", "after_move:R6FILE %(filepath)s",
         "--no-simulate",
         "--progress-template",
         "download:R6PROG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
     ]
+    if fast:
+        # Trata o vídeo do YouTube como uma lista de pedaços (cada um um trecho do
+        # arquivo), para o --concurrent-fragments valer também para ele.
+        cmd += ["--extractor-args", "youtube:formats=dashy"]
     deno = deno_exe()
     if deno:
         cmd += ["--js-runtimes", f"deno:{deno}"]
@@ -235,18 +250,49 @@ def iter_frames(
     frame_bytes = out_w * out_h * 3
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes * 2,
                             **hidden())
+    # Uma thread lê os quadros do ffmpeg para uma fila: assim ele decodifica os
+    # próximos enquanto a análise trabalha no atual (antes um esperava o outro).
+    frames: queue.Queue = queue.Queue(maxsize=PREFETCH_FRAMES)
+    stop = threading.Event()
+
+    def reader() -> None:
+        try:
+            while not stop.is_set():
+                buf = proc.stdout.read(frame_bytes)
+                if len(buf) < frame_bytes:
+                    break
+                while not stop.is_set():
+                    try:
+                        frames.put(buf, timeout=0.2)
+                        break
+                    except queue.Full:
+                        continue
+        except (OSError, ValueError):
+            pass
+        finally:
+            while not stop.is_set():
+                try:
+                    frames.put(None, timeout=0.2)
+                    break
+                except queue.Full:
+                    continue
+
+    thread = threading.Thread(target=reader, name="r6rounds-frames", daemon=True)
+    thread.start()
     index = 0
     try:
         while True:
-            buf = proc.stdout.read(frame_bytes)
-            if len(buf) < frame_bytes:
+            buf = frames.get()
+            if buf is None:
                 break
             yield start + index / fps, np.frombuffer(buf, np.uint8).reshape(out_h, out_w, 3)
             index += 1
     finally:
+        stop.set()
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+        thread.join(timeout=5)
     if index == 0 and hwaccel:
         # Decodificação por GPU falhou nesta máquina: tenta de novo só com CPU.
         yield from iter_frames(path, fps, start=start, end=end, max_height=max_height, hwaccel=False,

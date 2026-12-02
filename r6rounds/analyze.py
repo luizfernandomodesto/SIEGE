@@ -41,6 +41,13 @@ SCORE_INTERVAL_S = 3.0
 SCORE_AFTER_BANNER_S = 12.0
 # Mesma imagem (diferença média menor que isso, em 0-255) na mesma tela: não lê de novo.
 SAME_IMAGE_DIFF = 3.0
+# A tela entre rounds aparece em todas as telas da grade quase ao mesmo tempo.
+# Lida (com placar válido) em INTRO_READS_ENOUGH telas nos últimos INTRO_SHARE_S
+# segundos, e com o banner do round anterior já confirmado, as outras telas não
+# precisam ser lidas de novo.
+INTRO_SHARE_S = 15.0
+INTRO_READS_ENOUGH = 2
+BANNER_CONFIRMED_RECENT_S = 45.0
 # Decodifica só quadros-chave se eles vierem pelo menos a cada tantos segundos.
 MAX_KEYFRAME_INTERVAL_S = 2.1
 # Procura do lobby: um quadro a cada tantos segundos, uma tela por quadro
@@ -74,7 +81,14 @@ class ScanStats:
     score_ocr: int = 0
     lobby_ocr: int = 0
     skipped_same_image: int = 0
+    skipped_intro: int = 0
     layout_changes: int = 0
+    # Tempo (segundos) de cada etapa, para o resumo e para saber onde o tempo vai.
+    t_scan: float = 0.0       # varredura do vídeo inteiro
+    t_scan_ocr: float = 0.0   # parte da varredura gasta no OCR
+    t_lobby: float = 0.0
+    t_rescan: float = 0.0
+    t_total: float = 0.0
 
 
 def _thumb(tile: np.ndarray) -> np.ndarray:
@@ -216,6 +230,7 @@ def scan(
     *,
     log=print,
     on_progress=None,
+    stats: ScanStats | None = None,
 ) -> list[MatchMap]:
     _, _, duration = probe(source.path)
     start = opts.start or 0.0
@@ -226,12 +241,21 @@ def scan(
 
     detections: list[Detection] = []
     scores: list[ScoreObs] = []
-    stats = ScanStats()
+    stats = stats if stats is not None else ScanStats()
     tracker = None
     window: RoundWindow | None = None
     windows_without_score = 0
     intro_seen: dict[int, float] = {}   # tela -> último quadro da tela entre rounds já lida
     last_intro_t = -1e9
+    intro_reads: list[tuple[float, int, tuple[int, int]]] = []   # (segundo, tela, placar) lidos
+    banner_confirmed_t = -1e9
+
+    def intro_already_read(t: float, tile_id: int) -> bool:
+        recent = [(tl, sc) for ti, tl, sc in intro_reads if t - ti <= INTRO_SHARE_S and tl != tile_id]
+        return (t - banner_confirmed_t <= BANNER_CONFIRMED_RECENT_S
+                and len({tl for tl, _ in recent}) >= INTRO_READS_ENOUGH
+                and len({sc for _, sc in recent}) == 1)
+
     same = _SameImage()
     # Tolerância de "continua na mesma tela" proporcional ao intervalo entre quadros.
     continuous = max(INTRO_CONTINUOUS_S, 1.6 / fps)
@@ -261,6 +285,11 @@ def scan(
                         intro_seen[tile.id] = t
                         continue
                     del intro_seen[tile.id]
+                if intro_already_read(t, tile.id):
+                    # Outras telas já leram esta tela entre rounds: esta é a mesma.
+                    intro_seen[tile.id] = t
+                    stats.skipped_intro += 1
+                    continue
                 if window is not None and window.is_new_round(tile.id, t):
                     windows_without_score = 0 if window.scores else windows_without_score + 1
                     window = None
@@ -276,14 +305,19 @@ def scan(
                     norm = normalize_frame(img)
                     stats.banner_ocr += 1
                     window.attempts[tile.id] += 1
+                    t_ocr = time.perf_counter()
                     reading, intro = reader.scan(norm)
+                    stats.t_scan_ocr += time.perf_counter() - t_ocr
                     if reading is not None:
                         det = Detection(t, reading, _thumb(norm), tile.id)
                         detections.append(det)
                         window.add(det)
+                        if window.banner_done(len(tiles)):
+                            banner_confirmed_t = t
                     elif intro is not None:
                         # Tela entre rounds: placar depois do round anterior.
                         scores.append(ScoreObs(t, intro.us, intro.them, None, tile.id, kind="intro"))
+                        intro_reads.append((t, tile.id, (intro.us, intro.them)))
                         intro_seen[tile.id] = t
                         last_intro_t = t
                         if window.count == 0:
@@ -294,7 +328,9 @@ def scan(
                 window.score_tries[tile.id] = t
                 window.score_budget -= 1
                 stats.score_ocr += 1
+                t_ocr = time.perf_counter()
                 score = read_scoreboard(reader, img)
+                stats.t_scan_ocr += time.perf_counter() - t_ocr
                 if score is not None:
                     scores.append(ScoreObs(t, score.us, score.them, score.map_name, tile.id,
                                            timeline=tuple(score.timeline) if score.timeline else None))
@@ -303,6 +339,7 @@ def scan(
 
     if tracker is not None:
         stats.layout_changes = tracker.changes
+    stats.t_scan = time.time() - t_begin
     lobbies = LobbySearch(source, reader, opts, keyframes_only, log=log, on_progress=on_progress, stats=stats)
     lobbies.search(detections, scores, start, end)
     maps = build_rounds(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times)
@@ -314,17 +351,31 @@ def scan(
             total = sum(hi - lo for lo, hi in windows)
             log(f"Rounds em dúvida; reanalisando {len(windows)} trecho(s) "
                 f"({format_time(total)} de vídeo) com mais cuidado...")
+            t_rescan = time.time()
             extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log, on_progress=on_progress,
                                               stats=stats)
+            stats.t_rescan += time.time() - t_rescan
             if extra_dets or extra_scores:
                 lobbies.search(detections + extra_dets, scores + extra_scores, start, end)
                 maps = build_rounds(detections + extra_dets, scores + extra_scores, max_rounds=opts.max_rounds,
                                     lobbies=lobbies.times)
     lobbies.attach(maps)
+    stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
-        f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas; "
-        f"tempo {format_time(time.time() - t_begin)}")
+        f"{stats.lobby_ocr} lobby; {stats.skipped_same_image + stats.skipped_intro} repetidas evitadas")
+    log(f"  tempo: {timing_text(stats)}")
     return maps
+
+
+def timing_text(stats: ScanStats, download_s: float | None = None) -> str:
+    parts = []
+    if download_s is not None:
+        parts.append(f"download {format_time(download_s)}")
+    parts.append(f"análise {format_time(stats.t_total)} (varredura {format_time(stats.t_scan)}, "
+                 f"dos quais OCR {format_time(stats.t_scan_ocr)}; lobby {format_time(stats.t_lobby)}; "
+                 f"reanálise {format_time(stats.t_rescan)})")
+    parts.append(f"leituras: {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, {stats.lobby_ocr} lobby")
+    return ", ".join(parts)
 
 
 class LobbySearch:
@@ -348,10 +399,17 @@ class LobbySearch:
         return any(a <= lo + 5 and hi - 5 <= b for a, b in self.searched)
 
     def search(self, detections: list[Detection], scores: list[ScoreObs], start: float, end: float) -> None:
+        t0 = time.time()
+        try:
+            self._search(detections, scores, start, end)
+        finally:
+            self.stats.t_lobby += time.time() - t0
+
+    def _search(self, detections: list[Detection], scores: list[ScoreObs], start: float, end: float) -> None:
         if self.times is None:
             return
         todo = []
-        for lo, hi in lobby_suspects(detections, scores):
+        for lo, hi in lobby_suspects(detections, scores, self.opts.max_rounds):
             lo, hi = max(lo, start), min(hi, end)
             if hi - lo >= LOBBY_STEP_S and not self._already(lo, hi):
                 todo.append((lo, hi))

@@ -96,7 +96,6 @@ class App:
         self.reader = None
         self.rows: list[QueueRow] = []
         self.next_row_id = 1
-        self.current: QueueRow | None = None
         self.cookies_path: str | None = None
         cfg = _load_config()
 
@@ -341,10 +340,13 @@ class App:
         return value if 1 <= value <= 30 else None
 
     def _next_job(self) -> None:
-        """Chamado na janela quando o trabalho pede o próximo vídeo da fila."""
+        """Chamado na janela quando o trabalho pede o próximo vídeo da fila.
+
+        Pode ser pedido enquanto outro vídeo ainda é analisado (o download do
+        próximo começa antes): aí não mexe na barra de progresso geral."""
         from .video import parse_time
 
-        self.current = None
+        another_running = any(r.state == RUNNING for r in self.rows)
         for row in self.rows:
             # vídeos adicionados durante a análise também entram, na ordem da tabela
             if row.state not in (QUEUED, NEW) or not row.link.get().strip():
@@ -363,19 +365,23 @@ class App:
                 "quality": int(self.quality.get()), "delete_video": self.delete_video.get(),
                 "max_rounds": self._max_rounds() or 12,
             }
-            self.current = row
             row.error = None
             self.set_row_state(row, RUNNING)
-            position = self.rows.index(row) + 1
-            self.status.set(f"Vídeo {position} de {len(self.rows)}: começando...")
-            self.progress.configure(value=0)
+            if another_running:
+                row.status.set("Baixando (próximo)")
+            else:
+                position = self.rows.index(row) + 1
+                self.status.set(f"Vídeo {position} de {len(self.rows)}: começando...")
+                self.progress.configure(value=0)
             self.jobs.put(job)
             return
         self.jobs.put(None)
 
     def work(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
         from .analyze import Options
-        from .job import JobSettings, explain_error, run_job
+        from .job import JobSettings, analyze_video, explain_error, fetch_video
 
         try:
             if self.reader is None:
@@ -387,28 +393,66 @@ class App:
             self.log(traceback.format_exc())
             self.queue.put(("fatal", explain_error(exc)))
             return
-        while True:
-            self.queue.put(("next_job", None))
-            job = self.jobs.get()
-            if job is None:
-                break
-            self.log(f"\n=== {job['link']} ===")
-            settings = JobSettings(
+        def settings_for(job: dict) -> JobSettings:
+            return JobSettings(
                 browser=job["browser"], cookies=job["cookies"], max_height=job["quality"],
                 delete_video=job["delete_video"],
+                # o yt-dlp se atualiza só no primeiro download da fila
+                update_ytdlp=job is first_job,
                 options=Options(start=job["start"], end=job["end"], max_rounds=job["max_rounds"]),
             )
+
+        def next_job() -> dict | None:
+            self.queue.put(("next_job", None))
+            return self.jobs.get()
+
+        def fetch(job: dict):
+            log = self.row_log(job["row"])
+            log(f"\n=== {job['link']} ===")
+            return fetch_video(job["link"], settings_for(job), log=log)
+
+        # O download do vídeo seguinte da fila acontece enquanto o atual é analisado
+        # (um baixa pela internet, o outro usa o processador).
+        downloader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="r6rounds-download")
+        first_job = job = next_job()
+        future = downloader.submit(fetch, job) if job is not None else None
+        while job is not None:
+            try:
+                fetched = future.result()
+            except BaseException as exc:  # noqa: BLE001 - um vídeo com erro não para a fila
+                self.log(traceback.format_exc())
+                self.queue.put(("row_error", (job["row"], explain_error(exc))))
+                job = next_job()
+                future = downloader.submit(fetch, job) if job is not None else None
+                continue
+            following = next_job()
+            following_future = downloader.submit(fetch, following) if following is not None else None
 
             def on_progress(pct: float, label: str, row_id=job["row"]) -> None:
                 self.queue.put(("progress", (row_id, pct, label)))
 
             try:
-                result = run_job(job["link"], self.reader, settings, log=self.log, on_progress=on_progress)
+                result = analyze_video(fetched, self.reader, settings_for(job), log=self.row_log(job["row"]),
+                                       on_progress=on_progress)
                 self.queue.put(("row_done", (job["row"], result)))
-            except BaseException as exc:  # noqa: BLE001 - um vídeo com erro não para a fila
+            except BaseException as exc:  # noqa: BLE001
                 self.log(traceback.format_exc())
                 self.queue.put(("row_error", (job["row"], explain_error(exc))))
+            job, future = following, following_future
+        downloader.shutdown(wait=True)
         self.queue.put(("queue_done", None))
+
+    def row_log(self, row_id: int):
+        """Log de um vídeo da fila: o andamento do download vai para a linha dele."""
+        def log(text: str) -> None:
+            self.queue.put(("log", text))
+            stripped = text.strip()
+            if stripped.startswith("baixando"):
+                pct = stripped.split("...")[-1].split("%")[0].strip()
+                self.queue.put(("row_status", (row_id, f"Baixando {pct}%")))
+            elif stripped.startswith("download concluído"):
+                self.queue.put(("row_status", (row_id, "Baixado, na fila")))
+        return log
 
     def _row(self, row_id: int) -> QueueRow | None:
         return next((r for r in self.rows if r.id == row_id), None)
@@ -422,11 +466,11 @@ class App:
                     self.log_box.insert("end", data.rstrip() + "\n")
                     self.log_box.see("end")
                     self.log_box.configure(state="disabled")
-                    text = data.strip()
-                    if text.startswith("baixando") and self.current is not None:
-                        pct = text.split("...")[-1].split("%")[0].strip()
-                        self.current.status.set(f"Baixando {pct}%")
-                        self.status.set(text.capitalize())
+                elif kind == "row_status":
+                    row_id, text = data
+                    row = self._row(row_id)
+                    if row is not None and row.state == RUNNING:
+                        row.status.set(text)
                 elif kind == "status":
                     self.status.set(data)
                 elif kind == "next_job":
@@ -454,7 +498,6 @@ class App:
                         row.error = message
                         self.set_row_state(row, FAILED)
                 elif kind == "queue_done":
-                    self.current = None
                     self.run_button.configure(state="normal")
                     self.progress.configure(value=100)
                     done = sum(r.state == DONE for r in self.rows)
