@@ -86,11 +86,8 @@ def opponent_from_title(title: str) -> str:
 
 
 def date_text(iso: str | None) -> str:
-    """'2025-06-22' -> '22/06/2025'."""
-    if not iso or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso):
-        return ""
-    year, month, day = iso.split("-")
-    return f"{day}/{month}/{year}"
+    """Data no padrão internacional (ISO 8601): '2025-06-22'."""
+    return iso if iso and re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso) else ""
 
 
 def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None) -> list[tuple[int, str, str, str, str]]:
@@ -107,7 +104,7 @@ def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None) -> str:
 
 
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None) -> None:
-    """Planilha do Excel (.xlsx) com Round | Mapa | Resultado | Adversário | Data, sem biblioteca extra."""
+    """Planilha do Excel (.xlsx) com Round | Mapa | Resultado | Adversário | Data (AAAA-MM-DD), sem biblioteca extra."""
     import datetime
     import zipfile
     from xml.sax.saxutils import escape
@@ -165,7 +162,7 @@ def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = N
             f'<Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>'),
         "xl/styles.xml": (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="{main}">'
-            '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>'
+            '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts>'
             '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill>'

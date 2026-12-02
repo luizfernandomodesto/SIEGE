@@ -946,7 +946,7 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899
     assert rows[1] == ["1", "Villa", "W NOT IN THE VOD", "SR", "45830"] and rows[4][:3] == ["4", "Villa", "L"]
     assert rows[13][:3] == ["1", "Mapa 2", "L"] and rows[15][:3] == ["3", "Mapa 2", "W"]
-    assert sheet_tsv(maps, source).splitlines()[12] == "1\tMapa 2\tL\tSR\t22/06/2025"
+    assert sheet_tsv(maps, source).splitlines()[12] == "1\tMapa 2\tL\tSR\t2025-06-22"
 
 
 @pytest.mark.parametrize("title, opponent", [

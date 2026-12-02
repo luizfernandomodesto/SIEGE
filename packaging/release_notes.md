@@ -6,7 +6,7 @@
 - **Resultado em planilha.** Cada vídeo gera um `planilha.xlsx` com Round | Mapa | Resultado |
   Adversário | Data, uma linha por round (2 mapas de 12 rounds = 24 linhas). O adversário sai do
   título da live ("SR 6/22" → SR, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WC) e a data é a do vídeo
-  no YouTube. Na janela, cada vídeo tem "Abrir planilha" e "Copiar tudo (5 colunas)" (cola direto
+  no YouTube, no padrão internacional (AAAA-MM-DD). Na janela, cada vídeo tem "Abrir planilha" e "Copiar tudo (5 colunas)" (cola direto
   no Excel / Google Sheets).
 - **Sem vídeo repetido.** Links do mesmo vídeo com horário diferente (`?si=...&t=3064` e
   `?si=...&t=6505`) contam como um vídeo só: na planilha, entra uma vez; digitado na fila de novo,
