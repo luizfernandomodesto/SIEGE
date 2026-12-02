@@ -236,6 +236,10 @@ necessário.
 
 Os resultados ficam em `Documentos\R6 Rounds\resultados`.
 
+**Modo escuro:** o botão com a lua, no alto da janela (ao lado de "Verificar
+atualização"), deixa a janela escura; no modo escuro ele vira um sol, que volta
+para o claro. A escolha fica salva para a próxima vez.
+
 ## Rodar pelo código-fonte (avançado)
 
 Precisa do [Python 3.10+](https://www.python.org/downloads/) (marque "Add

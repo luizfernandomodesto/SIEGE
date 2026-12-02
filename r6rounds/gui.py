@@ -15,9 +15,8 @@ from pathlib import Path
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
-from tkinter.scrolledtext import ScrolledText
 
-from . import __version__
+from . import __version__, theme
 from .tools import FROZEN, IS_WINDOWS
 
 COOKIES_FILE = "__cookies_file__"
@@ -112,18 +111,12 @@ class App:
                 root.iconphoto(True, tk.PhotoImage(file=str(ASSETS / "r6rounds.png")))
         except tk.TclError:
             pass
-        style = ttk.Style(root)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        style.configure("Title.TLabel", font=("Segoe UI", 15, "bold"))
-        style.configure("Muted.TLabel", foreground="#6e6e73")
-        style.configure("Head.TLabel", foreground="#6e6e73", font=("Segoe UI", 9, "bold"))
-        style.configure("Map.TLabel", font=("Segoe UI", 10, "bold"))
-        style.configure("Run.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 6))
-        style.configure("Ok.TLabel", foreground="#1f9d55")
-        style.configure("Err.TLabel", foreground="#d64545")
-        style.configure("Hit.TLabel", foreground="#1f9d55", font=("Segoe UI", 10, "bold"))
-        style.configure("Miss.TLabel", foreground="#d64545", font=("Segoe UI", 10, "bold"))
+        self.style = ttk.Style(root)
+        if "vista" in self.style.theme_names():
+            self.style.theme_use("vista")
+        self.light_theme = self.style.theme_use()        # tema claro: o do Windows
+        self.dark = bool(cfg.get("dark_mode", False))
+        theme.apply_styles(self.style, self.dark, self.light_theme)
 
         main = ttk.Frame(root, padding=16)
         main.pack(fill="both", expand=True)
@@ -133,9 +126,14 @@ class App:
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(0, weight=1)
         ttk.Label(header, text="R6 Rounds", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        # Modo escuro: lua no modo claro, sol no escuro.
+        self.theme_button = ttk.Button(header, style="Icon.TButton", compound="image", command=self.toggle_theme,
+                                       takefocus=False)
+        self.theme_button.grid(row=0, column=1, sticky="e", padx=(0, 8))
+        Tooltip(self.theme_button, lambda: "Modo claro" if self.dark else "Modo escuro", self)
         self.update_button = ttk.Button(header, text="Verificar atualização",
                                         command=lambda: self.check_updates(manual=True))
-        self.update_button.grid(row=0, column=1, sticky="e")
+        self.update_button.grid(row=0, column=2, sticky="e")
         ttk.Label(main, text="Cole os links das lives (grade do Discord ou POV). Use o + para pôr mais vídeos "
                              "na fila; eles são analisados um depois do outro.",
                   style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 10))
@@ -189,14 +187,16 @@ class App:
         ttk.Label(form, text="Vídeo privado?").grid(row=0, column=0, sticky="w", padx=(0, 8))
         saved = cfg.get("browser", BROWSERS[0][0])
         self.browser = tk.StringVar(value=saved if saved in dict(BROWSERS) else BROWSERS[0][0])
-        ttk.Combobox(form, textvariable=self.browser, values=[b[0] for b in BROWSERS], state="readonly",
-                     width=46).grid(row=0, column=1, sticky="w")
+        browser_box = ttk.Combobox(form, textvariable=self.browser, values=[b[0] for b in BROWSERS],
+                                   state="readonly", width=46)
+        browser_box.grid(row=0, column=1, sticky="w")
         extra = ttk.Frame(form)
         extra.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(extra, text="Qualidade").pack(side="left")
         self.quality = tk.StringVar(value=cfg.get("quality", "720"))
-        ttk.Combobox(extra, textvariable=self.quality, values=QUALITIES, state="readonly",
-                     width=6).pack(side="left", padx=(4, 16))
+        quality_box = ttk.Combobox(extra, textvariable=self.quality, values=QUALITIES, state="readonly", width=6)
+        quality_box.pack(side="left", padx=(4, 16))
+        self.comboboxes = [browser_box, quality_box]
         ttk.Label(extra, text="Máx. rounds por partida").pack(side="left")
         self.max_rounds = tk.StringVar(value=str(cfg.get("max_rounds", 12)))
         ttk.Spinbox(extra, textvariable=self.max_rounds, from_=1, to=30, width=4).pack(side="left", padx=(4, 16))
@@ -226,8 +226,16 @@ class App:
         ttk.Label(main, textvariable=self.status, style="Muted.TLabel").grid(row=5, column=0, sticky="w")
 
         small_screen = root.winfo_screenheight() < 900   # notebook: log e resultados mais baixos
-        self.log_box = ScrolledText(main, height=3 if small_screen else 6, font=("Consolas", 9), state="disabled", wrap="word")
-        self.log_box.grid(row=6, column=0, sticky="nsew", pady=(6, 8))
+        log_frame = ttk.Frame(main)
+        log_frame.grid(row=6, column=0, sticky="nsew", pady=(6, 8))
+        log_frame.columnconfigure(0, weight=1)
+        log_frame.rowconfigure(0, weight=1)
+        self.log_box = tk.Text(log_frame, height=3 if small_screen else 6, font=("Consolas", 9), state="disabled",
+                               wrap="word")
+        log_scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_box.yview)
+        self.log_box.configure(yscrollcommand=log_scroll.set)
+        self.log_box.grid(row=0, column=0, sticky="nsew")
+        log_scroll.grid(row=0, column=1, sticky="ns")
 
         # ---- resultados (rolável, um bloco por vídeo) ----
         results_box = ttk.LabelFrame(main, text="Resultados", padding=(8, 6))
@@ -255,6 +263,7 @@ class App:
                                                          "termina.", style="Muted.TLabel")
         self.results_hint.grid(row=0, column=0, sticky="w")
 
+        self.apply_theme(self.dark)
         for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             root.bind_all(sequence, self._on_wheel, add="+")
         root.after(100, self.poll)
@@ -262,6 +271,30 @@ class App:
             threading.Thread(target=self._cleanup, args=(cfg.get("delete_video", True),), daemon=True).start()
             if cfg.get("auto_update", True):
                 root.after(1500, lambda: self.check_updates(manual=False))
+
+    # ------------------------------------------------------------- modo escuro
+
+    def toggle_theme(self) -> None:
+        self.apply_theme(not self.dark)
+        _save_config({"dark_mode": self.dark})
+
+    def apply_theme(self, dark: bool) -> None:
+        self.dark = dark
+        pal = self.palette = theme.apply_styles(self.style, dark, self.light_theme)
+        tkapp = self.root.tk
+        bg = {"background": pal.bg} if dark else None
+        for widget in (self.root, self.table_canvas, self.results_canvas):
+            theme.recolor(tkapp, str(widget), bg)
+        theme.recolor(tkapp, str(self.log_box), theme.text_colors(pal))
+        for combo in self.comboboxes:
+            listbox = theme.combobox_listbox(combo)
+            if listbox:
+                theme.recolor(tkapp, listbox, theme.listbox_colors(pal))
+        # ícone: lua no modo claro (clique para escurecer), sol no escuro
+        size = max(16, round(18 * self.root.winfo_fpixels("1i") / 96))
+        self.theme_icon = theme.icon_image("sun" if dark else "moon", size, pal.icon, master=self.root)
+        self.theme_button.configure(image=self.theme_icon)
+        self.root.after(10, lambda: theme.set_title_bar(self.root, dark))
 
     def _cleanup(self, delete_videos: bool) -> None:
         """Na abertura: apaga o instalador da última atualização e vídeos que sobraram."""
@@ -929,6 +962,41 @@ class App:
             ttk.Label(buttons, text=f"{review} round(s) com '?': confira no relatório",
                       style="Err.TLabel").pack(side="left", padx=(12, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
+
+
+class Tooltip:
+    """Dica que aparece com o mouse parado em cima de um botão."""
+
+    def __init__(self, widget, text, app: App):
+        self.widget, self.text, self.app = widget, text, app
+        self.tip = None
+        self.pending = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _event=None) -> None:
+        self._hide()
+        self.pending = self.widget.after(500, self._show)
+
+    def _show(self) -> None:
+        pal = self.app.palette
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        x = self.widget.winfo_rootx()
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        self.tip.wm_geometry(f"+{x}+{y}")
+        tk.Label(self.tip, text=self.text(), padx=6, pady=2, relief="solid", borderwidth=1,
+                 background=pal.surface if pal.dark else "#ffffe1",
+                 foreground=pal.fg if pal.dark else "#1c1c1e").pack()
+
+    def _hide(self, _event=None) -> None:
+        if self.pending:
+            self.widget.after_cancel(self.pending)
+            self.pending = None
+        if self.tip is not None:
+            self.tip.destroy()
+            self.tip = None
 
 
 def build(root: tk.Tk) -> App:

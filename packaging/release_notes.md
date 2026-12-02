@@ -1,5 +1,11 @@
 ## Novidades nesta versão
 
+- **Modo escuro.** Botão no alto da janela, ao lado de "Verificar atualização": a lua deixa a
+  janela escura, o sol volta para o modo claro. O programa lembra a escolha na próxima vez que
+  abrir. No Windows 10/11 a barra de título também fica escura.
+
+### Versão 0.9.9
+
 - **Caixinha "Japão" em cada vídeo da fila.** Marque nas lives jogadas no Japão: a data do
   vídeo (para o gabarito e as planilhas) passa a ser o dia no horário do Japão, já que essas
   lives começam antes da meia-noite daqui e terminam depois. Sem marcar, nada muda.

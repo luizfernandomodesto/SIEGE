@@ -119,8 +119,21 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
             bottom = app.run_button.winfo_rooty() + app.run_button.winfo_height()
             assert app.run_button.winfo_ismapped() and bottom <= root.winfo_rooty() + root.winfo_height(), \
                 "com 30 vídeos na fila o botão 'Analisar fila' saiu da janela"
+            # modo escuro e volta (sem gravar a escolha na configuração)
+            from . import theme
+
+            light = app.style.theme_use()
+            app.apply_theme(True)
+            root.update()
+            title_bar = theme.set_title_bar(root, True)
+            assert app.style.theme_use() == "clam", "modo escuro não ligou"
+            app.apply_theme(False)
+            root.update()
+            theme.set_title_bar(root, False)
+            assert app.style.theme_use() == light, "modo claro não voltou"
             root.destroy()
-            return f"janela abriu ({size}); com 30 vídeos na fila o resto continua visível"
+            return (f"janela abriu ({size}); com 30 vídeos na fila o resto continua visível; modo escuro ok"
+                    + (" (barra de título escura)" if title_bar else ""))
 
         check("janela", window)
 
