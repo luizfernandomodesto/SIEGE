@@ -637,14 +637,20 @@ def test_real_live_falcons_three_maps_right_first_time():
     assert not any(m.remake or m.discarded for m in maps)
 
 
-def test_real_live_vs_wc_highlight_on_screen_is_not_a_round():
-    """"vs WC - 7/30" na 0.8.2: depois do Border (12 rounds), já no lobby, um
-    jogador abriu um highlight do mesmo jogo. Na tela dele apareceram "WON ROUND
-    12" (2:06:17) e "WON ROUND 6" (2:06:36), cada um numa tela só. Viraram um
-    REMAKE falso no Border e um "Mapa 3" inexistente com 5 '?'."""
-    truth = ["LWLWLWLW", "WWWWWLWWWLWW", "LLWLLWLLWWLL"]
+def _vs_wc_video():
+    """"vs WC - 7/30", gabarito completo do analista (conferido na 0.8.5).
+
+    Kafe: 8 rounds no jogo original (round 2 sem banner), nosso time saiu no
+    começo do round 9, lobby (38:52) e o jogo recriado só com a 2ª metade
+    voltou 1-1 ("ROUND 3 / 1 | 1" em 39:55): os rounds 3-6 do jogo novo são os
+    rounds 9-12. Border: 12 rounds, sem remake; já no lobby (2:04:09), um
+    jogador abriu um highlight do mesmo jogo: "WON ROUND 12" (2:06:17) e "WON
+    ROUND 6" (2:06:36) numa tela só. Nighthaven Labs: 12 rounds (round 10 sem banner).
+    Horários e número de telas tirados do rounds.csv das execuções.
+    """
+    truth = ["LLWWLWLWLWLW", "WWWWWLWWWLWW", "LLWLLWLLWWLL"]
     names = ["Kafe", "Border", "Nighthaven Labs"]
-    banners = [   # (segundo, round, telas)
+    banners = [   # (segundo, round no jogo, telas)
         [(496, 1, 3), (1047, 3, 3), (1319, 4, 3), (1556, 5, 1), (1732, 6, 3), (1982, 7, 3), (2200, 8, 3)],
         [(4165, 1, 1), (4338, 2, 3), (4557, 3, 3), (4787, 4, 3), (5154, 5, 3), (5319, 6, 3), (5615, 7, 3),
          (6001, 8, 3), (6185, 9, 3), (6378, 10, 3), (6616, 11, 3), (6814, 12, 3)],
@@ -652,31 +658,51 @@ def test_real_live_vs_wc_highlight_on_screen_is_not_a_round():
          (9650, 8, 4), (9836, 9, 4), (10290, 11, 3), (10443, 12, 4)],
     ]
     dets, scores = [], []
+
+    def banner(t, n, res, tiles):
+        return sum((_banner(t + k, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=k)
+                    for k in range(tiles)), [])
+
     for pattern, name, bans in zip(truth, names, banners):
+        last = 8 if name == "Kafe" else len(pattern)
         for t, n, tiles in bans:
-            res = pattern[n - 1]
-            for tile in range(tiles):
-                dets += _banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'",
-                                tile=tile, frames=2)
-            if n < len(pattern):
+            dets += banner(t, n, pattern[n - 1], tiles)
+            if n < last:   # tela "ROUND n+1" com o placar, ~11 s depois do banner
                 played = pattern[:n]
                 scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
-        scores.append(ScoreObs(bans[-1][0] + 8, pattern.count(WIN), pattern.count(LOSS), name, tile=1))
-    # Kafe 2 e Nighthaven 10 sem banner: só a tela do round seguinte (feita acima) e o placar
+        if name != "Kafe":
+            scores.append(ScoreObs(bans[-1][0] + 8, pattern.count(WIN), pattern.count(LOSS), name, tile=1))
+    scores.append(ScoreObs(1060, 1, 2, "Kafe", tile=1, timeline=("L", "L", "W")))   # TAB depois do round 3
+    # Kafe recriado: "ROUND 3 / 1 | 1" e um TAB do jogo novo antes do primeiro banner dele
+    scores += [ScoreObs(2395, 1, 1, kind="intro"), ScoreObs(2410, 1, 1, "Kafe", tile=2, timeline=("L", "W"))]
+    new_game = "LW"
+    for k, t in zip(range(3, 7), (2609, 2865, 3156, 3334)):
+        res = truth[0][5 + k]
+        new_game += res
+        dets += banner(t, k, res, 3)
+        scores.append(ScoreObs(t + 8, new_game.count(WIN), new_game.count(LOSS), "Kafe", tile=1,
+                               timeline=tuple(new_game)))
     highlight = _banner(7577, 12, WIN, tile=2, frames=2) + _banner(7596, 6, WIN, tile=2, frames=2)
-    lobbies = [2332.0, 7449.0, 7602.0]
+    return truth, names, dets, highlight, scores, [2332.0, 7449.0, 7602.0]
 
+
+def test_real_live_vs_wc_full_answer_key():
+    truth, names, dets, highlight, scores, lobbies = _vs_wc_video()
     maps = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=lobbies)
     assert letters(maps) == truth
     assert [m.name for m in maps] == names
-    assert not any(m.remake for m in maps)
+    assert [m.remake for m in maps] == [True, False, False]
+    assert "só com a 2ª metade" in maps[0].rounds[8].notes[0]
     ignored = maps[1].discarded
     assert len(ignored) == 2 and all(ev.notes[0].startswith("ignorado") for ev in ignored)
 
-    # Só o "ROUND 12" do highlight (sem o 6 colado): ainda não é remake, porque
-    # o round 12 de verdade foi visto em 3 telas e esse numa tela só.
+
+def test_real_live_vs_wc_single_highlight_banner_is_not_a_remake():
+    # Só o "ROUND 12" do highlight (sem o 6 colado): o round 12 de verdade foi
+    # visto em 3 telas e esse numa tela só, então não é remake.
+    truth, _, dets, highlight, scores, lobbies = _vs_wc_video()
     maps = build_rounds(dets + highlight[:2], scores, max_rounds=12, lobbies=lobbies)
-    assert letters(maps) == truth and not any(m.remake for m in maps)
+    assert letters(maps) == truth and [m.remake for m in maps] == [True, False, False]
 
 
 def test_two_live_rounds_are_never_that_close():
@@ -754,37 +780,3 @@ def test_score_of_the_recreated_game_decides_half_or_full_restart():
     maps = _kafe_half_remake(new_results="WL", intro_score=(0, 2))
     assert not any("só com a 2ª metade" in n for ev in maps[0].rounds for n in ev.notes)
     assert maps[0].remake
-
-
-def test_real_live_vs_wc_kafe_half_remake():
-    """Gabarito do analista para o Kafe do "vs WC - 7/30": L L W W L W L W | L W L W.
-    Rounds 1-8 no jogo original (round 2 sem banner), nosso time saiu no começo
-    do round 9, lobby (38:49) e o jogo recriado voltou 1-1 em 39:55 (refez o 7 e
-    o 8); os rounds 3-6 do jogo novo são os rounds 9-12. Na 0.8.2 o placar 1-1
-    do jogo novo (antes do primeiro banner dele) foi usado na partida antiga e
-    trocou os rounds 2 e 3; e os rounds 9-12 sumiram."""
-    truth = "LLWWLWLWLWLW"
-    first = [(496, 1), (1047, 3), (1319, 4), (1556, 5), (1732, 6), (1982, 7), (2200, 8)]
-    dets, scores = [], []
-    for t, n in first:
-        res = truth[n - 1]
-        for tile in range(1 if n == 5 else 3):
-            dets += _banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=tile)
-        played = truth[:n]
-        if n < 8:
-            scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
-    scores.append(ScoreObs(1060, 1, 2, "Kafe", tile=1, timeline=("L", "L", "W")))   # TAB depois do round 3
-    # jogo recriado: tela "ROUND 3 / 1 | 1" e um TAB dele, antes do primeiro banner
-    scores += [ScoreObs(2395, 1, 1, kind="intro"), ScoreObs(2410, 1, 1, "Kafe", tile=2, timeline=("L", "W"))]
-    t = 2650
-    new_game = "LW"
-    for k in range(3, 7):
-        res = truth[5 + k]
-        new_game += res
-        dets += sum((_banner(t + tile, k, res, tile=tile) for tile in range(3)), [])
-        scores.append(ScoreObs(t + 8, new_game.count(WIN), new_game.count(LOSS), "Kafe", tile=1,
-                               timeline=tuple(new_game)))
-        t += 230
-    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[2329.0])
-    assert letters(maps) == [truth]
-    assert maps[0].remake and "só com a 2ª metade" in maps[0].rounds[8].notes[0]
