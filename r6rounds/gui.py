@@ -36,6 +36,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 
 # Situação de cada linha da fila
 NEW, QUEUED, RUNNING, DONE, FAILED = "novo", "fila", "rodando", "pronto", "erro"
+DUPLICATE = "repetido"   # mesmo vídeo de outra linha da fila: não é analisado de novo
 
 
 def _config_path() -> Path:
@@ -144,8 +145,14 @@ class App:
         for col, (text, width) in enumerate([("#", 3), ("Link do YouTube ou arquivo", 0), ("", 0),
                                              ("Início", 0), ("Fim", 0), ("Situação", 0), ("", 0)]):
             ttk.Label(self.table, text=text, style="Head.TLabel").grid(row=0, column=col, sticky="w", padx=2)
-        self.add_button = ttk.Button(table_box, text="+  Adicionar vídeo", command=self.add_row)
-        self.add_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        table_buttons = ttk.Frame(table_box)
+        table_buttons.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.add_button = ttk.Button(table_buttons, text="+  Adicionar vídeo", command=self.add_row)
+        self.add_button.pack(side="left")
+        ttk.Button(table_buttons, text="Importar planilha...", command=self.import_spreadsheet).pack(
+            side="left", padx=(8, 0))
+        ttk.Label(table_buttons, text="(um link por linha; links repetidos do mesmo vídeo entram uma vez só)",
+                  style="Muted.TLabel").pack(side="left", padx=(8, 0))
         self.add_row(cfg.get("last_link", "") if cfg.get("last_link") else "")
 
         # ---- opções (valem para a fila toda) ----
@@ -238,7 +245,7 @@ class App:
         remove = ttk.Button(self.table, text="✕", width=3, command=lambda: self.remove_row(row))
         row.widgets = [number, entry, file_button, start, end, status, remove]
         # Vídeo colado enquanto a fila roda: entra no fim da fila na hora.
-        row.link.trace_add("write", lambda *_: self._auto_queue(row))
+        row.link.trace_add("write", lambda *_: self._link_changed(row))
         self._grid_rows()
         self._auto_queue(row)
         entry.focus_set()
@@ -250,9 +257,66 @@ class App:
                 widget.grid(row=r, column=col, sticky="ew" if col == 1 else "w", padx=2, pady=2)
             row.widgets[0].configure(text=str(r))
 
+    def _link_changed(self, row: QueueRow) -> None:
+        if row.state == DUPLICATE:
+            self.set_row_state(row, NEW)
+        self._auto_queue(row)
+
     def _auto_queue(self, row: QueueRow) -> None:
         if self.busy() and row.state == NEW and row.link.get().strip():
-            self.set_row_state(row, QUEUED)
+            if not self._mark_if_duplicate(row):
+                self.set_row_state(row, QUEUED)
+
+    def _mark_if_duplicate(self, row: QueueRow) -> bool:
+        """Se uma linha ANTERIOR da tabela já tem o mesmo vídeo, marca esta como repetida."""
+        from .links import video_key
+
+        key = video_key(row.link.get())
+        for number, other in enumerate(self.rows, start=1):
+            if other is row:
+                return False
+            if other.link.get().strip() and other.state != DUPLICATE and video_key(other.link.get()) == key:
+                self.set_row_state(row, DUPLICATE, f"Repetido (= linha {number})")
+                return True
+        return False
+
+    def import_spreadsheet(self) -> None:
+        """Puxa os links de uma planilha (um vídeo por linha) para a fila, sem repetir vídeo."""
+        from .links import SPREADSHEET_TYPES, read_links, remove_duplicates, youtube_id
+
+        path = filedialog.askopenfilename(title="Planilha com os links dos vídeos", filetypes=SPREADSHEET_TYPES)
+        if not path:
+            return
+        try:
+            found = read_links(path)
+        except Exception as exc:  # noqa: BLE001 - arquivo corrompido, formato estranho...
+            messagebox.showerror("R6 Rounds", f"Não consegui ler a planilha:\n{exc}")
+            return
+        youtube = [link for link in found if youtube_id(link)]
+        others = [link for link in found if not youtube_id(link)]
+        if others and messagebox.askyesno(
+                "R6 Rounds", f"A planilha tem {len(others)} link(s) que não são de vídeo do YouTube "
+                             f"(ex.: {others[0][:80]}).\n\nIncluir esses também?"):
+            youtube = [link for link in found if youtube_id(link) or link in others]
+        if not youtube:
+            messagebox.showinfo("R6 Rounds", "Não achei links de vídeo nessa planilha.")
+            return
+        existing = [r.link.get() for r in self.rows if r.link.get().strip()]
+        new, repeated = remove_duplicates(youtube, existing)
+        empty = [r for r in self.rows if not r.link.get().strip() and r.state in (NEW, QUEUED)]
+        for link in new:
+            if empty:
+                empty.pop(0).link.set(link)
+            else:
+                self.add_row(link)
+        message = f"{len(new)} vídeo(s) adicionado(s) à fila."
+        if repeated:
+            message += (f" {len(repeated)} link(s) repetido(s) ignorado(s) (o mesmo vídeo já estava na fila "
+                        "ou aparecia de novo na planilha, só com outro horário).")
+        self.status.set(message)
+        self.log(f"Planilha {Path(path).name}: {message}")
+        if repeated or not new:
+            messagebox.showinfo("R6 Rounds", message)
 
     def remove_row(self, row: QueueRow) -> None:
         if row.state == RUNNING:
@@ -268,9 +332,10 @@ class App:
 
     def set_row_state(self, row: QueueRow, state: str, text: str | None = None) -> None:
         row.state = state
-        labels = {NEW: "", QUEUED: "Na fila", RUNNING: "Começando...", DONE: "Pronto ✓", FAILED: "Erro ✗ (clique)"}
+        labels = {NEW: "", QUEUED: "Na fila", RUNNING: "Começando...", DONE: "Pronto ✓", FAILED: "Erro ✗ (clique)",
+                  DUPLICATE: "Repetido"}
         row.status.set(text if text is not None else labels[state])
-        editable = state in (NEW, QUEUED, FAILED, DONE)
+        editable = state in (NEW, QUEUED, FAILED, DONE, DUPLICATE)
         for widget in row.widgets[1:5]:
             widget.configure(state="normal" if editable else "disabled")
         row.widgets[6].configure(state="disabled" if state == RUNNING else "normal")
@@ -326,7 +391,19 @@ class App:
                       "quality": self.quality.get(), "delete_video": self.delete_video.get(),
                       "max_rounds": self._max_rounds()})
         for row in pending:
-            self.set_row_state(row, QUEUED)
+            if row.state == DUPLICATE:
+                self.set_row_state(row, NEW)
+        repeated = 0
+        for row in pending:
+            if self._mark_if_duplicate(row):
+                repeated += 1
+            else:
+                self.set_row_state(row, QUEUED)
+        if repeated:
+            self.log(f"{repeated} link(s) repetido(s) na fila (mesmo vídeo de outra linha): não serão analisados "
+                     "de novo.")
+        if not any(r.state == QUEUED for r in pending):
+            return
         self.run_button.configure(state="disabled")
         self.progress.configure(value=0)
         self.worker = threading.Thread(target=self.work, daemon=True)

@@ -198,6 +198,13 @@ necessário.
    Cada linha mostra a situação (na fila, baixando, analisando, pronto, erro) e
    pode ter seu próprio trecho (início/fim). Um vídeo com erro não para a fila:
    clique em "Erro" para ver o motivo.
+   **Muitos vídeos de uma vez:** clique em **Importar planilha...** e escolha
+   uma planilha com um link por linha (Excel .xlsx, Google Sheets baixado como
+   .xlsx ou .csv, .ods, .csv ou .txt; vale também o link "por trás" do texto da
+   célula). **Vídeo repetido** não é analisado duas vezes: links do mesmo vídeo
+   com outro horário (`...?si=...&t=3064` e `...?si=...&t=6505`) contam como um
+   só; na planilha ele entra uma vez, e se for digitado de novo na fila a linha
+   fica "Repetido (= linha N)".
 2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
    YouTube (de preferência Firefox). Não listado não precisa.
 3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em

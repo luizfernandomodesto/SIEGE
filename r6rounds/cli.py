@@ -33,7 +33,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("videos", nargs="*", help="links do YouTube ou caminhos de arquivos de vídeo")
+    p.add_argument("videos", nargs="*",
+                   help="links do YouTube, caminhos de arquivos de vídeo ou uma planilha (.xlsx, .csv, .txt, "
+                        ".ods) com um link por linha; o mesmo vídeo repetido é analisado uma vez só")
     g = p.add_argument_group("acesso a vídeos privados")
     g.add_argument("--navegador", metavar="NOME",
                    help="usa o login do YouTube desse navegador: firefox, chrome, edge, brave, opera... "
@@ -88,6 +90,28 @@ def interactive(args: argparse.Namespace) -> None:
         args.fim = _ask("Terminar em (ex. 1:40:00) ou Enter para ir até o fim: ") or None
 
 
+SPREADSHEETS = (".xlsx", ".xlsm", ".csv", ".tsv", ".txt", ".ods", ".xls")
+
+
+def expand_inputs(items: list[str]) -> list[str]:
+    """Troca cada planilha pelos links dela e tira os vídeos repetidos (mesmo ID do YouTube)."""
+    from .links import read_links, remove_duplicates
+
+    out: list[str] = []
+    for item in items:
+        path = Path(item.strip().strip('"'))
+        if path.suffix.lower() in SPREADSHEETS and path.is_file():
+            links = read_links(path)
+            print(f"Planilha {path.name}: {len(links)} link(s).")
+            out += links
+        else:
+            out.append(item)
+    unique, repeated = remove_duplicates(out)
+    if repeated:
+        print(f"{len(repeated)} link(s) repetido(s) ignorado(s) (mesmo vídeo, outro horário).")
+    return unique
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     interactive_mode = not args.videos
@@ -119,10 +143,11 @@ def main(argv: list[str] | None = None) -> int:
             lobby=not args.sem_lobby,
         ),
     )
+    videos = expand_inputs(args.videos)
     print("Carregando o OCR...")
     reader = BannerReader()
     status = 0
-    for item in args.videos:
+    for item in videos:
         try:
             result = run_job(item, reader, settings)
         except KeyboardInterrupt:
