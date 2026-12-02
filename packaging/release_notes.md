@@ -1,5 +1,11 @@
 ## Novidades nesta versão
 
+- **O ícone da área de trabalho não sai mais do lugar ao atualizar.** O instalador recriava o atalho
+  a cada atualização, e o Windows o jogava para o canto esquerdo. Agora a atualização não mexe no
+  atalho (ele continua funcionando, aponta para o mesmo programa). Vale a partir desta atualização.
+
+### Versão 0.9.3
+
 - **Importar planilha com os links.** Botão "Importar planilha..." embaixo da fila: escolha uma
   planilha com um link de vídeo por linha (Excel .xlsx, Google Sheets baixado como .xlsx ou .csv,
   .ods, .csv, .txt). Lê o texto das células e também o link "por trás" do texto (hiperlink).

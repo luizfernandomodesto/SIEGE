@@ -73,6 +73,31 @@ jobs:
           Get-Content installed.txt
           if ($p.ExitCode -ne 0) { ./packaging/ci_error.ps1 "Programa instalado falhou" installed.txt; exit 1 }
 
+      - name: Testar a atualização (o atalho da área de trabalho não pode ser recriado)
+        run: |
+          # Recriar o atalho faz o Windows mover o ícone para o canto da área de trabalho.
+          $setup = "build/installer/R6Rounds-Setup-$env:APP_VERSION.exe"
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'R6 Rounds.lnk'
+          if (-not (Test-Path $lnk)) { Write-Output "::error title=Instalador::atalho da área de trabalho não foi criado ($lnk)"; exit 1 }
+          $before = Get-Item $lnk
+          $created, $written = $before.CreationTimeUtc.Ticks, $before.LastWriteTimeUtc.Ticks
+          Start-Sleep -Seconds 2
+          # como a atualização pelo programa (/atualizacao=1), sem janela
+          # (sem -Wait: ele esperaria também o programa que a atualização reabre)
+          $inst = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/atualizacao=1' -PassThru
+          if (-not $inst.WaitForExit(600000)) { Write-Output "::error title=Atualização::o instalador não terminou"; exit 1 }
+          Start-Sleep -Seconds 3
+          Get-Process R6Rounds -ErrorAction SilentlyContinue | Stop-Process -Force   # a atualização reabre o programa
+          if (-not (Test-Path $lnk)) { Write-Output "::error title=Atualização::o atalho da área de trabalho sumiu"; exit 1 }
+          $after = Get-Item $lnk
+          if ($after.CreationTimeUtc.Ticks -ne $created -or $after.LastWriteTimeUtc.Ticks -ne $written) {
+            Write-Output "::error title=Atualização::o atalho da área de trabalho foi recriado (o ícone mudaria de lugar)"; exit 1
+          }
+          $exe = "$env:LOCALAPPDATA\Programs\R6 Rounds\R6Rounds.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "$PWD/updated.txt" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { ./packaging/ci_error.ps1 "Programa atualizado falhou" updated.txt; exit 1 }
+          Write-Output "Atualização ok: atalho da área de trabalho intocado"
+
       - uses: actions/upload-artifact@v4
         with:
           name: R6Rounds-Setup-${{ env.APP_VERSION }}

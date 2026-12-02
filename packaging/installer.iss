@@ -45,7 +45,10 @@ Source: "..\dist\R6Rounds\*"; DestDir: "{app}"; Flags: ignoreversion recursesubd
 
 [Icons]
 Name: "{autoprograms}\R6 Rounds"; Filename: "{app}\R6Rounds.exe"
-Name: "{autodesktop}\R6 Rounds"; Filename: "{app}\R6Rounds.exe"; Tasks: desktopicon
+; Atalho da área de trabalho: só é criado se ainda não existir, e nunca na atualização
+; automática. Recriar o atalho faz o Windows tratá-lo como ícone novo e jogá-lo para o
+; canto esquerdo da área de trabalho, fora do lugar onde a pessoa o deixou.
+Name: "{autodesktop}\R6 Rounds"; Filename: "{app}\R6Rounds.exe"; Tasks: desktopicon; Check: CreateDesktopIcon
 
 [Run]
 Filename: "{app}\R6Rounds.exe"; Description: "{cm:LaunchProgram,R6 Rounds}"; Flags: nowait postinstall skipifsilent
@@ -56,6 +59,11 @@ Filename: "{app}\R6Rounds.exe"; Flags: nowait; Check: IsUpdate
 function IsUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:atualizacao|0}') = '1';
+end;
+
+function CreateDesktopIcon: Boolean;
+begin
+  Result := (not IsUpdate) and (not FileExists(ExpandConstant('{autodesktop}\R6 Rounds.lnk')));
 end;
 
 [UninstallDelete]
