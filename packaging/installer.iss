@@ -25,6 +25,9 @@ UninstallDisplayIcon={app}\R6Rounds.exe
 UninstallDisplayName=R6 Rounds
 Compression=lzma2/max
 SolidCompression=yes
+; Comprime em 4 partes ao mesmo tempo (bem mais rápido para gerar o instalador).
+LZMAUseSeparateProcess=yes
+LZMANumBlockThreads=4
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
