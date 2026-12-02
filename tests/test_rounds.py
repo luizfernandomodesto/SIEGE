@@ -959,3 +959,37 @@ def test_opponent_from_the_video_title(title, opponent):
     from r6rounds.report import opponent_from_title
 
     assert opponent_from_title(title) == opponent
+
+
+def test_real_live_c9_6_16_right_first_time():
+    """"C9 6/16" na 0.9.2: tudo certo (conferido pelo analista). Sem banner:
+    Fortress 11 e Bank 1 (o placar resolveu; o round 1 do Bank está no vídeo,
+    não é "NOT IN THE VOD"). Horários e telas do rounds.csv da execução."""
+    truth = ["WLWWWWWLLLWW", "WWWLWWWWWLLW", "WLWLWLLWWWWW"]
+    names = ["Border", "Fortress", "Bank"]
+    banners = [   # (segundo, round, telas); None = banner não encontrado
+        [(196, 1, 3), (372, 2, 3), (521, 3, 3), (820, 4, 3), (1077, 5, 3), (1244, 6, 4), (1545, 7, 4),
+         (1776, 8, 2), (1970, 9, 3), (2222, 10, 3), (2491, 11, 3), (2687, 12, 3)],
+        [(3280, 1, 3), (3500, 2, 3), (3694, 3, 3), (3970, 4, 2), (4224, 5, 3), (4460, 6, 3), (4711, 7, 3),
+         (4903, 8, 3), (5111, 9, 3), (5344, 10, 3), (5560, 11, None), (5776, 12, 3)],
+        [(6480, 1, None), (6700, 2, 3), (6862, 3, 3), (7130, 4, 3), (7343, 5, 3), (7589, 6, 3), (7839, 7, 1),
+         (8021, 8, 3), (8252, 9, 3), (8510, 10, 3), (8720, 11, 3), (8979, 12, 3)],
+    ]
+    dets, scores = [], []
+    for pattern, name, bans in zip(truth, names, banners):
+        for t, n, tiles in bans:
+            res, played = pattern[n - 1], pattern[:n]
+            if tiles is None:   # só o placar com a linha do tempo, depois do round
+                scores.append(ScoreObs(t + 12, played.count(WIN), played.count(LOSS), name, tile=1,
+                                       timeline=tuple(played)))
+                continue
+            dets += sum((_banner(t + k, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=k)
+                         for k in range(tiles)), [])
+            if n < 12:
+                scores.append(ScoreObs(t + 11, played.count(WIN), played.count(LOSS), kind="intro"))
+        scores.append(ScoreObs(bans[-1][0] + 8, pattern.count(WIN), pattern.count(LOSS), name, tile=1))
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[2818.0, 5925.0])
+    assert letters(maps) == truth
+    assert [m.name for m in maps] == names
+    assert not any(m.remake or m.discarded for m in maps)
+    assert not any(ev.before_recording for m in maps for ev in m.rounds)
