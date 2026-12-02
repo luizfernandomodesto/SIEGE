@@ -1,3 +1,5 @@
+import pytest
+
 from r6rounds.banner import LOSS, WIN, Reading
 from r6rounds.rounds import (
     Detection, ScoreObs, apply_color_fallback, build_rounds, gap_windows, group_detections,
@@ -919,8 +921,8 @@ def test_real_live_m80_6_21_right_first_time():
     assert not any(ev.before_recording for m in maps for ev in m.rounds)
 
 
-def test_spreadsheet_with_round_map_and_result(tmp_path):
-    """planilha.xlsx: Round | Mapa | Resultado, uma linha por round, um mapa depois do outro."""
+def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
+    """planilha.xlsx: Round | Mapa | Resultado | Adversário | Data, uma linha por round."""
     import zipfile
     from xml.etree import ElementTree
 
@@ -931,15 +933,29 @@ def test_spreadsheet_with_round_map_and_result(tmp_path):
     maps += build_rounds(_video("LWW"))
     maps[1].number = 2
     maps[0].name = "Villa"
-    out = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="v"), maps, tmp_path / "out")
+    source = VideoSource(path=tmp_path / "v.mp4", title="SR 6/22", video_id="KB_LJlsK3YU", date="2025-06-22")
+    out = write_outputs(source, maps, tmp_path / "out")
     with zipfile.ZipFile(out / SHEET_FILE) as zf:
         assert "[Content_Types].xml" in zf.namelist()
         root = ElementTree.fromstring(zf.read("xl/worksheets/sheet1.xml"))
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     rows = [[(c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t"))) for c in row.iter(f"{ns}c")]
             for row in root.iter(f"{ns}row")]
-    assert rows[0] == ["Round", "Mapa", "Resultado"]
-    assert len(rows) == 1 + 12 + 3 and all(len(r) == 3 for r in rows)
-    assert rows[1] == ["1", "Villa", "W NOT IN THE VOD"] and rows[4] == ["4", "Villa", "L"]
-    assert rows[13] == ["1", "Mapa 2", "L"] and rows[15] == ["3", "Mapa 2", "W"]
-    assert sheet_tsv(maps).splitlines()[12] == "1\tMapa 2\tL"
+    assert rows[0] == ["Round", "Mapa", "Resultado", "Adversário", "Data"]
+    assert len(rows) == 1 + 12 + 3 and all(len(r) == 5 for r in rows)
+    # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899
+    assert rows[1] == ["1", "Villa", "W NOT IN THE VOD", "SR", "45830"] and rows[4][:3] == ["4", "Villa", "L"]
+    assert rows[13][:3] == ["1", "Mapa 2", "L"] and rows[15][:3] == ["3", "Mapa 2", "W"]
+    assert sheet_tsv(maps, source).splitlines()[12] == "1\tMapa 2\tL\tSR\t22/06/2025"
+
+
+@pytest.mark.parametrize("title, opponent", [
+    ("11 - 4 - CAG", "CAG"), ("11-4 faze", "faze"), ("falcons 11-5 mdsjmnfj", "falcons"), ("vs WC - 7/30", "WC"),
+    ("wc 7/29 dahbhabhbahb", "wc"), ("SR 6/22", "SR"), ("M80 6/21", "M80"),       # títulos reais
+    ("Scrim vs Team Liquid 12/03", "Team Liquid"), ("vs Liquid (11/4)", "Liquid"),
+    ("6/22 - Black Dragons | scrim", "Black Dragons"), ("FaZe", "FaZe"),
+])
+def test_opponent_from_the_video_title(title, opponent):
+    from r6rounds.report import opponent_from_title
+
+    assert opponent_from_title(title) == opponent

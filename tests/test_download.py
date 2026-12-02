@@ -17,7 +17,13 @@ def test_download_parses_ytdlp_output(tmp_path, monkeypatch):
     assert source.path.exists() and source.path.parent == tmp_path / "videos"
     assert source.video_id == "partida"
     assert source.title == "partida"
+    assert source.date is None or len(source.date) == 10      # AAAA-MM-DD quando o site informa
     assert any("download concluído" in line for line in logs)
+
+
+def test_video_date_from_ytdlp():
+    assert video._iso_date("20250622") == "2025-06-22"
+    assert video._iso_date("NA") is None and video._iso_date("") is None
 
 
 def test_download_reports_ytdlp_error(tmp_path, monkeypatch):

@@ -55,21 +55,60 @@ def sheet_value(ev: RoundEvent) -> str:
 
 
 SHEET_FILE = "planilha.xlsx"
-SHEET_HEADER = ("Round", "Mapa", "Resultado")
+SHEET_HEADER = ("Round", "Mapa", "Resultado", "Adversário", "Data")
+
+# Data no título: "6/22", "11-4", "11 - 4", "7/30/2025"...
+_TITLE_DATE_RE = re.compile(r"(?<!\d)\d{1,2}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{2,4})?(?!\d)")
+_SEPARATORS = " -–—|:,;/\\()[]{}"
 
 
-def sheet_rows(maps: list[MatchMap]) -> list[tuple[int, str, str]]:
-    """Uma linha por round, um mapa depois do outro: (round, mapa, resultado)."""
-    return [(ev.round_no, m.name or f"Mapa {m.number}", sheet_value(ev)) for m in maps for ev in m.rounds]
+def opponent_from_title(title: str) -> str:
+    """Adversário pelo título da live: o nome que vem antes da data ou, se não
+    houver nada antes, logo depois dela. "vs"/"x" na frente são tirados.
+
+    "SR 6/22" -> "SR"; "vs WC - 7/30" -> "WC"; "11 - 4 - CAG" -> "CAG";
+    "falcons 11-5 mdsjmnfj" -> "falcons"; "11-4 faze" -> "faze".
+    """
+    title = (title or "").strip()
+    match = _TITLE_DATE_RE.search(title)
+    before, after = (title[:match.start()], title[match.end():]) if match else (title, "")
+
+    def clean(text: str) -> str:
+        text = text.strip(_SEPARATORS + " ")
+        text = re.sub(r"^(?:scrim\s+)?(?:vs\.?|versus|x)\s+", "", text, flags=re.I).strip(_SEPARATORS + " ")
+        return text
+
+    name = clean(before)
+    if not name:
+        rest = clean(after)
+        name = re.split(r"\s+[-–—|]\s+|[|(\[]", rest)[0].strip() if rest else ""
+    return name
 
 
-def sheet_tsv(maps: list[MatchMap]) -> str:
-    """As 3 colunas separadas por tabulação: colando no Excel/Google Sheets cada uma vai para sua coluna."""
-    return "\n".join(f"{n}\t{name}\t{result}" for n, name, result in sheet_rows(maps))
+def date_text(iso: str | None) -> str:
+    """'2025-06-22' -> '22/06/2025'."""
+    if not iso or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso):
+        return ""
+    year, month, day = iso.split("-")
+    return f"{day}/{month}/{year}"
 
 
-def write_sheet(maps: list[MatchMap], path: Path) -> None:
-    """Planilha do Excel (.xlsx) com Round | Mapa | Resultado, sem precisar de nenhuma biblioteca."""
+def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None) -> list[tuple[int, str, str, str, str]]:
+    """Uma linha por round, um mapa depois do outro: (round, mapa, resultado, adversário, data)."""
+    opponent = opponent_from_title(source.title) if source else ""
+    date = source.date if source else None
+    return [(ev.round_no, m.name or f"Mapa {m.number}", sheet_value(ev), opponent, date_text(date))
+            for m in maps for ev in m.rounds]
+
+
+def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None) -> str:
+    """As colunas separadas por tabulação: colando no Excel/Google Sheets cada uma vai para sua coluna."""
+    return "\n".join("\t".join(str(v) for v in row) for row in sheet_rows(maps, source))
+
+
+def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None) -> None:
+    """Planilha do Excel (.xlsx) com Round | Mapa | Resultado | Adversário | Data, sem biblioteca extra."""
+    import datetime
     import zipfile
     from xml.sax.saxutils import escape
 
@@ -79,9 +118,18 @@ def write_sheet(maps: list[MatchMap], path: Path) -> None:
             return f'<c r="{ref}"{s}><v>{value}</v></c>'
         return f'<c r="{ref}" t="inlineStr"{s}><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
 
-    rows = [f'<row r="1">{"".join(cell(c + "1", h, 1) for c, h in zip("ABC", SHEET_HEADER))}</row>']
-    for i, (n, name, result) in enumerate(sheet_rows(maps), start=2):
-        rows.append(f'<row r="{i}">{cell(f"A{i}", n)}{cell(f"B{i}", name)}{cell(f"C{i}", result)}</row>')
+    def date_cell(ref: str, iso: str | None) -> str:
+        if not iso:
+            return ""
+        # data de verdade no Excel (dá para ordenar/filtrar): dias desde 30/12/1899
+        serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
+        return cell(ref, serial, 2)
+
+    iso = source.date if source else None
+    rows = [f'<row r="1">{"".join(cell(c + "1", h, 1) for c, h in zip("ABCDE", SHEET_HEADER))}</row>']
+    for i, (n, name, result, opponent, _) in enumerate(sheet_rows(maps, source), start=2):
+        rows.append(f'<row r="{i}">{cell(f"A{i}", n)}{cell(f"B{i}", name)}{cell(f"C{i}", result)}'
+                    f'{cell(f"D{i}", opponent)}{date_cell(f"E{i}", iso)}</row>')
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -89,7 +137,8 @@ def write_sheet(maps: list[MatchMap], path: Path) -> None:
              '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
              'state="frozen"/></sheetView></sheetViews>'
              '<cols><col min="1" max="1" width="9" customWidth="1"/><col min="2" max="2" width="22" customWidth="1"/>'
-             '<col min="3" max="3" width="20" customWidth="1"/></cols>'
+             '<col min="3" max="3" width="20" customWidth="1"/><col min="4" max="4" width="18" customWidth="1"/>'
+             '<col min="5" max="5" width="12" customWidth="1"/></cols>'
              f'<sheetData>{"".join(rows)}</sheetData></worksheet>')
     files = {
         "[Content_Types].xml": (
@@ -116,14 +165,16 @@ def write_sheet(maps: list[MatchMap], path: Path) -> None:
             f'<Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>'),
         "xl/styles.xml": (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="{main}">'
+            '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>'
             '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill>'
             '<fill><patternFill patternType="gray125"/></fill></fills>'
             '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-            '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+            '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+            '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>'
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             '</styleSheet>'),
         "xl/worksheets/sheet1.xml": sheet,
@@ -216,7 +267,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                 ])
 
     try:
-        write_sheet(maps, out_dir / SHEET_FILE)
+        write_sheet(maps, out_dir / SHEET_FILE, source)
     except OSError:
         pass   # planilha aberta no Excel (arquivo travado): os outros arquivos ficam
     _write_html(source, maps, out_dir / "relatorio.html")

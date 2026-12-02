@@ -739,9 +739,10 @@ class App:
         if result.maps:
             ttk.Button(buttons, text="Abrir planilha",
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(8, 0))
-            ttk.Button(buttons, text="Copiar tudo (3 colunas)",
-                       command=lambda: self.copy(sheet_tsv(result.maps), "Copiado! Clique numa célula da planilha e "
-                                                 "cole (Ctrl+V): preenche 3 colunas (round, mapa, resultado).")
+            ttk.Button(buttons, text="Copiar tudo (5 colunas)",
+                       command=lambda: self.copy(sheet_tsv(result.maps, result.source),
+                                                 "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
+                                                 "5 colunas (round, mapa, resultado, adversário, data).")
                        ).pack(side="left", padx=(8, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",

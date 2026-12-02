@@ -27,6 +27,7 @@ class VideoSource:
     title: str
     video_id: str | None = None
     page_url: str | None = None   # para gerar links com &t=
+    date: str | None = None       # dia do vídeo/live (AAAA-MM-DD), dos dados do YouTube
 
     def link_at(self, seconds: float) -> str | None:
         if not self.video_id:
@@ -88,7 +89,8 @@ def download(
         "--retries", "10", "--fragment-retries", "10",
         # Vídeo em pedaços: baixa 4 de cada vez.
         "--concurrent-fragments", "4",
-        "--print", "before_dl:R6META %(id)s\t%(webpage_url)s\t%(title)s",
+        # dia da live (release_date) ou do envio (upload_date); o título por último (pode ter de tudo)
+        "--print", "before_dl:R6META %(id)s\t%(webpage_url)s\t%(release_date|)s\t%(upload_date|)s\t%(title)s",
         "--print", "after_move:R6FILE %(filepath)s",
         "--no-simulate",
         "--progress-template",
@@ -115,8 +117,8 @@ def download(
     for raw in proc.stdout:
         line = raw.rstrip("\r\n")
         if line.startswith("R6META "):
-            vid, page, title = (line[7:].split("\t") + ["", ""])[:3]
-            meta.update(id=vid, page=page, title=title)
+            vid, page, released, uploaded, title = (line[7:].split("\t", 4) + ["", "", "", ""])[:5]
+            meta.update(id=vid, page=page, title=title, date=_iso_date(released) or _iso_date(uploaded))
         elif line.startswith("R6FILE "):
             meta["file"] = line[7:].strip()
         elif line.startswith("R6PROG "):
@@ -142,7 +144,16 @@ def download(
         title=meta.get("title") or meta.get("id") or path.stem,
         video_id=meta.get("id") or None,
         page_url=meta.get("page") or url,
+        date=meta.get("date"),
     )
+
+
+def _iso_date(value: str) -> str | None:
+    """'20250622' (como o yt-dlp dá) -> '2025-06-22'; vazio/NA -> None."""
+    value = (value or "").strip()
+    if re.fullmatch(r"\d{8}", value):
+        return f"{value[:4]}-{value[4:6]}-{value[6:]}"
+    return None
 
 
 def _to_float(value: str) -> float | None:
