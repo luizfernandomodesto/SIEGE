@@ -415,4 +415,7 @@ nova tem que continuar acertando todas (`tests/test_lives_reais.py`): as
 `.json.gz` são as leituras gravadas pela análise (`leituras.json.gz`, com o
 resultado conferido) e a montagem dos rounds é refeita com elas; as `.csv` são
 o `rounds.csv` de lives analisadas antes disso, e a montagem é refeita a partir
-dos banners e placares de cada round.
+dos banners e placares de cada round. O que tem que ficar igual é o resultado
+(mapa e W/L de cada round); a forma de detectar pode mudar. Para colocar uma
+live conferida nos testes: `python tests/add_live.py <zip da pasta> <nome>`
+(com `--certo Mapa=WLWL...` para um mapa que a execução errou).

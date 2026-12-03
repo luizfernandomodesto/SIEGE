@@ -110,7 +110,7 @@ def test_confirmed_live_from_its_rounds_csv(path):
 def test_confirmed_live_from_its_readings(path):
     data = readings.load(path)
     maps = readings.replay(data)
-    assert [{"nome": m.name, "resultado": m.letters} for m in maps] == data["conferido"]
+    assert [{"nome": m.name or "", "resultado": m.letters} for m in maps] == data["conferido"]
 
 
 def test_readings_saved_replay_the_same_decisions(tmp_path):
@@ -125,3 +125,33 @@ def test_readings_saved_replay_the_same_decisions(tmp_path):
     _, _, dets, highlight, scores = _five_fears_6_8()
     direct = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[3068.0], in_lobby=[3122.0])
     assert golden.fingerprint(again) == golden.fingerprint(direct)
+
+
+def test_add_live_from_the_zip_the_analyst_sends(tmp_path, monkeypatch):
+    """tests/add_live.py: o zip da pasta do vídeo vira caso de teste com as leituras reais."""
+    import zipfile
+
+    import add_live
+    from test_rounds import _five_fears_6_8
+
+    from r6rounds.report import write_outputs
+    from r6rounds.video import VideoSource
+
+    truth, names, dets, highlight, scores = _five_fears_6_8()
+    data = readings.dump(dets + highlight, scores, max_rounds=12, lobbies=[3068.0], in_lobby=[3122.0])
+    maps = readings.replay(data)
+    folder = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="5F 6/8"), maps, tmp_path / "5F_6_8",
+                           readings=data)
+    with zipfile.ZipFile(tmp_path / "5F_6_8.zip", "w") as zf:
+        for f in folder.rglob("*"):
+            zf.write(f, f.relative_to(tmp_path))
+    monkeypatch.setattr(add_live, "CASES", tmp_path / "casos")
+    case = add_live.main([str(tmp_path / "5F_6_8.zip"), "5f_6_8"])
+    assert case.name == "5f_6_8.json.gz"
+    saved = readings.load(case)
+    assert saved["conferido"] == [{"nome": n, "resultado": t} for n, t in zip(names, truth)]
+    test_confirmed_live_from_its_readings(case)
+    # mapa que a execução errou: o certo vem do analista, e o teste cobra o certo
+    wrong = add_live.main([str(tmp_path / "5F_6_8.zip"), "errado", "--certo", "Lair=LLLLLLLLLLLL"])
+    with pytest.raises(AssertionError):
+        test_confirmed_live_from_its_readings(wrong)
