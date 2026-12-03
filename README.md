@@ -108,10 +108,14 @@ gabarito da DarkZero Academy.
 | FLC | FALCONS |
 | TL | TEAM LIQUID |
 | DZ | DARKZERO |
-| DZ AC, DZ ACAD | DARKZERO ACADEMY (ou DarkZero AC) |
+| DZ AC, DZ ACAD | DARKZERO AC (ou DarkZero Academy) |
 | OL | OUTLAST |
 | FX | FLUXO |
 | CAG | CYCLOPS |
+
+Se o título tem algo solto depois do time ("x 5f dbnhdbhcbhb"), vale o time
+da lista do começo do nome ("5f" → FIVE FEARS), a não ser que a palavra
+seguinte seja de outro time do clube ("TL ACADEMY" fica como está).
 
 A planilha é lida só depois da
 análise, para comparar: ela nunca entra na análise.

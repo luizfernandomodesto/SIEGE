@@ -244,9 +244,10 @@ from r6rounds.report import opponent_name  # noqa: E402
 @pytest.mark.parametrize("short, team", [
     ("SR", "SHOPIFY"), ("4F", "PACKER"), ("FF", "PACKER"), ("4FUN", "PACKER"), ("5F", "FIVE FEARS"),
     ("C9", "CLOUD9"), ("WC", "WILDCARD"), ("FLC", "FALCONS"), ("TL", "TEAM LIQUID"), ("DZ", "DARKZERO"),
-    ("DZ AC", "DARKZERO ACADEMY"), ("dz ac", "DARKZERO ACADEMY"), ("OL", "OUTLAST"), ("FX", "FLUXO"),
-    ("Shopify Rebellion", "SHOPIFY"), ("Cloud 9", "CLOUD9"), ("DarkZero AC", "DARKZERO ACADEMY"),
-    ("Five Fears", "FIVE FEARS"), ("CAG", "CYCLOPS"), ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO ACADEMY"),
+    ("DZ AC", "DARKZERO AC"), ("dz ac", "DARKZERO AC"), ("OL", "OUTLAST"), ("FX", "FLUXO"),
+    ("Shopify Rebellion", "SHOPIFY"), ("Cloud 9", "CLOUD9"), ("DarkZero AC", "DARKZERO AC"),
+    ("Five Fears", "FIVE FEARS"), ("DarkZero Academy", "DARKZERO AC"), ("CAG", "CYCLOPS"),
+    ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO AC"),
 ])
 def test_team_abbreviations_from_the_analyst(short, team):
     assert known_team(short) == team
@@ -256,7 +257,7 @@ def test_team_abbreviations_from_the_analyst(short, team):
 def test_team_abbreviations_in_titles_become_full_names():
     assert opponent_name("SR 6/22") == "SHOPIFY"
     assert opponent_name("vs 4FUN - 7/1") == "PACKER"
-    assert opponent_name("DZ AC 7/2") == "DARKZERO ACADEMY"
+    assert opponent_name("DZ AC 7/2") == "DARKZERO AC"
     assert opponent_name("faze 11-4") == "faze"                     # time que não está na lista: como veio
     assert opponent_score("FF", "Packer") == 3.0 and opponent_score("5F", "Five Fears") == 3.0
     # títulos reais de junho: o gabarito escreve "Cyclops", "DarkZero AC" e "Shopify"
@@ -265,8 +266,37 @@ def test_team_abbreviations_in_titles_become_full_names():
     assert opponent_score(opponent_name("SR 6/22"), "Shopify") == 3.0
 
 
+def test_known_team_followed_by_junk_in_the_title():
+    # Título real: "x 5f dbnhdbhcbhb" (sem data, com letras soltas depois do time).
+    assert opponent_name("x 5f dbnhdbhcbhb") == "FIVE FEARS"
+    assert opponent_score(opponent_name("x 5f dbnhdbhcbhb"), "Five Fears") == 3.0
+    assert opponent_name("DZ AC xyz 7/2") == "DARKZERO AC"      # o nome mais longo da lista vale
+    # palavra de outro time do mesmo clube depois: não é o time principal
+    assert opponent_name("TL ACADEMY 7/2") == "TL ACADEMY"
+    assert opponent_score(opponent_name("TL ACADEMY 7/2"), "Team Liquid") == 0
+    assert opponent_name("faze clan 11-4") == "faze clan"            # time que não está na lista: como veio
+
+
+def test_old_sheet_with_junk_after_the_team_finds_its_answer_key(tmp_path):
+    """planilha.xlsx analisada na 0.12.1 com adversário "5f dbnhdbhcbhb": na planilha geral vira FIVE FEARS."""
+    from test_links import _xlsx
+
+    from r6rounds.report import combined_rows
+
+    titles = ["Adversário", "Round", "Mapa", "Resultado", "Data", "Placar final", "Observação", "Gabarito"]
+    head = [(f"{c}1", t, "s", None) for c, t in zip("ABCDEFGH", titles)]
+    body = []
+    for r, (n, res) in enumerate([(1, "W"), (2, "L")], start=2):
+        body += [(f"A{r}", "5f dbnhdbhcbhb", "s", None), (f"B{r}", str(n), "n", None),
+                 (f"C{r}", "Fortress", "s", None), (f"D{r}", res, "s", None), (f"E{r}", "46180", "n", None)]
+    (tmp_path / "res" / "v").mkdir(parents=True)
+    _xlsx(tmp_path / "res" / "v" / "planilha.xlsx", [("Rounds", head + body)])
+    assert {row[3] for row in combined_rows(tmp_path / "res")} == {"FIVE FEARS"}
+
+
 def test_known_teams_never_match_another_known_team():
-    assert opponent_score("DZ", "DARKZERO ACADEMY") == 0 and opponent_score("DZ AC", "DarkZero") == 0
+    assert opponent_score("DZ", "DARKZERO AC") == 0 and opponent_score("DZ AC", "DarkZero") == 0
+    assert opponent_score("DZ", "DarkZero Academy") == 0
     assert opponent_score("TL", "FALCONS") == 0 and opponent_score("SR", "SESH") == 0
     # mesmo dia e mapa, DarkZero e DarkZero Academy na planilha: cada vídeo pega o seu
     day = dt.date(2026, 7, 2)

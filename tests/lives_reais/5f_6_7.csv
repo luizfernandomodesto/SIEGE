@@ -1,0 +1,37 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Fortress;1;W;1-0;sim;400;texto 'WON';3/3;0,88;WONROUND1;
+1;Fortress;2;L;1-1;sim;646;texto 'LOST';3/3;0,89;LOSTROUND2;
+1;Fortress;3;W;2-1;sim;903;texto 'WON';3/3;0,89;WONROUND3;
+1;Fortress;4;W;3-1;sim;1153;texto 'WON';3/3;0,83;WONROUND4;
+1;Fortress;5;W;4-1;sim;1358;texto 'WON';3/3;0,90;WONROUND5;
+1;Fortress;6;W;5-1;sim;1612;texto 'WON';3/3;0,90;WONROUND6;
+1;Fortress;7;W;6-1;sim;1923;texto 'WON';3/3;0,89;WONROUND7;
+1;Fortress;8;L;6-2;sim;2106;texto 'LOST';3/3;0,90;LOSTROUND8;
+1;Fortress;9;L;6-3;sim;2363;texto 'LOST';3/3;0,90;LOSTROUND9;
+1;Fortress;10;W;7-3;sim;2636;texto 'WON';3/3;0,89;WONROUND10;
+1;Fortress;11;W;8-3;sim;2864;texto 'WON';1/1;0,85;WONROUND11;
+1;Fortress;12;W;9-3;sim;3038;texto 'WON';3/3;0,90;WONROUND12;
+2;Border;1;L;0-1;sim;4049;texto 'LOST';3/3;0,90;LOST ROUND1;
+2;Border;2;W;1-1;sim;4269;texto 'WON';4/4;0,89;WONROUND2;
+2;Border;3;W;2-1;sim;4458;texto 'WON';3/3;0,90;WONROUND3;
+2;Border;4;L;2-2;sim;4775;texto 'LOST';3/3;0,89;LOSTROUND4;
+2;Border;5;W;3-2;sim;4973;texto 'WON';3/3;0,90;WONROUND5;
+2;Border;6;W;4-2;sim;5229;texto 'WON';1/1;0,76;WONROUNDG;
+2;Border;7;L;4-3;sim;5477;texto 'LOST';3/3;0,90;LOSTROUND7;
+2;Border;8;L;4-4;sim;5673;texto 'LOST';4/4;0,89;LOSTROUND;
+2;Border;9;W;5-4;sim;5909;texto 'WON';2/2;0,85;WONROUND9;
+2;Border;10;L;5-5;sim;6223;texto 'LOST';3/3;0,89;LOST ROUND;
+2;Border;11;L;5-6;sim;6422;texto 'LOST';3/3;0,90;LOSTROUND11;
+2;Border;12;L;5-7;sim;6646;texto 'LOST';3/3;0,85;LOSTROUND12;
+3;Nighthaven Labs;1;W;1-0;sim;7417;texto 'WON';3/3;0,85;WONROUND1;
+3;Nighthaven Labs;2;L;1-1;sim;7625;texto 'LOST';2/2;0,90;LOSTROUND2;
+3;Nighthaven Labs;3;L;1-2;sim;7865;texto 'LOST';3/3;0,90;LOSTROUND3;
+3;Nighthaven Labs;4;L;1-3;sim;8183;texto 'LOST';1/1;0,84;LOSTROUND4;
+3;Nighthaven Labs;5;L;1-4;sim;8510;texto 'LOST';3/3;0,90;LOSTROUND5;
+3;Nighthaven Labs;6;L;1-5;sim;8760;texto 'LOST';3/3;0,90;LOSTROUND6;
+3;Nighthaven Labs;7;L;1-6;sim;9002;texto 'LOST';2/2;0,89;LOSTROUNDT;número lido como 1, corrigido para 7
+3;Nighthaven Labs;8;W;2-6;sim;9231;texto 'WON';1/1;0,86;WONROUND8;
+3;Nighthaven Labs;9;W;3-6;sim;9453;texto 'WON';3/3;0,90;WONROUND9;
+3;Nighthaven Labs;10;L;3-7;sim;9700;texto 'LOST';4/4;0,87;LOSTROUND1O;
+3;Nighthaven Labs;11;W;4-7;sim;9979;texto 'WON';1/1;0,86;WONROUND11;
+3;Nighthaven Labs;12;L;4-8;sim;10236;texto 'LOST';1/1;0,89;LOSTROUND12;

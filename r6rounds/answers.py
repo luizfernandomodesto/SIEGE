@@ -79,8 +79,9 @@ TEAMS = {
     "FALCONS": ("FLC", "FALCONS", "TEAM FALCONS"),
     "TEAM LIQUID": ("TL", "TEAM LIQUID", "LIQUID"),
     "DARKZERO": ("DZ", "DARKZERO", "DARK ZERO"),
-    "DARKZERO ACADEMY": ("DZ AC", "DZ ACAD", "DZ ACADEMY", "DARKZERO AC", "DARKZERO ACAD", "DARKZERO ACADEMY",
-                         "DARK ZERO ACADEMY"),
+    # nas planilhas sai "DARKZERO AC" (pedido do analista); "DarkZero Academy" também é ele
+    "DARKZERO AC": ("DZ AC", "DZ ACAD", "DZ ACADEMY", "DARKZERO AC", "DARKZERO ACAD", "DARKZERO ACADEMY",
+                    "DARK ZERO AC", "DARK ZERO ACADEMY"),
     "OUTLAST": ("OL", "OUTLAST"),
     "FLUXO": ("FX", "FLUXO"),
     "CYCLOPS": ("CAG", "CYCLOPS", "CYCLOPS ATHLETE GAMING"),
@@ -96,13 +97,38 @@ _TEAM_BY_KEY = {_team_key(alias): name for name, aliases in TEAMS.items() for al
 
 
 def known_team(name: str | None) -> str | None:
-    """Nome do time conhecido ("SR" -> "SHOPIFY", "dz ac" -> "DARKZERO ACADEMY"); None se não for um deles."""
+    """Nome do time conhecido ("SR" -> "SHOPIFY", "dz ac" -> "DARKZERO AC"); None se não for um deles."""
     return _TEAM_BY_KEY.get(_team_key(name))
 
 
 def team_name(name: str | None) -> str:
     """Nome completo do time para as planilhas; nome desconhecido fica como está."""
     return known_team(name) or (name or "").strip()
+
+
+# Depois do nome de um time, essas palavras indicam OUTRO time (a academia, o
+# time feminino...): "TL ACADEMY" não é a TEAM LIQUID.
+_OTHER_SQUAD = {"ac", "acad", "academy", "academia", "2", "b", "fe", "fem", "female", "jr", "junior"}
+
+
+def title_team(name: str | None) -> str:
+    """Adversário escrito no título da live, com o nome completo dos times conhecidos.
+
+    Às vezes o título tem lixo depois do time ("x 5f dbnhdbhcbhb"): vale o time
+    conhecido das primeiras palavras ("5f" -> FIVE FEARS), a não ser que a
+    palavra seguinte seja de outro time do mesmo clube ("TL ACADEMY" fica como está).
+    """
+    name = (name or "").strip()
+    if known_team(name):
+        return known_team(name)
+    words = name.split()
+    for n in range(len(words) - 1, 0, -1):
+        if _team_key(words[n]) in _OTHER_SQUAD:
+            continue
+        team = known_team(" ".join(words[:n]))
+        if team:
+            return team
+    return name
 
 
 def _initials_match(short: str, full: str) -> bool:

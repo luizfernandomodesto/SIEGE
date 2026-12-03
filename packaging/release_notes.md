@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Time com letras soltas depois no título.** O título "x 5f dbnhdbhcbhb" não achava o
+  gabarito da Five Fears: o adversário saía "5f dbnhdbhcbhb". Agora, se o nome não é de um time
+  da lista mas começa com um ("5f ..."), vale o time da lista. Se a palavra seguinte for de outro
+  time do mesmo clube ("TL ACADEMY"), o nome fica como está. Vale também para os vídeos já
+  analisados, na planilha geral.
+- **DarkZero Academy aparece como "DARKZERO AC"** nas planilhas (DZ AC, DZ ACAD, DarkZero
+  Academy e DarkZero AC continuam sendo reconhecidos), também nos vídeos já analisados.
+- A live "x 5f" (6/7) entrou nos testes das lives conferidas.
+
+### Versão 0.13.1
+
 - **Highlight assistido no lobby não vira mais round** (5F 6/8, Lair). Antes de o Lair começar,
   um jogador assistia a um highlight com "WON ROUND 5" (lido em 3 telas do highlight) e o
   programa achou que 5 rounds já tinham sido jogados: o Lair ficou com 17 rounds e um remake que

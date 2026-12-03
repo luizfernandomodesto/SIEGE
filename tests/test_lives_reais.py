@@ -65,6 +65,9 @@ def _from_csv(path: Path):
                 result = result if result in (WIN, LOSS) else None
                 by_text = r["como_decidiu"].startswith("texto")
                 n = _number(r["linha_principal_lida"]) if discarded else int(r["round"])
+                misread = re.search(r"número lido como (\d+)", r["observacoes"])
+                if misread:
+                    n = int(misread.group(1))     # a leitura errada, como veio do vídeo (o programa corrige)
                 conf = float(r["confianca"].replace(",", ".") or 0)
                 for k in range(int(total or 1)):
                     res = result if (by_text and k < int(agree or 0)) else None

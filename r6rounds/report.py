@@ -122,9 +122,9 @@ def opponent_from_title(title: str) -> str:
 
 def opponent_name(title: str) -> str:
     """Adversário do título com o nome completo dos times conhecidos ("SR 6/22" -> "SHOPIFY")."""
-    from .answers import team_name
+    from .answers import title_team
 
-    return team_name(opponent_from_title(title))
+    return title_team(opponent_from_title(title))
 
 
 def date_text(iso: str | None) -> str:
@@ -219,7 +219,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
     de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a Observação)."""
     import datetime
 
-    from .answers import _plain, read_tables, team_name
+    from .answers import _plain, read_tables, title_team
 
     table = read_tables(sheet)[0]
     if not table:
@@ -245,7 +245,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
         if old:                                   # versão antiga: "L NOT IN THE VOD"
             result, note = old.group(1), "; ".join(x for x in (old.group(2), note) if x)
         # vídeos antigos também saem com o nome completo do time ("SR" -> "SHOPIFY")
-        out.append(SheetRow(int(values["round"]), values["map"], result, team_name(values["opponent"]), iso, note,
+        out.append(SheetRow(int(values["round"]), values["map"], result, title_team(values["opponent"]), iso, note,
                             values["mark"]))
     return with_scores(out)
 
