@@ -1,12 +1,16 @@
 """Coloca uma live conferida pelo analista nos testes (tests/lives_reais).
 
     python tests/add_live.py <zip ou pasta do vídeo> <nome do caso> [--certo Mapa=WLWL...]
+                             [--fora-do-vod Mapa=1,2] [--mapa-falso 3] [--sem-leitura Mapa=12:W]
 
 O resultado esperado é o que a execução deu (``rounds.csv``): use quando o
 analista disser que a live ficou perfeita. Se algum mapa saiu errado, passe o
 certo com ``--certo Lair=WWWLWWWWLWLL`` (o teste falha até o programa acertar);
 round marcado NOT IN THE VOD sem estar (ou o contrário): ``--fora-do-vod Bank=`` (lista
-dos rounds certos, vazia = nenhum).
+dos rounds certos, vazia = nenhum). Mapa que não existiu (o número dele no
+``rounds.csv``): ``--mapa-falso 3``. Round que a análise não leu e que nenhuma
+montagem das leituras consegue dar (o banner não está nas leituras):
+``--sem-leitura Kafe=12:W`` (fica anotado no caso; o teste cobra o resto do mapa).
 
 - Com ``leituras.json.gz`` (análises da 0.13.1 em diante): grava
   ``<nome>.json.gz`` com as leituras reais e o resultado conferido.
@@ -53,10 +57,10 @@ def _files(source: Path) -> dict[str, bytes]:
     return found
 
 
-def _maps(rows: list[dict]) -> list[dict]:
+def _maps(rows: list[dict], fake: set[str] = frozenset()) -> list[dict]:
     out: dict[str, dict] = {}
     for r in rows:
-        if r["resultado"].startswith("descartado"):
+        if r["resultado"].startswith("descartado") or r["mapa"] in fake:
             continue
         m = out.setdefault(r["mapa"], {"nome": r["nome_mapa"], "resultado": "", "fora_do_vod": []})
         m["resultado"] += r["resultado"]
@@ -73,11 +77,19 @@ def main(argv: list[str] | None = None) -> Path:
                     help="resultado certo de um mapa que a execução errou")
     ap.add_argument("--fora-do-vod", action="append", default=[], metavar="MAPA=1,2",
                     help="rounds certos com NOT IN THE VOD num mapa (vazio = nenhum)")
+    ap.add_argument("--mapa-falso", action="append", default=[], metavar="N",
+                    help="mapa N do rounds.csv não existiu (highlight, live aberta na tela...)")
+    ap.add_argument("--sem-leitura", action="append", default=[], metavar="MAPA=12:W",
+                    help="round certo cujo banner não está nas leituras (fica anotado)")
     args = ap.parse_args(argv)
 
     files = _files(args.fonte)
     rows = list(csv.DictReader(io.StringIO(files["rounds.csv"].decode("utf-8-sig")), delimiter=";"))
-    maps = _maps(rows)
+    known = {r["mapa"] for r in rows}
+    for n in args.mapa_falso:
+        if n.strip() not in known:
+            sys.exit(f"mapa {n!r} não está no rounds.csv (mapas: {', '.join(sorted(known))})")
+    maps = _maps(rows, {n.strip() for n in args.mapa_falso})
     def find(name: str) -> dict:
         target = [m for m in maps if m["nome"].lower() == name.strip().lower()]
         if len(target) != 1:
@@ -90,6 +102,10 @@ def main(argv: list[str] | None = None) -> Path:
     for fix in args.fora_do_vod:
         name, _, numbers = fix.partition("=")
         find(name)["fora_do_vod"] = [int(x) for x in numbers.split(",") if x.strip()]
+    for fix in args.sem_leitura:
+        name, _, missing = fix.partition("=")
+        number, _, letter = missing.partition(":")
+        find(name).setdefault("sem_leitura", {})[number.strip()] = letter.strip().upper()
 
     CASES.mkdir(exist_ok=True)
     if "leituras.json.gz" in files:
@@ -99,7 +115,7 @@ def main(argv: list[str] | None = None) -> Path:
         with gzip.open(path, "wt", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
     else:
-        if args.certo or args.fora_do_vod:
+        if args.certo or args.fora_do_vod or args.mapa_falso or args.sem_leitura:
             sys.exit("sem leituras.json.gz o caso só pode ser de live perfeita (o .csv não tem as leituras)")
         path = CASES / f"{args.nome}.csv"
         with path.open("w", newline="", encoding="utf-8") as fh:
@@ -109,6 +125,8 @@ def main(argv: list[str] | None = None) -> Path:
                 writer.writerow([r.get(k, "") for k in CSV_COLUMNS])
     for m in maps:
         extra = f"  (NOT IN THE VOD: {', '.join(map(str, m['fora_do_vod']))})" if m["fora_do_vod"] else ""
+        if m.get("sem_leitura"):
+            extra += "  (sem leitura: " + ", ".join(f"round {k} = {v}" for k, v in m["sem_leitura"].items()) + ")"
         print(f"  {m['nome'] or '?'}: {m['resultado']}{extra}")
     print(f"gravado {path}")
     return path

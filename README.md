@@ -169,10 +169,23 @@ lobby não é do round 1, o programa olha se o lobby ainda estava na tela (em
 outra POV) junto com o banner. Se estava, ninguém está jogando: o banner é
 ignorado (sair do lobby, carregar, escolher operador e a preparação levam bem
 mais de 1 minuto).
+Highlight **antes do mapa começar sem o lobby à vista** (CAG 7/5: "ATTACKERS WON
+ROUND 2" numa tela, depois o Labs começa com "LOST ROUND 1" em 3 telas): banner
+visto numa tela só, que não continua a sequência, e logo depois um banner visto
+em várias telas com número menor (e confirmado pelo round seguinte), sem lobby no
+meio: o de uma tela só é ignorado. Ao vivo o número nunca volta sem lobby.
+**Mapa fantasma**: um "mapa" com só 1 ou 2 banners, cada um visto numa tela só, e
+nenhum placar com o nome do mapa (Zakkilla 7/15: uma live da Twitch de R6 aberta
+na tela de alguém entre dois mapas) é ignorado.
+**Round 13 depois do 12** (SSG 7/31: um jogador demorou para sair e "ganhou" o
+round 13 sozinho): numa partida de 12, banner do round 13 logo depois do round 12
+não é round nem mapa novo, é ignorado.
 
 **Último round do mapa.** Se depois do último round encontrado aparece a tela
 do round seguinte (ex.: "ROUND 12 / 2 | 9"), o programa reanalisa os minutos
-seguintes atrás do banner que escapou.
+seguintes atrás do banner que escapou. Também reanalisa quando o mapa acaba
+perto do total, mas antes (ex.: 11 rounds de 12): no último round às vezes só um
+jogador fica na partida, e o banner aparece numa tela só (ele vale).
 
 **Linha do tempo do placar.** O placar (o mesmo do TAB, que também aparece
 depois de cada round) tem no topo, ao lado do nome do mapa, uma célula por
@@ -349,6 +362,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `rounds.csv` | Tudo em planilha (abre direto no Excel): mapa, round, placar, momento, link, como foi decidido |
 | `banners/` | Recorte do banner de cada round |
 | `leituras.json.gz` | O que a análise leu (cada banner, placar e lobby). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
+| `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 
 O programa apaga o vídeo baixado no fim (dá para desmarcar na janela). Pelo
 código-fonte os vídeos ficam em `videos/` e são reaproveitados numa segunda
@@ -425,4 +439,7 @@ o `rounds.csv` de lives analisadas antes disso, e a montagem é refeita a partir
 dos banners e placares de cada round. O que tem que ficar igual é o resultado
 (mapa e W/L de cada round); a forma de detectar pode mudar. Para colocar uma
 live conferida nos testes: `python tests/add_live.py <zip da pasta> <nome>`
-(com `--certo Mapa=WLWL...` para um mapa que a execução errou).
+(com `--certo Mapa=WLWL...` para um mapa que a execução errou, `--mapa-falso 3`
+para um mapa que não existiu e `--sem-leitura Kafe=12:W` para um round cujo
+banner a análise não leu: fica anotado, porque nenhuma montagem das leituras
+consegue dar esse round).

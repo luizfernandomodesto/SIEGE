@@ -1,5 +1,30 @@
 ## Novidades nesta versão
 
+- **Round 13 depois do fim não cria mais mapa** (SSG 7/31). Depois do round 12 do Labs, um
+  jogador demorou para sair e "ganhou" o round 13 sozinho: virava um "Mapa 3" com 1 round. Numa
+  partida de 12, o round 13 logo depois do 12 agora é ignorado (fica listado no relatório).
+- **Live/highlight aberto na tela de alguém não cria mais mapa** (Zakkilla 7/15: uma live da
+  Twitch de R6 entre o Lair e o Border virava "Mapa 3" com `?????W`). Um mapa com só 1 ou 2
+  banners, cada um visto numa tela só, e nenhum placar com o nome do mapa é ignorado.
+- **Highlight antes do mapa não empurra mais a numeração** (CAG 7/5, Labs). Um highlight de
+  Labs ("ATTACKERS WON ROUND 2", numa tela) antes do Labs começar virava o round 2, e o Labs
+  real saía numerado do 3 em diante, com rounds trocados. Agora o banner de uma tela só,
+  desmentido pelo "LOST ROUND 1" visto em 3 telas sem lobby no meio, é ignorado: o Labs sai
+  com os 12 rounds dos banners (e os rounds 7 a 12 batem com o gabarito, inclusive o 12, que
+  antes saía L).
+- **Mapa que acaba perto do total, mas antes (ex.: 11 de 12), ganha uma segunda procura pelo
+  último banner**, mesmo sem a tela do round seguinte: no fim, quando só um jogador fica na
+  partida, o banner aparece numa tela só (e vale). Isso ainda não resolve a Arial 7/10 (Kafe,
+  round 12): ali a segunda procura já tinha passado pelo trecho e não achou o banner, mesmo o
+  leitor lendo "WON ROUND 12" no print das 49:15. Falta descobrir por quê.
+- **Vídeo com erro não some mais da lista.** Ele ganha um quadro nos resultados com o erro, e
+  o log da fila agora fica também em `registro.txt`, na pasta de resultados (mande junto se
+  um vídeo der erro).
+- 16 lives de julho entraram nos testes das lives conferidas (com as leituras reais): agora são
+  37 lives conferidas.
+
+### Versão 0.13.3
+
 - **Round que está no vídeo não sai mais como "NOT IN THE VOD"** (SR 6/30, Bank). O vídeo
   começa no round 1, mas o banner "LOST ROUND 1" (3:32) não foi lido; o resultado (L) veio do
   placar, e o programa supôs que o round 1 era de antes da gravação. Agora, se um placar lido no

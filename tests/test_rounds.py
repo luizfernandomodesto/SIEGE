@@ -824,6 +824,100 @@ def test_lobby_search_sees_the_lobby_together_with_the_highlight(monkeypatch):
     assert letters(maps) == truth
 
 
+def _grid_map(pattern, t0, tiles=(0, 1, 2), number_offset=0):
+    """Um mapa visto na grade: cada banner em várias telas."""
+    dets = []
+    for i, res in enumerate(pattern, start=1):
+        for k, tile in enumerate(tiles):
+            dets += _banner(t0 + (i - 1) * ROUND_S + k, i + number_offset, res, tile=tile)
+    return dets
+
+
+def _end(t0, pattern):
+    return t0 + (len(pattern) - 1) * ROUND_S
+
+
+def test_round_13_after_the_end_of_the_match_is_not_a_new_map():
+    """SSG 7/31: depois do round 12 do Labs, um jogador ficou na partida (os outros
+    já tinham saído) e ganhou um "round 13" sozinho. Não é mapa novo."""
+    labs, bank = "WWLWWWWLLLLW", "WLWLWWLLLLLL"
+    dets = _grid_map(labs, 100.0)
+    t13 = _end(100.0, labs) + 144
+    dets += _banner(t13, 13, WIN, tile=3)
+    t_bank = t13 + 517
+    dets += _grid_map(bank, t_bank, tiles=(4, 5, 6))
+    maps = build_rounds(dets, max_rounds=12, lobbies=[t13 + 5])
+    assert letters(maps) == [labs, bank]
+    (ignored,) = maps[0].discarded
+    assert ignored.notes[0].startswith("ignorado: round 13 depois do fim da partida")
+
+
+def test_ghost_map_from_a_stream_opened_on_one_screen_is_ignored():
+    """Zakkilla 7/15: entre o Lair e o Border, alguém abriu uma live da Twitch com
+    R6 ("WON ROUND 6", numa tela só, com o lobby antes e depois)."""
+    lair, border = "WWWWWWWWWWL", "WWWWWLLWLLLW"
+    dets = _grid_map(lair, 100.0)
+    t_stream = _end(100.0, lair) + 360
+    dets += _banner(t_stream, 6, WIN, tile=7)
+    t_border = t_stream + 377
+    dets += _grid_map(border, t_border, tiles=(4, 5, 6))
+    lobbies = [t_stream - 180, t_stream + 50]
+    maps = build_rounds(dets, max_rounds=12, lobbies=lobbies)
+    assert letters(maps) == [lair, border]
+    (ignored,) = maps[0].discarded
+    assert ignored.notes[0].startswith("ignorado: mapa com só esse banner")
+    # Com uma POV só (sem grade) não dá para dizer: fica como antes.
+    single = [d for d in dets if d.tile in (0, 4, 7)]
+    assert len(build_rounds(single, max_rounds=12, lobbies=lobbies)) == 3
+
+
+@pytest.mark.parametrize("lobby_after_highlight", [False, True])
+def test_highlight_before_the_map_starts_does_not_shift_the_rounds(lobby_after_highlight):
+    """CAG 7/5: depois do Fortress, alguém assistia a um highlight de Labs
+    ("ATTACKERS WON ROUND 2", numa tela); o Labs começou com "LOST ROUND 1" em 3
+    telas. Antes o highlight virou o round 2 e o Labs real saiu numerado do 3 em diante."""
+    fortress, labs = "WWWWWWWLLLLW", "LWWLLLWWWLWW"
+    dets = _grid_map(fortress, 100.0)
+    t_highlight = _end(100.0, fortress) + 289
+    dets += [Detection(t_highlight, Reading(2, WIN, 0.9, "ATTACKERS WON ROUND 2", team_text="ATTACKERS",
+                                            how="texto 'WON'"), tile=9)]
+    t_labs = t_highlight + 298
+    dets += _grid_map(labs, t_labs, tiles=(4, 5, 6))
+    lobbies = [t_highlight + 60] if lobby_after_highlight else []
+    maps = build_rounds(dets, max_rounds=12, lobbies=lobbies)
+    assert letters(maps) == [fortress, labs]
+    assert all(not any("corrigido" in n for n in ev.notes) for ev in maps[1].rounds)
+    (ignored,) = [ev for m in maps for ev in m.discarded]
+    assert ignored.round_no == 2 and ignored.notes[0].startswith("ignorado:")
+
+
+def test_single_screen_round_that_continues_the_sequence_still_counts():
+    """Arial 7/10: no round 12 só um jogador ficou na partida; o banner dele (numa
+    tela só) continua a sequência e vale."""
+    kafe, chalet = "WWLWWLWLWWWW", "WWWLLWWWWWWW"
+    dets = _grid_map(kafe[:11], 100.0)
+    dets += _banner(100.0 + 11 * ROUND_S, 12, WIN, tile=0)
+    t_chalet = 100.0 + 11 * ROUND_S + 700
+    dets += _grid_map(chalet, t_chalet, tiles=(4, 5, 6))
+    maps = build_rounds(dets, max_rounds=12, lobbies=[t_chalet - 600])
+    assert letters(maps) == [kafe, chalet]
+
+
+def test_map_that_ended_early_gets_a_second_look_after_its_last_round():
+    """Mapa com menos rounds que o total e sem a tela do round seguinte: o último
+    banner pode ter escapado (numa tela só). Procura de novo depois do último round."""
+    kafe, chalet = "WWLWWLWLWWW", "WWWLLWWWWWWW"
+    dets = _grid_map(kafe, 100.0)
+    last = _end(100.0, kafe)
+    t_chalet = last + 1000
+    dets += _grid_map(chalet, t_chalet, tiles=(4, 5, 6))
+    maps = build_rounds(dets, max_rounds=12, lobbies=[last + 400])
+    windows = gap_windows(maps, 0.0)
+    assert any(lo <= last + 280 <= hi and hi <= t_chalet for lo, hi in windows)
+    # Mapa completo: nada a procurar depois do fim.
+    assert not any(lo > _end(t_chalet, chalet) for lo, hi in windows)
+
+
 def _sr_6_30_bank_start(with_tab_at_0_0=True):
     """SR 6/30, Bank (0.13.2): o vídeo começa no round 1; o banner "LOST ROUND 1"
     (3:32) não foi lido. O TAB 0-0 apareceu em 3:24 e a tela "ROUND 2 / 0-1" em 3:45."""

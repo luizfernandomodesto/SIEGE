@@ -39,6 +39,7 @@ NEW, QUEUED, RUNNING, DONE, FAILED = "novo", "fila", "rodando", "pronto", "erro"
 DUPLICATE = "repetido"   # mesmo vídeo de outra linha da fila: não é analisado de novo
 TABLE_VISIBLE_ROWS = 8   # a partir disso a fila ganha barra de rolagem
 JAPAN_COL = 5            # coluna da caixinha "Japão" na tabela da fila
+LOG_FILE = "registro.txt"  # o log da fila, na pasta de resultados
 
 
 def _config_path() -> Path:
@@ -98,6 +99,7 @@ class App:
         self.jobs: queue.Queue = queue.Queue()      # janela -> trabalho (próximo vídeo)
         self.worker: threading.Thread | None = None
         self.readers: list = []                     # leitores de OCR (um por análise ao mesmo tempo)
+        self.log_path: Path | None = None           # registro.txt: o log da fila, para mandar junto
         self.analyzing: dict[int, tuple[float, str]] = {}   # linha -> (%, etapa) das análises em andamento
         self.rows: list[QueueRow] = []
         self.next_row_id = 1
@@ -571,11 +573,35 @@ class App:
                      "de novo.")
         if not any(r.state == QUEUED for r in pending):
             return
+        self._open_log_file()
         self.run_button.configure(state="disabled")
         self.set_entry.configure(state="disabled")      # o conjunto não muda no meio da fila
         self.progress.configure(value=0)
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
+
+    def _open_log_file(self) -> None:
+        """O log da fila também vai para registro.txt, na pasta de resultados: se
+        um vídeo der erro, o arquivo mostra o que aconteceu (mande junto com o zip)."""
+        from datetime import datetime
+
+        self.log_path = self.results_folder() / LOG_FILE
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.log_path.open("a", encoding="utf-8") as fh:
+                fh.write(f"\n===== fila iniciada em {datetime.now():%Y-%m-%d %H:%M} "
+                         f"(R6 Rounds {__version__}) =====\n")
+        except OSError:
+            self.log_path = None
+
+    def _save_log(self, text: str) -> None:
+        if self.log_path is None:
+            return
+        try:
+            with self.log_path.open("a", encoding="utf-8") as fh:
+                fh.write(text.rstrip() + "\n")
+        except OSError:
+            self.log_path = None      # pasta sumiu, disco cheio: segue sem o arquivo
 
     def _claim_set(self) -> bool:
         """Confere e reserva o nome do conjunto (a pasta é criada já, para o nome não ser reusado)."""
@@ -771,6 +797,7 @@ class App:
                     self.log_box.insert("end", data.rstrip() + "\n")
                     self.log_box.see("end")
                     self.log_box.configure(state="disabled")
+                    self._save_log(data)
                 elif kind == "row_status":
                     row_id, text = data
                     row = self._row(row_id)
@@ -803,6 +830,7 @@ class App:
                     if row is not None:
                         row.error = message
                         self.set_row_state(row, FAILED)
+                        self.show_error(row, message)
                 elif kind == "queue_done":
                     self.analyzing.clear()
                     self.run_button.configure(state="normal")
@@ -935,6 +963,25 @@ class App:
         self.root.clipboard_append(text)
         self.root.update()
         self.status.set(message)
+
+    def show_error(self, row: QueueRow, message: str) -> None:
+        """Vídeo que deu erro também ganha um quadro nos resultados (não some da lista)."""
+        if self.results_hint is not None:
+            self.results_hint.destroy()
+            self.results_hint = None
+        if row.result_frame is not None:
+            row.result_frame.destroy()
+        position = self.rows.index(row) + 1
+        box = ttk.LabelFrame(self.results, text=f"Vídeo {position}: {row.link.get().strip()}", padding=(10, 6))
+        box.grid(row=row.id, column=0, sticky="ew", pady=(0, 8))
+        box.columnconfigure(0, weight=1)
+        row.result_frame = box
+        ttk.Label(box, text="ERRO: este vídeo não foi analisado", style="Miss.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(box, text=message, wraplength=760, justify="left").grid(row=1, column=0, sticky="w", pady=(2, 0))
+        if self.log_path is not None:
+            ttk.Label(box, text=f"O log completo está em {self.log_path} (mande junto se precisar de ajuda).",
+                      style="Muted.TLabel", wraplength=760, justify="left").grid(row=2, column=0, sticky="w",
+                                                                                pady=(2, 0))
 
     def show_result(self, row: QueueRow, result) -> None:
         from .report import SHEET_FILE, score_line, sheet_text, sheet_tsv

@@ -80,8 +80,7 @@ def drop_unlive(events: list["RoundEvent"]) -> tuple[list["RoundEvent"], list["R
     banner aparece numa tela só e isso não diz nada. Devolve (que ficam, ignorados).
     """
     events = sorted(events, key=lambda e: e.t_start)
-    seen_on = sorted(e.tiles_total for e in events if e.tiles_total > 0)
-    if not seen_on or seen_on[len(seen_on) // 2] < 2:
+    if not _grid_video(events):
         return events, []
     burst = set()
     for a, b in zip(events, events[1:]):
@@ -97,6 +96,93 @@ def drop_unlive(events: list["RoundEvent"]) -> tuple[list["RoundEvent"], list["R
         else:
             kept.append(ev)
     return kept, ignored
+
+
+def _grid_video(events: list["RoundEvent"]) -> bool:
+    """Vídeo com grade (a maioria dos banners vista em 2 telas ou mais). Com uma
+    POV só, todo banner aparece numa tela só e isso não diz nada."""
+    seen_on = sorted(e.tiles_total for e in events if e.tiles_total > 0)
+    return bool(seen_on) and seen_on[len(seen_on) // 2] >= 2
+
+
+def _tiles_reading_number(ev: "RoundEvent") -> int:
+    return len({d.tile for d in ev.readings if d.reading.round_no == ev.round_no})
+
+
+def drop_after_the_end(events: list["RoundEvent"], max_rounds: int,
+                       ignored: list["RoundEvent"]) -> list["RoundEvent"]:
+    """"WON ROUND 13" logo depois do round 12 de uma partida de 12: um jogador
+    ficou na partida depois do fim (os outros já tinham saído) e o jogo seguiu
+    sem ninguém (SSG 7/31, Labs). Não é round nem partida nova."""
+    events = sorted(events, key=lambda e: e.t_start)
+    kept: list[RoundEvent] = []
+    for i, ev in enumerate(events):
+        prev = next((e for e in reversed(kept) if e.round_no is not None), None)
+        following = next((e for e in events[i + 1:] if e.round_no is not None), None)
+        if (ev.round_no == max_rounds + 1 and ev.result != UNKNOWN and prev is not None
+                and prev.round_no == max_rounds and ev.t_start - prev.t_end < NEW_MAP_GAP_S
+                and not (following is not None and following.round_no == 2)):
+            ev.notes.insert(0, f"ignorado: round {ev.round_no} depois do fim da partida ({max_rounds} rounds): "
+                               "alguém ficou na partida depois do fim, não é round nem mapa novo")
+            ignored.append(ev)
+            continue
+        kept.append(ev)
+    return kept
+
+
+def drop_outnumbered(events: list["RoundEvent"], lobbies: list[float] | None,
+                     ignored: list["RoundEvent"]) -> list["RoundEvent"]:
+    """Banner visto numa tela só, fora da sequência, desmentido pelo seguinte.
+
+    Ex.: CAG 7/5: depois do Fortress, um jogador assistia a um highlight de Labs
+    ("ATTACKERS WON ROUND 2", numa tela); minutos depois o Labs de verdade
+    começou com "LOST ROUND 1" em 3 telas, sem lobby no meio. O número voltar
+    para trás sem lobby é impossível ao vivo: vale o banner visto em várias
+    telas (e que a sequência confirma), e o de uma tela só sai.
+    """
+    events = sorted(events, key=lambda e: e.t_start)
+    if lobbies is None or not _grid_video(events):
+        return events
+    numbered = [e for e in events if e.round_no is not None]
+    drop = set()
+    for k, ev in enumerate(numbered):
+        if ev.tiles_total > 1 or k + 2 >= len(numbered):
+            continue
+        prev = numbered[k - 1] if k > 0 else None
+        nxt, after = numbered[k + 1], numbered[k + 2]
+        if (prev is not None and ev.round_no == prev.round_no + 1) or ev.round_no == 1:
+            continue                      # continua a sequência: é round
+        if (nxt.round_no < ev.round_no and _tiles_reading_number(nxt) >= 2
+                and after.round_no == nxt.round_no + 1
+                and not lobby_between(lobbies, ev.t_end, nxt.t_start)):
+            ev.notes.insert(0, f"ignorado: visto numa tela só e desmentido pelo banner seguinte (round "
+                               f"{nxt.round_no} em {nxt.tiles_total} telas, sem lobby no meio): "
+                               "replay/highlight na tela, não é o jogo ao vivo")
+            drop.add(id(ev))
+            ignored.append(ev)
+    return [e for e in events if id(e) not in drop]
+
+
+def drop_ghost_maps(maps: list["MatchMap"], events_seen: list["RoundEvent"],
+                    ignored: list["RoundEvent"]) -> list["MatchMap"]:
+    """Mapa "fantasma": só 1 ou 2 banners, cada um visto numa tela só, e nenhum
+    placar com o nome do mapa, num vídeo com grade. Não é partida: é live/highlight
+    que alguém abriu na tela (Zakkilla 7/15: live da Twitch com "WON ROUND 6") ou
+    o round depois do fim de quem ficou sozinho na partida."""
+    if len(maps) < 2 or not _grid_video(events_seen):
+        return maps
+    out = []
+    for match in maps:
+        real = [e for e in match.rounds if not e.placeholder]
+        if real and len(real) <= 2 and all(e.tiles_total <= 1 for e in real) and not match.name:
+            for ev in real:
+                ev.notes = [n for n in ev.notes if not n.startswith("número do round inferido")]
+                ev.notes.insert(0, "ignorado: mapa com só esse banner, visto numa tela só e sem placar "
+                                   "(live/highlight aberto na tela de alguém, não é partida)")
+                ignored.append(ev)
+            continue
+        out.append(match)
+    return out
 
 
 def lobby_banner_checks(detections: list["Detection"], lobbies: list[float] | None
@@ -805,6 +891,8 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     events, ignored = drop_unlive(group_detections(detections))
     events = drop_seen_in_lobby(events, in_lobby, ignored)
     events, replaced = drop_replayed_rounds(events, lobbies, ignored)
+    events = drop_after_the_end(events, max_rounds, ignored)
+    events = drop_outnumbered(events, lobbies, ignored)
     scores = list(scores or [])
     all_scores = list(scores)
     # Entre o round falso e o round jogado de novo aparece um placar falso: ignora.
@@ -859,6 +947,7 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             if target is not None:
                 target.notes.insert(0, note)
         result.append(match)
+    result = drop_ghost_maps(result, events, ignored)
     merged = merge_repeated_maps(result, max_rounds, lobbies)
     # Banners ignorados (replay/highlight) aparecem no relatório, no mapa em que caíram.
     for ev in ignored:
@@ -1142,6 +1231,14 @@ def gap_windows(
                 last_real is None or match.intro_times[nxt] > last_real):
             t_intro = match.intro_times[nxt]
             windows.append((t_intro, t_intro + max_round_seconds))
+        elif max_rounds - MAX_ROUNDS_FROM_SCORE < nxt <= max_rounds and last_real is not None:
+            # Mapa que acabou perto do total, mas antes: o último banner pode ter
+            # aparecido numa tela só (os outros já tinham saído da partida, Arial 7/10, Kafe).
+            later = [e.t_start for m in maps if m is not match for e in m.rounds
+                     if not e.placeholder and e.t_start > last_real]
+            hi = min([last_real + max_round_seconds] + [t - 3 for t in later])
+            if hi > last_real + 10:
+                windows.append((last_real + 10, hi))
         i = 0
         while i < len(rounds):
             ev = rounds[i]

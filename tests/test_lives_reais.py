@@ -114,9 +114,11 @@ def test_confirmed_live_from_its_rounds_csv(path):
 def test_confirmed_live_from_its_readings(path):
     data = readings.load(path)
     maps = readings.replay(data)
-    expected = data["conferido"]
+    # "fora_do_vod": rounds marcados NOT IN THE VOD (só confere se o caso disser).
+    # "sem_leitura": rounds certos cujo banner não está nas leituras (só anotação).
+    checked = ("nome", "resultado", "fora_do_vod")
+    expected = [{k: v for k, v in e.items() if k in checked} for e in data["conferido"]]
     got = [{"nome": m.name or "", "resultado": m.letters, "fora_do_vod": _not_in_vod(m)} for m in maps]
-    # "fora_do_vod": rounds marcados NOT IN THE VOD (só confere se o caso disser)
     got = [{k: v for k, v in g.items() if k in e} for g, e in zip(got, expected)] + got[len(expected):]
     assert got == expected
 
@@ -163,3 +165,11 @@ def test_add_live_from_the_zip_the_analyst_sends(tmp_path, monkeypatch):
     wrong = add_live.main([str(tmp_path / "5F_6_8.zip"), "errado", "--certo", "Lair=LLLLLLLLLLLL"])
     with pytest.raises(AssertionError):
         test_confirmed_live_from_its_readings(wrong)
+    # mapa que não existiu sai do conferido (e o teste cobra que ele não apareça);
+    # round sem leitura fica só anotado
+    fake = add_live.main([str(tmp_path / "5F_6_8.zip"), "falso", "--mapa-falso", "1",
+                          "--sem-leitura", f"{names[1]}=12:W"])
+    saved = readings.load(fake)["conferido"]
+    assert [m["nome"] for m in saved] == names[1:] and saved[0]["sem_leitura"] == {"12": "W"}
+    with pytest.raises(AssertionError):
+        test_confirmed_live_from_its_readings(fake)

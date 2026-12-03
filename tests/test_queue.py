@@ -77,6 +77,7 @@ def test_how_many_videos_at_once(cpus, workers):
 def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
     tk = pytest.importorskip("tkinter")
     monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)          # resultados/ (e o registro.txt) ficam no tmp
     from r6rounds import banner, gui
     from r6rounds.job import Fetched, JobResult
     from r6rounds.video import VideoSource
@@ -96,6 +97,8 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
 
     def analyze_video(fetched, reader, settings, *, log=print, on_progress=None):
         assert isinstance(reader, FakeReader)
+        if fetched.source.title == "v3":
+            raise RuntimeError("o download ficou parado por 10 min")
         with lock:
             active[0] += 1
             peak[0] = max(peak[0], active[0])
@@ -141,12 +144,21 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
             statuses.add(app.status.get())
             time.sleep(0.01)
         root.update()
-        assert [r.state for r in app.rows] == [gui.DONE] * 4
+        assert [r.state for r in app.rows] == [gui.DONE] * 3 + [gui.FAILED]
         assert peak[0] == 2 and len(readers) == 2
         assert any(s.startswith("Analisando 2 vídeos de 4") for s in statuses)
         text = app.log_box.get("1.0", "end")
         assert "Analisando até 2 vídeos ao mesmo tempo" in text
-        assert "[1] === https://youtu.be/video0 ===" in text and "[4]   varredura 100%" in text
-        assert app.status.get().startswith("Fila terminada: 4 vídeo(s)")
+        assert "[1] === https://youtu.be/video0 ===" in text and "[3]   varredura 100%" in text
+        assert app.status.get().startswith("Fila terminada: 3 vídeo(s) analisado(s). 1 com erro")
+        # o vídeo com erro aparece nos resultados (não some da lista) e o log fica em registro.txt
+        failed = app.rows[3].result_frame
+        assert failed is not None and failed.cget("text") == "Vídeo 4: https://youtu.be/video3"
+        labels = [w.cget("text") for w in failed.winfo_children()]
+        assert "ERRO: este vídeo não foi analisado" in labels
+        assert any("o download ficou parado" in t for t in labels)
+        saved = (tmp_path / "resultados" / gui.LOG_FILE).read_text(encoding="utf-8")
+        assert "===== fila iniciada em" in saved and "[1] === https://youtu.be/video0 ===" in saved
+        assert "o download ficou parado por 10 min" in saved
     finally:
         root.destroy()
