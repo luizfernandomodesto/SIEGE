@@ -150,9 +150,10 @@ em outra ordem, a linha do tempo dele só vale para os rounds jogados depois.
 0-0, então o primeiro placar que aparece no vídeo diz o que aconteceu antes:
 3-0 significa que os rounds 1, 2 e 3 foram W (0-3: L L L). Se for misto (ex.:
 2-1), a ordem vem da linha do tempo do placar; se ela não for lida, esses
-rounds saem como `?`. Na planilha esses rounds vão com "NOT IN THE VOD" do lado
-da letra (ex.: `L NOT IN THE VOD`), para ficar claro que não estão no vídeo; na
-janela aparecem com `*`.
+rounds saem como `?`. Nas planilhas esses rounds ficam com "NOT IN THE VOD" na
+coluna Observação (o Resultado continua só com a letra), para ficar claro que
+não estão no vídeo; no botão "Copiar" de um mapa (uma coluna só) vai do lado da
+letra (`L NOT IN THE VOD`); na janela aparecem com `*`.
 
 **As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
 número do banner e pela soma do placar, não pelo horário de cada tela.
@@ -289,8 +290,8 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 5 colunas: **Round**, **Mapa**, **Resultado**, **Adversário** e **Data** (mapa, adversário e data repetidos em cada linha); uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SR, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WC); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (5 colunas)** para colar direto noutra planilha |
-| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 5 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
+| `planilha.xlsx` | Planilha com 7 colunas: **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Adversário**, **Data**, **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou) e **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round). Mapa, adversário e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SR, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WC); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (7 colunas)** para colar direto noutra planilha |
+| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 7 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com a planilha de gabaritos escolhida, a coluna Gabarito é conferida de novo para todos os vídeos, até os analisados em versões antigas. Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar e a lista do que conferir |
 | `relatorio.html` | Tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |

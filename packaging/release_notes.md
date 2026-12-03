@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Planilhas com 7 colunas.** A coluna Resultado (C) fica só com a letra. "NOT IN THE VOD" e
+  "REMAKE" (o round em que a partida recriada começou) vão para a nova coluna **Observação** (F).
+  A nova coluna **Gabarito** (G) diz, round a round, se o programa ACERTOU (verde) ou ERROU
+  (vermelho), quando o gabarito tem aquele round. Vale para a planilha de cada vídeo, para a
+  planilha geral e para os botões de copiar.
+- **Vídeos antigos também.** A planilha geral lê as planilhas das versões anteriores (com o
+  "NOT IN THE VOD" junto da letra) e separa a observação. Com a planilha de gabaritos escolhida,
+  ela confere a coluna Gabarito de todos os vídeos, até os já analisados. O REMAKE só aparece nos
+  vídeos analisados a partir desta versão.
+
+### Versão 0.10.0
+
 - **Modo escuro.** Botão no alto da janela, ao lado de "Verificar atualização": a lua deixa a
   janela escura, o sol volta para o modo claro. O programa lembra a escolha na próxima vez que
   abrir. No Windows 10/11 a barra de título também fica escura.

@@ -162,6 +162,54 @@ def test_never_compares_with_another_teams_answer_key(tmp_path):
     assert "contra SESH, não contra FaZe" in checks[0].text()
 
 
+def test_gabarito_column_marks_each_round(tmp_path):
+    """Coluna Gabarito: ACERTOU/ERROU de cada round (só onde o gabarito tem o round);
+    as outras colunas ficam exatamente como a análise deixou."""
+    from r6rounds.job import JobResult, JobSettings, finish_video
+    from r6rounds.report import COMBINED_SHEET_FILE, read_sheet, write_outputs
+
+    _sheet(tmp_path / "gabaritos.xlsx")
+    wrong_bank = BANK.upper()[:2] + ("L" if BANK[2] == "w" else "W") + BANK.upper()[3:]     # round 3 errado
+    outlast = "LWWWWLLWWLWW"                                    # gabarito do Outlast só tem 5 rounds
+    results = tmp_path / "resultados"
+    runs = [(_maps((wrong_bank, "Bank"), ("LWLWLWLWLWLW", "Villa")), "faze 5/3", "2026-05-03", "a"),
+            (_maps((outlast, "Chalet")), "Outlast 8/27", "2026-08-27", "b")]
+    finished = []
+    for maps, title, date, folder in runs:
+        source = VideoSource(path=tmp_path / "v.mp4", title=title, date=date)
+        out = write_outputs(source, maps, results / folder)
+        before = [r[:6] for r in read_sheet(out / "planilha.xlsx")]
+        result = JobResult(source, maps, out)
+        finish_video(result, JobSettings(output_dir=results), str(tmp_path / "gabaritos.xlsx"), log=lambda _: None)
+        rows = read_sheet(out / "planilha.xlsx")
+        assert [r[:6] for r in rows] == before                     # W/L, data etc. intocados
+        finished.append(rows)
+    bank, villa = finished[0][:12], finished[0][12:]
+    assert [r[6] for r in bank] == ["ACERTOU"] * 2 + ["ERROU"] + ["ACERTOU"] * 9
+    assert all(r[6] == "" for r in villa)                          # Villa: sem gabarito
+    assert [r[6] for r in finished[1]] == ["ACERTOU"] * 5 + [""] * 7    # gabarito pela metade
+    combined = read_sheet(results / COMBINED_SHEET_FILE)
+    assert [r[6] for r in combined] == [r[6] for r in finished[0] + finished[1]]
+
+
+def test_combined_sheet_marks_old_videos_too(tmp_path):
+    """Vídeo analisado antes (sem coluna Gabarito): a planilha geral confere com a planilha de gabaritos."""
+    from r6rounds.answers import load_answer_keys
+    from r6rounds.report import combined_rows, write_outputs
+
+    _sheet(tmp_path / "gabaritos.xlsx")
+    keys = load_answer_keys(tmp_path / "gabaritos.xlsx")
+    results = tmp_path / "resultados"
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03"),
+                  _maps((BANK.upper(), "Bank")), results / "a")
+    assert all(r[6] == "" for r in combined_rows(results))           # sem a planilha de gabaritos
+    assert all(r[6] == "ACERTOU" for r in combined_rows(results, keys))
+    # outro adversário no mesmo dia e mapa: nunca usa o gabarito da FaZe
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title="SR 5/3", date="2026-05-03"),
+                  _maps((BANK.upper(), "Bank")), results / "b")
+    assert [r[6] for r in combined_rows(results, keys) if r[3] == "SR"] == [""] * 12
+
+
 def test_match_date_is_the_publication_date_not_the_title():
     import time
 

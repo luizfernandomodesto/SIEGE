@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .analyze import Options, ScanStats, scan, timing_text
-from .report import COMBINED_SHEET_FILE, safe_name, write_combined_sheet, write_outputs
+from .report import COMBINED_SHEET_FILE, SHEET_FILE, safe_name, write_combined_sheet, write_outputs, write_sheet
 from .rounds import MatchMap
 from .tools import FROZEN
 from .video import VideoSource, download, is_url
@@ -77,19 +77,19 @@ class JobResult:
     checks: list | None = None
 
 
-def check_answers(result: JobResult, answers_file: str | None, *, log=print) -> None:
+def check_answers(result: JobResult, answers_file: str | None, *, log=print) -> list | None:
     """Confere o resultado com a planilha de gabaritos, se houver, e grava gabarito.txt.
 
-    Só compara: a planilha nunca é passada para a análise."""
+    Só compara: a planilha nunca é passada para a análise. Devolve os gabaritos lidos (ou None)."""
     if not answers_file:
-        return
+        return None
     from .answers import checks_text, compare, load_answer_keys
 
     try:
         keys = load_answer_keys(answers_file)
     except Exception as exc:  # noqa: BLE001 - planilha aberta/corrompida: a análise vale do mesmo jeito
         log(f"Gabaritos: não consegui ler {Path(answers_file).name} ({exc}).")
-        return
+        return None
     result.checks = compare(result.maps, result.source, keys)
     text = checks_text(result.checks)
     log("Gabarito:\n  " + text.replace("\n", "\n  "))
@@ -100,6 +100,24 @@ def check_answers(result: JobResult, answers_file: str | None, *, log=print) -> 
             fh.write(f"\nGabarito:\n{text}\n")
     except OSError:
         pass
+    return keys
+
+
+def finish_video(result: JobResult, settings: JobSettings, answers_file: str | None = None, *, log=print) -> None:
+    """Depois da análise: confere com o gabarito (se houver) e atualiza as planilhas.
+
+    A planilha do vídeo ganha a coluna Gabarito (ACERTOU/ERROU por round; as
+    outras colunas ficam como a análise deixou) e a planilha geral é refeita."""
+    keys = check_answers(result, answers_file, log=log)
+    if result.checks and result.maps:
+        try:
+            write_sheet(result.maps, result.out_dir / SHEET_FILE, result.source, result.checks)
+        except OSError:
+            log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
+    # Planilha geral, por data: a do conjunto e a de todos os resultados.
+    for folder in dict.fromkeys([settings.output_dir, settings.results_root or settings.output_dir]):
+        if folder.is_dir() and write_combined_sheet(folder, keys) is None:
+            log(f"Planilha geral não atualizada ({folder / COMBINED_SHEET_FILE} aberta no Excel?).")
 
 
 # Extensões de vídeo/pedaços que o yt-dlp deixa na pasta de vídeos.
@@ -209,10 +227,7 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
         out = write_outputs(source, maps, settings.output_dir / folder,
                             timing=timing_text(stats, fetched.download_s))
-        # Planilha geral, por data: a do conjunto e a de todos os resultados.
-        for folder in dict.fromkeys([settings.output_dir, settings.results_root or settings.output_dir]):
-            if folder.is_dir() and write_combined_sheet(folder) is None:
-                log(f"Planilha geral não atualizada ({folder / COMBINED_SHEET_FILE} aberta no Excel?).")
+        # (planilha geral: em finish_video, depois da conferência com o gabarito)
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
         discard_video(fetched, settings)

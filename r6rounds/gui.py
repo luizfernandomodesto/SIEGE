@@ -387,10 +387,22 @@ class App:
                 return True
         return False
 
+    def _answer_keys(self) -> list | None:
+        """Gabaritos da planilha escolhida (para a coluna Gabarito da planilha geral), ou None."""
+        from .answers import load_answer_keys
+
+        path = self.answers_file.get().strip()
+        if not path:
+            return None
+        try:
+            return load_answer_keys(path)
+        except Exception:  # noqa: BLE001 - planilha aberta/sumiu: fica a coluna que já estava
+            return None
+
     def open_combined(self) -> None:
         from .report import write_combined_sheet
 
-        path = write_combined_sheet(self.results_folder())
+        path = write_combined_sheet(self.results_folder(), self._answer_keys())
         if path is None:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados (ou a planilha geral está aberta no "
                                              "Excel: feche e tente de novo).")
@@ -400,12 +412,12 @@ class App:
     def copy_combined(self) -> None:
         from .report import combined_tsv
 
-        text = combined_tsv(self.results_folder())
+        text = combined_tsv(self.results_folder(), self._answer_keys())
         if not text:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
             return
         self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
-                        "planilha (Ctrl+V), preenche 5 colunas.")
+                        "planilha (Ctrl+V), preenche 7 colunas.")
 
     def pick_answers(self) -> None:
         from .answers import ANSWERS_TYPES, load_answer_keys
@@ -652,7 +664,7 @@ class App:
         from concurrent.futures import ThreadPoolExecutor
 
         from .analyze import Options
-        from .job import JobSettings, analyze_video, check_answers, default_output_dir, explain_error, fetch_video
+        from .job import JobSettings, analyze_video, default_output_dir, explain_error, fetch_video, finish_video
 
         try:
             if self.reader is None:
@@ -708,8 +720,9 @@ class App:
             try:
                 result = analyze_video(fetched, self.reader, settings_for(job), log=self.row_log(job["row"]),
                                        on_progress=on_progress)
-                # Só agora, com a análise pronta, a planilha de gabaritos é lida e comparada.
-                check_answers(result, job["answers_file"], log=self.log)
+                # Só agora, com a análise pronta, a planilha de gabaritos é lida e comparada
+                # (e as planilhas ganham a coluna Gabarito).
+                finish_video(result, settings_for(job), job["answers_file"], log=self.log)
                 self.queue.put(("row_done", (job["row"], result)))
             except BaseException as exc:  # noqa: BLE001
                 self.log(traceback.format_exc())
@@ -949,10 +962,11 @@ class App:
         if result.maps:
             ttk.Button(buttons, text="Abrir planilha",
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(8, 0))
-            ttk.Button(buttons, text="Copiar tudo (5 colunas)",
-                       command=lambda: self.copy(sheet_tsv(result.maps, result.source),
+            ttk.Button(buttons, text="Copiar tudo (7 colunas)",
+                       command=lambda: self.copy(sheet_tsv(result.maps, result.source, result.checks),
                                                  "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
-                                                 "5 colunas (round, mapa, resultado, adversário, data).")
+                                                 "7 colunas (round, mapa, resultado, adversário, data, observação, "
+                                                 "gabarito).")
                        ).pack(side="left", padx=(8, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",

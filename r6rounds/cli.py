@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run_all(videos, reader, settings, args) -> int:
-    from .job import check_answers, explain_error, run_job
+    from .job import explain_error, finish_video, run_job
     from .report import summary_text
 
     status = 0
@@ -186,7 +186,7 @@ def _run_all(videos, reader, settings, args) -> int:
             print(f"\nERRO ao processar {item}: {explain_error(exc)}", file=sys.stderr)
             status = 1
             continue
-        check_answers(result, args.gabarito, log=print)   # depois da análise; não interfere nela
+        finish_video(result, settings, args.gabarito, log=print)   # depois da análise; não interfere nela
         print("\n" + "=" * 60)
         print(summary_text(result.source, result.maps))
         print("=" * 60)

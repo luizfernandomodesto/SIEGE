@@ -366,5 +366,15 @@ def compare(maps, source, keys: list[AnswerKey]) -> list[MapCheck]:
     return checks
 
 
+def round_marks(key: AnswerKey | None, results: list[str]) -> list[str]:
+    """ACERTOU/ERROU de cada round do mapa (na ordem), pelo gabarito; "" onde o gabarito não diz nada.
+
+    Mesma conta do ``compare``: o round N do programa contra o round N do gabarito."""
+    if key is None:
+        return [""] * len(results)
+    return ["" if n not in key.results else HIT if result == key.results[n] else MISS
+            for n, result in enumerate(results, start=1)]
+
+
 def checks_text(checks: list[MapCheck]) -> str:
     return "\n".join(c.text() for c in checks)

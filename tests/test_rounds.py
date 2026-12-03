@@ -922,7 +922,7 @@ def test_real_live_m80_6_21_right_first_time():
 
 
 def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
-    """planilha.xlsx: Round | Mapa | Resultado | Adversário | Data, uma linha por round."""
+    """planilha.xlsx: Round | Mapa | Resultado | Adversário | Data | Observação | Gabarito, uma linha por round."""
     import zipfile
     from xml.etree import ElementTree
 
@@ -941,12 +941,14 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     rows = [[(c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t"))) for c in row.iter(f"{ns}c")]
             for row in root.iter(f"{ns}row")]
-    assert rows[0] == ["Round", "Mapa", "Resultado", "Adversário", "Data"]
-    assert len(rows) == 1 + 12 + 3 and all(len(r) == 5 for r in rows)
-    # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899
-    assert rows[1] == ["1", "Villa", "W NOT IN THE VOD", "SR", "45830"] and rows[4][:3] == ["4", "Villa", "L"]
+    assert rows[0] == ["Round", "Mapa", "Resultado", "Adversário", "Data", "Observação", "Gabarito"]
+    assert len(rows) == 1 + 12 + 3
+    # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899;
+    # "NOT IN THE VOD" na coluna Observação, a letra sozinha no Resultado
+    assert rows[1] == ["1", "Villa", "W", "SR", "45830", "NOT IN THE VOD"] and rows[4] == ["4", "Villa", "L", "SR", "45830"]
     assert rows[13][:3] == ["1", "Mapa 2", "L"] and rows[15][:3] == ["3", "Mapa 2", "W"]
-    assert sheet_tsv(maps, source).splitlines()[12] == "1\tMapa 2\tL\tSR\t2025-06-22"
+    assert sheet_tsv(maps, source).splitlines()[12] == "1\tMapa 2\tL\tSR\t2025-06-22\t\t"
+    assert sheet_tsv(maps, source).splitlines()[0] == "1\tVilla\tW\tSR\t2025-06-22\tNOT IN THE VOD\t"
 
 
 @pytest.mark.parametrize("title, opponent", [
@@ -1016,7 +1018,42 @@ def test_combined_spreadsheet_sorted_from_oldest_to_newest(tmp_path):
         ("2026-06-22", "Lair", 1), ("2026-06-22", "Lair", 2), ("2026-06-22", "Lair", 3),
         (None, "Bank", 1)]                                   # sem data (arquivo do computador): no fim
     assert rows[0][2:4] == ("L", "C9")
-    assert combined_tsv(results).splitlines()[0] == "1\tBorder\tL\tC9\t2026-06-16"
+    assert combined_tsv(results).splitlines()[0] == "1\tBorder\tL\tC9\t2026-06-16\t\t"
+
+
+def test_remake_goes_to_the_observation_column(tmp_path):
+    """A partida recriada: "REMAKE" na coluna Observação do round em que o jogo novo começou."""
+    from r6rounds.report import read_sheet, write_outputs
+    from r6rounds.video import VideoSource
+
+    maps = build_rounds(_video("WLWLWL"))
+    maps[0].name = "Lair"
+    maps[0].remake = True
+    maps[0].rounds[3].notes.insert(0, "REMAKE: a partida foi recriada aqui (lobby em 45:19)")
+    maps[0].rounds[4].notes.append("depois do remake (no jogo: round 2)")
+    out = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="SF 6/8", date="2026-06-08"), maps, tmp_path / "o")
+    rows = read_sheet(out / "planilha.xlsx")
+    assert [(r[0], r[2], r[5]) for r in rows] == [(1, "W", ""), (2, "L", ""), (3, "W", ""), (4, "L", "REMAKE"),
+                                                 (5, "W", ""), (6, "L", "")]
+
+
+def test_old_spreadsheets_are_read_with_the_note_in_its_own_column(tmp_path):
+    """planilha.xlsx das versões antigas (5 colunas, "L NOT IN THE VOD" no Resultado) entra na planilha geral certa."""
+    from test_links import _xlsx
+
+    from r6rounds.report import combined_rows
+
+    head = [("A1", "Round", "s", None), ("B1", "Mapa", "s", None), ("C1", "Resultado", "s", None),
+            ("D1", "Adversário", "s", None), ("E1", "Data", "s", None)]
+    body = []
+    for r, (n, res) in enumerate([(1, "L NOT IN THE VOD"), (2, "W"), (3, "?")], start=2):
+        body += [(f"A{r}", str(n), "n", None), (f"B{r}", "Bank", "s", None), (f"C{r}", res, "s", None),
+                 (f"D{r}", "SR", "s", None), (f"E{r}", "46203", "n", None)]
+    (tmp_path / "res" / "v").mkdir(parents=True)
+    _xlsx(tmp_path / "res" / "v" / "planilha.xlsx", [("Rounds", head + body)])
+    assert combined_rows(tmp_path / "res") == [(1, "Bank", "L", "SR", "2026-06-30", "NOT IN THE VOD", ""),
+                                               (2, "Bank", "W", "SR", "2026-06-30", "", ""),
+                                               (3, "Bank", "?", "SR", "2026-06-30", "", "")]
 
 
 def test_analysis_set_names(tmp_path):
