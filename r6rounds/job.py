@@ -242,6 +242,73 @@ def discard_video(fetched: Fetched, settings: JobSettings) -> None:
             pass
 
 
+def analysis_workers(cpus: int | None = None) -> int:
+    """Quantos vídeos analisar ao mesmo tempo.
+
+    Cada análise sozinha deixa boa parte do processador parada (o OCR usa 2
+    núcleos e espera pelo vídeo; o ffmpeg decodifica em paralelo). Com 6 núcleos
+    ou mais, duas análises juntas terminam a fila bem antes. Cada vídeo é
+    analisado do mesmo jeito: o resultado não muda.
+    """
+    cpus = cpus if cpus is not None else (os.cpu_count() or 2)
+    return 2 if cpus >= 6 else 1
+
+
+def run_queue(next_job, fetch, analyze, on_error, *, workers: int = 1) -> None:
+    """Roda a fila: um download por vez e até ``workers`` análises ao mesmo tempo.
+
+    ``next_job()`` dá o próximo item (None = acabou), ``fetch(job)`` baixa,
+    ``analyze(job, fetched, worker)`` analisa (``worker`` = 0, 1...: cada
+    análise usa o seu leitor de OCR) e ``on_error(job, exc)`` recebe o erro de
+    um vídeo (a fila segue). O download do próximo começa enquanto os outros
+    são analisados, mas no máximo um vídeo fica baixado esperando: no disco
+    ficam no máximo ``workers + 1`` vídeos.
+    """
+    import queue
+    import threading
+
+    workers = max(1, workers)
+    ready: queue.Queue = queue.Queue()
+    slots = threading.Semaphore(workers + 1)
+
+    def analysis(worker: int) -> None:
+        while True:
+            item = ready.get()
+            if item is None:
+                return
+            job, fetched = item
+            try:
+                analyze(job, fetched, worker)
+            except BaseException as exc:  # noqa: BLE001 - um vídeo com erro não para a fila
+                on_error(job, exc)
+            finally:
+                slots.release()
+
+    threads = [threading.Thread(target=analysis, args=(i,), daemon=True, name=f"r6rounds-analise-{i + 1}")
+               for i in range(workers)]
+    for thread in threads:
+        thread.start()
+    try:
+        while True:
+            slots.acquire()
+            job = next_job()
+            if job is None:
+                slots.release()
+                break
+            try:
+                fetched = fetch(job)
+            except BaseException as exc:  # noqa: BLE001
+                on_error(job, exc)
+                slots.release()
+                continue
+            ready.put((job, fetched))
+    finally:
+        for _ in threads:
+            ready.put(None)
+        for thread in threads:
+            thread.join()
+
+
 def run_job(item: str, reader, settings: JobSettings, *, log=print, on_progress=None) -> JobResult:
     return analyze_video(fetch_video(item, settings, log=log), reader, settings, log=log, on_progress=on_progress)
 

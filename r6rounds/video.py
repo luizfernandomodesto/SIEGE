@@ -228,6 +228,8 @@ class DownloadProgress:
             pct = int(100 * min(done, size) / size)
         if p["status"] == "finished":
             pct = 100
+            if not p["done"] and size:
+                done = size     # vídeo que já estava baixado: o yt-dlp não informa os bytes baixados
         amount = f"{done / 1e6:.0f} de {size / 1e6:.0f} MB" if size else f"{done / 1e6:.0f} MB"
         speed = f", {p['speed'] / 1e6:.1f} MB/s" if p["speed"] else ""
         if pct is None:

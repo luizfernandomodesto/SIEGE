@@ -240,7 +240,9 @@ necessário.
 1. Cole o link da live na tabela **Fila de vídeos** (ou clique em **Arquivo...**
    para um vídeo do computador). Para analisar vários, clique em
    **+ Adicionar vídeo** e cole o próximo link na linha nova; eles são
-   analisados um depois do outro (dá para adicionar mais enquanto a fila roda).
+   analisados em ordem (dá para adicionar mais enquanto a fila roda). Em PC com
+   6 núcleos ou mais, dois vídeos são analisados ao mesmo tempo e as linhas do
+   log levam o número do vídeo na fila (`[3] ...`).
    Cada linha mostra a situação (na fila, baixando, analisando, pronto, erro) e
    pode ter seu próprio trecho (início/fim). Um vídeo com erro não para a fila:
    clique em "Erro" para ver o motivo.
@@ -355,7 +357,12 @@ rodada; use `--apagar-video` para não guardar.
   round) e uma mudança que altere qualquer decisão não passa nos testes.
   O download baixa 4 pedaços do vídeo ao mesmo tempo (se falhar, tenta do jeito
   simples) e, na fila, o próximo vídeo já vai baixando enquanto o atual é
-  analisado. O log mostra o andamento do download (porcentagem, MB e
+  analisado. Em PC com 6 núcleos ou mais, a fila analisa **dois vídeos ao mesmo
+  tempo** (cada um com o seu leitor de OCR): uma análise sozinha deixa boa parte
+  do processador parada, e duas juntas terminam a fila ~1,5-2x mais rápido. Cada
+  vídeo é analisado do mesmo jeito (há um teste que roda duas análises juntas e
+  exige o resultado idêntico ao da análise sozinha). No disco ficam no máximo 3
+  vídeos baixados ao mesmo tempo (2 em análise + o próximo). O log mostra o andamento do download (porcentagem, MB e
   velocidade) e os avisos de pedaço que o YouTube recusou. Download que fica
   5 minutos sem receber nada é interrompido e tentado de novo do jeito simples;
   se parar de novo, o vídeo fica com erro e a fila segue. No fim do `resultado.txt` (e do log) aparece quanto tempo levou

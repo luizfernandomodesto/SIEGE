@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Fila mais rápida: dois vídeos analisados ao mesmo tempo** (em PC com 6 núcleos ou mais).
+  Uma análise sozinha deixa boa parte do processador parada; com duas juntas a fila termina
+  ~1,5-2x antes. O resultado de cada vídeo não muda: cada análise tem o seu leitor de OCR e um
+  teste exige que duas análises juntas saiam idênticas à análise sozinha.
+  - No log, cada linha leva o número do vídeo na fila (`[3] varredura 45%`), porque as linhas
+    dos dois vídeos (e do download do próximo) se misturam.
+  - A barra de baixo mostra os dois: "Analisando 2 vídeos de 27: vídeo 3 45%, vídeo 4 12%".
+  - No disco ficam até 3 vídeos baixados (2 em análise + o próximo, que já vai baixando).
+  - Em PC com menos de 6 núcleos continua um vídeo por vez.
+- Vídeo que já estava baixado não mostra mais "100% (0 de 4920 MB)" no log.
+
+### Versão 0.12.4
+
 - **Mais abreviações de times:** CAG = CYCLOPS e DZ ACAD = DARKZERO ACADEMY (o gabarito com
   "Cyclops" e "DarkZero AC" agora é encontrado). Os vídeos já analisados são conferidos de novo
   na planilha geral.

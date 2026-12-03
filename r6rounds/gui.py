@@ -97,7 +97,8 @@ class App:
         self.queue: queue.Queue = queue.Queue()     # mensagens do trabalho -> janela
         self.jobs: queue.Queue = queue.Queue()      # janela -> trabalho (próximo vídeo)
         self.worker: threading.Thread | None = None
-        self.reader = None
+        self.readers: list = []                     # leitores de OCR (um por análise ao mesmo tempo)
+        self.analyzing: dict[int, tuple[float, str]] = {}   # linha -> (%, etapa) das análises em andamento
         self.rows: list[QueueRow] = []
         self.next_row_id = 1
         self.cookies_path: str | None = None
@@ -662,27 +663,34 @@ class App:
             self.queue.put(("queue_done", None))
 
     def _work(self) -> None:
-        from concurrent.futures import ThreadPoolExecutor
-
         from .analyze import Options
-        from .job import JobSettings, analyze_video, default_output_dir, explain_error, fetch_video, finish_video
+        from .banner import BannerReader
+        from .job import (
+            JobSettings, analysis_workers, analyze_video, default_output_dir, explain_error, fetch_video,
+            finish_video, run_queue,
+        )
 
+        workers = analysis_workers()
         try:
-            if self.reader is None:
+            # um leitor de OCR para cada análise que roda ao mesmo tempo
+            while len(self.readers) < workers:
                 self.queue.put(("status", "Carregando o leitor de texto (OCR)..."))
-                from .banner import BannerReader
-
-                self.reader = BannerReader()
+                self.readers.append(BannerReader())
         except BaseException as exc:  # noqa: BLE001
             self.log(traceback.format_exc())
             self.queue.put(("fatal", explain_error(exc)))
             return
+        if workers > 1:
+            self.log(f"Analisando até {workers} vídeos ao mesmo tempo ({os.cpu_count()} núcleos no processador).")
+        first: list[dict] = []
+        sheets = threading.Lock()      # planilha geral: um vídeo de cada vez
+
         def settings_for(job: dict) -> JobSettings:
             return JobSettings(
                 browser=job["browser"], cookies=job["cookies"], max_height=job["quality"],
                 delete_video=job["delete_video"],
                 # o yt-dlp se atualiza só no primeiro download da fila
-                update_ytdlp=job is first_job,
+                update_ytdlp=job is first[0],
                 output_dir=Path(job["output_dir"]),
                 results_root=default_output_dir(),
                 japan=job["japan"],
@@ -691,50 +699,40 @@ class App:
 
         def next_job() -> dict | None:
             self.queue.put(("next_job", None))
-            return self.jobs.get()
+            job = self.jobs.get()
+            if job is not None and not first:
+                first.append(job)
+            return job
 
         def fetch(job: dict):
             log = self.row_log(job["row"])
             log(f"\n=== {job['link']} ===")
             return fetch_video(job["link"], settings_for(job), log=log)
 
-        # O download do vídeo seguinte da fila acontece enquanto o atual é analisado
-        # (um baixa pela internet, o outro usa o processador).
-        downloader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="r6rounds-download")
-        first_job = job = next_job()
-        future = downloader.submit(fetch, job) if job is not None else None
-        while job is not None:
-            try:
-                fetched = future.result()
-            except BaseException as exc:  # noqa: BLE001 - um vídeo com erro não para a fila
-                self.log(traceback.format_exc())
-                self.queue.put(("row_error", (job["row"], explain_error(exc))))
-                job = next_job()
-                future = downloader.submit(fetch, job) if job is not None else None
-                continue
-            following = next_job()
-            following_future = downloader.submit(fetch, following) if following is not None else None
-
+        def analyze(job: dict, fetched, worker: int) -> None:
             def on_progress(pct: float, label: str, row_id=job["row"]) -> None:
                 self.queue.put(("progress", (row_id, pct, label)))
 
-            try:
-                result = analyze_video(fetched, self.reader, settings_for(job), log=self.row_log(job["row"]),
-                                       on_progress=on_progress)
-                # Só agora, com a análise pronta, a planilha de gabaritos é lida e comparada
-                # (e as planilhas ganham a coluna Gabarito).
-                finish_video(result, settings_for(job), job["answers_file"], log=self.log)
-                self.queue.put(("row_done", (job["row"], result)))
-            except BaseException as exc:  # noqa: BLE001
-                self.log(traceback.format_exc())
-                self.queue.put(("row_error", (job["row"], explain_error(exc))))
-            job, future = following, following_future
-        downloader.shutdown(wait=True)
+            result = analyze_video(fetched, self.readers[worker], settings_for(job), log=self.row_log(job["row"]),
+                                   on_progress=on_progress)
+            # Só agora, com a análise pronta, a planilha de gabaritos é lida e comparada
+            # (e as planilhas ganham a coluna Gabarito).
+            with sheets:
+                finish_video(result, settings_for(job), job["answers_file"], log=self.row_log(job["row"]))
+            self.queue.put(("row_done", (job["row"], result)))
+
+        def on_error(job: dict, exc: BaseException) -> None:
+            self.log(traceback.format_exc() if exc.__traceback__ else str(exc))
+            self.queue.put(("row_error", (job["row"], explain_error(exc))))
+
+        # O download do vídeo seguinte acontece enquanto os outros são analisados
+        # (um baixa pela internet, os outros usam o processador).
+        run_queue(next_job, fetch, analyze, on_error, workers=workers)
 
     def row_log(self, row_id: int):
         """Log de um vídeo da fila: o andamento do download vai para a linha dele."""
         def log(text: str) -> None:
-            self.queue.put(("log", text))
+            self.queue.put(("row_log", (row_id, text)))
             label = download_label(text)
             if label:
                 self.queue.put(("row_status", (row_id, label)))
@@ -743,11 +741,32 @@ class App:
     def _row(self, row_id: int) -> QueueRow | None:
         return next((r for r in self.rows if r.id == row_id), None)
 
+    def _show_analyzing(self) -> None:
+        """Barra de baixo: o vídeo em análise (ou os vídeos, quando são dois ao mesmo tempo)."""
+        running = [(self._row(row_id), pct, word) for row_id, (pct, word) in self.analyzing.items()]
+        running = [(row, pct, word) for row, pct, word in running if row is not None and row.state == RUNNING]
+        if not running:
+            return
+        if len(running) == 1:
+            row, pct, word = running[0]
+            self.status.set(f"Vídeo {self.rows.index(row) + 1} de {len(self.rows)}: {word.lower()}... {pct:.0f}%")
+        else:
+            parts = [f"vídeo {self.rows.index(row) + 1} {pct:.0f}%" for row, pct, _ in running]
+            self.status.set(f"Analisando {len(running)} vídeos de {len(self.rows)}: " + ", ".join(parts))
+        self.progress.configure(value=sum(pct for _, pct, _ in running) / len(running))
+
     def poll(self) -> None:
         try:
             while True:
                 kind, data = self.queue.get_nowait()
-                if kind == "log":
+                if kind in ("log", "row_log"):
+                    if kind == "row_log":
+                        # cada linha com o número do vídeo na fila: com o download do próximo
+                        # e duas análises ao mesmo tempo, as linhas de vídeos diferentes se misturam
+                        row_id, data = data
+                        row = self._row(row_id)
+                        tag = f"[{self.rows.index(row) + 1}] " if row is not None else ""
+                        data = "\n".join(tag + line if line.strip() else line for line in data.rstrip().split("\n"))
                     self.log_box.configure(state="normal")
                     self.log_box.insert("end", data.rstrip() + "\n")
                     self.log_box.see("end")
@@ -767,11 +786,11 @@ class App:
                     word = {"varredura": "Analisando", "lobby": "Procurando lobby"}.get(label, "Reanalisando")
                     if row is not None:
                         row.status.set(f"{word} {pct:.0f}%")
-                        position = self.rows.index(row) + 1
-                        self.status.set(f"Vídeo {position} de {len(self.rows)}: {word.lower()}... {pct:.0f}%")
-                    self.progress.configure(value=pct)
+                        self.analyzing[row_id] = (pct, word)
+                        self._show_analyzing()
                 elif kind == "row_done":
                     row_id, result = data
+                    self.analyzing.pop(row_id, None)
                     row = self._row(row_id)
                     if row is not None:
                         row.result = result
@@ -779,11 +798,13 @@ class App:
                         self.show_result(row, result)
                 elif kind == "row_error":
                     row_id, message = data
+                    self.analyzing.pop(row_id, None)
                     row = self._row(row_id)
                     if row is not None:
                         row.error = message
                         self.set_row_state(row, FAILED)
                 elif kind == "queue_done":
+                    self.analyzing.clear()
                     self.run_button.configure(state="normal")
                     self.set_entry.configure(state="normal")
                     self.progress.configure(value=100)

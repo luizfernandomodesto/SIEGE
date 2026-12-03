@@ -27,7 +27,7 @@ jobs:
       matrix:
         grupo:
           - nome: vídeo POV única
-            args: tests/test_end_to_end.py::test_single_pov_vod
+            args: tests/test_end_to_end.py::test_single_pov_vod tests/test_end_to_end.py::test_two_analyses_at_once_give_the_same_result
           - nome: vídeo grade
             args: tests/test_end_to_end.py::test_discord_grid_live_with_three_matches
           - nome: vídeo quadro-chave 5 s

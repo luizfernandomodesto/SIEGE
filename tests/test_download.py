@@ -186,6 +186,13 @@ def test_progress_from_fragments_or_total_size():
     assert pct == 100
 
 
+def test_video_already_downloaded_shows_its_size():
+    # O yt-dlp acha o vídeo já baixado: "terminou" sem bytes baixados. Antes saía "100% (0 de 4920 MB)".
+    pct, text = video.DownloadProgress.describe(video.DownloadProgress.parse(_progress("NA", total=4920e6,
+                                                                                     status="finished")))
+    assert pct == 100 and text.strip() == "baixando... 100% (4920 de 4920 MB)"
+
+
 def test_progress_is_logged_every_10_percent_or_every_30_seconds():
     logs = []
     progress = video.DownloadProgress(logs.append)

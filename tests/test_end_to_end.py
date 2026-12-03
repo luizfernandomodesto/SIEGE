@@ -66,3 +66,25 @@ def test_grid_live_with_keyframes_every_5_s(tmp_path, reader):
     assert any("decodificando o vídeo inteiro" in line for line in logs)
     assert [m.letters for m in maps] == [p for _, p in make_grid_video.MATCHES]
     golden.check("grid_3_matches_keyframes_5s", maps)
+
+
+def test_two_analyses_at_once_give_the_same_result(tmp_path, reader):
+    """A fila analisa dois vídeos ao mesmo tempo (cada um com o seu leitor de OCR):
+    cada análise tem que sair idêntica à feita sozinha, decisão por decisão."""
+    import threading
+
+    video = tmp_path / "vod.mp4"
+    make_synthetic_video.main(str(video))
+    source = VideoSource(path=video, title="sintetico")
+    alone = golden.fingerprint(scan(source, reader, Options(), log=lambda *_: None))
+    results = {}
+
+    def run(name, r):
+        results[name] = golden.fingerprint(scan(source, r, Options(), log=lambda *_: None))
+
+    threads = [threading.Thread(target=run, args=(name, r)) for name, r in (("a", reader), ("b", BannerReader()))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results["a"] == alone and results["b"] == alone
