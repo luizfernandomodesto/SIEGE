@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -734,12 +735,9 @@ class App:
         """Log de um vídeo da fila: o andamento do download vai para a linha dele."""
         def log(text: str) -> None:
             self.queue.put(("log", text))
-            stripped = text.strip()
-            if stripped.startswith("baixando"):
-                pct = stripped.split("...")[-1].split("%")[0].strip()
-                self.queue.put(("row_status", (row_id, f"Baixando {pct}%")))
-            elif stripped.startswith("download concluído"):
-                self.queue.put(("row_status", (row_id, "Baixado, na fila")))
+            label = download_label(text)
+            if label:
+                self.queue.put(("row_status", (row_id, label)))
         return log
 
     def _row(self, row_id: int) -> QueueRow | None:
@@ -976,6 +974,21 @@ class App:
             ttk.Label(buttons, text=f"{review} round(s) com '?': confira no relatório",
                       style="Err.TLabel").pack(side="left", padx=(12, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
+
+
+def download_label(text: str) -> str | None:
+    """Situação da linha da fila a partir de uma linha do log do download (None: não muda)."""
+    stripped = text.strip()
+    if stripped.startswith("baixando"):
+        # "baixando... 23% (850 de 3700 MB, 12.0 MB/s)" ou "baixando... 850 MB, 12.0 MB/s"
+        pct = re.search(r"(\d+)%", stripped)
+        size = re.search(r"\.\.\.\s*(\d+) MB", stripped)
+        return f"Baixando {pct.group(1)}%" if pct else f"Baixando {size.group(1)} MB" if size else "Baixando"
+    if stripped.startswith("O download rápido falhou"):
+        return "Baixando de novo"
+    if stripped.startswith("download concluído"):
+        return "Baixado, na fila"
+    return None
 
 
 class Tooltip:

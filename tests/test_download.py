@@ -154,3 +154,125 @@ def test_downloaded_video_is_deleted_even_if_analysis_fails(monkeypatch, tmp_pat
     with pytest.raises(RuntimeError):
         job.run_job("https://youtu.be/v", None, settings, log=lambda *_: None)
     assert not video.exists()
+
+
+# ---------------------------------------------------------------- andamento e download parado
+
+import sys  # noqa: E402
+import textwrap  # noqa: E402
+
+
+def _progress(done, total="NA", estimate="NA", speed="NA", index="NA", count="NA", status="downloading"):
+    return f"{done} {total} {estimate} {speed} {index} {count} {status}"
+
+
+def test_progress_never_shows_a_fake_100_percent():
+    # Começo de um download em que o yt-dlp ainda não sabe o tamanho: a estimativa
+    # é igual ao que já baixou. Antes aparecia "100% de 0 MB" e não mudava mais.
+    pct, text = video.DownloadProgress.describe(video.DownloadProgress.parse(_progress(350000, estimate=350000)))
+    assert pct is None and "100%" not in text and "0 MB" in text
+    pct, text = video.DownloadProgress.describe(
+        video.DownloadProgress.parse(_progress(850e6, estimate=850e6, speed=12e6)))
+    assert pct is None and text.strip() == "baixando... 850 MB, 12.0 MB/s"
+
+
+def test_progress_from_fragments_or_total_size():
+    pct, text = video.DownloadProgress.describe(
+        video.DownloadProgress.parse(_progress(900e6, estimate=920e6, speed=8.5e6, index=230, count=1000)))
+    assert pct == 23 and text.strip() == "baixando... 23% (900 de 920 MB, 8.5 MB/s)"
+    pct, text = video.DownloadProgress.describe(video.DownloadProgress.parse(_progress(1850e6, total=3700e6)))
+    assert pct == 50 and text.strip() == "baixando... 50% (1850 de 3700 MB)"
+    pct, _ = video.DownloadProgress.describe(video.DownloadProgress.parse(_progress(5e6, status="finished")))
+    assert pct == 100
+
+
+def test_progress_is_logged_every_10_percent_or_every_30_seconds():
+    logs = []
+    progress = video.DownloadProgress(logs.append)
+    progress.update(_progress(1e6, estimate=1e6), now=0)          # tamanho desconhecido: só MB
+    progress.update(_progress(2e6, estimate=2e6), now=10)         # 10 s depois: não repete
+    progress.update(_progress(9e6, estimate=9e6), now=31)         # 30 s depois: escreve de novo
+    progress.update(_progress(10e6, index=5, count=100), now=32)  # primeira porcentagem
+    progress.update(_progress(11e6, index=9, count=100), now=33)
+    progress.update(_progress(30e6, index=15, count=100), now=34)
+    assert [line.strip() for line in logs] == ["baixando... 1 MB", "baixando... 9 MB", "baixando... 5% (10 MB)",
+                                               "baixando... 15% (30 MB)"]
+
+
+def test_retry_warnings_show_up_in_the_log_at_most_once_a_minute():
+    logs = []
+    progress = video.DownloadProgress(logs.append)
+    retry = "[download] Got error: HTTP Error 403: Forbidden. Retrying fragment 12 (1/10)..."
+    for t in (0, 20, 59, 61):
+        progress.warning(retry, now=t)
+    progress.warning("[youtube] Extracting URL: https://youtu.be/x", now=200)
+    assert len(logs) == 2 and all("aviso do download" in line and "403" in line for line in logs)
+
+
+def _fake_ytdlp(tmp_path, monkeypatch, body: str):
+    script = tmp_path / "fake_ytdlp.py"
+    script.write_text(textwrap.dedent(body), encoding="utf-8")
+    monkeypatch.setattr(video, "ytdlp_command", lambda: [sys.executable, str(script)])
+
+
+@pytest.mark.parametrize("body", [
+    # nada chega do yt-dlp
+    """
+    import time
+    print("R6META x\\thttps://youtu.be/x\\t\\t\\t\\t\\tpartida", flush=True)
+    time.sleep(60)
+    """,
+    # o yt-dlp continua mandando andamento, mas sem nenhum byte novo
+    """
+    import time
+    print("R6META x\\thttps://youtu.be/x\\t\\t\\t\\t\\tpartida", flush=True)
+    for _ in range(600):
+        print("R6PROG 5000000 NA 5000000 NA 3 1000 downloading", flush=True)
+        time.sleep(0.1)
+    """,
+])
+def test_stalled_download_is_stopped(tmp_path, monkeypatch, body):
+    import time
+
+    _fake_ytdlp(tmp_path, monkeypatch, body)
+    monkeypatch.setattr(video, "STALL_S", 1.5)
+    monkeypatch.setattr(video, "_POLL_S", 0.2)
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="parado"):
+        video.download("https://youtu.be/x", tmp_path / "videos", log=lambda *_: None, update=False)
+    assert time.monotonic() - t0 < 20
+    # não é erro de login: o programa tenta de novo com o download simples
+    assert not job._needs_login(RuntimeError("o download ficou parado por 5 min"))
+
+
+def test_slow_download_that_keeps_moving_is_not_stopped(tmp_path, monkeypatch):
+    # devagar, mas sempre com bytes novos; e a etapa final (juntar o arquivo) pode demorar
+    out = tmp_path / "videos" / "x_720p.mp4"
+    _fake_ytdlp(tmp_path, monkeypatch, f"""
+    import pathlib, time
+    print("R6META x\\thttps://youtu.be/x\\t\\t\\t\\t20250622\\tpartida", flush=True)
+    for i in range(1, 11):
+        print(f"R6PROG {{i * 1000000}} NA {{i * 1000000}} 1000000 {{i}} 10 downloading", flush=True)
+        time.sleep(0.4)
+    print("R6PROG 10000000 10000000 NA NA 10 10 finished", flush=True)
+    print("[FixupM3u8] Fixing MPEG-TS in MP4 container", flush=True)
+    time.sleep(2.5)
+    pathlib.Path({str(out)!r}).write_bytes(b"x")
+    print("R6FILE " + {str(out)!r}, flush=True)
+    """)
+    monkeypatch.setattr(video, "STALL_S", 1.5)
+    monkeypatch.setattr(video, "_POLL_S", 0.2)
+    logs = []
+    source = video.download("https://youtu.be/x", tmp_path / "videos", log=logs.append, update=False)
+    assert source.path == out and source.date == "2025-06-22"
+    assert any("100%" in line for line in logs) and any("download concluído" in line for line in logs)
+
+
+def test_queue_row_shows_download_progress():
+    gui = pytest.importorskip("r6rounds.gui")
+    assert gui.download_label("  baixando... 23% (850 de 3700 MB, 12.0 MB/s)") == "Baixando 23%"
+    assert gui.download_label("  baixando... 850 MB, 12.0 MB/s") == "Baixando 850 MB"
+    assert gui.download_label("O download rápido falhou (o download ficou parado por 5 min); tentando o "
+                              "download simples...") == "Baixando de novo"
+    assert gui.download_label("  download concluído.") == "Baixado, na fila"
+    assert gui.download_label("  aviso do download: Got error: HTTP Error 403") is None

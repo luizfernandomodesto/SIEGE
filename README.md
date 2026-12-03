@@ -323,7 +323,10 @@ rodada; use `--apagar-video` para não guardar.
   round) e uma mudança que altere qualquer decisão não passa nos testes.
   O download baixa 4 pedaços do vídeo ao mesmo tempo (se falhar, tenta do jeito
   simples) e, na fila, o próximo vídeo já vai baixando enquanto o atual é
-  analisado. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
+  analisado. O log mostra o andamento do download (porcentagem, MB e
+  velocidade) e os avisos de pedaço que o YouTube recusou. Download que fica
+  5 minutos sem receber nada é interrompido e tentado de novo do jeito simples;
+  se parar de novo, o vídeo fica com erro e a fila segue. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
   cada etapa e quantas leituras de texto foram feitas.
   Para forçar a decodificação de todos os quadros: `--decodificar-tudo`.
 - Enquanto a fila roda, o Windows não entra em suspensão automática (a tela

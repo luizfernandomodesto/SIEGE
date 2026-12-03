@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Andamento do download corrigido.** Em alguns vídeos a linha da fila ficava parada em
+  "Baixando 100%" (log "100% de 0 MB") logo no começo, embora o download continuasse: o
+  YouTube ainda não tinha informado o tamanho do vídeo. Agora a porcentagem vem dos pedaços
+  já baixados e, enquanto o tamanho não é conhecido, aparecem os MB baixados
+  ("Baixando 850 MB"). O log mostra também a velocidade, é atualizado pelo menos a cada 30 s
+  e mostra quando o YouTube recusa um pedaço e o programa tenta de novo.
+- **Download parado não trava mais a fila.** Se o download ficar 5 minutos sem receber nada,
+  ele é interrompido e tentado de novo do jeito simples (a linha mostra "Baixando de novo").
+  Se parar de novo, o vídeo fica com erro e a fila segue para o próximo.
+
+### Versão 0.12.0
+
 - **Placar final da partida.** Na última linha de cada partida, a coluna **Placar final** mostra o
   resultado na visão do seu time: vitórias x derrotas ("5x7" = perdeu de 7 a 5). Se sobrou round
   com "?", aparece junto ("6x5 (1 ?)").

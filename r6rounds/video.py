@@ -8,6 +8,7 @@ import queue
 import re
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -20,6 +21,12 @@ from .tools import deno_exe, ffmpeg_exe, hidden, update_ytdlp, ytdlp_command
 # ocupar. Grande o bastante para o ffmpeg seguir decodificando durante uma
 # rajada de leituras de texto (720p: ~2,8 MB por quadro, ~90 quadros).
 PREFETCH_BYTES = 256 * 1024 * 1024
+
+# Download parado: nenhum byte novo por este tempo (rede caiu, YouTube recusando
+# os pedaços...). O yt-dlp é encerrado e o download é tentado de novo do jeito
+# simples; se parar de novo, o vídeo dá erro e a fila segue.
+STALL_S = 300.0
+_POLL_S = 5.0          # de quanto em quanto tempo confere se parou (sem linhas novas do yt-dlp)
 
 # Horário do Japão (UTC+9, sem horário de verão): data das lives marcadas "Japão".
 JAPAN_TZ = datetime.timezone(datetime.timedelta(hours=9), "JST")
@@ -102,7 +109,8 @@ def download(
         "--print", "after_move:R6FILE %(filepath)s",
         "--no-simulate",
         "--progress-template",
-        "download:R6PROG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
+        "download:R6PROG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s"
+        " %(progress.speed)s %(progress.fragment_index)s %(progress.fragment_count)s %(progress.status)s",
     ]
     if fast:
         # Trata o vídeo do YouTube como uma lista de pedaços (cada um um trecho do
@@ -119,11 +127,28 @@ def download(
 
     meta: dict = {}
     errors: list[str] = []
-    last_pct = -10
+    progress = DownloadProgress(log)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace", **hidden())
-    for raw in proc.stdout:
+    # As linhas do yt-dlp chegam por uma thread: assim dá para perceber download parado.
+    lines: queue.Queue = queue.Queue()
+
+    def pump() -> None:
+        for raw in proc.stdout:
+            lines.put(raw)
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True, name="r6rounds-ytdlp").start()
+    last_bytes, last_change, watching = 0.0, time.monotonic(), True
+    while True:
+        try:
+            raw = lines.get(timeout=_POLL_S)
+        except queue.Empty:
+            raw = ""
+        if raw is None:
+            break
         line = raw.rstrip("\r\n")
+        now = time.monotonic()
         if line.startswith("R6META "):
             vid, page, rel_ts, up_ts, released, uploaded, title = (line[7:].split("\t", 6) + [""] * 6)[:7]
             meta.update(id=vid, page=page, title=title,
@@ -132,18 +157,24 @@ def download(
         elif line.startswith("R6FILE "):
             meta["file"] = line[7:].strip()
         elif line.startswith("R6PROG "):
-            nums = [_to_float(x) for x in line[7:].split()]
-            done = nums[0] if nums else None
-            total = next((n for n in nums[1:] if n), None)
-            if done is not None and total:
-                pct = int(done * 100 / total)
-                if pct >= last_pct + 10:
-                    last_pct = pct
-                    log(f"  baixando... {pct}% de {total / 1e6:.0f} MB")
+            done, finished = progress.update(line[7:], now)
+            if done > last_bytes:
+                last_bytes, last_change = done, now
+            if finished:
+                watching = False          # depois disso o yt-dlp só junta/ajusta o arquivo
         elif line.startswith("ERROR"):
             errors.append(line)
         elif "has already been downloaded" in line:
             log("  vídeo já baixado antes, reaproveitando.")
+        elif line.startswith(("[Fixup", "[Merger", "[ffmpeg]", "[VideoConvertor]", "[MoveFiles]")):
+            watching = False
+        elif line:
+            progress.warning(line, now)
+        if watching and now - last_change > STALL_S:
+            proc.kill()
+            proc.wait()
+            raise RuntimeError(f"o download ficou parado por {STALL_S / 60:.0f} min "
+                               f"(nenhum dado novo do YouTube; {last_bytes / 1e6:.0f} MB baixados)")
     code = proc.wait()
     if code != 0 or "file" not in meta:
         raise RuntimeError(errors[-1] if errors else f"yt-dlp terminou com erro (código {code})")
@@ -156,6 +187,70 @@ def download(
         page_url=meta.get("page") or url,
         date=meta.get("date"),
     )
+
+
+class DownloadProgress:
+    """Andamento do download no log: porcentagem (pelos pedaços do vídeo, quando o
+    tamanho total ainda não é conhecido), MB baixados e velocidade.
+
+    Escreve a cada 10 pontos de porcentagem ou a cada 30 s, o que vier antes, e
+    nunca fica parado num "100%" falso: quando o yt-dlp ainda não sabe o tamanho
+    total, mostra só os MB baixados."""
+
+    EVERY_S = 30.0
+    WARN_EVERY_S = 60.0
+    _WARN_WORDS = ("Got error", "Retrying", "HTTP Error", "Unable to download fragment", "skipping fragment",
+                   "fragment not found")
+
+    def __init__(self, log):
+        self.log = log
+        self.last_pct: int | None = None
+        self.last_t = float("-inf")
+        self.last_warn_t = float("-inf")
+
+    @staticmethod
+    def parse(fields: str) -> dict:
+        names = ("done", "total", "estimate", "speed", "frag_index", "frag_count", "status")
+        values = (fields.split() + ["NA"] * len(names))[:len(names)]
+        out = {name: _to_float(v) for name, v in zip(names[:-1], values[:-1])}
+        out["status"] = values[-1]
+        return out
+
+    @staticmethod
+    def describe(p: dict) -> tuple[int | None, str]:
+        """(porcentagem ou None, texto para o log)."""
+        done = p["done"] or 0.0
+        size = p["total"] or (p["estimate"] if p["estimate"] and p["estimate"] > done * 1.02 else None)
+        pct = None
+        if p["frag_count"] and p["frag_count"] > 1 and p["frag_index"] is not None:
+            pct = int(100 * min(p["frag_index"], p["frag_count"]) / p["frag_count"])
+        elif size:
+            pct = int(100 * min(done, size) / size)
+        if p["status"] == "finished":
+            pct = 100
+        amount = f"{done / 1e6:.0f} de {size / 1e6:.0f} MB" if size else f"{done / 1e6:.0f} MB"
+        speed = f", {p['speed'] / 1e6:.1f} MB/s" if p["speed"] else ""
+        if pct is None:
+            return None, f"  baixando... {amount}{speed}"
+        return pct, f"  baixando... {pct}% ({amount}{speed})"
+
+    def update(self, fields: str, now: float) -> tuple[float, bool]:
+        """Uma linha de andamento do yt-dlp. Devolve (bytes baixados, terminou)."""
+        p = self.parse(fields)
+        pct, text = self.describe(p)
+        moved = pct is not None and (self.last_pct is None or abs(pct - self.last_pct) >= 10)
+        if moved or now - self.last_t >= self.EVERY_S:
+            self.log(text)
+            self.last_t = now
+            if pct is not None:
+                self.last_pct = pct
+        return p["done"] or 0.0, p["status"] == "finished"
+
+    def warning(self, line: str, now: float) -> None:
+        """Avisos de pedaço que falhou/nova tentativa: no log (no máximo 1 por minuto), para não parecer travado."""
+        if any(w in line for w in self._WARN_WORDS) and now - self.last_warn_t >= self.WARN_EVERY_S:
+            self.last_warn_t = now
+            self.log(f"  aviso do download: {line.strip()[:160]}")
 
 
 def video_date(title: str, timestamp: float | None = None, yyyymmdd: str | None = None, *,
