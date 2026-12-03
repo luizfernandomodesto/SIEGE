@@ -108,9 +108,10 @@ gabarito da DarkZero Academy.
 | FLC | FALCONS |
 | TL | TEAM LIQUID |
 | DZ | DARKZERO |
-| DZ AC | DARKZERO ACADEMY (ou DarkZero AC) |
+| DZ AC, DZ ACAD | DARKZERO ACADEMY (ou DarkZero AC) |
 | OL | OUTLAST |
 | FX | FLUXO |
+| CAG | CYCLOPS |
 
 A planilha é lida só depois da
 análise, para comparar: ela nunca entra na análise.

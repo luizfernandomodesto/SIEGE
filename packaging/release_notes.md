@@ -1,5 +1,11 @@
 ## Novidades nesta versão
 
+- **Mais abreviações de times:** CAG = CYCLOPS e DZ ACAD = DARKZERO ACADEMY (o gabarito com
+  "Cyclops" e "DarkZero AC" agora é encontrado). Os vídeos já analisados são conferidos de novo
+  na planilha geral.
+
+### Versão 0.12.3
+
 - **Remake só da 2ª metade com o placar recriado errado** (SR 6/30, Fortress). Depois de 9
   rounds o time saiu, e o jogo novo voltou direto no "ROUND 4" (= round 10), mas o adversário
   recriou a partida com 1-2 em vez de 2-1. O programa não reconheceu o remake da 2ª metade

@@ -246,7 +246,7 @@ from r6rounds.report import opponent_name  # noqa: E402
     ("C9", "CLOUD9"), ("WC", "WILDCARD"), ("FLC", "FALCONS"), ("TL", "TEAM LIQUID"), ("DZ", "DARKZERO"),
     ("DZ AC", "DARKZERO ACADEMY"), ("dz ac", "DARKZERO ACADEMY"), ("OL", "OUTLAST"), ("FX", "FLUXO"),
     ("Shopify Rebellion", "SHOPIFY"), ("Cloud 9", "CLOUD9"), ("DarkZero AC", "DARKZERO ACADEMY"),
-    ("Five Fears", "FIVE FEARS"),
+    ("Five Fears", "FIVE FEARS"), ("CAG", "CYCLOPS"), ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO ACADEMY"),
 ])
 def test_team_abbreviations_from_the_analyst(short, team):
     assert known_team(short) == team
@@ -259,6 +259,10 @@ def test_team_abbreviations_in_titles_become_full_names():
     assert opponent_name("DZ AC 7/2") == "DARKZERO ACADEMY"
     assert opponent_name("faze 11-4") == "faze"                     # time que não está na lista: como veio
     assert opponent_score("FF", "Packer") == 3.0 and opponent_score("5F", "Five Fears") == 3.0
+    # títulos reais de junho: o gabarito escreve "Cyclops", "DarkZero AC" e "Shopify"
+    assert opponent_name("CAG 6/14") == opponent_name("vs CAG 6/28") == "CYCLOPS"
+    assert opponent_score(opponent_name("DZ ACAD 6/11"), "DarkZero AC") == 3.0
+    assert opponent_score(opponent_name("SR 6/22"), "Shopify") == 3.0
 
 
 def test_known_teams_never_match_another_known_team():
