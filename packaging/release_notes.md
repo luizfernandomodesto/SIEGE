@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Round que está no vídeo não sai mais como "NOT IN THE VOD"** (SR 6/30, Bank). O vídeo
+  começa no round 1, mas o banner "LOST ROUND 1" (3:32) não foi lido; o resultado (L) veio do
+  placar, e o programa supôs que o round 1 era de antes da gravação. Agora, se um placar lido no
+  vídeo mostra o round ainda por jogar (o TAB 0-0 em 3:24), o round está no vídeo: a observação
+  fica "banner não encontrado no vídeo" e não aparece NOT IN THE VOD na planilha.
+- **Segunda procura pelo banner que faltou.** Round decidido só pelo placar (sem banner) ganha
+  uma procura curta no minuto antes da tela "ROUND N+1", onde o banner dele costuma estar.
+- Os testes das lives conferidas agora cobram também quais rounds são NOT IN THE VOD. A SR 6/30
+  entrou com as leituras reais (com o remake do Fortress), cobrando o Bank sem NOT IN THE VOD.
+
+### Versão 0.13.2
+
 - **Time com letras soltas depois no título.** O título "x 5f dbnhdbhcbhb" não achava o
   gabarito da Five Fears: o adversário saía "5f dbnhdbhcbhb". Agora, se o nome não é de um time
   da lista mas começa com um ("5f ..."), vale o time da lista. Se a palavra seguinte for de outro

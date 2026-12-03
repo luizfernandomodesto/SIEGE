@@ -197,6 +197,13 @@ coluna Observação (o Resultado continua só com a letra), para ficar claro que
 não estão no vídeo; no botão "Copiar" de um mapa (uma coluna só) vai do lado da
 letra (`L NOT IN THE VOD`); na janela aparecem com `*`.
 
+Round sem banner no começo do mapa só é "NOT IN THE VOD" se nada no vídeo mostrar
+esse round ainda por jogar. Se um placar lido mostra o round N ainda não jogado
+(ex.: TAB 0-0 antes do "LOST ROUND 1" que não foi lido), o round está no vídeo:
+o resultado vem do placar e a observação fica "banner não encontrado no vídeo".
+Round decidido pelo placar sem banner também ganha uma segunda procura curta pelo
+banner, no minuto antes da tela "ROUND N+1".
+
 **As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
 número do banner e pela soma do placar, não pelo horário de cada tela.
 

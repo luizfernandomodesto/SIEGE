@@ -30,7 +30,6 @@ CASES = Path(__file__).parent / "lives_reais"
 # Mapas que a execução errou (o certo está em test_rounds.py).
 WRONG_IN_THAT_RUN = {
     "5f_6_8": {"Lair"},        # highlight no lobby (corrigido na 0.13.1)
-    "sr_6_30": {"Fortress"},   # remake da 2ª metade com placar recriado errado (corrigido na 0.12.3)
 }
 
 
@@ -54,7 +53,8 @@ def _from_csv(path: Path):
         played = [r for r in rs if not r["resultado"].startswith("descartado")]
         times = [float(r["segundos"]) for r in rs if r["segundos"]]
         spans.append((min(times), max(times)))
-        truth.append((name, "".join(r["resultado"] for r in played)))
+        not_in_vod = [n for n, r in enumerate(played, start=1) if "início da partida" in r["observacoes"]]
+        truth.append((name, "".join(r["resultado"] for r in played), not_in_vod))
         letters = ""
         for i, r in enumerate(rs):
             discarded = r["resultado"].startswith("descartado")
@@ -95,6 +95,10 @@ def _from_csv(path: Path):
     return truth, dets, scores, lobbies
 
 
+def _not_in_vod(match) -> list[int]:
+    return [n for n, ev in enumerate(match.rounds, start=1) if ev.before_recording]
+
+
 CSV_CASES = sorted(CASES.glob("*.csv"))
 JSON_CASES = sorted(CASES.glob("*.json.gz"))
 
@@ -103,14 +107,18 @@ JSON_CASES = sorted(CASES.glob("*.json.gz"))
 def test_confirmed_live_from_its_rounds_csv(path):
     truth, dets, scores, lobbies = _from_csv(path)
     maps = build_rounds(dets, scores, max_rounds=12, lobbies=lobbies)
-    assert [(m.name, m.letters) for m in maps] == truth
+    assert [(m.name, m.letters, _not_in_vod(m)) for m in maps] == truth
 
 
 @pytest.mark.parametrize("path", JSON_CASES, ids=[p.name.split(".")[0] for p in JSON_CASES])
 def test_confirmed_live_from_its_readings(path):
     data = readings.load(path)
     maps = readings.replay(data)
-    assert [{"nome": m.name or "", "resultado": m.letters} for m in maps] == data["conferido"]
+    expected = data["conferido"]
+    got = [{"nome": m.name or "", "resultado": m.letters, "fora_do_vod": _not_in_vod(m)} for m in maps]
+    # "fora_do_vod": rounds marcados NOT IN THE VOD (só confere se o caso disser)
+    got = [{k: v for k, v in g.items() if k in e} for g, e in zip(got, expected)] + got[len(expected):]
+    assert got == expected
 
 
 def test_readings_saved_replay_the_same_decisions(tmp_path):
@@ -149,7 +157,7 @@ def test_add_live_from_the_zip_the_analyst_sends(tmp_path, monkeypatch):
     case = add_live.main([str(tmp_path / "5F_6_8.zip"), "5f_6_8"])
     assert case.name == "5f_6_8.json.gz"
     saved = readings.load(case)
-    assert saved["conferido"] == [{"nome": n, "resultado": t} for n, t in zip(names, truth)]
+    assert saved["conferido"] == [{"nome": n, "resultado": t, "fora_do_vod": []} for n, t in zip(names, truth)]
     test_confirmed_live_from_its_readings(case)
     # mapa que a execução errou: o certo vem do analista, e o teste cobra o certo
     wrong = add_live.main([str(tmp_path / "5F_6_8.zip"), "errado", "--certo", "Lair=LLLLLLLLLLLL"])

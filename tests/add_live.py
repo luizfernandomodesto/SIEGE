@@ -4,7 +4,9 @@
 
 O resultado esperado é o que a execução deu (``rounds.csv``): use quando o
 analista disser que a live ficou perfeita. Se algum mapa saiu errado, passe o
-certo com ``--certo Lair=WWWLWWWWLWLL`` (o teste falha até o programa acertar).
+certo com ``--certo Lair=WWWLWWWWLWLL`` (o teste falha até o programa acertar);
+round marcado NOT IN THE VOD sem estar (ou o contrário): ``--fora-do-vod Bank=`` (lista
+dos rounds certos, vazia = nenhum).
 
 - Com ``leituras.json.gz`` (análises da 0.13.1 em diante): grava
   ``<nome>.json.gz`` com as leituras reais e o resultado conferido.
@@ -56,8 +58,10 @@ def _maps(rows: list[dict]) -> list[dict]:
     for r in rows:
         if r["resultado"].startswith("descartado"):
             continue
-        m = out.setdefault(r["mapa"], {"nome": r["nome_mapa"], "resultado": ""})
+        m = out.setdefault(r["mapa"], {"nome": r["nome_mapa"], "resultado": "", "fora_do_vod": []})
         m["resultado"] += r["resultado"]
+        if "início da partida" in r["observacoes"]:
+            m["fora_do_vod"].append(len(m["resultado"]))
     return list(out.values())
 
 
@@ -67,17 +71,25 @@ def main(argv: list[str] | None = None) -> Path:
     ap.add_argument("nome", help="nome do caso, ex.: packer_6_5")
     ap.add_argument("--certo", action="append", default=[], metavar="MAPA=WL...",
                     help="resultado certo de um mapa que a execução errou")
+    ap.add_argument("--fora-do-vod", action="append", default=[], metavar="MAPA=1,2",
+                    help="rounds certos com NOT IN THE VOD num mapa (vazio = nenhum)")
     args = ap.parse_args(argv)
 
     files = _files(args.fonte)
     rows = list(csv.DictReader(io.StringIO(files["rounds.csv"].decode("utf-8-sig")), delimiter=";"))
     maps = _maps(rows)
-    for fix in args.certo:
-        name, _, letters = fix.partition("=")
+    def find(name: str) -> dict:
         target = [m for m in maps if m["nome"].lower() == name.strip().lower()]
         if len(target) != 1:
             sys.exit(f"mapa {name!r} não encontrado (mapas: {', '.join(m['nome'] for m in maps)})")
-        target[0]["resultado"] = letters.strip().upper()
+        return target[0]
+
+    for fix in args.certo:
+        name, _, letters = fix.partition("=")
+        find(name)["resultado"] = letters.strip().upper()
+    for fix in args.fora_do_vod:
+        name, _, numbers = fix.partition("=")
+        find(name)["fora_do_vod"] = [int(x) for x in numbers.split(",") if x.strip()]
 
     CASES.mkdir(exist_ok=True)
     if "leituras.json.gz" in files:
@@ -87,7 +99,7 @@ def main(argv: list[str] | None = None) -> Path:
         with gzip.open(path, "wt", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
     else:
-        if args.certo:
+        if args.certo or args.fora_do_vod:
             sys.exit("sem leituras.json.gz o caso só pode ser de live perfeita (o .csv não tem as leituras)")
         path = CASES / f"{args.nome}.csv"
         with path.open("w", newline="", encoding="utf-8") as fh:
@@ -96,7 +108,8 @@ def main(argv: list[str] | None = None) -> Path:
             for r in rows:
                 writer.writerow([r.get(k, "") for k in CSV_COLUMNS])
     for m in maps:
-        print(f"  {m['nome'] or '?'}: {m['resultado']}")
+        extra = f"  (NOT IN THE VOD: {', '.join(map(str, m['fora_do_vod']))})" if m["fora_do_vod"] else ""
+        print(f"  {m['nome'] or '?'}: {m['resultado']}{extra}")
     print(f"gravado {path}")
     return path
 

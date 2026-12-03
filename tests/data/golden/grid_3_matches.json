@@ -253,15 +253,15 @@
     "round": 2,
     "result": "W",
     "how": "texto 'WON'",
-    "t": 394.0,
+    "t": 393.0,
     "score_after": [
      1,
      1
     ],
     "score_checked": true,
     "tiles": [
-     3,
-     3
+     8,
+     8
     ],
     "placeholder": false,
     "before_recording": false,

@@ -47,6 +47,9 @@ LIVE_ROUND_MIN_GAP_S = 60.0
 # lobby, carregar, escolher operador e a preparação levam bem mais de 1 min). É
 # replay/highlight que alguém está assistindo.
 LOBBY_WITH_BANNER_S = 8.0
+# O banner de um round aparece no máximo tanto tempo antes da tela "ROUND N+1"
+# (que fica na tela uns segundos depois do banner).
+BANNER_BEFORE_INTRO_S = 60.0
 
 
 def lobby_between(lobbies: list[float] | None, a: float, b: float) -> bool:
@@ -833,6 +836,7 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             apply_timeline(rounds, obs, max_rounds, replayed_from)
             obs = [o for o in obs if not o.timeline]   # já usadas, com o cuidado do remake
         reconcile_with_scores(rounds, obs, i, max_rounds)
+        _recorded_by_the_score(rounds, obs)
         names = Counter(o.map_name for o in obs if o.map_name)
         intro_rounds = {o.us + o.them + 1 for o in obs if o.kind == "intro"}
         intro_times: dict[int, float] = {}
@@ -908,6 +912,17 @@ def _score_states(rounds: list[RoundEvent]) -> None:
         else:
             state = None
         ev.score_after = state
+
+
+def _recorded_by_the_score(rounds: list[RoundEvent], obs: list[ScoreObs]) -> None:
+    """Round marcado como anterior à gravação, mas o placar dele ainda por jogar
+    apareceu no vídeo (TAB 0-0 durante o round 1, tela "ROUND 1"): ele terminou
+    no vídeo, só o banner é que não foi lido (SR 6/30, Bank)."""
+    for n, ev in enumerate(rounds, start=1):
+        if ev.before_recording and any(o.us + o.them < n for o in obs):
+            ev.before_recording = False
+            ev.notes = ["banner não encontrado no vídeo"] + [
+                note for note in ev.notes if not note.startswith("início da partida")]
 
 
 def _in_the_vod(ev: RoundEvent) -> None:
@@ -1131,6 +1146,11 @@ def gap_windows(
         while i < len(rounds):
             ev = rounds[i]
             if ev.result != UNKNOWN:
+                # Sem banner, mas decidido pelo placar: o banner apareceu pouco antes da
+                # tela "ROUND N+1" (trecho curto; dá a imagem e o momento do round).
+                if ev.placeholder and not ev.before_recording and i + 2 in match.intro_times:
+                    t_intro = match.intro_times[i + 2]
+                    windows.append((t_intro - BANNER_BEFORE_INTRO_S, t_intro - 2))
                 i += 1
                 continue
             if not ev.placeholder:

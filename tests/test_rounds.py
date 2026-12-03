@@ -824,6 +824,43 @@ def test_lobby_search_sees_the_lobby_together_with_the_highlight(monkeypatch):
     assert letters(maps) == truth
 
 
+def _sr_6_30_bank_start(with_tab_at_0_0=True):
+    """SR 6/30, Bank (0.13.2): o vídeo começa no round 1; o banner "LOST ROUND 1"
+    (3:32) não foi lido. O TAB 0-0 apareceu em 3:24 e a tela "ROUND 2 / 0-1" em 3:45."""
+    pattern = "LLWWWWWWLLLW"
+    dets = []
+    for n in range(2, 13):
+        res = pattern[n - 1]
+        dets += sum((_banner(436 + (n - 2) * ROUND_S + k, n, res, tile=k) for k in range(3)), [])
+    scores = [ScoreObs(225.0, 0, 1, kind="intro"), ScoreObs(226.0, 0, 1, kind="intro", tile=1),
+              ScoreObs(444.0, 0, 2, "Bank", timeline=("L", "L"))]
+    if with_tab_at_0_0:
+        scores.append(ScoreObs(204.5, 0, 0, "Bank"))
+    return pattern, dets, scores
+
+
+def test_round_1_with_its_score_seen_in_the_video_is_in_the_vod():
+    pattern, dets, scores = _sr_6_30_bank_start()
+    (bank,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    first = bank.rounds[0]
+    assert bank.letters == pattern and first.placeholder and not first.before_recording
+    assert first.notes[0] == "banner não encontrado no vídeo"
+    # Sem nada mostrando o round 1 ainda por jogar: a gravação pode ter começado depois dele.
+    pattern, dets, scores = _sr_6_30_bank_start(with_tab_at_0_0=False)
+    (bank,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert bank.letters == pattern and bank.rounds[0].before_recording
+
+
+def test_banner_missing_but_decided_by_the_score_is_searched_before_the_next_round_screen():
+    pattern, dets, scores = _sr_6_30_bank_start()
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert any(lo <= 212 <= hi and hi < 226 for lo, hi in gap_windows(maps, 0.0))
+    # Antes da gravação: não procura (o banner não está no vídeo).
+    pattern, dets, scores = _sr_6_30_bank_start(with_tab_at_0_0=False)
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert not any(lo <= 212 <= hi for lo, hi in gap_windows(maps, 0.0))
+
+
 # ---------------------------------------------------------------- remake só da 2ª metade
 
 def _kafe_half_remake(new_results="WLWL", reenacted=False, intro_score=(1, 1), lobbies=(2332.0,)):
