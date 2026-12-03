@@ -120,6 +120,13 @@ def opponent_from_title(title: str) -> str:
     return name
 
 
+def opponent_name(title: str) -> str:
+    """Adversário do título com o nome completo dos times conhecidos ("SR 6/22" -> "SHOPIFY")."""
+    from .answers import team_name
+
+    return team_name(opponent_from_title(title))
+
+
 def date_text(iso: str | None) -> str:
     """Data no padrão internacional (ISO 8601): '2025-06-22'."""
     return iso if iso and re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso) else ""
@@ -161,7 +168,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     Placar final: na última linha de cada partida."""
     from .answers import round_marks
 
-    opponent = opponent_from_title(source.title) if source else ""
+    opponent = opponent_name(source.title) if source else ""
     date = date_text(source.date if source else None) or None
     keys = {c.map_number: c.key for c in checks or []}
     rows = []
@@ -212,7 +219,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
     de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a Observação)."""
     import datetime
 
-    from .answers import _plain, read_tables
+    from .answers import _plain, read_tables, team_name
 
     table = read_tables(sheet)[0]
     if not table:
@@ -237,7 +244,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
         old = re.fullmatch(r"([WL?])\s+(.+)", result)
         if old:                                   # versão antiga: "L NOT IN THE VOD"
             result, note = old.group(1), "; ".join(x for x in (old.group(2), note) if x)
-        out.append(SheetRow(int(values["round"]), values["map"], result, values["opponent"], iso, note,
+        # vídeos antigos também saem com o nome completo do time ("SR" -> "SHOPIFY")
+        out.append(SheetRow(int(values["round"]), values["map"], result, team_name(values["opponent"]), iso, note,
                             values["mark"]))
     return with_scores(out)
 

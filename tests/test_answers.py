@@ -207,7 +207,7 @@ def test_combined_sheet_marks_old_videos_too(tmp_path):
     # outro adversário no mesmo dia e mapa: nunca usa o gabarito da FaZe
     write_outputs(VideoSource(path=tmp_path / "v.mp4", title="SR 5/3", date="2026-05-03"),
                   _maps((BANK.upper(), "Bank")), results / "b")
-    assert [r[6] for r in combined_rows(results, keys) if r[3] == "SR"] == [""] * 12
+    assert [r[6] for r in combined_rows(results, keys) if r[3] == "SHOPIFY"] == [""] * 12
 
 
 def test_match_date_is_the_publication_date_not_the_title():
@@ -231,3 +231,44 @@ def test_japan_live_uses_the_day_in_japan():
     assert video_date("x", start, "20260710", japan=True) == "2026-07-10"
     assert video_date("x", calendar.timegm((2026, 7, 10, 14, 59, 0)), japan=True) == "2026-07-10"   # 23h59 no Japão
     assert video_date("x", calendar.timegm((2026, 7, 10, 15, 0, 0)), japan=True) == "2026-07-11"    # meia-noite lá
+
+
+# ---------------------------------------------------------------- abreviações dos times
+
+import pytest  # noqa: E402
+
+from r6rounds.answers import AnswerKey, find_key, known_team  # noqa: E402
+from r6rounds.report import opponent_name  # noqa: E402
+
+
+@pytest.mark.parametrize("short, team", [
+    ("SR", "SHOPIFY"), ("4F", "PACKER"), ("FF", "PACKER"), ("4FUN", "PACKER"), ("5F", "FIVE FEARS"),
+    ("C9", "CLOUD9"), ("WC", "WILDCARD"), ("FLC", "FALCONS"), ("TL", "TEAM LIQUID"), ("DZ", "DARKZERO"),
+    ("DZ AC", "DARKZERO ACADEMY"), ("dz ac", "DARKZERO ACADEMY"), ("OL", "OUTLAST"), ("FX", "FLUXO"),
+    ("Shopify Rebellion", "SHOPIFY"), ("Cloud 9", "CLOUD9"), ("DarkZero AC", "DARKZERO ACADEMY"),
+    ("Five Fears", "FIVE FEARS"),
+])
+def test_team_abbreviations_from_the_analyst(short, team):
+    assert known_team(short) == team
+    assert opponent_score(short, team) == 3.0
+
+
+def test_team_abbreviations_in_titles_become_full_names():
+    assert opponent_name("SR 6/22") == "SHOPIFY"
+    assert opponent_name("vs 4FUN - 7/1") == "PACKER"
+    assert opponent_name("DZ AC 7/2") == "DARKZERO ACADEMY"
+    assert opponent_name("faze 11-4") == "faze"                     # time que não está na lista: como veio
+    assert opponent_score("FF", "Packer") == 3.0 and opponent_score("5F", "Five Fears") == 3.0
+
+
+def test_known_teams_never_match_another_known_team():
+    assert opponent_score("DZ", "DARKZERO ACADEMY") == 0 and opponent_score("DZ AC", "DarkZero") == 0
+    assert opponent_score("TL", "FALCONS") == 0 and opponent_score("SR", "SESH") == 0
+    # mesmo dia e mapa, DarkZero e DarkZero Academy na planilha: cada vídeo pega o seu
+    day = dt.date(2026, 7, 2)
+    main = AnswerKey("DARKZERO", day, "Bank", {1: "W"})
+    academy = AnswerKey("DarkZero AC", day, "Bank", {1: "L"})
+    assert find_key([main, academy], "Bank", "2026-07-02", opponent_name("DZ 7/2"))[0] is main
+    assert find_key([main, academy], "Bank", "2026-07-02", opponent_name("DZ AC 7/2"))[0] is academy
+    # live depois da meia-noite: a abreviação conta como o nome certo
+    assert find_key([academy], "Bank", "2026-07-03", opponent_name("DZ AC 7/2"))[0] is academy

@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Abreviações dos times.** O programa conhece as abreviações usadas nos títulos das lives:
+  SR = SHOPIFY; 4F, FF e 4FUN = PACKER; 5F = FIVE FEARS; C9 = CLOUD9; WC = WILDCARD;
+  FLC = FALCONS; TL = TEAM LIQUID; DZ = DARKZERO; DZ AC = DARKZERO ACADEMY (ou DarkZero AC);
+  OL = OUTLAST; FX = FLUXO.
+  - Na conferência com o gabarito, tanto faz a planilha ter a abreviação ou o nome: "SR 6/22"
+    acha o gabarito do "SHOPIFY". Um time da lista nunca pega o gabarito de outro ("DZ" não
+    usa o da DarkZero Academy, mesmo no mesmo dia e mapa).
+  - Na coluna **Adversário** das planilhas sai o nome completo ("SHOPIFY" em vez de "SR"),
+    também para os vídeos já analisados, na planilha geral.
+
+### Versão 0.12.1
+
 - **Andamento do download corrigido.** Em alguns vídeos a linha da fila ficava parada em
   "Baixando 100%" (log "100% de 0 MB") logo no começo, embora o download continuasse: o
   YouTube ainda não tinha informado o tamanho do vídeo. Agora a porcentagem vem dos pedaços

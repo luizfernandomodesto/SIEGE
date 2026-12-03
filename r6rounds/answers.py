@@ -68,6 +68,41 @@ def canonical_map(name: str | None) -> str:
     return _MAP_ALIASES.get(key) or MAPS.get(key) or (name or "").strip()
 
 
+# Times: nome usado nas planilhas -> como aparecem nos títulos das lives (e na
+# planilha de gabaritos). Comparação sem maiúsculas, espaços nem pontuação.
+TEAMS = {
+    "SHOPIFY": ("SR", "SHOPIFY", "SHOPIFY REBELLION"),
+    "PACKER": ("4F", "FF", "4FUN", "PACKER"),
+    "FIVE FEARS": ("5F", "FIVE FEARS"),
+    "CLOUD9": ("C9", "CLOUD9", "CLOUD 9"),
+    "WILDCARD": ("WC", "WILDCARD", "WILD CARD"),
+    "FALCONS": ("FLC", "FALCONS", "TEAM FALCONS"),
+    "TEAM LIQUID": ("TL", "TEAM LIQUID", "LIQUID"),
+    "DARKZERO": ("DZ", "DARKZERO", "DARK ZERO"),
+    "DARKZERO ACADEMY": ("DZ AC", "DZ ACADEMY", "DARKZERO AC", "DARKZERO ACADEMY", "DARK ZERO ACADEMY"),
+    "OUTLAST": ("OL", "OUTLAST"),
+    "FLUXO": ("FX", "FLUXO"),
+}
+
+
+def _team_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore")
+                  .decode().lower())
+
+
+_TEAM_BY_KEY = {_team_key(alias): name for name, aliases in TEAMS.items() for alias in (name, *aliases)}
+
+
+def known_team(name: str | None) -> str | None:
+    """Nome do time conhecido ("SR" -> "SHOPIFY", "dz ac" -> "DARKZERO ACADEMY"); None se não for um deles."""
+    return _TEAM_BY_KEY.get(_team_key(name))
+
+
+def team_name(name: str | None) -> str:
+    """Nome completo do time para as planilhas; nome desconhecido fica como está."""
+    return known_team(name) or (name or "").strip()
+
+
 def _initials_match(short: str, full: str) -> bool:
     """'c9' ~ 'cloud9', 'sr' ~ 'shopifyrebellion', 'wc' ~ 'wildcard': letras na ordem, começando igual."""
     if not short or not full or short[0] != full[0] or len(short) > len(full):
@@ -77,8 +112,14 @@ def _initials_match(short: str, full: str) -> bool:
 
 
 def opponent_score(a: str | None, b: str | None) -> float:
-    """Quão parecidos são dois nomes de adversário (0 = nada a ver)."""
-    x, y = _plain(a), _plain(b)
+    """Quão parecidos são dois nomes de adversário (0 = nada a ver).
+
+    Times conhecidos (``TEAMS``) batem pela abreviação ("SR" = "Shopify") e
+    nunca batem com outro time conhecido ("DZ" não é "DarkZero Academy")."""
+    ta, tb = known_team(a), known_team(b)
+    if ta and tb:
+        return 3.0 if ta == tb else 0.0
+    x, y = _plain(team_name(a)), _plain(team_name(b))
     if not x or not y:
         return 0.0
     if x == y:
@@ -310,8 +351,8 @@ def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, 
              ) -> tuple[AnswerKey | None, str]:
     """Gabarito do mesmo mapa, no dia do vídeo, CONTRA O MESMO ADVERSÁRIO.
 
-    O adversário (do título do vídeo) tem que bater com o da planilha, pelo nome
-    ou pelas iniciais ("C9" ~ "Cloud9"): gabarito de outro time nunca é usado,
+    O adversário (do título do vídeo) tem que bater com o da planilha, pelo nome,
+    pela abreviação (``TEAMS``) ou pelas iniciais ("C9" ~ "Cloud9"): gabarito de outro time nunca é usado,
     mesmo com data e mapa iguais. Com o adversário batendo pelo nome, aceita 1
     dia de diferença (live depois da meia-noite). Sem adversário no título, vale
     só data + mapa, e só se houver um gabarito possível.
@@ -347,9 +388,9 @@ def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, 
 
 def compare(maps, source, keys: list[AnswerKey]) -> list[MapCheck]:
     """Confere cada mapa do vídeo com o gabarito da mesma partida (data + mapa; adversário desempata)."""
-    from .report import opponent_from_title
+    from .report import opponent_name
 
-    opponent = opponent_from_title(source.title) if source is not None else ""
+    opponent = opponent_name(source.title) if source is not None else ""
     date_iso = source.date if source is not None else None
     checks = []
     for match in maps:

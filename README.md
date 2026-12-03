@@ -85,13 +85,34 @@ fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 gabaritos (um round por linha: Team Name | Round Number | Mapa | W OR L | Date;
 os títulos das colunas podem estar em qualquer ordem, e em português também).
 Depois de cada vídeo, o programa procura a mesma partida: mesmo mapa, mesmo
-adversário (o do título do vídeo; por nome ou iniciais: "C9" acha "Cloud9") e
-mesma data (a de publicação da live, ou o dia no Japão para as lives marcadas
+adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" acha
+"Cloud9") e mesma data (a de publicação da live, ou o dia no Japão para as lives marcadas
 "Japão"; 1 dia de diferença é aceito); gabarito de
 outro time nunca é usado. Ele
 mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa; clique em
 ERROU para ver os rounds diferentes, que também ficam no `gabarito.txt`. Rounds
-em branco no gabarito não são conferidos. A planilha é lida só depois da
+em branco no gabarito não são conferidos.
+
+Abreviações de times que o programa conhece. Nos títulos e na planilha de
+gabaritos tanto faz a abreviação ou o nome; nas planilhas do programa sai o nome
+completo. Um time da lista nunca é confundido com outro da lista: "DZ" não pega o
+gabarito da DarkZero Academy.
+
+| Abreviação | Time |
+|---|---|
+| SR | SHOPIFY (ou Shopify Rebellion) |
+| 4F, FF, 4FUN | PACKER |
+| 5F | FIVE FEARS |
+| C9 | CLOUD9 |
+| WC | WILDCARD |
+| FLC | FALCONS |
+| TL | TEAM LIQUID |
+| DZ | DARKZERO |
+| DZ AC | DARKZERO ACADEMY (ou DarkZero AC) |
+| OL | OUTLAST |
+| FX | FLUXO |
+
+A planilha é lida só depois da
 análise, para comparar: ela nunca entra na análise.
 
 **Remake e partida nova só com o lobby.** Para recriar a partida (ou começar
@@ -290,7 +311,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 8 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou) e **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SR, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WC); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (8 colunas)** para colar direto noutra planilha |
+| `planilha.xlsx` | Planilha com 8 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou) e **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (8 colunas)** para colar direto noutra planilha |
 | `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 8 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com a planilha de gabaritos escolhida, a coluna Gabarito é conferida de novo para todos os vídeos, até os analisados em versões antigas. Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar e a lista do que conferir |
