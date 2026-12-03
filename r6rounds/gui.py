@@ -417,7 +417,7 @@ class App:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
             return
         self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
-                        "planilha (Ctrl+V), preenche 7 colunas.")
+                        "planilha (Ctrl+V), preenche 8 colunas.")
 
     def pick_answers(self) -> None:
         from .answers import ANSWERS_TYPES, load_answer_keys
@@ -962,11 +962,11 @@ class App:
         if result.maps:
             ttk.Button(buttons, text="Abrir planilha",
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(8, 0))
-            ttk.Button(buttons, text="Copiar tudo (7 colunas)",
+            ttk.Button(buttons, text="Copiar tudo (8 colunas)",
                        command=lambda: self.copy(sheet_tsv(result.maps, result.source, result.checks),
                                                  "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
-                                                 "7 colunas (round, mapa, resultado, adversário, data, observação, "
-                                                 "gabarito).")
+                                                 "8 colunas (adversário, round, mapa, resultado, data, placar final, "
+                                                 "observação, gabarito).")
                        ).pack(side="left", padx=(8, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",

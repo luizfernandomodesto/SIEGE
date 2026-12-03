@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Placar final da partida.** Na última linha de cada partida, a coluna **Placar final** mostra o
+  resultado na visão do seu time: vitórias x derrotas ("5x7" = perdeu de 7 a 5). Se sobrou round
+  com "?", aparece junto ("6x5 (1 ?)").
+- **Nova ordem das colunas**, com as 5 primeiras na mesma ordem da sua planilha de gabaritos
+  (Team Name, Round Number, Mapa, W OR L, Date), para colar uma junto da outra: **Adversário |
+  Round | Mapa | Resultado | Data | Placar final | Observação | Gabarito**. A planilha geral lê
+  as planilhas de todas as versões anteriores e monta tudo nessa ordem, com o placar final também
+  dos vídeos antigos.
+
+### Versão 0.11.0
+
 - **Planilhas com 7 colunas.** A coluna Resultado (C) fica só com a letra. "NOT IN THE VOD" e
   "REMAKE" (o round em que a partida recriada começou) vão para a nova coluna **Observação** (F).
   A nova coluna **Gabarito** (G) diz, round a round, se o programa ACERTOU (verde) ou ERROU

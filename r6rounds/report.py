@@ -6,6 +6,7 @@ import csv
 import html
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 
@@ -68,8 +69,28 @@ def sheet_note(ev: RoundEvent) -> str:
 
 
 SHEET_FILE = "planilha.xlsx"
-SHEET_HEADER = ("Round", "Mapa", "Resultado", "Adversário", "Data", "Observação", "Gabarito")
-SHEET_COLUMNS = len(SHEET_HEADER)
+
+
+class SheetRow(NamedTuple):
+    """Uma linha das planilhas (um round)."""
+
+    round: int
+    map: str
+    result: str           # só a letra: W, L ou ?
+    opponent: str
+    date: str | None      # AAAA-MM-DD
+    note: str = ""        # NOT IN THE VOD / REMAKE
+    mark: str = ""        # ACERTOU / ERROU (gabarito)
+    score: str = ""       # placar final da partida, só na última linha dela ("7x5", visão do nosso time)
+
+
+# Ordem das colunas: as 5 primeiras na mesma ordem da planilha de gabaritos do
+# analista (Team Name | Round Number | Mapa | W OR L | Date), para colar junto.
+# (título, campo, largura)
+SHEET_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Mapa", "map", 20),
+                 ("Resultado", "result", 11), ("Data", "date", 12), ("Placar final", "score", 13),
+                 ("Observação", "note", 24), ("Gabarito", "mark", 11))
+SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 # Data no título: "6/22", "11-4", "11 - 4", "7/30/2025"...
 _TITLE_DATE_RE = re.compile(r"(?<!\d)\d{1,2}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{2,4})?(?!\d)")
@@ -104,27 +125,63 @@ def date_text(iso: str | None) -> str:
     return iso if iso and re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso) else ""
 
 
-def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None) -> list[tuple]:
-    """Uma linha por round, um mapa depois do outro:
-    (round, mapa, resultado, adversário, data, observação, gabarito).
+def final_score(results: list[str]) -> str:
+    """Placar final da partida na visão do nosso time: vitórias x derrotas ("5x7" = perdemos de 7 a 5)."""
+    text = f"{results.count('W')}x{results.count('L')}"
+    unknown = results.count(UNKNOWN)
+    return text + (f" ({unknown} ?)" if unknown else "")
+
+
+def _map_groups(rows: list[SheetRow]) -> list[list[SheetRow]]:
+    """Linhas de UM vídeo separadas por partida (linhas seguidas do mesmo mapa)."""
+    groups: list[list[SheetRow]] = []
+    for row in rows:
+        if groups and groups[-1][-1].map == row.map:
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+    return groups
+
+
+def with_scores(rows: list[SheetRow]) -> list[SheetRow]:
+    """Placar final de cada partida na última linha dela (linhas de UM vídeo)."""
+    out: list[SheetRow] = []
+    for group in _map_groups(rows):
+        score = final_score([r.result for r in group])
+        out += [r._replace(score=score if i == len(group) - 1 else "") for i, r in enumerate(group)]
+    return out
+
+
+def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None
+               ) -> list[SheetRow]:
+    """Uma linha por round, um mapa depois do outro.
 
     Resultado é só a letra (W, L ou ?). Gabarito: ACERTOU/ERROU do round, se
-    houve conferência (``checks``, feita depois da análise) e o gabarito tem o round."""
+    houve conferência (``checks``, feita depois da análise) e o gabarito tem o round.
+    Placar final: na última linha de cada partida."""
     from .answers import round_marks
 
     opponent = opponent_from_title(source.title) if source else ""
-    date = source.date if source else None
+    date = date_text(source.date if source else None) or None
     keys = {c.map_number: c.key for c in checks or []}
     rows = []
     for m in maps:
-        marks = round_marks(keys.get(m.number), [ev.result for ev in m.rounds])
-        rows += [(ev.round_no, m.name or f"Mapa {m.number}", ev.result, opponent, date_text(date), sheet_note(ev), mark)
-                 for ev, mark in zip(m.rounds, marks)]
+        results = [ev.result for ev in m.rounds]
+        marks = round_marks(keys.get(m.number), results)
+        last = len(m.rounds) - 1
+        rows += [SheetRow(ev.round_no, m.name or f"Mapa {m.number}", ev.result, opponent, date, sheet_note(ev), mark,
+                          final_score(results) if i == last else "")
+                 for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
 
-def _tsv(rows) -> str:
-    return "\n".join("\t".join("" if v is None else str(v) for v in row) for row in rows)
+def ordered(row: SheetRow) -> list:
+    """Os valores da linha na ordem das colunas da planilha."""
+    return [getattr(row, field) for _, field, _ in SHEET_COLUMNS]
+
+
+def _tsv(rows: list[SheetRow]) -> str:
+    return "\n".join("\t".join("" if v is None else str(v) for v in ordered(row)) for row in rows)
 
 
 def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None) -> str:
@@ -133,62 +190,74 @@ def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None, checks: l
 
 
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None) -> None:
-    """Planilha do Excel (.xlsx), uma linha por round (colunas em SHEET_HEADER), sem biblioteca extra."""
-    _write_xlsx([row[:4] + (row[4] or None,) + row[5:] for row in sheet_rows(maps, source, checks)], path)
+    """Planilha do Excel (.xlsx), uma linha por round (colunas em SHEET_COLUMNS), sem biblioteca extra."""
+    _write_xlsx(sheet_rows(maps, source, checks), path)
 
 
 COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 
 
-def read_sheet(sheet: Path) -> list[tuple]:
-    """Linhas de uma planilha de vídeo (planilha.xlsx), no formato de ``sheet_rows`` (data: AAAA-MM-DD ou None).
+# Títulos de coluna (sem acento, minúsculos) -> campo. As planilhas de vídeo das
+# versões antigas tinham outra ordem (Round | Mapa | Resultado | Adversário | Data
+# | Observação | Gabarito): a leitura vai pelo título, não pela posição.
+_FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "mapa": "map", "resultado": "result",
+                   "data": "date", "placarfinal": "score", "observacao": "note", "gabarito": "mark"}
+_OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
-    Lê também as planilhas de versões antigas: 5 colunas, com "NOT IN THE VOD"
-    junto da letra na coluna Resultado (vai para a Observação)."""
+
+def read_sheet(sheet: Path) -> list[SheetRow]:
+    """Linhas de uma planilha de vídeo (planilha.xlsx), de qualquer versão do programa.
+
+    As antigas: outra ordem de colunas, sem placar final (é calculado) e, nas
+    de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a Observação)."""
     import datetime
 
-    from .answers import read_tables
+    from .answers import _plain, read_tables
 
+    table = read_tables(sheet)[0]
+    if not table:
+        return []
+    titles = [_FIELD_BY_TITLE.get(_plain(c)) for c in table[0]]
+    if not {"round", "map", "result"} <= set(titles):
+        titles = list(_OLD_ORDER)
     out = []
-    for row in read_tables(sheet)[0][1:]:
-        row = [c.strip() for c in (row + [""] * SHEET_COLUMNS)[:SHEET_COLUMNS]]
-        if not row[0].isdigit():
+    for raw in table[1:]:
+        values = {f: "" for f in SheetRow._fields}
+        for field, cell in zip(titles, raw):
+            if field:
+                values[field] = cell.strip()
+        if not values["round"].isdigit():
             continue
-        iso = None
-        if re.fullmatch(r"\d+(\.\d+)?", row[4]):
-            iso = (datetime.date(1899, 12, 30) + datetime.timedelta(days=int(float(row[4])))).isoformat()
-        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", row[4]):
-            iso = row[4]
-        result, note = row[2], row[5]
+        iso, date = None, values["date"]
+        if re.fullmatch(r"\d+(\.\d+)?", date):
+            iso = (datetime.date(1899, 12, 30) + datetime.timedelta(days=int(float(date)))).isoformat()
+        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            iso = date
+        result, note = values["result"], values["note"]
         old = re.fullmatch(r"([WL?])\s+(.+)", result)
         if old:                                   # versão antiga: "L NOT IN THE VOD"
             result, note = old.group(1), "; ".join(x for x in (old.group(2), note) if x)
-        out.append((int(row[0]), row[1], result, row[3], iso, note, row[6]))
-    return out
+        out.append(SheetRow(int(values["round"]), values["map"], result, values["opponent"], iso, note,
+                            values["mark"]))
+    return with_scores(out)
 
 
-def with_marks(rows: list[tuple], keys: list) -> list[tuple]:
+def with_marks(rows: list[SheetRow], keys: list) -> list[SheetRow]:
     """Refaz a coluna Gabarito das linhas de UM vídeo com a planilha de gabaritos.
 
-    Cada mapa (linhas seguidas com o mesmo mapa) procura o gabarito do mesmo
+    Cada partida (linhas seguidas com o mesmo mapa) procura o gabarito do mesmo
     jeito que a conferência depois da análise: mapa + adversário + data."""
     from .answers import find_key, round_marks
 
-    out: list[tuple] = []
-    i = 0
-    while i < len(rows):
-        j = i
-        while j < len(rows) and rows[j][1] == rows[i][1]:
-            j += 1
-        group = rows[i:j]
-        key, _ = find_key(keys, group[0][1], group[0][4], group[0][3])
-        marks = round_marks(key, [r[2] for r in group])
-        out += [r[:6] + (mark,) for r, mark in zip(group, marks)]
-        i = j
+    out: list[SheetRow] = []
+    for group in _map_groups(rows):
+        key, _ = find_key(keys, group[0].map, group[0].date, group[0].opponent)
+        marks = round_marks(key, [r.result for r in group])
+        out += [r._replace(mark=mark) for r, mark in zip(group, marks)]
     return out
 
 
-def combined_rows(results_dir: Path, keys: list | None = None) -> list[tuple]:
+def combined_rows(results_dir: Path, keys: list | None = None) -> list[SheetRow]:
     """Todas as planilhas de vídeo da pasta (e dos conjuntos dentro dela), da data mais antiga para a mais nova.
 
     Mesmo dia: um vídeo depois do outro (cada vídeo com seus mapas e rounds na ordem).
@@ -203,7 +272,7 @@ def combined_rows(results_dir: Path, keys: list | None = None) -> list[tuple]:
         if keys is not None:
             rows = with_marks(rows, keys)
         for n_row, row in enumerate(rows):
-            found.append(((row[4] is None, row[4] or "", n_video, n_row), row))
+            found.append(((row.date is None, row.date or "", n_video, n_row), row))
     return [r for _, r in sorted(found, key=lambda x: x[0])]
 
 
@@ -224,8 +293,8 @@ def write_combined_sheet(results_dir: Path, keys: list | None = None) -> Path | 
     return path
 
 
-def _write_xlsx(data: list[tuple], path: Path) -> None:
-    """Uma linha por round, colunas em SHEET_HEADER (data como data do Excel; ACERTOU verde, ERROU vermelho)."""
+def _write_xlsx(data: list[SheetRow], path: Path) -> None:
+    """Uma linha por round, colunas em SHEET_COLUMNS (data como data do Excel; ACERTOU verde, ERROU vermelho)."""
     import datetime
     import zipfile
     from xml.sax.saxutils import escape
@@ -246,22 +315,30 @@ def _write_xlsx(data: list[tuple], path: Path) -> None:
         return cell(ref, serial, 2)
 
     mark_style = {"ACERTOU": 3, "ERROU": 4}
-    rows = [f'<row r="1">{"".join(cell(c + "1", h, 1) for c, h in zip("ABCDEFG", SHEET_HEADER))}</row>']
-    for i, (n, name, result, opponent, iso, note, mark) in enumerate(data, start=2):
-        rows.append(f'<row r="{i}">{cell(f"A{i}", n)}{cell(f"B{i}", name)}{cell(f"C{i}", result)}'
-                    f'{cell(f"D{i}", opponent)}{date_cell(f"E{i}", iso)}{cell(f"F{i}", note)}'
-                    f'{cell(f"G{i}", mark, mark_style.get(mark, 0))}</row>')
+    letters = "ABCDEFGHIJ"[:len(SHEET_COLUMNS)]
+    rows = [f'<row r="1">{"".join(cell(c + "1", title, 1) for c, (title, _, _) in zip(letters, SHEET_COLUMNS))}</row>']
+    for i, row in enumerate(data, start=2):
+        cells = []
+        for c, (_, field, _) in zip(letters, SHEET_COLUMNS):
+            value = getattr(row, field)
+            if field == "date":
+                cells.append(date_cell(f"{c}{i}", value))
+            elif field == "mark":
+                cells.append(cell(f"{c}{i}", value, mark_style.get(value, 0)))
+            elif field == "score":
+                cells.append(cell(f"{c}{i}", value, 5))
+            else:
+                cells.append(cell(f"{c}{i}", value))
+        rows.append(f'<row r="{i}">{"".join(cells)}</row>')
+    widths = "".join(f'<col min="{n}" max="{n}" width="{w}" customWidth="1"/>'
+                     for n, (_, _, w) in enumerate(SHEET_COLUMNS, start=1))
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
     sheet = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="{main}">'
              '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
              'state="frozen"/></sheetView></sheetViews>'
-             '<cols><col min="1" max="1" width="9" customWidth="1"/><col min="2" max="2" width="22" customWidth="1"/>'
-             '<col min="3" max="3" width="20" customWidth="1"/><col min="4" max="4" width="18" customWidth="1"/>'
-             '<col min="5" max="5" width="12" customWidth="1"/><col min="6" max="6" width="24" customWidth="1"/>'
-             '<col min="7" max="7" width="11" customWidth="1"/></cols>'
-             f'<sheetData>{"".join(rows)}</sheetData></worksheet>')
+             f'<cols>{widths}</cols><sheetData>{"".join(rows)}</sheetData></worksheet>')
     files = {
         "[Content_Types].xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -296,11 +373,13 @@ def _write_xlsx(data: list[tuple], path: Path) -> None:
             '<fill><patternFill patternType="gray125"/></fill></fills>'
             '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            '<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
             '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
             '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
             '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-            '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+            '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+            '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">'
+            '<alignment horizontal="center"/></xf></cellXfs>'
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             '</styleSheet>'),
         "xl/worksheets/sheet1.xml": sheet,
