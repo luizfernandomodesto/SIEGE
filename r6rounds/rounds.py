@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -124,12 +124,13 @@ def _screen_score(screen: list["ScoreObs"]) -> tuple[int, int]:
 
 
 def _repeated_intros(scores: list["ScoreObs"]) -> list[tuple[list["ScoreObs"], list["ScoreObs"]]]:
-    """Duas aparições seguidas da MESMA tela "ROUND N" (mesmo placar), bem
-    separadas: o round N começou, a partida foi recriada e o round N recomeçou."""
+    """Duas aparições seguidas da MESMA tela "ROUND N", bem separadas: o round N
+    começou, a partida foi recriada e o round N recomeçou. O placar recriado pode
+    vir diferente (o adversário recriou trocado: 1-2 em vez de 2-1)."""
     screens = _intro_screens(scores)
     out = []
     for a, b in zip(screens, screens[1:]):
-        if _screen_score(a) == _screen_score(b) and b[0].t - a[-1].t >= REPLAYED_ROUND_GAP_S:
+        if sum(_screen_score(a)) == sum(_screen_score(b)) and b[0].t - a[-1].t >= REPLAYED_ROUND_GAP_S:
             out.append((a, b))
     return out
 
@@ -553,6 +554,52 @@ def apply_timeline(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds:
             ev.score_checked = True
 
 
+def _rebase_recreated(rounds: list[RoundEvent], obs: list[ScoreObs], all_scores: list[ScoreObs],
+                      replayed_from: tuple[int, float], lobbies: list[float] | None) -> list[ScoreObs]:
+    """Remake em que o round N recomeçou com o placar recriado: se o placar
+    recriado não é o dos rounds analisados (o adversário recriou errado, ex.:
+    1-2 em vez de 2-1), valem os rounds analisados. As leituras do jogo recriado
+    passam a contar a partir do placar certo (só a diferença entre elas importa)."""
+    n, t_from = replayed_from
+    if not lobbies or n < 2:
+        return obs
+    before = [t for t in lobbies if t <= t_from]
+    if not before:
+        return obs
+    t_lobby = max(before)
+    def intro(scores: list[ScoreObs]) -> list[ScoreObs]:
+        return [o for o in scores if o.kind == "intro" and o.us + o.them == n - 1]
+
+    # a tela "ROUND N" do jogo recriado (no remake com round falso ela fica fora de ``obs``)
+    recreated = [(o.us, o.them) for o in intro(all_scores) if t_lobby < o.t <= t_from + 5]
+    if not recreated:
+        return obs
+    recreated_score = Counter(recreated).most_common(1)[0][0]
+    played = rounds[:n - 1]
+    if len(played) == n - 1 and all(e.result in (WIN, LOSS) for e in played):
+        analyzed = (sum(e.result == WIN for e in played), sum(e.result == LOSS for e in played))
+    else:
+        old = [(o.us, o.them) for o in intro(obs) if o.t < t_lobby]
+        if not old:
+            return obs
+        analyzed = Counter(old).most_common(1)[0][0]
+    if analyzed == recreated_score:
+        return obs
+    du, dt = analyzed[0] - recreated_score[0], analyzed[1] - recreated_score[1]
+    target = next((e for e in rounds if e.round_no == n), None)
+    if target is not None:
+        target.notes.append(f"o jogo recriado voltou com o placar {_fmt(recreated_score)}, mas os rounds "
+                            f"analisados davam {_fmt(analyzed)}: valem os analisados")
+    out = []
+    for o in obs:
+        if o.t > t_lobby:
+            if o.us + du < 0 or o.them + dt < 0:
+                continue          # leitura que não cabe nem com o placar certo
+            o = replace(o, us=o.us + du, them=o.them + dt)
+        out.append(o)
+    return out
+
+
 def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None = None,
                          ignored: list[RoundEvent] | None = None
                          ) -> tuple[list[RoundEvent], list[tuple[RoundEvent, RoundEvent]]]:
@@ -705,6 +752,7 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     events, ignored = drop_unlive(group_detections(detections))
     events, replaced = drop_replayed_rounds(events, lobbies, ignored)
     scores = list(scores or [])
+    all_scores = list(scores)
     # Entre o round falso e o round jogado de novo aparece um placar falso: ignora.
     for fake, real in replaced:
         scores = [o for o in scores if not (fake.t_start <= o.t < real.t_start)]
@@ -730,6 +778,7 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             us, them = _screen_score(restart[1])
             replayed_from = (us + them + 1, restart[1][0].t)
         if replayed_from:
+            obs = _rebase_recreated(rounds, obs, all_scores, replayed_from, lobbies)
             apply_timeline(rounds, obs, max_rounds, replayed_from)
             obs = [o for o in obs if not o.timeline]   # já usadas, com o cuidado do remake
         reconcile_with_scores(rounds, obs, i, max_rounds)
@@ -840,22 +889,48 @@ def _reenacted(second_half: list[RoundEvent], scores: list[ScoreObs]) -> tuple[i
     return agree, disagree, redone
 
 
+def _recreated_mismatch(second_half: list[RoundEvent], scores: list[ScoreObs]) -> str:
+    """Aviso quando o placar com que o jogo novo voltou não é o dos rounds já jogados da 2ª metade."""
+    k = len(second_half)
+    if not k or any(e.result not in (WIN, LOSS) for e in second_half):
+        return ""
+    expected = (sum(e.result == WIN for e in second_half), sum(e.result == LOSS for e in second_half))
+    seen = [(o.us, o.them) for o in scores if o.us + o.them == k and (o.us, o.them) != expected]
+    if not seen:
+        return ""
+    us, them = seen[0]
+    return (f"o jogo novo voltou com o placar {us}-{them}, mas os rounds {second_half[0].round_no}-"
+            f"{second_half[-1].round_no} tinham ficado {expected[0]}-{expected[1]}: valem os resultados originais")
+
+
 def _half_remake(a: MatchMap, b: MatchMap, max_rounds: int, a_end: float) -> bool:
     """Remake depois da troca de lado: o jogo novo recria só a 2ª metade.
 
     Os lados trocam depois do round 6 (metade de 12). Com remake depois disso,
     o jogo novo refaz rápido os rounds já jogados da 2ª metade (ex.: os rounds
     7 e 8, voltando a 1-1) e segue: o round N do jogo novo é o round 6+N, e ele
-    vai só até 6. É o que costuma acontecer; só não vale se o placar do jogo
-    novo desmentir (não bater com os rounds já jogados da 2ª metade) ou se a
-    numeração não couber.
+    vai só até 6. É o que costuma acontecer; só não vale se a numeração não
+    couber, ou se o jogo novo recomeçou do round 1 e o placar dele desmente (não
+    bate com os rounds já jogados da 2ª metade).
+
+    Se o jogo novo voltou direto no meio da 2ª metade (o primeiro banner dele é
+    o round seguinte aos já jogados: 9 rounds jogados -> "ROUND 4" no jogo novo),
+    é remake da 2ª metade mesmo com o placar recriado diferente: ele pode vir
+    trocado (SR 6/30, Fortress: os rounds 7-9 foram 2-1 e o jogo novo voltou 1-2).
     """
     half = max_rounds // 2
-    if len(a.rounds) <= half:
+    played = len(a.rounds)
+    if played <= half:
         return False
     b_max = max((e.round_no for e in b.rounds), default=0)
     if half + b_max > max_rounds:
         return False
+    real = [e.round_no for e in b.rounds if not e.placeholder]
+    resumed_at = min(real, default=1)
+    # rounds que o jogo novo já tinha ao voltar: os da 2ª metade (ou um a menos,
+    # se o último antes do remake foi o round falso da saída dos jogadores)
+    if resumed_at > 1 and resumed_at - 1 in (played - half, played - half - 1):
+        return True
     agree, disagree, _ = _reenacted(a.rounds[half:], _new_game_scores(a, b, a_end))
     return disagree <= agree
 
@@ -902,6 +977,9 @@ def _merge_half_remake(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[
     if first_new is not None:
         first_new.notes.insert(0, f"REMAKE: a partida foi recriada só com a 2ª metade (o jogo novo refez os "
                                   f"rounds {half + 1}-{played} e seguiu daqui)" + _lobby_note(lobbies, a_end, b_start))
+        mismatch = _recreated_mismatch(a.rounds[half:], _new_game_scores(a, b, a_end))
+        if mismatch:
+            first_new.notes.insert(1, mismatch)
     _score_states(rounds)
     intro_times = dict(a.intro_times)
     intro_times.update({half + n: t for n, t in b.intro_times.items() if half + n > played})

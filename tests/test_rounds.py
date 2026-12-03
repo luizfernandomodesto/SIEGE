@@ -775,13 +775,73 @@ def test_half_remake_with_the_redone_rounds_visible():
     assert len(redone) == 2
 
 
-def test_score_of_the_recreated_game_decides_half_or_full_restart():
-    # O jogo novo voltou 0-2 no "ROUND 3": não bate com os rounds 7-8 (L W), então
-    # não é remake da 2ª metade. Seria recomeço do zero, mas 8 + 6 passa de 12:
-    # fica como antes (juntado e marcado para conferir).
+def test_recreated_score_that_does_not_match_still_is_a_half_remake():
+    # O jogo novo voltou direto no "ROUND 3" (8 rounds jogados): é a 2ª metade,
+    # mesmo com o placar recriado 0-2 em vez de 1-1. Valem os rounds originais.
     maps = _kafe_half_remake(new_results="WL", intro_score=(0, 2))
+    assert letters(maps) == ["LWLWLWLW" + "WL"]
+    first_new = maps[0].rounds[8]
+    assert "só com a 2ª metade" in first_new.notes[0]
+    assert "placar 0-2" in first_new.notes[1] and "rounds 7-8 tinham ficado 1-1" in first_new.notes[1]
+
+
+def test_fresh_restart_from_round_1_is_not_a_half_remake():
+    # 8 rounds, lobby e um jogo novo do zero: rounds 1-4 jogados de verdade
+    # (banners), com placar que não é o da 2ª metade. Seguem depois do 8.
+    played, new = "LWLWLWLW", "WWLW"
+    dets, scores = [], []
+    for n, res in enumerate(played, start=1):
+        t = 300 + 230 * n
+        dets += sum((_banner(t + tile, n, res, tile=tile) for tile in range(3)), [])
+        if n < len(played):
+            scores.append(ScoreObs(t + 11, played[:n].count(WIN), played[:n].count(LOSS), "Kafe", kind="intro"))
+    for n, res in enumerate(new, start=1):
+        t = 2600 + 230 * n
+        dets += sum((_banner(t + tile, n, res, tile=tile) for tile in range(3)), [])
+        scores.append(ScoreObs(t + 8, new[:n].count(WIN), new[:n].count(LOSS), "Kafe", tile=1))
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[2400.0])
+    assert letters(maps) == [played + new] and maps[0].remake
     assert not any("só com a 2ª metade" in n for ev in maps[0].rounds for n in ev.notes)
-    assert maps[0].remake
+
+
+def _sr_6_30_fortress(timeline_new="WLL"):
+    """"vs SR 6/30", Fortress (conferido pelo analista): 9 rounds (W L W L W L W W L; o 8 sem
+    banner), nosso time saiu no começo do round 10 (sem round falso), lobby em 1:51:47 e o jogo
+    recriado voltou direto no ROUND 4 (= round 10), com o placar recriado 1-2 (os rounds 7-9
+    tinham ficado 2-1). Jogo novo: L W W nos rounds 4-6 (= 10-12). Horários do rounds.csv."""
+    played = "WLWLWLWWL"
+    bans = [(4102, 1, 3), (4339, 2, 3), (4602, 3, 3), (4989, 4, 3), (5238, 5, 3), (5458, 6, 3), (5775, 7, 1),
+            (6371, 9, 3)]
+    dets, scores = [], []
+    for t, n, tiles in bans:
+        res = played[n - 1]
+        dets += sum((_banner(t + tile, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=tile)
+                     for tile in range(tiles)), [])
+        scores.append(ScoreObs(t + 11, played[:n].count(WIN), played[:n].count(LOSS), "Fortress", kind="intro"))
+    scores.append(ScoreObs(6100, 5, 3, "Fortress", kind="intro"))          # "ROUND 9 / 5 | 3"
+    us, them = timeline_new.count(WIN), timeline_new.count(LOSS)
+    scores.append(ScoreObs(7314, us, them, "Fortress", kind="intro"))      # "ROUND 4 / 1 | 2" (2:01:54)
+    new = timeline_new
+    for k, t, res in ((4, 7491, LOSS), (5, 7694, WIN), (6, 8001, WIN)):
+        dets += sum((_banner(t + tile, k, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=tile)
+                     for tile in range(3)), [])
+        new += res
+        scores.append(ScoreObs(t + 8, new.count(WIN), new.count(LOSS), "Fortress", tile=1, timeline=tuple(new)))
+    return build_rounds(dets, scores, max_rounds=12, lobbies=[6707.0])
+
+
+@pytest.mark.parametrize("timeline_new", ["WLL", "WWL"])
+def test_real_live_sr_6_30_fortress_half_remake(timeline_new):
+    # Na 0.12.2 saíam 15 rounds: os 3 rounds recriados viravam 10-12 e o jogo novo 13-15.
+    maps = _sr_6_30_fortress(timeline_new)
+    assert letters(maps) == ["WLWLWLWWL" + "LWW"]
+    fortress = maps[0]
+    assert len(fortress.rounds) == 12 and fortress.remake
+    assert [ev.round_no for ev in fortress.rounds] == list(range(1, 13))
+    assert "só com a 2ª metade" in fortress.rounds[9].notes[0] and "lobby no vídeo em 1:51:47" in fortress.rounds[9].notes[0]
+    assert fortress.rounds[-1].score_after == (7, 5)
+    mismatch = any("voltou com o placar" in n for n in fortress.rounds[9].notes)
+    assert mismatch == (timeline_new == "WLL")
 
 
 def test_real_live_wc_7_29_restart_remake_right_first_time():
@@ -1111,3 +1171,26 @@ def test_combined_sheet_of_a_set_and_of_everything(tmp_path):
         write_outputs(VideoSource(path=tmp_path / "v.mp4", title=title, date=date), maps, folder)
     assert [r[1] for r in combined_rows(root / "julho")] == ["Border", "Border", "Lair", "Lair"]
     assert [r[1] for r in combined_rows(root)][:2] == ["Kafe", "Kafe"]     # todos os conjuntos, por data
+
+
+def test_round_restarted_with_a_wrong_recreated_score_keeps_the_analyzed_rounds():
+    # Round 1 W, o round 2 começou ("ROUND 2 / 1 | 0"), lobby, e o adversário recriou
+    # a partida trocada: "ROUND 2 / 0 | 1". Valem os rounds analisados (1-0); o placar
+    # do jogo recriado conta só a diferença. O round 3 (sem banner) é W: 1-2 -> 2-2 recriado.
+    def banner(t, n, res):
+        return sum((_banner(t + tile, n, res, tile=tile) for tile in range(3)), [])
+
+    dets = banner(1000, 1, WIN) + banner(1600, 2, LOSS) + banner(2000, 4, LOSS)
+    scores = [ScoreObs(1008, 1, 0, "Bank"), ScoreObs(1011, 1, 0, "Bank", kind="intro"),
+              ScoreObs(1012, 1, 0, "Bank", tile=1, kind="intro"),
+              ScoreObs(1400, 0, 1, "Bank", kind="intro"), ScoreObs(1401, 0, 1, "Bank", tile=1, kind="intro"),
+              ScoreObs(1608, 0, 2, "Bank"), ScoreObs(1611, 0, 2, "Bank", kind="intro"),
+              ScoreObs(1808, 1, 2, "Bank"), ScoreObs(1811, 1, 2, "Bank", kind="intro"),
+              ScoreObs(1812, 1, 2, "Bank", tile=1, kind="intro"),
+              ScoreObs(2008, 1, 3, "Bank"), ScoreObs(2009, 1, 3, "Bank", tile=1)]
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[1200.0])
+    assert letters(maps) == ["WLWL"] and maps[0].remake
+    bank = maps[0]
+    assert bank.rounds[-1].score_after == (2, 2)
+    assert any("voltou com o placar 0-1" in n and "davam 1-0" in n for n in bank.rounds[1].notes)
+    assert not any("não bate" in n for ev in bank.rounds for n in ev.notes)

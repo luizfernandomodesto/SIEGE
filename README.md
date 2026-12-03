@@ -133,13 +133,23 @@ mapa). Para voltar ao comportamento antigo: `--sem-lobby`.
 depois disso, o jogo novo costuma recriar só a 2ª metade: refaz às pressas os
 rounds já jogados dela (ex.: o 7 e o 8, voltando a 1-1) e segue, e o round N do
 jogo novo é o round 6+N (vai só até o 6). O programa trata assim todo remake
-depois do round 6, a menos que o placar do jogo novo desminta (não bata com os
-rounds já jogados da 2ª metade). Os rounds refeitos não contam de novo: vale o
-resultado original, e eles ficam em "Descartados".
+depois do round 6 em que o jogo novo volta direto no round seguinte aos já
+jogados da 2ª metade (ex.: 9 rounds jogados, jogo novo voltando no "ROUND 4").
+Se o jogo novo recomeça do round 1, é remake da 2ª metade só se o placar dele
+bater com os rounds já jogados dela. Os rounds refeitos não contam de novo: vale
+o resultado original, e eles ficam em "Descartados".
+
+**Placar recriado errado.** Num remake, quem recria a partida pode errar o
+placar (ex.: 1-2 em vez de 2-1). Nesses casos sempre valem os rounds analisados
+no vídeo, não o placar nem a linha do tempo do jogo recriado: o placar do jogo
+recriado passa a contar só a diferença, a partir do placar certo, e o round do
+remake ganha a observação "o jogo novo voltou com o placar 1-2, mas os rounds
+7-9 tinham ficado 2-1: valem os resultados originais".
 
 **Remake sem round falso.** Se os jogadores saem no começo de um round e nenhum
-banner falso aparece, a prova do remake é a tela "ROUND N" com o mesmo placar
-aparecendo de novo, com o lobby no meio: o round N recomeçou.
+banner falso aparece, a prova do remake é a tela "ROUND N" aparecendo de novo,
+com o lobby no meio: o round N recomeçou (mesmo que o placar recriado esteja
+diferente; aí vale o dos rounds analisados).
 
 **Replay / highlight na tela.** Se um jogador assiste a um replay ou highlight
 (até do mesmo jogo), os banners dele aparecem no vídeo. Ao vivo, dois banners de

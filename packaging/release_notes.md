@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Remake só da 2ª metade com o placar recriado errado** (SR 6/30, Fortress). Depois de 9
+  rounds o time saiu, e o jogo novo voltou direto no "ROUND 4" (= round 10), mas o adversário
+  recriou a partida com 1-2 em vez de 2-1. O programa não reconheceu o remake da 2ª metade
+  e somou os 3 rounds recriados como rounds novos: o mapa ficou com 15 rounds. Agora o jogo
+  novo voltando direto no round seguinte aos já jogados basta para reconhecer o remake, e o
+  mapa sai com os 12 rounds certos.
+- **Na divergência valem os rounds analisados.** Se o placar recriado num remake não bate com
+  os rounds já analisados, o programa fica com os analisados e usa o placar do jogo recriado só
+  pela diferença a partir do placar certo. Vale também para o remake em que o round recomeça
+  com o placar recriado. O round do remake ganha uma observação com os dois placares.
+
+### Versão 0.12.2
+
 - **Abreviações dos times.** O programa conhece as abreviações usadas nos títulos das lives:
   SR = SHOPIFY; 4F, FF e 4FUN = PACKER; 5F = FIVE FEARS; C9 = CLOUD9; WC = WILDCARD;
   FLC = FALCONS; TL = TEAM LIQUID; DZ = DARKZERO; DZ AC = DARKZERO ACADEMY (ou DarkZero AC);
