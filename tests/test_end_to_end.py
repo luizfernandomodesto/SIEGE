@@ -33,11 +33,21 @@ def test_single_pov_vod(tmp_path, reader):
 
 
 def test_discord_grid_live_with_three_matches(tmp_path, reader):
+    from r6rounds import readings
+    from r6rounds.analyze import ScanStats
+
     video = tmp_path / "grid.mp4"
     make_grid_video.main(str(video))
-    maps = scan(VideoSource(path=video, title="grade"), reader, Options(), log=lambda *_: None)
+    stats = ScanStats()
+    source = VideoSource(path=video, title="grade")
+    maps = scan(source, reader, Options(), log=lambda *_: None, stats=stats)
     assert [m.letters for m in maps] == [p for _, p in make_grid_video.MATCHES]
     golden.check("grid_3_matches", maps)
+    # As leituras gravadas com os resultados (leituras.json.gz) refazem as mesmas decisões.
+    out = write_outputs(source, maps, tmp_path / "out", readings=stats.readings)
+    again = readings.replay(readings.load(out / readings.FILE))
+    assert ([{**m, "lobbies": []} for m in golden.fingerprint(again)]
+            == [{**m, "lobbies": []} for m in golden.fingerprint(maps)])
     assert [m.name for m in maps] == [n for n, _ in make_grid_video.MATCHES]
     # round ilegível em todas as telas e round sem banner: os dois resolvidos pelo placar
     assert maps[0].rounds[4].how in ("placar", "linha do tempo")

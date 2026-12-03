@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **Highlight assistido no lobby não vira mais round** (5F 6/8, Lair). Antes de o Lair começar,
+  um jogador assistia a um highlight com "WON ROUND 5" (lido em 3 telas do highlight) e o
+  programa achou que 5 rounds já tinham sido jogados: o Lair ficou com 17 rounds e um remake que
+  não existiu. Agora, quando o primeiro banner depois do lobby não é do round 1, o programa olha
+  se o lobby ainda estava na tela (em outra POV) junto com o banner. Se estava, o banner é
+  ignorado (aparece no relatório como ignorado) e o Lair sai com os 12 rounds certos.
+- **As lives conferidas viram teste.** A pasta de cada vídeo ganha o `leituras.json.gz`: tudo
+  o que a análise leu (banners, placares, lobby). Quando você conferir uma live e mandar a pasta
+  zipada, ela entra nos testes com as leituras reais, e toda versão nova tem que continuar
+  acertando. As 18 lives que você já tinha conferido (junho e 6/8) entraram nos testes a partir
+  do `rounds.csv` delas: 48 mapas, 573 rounds.
+
+### Versão 0.13.0
+
 - **Fila mais rápida: dois vídeos analisados ao mesmo tempo** (em PC com 6 núcleos ou mais).
   Uma análise sozinha deixa boa parte do processador parada; com duas juntas a fila termina
   ~1,5-2x antes. O resultado de cada vídeo não muda: cada análise tem o seu leitor de OCR e um

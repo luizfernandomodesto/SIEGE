@@ -726,6 +726,104 @@ def test_two_live_rounds_are_never_that_close():
     assert len(drop_unlive(single)[0]) == 3
 
 
+def _five_fears_6_8():
+    """"5F 6/8" (conferido pelo analista): Kafe com 12 rounds e Lair com 12 rounds.
+    No lobby do Lair (51:08), um jogador assistia a um highlight na tela dele, com
+    "WON ROUND 5" em 3 telas do highlight (52:05), enquanto outras POVs ainda
+    mostravam o lobby. O Lair começou de verdade em 1:00:00. Antes, o highlight
+    virava os rounds 1-5 de uma partida abandonada e o Lair ficava com 17 rounds.
+    Horários e telas tirados do rounds.csv da execução.
+    """
+    truth = ["LWLWWWWWWLLW", "WWWLWWWWLWLL"]
+    names = ["Kafe", "Lair"]
+    banners = [   # (segundo, round, telas); sem banner: Kafe 2 e 11, Lair 7 e 8 (decididos pela linha do tempo)
+        [(211, 1, 3), (694, 3, 3), (933, 4, 3), (1167, 5, 3), (1403, 6, 1), (1765, 7, 3), (1932, 8, 3),
+         (2189, 9, 3), (2434, 10, 3), (2850, 12, 3)],
+        [(3600, 1, 3), (3855, 2, 3), (4120, 3, 3), (4400, 4, 3), (4558, 5, 3), (4798, 6, 3), (6127, 9, 3),
+         (6394, 10, 1), (6692, 11, 3), (6865, 12, 3)],
+    ]
+    dets, scores = [], []
+    for pattern, name, bans in zip(truth, names, banners):
+        for t, n, tiles in bans:
+            res = pattern[n - 1]
+            dets += sum((_banner(t + k, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=k)
+                         for k in range(tiles)), [])
+            played = pattern[:n]
+            scores.append(ScoreObs(t + 8, played.count(WIN), played.count(LOSS), name, tile=1,
+                                   timeline=tuple(played)))
+    highlight = sum((_banner(3125 + k, 5, WIN, tile=k) for k in range(3)), [])
+    return truth, names, dets, highlight, scores
+
+
+def test_real_live_5f_6_8_highlight_watched_in_the_lobby():
+    truth, names, dets, highlight, scores = _five_fears_6_8()
+    # O lobby (51:08) e o lobby de novo na tela junto com o "WON ROUND 5" (52:02).
+    maps = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[3068.0], in_lobby=[3122.0])
+    assert letters(maps) == truth and [m.name for m in maps] == names
+    assert not maps[1].remake and not maps[1].discarded
+    (ignored,) = maps[0].discarded     # como os outros replays: no relatório do mapa em que caiu (antes do Lair)
+    assert ignored.round_no == 5 and ignored.notes[0].startswith("ignorado: o lobby estava na tela")
+    # Sem saber que o lobby estava na tela com o banner, o highlight vira rounds 1-5 de uma partida a mais.
+    old = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[3068.0])
+    assert letters(old) != truth and len(old) == 3
+
+
+def test_lobby_is_checked_only_when_the_first_banner_after_it_is_not_round_1():
+    from r6rounds.rounds import lobby_banner_checks
+    _, _, dets, highlight, _ = _five_fears_6_8()
+    (lo, hi), = lobby_banner_checks(dets + highlight, [3068.0])
+    assert lo < 3125 < hi < 3140
+    # Troca de mapa normal (o primeiro banner depois do lobby é do round 1): nada a conferir.
+    assert lobby_banner_checks(dets, [3068.0]) == []
+    assert lobby_banner_checks(dets + highlight, []) == []
+
+
+def test_lobby_search_sees_the_lobby_together_with_the_highlight(monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from r6rounds import analyze
+
+    truth, _, dets, highlight, scores = _five_fears_6_8()
+
+    shown = {}
+
+    class Tile:
+        def __init__(self, i):
+            self.id, self.w, self.h = i, 400, 220
+
+        def crop(self, frame):   # aqui o "quadro" é só o segundo do vídeo
+            shown["t"], shown["tile"] = frame, self.id
+            return np.zeros((self.h, self.w, 3), np.uint8)
+
+    class Tracker:
+        def update(self, frame):
+            return [Tile(i) for i in range(4)]
+
+    def frames(path, fps, *, start=None, end=None, **_):
+        t = start
+        while t <= end:
+            yield t, t
+            t += 1.0 / fps
+
+    # Duas das quatro POVs no lobby de 51:00 até logo depois do highlight (52:10).
+    def read_lobby(reader, img):
+        return shown["tile"] in (1, 2) and 3060 <= shown["t"] <= 3130
+
+    monkeypatch.setattr(analyze, "iter_frames", frames)
+    monkeypatch.setattr(analyze, "_make_tracker", lambda *a: Tracker())
+    monkeypatch.setattr(analyze, "read_lobby", read_lobby)
+    search = analyze.LobbySearch(SimpleNamespace(path="video.mp4"), None, analyze.Options(), False,
+                                 log=lambda *_: None)
+    search.search(dets + highlight, scores, 0.0, 8000.0)
+    assert len(search.times) == 1 and 3060 <= search.times[0] <= 3120
+    assert len(search.with_banner) == 1 and 3117 <= search.with_banner[0] <= 3130
+    maps = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=search.times,
+                        in_lobby=search.with_banner)
+    assert letters(maps) == truth
+
+
 # ---------------------------------------------------------------- remake só da 2ª metade
 
 def _kafe_half_remake(new_results="WLWL", reenacted=False, intro_score=(1, 1), lobbies=(2332.0,)):

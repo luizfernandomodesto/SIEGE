@@ -1,0 +1,37 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Kafe;1;L;0-1;sim;358;texto 'LOST';3/3;0,85;LOST ROUND1;
+1;Kafe;2;W;1-1;sim;620;texto 'WON';3/3;0,90;WONROUND2;
+1;Kafe;3;L;1-2;sim;883;texto 'LOST';3/3;0,85;LOSTROUND3;
+1;Kafe;4;L;1-3;sim;1084;texto 'LOST';1/1;0,84;LOSTROUND4;
+1;Kafe;5;W;2-3;sim;1259;texto 'WON';3/3;0,87;WONROUND5;
+1;Kafe;6;W;3-3;sim;1545;texto 'WON';3/3;0,90;WONROUND6;
+1;Kafe;7;L;3-4;sim;1780;texto 'LOST';3/3;0,90;LOSTROUND7;
+1;Kafe;8;L;3-5;sim;;placar;;0,00;;"banner não encontrado no vídeo; decidido pelo placar 3-4 → 3-5"
+1;Kafe;9;W;4-5;sim;2346;texto 'WON';3/3;0,90;WONROUND9;
+1;Kafe;10;L;4-6;sim;2593;texto 'LOST';3/3;0,89;LOSTROUND10;
+1;Kafe;11;W;5-6;sim;2779;texto 'WON';3/3;0,86;WONROUND11;
+1;Kafe;12;L;5-7;sim;3005;texto 'LOST';3/3;0,89;LOSTROUND12;
+2;Consulate;1;W;1-0;sim;3853;texto 'WON';3/3;0,87;WON ROUND1;
+2;Consulate;2;L;1-1;sim;4068;texto 'LOST';3/3;0,87;LOSTROUND2;
+2;Consulate;3;L;1-2;sim;4297;texto 'LOST';3/3;0,90;LOSTROUND3;
+2;Consulate;4;W;2-2;sim;4448;texto 'WON';3/3;0,90;WONROUND4;
+2;Consulate;5;W;3-2;sim;4682;texto 'WON';3/3;0,90;WONROUND5;
+2;Consulate;6;L;3-3;sim;4899;texto 'LOST';3/3;0,90;LOSTROUND6;
+2;Consulate;7;W;4-3;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+2;Consulate;8;L;4-4;sim;5397;texto 'LOST';3/3;0,89;LOSTROUND8;
+2;Consulate;9;W;5-4;sim;5654;texto 'WON';3/3;0,88;WONROUND9;
+2;Consulate;10;L;5-5;sim;5829;texto 'LOST';2/2;0,89;LOSTROUND10;
+2;Consulate;11;W;6-5;sim;6046;texto 'WON';3/3;0,87;WONROUND11;
+2;Consulate;12;L;6-6;;6304;texto 'LOST';3/3;0,89;LOSTROUND12;
+3;Nighthaven Labs;1;W;1-0;sim;6822;texto 'WON';3/3;0,89;WONROUND1;
+3;Nighthaven Labs;2;L;1-1;sim;7050;texto 'LOST';3/3;0,86;LOSTROUND2;
+3;Nighthaven Labs;3;L;1-2;sim;7214;texto 'LOST';3/3;0,89;LOSTROUND3;
+3;Nighthaven Labs;4;W;2-2;sim;7484;texto 'WON';3/3;0,90;WONROUND4;
+3;Nighthaven Labs;5;W;3-2;sim;7748;texto 'WON';3/3;0,90;WONROUND5;
+3;Nighthaven Labs;6;W;4-2;sim;7984;texto 'WON';3/3;0,88;WONROUND6;
+3;Nighthaven Labs;7;L;4-3;sim;8242;texto 'LOST';1/1;0,89;LOSTROUND7;
+3;Nighthaven Labs;8;W;5-3;sim;8440;texto 'WON';3/3;0,89;WONROUND8;
+3;Nighthaven Labs;9;W;6-3;sim;8599;texto 'WON';3/3;0,88;WONROUND9;
+3;Nighthaven Labs;10;L;6-4;sim;8883;texto 'LOST';3/3;0,91;LOSTROUND10;
+3;Nighthaven Labs;11;L;6-5;sim;9060;texto 'LOST';3/3;0,89;LOSTROUND11;
+3;Nighthaven Labs;12;L;6-6;;9323;texto 'LOST';1/2;0,87;LOSTROUND12;

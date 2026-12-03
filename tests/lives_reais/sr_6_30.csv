@@ -1,0 +1,37 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Bank;1;L;0-1;sim;;linha do tempo;;0,00;;"início da partida não está no vídeo (gravação começou depois?); decidido pela linha do tempo do placar"
+1;Bank;2;L;0-2;sim;436;texto 'LOST';3/3;0,86;LOSTROUND2;
+1;Bank;3;W;1-2;sim;670;texto 'WON';3/3;0,89;WONROUND3;
+1;Bank;4;W;2-2;sim;1063;texto 'WON';3/3;0,90;WONROUND4;
+1;Bank;5;W;3-2;sim;1315;texto 'WON';3/3;0,87;WONROUND5;
+1;Bank;6;W;4-2;sim;1561;texto 'WON';3/3;0,90;WONROUND6;
+1;Bank;7;W;5-2;sim;1870;texto 'WON';3/3;0,89;WONROUND7;
+1;Bank;8;W;6-2;sim;2159;texto 'WON';3/3;0,89;WONROUND8;
+1;Bank;9;L;6-3;sim;2397;texto 'LOST';3/3;0,90;LOSTROUND9;
+1;Bank;10;L;6-4;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Bank;11;L;6-5;sim;2912;texto 'LOST';3/3;0,89;LOSTROUND11;
+1;Bank;12;W;7-5;sim;3168;texto 'WON';3/3;0,88;WONROUND12;
+2;Fortress;1;W;1-0;sim;4102;texto 'WON';3/3;0,85;WONROUND1;
+2;Fortress;2;L;1-1;sim;4339;texto 'LOST';3/3;0,90;LOSTROUND2;
+2;Fortress;3;W;2-1;sim;4602;texto 'WON';3/3;0,90;WONROUND3;
+2;Fortress;4;L;2-2;sim;4989;texto 'LOST';3/3;0,90;LOSTROUND4;
+2;Fortress;5;W;3-2;sim;5238;texto 'WON';3/3;0,90;WONROUND5;
+2;Fortress;6;L;3-3;sim;5458;texto 'LOST';3/3;0,90;LOSTROUND6;
+2;Fortress;7;W;4-3;sim;5775;texto 'WON';1/1;0,90;WONROUND7;
+2;Fortress;8;W;5-3;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+2;Fortress;9;L;5-4;sim;6371;texto 'LOST';3/3;0,90;LOSTROUND9;"último round antes do remake: a partida seguiu depois dele (round válido); mapa ficou com 15 rounds: conferir o remake"
+2;Fortress;10;W;6-4;sim;;linha do tempo;;0,00;;"REMAKE: a partida foi recriada aqui (lobby no vídeo em 1:51:47); banner não encontrado no vídeo; decidido pela linha do tempo do placar; depois do remake (no jogo: round 1)"
+2;Fortress;11;L;6-5;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar; depois do remake (no jogo: round 2)"
+2;Fortress;12;L;6-6;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar; depois do remake (no jogo: round 3)"
+2;Fortress;13;L;6-7;sim;7491;texto 'LOST';3/3;0,86;LOSTROUND 4;depois do remake (no jogo: round 4)
+2;Fortress;14;W;7-7;sim;7694;texto 'WON';3/3;0,90;WONROUND5;depois do remake (no jogo: round 5)
+2;Fortress;15;W;8-7;sim;8001;texto 'WON';3/3;0,87;WONROUND6;"depois do remake (no jogo: round 6); mapa ficou com 15 rounds (máximo 12): conferir o remake"
+3;Border;1;L;0-1;sim;8995;texto 'LOST';3/3;0,89;LOSTROUND1;
+3;Border;2;W;1-1;sim;9262;texto 'WON';3/3;0,89;WONROUND2;
+3;Border;3;L;1-2;sim;9466;texto 'LOST';3/3;0,86;LOSTROUND3;
+3;Border;4;L;1-3;sim;9708;texto 'LOST';3/3;0,90;LOSTROUND4;
+3;Border;5;W;2-3;sim;9869;texto 'WON';3/3;0,90;WONROUND5;
+3;Border;6;W;3-3;sim;10115;texto 'WON';3/3;0,89;WONROUND6;
+3;Border;7;L;3-4;sim;10455;texto 'LOST';4/4;0,86;LOSTROUND7;
+3;Border;8;L;3-5;sim;10694;texto 'LOST';1/1;0,89;LOSTROUND8;
+3;Border;9;L;3-6;sim;10972;texto 'LOST';3/3;0,90;LOSTROUND9;

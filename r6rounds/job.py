@@ -226,7 +226,7 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         maps = scan(source, reader, settings.options, log=log, on_progress=on_progress, stats=stats)
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
         out = write_outputs(source, maps, settings.output_dir / folder,
-                            timing=timing_text(stats, fetched.download_s))
+                            timing=timing_text(stats, fetched.download_s), readings=stats.readings)
         # (planilha geral: em finish_video, depois da conferência com o gabarito)
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).

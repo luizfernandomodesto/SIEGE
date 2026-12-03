@@ -1,0 +1,38 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Kafe;1;W;1-0;sim;332;texto 'WON';3/3;0,83;WONROUND1;
+1;Kafe;2;W;2-0;sim;582;texto 'WON';3/3;0,87;WONROUND2;
+1;Kafe;3;L;2-1;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Kafe;4;W;3-1;sim;1097;texto 'WON';3/3;0,89;WON ROUND 4;
+1;Kafe;5;W;4-1;sim;1343;texto 'WON';3/3;0,87;WONROUND5;
+1;Kafe;6;W;5-1;sim;1597;texto 'WON';3/3;0,90;WONROUND6;
+1;Kafe;7;L;5-2;sim;1897;texto 'LOST';3/3;0,88;LOSTROUND7;
+1;Kafe;8;W;6-2;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Kafe;9;W;7-2;sim;2402;texto 'WON';3/3;0,90;WONROUND9;
+1;Kafe;10;W;8-2;sim;2671;texto 'WON';4/4;0,90;WONROUND10;
+1;Kafe;11;W;9-2;sim;2910;texto 'WON';3/3;0,86;WONROUND11;
+1;Kafe;12;W;10-2;sim;3155;texto 'WON';1/1;0,90;WONROUND12;
+2;Lair;1;L;0-1;sim;3741;texto 'LOST';3/3;0,89;LOSTROUND1;
+2;Lair;2;W;1-1;sim;3983;texto 'WON';1/1;0,85;WONROUND2;
+2;Lair;3;W;2-1;sim;4186;texto 'WON';3/3;0,88;WONROUND3;
+2;Lair;4;W;3-1;sim;4410;texto 'WON';3/3;0,90;WONROUND4;
+2;Lair;5;W;4-1;sim;4645;texto 'WON';3/3;0,90;WONROUND5;
+2;Lair;6;W;5-1;sim;4895;texto 'WON';3/3;0,88;WONROUND6;
+2;Lair;7;W;6-1;sim;5209;texto 'WON';3/3;0,84;WON ROUND7;
+2;Lair;8;W;7-1;sim;5489;texto 'WON';1/1;0,89;WONROUND8;
+2;Lair;9;W;8-1;sim;5733;texto 'WON';3/3;0,88;WONROUND9;
+2;Lair;10;W;9-1;sim;6032;texto 'WON';3/3;0,90;WONROUND10;
+2;Lair;11;W;10-1;sim;6267;texto 'WON';3/3;0,88;WONROUND11;
+2;Lair;12;W;11-1;;6464;texto 'WON';3/3;0,90;WONROUND12;
+3;Fortress;1;W;1-0;sim;7134;texto 'WON';3/3;0,85;WONROUND1;
+3;Fortress;2;W;2-0;sim;7315;texto 'WON';3/3;0,90;WONROUND2;
+3;Fortress;3;L;2-1;sim;7539;texto 'LOST';3/3;0,87;LOSTROUND3;
+3;Fortress;4;L;2-2;sim;7727;texto 'LOST';3/3;0,89;LOSTROUND4;
+3;Fortress;5;W;3-2;sim;7951;texto 'WON';3/3;0,89;WONROUND5;
+3;Fortress;6;W;4-2;sim;8174;texto 'WON';3/3;0,89;WONROUND6;
+3;Fortress;7;W;5-2;sim;8448;texto 'WON';3/3;0,89;WONROUND7;
+3;Fortress;8;W;6-2;sim;8672;texto 'WON';3/3;0,90;WONROUND8;
+3;Fortress;9;W;7-2;sim;8902;texto 'WON';3/3;0,90;WONROUND9;
+3;Fortress;10;L;7-3;sim;9213;texto 'LOST';3/3;0,90;LOSTROUND10;
+3;Fortress;11;W;8-3;sim;9497;texto 'WON';3/3;0,86;WON ROUND 11;
+3;Fortress;12;W;9-3;sim;9711;texto 'WON';4/4;0,90;WONROUND12;
+3;Fortress;;descartado (?);;;9723;;0/1;0,00;ROUND13;ignorado: banner visto numa tela só, colado em banner de outro round (replay/highlight na tela, não é o jogo ao vivo)

@@ -42,6 +42,11 @@ LOBBY_MIN_GAP_S = 20.0
 # entre rounds, escolha de operador, preparação, ação). Banners de números
 # diferentes mais próximos são de replay/highlight (ou leitura errada).
 LIVE_ROUND_MIN_GAP_S = 60.0
+# Banner com a tela de lobby à vista (em outra POV) a menos disso: os jogadores
+# ainda estão no lobby, então nenhum round ao vivo está terminando ali (sair do
+# lobby, carregar, escolher operador e a preparação levam bem mais de 1 min). É
+# replay/highlight que alguém está assistindo.
+LOBBY_WITH_BANNER_S = 8.0
 
 
 def lobby_between(lobbies: list[float] | None, a: float, b: float) -> bool:
@@ -89,6 +94,48 @@ def drop_unlive(events: list["RoundEvent"]) -> tuple[list["RoundEvent"], list["R
         else:
             kept.append(ev)
     return kept, ignored
+
+
+def lobby_banner_checks(detections: list["Detection"], lobbies: list[float] | None
+                        ) -> list[tuple[float, float]]:
+    """Onde conferir se o lobby ainda estava na tela junto com o banner: em volta
+    do primeiro banner depois de cada lobby encontrado, se ele não é do round 1.
+
+    Depois do lobby a partida (nova ou recriada) começa; um "WON ROUND 5" logo
+    em seguida pode ser highlight que alguém assiste ainda no lobby (5F 6/8,
+    Lair). Só o jogo recriado com o placar começa num round adiantado, e aí o
+    lobby já saiu da tela quando o banner aparece.
+    """
+    if not lobbies:
+        return []
+    live, _ = drop_unlive(group_detections(list(detections)))
+    events = [e for e in live if e.round_no is not None]
+    out: list[tuple[float, float]] = []
+    for t in sorted(lobbies):
+        ev = next((e for e in events if e.t_start > t), None)
+        if ev is not None and ev.round_no > 1:
+            window = (ev.t_start - LOBBY_WITH_BANNER_S, ev.t_end + LOBBY_WITH_BANNER_S)
+            if window not in out:
+                out.append(window)
+    return out
+
+
+def drop_seen_in_lobby(events: list["RoundEvent"], in_lobby: list[float] | None,
+                       ignored: list["RoundEvent"]) -> list["RoundEvent"]:
+    """Tira os banners vistos com o lobby na tela ao mesmo tempo (``in_lobby``:
+    segundos em que o lobby apareceu junto com um banner). Vão para ``ignored``."""
+    if not in_lobby:
+        return events
+    kept = []
+    for ev in events:
+        seen = [t for t in in_lobby if ev.t_start - LOBBY_WITH_BANNER_S <= t <= ev.t_end + LOBBY_WITH_BANNER_S]
+        if seen:
+            ev.notes.insert(0, f"ignorado: o lobby estava na tela ao mesmo tempo (em {_clock(seen[0])}): "
+                               "replay/highlight assistido no lobby, não é o jogo ao vivo")
+            ignored.append(ev)
+        else:
+            kept.append(ev)
+    return kept
 
 
 def lobby_suspects(detections: list["Detection"], scores: list["ScoreObs"] | None = None
@@ -745,11 +792,15 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
 
 
 def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = None,
-                 max_rounds: int = 12, lobbies: list[float] | None = None) -> list[MatchMap]:
+                 max_rounds: int = 12, lobbies: list[float] | None = None,
+                 in_lobby: list[float] | None = None) -> list[MatchMap]:
     """Monta os mapas. ``lobbies``: segundos em que o lobby apareceu (None = não
-    procurado; aí remake e partida nova são decididos só pela numeração)."""
+    procurado; aí remake e partida nova são decididos só pela numeração).
+    ``in_lobby``: segundos em que o lobby estava na tela junto com um banner
+    (``lobby_banner_checks``): esse banner não é do jogo ao vivo."""
     apply_color_fallback(detections)
     events, ignored = drop_unlive(group_detections(detections))
+    events = drop_seen_in_lobby(events, in_lobby, ignored)
     events, replaced = drop_replayed_rounds(events, lobbies, ignored)
     scores = list(scores or [])
     all_scores = list(scores)

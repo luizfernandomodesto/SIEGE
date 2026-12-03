@@ -1,0 +1,37 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Lair;1;L;0-1;sim;240;texto 'LOST';3/3;0,89;LOSTROUND1;
+1;Lair;2;L;0-2;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Lair;3;L;0-3;sim;698;texto 'LOST';3/3;0,90;LOSTROUND3;
+1;Lair;4;L;0-4;sim;936;texto 'LOST';3/3;0,90;LOSTROUND4;
+1;Lair;5;W;1-4;sim;1187;texto 'WON';3/3;0,90;WONROUND5;
+1;Lair;6;L;1-5;sim;1468;texto 'LOST';3/3;0,90;LOSTROUND6;
+1;Lair;7;W;2-5;sim;1769;texto 'WON';3/3;0,89;WONROUND7;
+1;Lair;8;W;3-5;sim;1967;texto 'WON';3/3;0,90;WONROUND8;
+1;Lair;9;W;4-5;sim;2200;texto 'WON';3/3;0,89;WONROUND9;
+1;Lair;10;L;4-6;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Lair;11;L;4-7;sim;2762;texto 'LOST';2/2;0,88;LOSTROUND11;
+1;Lair;12;W;5-7;sim;3007;texto 'WON';3/3;0,89;WONROUND12;
+2;Consulate;1;L;0-1;sim;3648;texto 'LOST';3/3;0,89;LOSTROUND1;
+2;Consulate;2;L;0-2;sim;3902;texto 'LOST';3/3;0,90;LOSTROUND2;
+2;Consulate;3;L;0-3;sim;4138;texto 'LOST';3/3;0,90;LOSTROUND3;
+2;Consulate;4;W;1-3;sim;4380;texto 'WON';3/3;0,88;WONROUND4;
+2;Consulate;5;W;2-3;sim;4613;texto 'WON';3/3;0,85;WONROUND5;
+2;Consulate;6;L;2-4;sim;4874;texto 'LOST';3/3;0,90;LOSTROUND6;
+2;Consulate;7;L;2-5;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+2;Consulate;8;W;3-5;sim;5386;texto 'WON';3/3;0,89;WONROUND8;
+2;Consulate;9;W;4-5;sim;5558;texto 'WON';3/3;0,90;WONROUND9;
+2;Consulate;10;W;5-5;sim;5789;texto 'WON';3/3;0,84;WON ROUND10;
+2;Consulate;11;W;6-5;sim;6056;texto 'WON';3/3;0,84;WONROUND11;
+2;Consulate;12;L;6-6;sim;6298;texto 'LOST';3/3;0,88;LOSTROUND12;
+3;Bank;1;W;1-0;sim;6920;texto 'WON';3/3;0,90;WONROUND1;
+3;Bank;2;L;1-1;sim;7231;texto 'LOST';1/1;0,88;LOSTROUND2;
+3;Bank;3;W;2-1;sim;7463;texto 'WON';3/3;0,89;WONROUND3;
+3;Bank;4;W;3-1;sim;7744;texto 'WON';3/3;0,90;WONROUND4;
+3;Bank;5;W;4-1;sim;8017;texto 'WON';4/4;0,89;WONROUND5;
+3;Bank;6;L;4-2;sim;8266;texto 'LOST';3/3;0,90;LOSTROUND6;
+3;Bank;7;W;5-2;sim;8565;texto 'WON';3/3;0,84;WONROUND7;
+3;Bank;8;L;5-3;sim;8851;texto 'LOST';3/3;0,88;LOSTROUND8;
+3;Bank;9;L;5-4;sim;9036;texto 'LOST';3/3;0,90;LOSTROUND9;
+3;Bank;10;W;6-4;sim;9308;texto 'WON';3/3;0,89;WONROUND10;
+3;Bank;11;W;7-4;sim;9587;texto 'WON';3/3;0,88;WONROUND11;
+3;Bank;12;L;7-5;sim;9767;texto 'LOST';3/3;0,90;LOSTROUND12;

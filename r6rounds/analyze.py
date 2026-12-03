@@ -14,7 +14,8 @@ from .banner import (
 )
 from .layout import LayoutTracker
 from .lobby import read_lobby
-from .rounds import Detection, MatchMap, ScoreObs, build_rounds, gap_windows, lobby_suspects
+from .readings import dump as dump_readings
+from .rounds import Detection, MatchMap, ScoreObs, build_rounds, gap_windows, lobby_banner_checks, lobby_suspects
 from .scoreboard import read_scoreboard
 from .video import VideoSource, format_time, iter_frames, keyframe_interval, parse_area, probe
 
@@ -81,6 +82,8 @@ class ScanStats:
     t_lobby: float = 0.0
     t_rescan: float = 0.0
     t_total: float = 0.0
+    # Entradas da montagem dos rounds (para leituras.json.gz; ver readings.py).
+    readings: dict | None = None
 
 
 def _thumb(tile: np.ndarray) -> np.ndarray:
@@ -318,7 +321,10 @@ def scan(
     stats.t_scan = time.time() - t_begin
     lobbies = LobbySearch(source, reader, opts, keyframes_only, log=log, on_progress=on_progress, stats=stats)
     lobbies.search(detections, scores, start, end)
-    maps = build_rounds(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times)
+    stats.readings = dump_readings(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times,
+                                   in_lobby=lobbies.with_banner)
+    maps = build_rounds(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times,
+                        in_lobby=lobbies.with_banner)
 
     if opts.rescan:
         windows = gap_windows(maps, start, max_rounds=opts.max_rounds)
@@ -333,8 +339,11 @@ def scan(
             stats.t_rescan += time.time() - t_rescan
             if extra_dets or extra_scores:
                 lobbies.search(detections + extra_dets, scores + extra_scores, start, end)
+                stats.readings = dump_readings(detections + extra_dets, scores + extra_scores,
+                                               max_rounds=opts.max_rounds, lobbies=lobbies.times,
+                                               in_lobby=lobbies.with_banner)
                 maps = build_rounds(detections + extra_dets, scores + extra_scores, max_rounds=opts.max_rounds,
-                                    lobbies=lobbies.times)
+                                    lobbies=lobbies.times, in_lobby=lobbies.with_banner)
     lobbies.attach(maps)
     stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
@@ -368,6 +377,9 @@ class LobbySearch:
         self.log, self.on_progress = log, on_progress
         self.stats = stats or ScanStats()
         self.times: list[float] | None = [] if opts.lobby else None
+        # lobby na tela junto com um banner (replay/highlight assistido no lobby)
+        self.with_banner: list[float] = []
+        self.checked: list[tuple[float, float]] = []
         self.shots: dict[float, np.ndarray] = {}
         self.searched: list[tuple[float, float]] = []
 
@@ -389,20 +401,46 @@ class LobbySearch:
             lo, hi = max(lo, start), min(hi, end)
             if hi - lo >= LOBBY_STEP_S and not self._already(lo, hi):
                 todo.append((lo, hi))
-        if not todo:
-            return
-        total = sum(hi - lo for lo, hi in todo)
-        self.log(f"Procurando a tela de lobby em {len(todo)} trecho(s) ({format_time(total)} de vídeo) "
-                 "para confirmar remake / partida nova...")
-        for lo, hi in todo:
-            self.searched.append((lo, hi))
-            t = self._find(lo, hi)
+        if todo:
+            total = sum(hi - lo for lo, hi in todo)
+            self.log(f"Procurando a tela de lobby em {len(todo)} trecho(s) ({format_time(total)} de vídeo) "
+                     "para confirmar remake / partida nova...")
+            for lo, hi in todo:
+                self.searched.append((lo, hi))
+                t = self._find(lo, hi)
+                if t is not None:
+                    self.times.append(t)
+                    self.log(f"  lobby em {format_time(t)}")
+                else:
+                    self.log(f"  sem lobby entre {format_time(lo)} e {format_time(hi)}")
+            self.times.sort()
+        # Primeiro banner depois do lobby e já de um round adiantado: o lobby ainda
+        # estava na tela (em outra POV)? Então é highlight assistido no lobby.
+        for lo, hi in lobby_banner_checks(detections, self.times):
+            lo, hi = max(lo, start), min(hi, end)
+            if hi <= lo or any(abs(a - lo) < 1 and abs(b - hi) < 1 for a, b in self.checked):
+                continue
+            self.checked.append((lo, hi))
+            t = self._seen(lo, hi)
             if t is not None:
-                self.times.append(t)
-                self.log(f"  lobby em {format_time(t)}")
-            else:
-                self.log(f"  sem lobby entre {format_time(lo)} e {format_time(hi)}")
-        self.times.sort()
+                self.with_banner.append(t)
+                self.log(f"  lobby na tela junto com o banner em {format_time(t)}: "
+                         "replay/highlight assistido no lobby, não é round ao vivo")
+
+    def _seen(self, lo: float, hi: float) -> float | None:
+        """O lobby aparece em alguma tela entre ``lo`` e ``hi``? (todas as telas, 1 quadro por segundo)"""
+        tracker = None
+        for t, frame in iter_frames(self.source.path, 1.0, start=lo, end=hi, max_height=self.opts.max_height,
+                                    keyframes_only=self.keyframes_only):
+            if tracker is None:
+                tracker = _make_tracker(self.source, self.opts, frame)
+            for tile in tracker.update(frame):
+                if tile.w < 60 or tile.h < 40:
+                    continue
+                self.stats.lobby_ocr += 1
+                if read_lobby(self.reader, tile.crop(frame)):
+                    return t
+        return None
 
     def _find(self, lo: float, hi: float) -> float | None:
         tracker = None

@@ -434,8 +434,14 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
     return "\n".join(lines)
 
 
-def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timing: str | None = None) -> Path:
+def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timing: str | None = None,
+                  readings: dict | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
+    if readings is not None:
+        # leituras da análise: com elas, uma live conferida vira teste para as próximas versões
+        from .readings import save
+
+        save(out_dir, readings)
     banners = out_dir / "banners"
     banners.mkdir(exist_ok=True)
     for old in banners.glob("*.jpg"):

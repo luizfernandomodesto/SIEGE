@@ -1,0 +1,124 @@
+"""Lives reais conferidas pelo analista: toda versão nova tem que continuar acertando.
+
+Dois tipos de caso em ``tests/lives_reais``:
+
+- ``*.json.gz``: as leituras gravadas pela análise (``leituras.json.gz``, a
+  partir da 0.13.1) com o resultado conferido ("conferido"). A montagem dos
+  rounds é refeita com as leituras reais, ruído incluído.
+- ``*.csv``: o ``rounds.csv`` de lives conferidas analisadas antes disso. A
+  montagem é refeita com os banners de cada round (horário, telas que leram,
+  resultado), o placar depois de cada round e os rounds sem banner. É uma
+  reconstrução (sem o ruído das leituras), mas pega mudança na separação dos
+  mapas, na numeração e no uso do placar. Mapas com remake ficam de fora (têm
+  testes próprios em test_rounds.py), e também os que a execução errou.
+"""
+
+from __future__ import annotations
+
+import csv
+import re
+from pathlib import Path
+
+import pytest
+
+from r6rounds import readings
+from r6rounds.banner import LOSS, WIN, Reading
+from r6rounds.rounds import Detection, ScoreObs, build_rounds
+
+CASES = Path(__file__).parent / "lives_reais"
+
+# Mapas que a execução errou (o certo está em test_rounds.py).
+WRONG_IN_THAT_RUN = {
+    "5f_6_8": {"Lair"},        # highlight no lobby (corrigido na 0.13.1)
+    "sr_6_30": {"Fortress"},   # remake da 2ª metade com placar recriado errado (corrigido na 0.12.3)
+}
+
+
+def _number(text: str) -> int | None:
+    found = re.findall(r"\d+", text or "")
+    return int(found[-1]) if found else None
+
+
+def _from_csv(path: Path):
+    rows = list(csv.DictReader(path.open(encoding="utf-8"), delimiter=";"))
+    by_map: dict[str, list[dict]] = {}
+    for r in rows:
+        by_map.setdefault(r["mapa"], []).append(r)
+    skip = WRONG_IN_THAT_RUN.get(path.stem, set())
+    truth, dets, scores, spans = [], [], [], []
+    for rs in by_map.values():
+        name = rs[0]["nome_mapa"]
+        notes = " ".join(r["observacoes"] for r in rs)
+        if name in skip or "REMAKE" in notes or "remake" in notes:
+            continue
+        played = [r for r in rs if not r["resultado"].startswith("descartado")]
+        times = [float(r["segundos"]) for r in rs if r["segundos"]]
+        spans.append((min(times), max(times)))
+        truth.append((name, "".join(r["resultado"] for r in played)))
+        letters = ""
+        for i, r in enumerate(rs):
+            discarded = r["resultado"].startswith("descartado")
+            agree, _, total = r["telas_concordam"].partition("/")
+            if r["segundos"]:
+                t = float(r["segundos"])
+                result = r["resultado"][-2] if discarded else r["resultado"]
+                result = result if result in (WIN, LOSS) else None
+                by_text = r["como_decidiu"].startswith("texto")
+                n = _number(r["linha_principal_lida"]) if discarded else int(r["round"])
+                conf = float(r["confianca"].replace(",", ".") or 0)
+                for k in range(int(total or 1)):
+                    res = result if (by_text and k < int(agree or 0)) else None
+                    if by_text and k >= int(agree or 0):
+                        res = LOSS if result == WIN else WIN       # tela que leu o contrário
+                    how = f"texto '{'WON' if res == WIN else 'LOST'}'" if res else ""
+                    for f in range(3):
+                        dets.append(Detection(t + k + 0.5 * f, Reading(n, res, conf, r["linha_principal_lida"],
+                                                                       how=how), tile=k))
+            if discarded:
+                continue
+            letters += r["resultado"]
+            if r["placar_confirmou"] != "sim" or "-" not in r["placar_apos"]:
+                continue
+            us, them = (int(x) for x in r["placar_apos"].split("-"))
+            if r["segundos"]:
+                scores.append(ScoreObs(float(r["segundos"]) + 8, us, them, name, tile=1))
+            else:
+                # round sem banner: o placar com a linha do tempo (TAB) lido entre os vizinhos
+                before = [float(x["segundos"]) for x in rs[:i] if x["segundos"]]
+                after = [float(x["segundos"]) for x in rs[i + 1:] if x["segundos"]]
+                t = ((before[-1] if before else after[0] - 400) + (after[0] if after else before[-1] + 400)) / 2
+                scores.append(ScoreObs(t, us, them, name, tile=1, timeline=tuple(letters)))
+    lobbies = [(a[1] + b[0]) / 2 for a, b in zip(spans, spans[1:])]
+    return truth, dets, scores, lobbies
+
+
+CSV_CASES = sorted(CASES.glob("*.csv"))
+JSON_CASES = sorted(CASES.glob("*.json.gz"))
+
+
+@pytest.mark.parametrize("path", CSV_CASES, ids=[p.stem for p in CSV_CASES])
+def test_confirmed_live_from_its_rounds_csv(path):
+    truth, dets, scores, lobbies = _from_csv(path)
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=lobbies)
+    assert [(m.name, m.letters) for m in maps] == truth
+
+
+@pytest.mark.parametrize("path", JSON_CASES, ids=[p.name.split(".")[0] for p in JSON_CASES])
+def test_confirmed_live_from_its_readings(path):
+    data = readings.load(path)
+    maps = readings.replay(data)
+    assert [{"nome": m.name, "resultado": m.letters} for m in maps] == data["conferido"]
+
+
+def test_readings_saved_replay_the_same_decisions(tmp_path):
+    """leituras.json.gz gravado e lido de volta: a montagem sai idêntica."""
+    import golden
+    from test_rounds import _five_fears_6_8
+
+    _, _, dets, highlight, scores = _five_fears_6_8()
+    data = readings.dump(dets + highlight, scores, max_rounds=12, lobbies=[3068.0], in_lobby=[3122.0])
+    readings.save(tmp_path, data)
+    again = readings.replay(readings.load(tmp_path / readings.FILE))
+    _, _, dets, highlight, scores = _five_fears_6_8()
+    direct = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[3068.0], in_lobby=[3122.0])
+    assert golden.fingerprint(again) == golden.fingerprint(direct)

@@ -1,0 +1,37 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Lair;1;W;1-0;sim;282;texto 'WON';1/1;0,88;WONROUND1;
+1;Lair;2;L;1-1;sim;512;texto 'LOST';3/3;0,90;LOSTROUND2;
+1;Lair;3;W;2-1;sim;749;texto 'WON';3/3;0,89;WONROUND3;
+1;Lair;4;W;3-1;sim;1015;texto 'WON';3/3;0,90;WONROUND4;
+1;Lair;5;W;4-1;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Lair;6;W;5-1;sim;1471;texto 'WON';3/3;0,89;WONROUND6;
+1;Lair;7;W;6-1;sim;1765;texto 'WON';3/3;0,88;WONROUND7;
+1;Lair;8;W;7-1;sim;2007;texto 'WON';3/3;0,90;WONROUND8;
+1;Lair;9;W;8-1;sim;2253;texto 'WON';1/1;0,83;WONROUND9;
+1;Lair;10;L;8-2;sim;2528;texto 'LOST';3/3;0,86;LOSTROUND10;
+1;Lair;11;L;8-3;sim;2716;texto 'LOST';3/3;0,90;LOSTROUND11;
+1;Lair;12;W;9-3;sim;2946;texto 'WON';2/2;0,89;WONROUND12;
+2;Border;1;W;1-0;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+2;Border;2;L;1-1;sim;3654;texto 'LOST';2/2;0,86;LOSTROUND2;
+2;Border;3;W;2-1;sim;3868;texto 'WON';3/3;0,90;WONROUND3;
+2;Border;4;W;3-1;sim;4071;texto 'WON';3/3;0,90;WONROUND4;
+2;Border;5;L;3-2;sim;4330;texto 'LOST';3/3;0,85;LOSTROUND5;
+2;Border;6;W;4-2;sim;4565;texto 'WON';3/3;0,90;WONROUND6;
+2;Border;7;L;4-3;sim;4801;texto 'LOST';3/3;0,90;LOSTROUND7;
+2;Border;8;W;5-3;sim;5053;texto 'WON';3/3;0,89;WONROUND8;
+2;Border;9;W;6-3;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+2;Border;10;W;7-3;sim;5507;texto 'WON';3/3;0,87;WONROUND10;
+2;Border;11;W;8-3;sim;5686;texto 'WON';3/3;0,89;WONROUND11;
+2;Border;12;L;8-4;sim;5940;texto 'LOST';3/3;0,90;LOSTROUND12;
+3;Fortress;1;L;0-1;sim;6457;texto 'LOST';3/3;0,90;LOSTROUND1;
+3;Fortress;2;W;1-1;sim;6682;texto 'WON';3/3;0,86;WONROUND2;
+3;Fortress;3;L;1-2;sim;6922;texto 'LOST';3/3;0,88;LOSTROUND3;
+3;Fortress;4;W;2-2;sim;7200;texto 'WON';3/3;0,90;WONROUND4;
+3;Fortress;5;L;2-3;sim;7396;texto 'LOST';3/3;0,90;LOSTROUND5;
+3;Fortress;6;W;3-3;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+3;Fortress;7;W;4-3;sim;7927;texto 'WON';3/3;0,89;WONROUND7;
+3;Fortress;8;W;5-3;sim;8144;texto 'WON';3/3;0,90;WONROUND8;
+3;Fortress;9;L;5-4;sim;8272;texto 'LOST';3/3;0,89;LOSTROUND9;
+3;Fortress;10;W;6-4;sim;8534;texto 'WON';3/3;0,85;WONROUNDTO;
+3;Fortress;11;L;6-5;sim;8731;texto 'LOST';3/3;0,89;LOSTROUND11;
+3;Fortress;12;W;7-5;sim;8975;texto 'WON';3/3;0,90;WONROUND12;

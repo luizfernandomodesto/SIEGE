@@ -1,0 +1,37 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Bank;1;W;1-0;sim;278;texto 'WON';3/3;0,85;WONROUND1;
+1;Bank;2;W;2-0;sim;528;texto 'WON';3/3;0,87;WON ROUND2;
+1;Bank;3;W;3-0;sim;766;texto 'WON';3/3;0,84;WONROUND3;
+1;Bank;4;W;4-0;sim;1098;texto 'WON';3/3;0,90;WONROUND4;
+1;Bank;5;L;4-1;sim;1328;texto 'LOST';3/3;0,90;LOSTROUND5;
+1;Bank;6;W;5-1;sim;1488;texto 'WON';3/3;0,89;WONROUND6;
+1;Bank;7;W;6-1;sim;1704;texto 'WON';3/3;0,87;WONROUND7;
+1;Bank;8;W;7-1;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Bank;9;L;7-2;sim;2135;texto 'LOST';3/3;0,90;LOSTROUND9;
+1;Bank;10;L;7-3;sim;2379;texto 'LOST';2/2;0,89;LOSTROUND10;
+1;Bank;11;L;7-4;sim;2660;texto 'LOST';3/3;0,91;LOSTROUND11;
+1;Bank;12;W;8-4;sim;2908;texto 'WON';3/3;0,89;WONROUND12;
+2;Chalet;1;L;0-1;sim;3483;texto 'LOST';3/3;0,87;LOSTROUND1;
+2;Chalet;2;L;0-2;sim;3688;texto 'LOST';3/3;0,87;LOSTROUND2;
+2;Chalet;3;W;1-2;sim;3908;texto 'WON';3/3;0,90;WONROUND3;
+2;Chalet;4;W;2-2;sim;4104;texto 'WON';3/3;0,85;WONROUND4;
+2;Chalet;5;L;2-3;sim;4283;texto 'LOST';3/3;0,89;LOSTROUND5;
+2;Chalet;6;L;2-4;sim;4440;texto 'LOST';3/3;0,90;LOSTROUND6;
+2;Chalet;7;W;3-4;sim;4729;texto 'WON';2/2;0,88;WON ROUND7;
+2;Chalet;8;L;3-5;sim;4932;texto 'LOST';3/3;0,90;LOSTROUND8;
+2;Chalet;9;L;3-6;sim;5173;texto 'LOST';3/3;0,86;LOSTROUND9;
+2;Chalet;10;L;3-7;sim;5426;texto 'LOST';3/3;0,86;LOSTROUND10;
+2;Chalet;11;W;4-7;sim;5603;texto 'WON';3/3;0,85;WON ROUND11;
+2;Chalet;12;W;5-7;sim;5860;texto 'WON';5/5;0,90;WONROUND12;
+3;Lair;1;L;0-1;sim;6507;texto 'LOST';3/3;0,90;LOSTROUND1;
+3;Lair;2;L;0-2;sim;6663;texto 'LOST';3/3;0,90;LOSTROUND2;
+3;Lair;3;L;0-3;sim;6865;texto 'LOST';3/3;0,90;LOSTROUND3;
+3;Lair;4;W;1-3;sim;7230;texto 'WON';3/3;0,86;WONROUND4;
+3;Lair;5;L;1-4;sim;7486;texto 'LOST';2/2;0,88;LOSTROUND5;
+3;Lair;6;L;1-5;sim;7740;texto 'LOST';3/3;0,90;LOSTROUND6;
+3;Lair;7;W;2-5;sim;8026;texto 'WON';3/3;0,89;WONROUND7;
+3;Lair;8;L;2-6;sim;8256;texto 'LOST';3/3;0,90;LOSTROUND8;
+3;Lair;9;W;3-6;sim;8509;texto 'WON';3/3;0,88;WONROUND9;
+3;Lair;10;L;3-7;sim;8764;texto 'LOST';1/1;0,90;LOSTROUND10;
+3;Lair;11;L;3-8;sim;8915;texto 'LOST';3/3;0,90;LOSTROUND11;
+3;Lair;12;L;3-9;sim;9127;texto 'LOST';3/3;0,90;LOSTROUND12;

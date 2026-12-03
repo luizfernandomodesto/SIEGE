@@ -1,0 +1,38 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Consulate;1;W;1-0;sim;191;texto 'WON';3/3;0,87;WONROUND1;
+1;Consulate;2;W;2-0;sim;373;texto 'WON';3/3;0,88;WONROUND2;
+1;Consulate;3;W;3-0;sim;628;texto 'WON';3/3;0,90;WONROUND3;
+1;Consulate;4;L;3-1;sim;884;texto 'LOST';3/3;0,87;LOSTROUND4;
+1;Consulate;5;W;4-1;sim;1100;texto 'WON';3/3;0,89;WONROUND5;
+1;Consulate;6;W;5-1;sim;1323;texto 'WON';3/3;0,89;WONROUND6;
+1;Consulate;7;L;5-2;sim;1572;texto 'LOST';1/1;0,90;LOSTROUND7;
+1;Consulate;8;W;6-2;sim;1844;texto 'WON';3/3;0,85;WONROUND8;
+1;Consulate;9;L;6-3;sim;2012;texto 'LOST';3/3;0,90;LOSTROUND9;
+1;Consulate;10;L;6-4;sim;2222;texto 'LOST';3/3;0,86;LOSTROUND10;
+1;Consulate;11;L;6-5;sim;2461;texto 'LOST';3/3;0,91;LOSTROUND11;
+1;Consulate;12;L;6-6;;2720;texto 'LOST';2/2;0,89;LOST ROUND 12;
+2;Fortress;1;L;0-1;sim;3363;texto 'LOST';1/1;0,83;LOST ROUND1;
+2;Fortress;2;L;0-2;sim;3552;texto 'LOST';2/2;0,90;LOSTROUND2;
+2;Fortress;3;W;1-2;sim;3755;texto 'WON';3/3;0,89;WONROUND3;
+2;Fortress;4;L;1-3;sim;3992;texto 'LOST';3/3;0,90;LOSTROUND4;
+2;Fortress;5;L;1-4;sim;;placar;;0,00;;"banner não encontrado no vídeo; decidido pelo placar 1-3 → 1-4"
+2;Fortress;6;W;2-4;sim;4427;texto 'WON';3/3;0,90;WONROUND6;
+2;Fortress;7;L;2-5;sim;4704;texto 'LOST';3/3;0,90;LOSTROUND7;
+2;Fortress;8;W;3-5;sim;4987;texto 'WON';3/3;0,89;WONROUND8;
+2;Fortress;9;W;4-5;;5115;texto 'WON';2/2;0,89;WONROUND9;
+2;Fortress;10;W;5-5;sim;5621;texto 'WON';3/3;0,88;WONROUND4;"REMAKE: a partida foi recriada só com a 2ª metade (o jogo novo refez os rounds 7-9 e seguiu daqui) (lobby no vídeo em 1:25:30); depois do remake (no jogo novo: round 4)"
+2;Fortress;11;W;6-5;sim;5765;texto 'WON';3/3;0,88;WONROUND5;depois do remake (no jogo novo: round 5)
+2;Fortress;12;L;6-6;sim;5973;texto 'LOST';3/3;0,89;LOSTROUND6;depois do remake (no jogo novo: round 6)
+2;Fortress;;descartado (W);;sim;5425;texto 'WON';3/3;0,89;WONROUND3;"round 9 refeito no remake (no jogo novo: round 3); vale o resultado original"
+3;Nighthaven Labs;1;L;0-1;sim;6684;texto 'LOST';3/3;0,89;LOSTROUND1;
+3;Nighthaven Labs;2;W;1-1;sim;6966;texto 'WON';3/3;0,90;WONROUND2;
+3;Nighthaven Labs;3;L;1-2;sim;7222;texto 'LOST';3/3;0,90;LOSTROUND3;
+3;Nighthaven Labs;4;W;2-2;sim;7439;texto 'WON';3/3;0,90;WONROUND4;
+3;Nighthaven Labs;5;W;3-2;sim;7712;texto 'WON';3/3;0,85;WONROUND5;
+3;Nighthaven Labs;6;L;3-3;sim;7908;texto 'LOST';3/3;0,86;LOST ROUND6;
+3;Nighthaven Labs;7;W;4-3;sim;8149;texto 'WON';3/3;0,89;WONROUND7;linha do tempo indica L, mas 3 telas leram W: conferir
+3;Nighthaven Labs;8;L;4-4;sim;8322;texto 'LOST';3/3;0,90;LOSTROUND8;linha do tempo indica W, mas 3 telas leram L: conferir
+3;Nighthaven Labs;9;W;5-4;sim;8571;texto 'WON';3/3;0,89;WONROUND9;linha do tempo indica L, mas 3 telas leram W: conferir
+3;Nighthaven Labs;10;W;6-4;sim;8777;texto 'WON';3/3;0,88;WONROUND1O;
+3;Nighthaven Labs;11;W;7-4;sim;9051;texto 'WON';3/3;0,88;WONROUND11;
+3;Nighthaven Labs;12;W;8-4;sim;9220;texto 'WON';4/4;0,90;WONROUND12;

@@ -1,0 +1,30 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Kafe;1;L;0-1;sim;211;texto 'LOST';3/3;0,90;LOSTROUND1;
+1;Kafe;2;W;1-1;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Kafe;3;L;1-2;sim;694;texto 'LOST';3/3;0,90;LOSTROUND3;
+1;Kafe;4;W;2-2;sim;933;texto 'WON';3/3;0,85;WONROUND4;
+1;Kafe;5;W;3-2;sim;1167;texto 'WON';3/3;0,90;WONROUND5;
+1;Kafe;6;W;4-2;sim;1403;texto 'WON';1/1;0,85;WONROUND6;
+1;Kafe;7;W;5-2;sim;1765;texto 'WON';3/3;0,89;WONROUND7;
+1;Kafe;8;W;6-2;sim;1932;texto 'WON';3/3;0,87;WONROUND8;
+1;Kafe;9;W;7-2;sim;2189;texto 'WON';3/3;0,87;WONROUND9;
+1;Kafe;10;L;7-3;sim;2434;texto 'LOST';3/3;0,90;LOSTROUND10;
+1;Kafe;11;L;7-4;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Kafe;12;W;8-4;sim;2850;texto 'WON';3/3;0,85;WONROUND12;
+2;Lair;1;?;;;;;;0,00;;banner não encontrado no vídeo
+2;Lair;2;?;;;;;;0,00;;banner não encontrado no vídeo
+2;Lair;3;?;;;;;;0,00;;banner não encontrado no vídeo
+2;Lair;4;?;;;;;;0,00;;banner não encontrado no vídeo
+2;Lair;5;W;;;3125;texto 'WON';3/3;0,82;WON ROUNOS;último round antes do remake: pode ter sido gerado pela saída dos jogadores (não apareceu a tela do round seguinte), conferir
+2;Lair;6;W;;sim;3600;texto 'WON';3/3;0,88;WON ROUND1;"REMAKE: a partida foi recriada aqui (o mesmo mapa recomeçou do round 1, mas o lobby não foi encontrado no vídeo: conferir); depois do remake (no jogo: round 1)"
+2;Lair;7;W;;sim;3855;texto 'WON';3/3;0,86;WON ROUND2;depois do remake (no jogo: round 2)
+2;Lair;8;W;;sim;4120;texto 'WON';3/3;0,90;WONROUND3;depois do remake (no jogo: round 3)
+2;Lair;9;L;;sim;4400;texto 'LOST';3/3;0,90;LOSTROUND4;depois do remake (no jogo: round 4)
+2;Lair;10;W;;sim;4558;texto 'WON';3/3;0,84;WONROUND.5;depois do remake (no jogo: round 5)
+2;Lair;11;W;;sim;4798;texto 'WON';3/3;0,89;WONROUND6;depois do remake (no jogo: round 6)
+2;Lair;12;W;;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar; depois do remake (no jogo: round 7)"
+2;Lair;13;W;;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar; depois do remake (no jogo: round 8)"
+2;Lair;14;L;;sim;6127;texto 'LOST';3/3;0,84;LOSTROUND9;depois do remake (no jogo: round 9)
+2;Lair;15;W;;sim;6394;texto 'WON';1/1;0,85;WONROUND1O;depois do remake (no jogo: round 10)
+2;Lair;16;L;;sim;6692;texto 'LOST';3/3;0,89;LOSTROUND11;depois do remake (no jogo: round 11)
+2;Lair;17;L;;;6865;texto 'LOST';3/3;0,90;LOSTROUND12;"depois do remake (no jogo: round 12); mapa ficou com 17 rounds (máximo 12): conferir o remake"

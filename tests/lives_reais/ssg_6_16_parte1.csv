@@ -1,0 +1,37 @@
+mapa;nome_mapa;round;resultado;placar_apos;placar_confirmou;segundos;como_decidiu;telas_concordam;confianca;linha_principal_lida;observacoes
+1;Consulate;1;W;1-0;sim;191;texto 'WON';3/3;0,90;WONROUND1;
+1;Consulate;2;L;1-1;sim;424;texto 'LOST';3/3;0,86;LOSTROUND2;
+1;Consulate;3;L;1-2;sim;;linha do tempo;;0,00;;"REMAKE: o round 3 começou, a partida foi recriada com o placar 1-1 e o round 3 recomeçou (lobby no vídeo em 8:11); banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+1;Consulate;4;W;2-2;sim;1152;texto 'WON';3/3;0,89;WONROUND4;
+1;Consulate;5;L;2-3;sim;1380;texto 'LOST';3/3;0,90;LOSTROUND5;
+1;Consulate;6;L;2-4;sim;1637;texto 'LOST';3/3;0,90;LOSTROUND6;
+1;Consulate;7;L;2-5;sim;1895;texto 'LOST';4/4;0,89;LOSTROUND;
+1;Consulate;8;W;3-5;sim;2136;texto 'WON';3/3;0,89;WONROUND8;
+1;Consulate;9;W;4-5;sim;2322;texto 'WON';3/3;0,89;WONROUND9;
+1;Consulate;10;W;5-5;sim;2638;texto 'WON';1/1;0,88;WONROUND10;
+1;Consulate;11;W;6-5;sim;2903;texto 'WON';3/3;0,86;WONROUND11;
+1;Consulate;12;L;6-6;sim;3116;texto 'LOST';3/3;0,91;LOSTROUND12;
+2;Fortress;1;W;1-0;sim;3905;texto 'WON';3/3;0,85;WON ROUND 1;
+2;Fortress;2;W;2-0;sim;4117;texto 'WON';3/3;0,90;WONROUND2;
+2;Fortress;3;L;2-1;sim;4314;texto 'LOST';3/3;0,88;LOSTROUND3;
+2;Fortress;4;L;2-2;sim;;linha do tempo;;0,00;;"banner não encontrado no vídeo; decidido pela linha do tempo do placar"
+2;Fortress;5;W;3-2;sim;4802;texto 'WON';3/3;0,87;WONROUND5;
+2;Fortress;6;W;4-2;sim;5018;texto 'WON';3/3;0,87;WONROUND6;
+2;Fortress;7;L;4-3;sim;5260;texto 'LOST';4/4;0,87;LOSTROUND7;
+2;Fortress;8;L;4-4;sim;5466;texto 'LOST';3/3;0,87;LOSTROUND8;
+2;Fortress;9;L;4-5;sim;5730;texto 'LOST';3/3;0,88;LOSTROUND9;
+2;Fortress;10;W;5-5;sim;5990;texto 'WON';3/3;0,85;WONROUND10;
+2;Fortress;11;W;6-5;sim;6233;texto 'WON';3/3;0,87;WONROUND11;
+2;Fortress;12;L;6-6;sim;6459;texto 'LOST';3/3;0,88;LOSTROUND12;
+3;Nighthaven Labs;1;W;1-0;sim;7124;texto 'WON';3/3;0,86;WONROUND1;
+3;Nighthaven Labs;2;L;1-1;sim;7333;texto 'LOST';3/3;0,89;LOSTROUND2;
+3;Nighthaven Labs;3;L;1-2;sim;7546;texto 'LOST';3/3;0,86;LOSTROUND3;
+3;Nighthaven Labs;4;W;2-2;sim;7728;texto 'WON';3/3;0,85;WONROUND4;
+3;Nighthaven Labs;5;W;3-2;sim;7970;texto 'WON';3/3;0,89;WONROUND5;
+3;Nighthaven Labs;6;W;4-2;sim;8208;texto 'WON';3/3;0,89;WONROUND6;
+3;Nighthaven Labs;7;L;4-3;sim;8474;texto 'LOST';3/3;0,89;LOSTROUND7;
+3;Nighthaven Labs;8;W;5-3;sim;8737;texto 'WON';2/2;0,90;WONROUND8;
+3;Nighthaven Labs;9;W;6-3;sim;8994;texto 'WON';4/4;0,88;WONROUND;
+3;Nighthaven Labs;10;L;6-4;sim;;placar;;0,00;;"banner não encontrado no vídeo; decidido pelo placar 6-3 → 6-4"
+3;Nighthaven Labs;11;L;6-5;sim;9478;texto 'LOST';3/3;0,89;LOSTROUND11;
+3;Nighthaven Labs;12;W;7-5;sim;9738;texto 'WON';1/1;0,90;WONROUND12;

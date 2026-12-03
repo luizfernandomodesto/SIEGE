@@ -159,6 +159,12 @@ aparece em várias telas da grade; banner colado em outro e visto numa tela só 
 ignorado. Também não é remake um round "jogado de novo" que aparece numa tela
 só quando o original apareceu em várias. Os ignorados ficam listados no
 relatório. (Em vídeo de uma POV só essa regra não vale.)
+Highlight assistido **ainda no lobby** (5F 6/8, Lair: "WON ROUND 5" um minuto
+depois do lobby, visto em 3 telas do highlight): se o primeiro banner depois do
+lobby não é do round 1, o programa olha se o lobby ainda estava na tela (em
+outra POV) junto com o banner. Se estava, ninguém está jogando: o banner é
+ignorado (sair do lobby, carregar, escolher operador e a preparação levam bem
+mais de 1 minuto).
 
 **Último round do mapa.** Se depois do último round encontrado aparece a tela
 do round seguinte (ex.: "ROUND 12 / 2 | 9"), o programa reanalisa os minutos
@@ -331,6 +337,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `relatorio.html` | Tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |
 | `rounds.csv` | Tudo em planilha (abre direto no Excel): mapa, round, placar, momento, link, como foi decidido |
 | `banners/` | Recorte do banner de cada round |
+| `leituras.json.gz` | O que a análise leu (cada banner, placar e lobby). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
 
 O programa apaga o vídeo baixado no fim (dá para desmarcar na janela). Pelo
 código-fonte os vídeos ficam em `videos/` e são reaproveitados numa segunda
@@ -398,3 +405,10 @@ ponta a ponta:
   rounds, um round ilegível em todas as telas, um round sem banner e uma tela
   travada;
 - `tests/make_synthetic_video.py` gera um vídeo de um POV só com 2 mapas.
+
+`tests/lives_reais/` tem as lives reais conferidas pelo analista, e toda versão
+nova tem que continuar acertando todas (`tests/test_lives_reais.py`): as
+`.json.gz` são as leituras gravadas pela análise (`leituras.json.gz`, com o
+resultado conferido) e a montagem dos rounds é refeita com elas; as `.csv` são
+o `rounds.csv` de lives analisadas antes disso, e a montagem é refeita a partir
+dos banners e placares de cada round.
