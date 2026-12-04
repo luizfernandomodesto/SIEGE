@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Último banner do mapa que dura uma fração de segundo agora é lido** (Arial 7/10, Kafe, round
+  12). No último round só o ATM ficou na partida, e ele saiu logo depois do banner: o
+  "WON ROUND 12" ficou só 8 quadros (0,13 s) na tela, e a tela saiu da grade. A varredura olha 2
+  quadros por segundo e a segunda procura 1: não pegaram. Agora o trecho depois do último round
+  de um mapa que não fechou (sem o banner do último round, ou terminando antes do total) é
+  reanalisado com 12 quadros por segundo, e esse banner é lido (testado no recorte da live que
+  você mandou: o Kafe sai com os 12 rounds, o 12 = W). Isso só acontece nesses mapas (em julho, 3
+  de 17 vídeos) e custa por volta de 1 minuto a mais em cada um.
+
+### Versão 0.13.4
+
 - **Round 13 depois do fim não cria mais mapa** (SSG 7/31). Depois do round 12 do Labs, um
   jogador demorou para sair e "ganhou" o round 13 sozinho: virava um "Mapa 3" com 1 round. Numa
   partida de 12, o round 13 logo depois do 12 agora é ignorado (fica listado no relatório).

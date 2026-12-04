@@ -15,7 +15,10 @@ from .banner import (
 from .layout import LayoutTracker
 from .lobby import read_lobby
 from .readings import dump as dump_readings
-from .rounds import Detection, MatchMap, ScoreObs, build_rounds, gap_windows, lobby_banner_checks, lobby_suspects
+from .rounds import (
+    Detection, MatchMap, ScoreObs, build_rounds, gap_windows, last_banner_windows, lobby_banner_checks,
+    lobby_suspects,
+)
 from .scoreboard import read_scoreboard
 from .video import VideoSource, format_time, iter_frames, keyframe_interval, parse_area, probe
 
@@ -47,6 +50,18 @@ MAX_KEYFRAME_INTERVAL_S = 2.1
 # Procura do lobby: um quadro a cada tantos segundos, uma tela por quadro
 # (revezando). O lobby fica na tela por bem mais que isso.
 LOBBY_STEP_S = 3.0
+# Reanálise do último round de um mapa: quadros por segundo. Quem sai da partida
+# logo depois do último banner tira a tela da grade: o banner pode ficar só uma
+# fração de segundo (Arial 7/10, Kafe: 8 quadros, 0,13 s). A 12 por segundo
+# nenhum banner de 0,1 s escapa.
+DENSE_RESCAN_FPS = 12.0
+# Na reanálise densa, depois de ler um banner numa tela, espera isso antes de
+# fazer OCR nela de novo (o mesmo banner fica uns segundos na tela).
+DENSE_READ_GAP_S = 1.5
+# ...e, depois de um OCR sem banner (aviso no meio da tela, "ENEMIES PLANTED THE
+# DEFUSER"), não lê de novo enquanto o texto continua o mesmo (mesma quantidade
+# de letras alinhadas), por até isso.
+DENSE_SAME_TEXT_S = 1.0
 # O lobby só vale se for visto de novo (em qualquer tela) pelo menos tanto tempo
 # depois, e no máximo até LOBBY_CONFIRM_WINDOW_S: telas da partida que passam
 # rápido não confirmam.
@@ -329,13 +344,14 @@ def scan(
     if opts.rescan:
         windows = gap_windows(maps, start, max_rounds=opts.max_rounds)
         windows = [(max(lo, start), min(hi, end)) for lo, hi in windows if min(hi, end) > max(lo, start)]
+        dense = last_banner_windows(maps, max_rounds=opts.max_rounds)
         if windows:
             total = sum(hi - lo for lo, hi in windows)
             log(f"Rounds em dúvida; reanalisando {len(windows)} trecho(s) "
                 f"({format_time(total)} de vídeo) com mais cuidado...")
             t_rescan = time.time()
             extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log, on_progress=on_progress,
-                                              stats=stats)
+                                              stats=stats, dense=dense)
             stats.t_rescan += time.time() - t_rescan
             if extra_dets or extra_scores:
                 lobbies.search(detections + extra_dets, scores + extra_scores, start, end)
@@ -491,25 +507,41 @@ def rescan(
     log=print,
     on_progress=None,
     stats: ScanStats | None = None,
+    dense: list[tuple[float, float]] = (),
 ) -> tuple[list[Detection], list[ScoreObs]]:
     """Segunda passada só nos trechos suspeitos (vídeo inteiro decodificado, pré-filtro
-    um pouco mais tolerante, placar a cada 6 s)."""
+    um pouco mais tolerante, placar a cada 6 s). Trechos que encostam em ``dense``
+    (depois do último round de um mapa) são vistos a DENSE_RESCAN_FPS quadros por segundo."""
     stats = stats or ScanStats()
     found: list[Detection] = []
     scores: list[ScoreObs] = []
     for lo, hi in windows:
+        is_dense = any(lo < d_hi and d_lo < hi for d_lo, d_hi in dense)
+        fps = DENSE_RESCAN_FPS if is_dense else 1.0
         progress = Progress(lo, hi, "reanálise", log, step=50, callback=on_progress)
         tracker = None
         last_score: dict[int, float] = {}
+        last_read: dict[int, float] = {}
+        not_banner: dict[int, tuple[float, int]] = {}   # tela -> (quando, letras alinhadas) do último OCR vazio
         same = _SameImage()
-        for t, frame in iter_frames(source.path, 1.0, start=lo, end=hi, max_height=opts.max_height):
+        for t, frame in iter_frames(source.path, fps, start=lo, end=hi, max_height=opts.max_height):
             if tracker is None:
                 tracker = _make_tracker(source, opts, frame)
+                if is_dense and not opts.area:
+                    # a grade é refeita a cada ~5 s de vídeo, como na varredura
+                    tracker = LayoutTracker(every=60, history=60)
             for tile in tracker.update(frame):
                 img = tile.crop(frame)
                 if img.shape[0] < 40 or img.shape[1] < 60:
                     continue
-                if aligned_white_glyphs(img, min_chain=5) >= 5:
+                if is_dense and t - last_read.get(tile.id, -1e9) < DENSE_READ_GAP_S:
+                    continue
+                glyphs = aligned_white_glyphs(img, min_chain=5)
+                if glyphs >= 5:
+                    seen_text = not_banner.get(tile.id)
+                    if is_dense and seen_text and t - seen_text[0] < DENSE_SAME_TEXT_S and glyphs == seen_text[1]:
+                        stats.skipped_same_image += 1
+                        continue
                     sig = same.signature(img)
                     if same.seen(tile.id, t, sig):
                         stats.skipped_same_image += 1
@@ -520,11 +552,13 @@ def rescan(
                     reading, intro = reader.scan(norm)
                     if reading is not None:
                         found.append(Detection(t, reading, _thumb(norm), RESCAN_TILE_OFFSET + tile.id))
+                        last_read[tile.id] = t
                         continue
                     if intro is not None:
                         scores.append(ScoreObs(t, intro.us, intro.them, None, RESCAN_TILE_OFFSET + tile.id,
                                                kind="intro"))
                         continue
+                    not_banner[tile.id] = (t, glyphs)
                 if opts.read_scores and t - last_score.get(tile.id, -1e9) >= 6.0:
                     last_score[tile.id] = t
                     stats.score_ocr += 1

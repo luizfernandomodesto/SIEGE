@@ -185,7 +185,10 @@ não é round nem mapa novo, é ignorado.
 do round seguinte (ex.: "ROUND 12 / 2 | 9"), o programa reanalisa os minutos
 seguintes atrás do banner que escapou. Também reanalisa quando o mapa acaba
 perto do total, mas antes (ex.: 11 rounds de 12): no último round às vezes só um
-jogador fica na partida, e o banner aparece numa tela só (ele vale).
+jogador fica na partida, e o banner aparece numa tela só (ele vale). Esse trecho
+é visto com 12 quadros por segundo (a varredura usa 2, a reanálise comum 1): quem
+sai da partida logo depois do banner tira a tela da grade, e o banner pode ficar
+só uma fração de segundo (Arial 7/10, Kafe: 0,13 s).
 
 **Linha do tempo do placar.** O placar (o mesmo do TAB, que também aparece
 depois de cada round) tem no topo, ao lado do nome do mapa, uma célula por

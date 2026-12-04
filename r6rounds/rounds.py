@@ -1210,6 +1210,34 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
                     scores=a.scores + b.scores)
 
 
+def last_banner_windows(maps: list[MatchMap], max_round_seconds: float = 330.0,
+                        max_rounds: int = 12) -> list[tuple[float, float]]:
+    """Trechos depois do último round de cada mapa onde o banner do round
+    seguinte pode ter escapado: a tela do round seguinte apareceu, ou o mapa
+    acabou perto do total, mas antes. No último round, quem sai da partida logo
+    depois do banner tira a tela da grade: o banner pode ficar uma fração de
+    segundo na tela (Arial 7/10, Kafe: 0,13 s, numa tela só). Esses trechos são
+    reanalisados com muito mais quadros por segundo."""
+    windows = []
+    for match in maps:
+        rounds = match.rounds
+        nxt = len(rounds) + 1
+        last_real = max((e.t_end for e in rounds if not e.placeholder), default=None)
+        if nxt <= max_rounds and nxt in match.intro_times and (
+                last_real is None or match.intro_times[nxt] > last_real):
+            t_intro = match.intro_times[nxt]
+            windows.append((t_intro, t_intro + max_round_seconds))
+        elif max_rounds - MAX_ROUNDS_FROM_SCORE < nxt <= max_rounds and last_real is not None:
+            # Mapa que acabou perto do total, mas antes: o último banner pode ter
+            # aparecido numa tela só (os outros já tinham saído da partida).
+            later = [e.t_start for m in maps if m is not match for e in m.rounds
+                     if not e.placeholder and e.t_start > last_real]
+            hi = min([last_real + max_round_seconds] + [t - 3 for t in later])
+            if hi > last_real + 10:
+                windows.append((last_real + 10, hi))
+    return windows
+
+
 def gap_windows(
     maps: list[MatchMap], video_start: float, max_round_seconds: float = 330.0, max_rounds: int = 12
 ) -> list[tuple[float, float]]:
@@ -1221,24 +1249,10 @@ def gap_windows(
     (onde também aparece o placar). E depois do último round de um mapa, se a
     tela do round seguinte apareceu: o banner dele pode ter escapado.
     """
-    windows = []
+    windows = last_banner_windows(maps, max_round_seconds, max_rounds)
     prev_map_end = video_start
     for match in maps:
         rounds = match.rounds
-        nxt = len(rounds) + 1
-        last_real = max((e.t_end for e in rounds if not e.placeholder), default=None)
-        if nxt <= max_rounds and nxt in match.intro_times and (
-                last_real is None or match.intro_times[nxt] > last_real):
-            t_intro = match.intro_times[nxt]
-            windows.append((t_intro, t_intro + max_round_seconds))
-        elif max_rounds - MAX_ROUNDS_FROM_SCORE < nxt <= max_rounds and last_real is not None:
-            # Mapa que acabou perto do total, mas antes: o último banner pode ter
-            # aparecido numa tela só (os outros já tinham saído da partida, Arial 7/10, Kafe).
-            later = [e.t_start for m in maps if m is not match for e in m.rounds
-                     if not e.placeholder and e.t_start > last_real]
-            hi = min([last_real + max_round_seconds] + [t - 3 for t in later])
-            if hi > last_real + 10:
-                windows.append((last_real + 10, hi))
         i = 0
         while i < len(rounds):
             ev = rounds[i]

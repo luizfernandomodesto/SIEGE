@@ -3,7 +3,7 @@ import pytest
 from r6rounds.banner import LOSS, WIN, Reading
 from r6rounds.rounds import (
     Detection, ScoreObs, apply_color_fallback, build_rounds, gap_windows, group_detections,
-    split_maps,
+    last_banner_windows, split_maps,
 )
 
 ROUND_S = 200.0
@@ -916,6 +916,9 @@ def test_map_that_ended_early_gets_a_second_look_after_its_last_round():
     assert any(lo <= last + 280 <= hi and hi <= t_chalet for lo, hi in windows)
     # Mapa completo: nada a procurar depois do fim.
     assert not any(lo > _end(t_chalet, chalet) for lo, hi in windows)
+    # Esse trecho é reanalisado com muitos quadros por segundo (o banner pode durar 0,13 s).
+    (dense,) = last_banner_windows(maps)
+    assert dense[0] <= last + 280 <= dense[1]
 
 
 def _sr_6_30_bank_start(with_tab_at_0_0=True):
