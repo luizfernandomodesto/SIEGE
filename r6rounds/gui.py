@@ -423,25 +423,74 @@ class App:
         self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
                         "planilha (Ctrl+V), preenche 8 colunas.")
 
-    def pick_answers(self) -> None:
+    def _answers_ready(self) -> bool:
+        """Antes de começar a fila: a planilha de gabaritos escolhida ainda está lá?
+        Se sumiu (movida, renomeada), avisa agora, e não só no registro depois de
+        cada vídeo. Devolve False se o analista preferiu não começar."""
+        from .answers import load_answer_keys
+        from .job import answers_problem
+
+        path = self.answers_file.get().strip()
+        if not path:
+            return True
+        try:
+            load_answer_keys(path)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            problem = answers_problem(path, exc)
+        choice = messagebox.askyesnocancel(
+            "R6 Rounds", f"Gabaritos: {problem}\n\nSem a planilha, os vídeos são analisados normalmente, mas sem "
+                         "a conferência ACERTOU/ERROU.\n\nSim: escolher a planilha agora\nNão: analisar sem "
+                         "conferir\nCancelar: não começar")
+        if choice is None:
+            return False
+        if choice:
+            return self.pick_answers()
+        return True
+
+    def pick_answers(self) -> bool:
         from .answers import ANSWERS_TYPES, load_answer_keys
 
         path = filedialog.askopenfilename(title="Planilha de gabaritos (Team Name | Round Number | Mapa | W OR L "
                                                 "| Date)", filetypes=ANSWERS_TYPES)
         if not path:
-            return
+            return False
         try:
             keys = load_answer_keys(path)
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("R6 Rounds", f"Não consegui ler a planilha de gabaritos:\n{exc}")
-            return
+            return False
         if not keys:
             messagebox.showwarning("R6 Rounds", "Não achei gabaritos nessa planilha. Ela precisa ter as colunas "
                                                 "do mapa, do resultado (W/L) e da data, com títulos na primeira "
                                                 "linha (ex.: Team Name, Round Number, Mapa, W OR L, Date).")
-            return
+            return False
         self.set_answers(path)
         self.status.set(f"Gabaritos: {len(keys)} mapa(s) com gabarito em {Path(path).name}.")
+        self.recheck_done(path)
+        return True
+
+    def recheck_done(self, path: str) -> None:
+        """Planilha de gabaritos escolhida (de novo): os vídeos já analisados nesta
+        lista são conferidos com ela agora (resultado, planilha do vídeo e geral)."""
+        from .job import check_answers
+        from .report import SHEET_FILE, write_combined_sheet, write_sheet
+
+        done = [r for r in self.rows if r.state == DONE and r.result is not None and r.result.maps]
+        if not done:
+            return
+        for row in done:
+            check_answers(row.result, path, log=self.log)
+            if row.result.checks:
+                try:
+                    write_sheet(row.result.maps, row.result.out_dir / SHEET_FILE, row.result.source,
+                                row.result.checks)
+                except OSError:
+                    self.log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
+            self.show_result(row, row.result)
+        if not self.busy():       # com a fila rodando, a planilha geral é refeita depois de cada vídeo
+            write_combined_sheet(self.results_folder(), self._answer_keys())
+        self.status.set(f"Gabaritos: {len(done)} vídeo(s) já analisado(s) conferido(s) com {Path(path).name}.")
 
     def set_answers(self, path: str) -> None:
         self.answers_file.set(path)
@@ -555,6 +604,8 @@ class App:
             messagebox.showerror("R6 Rounds", "Máx. rounds por partida deve ser um número entre 1 e 30.")
             return
         if not self._claim_set():
+            return
+        if not self._answers_ready():
             return
         _save_config({"last_link": pending[0].link.get().strip(), "browser": self.browser.get(),
                       "quality": self.quality.get(), "delete_video": self.delete_video.get(),
@@ -1041,6 +1092,10 @@ class App:
         if review:
             ttk.Label(buttons, text=f"{review} round(s) com '?': confira no relatório",
                       style="Err.TLabel").pack(side="left", padx=(12, 0))
+        problem = getattr(result, "answers_error", None)
+        if problem and result.maps:
+            ttk.Label(box, text=f"Gabarito NÃO conferido: {problem}", style="Miss.TLabel", wraplength=760,
+                      justify="left").grid(row=len(result.maps) + 1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
 
 

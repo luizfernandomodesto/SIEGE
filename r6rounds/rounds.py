@@ -1086,8 +1086,44 @@ def _half_remake(a: MatchMap, b: MatchMap, max_rounds: int, a_end: float) -> boo
     # se o último antes do remake foi o round falso da saída dos jogadores)
     if resumed_at > 1 and resumed_at - 1 in (played - half, played - half - 1):
         return True
+    if _resumes_with_any_score(a, b, max_rounds):
+        return False
     agree, disagree, _ = _reenacted(a.rounds[half:], _new_game_scores(a, b, a_end))
     return disagree <= agree
+
+
+def _resumes_with_any_score(a: MatchMap, b: MatchMap, max_rounds: int) -> bool:
+    """Jogo recriado com um placar qualquer: a partida segue do round seguinte.
+
+    SSG 8/30, Border: 11 rounds jogados (9-2), remake, e o adversário recriou a
+    partida com 3-0 (nem 0-0, nem o placar da 2ª metade). O "WON ROUND 4" do
+    jogo novo foi o round 12. Como remake da 2ª metade ele seria o round 10,
+    refeito, e o jogo novo não acrescentaria round nenhum: ninguém recria a
+    partida para refazer rounds já jogados (o último, confirmado pela tela do
+    round seguinte) e sair. Os rounds do jogo novo continuam a partida.
+    """
+    half = max_rounds // 2
+    played = len(a.rounds)
+    real = [e.round_no for e in b.rounds if not e.placeholder]
+    if not real or played <= half or (played + 1) not in a.intro_rounds:
+        return False
+    resumed_at = min(real)
+    return (resumed_at > 1 and half + resumed_at < played and half + max(real) <= played
+            and played + max(real) - resumed_at + 1 <= max_rounds)
+
+
+def _not_the_game(b: MatchMap) -> bool:
+    """Depois do lobby, um banner só e nenhuma tela "ROUND N" do jogo (nem a do
+    round dele, antes, nem a do seguinte, depois): não é o jogo recriado, é o
+    vídeo da partida assistido depois de sair (SR 8/31, Fortress: remake
+    desistido no lobby, e o "WON ROUND 1" era o vídeo da própria partida). Ao
+    vivo a tela "ROUND N" quase sempre aparece (faltou dos dois lados em 6 de
+    956 banners das lives conferidas)."""
+    real = [e for e in b.rounds if not e.placeholder]
+    if len(real) != 1:
+        return False
+    n = real[0].round_no
+    return n not in b.intro_rounds and n + 1 not in b.intro_rounds
 
 
 def _merge_half_remake(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] | None,
@@ -1149,6 +1185,13 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
     a_end = real_a[-1].t_end if real_a else (a.rounds[-1].t_end if a.rounds else 0.0)
     b_start = real_b[0].t_start if real_b else (b.rounds[0].t_start if b.rounds else a_end)
     left = lobby_between(lobbies, a_end, b_start)
+    if lobbies is not None and left and _not_the_game(b):
+        ev = real_b[0]
+        ev.notes.insert(0, f"ignorado: depois do lobby, só este \"ROUND {ev.round_no}\" e nenhuma tela "
+                           "\"ROUND N\" do jogo (nem antes, nem depois): vídeo da partida assistido depois "
+                           "de sair, não é remake")
+        return MatchMap(a.number, a.rounds, a.name, a.remake, a.discarded + b.discarded + [ev],
+                        a.intro_rounds, a.intro_times, scores=a.scores)
     if lobbies is not None and left and _half_remake(a, b, max_rounds, a_end):
         return _merge_half_remake(a, b, max_rounds, lobbies, a_end, b_start)
     if first_b > 1 and not (lobbies is not None and left):
@@ -1170,14 +1213,16 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
     # do máximo de rounds.
     kept = list(a.rounds)
     discarded = list(a.discarded)
+    resumes = lobbies is not None and left and _resumes_with_any_score(a, b, max_rounds)
+    new_rounds = b.rounds[first_b - 1:] if resumes else b.rounds
     if kept:
         last = kept[-1]
         followed = (last.round_no + 1) in a.intro_rounds
-        too_many = len(kept) + len(b.rounds) > max_rounds
+        too_many = len(kept) + len(new_rounds) > max_rounds
         if followed:
             last.notes.append("último round antes do remake: a partida seguiu depois dele (round válido)")
             if too_many:
-                last.notes.append(f"mapa ficou com {len(kept) + len(b.rounds)} rounds: conferir o remake")
+                last.notes.append(f"mapa ficou com {len(kept) + len(new_rounds)} rounds: conferir o remake")
         elif too_many and left:
             dropped = kept.pop()
             dropped.notes.append(
@@ -1187,19 +1232,24 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
         else:
             last.notes.append("último round antes do remake: pode ter sido gerado pela saída dos jogadores "
                               "(não apareceu a tela do round seguinte), conferir")
-    offset = len(kept)
-    for ev in b.rounds:
+    # Recriado com um placar qualquer: o 1º round do jogo novo é o seguinte da partida.
+    offset = len(kept) - (first_b - 1 if resumes else 0)
+    for ev in new_rounds:
         game_no = ev.round_no
         ev.round_no = offset + game_no
         _in_the_vod(ev)
         ev.notes.append(f"depois do remake (no jogo: round {game_no})")
-    if b.rounds:
-        if left:
-            b.rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui" + _lobby_note(lobbies, a_end, b_start))
+    if new_rounds:
+        if resumes:
+            new_rounds[0].notes.insert(0, f"REMAKE: a partida foi recriada aqui com outro placar (o jogo novo "
+                                          f"voltou no round {first_b}); a partida segue do round "
+                                          f"{new_rounds[0].round_no}" + _lobby_note(lobbies, a_end, b_start))
+        elif left:
+            new_rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui" + _lobby_note(lobbies, a_end, b_start))
         else:
-            b.rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui (o mesmo mapa recomeçou do round 1, "
-                                        "mas o lobby não foi encontrado no vídeo: conferir)")
-    rounds = kept + b.rounds
+            new_rounds[0].notes.insert(0, "REMAKE: a partida foi recriada aqui (o mesmo mapa recomeçou do round 1, "
+                                          "mas o lobby não foi encontrado no vídeo: conferir)")
+    rounds = kept + new_rounds
     if len(rounds) > max_rounds:
         rounds[-1].notes.append(f"mapa ficou com {len(rounds)} rounds (máximo {max_rounds}): conferir o remake")
     # Placar do mapa inteiro (o do jogo recomeça do 0-0 no remake).

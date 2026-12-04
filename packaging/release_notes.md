@@ -1,5 +1,41 @@
 ## Novidades nesta versão
 
+- **Gabarito voltou a ser conferido, com aviso quando a planilha some.** Nos vídeos de agosto a
+  planilha de gabaritos não estava mais em `C:\Users\Luiz\Desktop\gabarito w l.xlsx` (foi movida
+  ou renomeada), e o erro só aparecia no `registro.txt`: por isso sumiram o ACERTOU/ERROU da aba
+  e da planilha. Agora, ao começar a fila, o programa avisa e pergunta (escolher a planilha agora,
+  analisar sem conferir ou não começar), e o quadro de cada vídeo mostra "Gabarito NÃO conferido"
+  com o motivo. Ao escolher a planilha de novo em **Gabaritos > Escolher planilha...**, os vídeos
+  que já terminaram são conferidos na hora (aba, `gabarito.txt` e planilhas).
+- **Mapas na planilha na ordem do gabarito.** Com a planilha de gabaritos escolhida, os mapas da
+  `planilha.xlsx` (e da planilha geral) saem na mesma ordem do gabarito, cada um com os seus
+  rounds. O `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo.
+- **Linha preta grossa embaixo do último round de cada mapa** nas planilhas, para separar um mapa
+  do outro.
+- **Vídeo da própria partida assistido depois de sair não vira round** (SR 8/31, Fortress).
+  Jogaram até o 11, desistiram do remake no lobby e depois assistiram ao vídeo da partida: o
+  "ROUND 12" do vídeo virava o round 12. Um único banner depois do lobby, sem nenhuma tela
+  "ROUND N" do jogo nem antes nem depois dele, agora é ignorado (fica no relatório). O Fortress
+  sai com os 11 rounds.
+- **Remake recriado com outro placar** (SSG 8/30, Border). Estava 9x2 no round 11, houve remake e
+  o adversário recriou a partida como 3x0; o round jogado depois (o 12) se perdia e o mapa
+  parava no 11. Agora, quando a tela "ROUND N" da partida nova mostra que o jogo voltou num
+  número que cabe no que faltava, a partida continua do round seguinte: o Border sai com os 12
+  rounds.
+- **Análise mais rápida, com o mesmo resultado.** Medindo os vídeos de agosto (~3 h cada): o
+  download leva ~9 min e a análise ~20 min por vídeo, com 2 análises ao mesmo tempo; a partir do
+  3º vídeo, cada download espera uma análise terminar, então a análise é o que segura a fila. Na
+  análise, o que mais pesa é o OCR, e a maior parte dele é o aviso "ENEMIES PLANTED THE DEFUSER /
+  FIND AND DISABLE THE DEFUSER", que aparece no mesmo lugar do banner em 2 ou 3 telas ao mesmo
+  tempo. Agora as telas do mesmo quadro são lidas juntas, por leitores de OCR auxiliares (2 por
+  análise num PC de 12 núcleos): a varredura decide tudo igual, só não espera um OCR depois do
+  outro. Nos testes, a varredura ficou ~15-20% mais rápida (com 4 núcleos); com 12 núcleos deve
+  ganhar mais.
+- 14 lives de agosto entraram nos testes das lives conferidas (as 12 perfeitas e, com o resultado
+  certo, SR 8/31 e SSG 8/30): agora são 52 casos de lives conferidas.
+
+### Versão 0.13.5
+
 - **Último banner do mapa que dura uma fração de segundo agora é lido** (Arial 7/10, Kafe, round
   12). No último round só o ATM ficou na partida, e ele saiu logo depois do banner: o
   "WON ROUND 12" ficou só 8 quadros (0,13 s) na tela, e a tela saiu da grade. A varredura olha 2

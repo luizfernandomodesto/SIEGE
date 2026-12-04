@@ -133,7 +133,8 @@ def test_check_writes_gabarito_txt_after_the_analysis(tmp_path):
     assert "ACERTOU" in (out / "gabarito.txt").read_text() and "Gabarito:" in (out / "resultado.txt").read_text()
     assert (out / "planilha.xlsx").read_bytes() == before            # resultado da análise intocado
     check_answers(result, str(tmp_path / "nao_existe.xlsx"), log=logs.append)   # planilha sumiu: só avisa
-    assert any("não consegui ler" in line for line in logs)
+    assert any("não está mais em" in line for line in logs)
+    assert result.answers_error.startswith("a planilha de gabaritos não está mais em")   # aparece na tela
 
 
 def test_never_compares_with_another_teams_answer_key(tmp_path):
@@ -190,6 +191,58 @@ def test_gabarito_column_marks_each_round(tmp_path):
     assert [r[6] for r in finished[1]] == ["ACERTOU"] * 5 + [""] * 7    # gabarito pela metade
     combined = read_sheet(results / COMBINED_SHEET_FILE)
     assert [r[6] for r in combined] == [r[6] for r in finished[0] + finished[1]]
+
+
+def test_result_sheets_follow_the_answer_key_order(tmp_path):
+    """Com a planilha de gabaritos, os mapas das planilhas de resultado vêm na
+    ordem dela (FaZe 5/3: Bank, Chalet, Labs), cada um com os seus rounds; mapa
+    sem gabarito vem depois. A análise não muda (resultado.txt, rounds.csv)."""
+    from r6rounds.answers import load_answer_keys
+    from r6rounds.job import JobResult, JobSettings, finish_video
+    from r6rounds.report import COMBINED_SHEET_FILE, combined_rows, read_sheet, write_outputs
+
+    _sheet(tmp_path / "gabaritos.xlsx")
+    played = [("LWLWLWLWLWLW", "Labs"), ("WWWWWWLLLLLL", "Villa"), (CHALET.upper(), "Chalet"), (BANK.upper(), "Bank")]
+    results = tmp_path / "resultados"
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    maps = _maps(*played)
+    out = write_outputs(source, maps, results / "a")
+    analysis = (out / "rounds.csv").read_bytes()
+
+    def order(rows):
+        return [(r.map, "".join(x.result for x in rows if x.map == r.map)) for r in rows if r.round == 1]
+
+    assert order(read_sheet(out / "planilha.xlsx")) == [(n, p) for p, n in played]    # sem conferência
+    assert order(combined_rows(results)) == [(n, p) for p, n in played]
+    finish_video(JobResult(source, maps, out), JobSettings(output_dir=results), str(tmp_path / "gabaritos.xlsx"),
+                 log=lambda _: None)
+    expected = [(n, p) for n in ("Bank", "Chalet", "Labs", "Villa") for p, m in played if m == n]
+    assert order(read_sheet(out / "planilha.xlsx")) == expected
+    assert order(read_sheet(results / COMBINED_SHEET_FILE)) == expected
+    # vídeo analisado sem a planilha: a planilha geral também segue a ordem do gabarito
+    write_outputs(source, maps, results / "a")
+    assert order(combined_rows(results, load_answer_keys(tmp_path / "gabaritos.xlsx"))) == expected
+    assert (out / "rounds.csv").read_bytes() == analysis
+
+
+def test_thick_line_under_the_last_round_of_each_map(tmp_path):
+    """Borda grossa embaixo da linha do último round de cada partida (separa os mapas)."""
+    import re
+    import zipfile
+
+    from r6rounds.report import BORDERED, write_outputs
+
+    maps = _maps(("WLWLWLWLWLWL", "Bank"), ("WWWWWWLLLLL", "Lair"))      # o Lair com 11 rounds
+    out = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03"), maps,
+                        tmp_path / "a")
+    sheet = zipfile.ZipFile(out / "planilha.xlsx").read("xl/worksheets/sheet1.xml").decode()
+    edged = []
+    for number, body in re.findall(r'<row r="(\d+)">(.*?)</row>', sheet):
+        styles = [int(s) for s in re.findall(r' s="(\d+)"', body)]
+        if any(s >= BORDERED for s in styles):
+            assert len(styles) == 8 and all(s >= BORDERED for s in styles)     # a linha inteira
+            edged.append(int(number) - 1)                                      # linha 1 = títulos
+    assert edged == [12, 23]
 
 
 def test_combined_sheet_marks_old_videos_too(tmp_path):

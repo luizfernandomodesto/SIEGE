@@ -162,3 +162,79 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
         assert "o download ficou parado por 10 min" in saved
     finally:
         root.destroy()
+
+
+def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
+    """A planilha de gabaritos saiu do lugar (Agosto: foi movida da Área de
+    Trabalho): avisa ao começar a fila, cada vídeo mostra "Gabarito NÃO conferido"
+    e, escolhendo a planilha de novo, os vídeos já analisados são conferidos."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from test_rounds import _video
+
+    from r6rounds import banner, gui
+    from r6rounds.job import Fetched, JobResult
+    from r6rounds.report import write_outputs
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+
+    class FakeReader:
+        pass
+
+    def fetch_video(item, settings, *, log=print):
+        return Fetched(item, VideoSource(path=tmp_path / "v.mp4", title="vs SR - 8/31", date="2026-08-31"), 1.0)
+
+    def analyze_video(fetched, reader, settings, *, log=print, on_progress=None):
+        maps = build_rounds(_video("WLWLWLWLWLWL"))
+        maps[0].name = "Bank"
+        out = write_outputs(fetched.source, maps, settings.output_dir / "sr")
+        return JobResult(fetched.source, maps, out)
+
+    monkeypatch.setattr(banner, "BannerReader", FakeReader)
+    monkeypatch.setattr(job, "analysis_workers", lambda cpus=None: 1)
+    monkeypatch.setattr(job, "fetch_video", fetch_video)
+    monkeypatch.setattr(job, "analyze_video", analyze_video)
+    asked = []
+    monkeypatch.setattr(gui.messagebox, "askyesnocancel", lambda title, text: asked.append(text) or False)
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        app.set_answers(str(tmp_path / "Desktop" / "gabarito w l.xlsx"))     # não existe mais
+        app.rows[0].link.set("https://youtu.be/video0")
+        app.start_queue()
+        deadline = time.monotonic() + 30
+        while (app.busy() or not app.queue.empty()) and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.01)
+        root.update()
+        assert len(asked) == 1 and "não está mais em" in asked[0] and "gabarito w l.xlsx" in asked[0]
+        row = app.rows[0]
+        assert row.state == gui.DONE
+
+        def labels(widget):
+            out = []
+            for w in widget.winfo_children():
+                try:
+                    out.append(str(w.cget("text")))
+                except tk.TclError:
+                    pass
+                out += labels(w)
+            return out
+
+        assert any(t.startswith("Gabarito NÃO conferido: a planilha de gabaritos não está mais em")
+                   for t in labels(row.result_frame))
+        # a planilha foi achada: escolhida de novo, o vídeo já analisado é conferido
+        lines = ["Team Name;Round Number;Mapa;W OR L;Date"]
+        lines += [f"Shopify;{n};Bank;{r};08/31/26" for n, r in enumerate("WLWLWLWLWLWL", start=1)]
+        (tmp_path / "gabarito.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        monkeypatch.setattr(gui.filedialog, "askopenfilename", lambda **kw: str(tmp_path / "gabarito.csv"))
+        assert app.pick_answers()
+        texts = labels(row.result_frame)
+        assert "ACERTOU" in texts and not any("NÃO conferido" in t for t in texts)
+        assert (row.result.out_dir / "gabarito.txt").exists()
+    finally:
+        root.destroy()

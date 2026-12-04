@@ -81,6 +81,19 @@ dele (depois de um round verdadeiro ela sempre aparece) **e** o mapa passaria
 de 12 rounds. Nos outros casos o round
 fica e é marcado para conferir. O mapa sai marcado "teve REMAKE".
 
+A partida recriada às vezes não volta do 0x0: o adversário pode recriar com
+outro placar (ex.: 3x0 quando estava 9x2). Se a tela "ROUND N" da partida nova
+mostra um número que cabe no que faltava (o jogo novo voltou no round 4 e,
+somado ao que já foi jogado, não passa de 12), os rounds dela continuam a
+partida: o primeiro round jogado depois do remake é o seguinte ao último antes
+dele (SSG 8/30, Border: 11 rounds, remake 3x0, o round jogado depois virou o 12).
+
+Depois de sair da partida, às vezes os jogadores assistem ao vídeo da própria
+partida. Um único banner depois do lobby, sem nenhuma tela "ROUND N" do jogo
+(nem antes nem depois dele), não é remake nem round novo: é ignorado e fica
+listado no relatório (SR 8/31, Fortress: jogaram até o 11, desistiram do
+remake no lobby, e o "ROUND 12" era o vídeo da partida).
+
 **Conferir com os gabaritos.** Em "Gabaritos", escolha a sua planilha de
 gabaritos (um round por linha: Team Name | Round Number | Mapa | W OR L | Date;
 os títulos das colunas podem estar em qualquer ordem, e em português também).
@@ -91,7 +104,14 @@ adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" ac
 outro time nunca é usado. Ele
 mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa; clique em
 ERROU para ver os rounds diferentes, que também ficam no `gabarito.txt`. Rounds
-em branco no gabarito não são conferidos.
+em branco no gabarito não são conferidos. A planilha de gabaritos nunca entra
+na análise: ela só é lida depois, para comparar.
+
+Se a planilha de gabaritos não for encontrada (foi movida, renomeada ou está
+aberta noutro programa), o programa avisa ao começar a fila (escolher a
+planilha agora, analisar sem conferir ou não começar) e mostra "Gabarito NÃO
+conferido" no quadro de cada vídeo, com o motivo. Ao escolher a planilha de
+novo em "Gabaritos", os vídeos que já terminaram são conferidos na hora.
 
 Abreviações de times que o programa conhece. Nos títulos e na planilha de
 gabaritos tanto faz a abreviação ou o nome; nas planilhas do programa sai o nome
@@ -357,7 +377,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 8 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou) e **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas). O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (8 colunas)** para colar direto noutra planilha |
+| `planilha.xlsx` | Planilha com 8 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou) e **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (8 colunas)** para colar direto noutra planilha |
 | `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 8 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com a planilha de gabaritos escolhida, a coluna Gabarito é conferida de novo para todos os vídeos, até os analisados em versões antigas. Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar e a lista do que conferir |
@@ -387,6 +407,12 @@ rodada; use `--apagar-video` para não guardar.
   mais leve), e o ffmpeg decodifica os próximos enquanto a análise trabalha no
   atual. O OCR usa 2 núcleos e o ffmpeg até 4, para não travar o PC; a mesma
   imagem não é lida duas vezes e o placar só é procurado logo depois do banner.
+  Quando várias telas do mesmo quadro precisam de OCR (o banner, ou o aviso
+  "ENEMIES PLANTED THE DEFUSER" que aparece no mesmo lugar, em 2 ou 3 telas),
+  elas são lidas ao mesmo tempo por leitores auxiliares (2 por análise num PC de
+  12 núcleos, 1 com 8, nenhum com 6). A varredura continua decidindo tela por
+  tela, na mesma ordem: só pega a leitura pronta, e o resultado é o mesmo (os
+  testes conferem o gabarito congelado com 0 e com 2 auxiliares).
   Regra para mudanças de velocidade: o resultado tem que sair idêntico. Os
   vídeos de teste têm um "gabarito congelado" (todas as decisões de cada
   round) e uma mudança que altere qualquer decisão não passa nos testes.

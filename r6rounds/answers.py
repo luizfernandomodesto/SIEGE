@@ -294,6 +294,8 @@ class AnswerKey:
     map_name: str
     results: dict[int, str] = field(default_factory=dict)   # round -> W/L (só os preenchidos)
     rows: int = 0                                            # linhas da partida na planilha
+    position: int = 0                                        # ordem na planilha (as planilhas de
+                                                             # resultado põem os mapas nessa ordem)
 
     @property
     def partial(self) -> bool:
@@ -340,7 +342,7 @@ def load_answer_keys(path: str | Path) -> list[AnswerKey]:
                     and _plain(current.opponent) == _plain(opponent)
                     and (round_no is None or round_no > last_round))
             if not same:
-                current = AnswerKey(opponent, date, map_name)
+                current = AnswerKey(opponent, date, map_name, position=len(keys))
                 keys.append(current)
                 last_round = 0
             if round_no is None:
@@ -433,6 +435,15 @@ def compare(maps, source, keys: list[AnswerKey]) -> list[MapCheck]:
                 diffs.append(f"round {n}: programa {ours or 'não encontrou o round'}, gabarito {expected}")
         checks.append(MapCheck(match.number, MISS if diffs else HIT, key, len(key.results), diffs))
     return checks
+
+
+def in_answer_key_order(items: list, keys: list[AnswerKey | None]) -> list:
+    """Os mapas de UM vídeo na ordem em que estão na planilha de gabaritos
+    (``keys[i]``: o gabarito de ``items[i]``). Só muda a ordem das planilhas de
+    resultado, para comparar linha a linha; os mapas sem gabarito vêm depois, na
+    ordem em que foram jogados."""
+    order = sorted(range(len(items)), key=lambda i: (keys[i] is None, keys[i].position if keys[i] else 0, i))
+    return [items[i] for i in order]
 
 
 def round_marks(key: AnswerKey | None, results: list[str]) -> list[str]:

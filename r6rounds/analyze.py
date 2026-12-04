@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import queue
 import time
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import cv2
@@ -218,6 +221,76 @@ class _SameImage:
         self.last[tile_id] = (t, sig)
 
 
+def ocr_helpers(cpus: int | None = None) -> int:
+    """Leitores de OCR extras de cada análise (0 = tudo num leitor só, como antes).
+
+    Cada OCR usa 2 núcleos; com 2 análises ao mesmo tempo (6 núcleos ou mais),
+    cada uma fica com metade do processador. 12 núcleos: 2 extras por análise."""
+    cpus = cpus if cpus is not None else (os.cpu_count() or 2)
+    workers = 2 if cpus >= 6 else 1          # o mesmo de job.analysis_workers
+    return max(0, min(3, cpus // (2 * workers) - 1))
+
+
+class ParallelOcr:
+    """Lê ao mesmo tempo as telas de um quadro que vão precisar de OCR.
+
+    Num quadro com o banner (ou o aviso "ENEMIES PLANTED THE DEFUSER") em 3
+    telas, antes eram 3 OCRs um depois do outro. Agora a 1ª tela é lida aqui e
+    as outras por leitores auxiliares, ao mesmo tempo. A varredura continua
+    decidindo tela por tela, na mesma ordem e com o mesmo estado: só pega o
+    resultado pronto em vez de esperar o OCR (o OCR da mesma imagem dá sempre o
+    mesmo resultado). Uma leitura adiantada que a varredura acabe não usando
+    (a tela anterior completou o round) é só descartada. Nenhuma decisão muda.
+    """
+
+    def __init__(self, reader: BannerReader, helpers: int):
+        self.reader = reader
+        self.pool = None
+        self.idle: queue.Queue = queue.Queue()
+        self.pending: dict[int, Future] = {}
+        if helpers > 0:
+            # os auxiliares ficam com o leitor (uma análise atrás da outra reaproveita)
+            spare = getattr(reader, "_ocr_helpers", None)
+            if spare is None or len(spare) < helpers:
+                spare = list(spare or []) + [type(reader)() for _ in range(helpers - len(spare or []))]
+                try:
+                    reader._ocr_helpers = spare
+                except AttributeError:
+                    pass
+            for helper in spare[:helpers]:
+                self.idle.put(helper)
+            self.pool = ThreadPoolExecutor(helpers, thread_name_prefix="r6rounds-ocr")
+
+    def _read(self, image: np.ndarray):
+        helper = self.idle.get()
+        try:
+            return helper.scan(image)
+        finally:
+            self.idle.put(helper)
+
+    def ahead(self, jobs: list[tuple[int, np.ndarray]]) -> None:
+        """Começa a ler as telas ``jobs`` (id, imagem), menos a 1ª (lida aqui, na hora)."""
+        self.drop()
+        if self.pool is None or len(jobs) < 2:
+            return
+        for tile_id, image in jobs[1:]:
+            self.pending[tile_id] = self.pool.submit(self._read, image)
+
+    def scan(self, tile_id: int, image: np.ndarray):
+        job = self.pending.pop(tile_id, None)
+        return job.result() if job is not None else self.reader.scan(image)
+
+    def drop(self) -> None:
+        for job in self.pending.values():
+            job.cancel()
+        self.pending = {}
+
+    def close(self) -> None:
+        self.drop()
+        if self.pool is not None:
+            self.pool.shutdown(wait=True)
+
+
 def _decode_plan(source: VideoSource, opts: Options, start: float, log) -> tuple[bool, float]:
     """(só quadros-chave?, quadros por segundo analisados)."""
     if opts.decode == "full":
@@ -262,78 +335,117 @@ def scan(
     # Tolerância de "continua na mesma tela" proporcional ao intervalo entre quadros.
     continuous = max(INTRO_CONTINUOUS_S, 1.6 / fps)
     progress = Progress(start, end, "varredura", log, callback=on_progress)
-
-    for t, frame in iter_frames(source.path, fps, start=start, end=opts.end, max_height=opts.max_height,
-                                keyframes_only=keyframes_only):
-        if tracker is None:
-            tracker = _make_tracker(source, opts, frame)
-        tiles = tracker.update(frame)
-        stats.tiles_seen[len(tiles)] += 1
-
-        if window is not None and t - window.last_banner > NEW_ROUND_AFTER_S and t - window.start > SCORE_WATCH_S:
-            windows_without_score = 0 if window.scores else windows_without_score + 1
-            window = None
-        # Se o placar nunca aparece, tenta menos vezes para não desperdiçar tempo.
-        score_interval = max(SCORE_INTERVAL_S, 1.0 / fps) if windows_without_score < 3 else 6.0
-        budget = SCORE_BUDGET_WITH_INTROS if t - last_intro_t < 360 else SCORE_BUDGET
-
-        for tile in tiles:
-            img = tile.crop(frame)
-            if img.shape[0] < 40 or img.shape[1] < 60:
-                continue
-            if aligned_white_glyphs(img) >= MIN_ALIGNED_GLYPHS:
-                if tile.id in intro_seen:
-                    if t - intro_seen[tile.id] <= continuous:
-                        intro_seen[tile.id] = t
-                        continue
-                    del intro_seen[tile.id]
-                if window is not None and window.is_new_round(tile.id, t):
-                    windows_without_score = 0 if window.scores else windows_without_score + 1
-                    window = None
-                if window is None:
-                    window = RoundWindow(t, budget)
-                window.tile_seen[tile.id] = t
-                if window.wants_banner(tile.id, len(tiles)):
-                    sig = same.signature(img)
-                    if same.seen(tile.id, t, sig):
-                        stats.skipped_same_image += 1
-                        continue
-                    same.remember(tile.id, t, sig)
-                    norm = normalize_frame(img)
-                    stats.banner_ocr += 1
-                    window.attempts[tile.id] += 1
-                    t_ocr = time.perf_counter()
-                    reading, intro = reader.scan(norm)
-                    stats.t_scan_ocr += time.perf_counter() - t_ocr
-                    if reading is not None:
-                        det = Detection(t, reading, _thumb(norm), tile.id)
-                        detections.append(det)
-                        window.add(det)
-                    elif intro is not None:
-                        # Tela entre rounds: placar depois do round anterior.
-                        scores.append(ScoreObs(t, intro.us, intro.them, None, tile.id, kind="intro"))
-                        intro_seen[tile.id] = t
-                        last_intro_t = t
-                        if window.count == 0:
-                            window = None  # não era banner de resultado
-                elif window.banner_done(len(tiles)):
-                    window.last_banner = t
-            elif opts.read_scores and window is not None and window.wants_score(tile.id, t, score_interval):
-                window.score_tries[tile.id] = t
-                window.score_budget -= 1
-                stats.score_ocr += 1
-                t_ocr = time.perf_counter()
-                score = read_scoreboard(reader, img)
-                stats.t_scan_ocr += time.perf_counter() - t_ocr
-                if score is not None:
-                    scores.append(ScoreObs(t, score.us, score.them, score.map_name, tile.id,
-                                           timeline=tuple(score.timeline) if score.timeline else None))
-                    window.add_score(score.us, score.them)
-        progress.update(t, len(detections), f"  placares: {len(scores)}  telas: {len(tiles)}")
+    ocr = ParallelOcr(reader, ocr_helpers())
+    try:
+        for t, frame in iter_frames(source.path, fps, start=start, end=opts.end, max_height=opts.max_height,
+                                    keyframes_only=keyframes_only):
+            if tracker is None:
+                tracker = _make_tracker(source, opts, frame)
+            tiles = tracker.update(frame)
+            stats.tiles_seen[len(tiles)] += 1
+            window, windows_without_score, last_intro_t = _scan_frame(
+                t, frame, tiles, fps, window, windows_without_score, last_intro_t, intro_seen, same, continuous,
+                ocr, reader, opts, stats, detections, scores)
+            progress.update(t, len(detections), f"  placares: {len(scores)}  telas: {len(tiles)}")
+    finally:
+        ocr.close()
 
     if tracker is not None:
         stats.layout_changes = tracker.changes
     stats.t_scan = time.time() - t_begin
+    return _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, detections, scores, stats, log,
+                        on_progress)
+
+
+def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_t, intro_seen, same, continuous,
+                ocr, reader, opts, stats, detections, scores):
+    """Um quadro da varredura: decide tela por tela o que ler (banner, tela entre
+    rounds, placar). Devolve o estado que passa para o quadro seguinte."""
+    if window is not None and t - window.last_banner > NEW_ROUND_AFTER_S and t - window.start > SCORE_WATCH_S:
+        windows_without_score = 0 if window.scores else windows_without_score + 1
+        window = None
+    # Se o placar nunca aparece, tenta menos vezes para não desperdiçar tempo.
+    score_interval = max(SCORE_INTERVAL_S, 1.0 / fps) if windows_without_score < 3 else 6.0
+    budget = SCORE_BUDGET_WITH_INTROS if t - last_intro_t < 360 else SCORE_BUDGET
+
+    crops = []
+    for tile in tiles:
+        img = tile.crop(frame)
+        small = img.shape[0] < 40 or img.shape[1] < 60
+        crops.append((tile, img, small, not small and aligned_white_glyphs(img) >= MIN_ALIGNED_GLYPHS))
+    # Telas que, pelo estado no começo do quadro, vão precisar de OCR: começam a
+    # ser lidas juntas (ParallelOcr). As decisões abaixo continuam as de sempre.
+    prepared: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    if ocr.pool is not None:
+        for tile, img, small, banner_like in crops:
+            if not banner_like or (tile.id in intro_seen and t - intro_seen[tile.id] <= continuous):
+                continue
+            if (window is not None and not window.is_new_round(tile.id, t)
+                    and not window.wants_banner(tile.id, len(tiles))):
+                continue
+            sig = same.signature(img)
+            if not same.seen(tile.id, t, sig):
+                prepared[tile.id] = (sig, normalize_frame(img))
+        ocr.ahead([(tile_id, norm) for tile_id, (_, norm) in prepared.items()])
+
+    for tile, img, small, banner_like in crops:
+        if small:
+            continue
+        if banner_like:
+            if tile.id in intro_seen:
+                if t - intro_seen[tile.id] <= continuous:
+                    intro_seen[tile.id] = t
+                    continue
+                del intro_seen[tile.id]
+            if window is not None and window.is_new_round(tile.id, t):
+                windows_without_score = 0 if window.scores else windows_without_score + 1
+                window = None
+            if window is None:
+                window = RoundWindow(t, budget)
+            window.tile_seen[tile.id] = t
+            if window.wants_banner(tile.id, len(tiles)):
+                sig, norm = prepared.get(tile.id) or (same.signature(img), None)
+                if same.seen(tile.id, t, sig):
+                    stats.skipped_same_image += 1
+                    continue
+                same.remember(tile.id, t, sig)
+                norm = norm if norm is not None else normalize_frame(img)
+                stats.banner_ocr += 1
+                window.attempts[tile.id] += 1
+                t_ocr = time.perf_counter()
+                reading, intro = ocr.scan(tile.id, norm)
+                stats.t_scan_ocr += time.perf_counter() - t_ocr
+                if reading is not None:
+                    det = Detection(t, reading, _thumb(norm), tile.id)
+                    detections.append(det)
+                    window.add(det)
+                elif intro is not None:
+                    # Tela entre rounds: placar depois do round anterior.
+                    scores.append(ScoreObs(t, intro.us, intro.them, None, tile.id, kind="intro"))
+                    intro_seen[tile.id] = t
+                    last_intro_t = t
+                    if window.count == 0:
+                        window = None  # não era banner de resultado
+            elif window.banner_done(len(tiles)):
+                window.last_banner = t
+        elif opts.read_scores and window is not None and window.wants_score(tile.id, t, score_interval):
+            window.score_tries[tile.id] = t
+            window.score_budget -= 1
+            stats.score_ocr += 1
+            t_ocr = time.perf_counter()
+            score = read_scoreboard(reader, img)
+            stats.t_scan_ocr += time.perf_counter() - t_ocr
+            if score is not None:
+                scores.append(ScoreObs(t, score.us, score.them, score.map_name, tile.id,
+                                       timeline=tuple(score.timeline) if score.timeline else None))
+                window.add_score(score.us, score.them)
+    ocr.drop()       # leitura adiantada que não foi usada
+    return window, windows_without_score, last_intro_t
+
+
+def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, detections, scores, stats, log,
+                 on_progress) -> list[MatchMap]:
+    """Depois da varredura: lobby, montagem dos rounds e reanálise dos trechos em dúvida."""
     lobbies = LobbySearch(source, reader, opts, keyframes_only, log=log, on_progress=on_progress, stats=stats)
     lobbies.search(detections, scores, start, end)
     stats.readings = dump_readings(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times,

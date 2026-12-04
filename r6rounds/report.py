@@ -165,14 +165,15 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
 
     Resultado é só a letra (W, L ou ?). Gabarito: ACERTOU/ERROU do round, se
     houve conferência (``checks``, feita depois da análise) e o gabarito tem o round.
-    Placar final: na última linha de cada partida."""
-    from .answers import round_marks
+    Placar final: na última linha de cada partida. Com a conferência, os mapas
+    vêm na ordem da planilha de gabaritos (cada um com os seus rounds)."""
+    from .answers import in_answer_key_order, round_marks
 
     opponent = opponent_name(source.title) if source else ""
     date = date_text(source.date if source else None) or None
     keys = {c.map_number: c.key for c in checks or []}
     rows = []
-    for m in maps:
+    for m in in_answer_key_order(list(maps), [keys.get(m.number) for m in maps]):
         results = [ev.result for ev in m.rounds]
         marks = round_marks(keys.get(m.number), results)
         last = len(m.rounds) - 1
@@ -254,15 +255,17 @@ def with_marks(rows: list[SheetRow], keys: list) -> list[SheetRow]:
     """Refaz a coluna Gabarito das linhas de UM vídeo com a planilha de gabaritos.
 
     Cada partida (linhas seguidas com o mesmo mapa) procura o gabarito do mesmo
-    jeito que a conferência depois da análise: mapa + adversário + data."""
-    from .answers import find_key, round_marks
+    jeito que a conferência depois da análise: mapa + adversário + data. As
+    partidas ficam na ordem da planilha de gabaritos."""
+    from .answers import find_key, in_answer_key_order, round_marks
 
-    out: list[SheetRow] = []
+    groups, found = [], []
     for group in _map_groups(rows):
         key, _ = find_key(keys, group[0].map, group[0].date, group[0].opponent)
         marks = round_marks(key, [r.result for r in group])
-        out += [r._replace(mark=mark) for r, mark in zip(group, marks)]
-    return out
+        groups.append([r._replace(mark=mark) for r, mark in zip(group, marks)])
+        found.append(key)
+    return [r for group in in_answer_key_order(groups, found) for r in group]
 
 
 def combined_rows(results_dir: Path, keys: list | None = None) -> list[SheetRow]:
@@ -301,6 +304,37 @@ def write_combined_sheet(results_dir: Path, keys: list | None = None) -> Path | 
     return path
 
 
+def map_ends(rows: list[SheetRow]) -> set[int]:
+    """Índices das linhas que fecham uma partida (o round seguinte é de outro mapa,
+    outro vídeo, ou recomeça a contagem)."""
+    ends = set()
+    for i, row in enumerate(rows):
+        nxt = rows[i + 1] if i + 1 < len(rows) else None
+        if (nxt is None or nxt.round <= row.round
+                or (nxt.map, nxt.opponent, nxt.date) != (row.map, row.opponent, row.date)):
+            ends.add(i)
+    return ends
+
+
+# Formatos de célula (cellXfs): 0 normal, 1 título, 2 data, 3 ACERTOU, 4 ERROU,
+# 5 placar final; os mesmos com a borda grossa embaixo: + BORDERED.
+_FORMATS = (('0', '0', ''), ('0', '1', ' applyFont="1"'), ('164', '0', ' applyNumberFormat="1"'),
+            ('0', '2', ' applyFont="1"'), ('0', '3', ' applyFont="1"'), ('0', '1', ' applyFont="1"'))
+BORDERED = len(_FORMATS)
+
+
+def _cell_formats(border: int) -> str:
+    out = []
+    for n, (num, font, extra) in enumerate(_FORMATS):
+        attrs = f'numFmtId="{num}" fontId="{font}" fillId="0" borderId="{border}" xfId="0"{extra}'
+        attrs += ' applyBorder="1"' if border else ""
+        if n == 5:
+            out.append(f'<xf {attrs} applyAlignment="1"><alignment horizontal="center"/></xf>')
+        else:
+            out.append(f'<xf {attrs}/>')
+    return "".join(out)
+
+
 def _write_xlsx(data: list[SheetRow], path: Path) -> None:
     """Uma linha por round, colunas em SHEET_COLUMNS (data como data do Excel; ACERTOU verde, ERROU vermelho)."""
     import datetime
@@ -315,28 +349,33 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             return f'<c r="{ref}"{s}><v>{value}</v></c>'
         return f'<c r="{ref}" t="inlineStr"{s}><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
 
-    def date_cell(ref: str, iso: str | None) -> str:
+    def date_cell(ref: str, iso: str | None, edge: int = 0) -> str:
         if not iso:
             return ""
         # data de verdade no Excel (dá para ordenar/filtrar): dias desde 30/12/1899
         serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
-        return cell(ref, serial, 2)
+        return cell(ref, serial, 2 + edge)
 
     mark_style = {"ACERTOU": 3, "ERROU": 4}
     letters = "ABCDEFGHIJ"[:len(SHEET_COLUMNS)]
+    ends = map_ends(data)
     rows = [f'<row r="1">{"".join(cell(c + "1", title, 1) for c, (title, _, _) in zip(letters, SHEET_COLUMNS))}</row>']
     for i, row in enumerate(data, start=2):
+        # última linha da partida: borda grossa embaixo, na linha inteira (estilos 6-11)
+        edge = BORDERED if i - 2 in ends else 0
         cells = []
         for c, (_, field, _) in zip(letters, SHEET_COLUMNS):
             value = getattr(row, field)
+            ref = f"{c}{i}"
             if field == "date":
-                cells.append(date_cell(f"{c}{i}", value))
+                text = date_cell(ref, value, edge)
             elif field == "mark":
-                cells.append(cell(f"{c}{i}", value, mark_style.get(value, 0)))
+                text = cell(ref, value, mark_style.get(value, 0) + edge)
             elif field == "score":
-                cells.append(cell(f"{c}{i}", value, 5))
+                text = cell(ref, value, 5 + edge)
             else:
-                cells.append(cell(f"{c}{i}", value))
+                text = cell(ref, value, edge)
+            cells.append(text or (f'<c r="{ref}" s="{edge}"/>' if edge else ""))
         rows.append(f'<row r="{i}">{"".join(cells)}</row>')
     widths = "".join(f'<col min="{n}" max="{n}" width="{w}" customWidth="1"/>'
                      for n, (_, _, w) in enumerate(SHEET_COLUMNS, start=1))
@@ -379,15 +418,11 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             '<font><b/><sz val="11"/><color rgb="FFD64545"/><name val="Calibri"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill>'
             '<fill><patternFill patternType="gray125"/></fill></fills>'
-            '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+            '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
+            '<border><left/><right/><top/><bottom style="thick"><color rgb="FF000000"/></bottom><diagonal/></border>'
+            '</borders>'
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            '<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-            '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-            '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
-            '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-            '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-            '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1">'
-            '<alignment horizontal="center"/></xf></cellXfs>'
+            f'<cellXfs count="{2 * BORDERED}">{_cell_formats(0)}{_cell_formats(1)}</cellXfs>'
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             '</styleSheet>'),
         "xl/worksheets/sheet1.xml": sheet,

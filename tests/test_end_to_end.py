@@ -32,9 +32,13 @@ def test_single_pov_vod(tmp_path, reader):
     assert len(list((out / "banners").glob("*.jpg"))) >= n_rounds - 1
 
 
-def test_discord_grid_live_with_three_matches(tmp_path, reader):
-    from r6rounds import readings
+def test_discord_grid_live_with_three_matches(tmp_path, reader, monkeypatch):
+    from r6rounds import analyze, readings
     from r6rounds.analyze import ScanStats
+
+    # Um leitor de OCR só, como antes da leitura em paralelo (o outro teste da
+    # grade usa 2 auxiliares): os dois caminhos têm que dar o gabarito congelado.
+    monkeypatch.setattr(analyze, "ocr_helpers", lambda cpus=None: 0)
 
     video = tmp_path / "grid.mp4"
     make_grid_video.main(str(video))
@@ -58,12 +62,18 @@ def test_discord_grid_live_with_three_matches(tmp_path, reader):
     assert any("sem lobby antes" in n for n in maps[1].rounds[6].notes)
 
 
-def test_grid_live_with_keyframes_every_5_s(tmp_path, reader):
+def test_grid_live_with_keyframes_every_5_s(tmp_path, reader, monkeypatch):
     """Como as lives de vocês ("quadros-chave a cada 5.0 s"): o vídeo inteiro é
-    decodificado. Mesmo resultado, e todas as decisões congeladas."""
+    decodificado. Mesmo resultado, e todas as decisões congeladas.
+
+    Com 2 leitores de OCR auxiliares (o que um PC de 12 núcleos usa): as telas
+    do mesmo quadro são lidas ao mesmo tempo, sem mudar nenhuma decisão."""
     import subprocess
 
+    from r6rounds import analyze
     from r6rounds.tools import ffmpeg_exe, hidden
+
+    monkeypatch.setattr(analyze, "ocr_helpers", lambda cpus=None: 2)
 
     grid = tmp_path / "grid.mp4"
     make_grid_video.main(str(grid))
@@ -98,3 +108,11 @@ def test_two_analyses_at_once_give_the_same_result(tmp_path, reader):
     for thread in threads:
         thread.join()
     assert results["a"] == alone and results["b"] == alone
+
+
+def test_ocr_helpers_by_cpu_count():
+    """Leitores de OCR extras por análise: cada OCR usa 2 núcleos e, com 6 núcleos
+    ou mais, a fila analisa 2 vídeos ao mesmo tempo."""
+    from r6rounds.analyze import ocr_helpers
+
+    assert [ocr_helpers(n) for n in (1, 2, 4, 6, 8, 12, 16, 32)] == [0, 0, 1, 0, 1, 2, 3, 3]

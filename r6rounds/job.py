@@ -75,6 +75,18 @@ class JobResult:
     out_dir: Path
     # Conferência com a planilha de gabaritos (feita DEPOIS da análise; None = sem planilha).
     checks: list | None = None
+    # Por que a conferência não foi feita (planilha sumiu, aberta...), para mostrar na tela.
+    answers_error: str | None = None
+
+
+def answers_problem(answers_file: str, exc: BaseException) -> str:
+    """A planilha de gabaritos não pôde ser lida: o motivo, em palavras do analista."""
+    if isinstance(exc, FileNotFoundError):
+        return (f"a planilha de gabaritos não está mais em {answers_file} (foi movida ou renomeada?). "
+                "Escolha de novo em Gabaritos > Escolher planilha...")
+    if isinstance(exc, PermissionError):
+        return f"não consegui abrir {Path(answers_file).name} (está aberta em outro programa?)"
+    return f"não consegui ler {Path(answers_file).name} ({exc})"
 
 
 def check_answers(result: JobResult, answers_file: str | None, *, log=print) -> list | None:
@@ -88,8 +100,10 @@ def check_answers(result: JobResult, answers_file: str | None, *, log=print) -> 
     try:
         keys = load_answer_keys(answers_file)
     except Exception as exc:  # noqa: BLE001 - planilha aberta/corrompida: a análise vale do mesmo jeito
-        log(f"Gabaritos: não consegui ler {Path(answers_file).name} ({exc}).")
+        result.answers_error = answers_problem(answers_file, exc)
+        log(f"Gabaritos: {result.answers_error}")
         return None
+    result.answers_error = None
     result.checks = compare(result.maps, result.source, keys)
     text = checks_text(result.checks)
     log("Gabarito:\n  " + text.replace("\n", "\n  "))

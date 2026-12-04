@@ -1232,7 +1232,10 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
         assert "[Content_Types].xml" in zf.namelist()
         root = ElementTree.fromstring(zf.read("xl/worksheets/sheet1.xml"))
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-    rows = [[(c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t"))) for c in row.iter(f"{ns}c")]
+    # só as células com valor (a última linha de cada mapa tem as 8 células, as vazias
+    # só com a linha grossa embaixo)
+    rows = [[v for v in ((c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t")))
+                         for c in row.iter(f"{ns}c")) if v]
             for row in root.iter(f"{ns}row")]
     assert rows[0] == ["Adversário", "Round", "Mapa", "Resultado", "Data", "Placar final", "Observação", "Gabarito"]
     assert len(rows) == 1 + 12 + 3
@@ -1426,3 +1429,56 @@ def test_round_restarted_with_a_wrong_recreated_score_keeps_the_analyzed_rounds(
     assert bank.rounds[-1].score_after == (2, 2)
     assert any("voltou com o placar 0-1" in n and "davam 1-0" in n for n in bank.rounds[1].notes)
     assert not any("não bate" in n for ev in bank.rounds for n in ev.notes)
+
+
+def _live_map(pattern, t0, name, tiles=(0, 1, 2), first=1, start_score=(0, 0)):
+    """Mapa ao vivo na grade: banner em várias telas, o placar logo depois (com o
+    nome do mapa) e a tela "ROUND N+1" com o placar 10 s depois de cada banner.
+    ``first``/``start_score``: jogo recriado que volta num round adiantado."""
+    dets, scores = [], []
+    us, them = start_score
+    scores.append(_intro(t0 - 60, first, us, them))
+    for i, res in enumerate(pattern):
+        n, t = first + i, t0 + i * ROUND_S
+        for k, tile in enumerate(tiles):
+            dets += _banner(t + k * 0.5, n, res, tile=tile)
+        us, them = us + (res == WIN), them + (res == LOSS)
+        scores.append(ScoreObs(t + 1, us, them, name, tile=tiles[0]))
+        scores += [ScoreObs(t + 10, us, them, kind="intro", tile=tile) for tile in tiles]
+    return dets, scores
+
+
+def test_own_match_video_watched_after_quitting_the_remake_is_not_a_round():
+    """SR 8/31, Fortress: 11 rounds, remake, desistiram no lobby e assistiram ao
+    vídeo da partida: "WON ROUND 1" em 3 telas, sem a tela "ROUND N" do jogo antes
+    nem depois. Não é o round 12."""
+    fortress = "WWLLLWLWLLL"
+    dets, scores = _live_map(fortress, 100.0, "Fortress")
+    end = _end(100.0, fortress)
+    lobby, t_video = end + 130, end + 230
+    dets += sum((_banner(t_video + k * 0.5, 1, WIN, tile=k) for k in (3, 4, 5)), [])
+    scores.append(ScoreObs(t_video + 1, 1, 0, "Fortress", tile=3, timeline=("W",)))
+    (match,) = build_rounds(dets, scores, max_rounds=12, lobbies=[lobby])
+    assert match.letters == fortress and not match.remake
+    (ignored,) = match.discarded
+    assert ignored.notes[0].startswith("ignorado: depois do lobby")
+    # Remake de verdade (a tela "ROUND 1" do jogo novo apareceu): o round conta.
+    scores.append(_intro(t_video - 60, 1, 0, 0))
+    (match,) = build_rounds(dets, scores, max_rounds=12, lobbies=[lobby])
+    assert match.letters == fortress + "W" and match.remake
+
+
+def test_match_recreated_with_any_score_resumes_at_the_next_round():
+    """SSG 8/30, Border: 11 rounds (9-2), remake, e o adversário recriou com 3-0.
+    O "WON ROUND 4" do jogo novo foi o round 12 (não o round 10 refeito)."""
+    border = "WWWLWWWWWWL"
+    dets, scores = _live_map(border, 100.0, "Border")
+    t_new = _end(100.0, border) + 500
+    new_dets, new_scores = _live_map("W", t_new, "Border", tiles=(3, 4, 5), first=4, start_score=(3, 0))
+    (match,) = build_rounds(dets + new_dets, scores + new_scores, max_rounds=12, lobbies=[t_new - 300])
+    assert match.letters == border + "W" and match.remake
+    assert "outro placar" in match.rounds[11].notes[0]
+    # Recriado com o placar da 2ª metade (4-1, rounds 7-11): "ROUND 6" também é o round 12.
+    new_dets, new_scores = _live_map("W", t_new, "Border", tiles=(3, 4, 5), first=6, start_score=(4, 1))
+    (match,) = build_rounds(dets + new_dets, scores + new_scores, max_rounds=12, lobbies=[t_new - 300])
+    assert match.letters == border + "W"
