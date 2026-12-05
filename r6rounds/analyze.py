@@ -40,6 +40,12 @@ RESCAN_TILE_OFFSET = 1000
 INTRO_CONTINUOUS_S = 3.0
 # OCRs por tela em cada round (inclui tentativas que não leram nada).
 MAX_ATTEMPTS_PER_TILE = 4
+# Aviso comprido no meio da tela ("YOUR TEAM DROPPED THE DEFUSER", "ACTIVATED
+# DEFUSER FOUND": 15 letras alinhadas ou mais) não é o banner ("LOST ROUND 12"
+# tem 11). Ele tem as tentativas dele e não gasta as do banner, que muitas vezes
+# vem logo depois (SSG 8/30, SR 9/3 e SSG 9/20: o aviso gastava as 4 tentativas
+# de todas as telas e o banner do round 1 ficava sem OCR).
+LONG_TEXT_GLYPHS = 15
 # Tentativas de ler o placar pós-round por round. A tela entre rounds já traz o
 # placar; o pós-round serve mais para o nome do mapa e como reserva.
 SCORE_BUDGET = 4
@@ -174,9 +180,14 @@ class RoundWindow:
         top, count = Counter(self.confident.values()).most_common(1)[0]
         return count >= min(3, max(1, n_tiles))
 
-    def wants_banner(self, tile: int, n_tiles: int) -> bool:
+    def wants_banner(self, tile: int, n_tiles: int, glyphs: int = 0) -> bool:
         return (not self.banner_done(n_tiles) and self.reads_per_tile[tile] < 2
-                and self.attempts[tile] < MAX_ATTEMPTS_PER_TILE)
+                and self.attempts[self.slot(tile, glyphs)] < MAX_ATTEMPTS_PER_TILE)
+
+    @staticmethod
+    def slot(tile: int, glyphs: int) -> tuple[int, bool]:
+        """Contador de tentativas: texto do tamanho do banner ou aviso comprido."""
+        return tile, glyphs >= LONG_TEXT_GLYPHS
 
     def wants_score(self, tile: int, t: float, interval: float) -> bool:
         # O placar aparece na mesma tela logo depois que o banner some: só tenta
@@ -372,23 +383,24 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
     for tile in tiles:
         img = tile.crop(frame)
         small = img.shape[0] < 40 or img.shape[1] < 60
-        crops.append((tile, img, small, not small and aligned_white_glyphs(img) >= MIN_ALIGNED_GLYPHS))
+        glyphs = 0 if small else aligned_white_glyphs(img)
+        crops.append((tile, img, small, glyphs >= MIN_ALIGNED_GLYPHS, glyphs))
     # Telas que, pelo estado no começo do quadro, vão precisar de OCR: começam a
     # ser lidas juntas (ParallelOcr). As decisões abaixo continuam as de sempre.
     prepared: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     if ocr.pool is not None:
-        for tile, img, small, banner_like in crops:
+        for tile, img, small, banner_like, glyphs in crops:
             if not banner_like or (tile.id in intro_seen and t - intro_seen[tile.id] <= continuous):
                 continue
             if (window is not None and not window.is_new_round(tile.id, t)
-                    and not window.wants_banner(tile.id, len(tiles))):
+                    and not window.wants_banner(tile.id, len(tiles), glyphs)):
                 continue
             sig = same.signature(img)
             if not same.seen(tile.id, t, sig):
                 prepared[tile.id] = (sig, normalize_frame(img))
         ocr.ahead([(tile_id, norm) for tile_id, (_, norm) in prepared.items()])
 
-    for tile, img, small, banner_like in crops:
+    for tile, img, small, banner_like, glyphs in crops:
         if small:
             continue
         if banner_like:
@@ -403,7 +415,7 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
             if window is None:
                 window = RoundWindow(t, budget)
             window.tile_seen[tile.id] = t
-            if window.wants_banner(tile.id, len(tiles)):
+            if window.wants_banner(tile.id, len(tiles), glyphs):
                 sig, norm = prepared.get(tile.id) or (same.signature(img), None)
                 if same.seen(tile.id, t, sig):
                     stats.skipped_same_image += 1
@@ -411,7 +423,7 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
                 same.remember(tile.id, t, sig)
                 norm = norm if norm is not None else normalize_frame(img)
                 stats.banner_ocr += 1
-                window.attempts[tile.id] += 1
+                window.attempts[window.slot(tile.id, glyphs)] += 1
                 t_ocr = time.perf_counter()
                 reading, intro = ocr.scan(tile.id, norm)
                 stats.t_scan_ocr += time.perf_counter() - t_ocr

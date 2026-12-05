@@ -433,6 +433,11 @@ rodada; use `--apagar-video` para não guardar.
   mais leve), e o ffmpeg decodifica os próximos enquanto a análise trabalha no
   atual. O OCR usa 2 núcleos e o ffmpeg até 4, para não travar o PC; a mesma
   imagem não é lida duas vezes e o placar só é procurado logo depois do banner.
+  Cada tela tem até 4 tentativas de OCR por round. Um aviso comprido no meio da
+  tela (15 letras ou mais: "YOUR TEAM DROPPED THE DEFUSER", "ACTIVATED DEFUSER
+  FOUND") tem as tentativas dele e não gasta as do banner, que muitas vezes vem
+  logo depois: antes o aviso gastava tudo e o banner ficava sem leitura (SSG
+  8/30, SR 9/3, SSG 9/20; há um teste com o trecho real da SSG 8/30).
   Quando várias telas do mesmo quadro precisam de OCR (o banner, ou o aviso
   "ENEMIES PLANTED THE DEFUSER" que aparece no mesmo lugar, em 2 ou 3 telas),
   elas são lidas ao mesmo tempo por leitores auxiliares (2 por análise num PC de

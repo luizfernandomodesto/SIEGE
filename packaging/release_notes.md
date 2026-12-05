@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Banner do round 1 lido depois do aviso do desativador** (SSG 8/30, SR 9/3, SSG 9/20). Com os
+  recortes, a causa apareceu: logo antes do banner vinha um aviso comprido no meio de todas as telas
+  ("ACTIVATED DEFUSER FOUND", "YOUR TEAM DROPPED THE DEFUSER"). A varredura tem 4 tentativas de OCR
+  por tela em cada round, e o aviso gastava todas: o "LOST ROUND 1", segundos depois, ficava sem
+  leitura. Agora o aviso comprido (15 letras ou mais; o banner tem no máximo 11) tem as tentativas
+  dele, e as do banner ficam para o banner. Nos três recortes o banner é lido em 3 telas já na
+  varredura. Vale para qualquer round, não só o 1. O W/L não muda: esses rounds já saíam certos
+  pelo placar. Custa algumas leituras de OCR a mais perto do fim dos rounds.
+- Um trecho real de 15 s da SSG 8/30 (o aviso e o banner) virou teste da varredura.
+
+### Versão 0.13.7
+
 - **Banner de espectador não vira mais round** (5F 9/28, Kafe; SSG 9/22 pt 1, Bank). O banner com
   o lado na frente ("ATTACKERS WON ROUND 10", "DEFENDERS WON ROUND 8") é o de quem assiste: vídeo
   de campeonato, replay, live de outro time na tela. No jogo de quem joga o banner é "WON/LOST ROUND
