@@ -92,8 +92,23 @@ SHEET_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Mapa"
                  ("Observação", "note", 24), ("Gabarito", "mark", 11))
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
-# Data no título: "6/22", "11-4", "11 - 4", "7/30/2025"...
-_TITLE_DATE_RE = re.compile(r"(?<!\d)\d{1,2}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{2,4})?(?!\d)")
+# Data no título: "6/22", "11-4", "11 - 4", "7/30/2025"... Não começa colada
+# numa letra: o "80 - 9" de "M80 - 9/2" é o nome do time, não a data.
+_TITLE_DATE_RE = re.compile(r"(?<!\w)\d{1,2}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{2,4})?(?!\d)")
+# Só com espaço ("vs HKM 9 30"): vale se for uma data possível (mês e dia, nas
+# duas ordens) e se nenhuma data com barra/traço foi achada.
+_SPACED_DATE_RE = re.compile(r"(?<!\w)(\d{1,2})\s+(\d{1,2})(?!\w)")
+
+
+def _title_date(title: str):
+    match = _TITLE_DATE_RE.search(title)
+    if match:
+        return match
+    for match in _SPACED_DATE_RE.finditer(title):
+        a, b = int(match.group(1)), int(match.group(2))
+        if (1 <= a <= 12 and 1 <= b <= 31) or (1 <= b <= 12 and 1 <= a <= 31):
+            return match
+    return None
 _SEPARATORS = " -–—|:,;/\\()[]{}"
 
 
@@ -102,10 +117,11 @@ def opponent_from_title(title: str) -> str:
     houver nada antes, logo depois dela. "vs"/"x" na frente são tirados.
 
     "SR 6/22" -> "SR"; "vs WC - 7/30" -> "WC"; "11 - 4 - CAG" -> "CAG";
-    "falcons 11-5 mdsjmnfj" -> "falcons"; "11-4 faze" -> "faze".
+    "falcons 11-5 mdsjmnfj" -> "falcons"; "11-4 faze" -> "faze";
+    "vs M80 - 9/2" -> "M80"; "vs HKM 9 30" -> "HKM".
     """
     title = (title or "").strip()
-    match = _TITLE_DATE_RE.search(title)
+    match = _title_date(title)
     before, after = (title[:match.start()], title[match.end():]) if match else (title, "")
 
     def clean(text: str) -> str:

@@ -449,9 +449,9 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
     lobbies = LobbySearch(source, reader, opts, keyframes_only, log=log, on_progress=on_progress, stats=stats)
     lobbies.search(detections, scores, start, end)
     stats.readings = dump_readings(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times,
-                                   in_lobby=lobbies.with_banner)
+                                   in_lobby=lobbies.with_banner, start=start)
     maps = build_rounds(detections, scores, max_rounds=opts.max_rounds, lobbies=lobbies.times,
-                        in_lobby=lobbies.with_banner)
+                        in_lobby=lobbies.with_banner, start=start)
 
     if opts.rescan:
         windows = gap_windows(maps, start, max_rounds=opts.max_rounds)
@@ -469,9 +469,9 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
                 lobbies.search(detections + extra_dets, scores + extra_scores, start, end)
                 stats.readings = dump_readings(detections + extra_dets, scores + extra_scores,
                                                max_rounds=opts.max_rounds, lobbies=lobbies.times,
-                                               in_lobby=lobbies.with_banner)
+                                               in_lobby=lobbies.with_banner, start=start)
                 maps = build_rounds(detections + extra_dets, scores + extra_scores, max_rounds=opts.max_rounds,
-                                    lobbies=lobbies.times, in_lobby=lobbies.with_banner)
+                                    lobbies=lobbies.times, in_lobby=lobbies.with_banner, start=start)
     lobbies.attach(maps)
     stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "

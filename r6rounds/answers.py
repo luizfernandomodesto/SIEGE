@@ -85,6 +85,7 @@ TEAMS = {
     "OUTLAST": ("OL", "OUTLAST"),
     "FLUXO": ("FX", "FLUXO"),
     "CYCLOPS": ("CAG", "CYCLOPS", "CYCLOPS ATHLETE GAMING"),
+    "HAKIKIMORI": ("HKM", "HAKIKIMORI"),
 }
 
 

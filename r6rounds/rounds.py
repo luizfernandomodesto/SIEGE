@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
@@ -70,6 +71,34 @@ def _lobby_note(lobbies: list[float] | None, a: float, b: float) -> str:
     return f" (lobby no vídeo em {_clock(seen[0])})" if seen else ""
 
 
+# "ATTACKERS WON ROUND 10" / "DEFENDERS WON ROUND 8": o banner do espectador (vídeo
+# de campeonato, replay, live de outro time assistida na tela). No jogo de quem
+# está jogando o banner é "WON/LOST ROUND N", do ponto de vista do time; esse diz
+# o lado que ganhou, e não se o nosso time ganhou. Nas 59 lives conferidas com
+# as leituras gravadas ele nunca era o jogo ao vivo (sempre numa tela só).
+_SPECTATOR_SIDE_RE = re.compile(r"ATT?ACK|DEFEND|ATACANT|DEFENS")
+
+
+def spectator_banner(reading: Reading) -> bool:
+    """Banner com o lado na frente ("ATTACKERS WON ROUND 10"): visão de espectador."""
+    head = re.split(r"WON|LOST|W0N|L0ST", (reading.team_text or "") + " " + (reading.main_text or "").upper())[0]
+    return bool(_SPECTATOR_SIDE_RE.search(re.sub(r"[^A-Z]", "", head.upper())))
+
+
+def drop_spectator_banners(detections: list[Detection]) -> tuple[list[Detection], list["RoundEvent"]]:
+    """Tira os banners de espectador; devolve (os que ficam, os ignorados agrupados por banner)."""
+    spectator = [d for d in detections if spectator_banner(d.reading)]
+    if not spectator:
+        return detections, []
+    ignored = group_detections(spectator)
+    for ev in ignored:
+        ev.notes.insert(0, f"ignorado: \"{ev.readings[0].reading.main_text}\" é o banner de quem assiste "
+                           "(vídeo de campeonato, replay, outra live na tela), não o do nosso jogo: "
+                           "diz o lado que ganhou, não se o nosso time ganhou")
+    ids = {id(d) for d in spectator}
+    return [d for d in detections if id(d) not in ids], ignored
+
+
 def drop_unlive(events: list["RoundEvent"]) -> tuple[list["RoundEvent"], list["RoundEvent"]]:
     """Tira banners que não são do jogo ao vivo: replay/highlight assistido na tela.
 
@@ -110,10 +139,15 @@ def _tiles_reading_number(ev: "RoundEvent") -> int:
 
 
 def drop_after_the_end(events: list["RoundEvent"], max_rounds: int,
-                       ignored: list["RoundEvent"]) -> list["RoundEvent"]:
+                       ignored: list["RoundEvent"], lobbies: list[float] | None = None) -> list["RoundEvent"]:
     """"WON ROUND 13" logo depois do round 12 de uma partida de 12: um jogador
     ficou na partida depois do fim (os outros já tinham saído) e o jogo seguiu
-    sem ninguém (SSG 7/31, Labs). Não é round nem partida nova."""
+    sem ninguém (SSG 7/31, Labs). Não é round nem partida nova.
+
+    "WON ROUND 12" de novo logo depois do round 12, sem lobby no meio: o vídeo da
+    partida (ou do último round) assistido depois do fim (OL 9/7: 63 s depois do
+    fim do Labs, em 3 telas). Um mapa novo não chega ao round 12 em minutos, e
+    o round 12 não se repete sem remake (sem lobby, não houve remake)."""
     events = sorted(events, key=lambda e: e.t_start)
     kept: list[RoundEvent] = []
     for i, ev in enumerate(events):
@@ -124,6 +158,16 @@ def drop_after_the_end(events: list["RoundEvent"], max_rounds: int,
                 and not (following is not None and following.round_no == 2)):
             ev.notes.insert(0, f"ignorado: round {ev.round_no} depois do fim da partida ({max_rounds} rounds): "
                                "alguém ficou na partida depois do fim, não é round nem mapa novo")
+            ignored.append(ev)
+            continue
+        if (ev.round_no == max_rounds and ev.result != UNKNOWN and prev is not None
+                and prev.round_no == max_rounds and ev.t_start - prev.t_end < NEW_MAP_GAP_S
+                and lobbies is not None and not lobby_between(lobbies, prev.t_end, ev.t_start)
+                and not (following is not None and following.round_no in (2, 3)
+                         and following.t_start - ev.t_end < NEW_MAP_GAP_S)):
+            ev.notes.insert(0, f"ignorado: round {ev.round_no} de novo, {ev.t_start - prev.t_end:.0f} s depois do fim "
+                               f"da partida e sem lobby no meio: o vídeo da partida assistido depois, não é "
+                               "round nem mapa novo")
             ignored.append(ev)
             continue
         kept.append(ev)
@@ -529,9 +573,13 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12,
                 return ev.round_no
         return None
 
+    # Último número corrigido sem lobby: (número lido, round dado). Os seguintes
+    # da mesma sequência mantêm a distância entre os números lidos.
+    relabeled: tuple[int, int] | None = None
     for i, ev in enumerate(events):
         expected = prev_no + 1
         n = ev.round_no
+        last_relabel, relabeled = relabeled, None
         if n is None and expected > max_rounds:
             maps.append(current)
             current, prev_no, expected = [], 0, 1
@@ -565,9 +613,17 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12,
                     # leitura falsa).
                     continue
                 else:
-                    ev.notes.append(f"número lido como {n}, corrigido para {expected} "
+                    # A sequência lida segue com a mesma distância: se o jogo pulou um
+                    # número (o banner dele não foi lido), pula também (DZ 9/15,
+                    # Villa: 2, 3, 5, 6 depois do round 7 = 8, 9, 11, 12; o 10 fica
+                    # para o placar).
+                    target = expected
+                    if last_relabel is not None and 0 < n - last_relabel[0] <= 3:
+                        target = min(max(expected, last_relabel[1] + n - last_relabel[0]), max_rounds)
+                    ev.notes.append(f"número lido como {n}, corrigido para {target} "
                                     "(sem lobby antes: não foi partida nova nem remake)")
-                    ev.round_no = expected
+                    ev.round_no = target
+                    relabeled = (n, target)
             elif n <= 2:
                 maps.append(current)
                 current = []
@@ -882,16 +938,19 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
 
 def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = None,
                  max_rounds: int = 12, lobbies: list[float] | None = None,
-                 in_lobby: list[float] | None = None) -> list[MatchMap]:
+                 in_lobby: list[float] | None = None, start: float = 0.0) -> list[MatchMap]:
     """Monta os mapas. ``lobbies``: segundos em que o lobby apareceu (None = não
     procurado; aí remake e partida nova são decididos só pela numeração).
     ``in_lobby``: segundos em que o lobby estava na tela junto com um banner
-    (``lobby_banner_checks``): esse banner não é do jogo ao vivo."""
+    (``lobby_banner_checks``): esse banner não é do jogo ao vivo. ``start``:
+    segundo do vídeo em que a análise começou."""
     apply_color_fallback(detections)
+    detections, spectator = drop_spectator_banners(detections)
     events, ignored = drop_unlive(group_detections(detections))
+    ignored = spectator + ignored
     events = drop_seen_in_lobby(events, in_lobby, ignored)
     events, replaced = drop_replayed_rounds(events, lobbies, ignored)
-    events = drop_after_the_end(events, max_rounds, ignored)
+    events = drop_after_the_end(events, max_rounds, ignored, lobbies)
     events = drop_outnumbered(events, lobbies, ignored)
     scores = list(scores or [])
     all_scores = list(scores)
@@ -923,8 +982,10 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             obs = _rebase_recreated(rounds, obs, all_scores, replayed_from, lobbies)
             apply_timeline(rounds, obs, max_rounds, replayed_from)
             obs = [o for o in obs if not o.timeline]   # já usadas, com o cuidado do remake
+        obs, recreated = _rebase_relabeled(rounds, obs)
         reconcile_with_scores(rounds, obs, i, max_rounds)
         _recorded_by_the_score(rounds, obs)
+        _ended_in_the_vod(rounds, obs, start)
         names = Counter(o.map_name for o in obs if o.map_name)
         intro_rounds = {o.us + o.them + 1 for o in obs if o.kind == "intro"}
         intro_times: dict[int, float] = {}
@@ -936,6 +997,8 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
         if in_map:
             match.remake = True
             match.discarded = [f for f, _ in in_map]
+        if recreated:
+            match.remake = True
         if restart is not None and not in_map:
             a, b = restart
             us, them = _screen_score(b)
@@ -992,6 +1055,54 @@ def merge_repeated_maps(maps: list[MatchMap], max_rounds: int = 12,
     return out
 
 
+_RELABELED_RE = re.compile(r"número lido como (\d+), corrigido para (\d+) \(sem lobby antes")
+
+
+def _rebase_relabeled(rounds: list[RoundEvent], obs: list[ScoreObs]) -> tuple[list[ScoreObs], bool]:
+    """Jogo recriado sem o lobby no vídeo: a numeração voltou ("WON ROUND 2" depois
+    do round 7) e os números foram corrigidos pela sequência (``split_maps``).
+    Os placares do jogo novo (telas "ROUND N", placar com a linha do tempo) contam
+    desde o começo dele: somados ao placar da partida antes do round em que ele
+    recomeçou, passam a valer para os rounds do mapa (DZ 9/15, Villa: o jogo novo
+    voltou no round 7; a tela "ROUND 5 / 2 | 2" do jogo novo = 6-4 depois do round
+    10, que não teve banner lido). Só com 2 ou mais rounds corrigidos com a mesma
+    distância (uma leitura errada solta não muda nada). Devolve (placares, se foi remake)."""
+    run = []
+    for i, ev in enumerate(rounds):
+        found = next((m for m in map(_RELABELED_RE.match, ev.notes) if m), None)
+        if found:
+            run.append((i, int(found.group(1)), int(found.group(2))))
+    if len(run) < 2:
+        return obs, False
+    offset, votes = Counter(r - n for _, n, r in run).most_common(1)[0]
+    first = run[0][0]
+    old = [e for e in rounds[:first] if not e.placeholder]
+    if votes < 2 or offset < 1 or not old or offset > first:
+        return obs, False
+    t_cut = old[-1].t_end + 15.0          # a tela "ROUND N" do jogo antigo vem ~11 s depois do banner
+    # placar da partida depois do round ``offset`` (antes do jogo novo), lido no jogo antigo
+    before = Counter((o.us, o.them) for o in obs if o.t < t_cut and o.us + o.them == offset)
+    if not before:
+        return obs, False
+    base = before.most_common(1)[0][0]
+    rebased = []
+    for o in obs:
+        # no jogo antigo o placar nunca volta para menos que os rounds já jogados
+        if o.t > t_cut and o.us + o.them < first:
+            rebased.append(replace(o, us=o.us + base[0], them=o.them + base[1], timeline=None))
+        else:
+            rebased.append(o)
+    for i, n, r in run:
+        if r - n == offset:
+            rounds[i].notes = [f"número lido como {n}: round {n} do jogo recriado = round {r} do mapa"
+                               if _RELABELED_RE.match(note) else note for note in rounds[i].notes]
+    rounds[offset].notes.insert(0, f"REMAKE: a partida foi recriada e o jogo novo voltou no round {offset + 1} "
+                                   f"(a numeração voltou para 1; o lobby não foi encontrado no vídeo): o round N "
+                                   f"do jogo novo é o round N+{offset} do mapa, e os placares dele somam o "
+                                   f"{_fmt(base)} de antes")
+    return rebased, True
+
+
 def _score_states(rounds: list[RoundEvent]) -> None:
     """Placar do mapa inteiro depois de cada round (o do jogo recomeça no remake)."""
     state: tuple[int, int] | None = (0, 0)
@@ -1012,6 +1123,31 @@ def _recorded_by_the_score(rounds: list[RoundEvent], obs: list[ScoreObs]) -> Non
             ev.before_recording = False
             ev.notes = ["banner não encontrado no vídeo"] + [
                 note for note in ev.notes if not note.startswith("início da partida")]
+
+
+# A tela "ROUND N+1" aparece ~11 s depois do banner do round N. Vista pelo menos
+# isso depois do começo do vídeo, o banner do round N também passou no vídeo.
+INTRO_PROVES_ROUND_ENDED_S = 30.0
+
+
+def _ended_in_the_vod(rounds: list[RoundEvent], obs: list[ScoreObs], start: float) -> None:
+    """Round marcado como anterior à gravação, mas a tela "ROUND N+1" do round
+    seguinte (placar depois dele) apareceu bem depois do começo do vídeo, antes
+    do banner seguinte: o round terminou no vídeo, só o banner não foi lido (SSG
+    9/20, Fortress: "LOST ROUND 1" em 2:37, a tela "ROUND 2 / 0 | 1" lida em 2:48;
+    SR 9/3, Border). Numa live que começa com a partida em andamento (pt 2), a
+    primeira coisa do vídeo é um round já no meio: nenhuma tela dessas antes."""
+    for n, ev in enumerate(rounds, start=1):
+        if not ev.before_recording:
+            continue
+        following = next((e.t_start for e in rounds[n:] if not e.placeholder), None)
+        seen = [o.t for o in obs if o.kind == "intro" and o.us + o.them == n
+                and o.t - start >= INTRO_PROVES_ROUND_ENDED_S and (following is None or o.t < following)]
+        if seen:
+            ev.before_recording = False
+            ev.notes = [f"banner não encontrado no vídeo (a tela \"ROUND {n + 1}\" em {_clock(min(seen))} "
+                        "mostra que o round terminou no vídeo)"] + [
+                note for note in ev.notes if not note.startswith(("início da partida", "banner não encontrado"))]
 
 
 def _in_the_vod(ev: RoundEvent) -> None:

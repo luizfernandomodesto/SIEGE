@@ -1,5 +1,31 @@
 ## Novidades nesta versão
 
+- **Banner de espectador não vira mais round** (5F 9/28, Kafe; SSG 9/22 pt 1, Bank). O banner com
+  o lado na frente ("ATTACKERS WON ROUND 10", "DEFENDERS WON ROUND 8") é o de quem assiste: vídeo
+  de campeonato, replay, live de outro time na tela. No jogo de quem joga o banner é "WON/LOST ROUND
+  N", e o de espectador nem diz se o nosso time ganhou. Agora ele é sempre ignorado (fica listado no
+  relatório). Nas 59 lives conferidas com as leituras gravadas, nenhum banner assim era do jogo ao vivo.
+  - 5F 9/28: o Kafe sai com os 12 rounds de 1:59:56 em diante (o "round 10" era o vídeo antigo).
+  - SSG 9/22 pt 1: o Bank sai `WWWWWLWLWWWW`; o remake que voltou no "round 3" (= 9) agora é
+    reconhecido, e os rounds 15 e 16 da live assistida saíram.
+- **Jogo recriado sem o lobby no vídeo** (DZ 9/15, Villa). O jogo novo voltou no round 7 e o "LOST
+  ROUND 4" dele não foi lido; os números 2, 3, 5, 6 viravam 8, 9, 10, 11 (11 rounds). Agora a
+  distância entre os números lidos é mantida (8, 9, 11, 12), os placares do jogo novo são somados ao
+  placar de antes, e o round 10 sai do placar (L). O mapa sai marcado com REMAKE.
+- **Round 12 de novo logo depois do fim não cria mais mapa** (OL 9/7). 1 minuto depois do fim do
+  Labs, sem lobby, os jogadores viam o vídeo da partida ("WON ROUND 12" em 3 telas): virava um
+  "Mapa 4" com 11 "?" e um W.
+- **Round 1 que está no vídeo não sai mais como "NOT IN THE VOD"** (SSG 9/20, Fortress; SR 9/3,
+  Border). O banner do round 1 não foi lido, mas a tela "ROUND 2 / 0 | 1" foi, minutos depois do
+  começo do vídeo: ela aparece ~11 s depois do banner, então o round 1 terminou no vídeo. A mesma
+  regra corrigiu o SSG 8/30 (Villa, round 1: a tela "ROUND 2" em 5:03).
+- **Nomes de adversário**: HKM = HAKIKIMORI. Título com a data só com espaço ("vs HKM 9 30", "vs
+  SSG 9 30") dava "HKM 9 30"; e "vs M80 - 9/2" dava "M" (o "80 - 9" parecia uma data).
+- 27 lives de setembro entraram nos testes das lives conferidas (as perfeitas e, com o resultado
+  certo, 5F 9/28, SSG 9/22 pt 1, DZ 9/15, OL 9/7, SSG 9/20 e SR 9/3): agora são 79 casos.
+
+### Versão 0.13.6
+
 - **Gabarito voltou a ser conferido, com aviso quando a planilha some.** Nos vídeos de agosto a
   planilha de gabaritos não estava mais em `C:\Users\Luiz\Desktop\gabarito w l.xlsx` (foi movida
   ou renomeada), e o erro só aparecia no `registro.txt`: por isso sumiram o ACERTOU/ERROU da aba

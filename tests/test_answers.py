@@ -300,7 +300,7 @@ from r6rounds.report import opponent_name  # noqa: E402
     ("DZ AC", "DARKZERO AC"), ("dz ac", "DARKZERO AC"), ("OL", "OUTLAST"), ("FX", "FLUXO"),
     ("Shopify Rebellion", "SHOPIFY"), ("Cloud 9", "CLOUD9"), ("DarkZero AC", "DARKZERO AC"),
     ("Five Fears", "FIVE FEARS"), ("DarkZero Academy", "DARKZERO AC"), ("CAG", "CYCLOPS"),
-    ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO AC"),
+    ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO AC"), ("HKM", "HAKIKIMORI"), ("Hakikimori", "HAKIKIMORI"),
 ])
 def test_team_abbreviations_from_the_analyst(short, team):
     assert known_team(short) == team
@@ -317,6 +317,11 @@ def test_team_abbreviations_in_titles_become_full_names():
     assert opponent_name("CAG 6/14") == opponent_name("vs CAG 6/28") == "CYCLOPS"
     assert opponent_score(opponent_name("DZ ACAD 6/11"), "DarkZero AC") == 3.0
     assert opponent_score(opponent_name("SR 6/22"), "Shopify") == 3.0
+    # setembro: HKM = Hakikimori (pedido do analista); data só com espaço; "M80 - 9/2"
+    assert opponent_name("vs HKM 9 30") == "HAKIKIMORI"
+    assert opponent_score(opponent_name("vs HKM 9 30"), "Hakikimori") == 3.0
+    assert opponent_name("vs SSG 9 30") == "SSG"
+    assert opponent_name("vs M80 - 9/2") == "M80"
 
 
 def test_known_team_followed_by_junk_in_the_title():

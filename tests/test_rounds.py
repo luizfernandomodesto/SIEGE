@@ -942,9 +942,13 @@ def test_round_1_with_its_score_seen_in_the_video_is_in_the_vod():
     first = bank.rounds[0]
     assert bank.letters == pattern and first.placeholder and not first.before_recording
     assert first.notes[0] == "banner não encontrado no vídeo"
-    # Sem nada mostrando o round 1 ainda por jogar: a gravação pode ter começado depois dele.
+    # Sem o TAB 0-0, a tela "ROUND 2 / 0-1" (3:45) ainda mostra que o round 1
+    # terminou no vídeo (o banner passa ~11 s antes dela). Se a gravação começou
+    # em 3:35 (depois do banner), não dá para saber: fica NOT IN THE VOD.
     pattern, dets, scores = _sr_6_30_bank_start(with_tab_at_0_0=False)
     (bank,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert bank.letters == pattern and not bank.rounds[0].before_recording
+    (bank,) = build_rounds(dets, scores, max_rounds=12, lobbies=[], start=215.0)
     assert bank.letters == pattern and bank.rounds[0].before_recording
 
 
@@ -952,10 +956,10 @@ def test_banner_missing_but_decided_by_the_score_is_searched_before_the_next_rou
     pattern, dets, scores = _sr_6_30_bank_start()
     maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])
     assert any(lo <= 212 <= hi and hi < 226 for lo, hi in gap_windows(maps, 0.0))
-    # Antes da gravação: não procura (o banner não está no vídeo).
+    # Antes da gravação (ela começou em 3:35): não procura (o banner não está no vídeo).
     pattern, dets, scores = _sr_6_30_bank_start(with_tab_at_0_0=False)
-    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])
-    assert not any(lo <= 212 <= hi for lo, hi in gap_windows(maps, 0.0))
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[], start=215.0)
+    assert not any(lo <= 212 <= hi for lo, hi in gap_windows(maps, 215.0))
 
 
 # ---------------------------------------------------------------- remake só da 2ª metade
@@ -1255,6 +1259,9 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     ("wc 7/29 dahbhabhbahb", "wc"), ("SR 6/22", "SR"), ("M80 6/21", "M80"),       # títulos reais
     ("Scrim vs Team Liquid 12/03", "Team Liquid"), ("vs Liquid (11/4)", "Liquid"),
     ("6/22 - Black Dragons | scrim", "Black Dragons"), ("FaZe", "FaZe"),
+    # setembro: "80 - 9" não é a data; data só com espaço
+    ("vs M80 - 9/2", "M80"), ("vs HKM 9 30", "HKM"), ("vs SSG 9 30", "SSG"), ("vs OL 27/09", "OL"),
+    ("vs C9 09/23", "C9"), ("vs 5F - 9/4 - pt 2", "5F"), ("vs SSG 09/22 - PT.1", "SSG"),
 ])
 def test_opponent_from_the_video_title(title, opponent):
     from r6rounds.report import opponent_from_title
@@ -1482,3 +1489,113 @@ def test_match_recreated_with_any_score_resumes_at_the_next_round():
     new_dets, new_scores = _live_map("W", t_new, "Border", tiles=(3, 4, 5), first=6, start_score=(4, 1))
     (match,) = build_rounds(dets + new_dets, scores + new_scores, max_rounds=12, lobbies=[t_new - 300])
     assert match.letters == border + "W"
+
+
+def test_round_without_banner_but_the_next_round_screen_shows_it_ended_in_the_vod():
+    """SSG 9/20 (Fortress): o "LOST ROUND 1" de 2:37 não foi lido, mas a tela
+    "ROUND 2 / 0 | 1" foi, em 2:48. Ela aparece ~11 s depois do banner: o round 1
+    terminou no vídeo, não é NOT IN THE VOD. Live que começa com a partida em
+    andamento (pt 2: o vídeo abre no round 7) continua com os rounds 1-6 fora."""
+    fortress = "LLWWWLLLWWLL"
+
+    def first_map(drop_banners, start=0.0):
+        dets, scores = _live_map(fortress, 157.0, "Fortress")
+        dets = [d for d in dets if d.reading.round_no not in drop_banners]
+        last = max(drop_banners)
+        # sem a tela "ROUND 1" nem placar dos rounds sem banner; nada antes da gravação
+        scores = [o for o in scores if o.t >= start and o.us + o.them >= last
+                  and not (o.kind != "intro" and o.us + o.them == last)]
+        return build_rounds(dets, scores, max_rounds=12, start=start)
+
+    (m,) = first_map({1})                                       # banner do round 1 (157 s) não lido
+    assert m.letters == fortress and not any(ev.before_recording for ev in m.rounds)
+    assert "ROUND 2" in m.rounds[0].notes[0]
+    # tela "ROUND 2" logo no começo (gravação começou entre o banner e ela): fica fora
+    (m,) = first_map({1}, start=150.0)
+    assert m.letters == fortress and [n for n, ev in enumerate(m.rounds, 1) if ev.before_recording] == [1]
+    # pt 2: o vídeo abre no meio do round 7 (nada dos rounds 1-6 nele)
+    t7 = 157.0 + 6 * ROUND_S
+    (m,) = first_map({1, 2, 3, 4, 5, 6}, start=t7 - 60)
+    assert [n for n, ev in enumerate(m.rounds, 1) if ev.before_recording] == [1, 2, 3, 4, 5, 6]
+
+
+# ---------------------------------------------------------------- setembro
+
+def _spectator(t, n, side="ATTACKERS", tile=7, frames=2):
+    """Banner de quem assiste: "ATTACKERS WON ROUND N" (vídeo de campeonato, replay)."""
+    return [Detection(t + i * 0.5, Reading(n, WIN, 0.9, f"{side}WONROUND{n}", side, how="texto 'WON'"), tile=tile)
+            for i in range(frames)]
+
+
+def test_spectator_banner_says_the_side_not_our_result():
+    """Banner com o lado na frente ("ATTACKERS WON ROUND 10") é o de quem assiste:
+    nunca era o jogo ao vivo nas lives conferidas, e não diz se o NOSSO time ganhou."""
+    from r6rounds.rounds import spectator_banner
+
+    assert spectator_banner(Reading(10, WIN, 0.9, "ATTACKERSWONROUND10", "ATTACKERS"))
+    assert spectator_banner(Reading(7, WIN, 0.9, "DEFENDERS WON ROUNDZ", ""))
+    assert spectator_banner(Reading(10, WIN, 0.9, "ATTACKERSWONROUND-10", "ATTACKERS"))
+    assert not spectator_banner(Reading(2, WIN, 0.9, "WONROUND2", "YOURTEAM"))
+    assert not spectator_banner(Reading(5, LOSS, 0.9, "LOSTROUND5", "VOURTEAN"))
+    assert not spectator_banner(Reading(1, LOSS, 0.9, "LOST ROUND 1", ""))
+
+
+def test_old_tournament_video_between_maps_is_not_a_round():
+    """5F 9/28: depois do Clubhouse e do lobby, um jogador via um vídeo de
+    campeonato antigo ("ATTACKERS WON ROUND 10" e "ATTACKERS WON ROUND 5", numa
+    tela). O "10" virava o round 10 do Kafe, e o Kafe real saía como remake com
+    22 rounds. Ele sai com os 12 rounds jogados, sem remake."""
+    club, kafe = "WWWLWWWWWWLW", "WWWLWLWWLWWW"
+    dets, scores = _live_map(club, 3900.0, "Clubhouse")              # round 12 em 6100
+    lobbies = [6411.0, 6541.0]
+    dets += _spectator(6641.5, 10) + _spectator(6658.0, 10) + _spectator(6782.0, 5, tile=8, frames=1)
+    d, s = _live_map(kafe, 7196.0, "Kafe")
+    maps = build_rounds(dets + d, scores + s, max_rounds=12, lobbies=lobbies)
+    assert [(m.name, m.letters, m.remake) for m in maps] == [("Clubhouse", club, False), ("Kafe", kafe, False)]
+    ignored = [ev for m in maps for ev in m.discarded if "banner de quem assiste" in ev.notes[0]]
+    assert sorted(ev.round_no for ev in ignored) == [5, 10]
+
+
+def test_recreated_game_without_lobby_keeps_the_skipped_round_and_its_score():
+    """DZ 9/15, Villa: 7 rounds, a partida foi recriada (o lobby não foi achado no
+    vídeo) e o jogo novo voltou no round 7: "WON ROUND 2", "3", (o "LOST ROUND 4"
+    não foi lido), "5", "6". Antes: 2, 3, 5, 6 viravam 8, 9, 10, 11 (11 rounds).
+    Agora 8, 9, 11, 12; o 10 sai do placar do jogo novo (tela "ROUND 5 / 2 | 2"
+    + o 4-2 de antes = 6-4) e o mapa sai marcado com REMAKE."""
+    villa = "WWWLLWLWWLLW"
+    dets, scores = _live_map(villa[:7], 4000.0, "Villa")
+    t = _end(4000.0, villa[:7]) + 100                      # o "WON ROUND 2" vem ~5 min depois do 7
+    new_game = "LWWLLW"                                     # rounds 7-12 = rounds 1-6 do jogo novo
+    us = them = 0
+    for k, res in enumerate(new_game, start=1):
+        us, them = us + (res == WIN), them + (res == LOSS)
+        if k >= 2 and k != 4:
+            dets += sum((_banner(t + j * 0.5, k, res, tile=j) for j in range(3)), [])
+        if k < 6:
+            scores += [ScoreObs(t + 10, us, them, kind="intro", tile=j) for j in range(3)]
+        else:
+            scores.append(ScoreObs(t + 2, us, them, "Villa"))     # placar do jogo novo no fim: 3-3
+        t += ROUND_S
+    (m,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert m.letters == villa and m.remake
+    assert m.rounds[9].how == "placar" and all(ev.score_checked for ev in m.rounds)
+    assert m.rounds[6].notes[0].startswith("REMAKE")
+    # Uma leitura errada solta (só o "WON ROUND 2" no lugar do 8): nada muda no placar.
+    dets, scores = _live_map(villa, 4000.0, "Villa")
+    dets = [d for d in dets if d.reading.round_no != 8]
+    dets += sum((_banner(4000.0 + 7 * ROUND_S + j * 0.5, 2, WIN, tile=j) for j in range(3)), [])
+    (m,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert m.letters == villa and not m.remake
+
+
+def test_last_round_watched_again_after_the_match_is_not_a_new_map():
+    """OL 9/7: o Labs acabou ("WON ROUND 12" em 2:45:42) e, 63 s depois, sem lobby,
+    os jogadores viam o vídeo da partida: "WON ROUND 12" em 3 telas. Virava um
+    "Mapa 4" com 11 "?" e um W. Com um lobby no meio (remake do round 12), não muda."""
+    labs = "WWLWLLWWWLWW"
+    dets, scores = _live_map(labs, 100.0, "Nighthaven Labs")
+    end = _end(100.0, labs)
+    dets += sum((_banner(end + 63 + j * 0.5, 12, WIN, tile=10 + j) for j in range(3)), [])
+    maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert [(m.name, m.letters) for m in maps] == [("Nighthaven Labs", labs)]
+    assert any("de novo" in ev.notes[0] for ev in maps[0].discarded)

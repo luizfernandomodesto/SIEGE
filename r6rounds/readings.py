@@ -21,7 +21,7 @@ FORMAT = 1
 
 
 def dump(detections: list[Detection], scores: list[ScoreObs], *, max_rounds: int,
-         lobbies: list[float] | None, in_lobby: list[float] | None) -> dict:
+         lobbies: list[float] | None, in_lobby: list[float] | None, start: float = 0.0) -> dict:
     """As entradas da montagem dos rounds, como estão neste momento."""
     from . import __version__
 
@@ -37,7 +37,7 @@ def dump(detections: list[Detection], scores: list[ScoreObs], *, max_rounds: int
                 "kind": o.kind, "timeline": list(o.timeline) if o.timeline else None}
 
     return {
-        "formato": FORMAT, "versao": __version__, "max_rounds": max_rounds,
+        "formato": FORMAT, "versao": __version__, "max_rounds": max_rounds, "inicio": round(start, 3),
         "lobbies": None if lobbies is None else [round(t, 3) for t in lobbies],
         "lobby_com_banner": [round(t, 3) for t in in_lobby or []],
         "banners": [det(d) for d in detections],
@@ -74,5 +74,6 @@ def inputs(data: dict) -> tuple[list[Detection], list[ScoreObs]]:
 def replay(data: dict) -> list[MatchMap]:
     """Monta os rounds de novo a partir das leituras gravadas."""
     detections, scores = inputs(data)
+    # "inicio" (onde a análise começou) só existe a partir da 0.13.7: antes, do começo do vídeo
     return build_rounds(detections, scores, max_rounds=data["max_rounds"], lobbies=data["lobbies"],
-                        in_lobby=data.get("lobby_com_banner"))
+                        in_lobby=data.get("lobby_com_banner"), start=data.get("inicio", 0.0))

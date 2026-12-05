@@ -132,6 +132,7 @@ gabarito da DarkZero Academy.
 | OL | OUTLAST |
 | FX | FLUXO |
 | CAG | CYCLOPS |
+| HKM | HAKIKIMORI |
 
 Se o título tem algo solto depois do time ("x 5f dbnhdbhcbhb"), vale o time
 da lista do começo do nome ("5f" → FIVE FEARS), a não ser que a palavra
@@ -199,7 +200,17 @@ nenhum placar com o nome do mapa (Zakkilla 7/15: uma live da Twitch de R6 aberta
 na tela de alguém entre dois mapas) é ignorado.
 **Round 13 depois do 12** (SSG 7/31: um jogador demorou para sair e "ganhou" o
 round 13 sozinho): numa partida de 12, banner do round 13 logo depois do round 12
-não é round nem mapa novo, é ignorado.
+não é round nem mapa novo, é ignorado. O mesmo vale para o **round 12 de novo**
+logo depois do fim, sem lobby no meio (OL 9/7: 1 minuto depois do fim do Labs, os
+jogadores viam o vídeo da partida, com "WON ROUND 12" em 3 telas): um mapa novo
+não chega ao round 12 em minutos, e sem lobby não houve remake.
+**Banner de espectador** ("ATTACKERS WON ROUND 10", "DEFENDERS WON ROUND 8"):
+no jogo de quem está jogando, o banner diz "WON/LOST ROUND N", do ponto de vista
+do time. O banner com o lado na frente é o de quem assiste (vídeo de campeonato,
+replay, live de outro time na tela) e não diz se o nosso time ganhou: é sempre
+ignorado (5F 9/28, Kafe: um vídeo de campeonato antigo virava o round 10; SSG 9/22
+pt 1, Bank: uma live assistida virava os rounds 15 e 16). Nas 59 lives conferidas
+com as leituras gravadas, nenhum banner assim era do jogo ao vivo.
 
 **Último round do mapa.** Se depois do último round encontrado aparece a tela
 do round seguinte (ex.: "ROUND 12 / 2 | 9"), o programa reanalisa os minutos
@@ -239,6 +250,21 @@ esse round ainda por jogar. Se um placar lido mostra o round N ainda não jogado
 o resultado vem do placar e a observação fica "banner não encontrado no vídeo".
 Round decidido pelo placar sem banner também ganha uma segunda procura curta pelo
 banner, no minuto antes da tela "ROUND N+1".
+A tela "ROUND N+1" do round seguinte também prova que o round N terminou no vídeo
+(ela aparece ~11 s depois do banner): vista pelo menos 30 s depois do começo do
+vídeo, o round N não é "NOT IN THE VOD", mesmo sem o banner lido (SSG 9/20,
+Fortress: "LOST ROUND 1" em 2:37 não lido, "ROUND 2 / 0 | 1" lida em 2:48; SR 9/3,
+Border). Live que começa com a partida em andamento (pt 2) não tem essa tela dos
+rounds de antes.
+
+**Jogo recriado sem o lobby no vídeo.** Se a numeração volta (ex.: "WON ROUND 2"
+depois do round 7) sem lobby encontrado, os números são corrigidos pela
+sequência, mantendo a distância entre os lidos: 2, 3, 5, 6 depois do round 7 viram
+8, 9, 11, 12 (o 4 do jogo novo não foi lido, então o 10 fica sem banner). Com 2 ou
+mais rounds assim, é remake: os placares do jogo novo (que contam desde o começo
+dele) são somados ao placar de antes do round em que ele voltou, e decidem o round
+sem banner (DZ 9/15, Villa: a tela "ROUND 5 / 2 | 2" do jogo novo + o 4-2 de
+antes = 6-4 depois do round 10, que foi L).
 
 **As telas não precisam estar sincronizadas.** Os rounds são identificados pelo
 número do banner e pela soma do placar, não pelo horário de cada tela.
