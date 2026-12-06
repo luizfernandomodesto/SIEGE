@@ -18,6 +18,12 @@ WORK_WIDTH = 960          # resolução usada só para achar a grade
 DARK = 28                 # fundo do Discord é preto
 MIN_AREA = 0.02           # tela ocupa pelo menos 2% do quadro
 ASPECT = (1.2, 2.3)       # telas ~16:9 (ou 4:3 com barras)
+# Nome de jogador que a live escreve em letras grandes por cima da grade pode
+# atravessar o vão entre duas telas (5F 10/28, mapa 3: "HNC" entre GMZ e KSN):
+# a fileira vira um retângulo largo demais e era descartada inteira. Só nesse
+# caso separa o retângulo nas linhas/colunas com menos da metade clara (as
+# letras cobrem bem menos que isso; a tela, quase tudo).
+OVERLAY_EMPTY = 0.5
 
 
 @dataclass
@@ -86,6 +92,20 @@ def _xy_cut(bright: np.ndarray, box: tuple[int, int, int, int], min_h: int, min_
     return pieces
 
 
+def _split_overlay(bright: np.ndarray, box: tuple[int, int, int, int], min_h: int,
+                   min_w: int) -> list[tuple[int, int, int, int]]:
+    """Separa uma vez (fileiras, depois colunas) pelos vãos cruzados por letras da
+    live; cada pedaço segue no corte de sempre (uma faixa escura dentro da tela,
+    como a barra do HUD, não vira vão)."""
+    x0, y0, x1, y1 = box
+    region = bright[y0:y1, x0:x1]
+    pieces: list[tuple[int, int, int, int]] = []
+    for a, b in _bands(region.mean(axis=1), OVERLAY_EMPTY, min_h):
+        for c, d in _bands(region[a:b].mean(axis=0), OVERLAY_EMPTY, min_w):
+            pieces += _xy_cut(bright, (x0 + c, y0 + a, x0 + d, y0 + b), min_h, min_w)
+    return pieces
+
+
 def find_tiles(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     """Retângulos (x, y, l, a) das telas numa imagem em tons de cinza.
 
@@ -95,11 +115,18 @@ def find_tiles(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     """
     height, width = gray.shape[:2]
     bright = (gray > DARK).astype(np.float32)
-    rects = [
-        (x, y, w, h)
-        for x, y, w, h in _xy_cut(bright, (0, 0, width, height), int(0.05 * height), int(0.05 * width))
-        if w * h >= MIN_AREA * width * height and ASPECT[0] <= w / h <= ASPECT[1]
-    ]
+    min_h, min_w = int(0.05 * height), int(0.05 * width)
+
+    def is_tile(w, h):
+        return w * h >= MIN_AREA * width * height and ASPECT[0] <= w / h <= ASPECT[1]
+
+    rects = []
+    for x, y, w, h in _xy_cut(bright, (0, 0, width, height), min_h, min_w):
+        if is_tile(w, h):
+            rects.append((x, y, w, h))
+        elif w * h >= MIN_AREA * width * height:
+            # Fora do formato de uma tela: pode ser letra da live atravessando o vão.
+            rects += [r for r in _split_overlay(bright, (x, y, x + w, y + h), min_h, min_w) if is_tile(r[2], r[3])]
     if not rects or any(w * h > 0.8 * width * height for _, _, w, h in rects):
         return [(0, 0, width, height)]
     rects.sort(key=lambda r: (round(r[1] / (0.25 * height)), r[0]))

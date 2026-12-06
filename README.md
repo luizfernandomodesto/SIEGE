@@ -50,7 +50,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
 
 1. Baixa só a trilha de vídeo em 720p (sem áudio): ~1,4 GB para 1h40 de live.
 2. **Acha as telas da grade sozinho** (fundo preto do Discord) e refaz isso a
-   cada poucos segundos, porque gente entra e sai da call.
+   cada poucos segundos, porque gente entra e sai da call. Nome de jogador que a
+   live escreve em letras grandes por cima da grade, atravessando o vão entre
+   duas telas, não esconde mais essas telas (5F 10/28, mapa 3).
 3. Olha 2 quadros por segundo de cada tela com um filtro rápido que procura a
    linha de letras brancas grandes do banner. Só esses quadros passam pelo OCR
    (RapidOCR, roda na CPU).

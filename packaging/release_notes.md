@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Telas escondidas por nome de jogador escrito por cima da grade** (5F 10/28, mapa 3, Fortress,
+  que saiu sem nome). A live escreve o nome de cada jogador em letras grandes por cima da grade; no
+  mapa 3 a grade era 2x2 e o "HNC" atravessava o vão entre as duas telas de cima. O programa acha as
+  telas pelos vãos pretos, então a fileira de cima virava um retângulo só, largo demais, e era
+  descartada: só as telas de baixo eram lidas. O placar pós-round (com "FORTRESS") apareceu nas de
+  cima. Agora, quando sobra um retângulo fora do formato de tela, o programa procura os vãos
+  atravessados por letras e separa as telas. No trecho que você mandou, as 4 telas entram e o mapa
+  sai como Fortress. Grades que já eram achadas não mudam.
+- Um trecho real de 8 s da 5F 10/28 (1:52:33) virou teste.
+
+### Versão 0.13.9
+
 - **"Club" na planilha de gabaritos é o Clubhouse** (Falcons 11/04: Bank e Fortress saíam ACERTOU e o
   Club, igual ao gabarito, ficava "sem gabarito"). O programa conhecia "Clubhouse", "Clube" e "Casa de
   Campo", mas não "Club": por isso nenhum Clubhouse era conferido. A planilha geral é conferida de novo
