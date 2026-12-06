@@ -48,7 +48,7 @@ _MAP_ALIASES = {
     "LABS": "Nighthaven Labs", "NIGHTHAVEN": "Nighthaven Labs", "NIGHTHAVENLABS": "Nighthaven Labs",
     "COVIL": "Lair", "BANCO": "Bank", "FRONTEIRA": "Border", "FORTALEZA": "Fortress", "CONSULADO": "Consulate",
     "CHALE": "Chalet", "ARRANHACEU": "Skyscraper", "PARQUETEMATICO": "Theme Park", "LITORAL": "Coastline",
-    "COSTA": "Coastline", "CLUBE": "Clubhouse", "CASADECAMPO": "Clubhouse", "VILA": "Villa", "CANAL": "Kanal",
+    "COSTA": "Coastline", "CLUB": "Clubhouse", "CLUBE": "Clubhouse", "CASADECAMPO": "Clubhouse", "VILA": "Villa", "CANAL": "Kanal",
     "ESTADIO": "Stadium", "PLANICIESESMERALDA": "Emerald Plains", "CAFE": "Kafe", "KAFEDOSTOYEVSKY": "Kafe",
 }
 
@@ -85,7 +85,9 @@ TEAMS = {
     "OUTLAST": ("OL", "OUTLAST"),
     "FLUXO": ("FX", "FLUXO"),
     "CYCLOPS": ("CAG", "CYCLOPS", "CYCLOPS ATHLETE GAMING"),
-    "HAKIKIMORI": ("HKM", "HAKIKIMORI"),
+    # "HKKM" no título da live de 10/13
+    "HAKIKIMORI": ("HKM", "HKKM", "HAKIKIMORI"),
+    "AELIX": ("ALX", "AELIX"),
 }
 
 
@@ -414,7 +416,28 @@ def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, 
     if others:
         return None, (f"o gabarito de {target} em {date_iso} é contra {', '.join(others)}, "
                       f"não contra {opponent} (do título do vídeo)")
-    return None, f"nenhum gabarito de {target} contra {opponent} em {date_iso}"
+    return None, f"nenhum gabarito de {target} contra {opponent} em {date_iso}" + _maps_nearby(keys, date, opponent)
+
+
+def _maps_nearby(keys: list[AnswerKey], date: dt.date, opponent: str) -> str:
+    """O que a planilha tem contra o mesmo adversário, no dia ou 1 dia antes/depois.
+
+    Mostra quando o mapa está escrito de um jeito que o programa não conhece
+    (o "Club" da Falcons 11/04 não batia com o "Clubhouse" do vídeo)."""
+    from .scoreboard import MAPS
+
+    known = set(MAPS.values())
+    nearby = [k for k in keys if abs((k.date - date).days) <= 1 and opponent_score(opponent, k.opponent) >= 2.0]
+    if not nearby:
+        return ""
+    names = []
+    for k in sorted(nearby, key=lambda k: k.position):
+        text = f"{k.map_name} ({k.date.isoformat()})"
+        if k.map_name not in known:
+            text += " - nome de mapa que o programa não conhece"
+        if text not in names:
+            names.append(text)
+    return f"; contra esse time, a planilha tem: {', '.join(names)}"
 
 
 def compare(maps, source, keys: list[AnswerKey]) -> list[MapCheck]:

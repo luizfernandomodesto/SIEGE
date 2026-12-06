@@ -98,6 +98,37 @@ def test_opponent_breaks_ties_on_the_same_day_and_map(tmp_path):
 def test_names():
     assert canonical_map("Labs") == canonical_map("Nighthaven Labs") == "Nighthaven Labs"
     assert canonical_map("Covil") == canonical_map("LAIR") == "Lair"
+    assert canonical_map("Club") == canonical_map("Club House") == canonical_map("Clube") == "Clubhouse"
+
+
+def _falcons_sheet(path, club_name):
+    """Falcons 11/04 (título "falcons 11-5"): a planilha põe os 3 mapas no dia 11/05."""
+    text = "Team Name;Round Number;Mapa;W OR L;Date\n"
+    for name, results in ((club_name, "WLLLLLWWLLWW"), ("Bank", "WLWLLLWLWWLL"), ("Fortress", "LWLLLLWLWWLW")):
+        text += "".join(f"Falcons;{n};{name};{r};11/05/26\n" for n, r in enumerate(results, start=1))
+    path.write_text(text, encoding="utf-8")
+    return load_answer_keys(path)
+
+
+def test_club_in_the_answer_key_is_the_clubhouse(tmp_path):
+    # Falcons 11/04: Bank e Fortress saíam ACERTOU e o Club, igual ao gabarito, "sem gabarito":
+    # a planilha escreve "Club" e o programa só conhecia "Clubhouse", "Clube" e "Casa de Campo".
+    keys = _falcons_sheet(tmp_path / "g.csv", "Club")
+    maps = _maps(("WLLLLLWWLLWW", "Clubhouse"), ("WLWLLLWLWWLL", "Bank"), ("LWLLLLWLWWLW", "Fortress"))
+    source = VideoSource(path=tmp_path / "v.mp4", title="falcons 11-5 mdsjmnfj", date="2026-11-04")
+    assert [c.status for c in compare(maps, source, keys)] == [HIT, HIT, HIT]
+
+
+def test_map_without_answer_key_shows_what_the_sheet_has_for_that_team(tmp_path):
+    # Nome de mapa que o programa não conhece: a mensagem mostra o que a planilha tem, e por quê.
+    keys = _falcons_sheet(tmp_path / "g.csv", "Clb")
+    maps = _maps(("WLLLLLWWLLWW", "Clubhouse"))
+    source = VideoSource(path=tmp_path / "v.mp4", title="falcons 11-5 mdsjmnfj", date="2026-11-04")
+    [check] = compare(maps, source, keys)
+    assert check.status is None
+    assert check.note == ("nenhum gabarito de Clubhouse contra FALCONS em 2026-11-04; contra esse time, a planilha "
+                          "tem: Clb (2026-11-05) - nome de mapa que o programa não conhece, Bank (2026-11-05), "
+                          "Fortress (2026-11-05)")
     assert opponent_score("C9", "Cloud9") > 0 and opponent_score("SR", "Shopify Rebellion") > 0
     assert opponent_score("faze", "FaZe") > opponent_score("C9", "FaZe") == 0
 
@@ -301,6 +332,7 @@ from r6rounds.report import opponent_name  # noqa: E402
     ("Shopify Rebellion", "SHOPIFY"), ("Cloud 9", "CLOUD9"), ("DarkZero AC", "DARKZERO AC"),
     ("Five Fears", "FIVE FEARS"), ("DarkZero Academy", "DARKZERO AC"), ("CAG", "CYCLOPS"),
     ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO AC"), ("HKM", "HAKIKIMORI"), ("Hakikimori", "HAKIKIMORI"),
+    ("HKKM", "HAKIKIMORI"), ("ALX", "AELIX"), ("Aelix", "AELIX"),
 ])
 def test_team_abbreviations_from_the_analyst(short, team):
     assert known_team(short) == team
@@ -322,6 +354,9 @@ def test_team_abbreviations_in_titles_become_full_names():
     assert opponent_score(opponent_name("vs HKM 9 30"), "Hakikimori") == 3.0
     assert opponent_name("vs SSG 9 30") == "SSG"
     assert opponent_name("vs M80 - 9/2") == "M80"
+    # outubro: "HKKM" no título também é a Hakikimori; ALX = Aelix
+    assert opponent_name("vs HKKM 10/13") == "HAKIKIMORI"
+    assert opponent_name("vs ALX 10/5") == "AELIX"
 
 
 def test_known_team_followed_by_junk_in_the_title():

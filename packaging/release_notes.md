@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **"Club" na planilha de gabaritos é o Clubhouse** (Falcons 11/04: Bank e Fortress saíam ACERTOU e o
+  Club, igual ao gabarito, ficava "sem gabarito"). O programa conhecia "Clubhouse", "Clube" e "Casa de
+  Campo", mas não "Club": por isso nenhum Clubhouse era conferido. A planilha geral é conferida de novo
+  a cada vídeo que termina, então o Club da Falcons aparece lá como ACERTOU na próxima análise.
+- **Mapa sem gabarito diz o que a planilha tem**: quando há jogos contra o mesmo time naqueles dias, o
+  `gabarito.txt` lista os mapas da planilha e avisa se algum nome de mapa não é conhecido.
+- **Times**: "HKKM" (título da live de 10/13) também é a HAKIKIMORI; ALX = AELIX.
+- 25 lives de outubro e novembro entraram nos testes das lives conferidas: agora são 104 casos.
+
+### Versão 0.13.8
+
 - **Banner do round 1 lido depois do aviso do desativador** (SSG 8/30, SR 9/3, SSG 9/20). Com os
   recortes, a causa apareceu: logo antes do banner vinha um aviso comprido no meio de todas as telas
   ("ACTIVATED DEFUSER FOUND", "YOUR TEAM DROPPED THE DEFUSER"). A varredura tem 4 tentativas de OCR

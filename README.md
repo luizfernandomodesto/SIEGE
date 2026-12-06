@@ -107,6 +107,14 @@ ERROU para ver os rounds diferentes, que também ficam no `gabarito.txt`. Rounds
 em branco no gabarito não são conferidos. A planilha de gabaritos nunca entra
 na análise: ela só é lida depois, para comparar.
 
+O mapa na planilha pode estar em inglês, abreviado ou em português: "Club",
+"Clube" e "Casa de Campo" = Clubhouse; "Labs" = Nighthaven Labs; "Covil" = Lair;
+"Banco", "Fronteira", "Fortaleza", "Chalé", "Vila", "Café" etc. Mapa que fica sem
+gabarito mostra o motivo no `gabarito.txt` e, quando a planilha tem jogos contra
+o mesmo time naqueles dias, quais mapas ela tem (com aviso para nome de mapa que o
+programa não conhece). Foi assim que apareceu o "Club" da Falcons 11/04: Bank e
+Fortress saíam ACERTOU e o Club, igual ao gabarito, ficava sem conferir.
+
 Se a planilha de gabaritos não for encontrada (foi movida, renomeada ou está
 aberta noutro programa), o programa avisa ao começar a fila (escolher a
 planilha agora, analisar sem conferir ou não começar) e mostra "Gabarito NÃO
@@ -132,7 +140,8 @@ gabarito da DarkZero Academy.
 | OL | OUTLAST |
 | FX | FLUXO |
 | CAG | CYCLOPS |
-| HKM | HAKIKIMORI |
+| HKM, HKKM | HAKIKIMORI |
+| ALX | AELIX |
 
 Se o título tem algo solto depois do time ("x 5f dbnhdbhcbhb"), vale o time
 da lista do começo do nome ("5f" → FIVE FEARS), a não ser que a palavra
