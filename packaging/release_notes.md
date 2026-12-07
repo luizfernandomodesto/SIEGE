@@ -9,6 +9,10 @@
   atravessados por letras e separa as telas. No trecho que você mandou, as 4 telas entram e o mapa
   sai como Fortress. Grades que já eram achadas não mudam.
 - Um trecho real de 8 s da 5F 10/28 (1:52:33) virou teste.
+- **Programa não fecha mais com erro logo depois de atualizar** ("DLL load failed... O arquivo já está
+  sendo usado por outro processo", o erro.txt de 5/12). Logo depois da atualização, uma DLL recém-copiada
+  pode ficar presa por alguns segundos (o antivírus examinando o arquivo novo). Agora, se isso acontece na
+  abertura, o programa espera 3 s e abre de novo sozinho (até 6 vezes) em vez de mostrar o erro.
 
 ### Versão 0.13.9
 

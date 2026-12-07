@@ -300,6 +300,11 @@ no botão **Verificar atualização**. (Quem está numa versão anterior à 0.6.
 precisa instalar a 0.6.0 manualmente uma vez.) O yt-dlp embutido (o que baixa
 do YouTube) se atualiza sozinho a cada análise.
 
+Logo depois de atualizar, o antivírus pode prender por alguns segundos um
+arquivo novo do programa ("O arquivo já está sendo usado por outro processo").
+Desde a 0.13.10 o programa espera e abre de novo sozinho (até 6 vezes, 3 s
+entre elas) em vez de fechar com erro.
+
 **Repositório privado:** o GitHub só mostra os Releases de um repositório
 privado para quem tem acesso, então o programa precisa de um *token de leitura*,
 colado uma única vez (ele pede na primeira vez que abrir):

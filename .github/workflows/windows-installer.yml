@@ -96,9 +96,8 @@ jobs:
 
       - name: Autoteste do programa empacotado
         run: |
-          $p = Start-Process -FilePath dist/R6Rounds/R6Rounds.exe -ArgumentList '--selftest', "$PWD/selftest.txt" -Wait -PassThru
-          Get-Content selftest.txt
-          if ($p.ExitCode -ne 0) { ./packaging/ci_error.ps1 "Autoteste falhou" selftest.txt; exit 1 }
+          ./packaging/run_selftest.ps1 dist/R6Rounds/R6Rounds.exe "$PWD/selftest.txt" "Autoteste falhou"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Criar instalador (Inno Setup)
         run: |
@@ -113,9 +112,8 @@ jobs:
           Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           $exe = "$env:LOCALAPPDATA\Programs\R6 Rounds\R6Rounds.exe"
           if (-not (Test-Path $exe)) { Write-Output "::error title=Instalador::R6Rounds.exe não foi instalado"; exit 1 }
-          $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "$PWD/installed.txt" -Wait -PassThru
-          Get-Content installed.txt
-          if ($p.ExitCode -ne 0) { ./packaging/ci_error.ps1 "Programa instalado falhou" installed.txt; exit 1 }
+          ./packaging/run_selftest.ps1 $exe "$PWD/installed.txt" "Programa instalado falhou"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Testar a atualização (o atalho da área de trabalho não pode ser recriado)
         run: |
@@ -138,8 +136,8 @@ jobs:
             Write-Output "::error title=Atualização::o atalho da área de trabalho foi recriado (o ícone mudaria de lugar)"; exit 1
           }
           $exe = "$env:LOCALAPPDATA\Programs\R6 Rounds\R6Rounds.exe"
-          $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "$PWD/updated.txt" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { ./packaging/ci_error.ps1 "Programa atualizado falhou" updated.txt; exit 1 }
+          ./packaging/run_selftest.ps1 $exe "$PWD/updated.txt" "Programa atualizado falhou"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           Write-Output "Atualização ok: atalho da área de trabalho intocado"
 
       # O instalador vai direto para um RASCUNHO de release (invisível para quem usa
