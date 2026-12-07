@@ -106,7 +106,7 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         assert n >= 80, f"só {n} ícones de operador"
         gray = cv2.cvtColor(cv2.imread(str(ASSETS / "selftest_bans.png")), cv2.COLOR_BGR2GRAY).astype(np.float32)
         hud = b.find_hud(gray)
-        assert hud is not None and hud.score >= b.HUD_MIN, hud
+        assert hud is not None and hud.legible(), hud
         obs = b.read_tile(0.0, 0, gray, hud)
         assert obs is not None, "escolha de operador não reconhecida"
         got = [obs.best(i, obs.side_of(row, True))[0] for i, (row, _) in enumerate(b.CELLS)]

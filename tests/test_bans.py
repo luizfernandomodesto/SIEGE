@@ -18,6 +18,13 @@ Telas reais de lives em 1080p (uma tela da grade, em cinza, das fotos da pasta b
   HUD: nosso MON HIB | ACE, deles KAI ECH | VAL.
 - ``falcons_11_5_bank_round11_tela_1080p.png``: Falcons 11/05, Bank, escolha do
   round 11 (bloco de novembro). HUD: nosso ACE HIB | SNA, deles WAM MIR | KAI.
+- ``falcons_11_5_bank_round5_tela_1080p.png``: Falcons 11/05, Bank, escolha do
+  round 5 (novembro, nós atacando: fileira de cima é defesa). HUD: deles WAM AZA | MIR,
+  nosso GLA GRIM | TWI. Na 0.14.4 o GLA saía THE.
+- ``c9_6_29_bank_round11_tela_1080p.png``: C9 6/29, Bank, escolha do round 11 (junho,
+  fileira de cima é defesa). HUD: nosso KAI ECH | AZA, deles GRIM YIN | DOK. A
+  referência do HUD de novembro dá nota baixa nessa tela (0,59): na 0.14.4 esse
+  tempo não teve nenhuma leitura.
 """
 
 from __future__ import annotations
@@ -134,7 +141,7 @@ def test_hud_is_found_on_the_real_frame():
 
     gray = cv2.cvtColor(cv2.imread(str(bans.ASSETS / "selftest_bans.png")), cv2.COLOR_BGR2GRAY).astype(np.float32)
     hud = bans.find_hud(gray)
-    assert hud is not None and hud.score >= bans.HUD_MIN and hud.full_scale(gray.shape[1])
+    assert hud is not None and hud.legible() and hud.ref == 0 and hud.full_scale(gray.shape[1])
     obs = bans.read_tile(0.0, 0, gray, hud)
     assert obs is not None and obs.quality(True) > obs.quality(False)   # fileira de cima = ataque (defendemos)
     assert [obs.best(i, obs.side_of(row, True))[0] for i, (row, _) in enumerate(CELLS)] == LOS_FORTRESS[:6]
@@ -146,13 +153,16 @@ def test_frame_without_hud_is_not_read():
     rng = np.random.default_rng(1)
     gray = rng.uniform(0, 255, (232, 416)).astype(np.float32)
     hud = bans.find_hud(gray)
-    assert hud is None or hud.score < bans.HUD_MIN
+    assert hud is None or not hud.legible()
 
 
+# tela -> (tamanho do bloco de bans, fileira de cima é ataque, as 6 vagas na ordem de CELLS)
 TILES_1080P = {
-    "c9_6_29_chalet_round4_tela_1080p.png": ("junho", ["GRIM", "DOK", "THA", "AZA", "SOL", "TUB"]),
-    "sr_6_30_bank_round4_tela_1080p.png": ("junho", ["MON", "HIB", "ACE", "KAI", "ECH", "VAL"]),
-    "falcons_11_5_bank_round11_tela_1080p.png": ("novembro", ["ACE", "HIB", "SNA", "WAM", "MIR", "KAI"]),
+    "c9_6_29_chalet_round4_tela_1080p.png": ("junho", True, ["GRIM", "DOK", "THA", "AZA", "SOL", "TUB"]),
+    "c9_6_29_bank_round11_tela_1080p.png": ("junho", False, ["KAI", "ECH", "AZA", "GRIM", "YIN", "DOK"]),
+    "sr_6_30_bank_round4_tela_1080p.png": ("junho", True, ["MON", "HIB", "ACE", "KAI", "ECH", "VAL"]),
+    "falcons_11_5_bank_round11_tela_1080p.png": ("novembro", True, ["ACE", "HIB", "SNA", "WAM", "MIR", "KAI"]),
+    "falcons_11_5_bank_round5_tela_1080p.png": ("novembro", False, ["WAM", "AZA", "MIR", "GLA", "GRIM", "TWI"]),
 }
 
 
@@ -168,27 +178,58 @@ def test_1080p_tiles_are_read_in_both_ban_block_sizes(name):
     """Lives em 1080p (C9 6/29, SR 6/30, Falcons 11/05): a tela é reduzida para a largura
     da referência, e o bloco de bans de junho (maior, colunas mais afastadas) é lido
     tão bem quanto o de novembro. Na versão 0.14.3 essas lives não tiveram nenhuma leitura."""
-    _, expected = TILES_1080P[name]
+    _, top_atk, expected = TILES_1080P[name]
     gray = _tile_1080p(name)
     assert gray.shape[1] == bans.REF_W
     hud = bans.find_hud(gray)
-    assert hud.score >= bans.HUD_MIN and hud.full_scale(gray.shape[1])
+    assert hud.legible() and hud.full_scale(gray.shape[1])
     obs = bans.read_tile(0.0, 0, gray, hud)
-    assert obs is not None and obs.quality(True) > obs.quality(False)   # fileira de cima = ataque
-    assert [obs.best(i, obs.side_of(row, True))[0] for i, (row, _) in enumerate(CELLS)] == expected
+    assert obs is not None and (obs.quality(True) > obs.quality(False)) == top_atk
+    assert [obs.best(i, obs.side_of(row, top_atk))[0] for i, (row, _) in enumerate(CELLS)] == expected
 
 
 @pytest.mark.parametrize("name", sorted(TILES_1080P))
 def test_each_tile_only_reads_well_in_its_own_ban_block_size(name):
-    layout_name, expected = TILES_1080P[name]
+    layout_name, top_atk, _ = TILES_1080P[name]
     gray = _tile_1080p(name)
     hud = bans.find_hud(gray)
     for layout in bans.LAYOUTS:
         obs = BanObs.from_cells(0.0, 0, bans.read_cells(gray, hud, layout=layout))
         if layout.name == layout_name:
-            assert obs.quality(True) >= bans.QUALITY_MIN
+            assert obs.quality(top_atk) >= bans.QUALITY_MIN
         else:
             assert max(obs.quality(True), obs.quality(False)) < bans.QUALITY_MIN
+
+
+def test_june_hud_reference_gives_the_score_where_the_november_one_is_too_low(monkeypatch):
+    """C9 6/29, Bank, 2º tempo: com a referência de novembro a nota fica abaixo do
+    mínimo; a de junho (média das telas de junho) dá a nota, no mesmo lugar, e com
+    mínimo mais alto, porque ela é mais borrada."""
+    gray = _tile_1080p("c9_6_29_bank_round11_tela_1080p.png")
+    hud = bans.find_hud(gray)
+    assert hud.ref == 1 and hud.need() == bans.HUD_MINS[1] > bans.HUD_MINS[0]
+    assert hud.legible()
+    for name in ("falcons_11_5_bank_round11_tela_1080p.png", "falcons_11_5_bank_round5_tela_1080p.png"):
+        assert bans.find_hud(_tile_1080p(name)).ref == 0                  # novembro: a referência de sempre
+    only_november = bans._refs()[:1]
+    monkeypatch.setattr(bans, "_refs", lambda: only_november)
+    alone = bans.find_hud(gray)
+    assert (alone.x, alone.y, alone.k) == (hud.x, hud.y, hud.k) and not alone.legible()
+
+
+def test_hud_templates_only_count_in_their_ban_block_size():
+    """Moldes do HUD feitos só com telas de um tamanho do bloco (``hud_atk_BB_junho.png``)
+    não valem no outro: um de BB feito com lives de junho lia o GRIM do Falcons como BB."""
+    bank = bans.icons()
+    idx = {(side, name, only): i for i, (name, side, only) in enumerate(zip(bank.names, bank.sides, bank.layouts))}
+    nov, jun = bank.allowed("novembro"), bank.allowed("junho")
+    assert not nov[idx[(ATK, "BB", "junho")]] and jun[idx[(ATK, "BB", "junho")]]
+    assert not nov[idx[(ATK, "GLA", "junho")]] and not jun[idx[(ATK, "TWI", "novembro")]]
+    assert nov[idx[(ATK, "ACE", None)]] and jun[idx[(ATK, "ACE", None)]]
+    assert nov[idx[(ATK, "GLA", None)]]                                   # o emblema vale sempre
+    gray = _tile_1080p("falcons_11_5_bank_round5_tela_1080p.png")
+    cells = bans.read_cells(gray, bans.find_hud(gray), layout=bans.LAYOUTS[0])
+    assert (cells[:, ~nov] == -1.0).all() and (cells[:, nov] > -1.0).all()
 
 
 def test_720p_tiles_are_not_resized():

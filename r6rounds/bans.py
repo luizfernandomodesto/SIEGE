@@ -39,7 +39,12 @@ import numpy as np
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 ICONS_DIR = ASSETS / "operadores"
-HUD_FILE = ASSETS / "hud_bans.png"
+# Referências do HUD (placar + bloco de bans, na escolha de operador): a de
+# novembro (LOS 11/01) e a de junho (média de 59 telas do C9 6/29, M80 6/30 e
+# SR 6/30), em que o bloco de bans é maior e o placar de novembro só dava 0,5-0,6.
+HUD_FILES = (ASSETS / "hud_bans.png", ASSETS / "hud_bans_junho.png")
+# As outras referências são procuradas até tantos pixels da posição achada pela primeira.
+OTHER_REF_TOL = 2
 
 NO_BAN = "-"
 UNKNOWN = "?"
@@ -84,9 +89,13 @@ SEARCH_TOP = 0.5
 SCALES = np.arange(0.86, 1.145, 0.02)
 FULL_SCALE = 0.9
 CENTER_TOL = 0.02
-# Nota mínima do HUD (correlação das bordas com a referência). Na escolha de
-# operador fica entre 0,6 e 1; no resto do round, com o bloco de bans vazio, até ~0,59.
-HUD_MIN = 0.6
+# Nota mínima do HUD (correlação das bordas com a referência), por referência.
+# Novembro: na escolha de operador fica entre 0,6 e 1; no resto do round, com o
+# bloco de bans vazio, até ~0,59. Junho: com nota de 0,60 a 0,65 só 61% das vagas
+# eram lidas certo nas fotos (telas meio apagadas, em transição); de 0,65 para
+# cima, 88-92%.
+HUD_MINS = (0.6, 0.65)
+HUD_MIN = HUD_MINS[0]
 # Nota mínima das 4 vagas do bloco 2x2 com a regra dos lados (média da melhor
 # correlação de cada vaga). Escolha de operador: 0,73-0,81; fase de ação: até ~0,65.
 QUALITY_MIN = 0.7
@@ -153,20 +162,25 @@ class Icons:
     (``hud_def_NOO.png``: média das vagas de uma live, só o ícone; ``hud_atk_ACE.png``,
     ``hud_def_ECH.png`` etc.: média das vagas das fotos das lives C9 6/29, M80 6/30,
     SR 6/30 e Falcons 11/05, em que o emblema era confundido com outro: ACE com SLE,
-    THE com BLI, ECH com ROO, CAS com LES, VAL com ORY...). Um operador pode ter mais
-    de um molde: vale o que bater melhor."""
+    THE com BLI, ECH com ROO, CAS com LES, VAL com ORY...). Um molde do HUD com o nome
+    de um tamanho do bloco no fim (``hud_atk_BB_junho.png``) foi feito só com telas
+    desse tamanho e só vale nele: fora dele puxava ícones de outros operadores (o de
+    BB lia o GRIM do Falcons como BB; o de GLA, o MON da LOS como GLA).
+    Um operador pode ter mais de um molde: vale o que bater melhor."""
 
     def __init__(self, folder: Path = ICONS_DIR):
-        names, sides, images = [], [], []
+        names, sides, images, layouts = [], [], [], []
         for path in sorted(folder.glob("*.png")):
             stem = path.stem
             image = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_UNCHANGED)
             if image is None:
                 continue
+            only = None
             if stem.startswith("sem_ban_"):
                 side, name = stem[len("sem_ban_"):], NO_BAN
             elif stem.startswith("hud_"):
-                side, name = stem[4:7], stem[8:]
+                side, (name, _, only) = stem[4:7], stem[8:].partition("_")
+                only = only or None
             elif stem[:4] in (ATK + "_", DEF + "_"):
                 side, name = stem[:3], stem[4:]
             else:
@@ -176,9 +190,11 @@ class Icons:
             names.append(name)
             sides.append(side)
             images.append(_badge_luminance(image))
+            layouts.append(only)
         self.names = names
         self.sides = np.array(sides)
         self.images = images
+        self.layouts = layouts            # tamanho do bloco em que o molde vale (None: todos)
         self._by_size: dict[int, np.ndarray] = {}
         # sigla de cada lado -> índices dos moldes dela
         self.groups: dict[str, dict[str, list[int]]] = {ATK: {}, DEF: {}}
@@ -187,6 +203,10 @@ class Icons:
 
     def __len__(self) -> int:
         return len(self.names)
+
+    def allowed(self, layout: str) -> np.ndarray:
+        """Moldes que valem no tamanho de bloco ``layout``."""
+        return np.array([only is None or only == layout for only in self.layouts])
 
     def ranked(self, scores: np.ndarray, side: str, top: int = TOP) -> list[tuple[str, float]]:
         """As ``top`` melhores siglas do lado (cada sigla com o melhor dos seus moldes)."""
@@ -239,33 +259,50 @@ def _grad(gray: np.ndarray) -> np.ndarray:
     return cv2.magnitude(gx, gy)
 
 
-_REF: np.ndarray | None = None
-_REF_GRAD: dict[tuple[int, int], np.ndarray] = {}
+_REFS: list[np.ndarray] = []
+_REF_GRAD: dict[tuple[int, int, int], np.ndarray] = {}
+
+
+def _refs() -> list[np.ndarray]:
+    """As referências do HUD (``HUD_FILES``), em cinza."""
+    if not _REFS:
+        for path in HUD_FILES:
+            _REFS.append(cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_GRAYSCALE).astype(np.float32))
+    return _REFS
 
 
 def _ref() -> np.ndarray:
-    global _REF
-    if _REF is None:
-        _REF = cv2.imdecode(np.fromfile(str(HUD_FILE), np.uint8), cv2.IMREAD_GRAYSCALE).astype(np.float32)
-    return _REF
+    return _refs()[0]
 
 
-def _ref_grad(k: float) -> np.ndarray:
-    ref = _ref()
+def _ref_grad(k: float, which: int = 0) -> np.ndarray:
+    ref = _refs()[which]
     size = (int(round(ref.shape[1] * k)), int(round(ref.shape[0] * k)))
-    if size not in _REF_GRAD:
-        _REF_GRAD[size] = _grad(cv2.resize(ref, size, interpolation=cv2.INTER_AREA))
-    return _REF_GRAD[size]
+    if (which, *size) not in _REF_GRAD:
+        _REF_GRAD[(which, *size)] = _grad(cv2.resize(ref, size, interpolation=cv2.INTER_AREA))
+    return _REF_GRAD[(which, *size)]
 
 
 @dataclass
 class Hud:
-    """Onde está o HUD numa tela: canto (x, y) da referência e a escala ``k``."""
+    """Onde está o HUD numa tela: canto (x, y) da referência, a escala ``k`` e qual
+    referência (``HUD_FILES``) deu a nota."""
 
     score: float
     k: float
     x: int
     y: int
+    ref: int = 0
+
+    def need(self) -> float:
+        """Nota mínima da referência que deu a nota."""
+        return HUD_MINS[self.ref]
+
+    def margin(self) -> float:
+        return self.score - self.need()
+
+    def legible(self) -> bool:
+        return self.score >= self.need()
 
     def icon_size(self, layout: Layout = LAYOUTS[0]) -> int:
         return max(4, int(round(layout.icon * self.k)))
@@ -276,6 +313,34 @@ class Hud:
 
     def full_scale(self, tile_w: int) -> bool:
         return self.k >= FULL_SCALE * tile_w / REF_W
+
+
+def _match(gray: np.ndarray, k: float, x0: int, y0: int, x1: int, y1: int, which: int) -> tuple[float, int, int]:
+    """Melhor correlação das bordas da referência ``which`` (na escala ``k``) dentro do
+    retângulo (x0, y0)-(x1, y1) da tela: (nota, x, y); nota -1 se não cabe."""
+    ref = _ref_grad(k, which)
+    rh, rw = ref.shape
+    h, w = gray.shape[:2]
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    if x1 - x0 < rw or y1 - y0 < rh:
+        return -1.0, x0, y0
+    m = cv2.matchTemplate(_grad(gray[y0:y1, x0:x1]), ref, cv2.TM_CCOEFF_NORMED)
+    y, x = np.unravel_index(int(m.argmax()), m.shape)
+    return float(m[y, x]), int(x + x0), int(y + y0)
+
+
+def _other_refs(gray: np.ndarray, hud: Hud) -> Hud:
+    """A nota do HUD é a da referência que mais passa da sua nota mínima; a posição e a escala são sempre as
+    da primeira (uma tela só, nítida). As outras são médias de várias telas: dizem bem
+    se o HUD está ali, mas a posição delas varia 1-2 px e os ícones ficam fora do lugar."""
+    rh, rw = _ref_grad(hud.k).shape
+    for which in range(1, len(_refs())):
+        tol = OTHER_REF_TOL
+        score, _, _ = _match(gray, hud.k, hud.x - tol, hud.y - tol, hud.x + rw + tol, hud.y + rh + tol, which)
+        other = Hud(score, hud.k, hud.x, hud.y, which)
+        if other.margin() > hud.margin():
+            hud = other
+    return hud
 
 
 def find_hud(gray: np.ndarray) -> Hud | None:
@@ -297,21 +362,16 @@ def find_hud(gray: np.ndarray) -> Hud | None:
         score = float(m[y, x])
         if best is None or score > best.score:
             best = Hud(score, k, int(x + x0), int(y))
-    return best
+    return None if best is None else _other_refs(gray, best)
 
 
 def hud_near(gray: np.ndarray, hud: Hud, tol: int = 3) -> Hud:
     """O HUD na mesma escala, perto de onde já foi visto nesta tela (bem mais rápido que procurar)."""
-    ref = _ref_grad(hud.k)
-    rh, rw = ref.shape
-    h, w = gray.shape[:2]
-    x0, y0 = max(0, hud.x - tol), max(0, hud.y - tol)
-    x1, y1 = min(w, hud.x + rw + tol), min(h, hud.y + rh + tol)
-    if x1 - x0 < rw or y1 - y0 < rh:
+    rh, rw = _ref_grad(hud.k).shape
+    score, x, y = _match(gray, hud.k, hud.x - tol, hud.y - tol, hud.x + rw + tol, hud.y + rh + tol, 0)
+    if score < 0:
         return Hud(-1.0, hud.k, hud.x, hud.y)
-    m = cv2.matchTemplate(_grad(gray[y0:y1, x0:x1]), ref, cv2.TM_CCOEFF_NORMED)
-    y, x = np.unravel_index(int(m.argmax()), m.shape)
-    return Hud(float(m[y, x]), hud.k, int(x + x0), int(y + y0))
+    return _other_refs(gray, Hud(score, hud.k, x, y))
 
 
 def tile_gray(image: np.ndarray) -> np.ndarray:
@@ -342,6 +402,7 @@ def read_cells(gray: np.ndarray, hud: Hud, bank: Icons | None = None, layout: La
                     patches.append(_unit(gray[yy:yy + size, xx:xx + size].ravel()))
         if patches:
             out[i] = (np.stack(patches) @ mat.T).max(axis=0)
+    out[:, ~bank.allowed(layout.name)] = -1.0
     return out
 
 
@@ -676,13 +737,13 @@ class BanSearch:
                 if key in self.geometry:
                     hud = hud_near(gray, self.geometry[key])
                     look.hud(hud, t, tile.w, tile.h, frame, gray_w)
-                    if hud.score < HUD_MIN:
+                    if not hud.legible():
                         hud = None
                 if hud is None and t - last_find.get(key, -1e9) >= FIND_EVERY_S:
                     last_find[key] = t
                     hud = find_hud(gray)
                     look.hud(hud, t, tile.w, tile.h, frame, gray_w)
-                    if hud is not None and (hud.score < HUD_MIN or not hud.full_scale(gray_w)):
+                    if hud is not None and (not hud.legible() or not hud.full_scale(gray_w)):
                         hud = None
                 if hud is None:
                     continue
@@ -711,7 +772,7 @@ class _Look:
     frames: int = 0
     reads: int = 0
     tiles: Counter = field(default_factory=Counter)       # (largura, altura) -> telas vistas
-    best: tuple | None = None          # (nota do HUD, segundo, largura, altura, escala relativa)
+    best: tuple | None = None          # (nota do HUD, segundo, largura, altura, escala relativa, nota mínima)
     best_frame: np.ndarray | None = None
     fixed: tuple | None = None         # (segundo, quadro) mais perto de photo_at
 
@@ -722,9 +783,9 @@ class _Look:
 
     def hud(self, hud: Hud | None, t: float, w: int, h: int, frame: np.ndarray, gray_w: int | None = None) -> None:
         """``w`` x ``h``: a tela no vídeo; ``gray_w``: a largura em que foi lida (reduzida ou não)."""
-        if hud is None or (self.best is not None and hud.score <= self.best[0]):
+        if hud is None or (self.best is not None and hud.margin() <= self.best[0] - self.best[5]):
             return
-        self.best = (hud.score, t, w, h, hud.k * REF_W / (gray_w or w))
+        self.best = (hud.score, t, w, h, hud.k * REF_W / (gray_w or w), hud.need())
         if self.photo:
             self.best_frame = frame.copy()
 
@@ -751,9 +812,9 @@ class _Look:
         if self.best is None:
             line += "HUD não procurado (nenhuma tela grande o bastante)"
         else:
-            score, t, w, h, rel = self.best
+            score, t, w, h, rel, need = self.best
             size = "" if rel >= FULL_SCALE else ": reduzido, não é lido"
-            line += (f"melhor HUD {num(score)} (precisa de {num(HUD_MIN)}) em {_clock(t)}, tela {w}x{h}, "
+            line += (f"melhor HUD {num(score)} (precisa de {num(need)}) em {_clock(t)}, tela {w}x{h}, "
                      f"HUD em {100 * rel:.0f}% do tamanho normal{size}")
         return line + f"; {self.reads} leitura(s)"
 

@@ -93,7 +93,11 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    dois tamanhos (o das lives de novembro e um maior, com as colunas mais
    afastadas, o das lives de junho): cada tela é lida nos dois e vale o que
    ficar mais parecido. Ícones que o emblema confunde com outro (ACE/SLE,
-   THE/BLI, ECH/ROO, CAS/LES, VAL/ORY...) também têm um molde tirado do próprio HUD.
+   THE/BLI, ECH/ROO, CAS/LES, VAL/ORY...) também têm um molde tirado do próprio HUD;
+   o molde feito só com telas de um tamanho do bloco só vale nesse tamanho.
+   O HUD é procurado com uma referência tirada de uma live de novembro; nas de
+   junho, uma segunda referência (média de telas de junho) dá a nota no mesmo
+   lugar, com mínimo um pouco mais alto (0,65 em vez de 0,60).
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo

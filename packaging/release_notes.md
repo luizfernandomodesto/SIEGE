@@ -1,5 +1,24 @@
 ## Novidades nesta versão
 
+- **Bans: o que ainda errava na 0.14.4**, pelas pastas `bans` que você mandou da nova análise
+  (C9 29/06, M80 30/06, SR 30/06 e Falcons 05/11):
+  - **C9 29/06, 2º tempo do Bank e outros tempos com `?`**: o HUD dessas telas é um pouco diferente do
+    de novembro e a nota ficava abaixo do mínimo, então nada era lido, mesmo com os ícones nítidos.
+    Agora há uma segunda referência do HUD, tirada das telas de junho, que dá a nota no mesmo lugar.
+    Por ela ser mais borrada, o mínimo dela é um pouco mais alto.
+  - **Ícones que viravam outros**: o molde de THE puxava GLA e BB (no Bank do Falcons, o GLA saía
+    THE). Os moldes do HUD foram refeitos com mais telas e mais bem alinhados, e há moldes novos de
+    BB e GLA. O molde feito só com telas de um tamanho do bloco de bans (BB, GLA, DOK, THA, CAS, ECH,
+    TUB e VAL de junho, TWI de novembro) só vale nesse tamanho: fora dele puxava ícones de outros
+    operadores.
+- Na análise que você mandou (0.14.4), essas 4 lives tiveram 132 dos 144 bans certos, com 6 `?`. Com as
+  fotos da pasta `bans` delas, a votação da 0.14.5 acerta 143. Testando cada live com moldes feitos só
+  com as outras 3, também 143. O que erra é um CLA do SR (Nosso DEF do
+  3º mapa), lido como JAG: há poucas telas com CLA para tirar um molde. A LOS 01/11 continua com os
+  12 bans certos. **Analise essas 4 lives de novo**.
+
+### Versão 0.14.4
+
 - **Bans lidos nas lives de junho e nas lives em 1080p.** Pelas fotos da pasta `bans` que você
   mandou (C9 29/06, M80 30/06, SR 30/06 e Falcons 05/11), eram dois problemas:
   - nas lives de junho o bloco de bans do HUD é maior e tem as colunas mais afastadas, e o
