@@ -13,6 +13,20 @@ Formato (um round por linha; títulos das colunas em qualquer ordem)::
 Round sem W/L é round sem gabarito (gabarito pela metade); mapa sem nenhum
 W/L, partida sem gabarito. A data pode ser data do Excel ou texto (mês/dia/ano,
 como "08/27/26"; dia/mês/ano se algum dia passar de 12; ou 2026-08-27).
+
+Gabarito dos bans (um mapa por linha)::
+
+    DAY   | TEAM    | MAP      | 100T BANS   | ENEMY BANS     | 100T BANS   | ENEMY BANS
+    46331 | Falcons | Fortress | wam aza mir | sna gla grim   | sna yin gla | kai mir ban
+
+As 12 colunas de bans começam na primeira coluna com "BAN" no título: nossos 3
+bans de defensores, os 3 deles de atacantes, nossos 3 de atacantes e os 3 deles
+de defensores, seja qual for o lado em que começamos (a mesma ordem das colunas
+de bans das planilhas do programa). "-" = não baniu; "?" ou em branco = não
+conferido.
+
+O analista escolhe quantas planilhas quiser; cada aba é reconhecida pelos
+títulos (W/L ou bans), e uma planilha pode ter abas dos dois tipos.
 """
 
 from __future__ import annotations
@@ -23,7 +37,7 @@ import io
 import re
 import unicodedata
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 from xml.etree import ElementTree
@@ -309,10 +323,22 @@ class AnswerKey:
         return f"{self.opponent or '?'}, {self.date.isoformat()}, {self.map_name}"
 
 
+def _day_first(texts: list[str]) -> bool:
+    """Datas em texto com dia antes do mês? (algum "dia" passa de 12)"""
+    return any(int(m.group(1)) > 12 for t in texts
+               if (m := re.match(r"(\d{1,2})\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}", t)))
+
+
 def load_answer_keys(path: str | Path) -> list[AnswerKey]:
-    """Lê a planilha de gabaritos (todas as abas)."""
+    """Lê a planilha de gabaritos de W/L (todas as abas)."""
+    return _answer_keys_from(read_tables(path)) or []
+
+
+def _answer_keys_from(tables: list[list[list[str]]]) -> list[AnswerKey] | None:
+    """Gabaritos de W/L das abas; None se nenhuma aba tem os títulos de um gabarito de W/L."""
     keys: list[AnswerKey] = []
-    for table in read_tables(path):
+    found = False
+    for table in tables:
         cols = None
         body: list[list[str]] = []
         for row in table:
@@ -322,14 +348,13 @@ def load_answer_keys(path: str | Path) -> list[AnswerKey]:
             body.append(row)
         if cols is None:
             continue
+        found = True
 
         def get(row: list[str], name: str) -> str:
             i = cols.get(name)
             return row[i].strip() if i is not None and i < len(row) else ""
 
-        texts = [get(r, "date") for r in body]
-        day_first = any(int(m.group(1)) > 12 for t in texts
-                        if (m := re.match(r"(\d{1,2})\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}", t)))
+        day_first = _day_first([get(r, "date") for r in body])
         current: AnswerKey | None = None
         last_round = 0
         for n_row, row in enumerate(body):
@@ -355,7 +380,176 @@ def load_answer_keys(path: str | Path) -> list[AnswerKey]:
             letter = _plain(get(row, "result"))[:1].upper()
             if letter in ("W", "L"):
                 current.results[round_no] = letter
-    return [k for k in keys if k.results]
+    if not found:
+        return None
+    return [replace(k, position=i) for i, k in enumerate(k for k in keys if k.results)]
+
+
+# --------------------------------------------------------------------------
+# Gabarito dos bans
+# --------------------------------------------------------------------------
+
+BAN_COUNT = 12
+_BAN_COLUMNS = {
+    "date": ("day", "dia", "date", "data", "matchdate"),
+    "opponent": ("team", "teamname", "time", "adversario", "oponente", "opponent", "equipe", "vs", "contra"),
+    "map": ("map", "mapa", "mapname", "nomedomapa"),
+}
+_NO_BAN = {"-", "–", "—", "NOBAN", "SEMBAN", "NONE"}
+
+
+@dataclass
+class BanKey:
+    """Gabarito dos bans de um mapa (uma linha da planilha de gabarito dos bans)."""
+
+    opponent: str
+    date: dt.date
+    map_name: str
+    values: list[str]          # 12 siglas, na ordem das colunas de bans das planilhas; "" ou "?" = não conferido
+    position: int = 0
+
+    @property
+    def label(self) -> str:
+        return f"{self.opponent or '?'}, {self.date.isoformat()}, {self.map_name}"
+
+
+def _ban_header(row: list[str]) -> dict[str, int] | None:
+    found: dict[str, int] = {}
+    for i, cell in enumerate(row):
+        key = _plain(cell)
+        for field_name, options in _BAN_COLUMNS.items():
+            if field_name not in found and key in options:
+                found[field_name] = i
+                break
+        else:
+            if "bans" not in found and "ban" in key:
+                found["bans"] = i
+    return found if {"date", "map", "bans"} <= set(found) else None
+
+
+def ban_value(text: str) -> str:
+    """Sigla como nas planilhas: maiúsculas, sem espaços; "sem ban" -> "-"."""
+    value = re.sub(r"\s+", "", str(text or "")).upper()
+    return "-" if value in _NO_BAN else value
+
+
+def load_ban_keys(path: str | Path) -> list[BanKey]:
+    """Lê a planilha de gabarito dos bans (todas as abas; uma linha por mapa)."""
+    return _ban_keys_from(read_tables(path)) or []
+
+
+def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
+    """Gabaritos dos bans das abas; None se nenhuma aba tem os títulos de um gabarito de bans."""
+    keys: list[BanKey] = []
+    found = False
+    for table in tables:
+        cols = None
+        body: list[list[str]] = []
+        for row in table:
+            if cols is None:
+                cols = _ban_header(row)
+                continue
+            body.append(row)
+        if cols is None:
+            continue
+        found = True
+
+        def get(row: list[str], name: str) -> str:
+            i = cols.get(name)
+            return row[i].strip() if i is not None and i < len(row) else ""
+
+        day_first = _day_first([get(r, "date") for r in body])
+        start = cols["bans"]
+        for row in body:
+            date = _parse_date(get(row, "date"), day_first)
+            map_name = canonical_map(get(row, "map"))
+            if date is None or not map_name:
+                continue
+            values = [ban_value(row[start + i]) if start + i < len(row) else "" for i in range(BAN_COUNT)]
+            if any(v not in ("", "?") for v in values):
+                keys.append(BanKey(get(row, "opponent"), date, map_name, values, position=len(keys)))
+    return keys if found else None
+
+
+# --------------------------------------------------------------------------
+# Várias planilhas de gabarito (W/L e/ou bans)
+# --------------------------------------------------------------------------
+
+@dataclass
+class AnswerFile:
+    """Uma planilha de gabarito escolhida, reconhecida pelos títulos das abas."""
+
+    path: str
+    keys: list[AnswerKey] | None        # None: nenhuma aba de W/L
+    ban_keys: list[BanKey] | None       # None: nenhuma aba de bans
+
+    @property
+    def kind(self) -> str:
+        """Do que é a planilha, em palavras ("" = não reconhecida)."""
+        parts = []
+        if self.keys is not None:
+            parts.append(f"W/L, {len(self.keys)} mapa(s)")
+        if self.ban_keys is not None:
+            parts.append(f"bans, {len(self.ban_keys)} mapa(s)")
+        return " + ".join(parts)
+
+
+def read_answer_file(path: str | Path) -> AnswerFile:
+    """Lê uma planilha de gabarito de qualquer tipo (W/L, bans ou as duas coisas em abas diferentes)."""
+    tables = read_tables(path)
+    return AnswerFile(str(path), _answer_keys_from(tables), _ban_keys_from(tables))
+
+
+def combine(files: list[AnswerFile]) -> tuple[list[AnswerKey] | None, list[BanKey] | None]:
+    """Os gabaritos de W/L e de bans de todas as planilhas, na ordem em que foram escolhidas
+    (None = nenhuma planilha daquele tipo)."""
+    keys: list[AnswerKey] | None = None
+    ban_keys: list[BanKey] | None = None
+    for f in files:
+        if f.keys is not None:
+            keys = keys or []
+            keys += [replace(k, position=len(keys) + i) for i, k in enumerate(f.keys)]
+        if f.ban_keys is not None:
+            ban_keys = ban_keys or []
+            ban_keys += [replace(k, position=len(ban_keys) + i) for i, k in enumerate(f.ban_keys)]
+    return keys, ban_keys
+
+
+def ban_marks(key: BanKey | None, values) -> tuple[str, list[int], list[str]]:
+    """Confere os 12 bans de um mapa (na ordem das colunas da planilha) com o gabarito.
+
+    Devolve o texto da coluna "Gabarito bans" ("ACERTOU", ou "ERROU: Nosso DEF 2,
+    Deles ATK 3" com as colunas erradas), as colunas erradas e as diferenças, em
+    palavras. Texto vazio: sem gabarito, sem bans lidos ou nada preenchido no
+    gabarito. Ban que o programa não viu ("?") e o gabarito tem conta como erro
+    (como o round que o programa não achou)."""
+    from .bans import SHEET_TITLES
+
+    if key is None or not values:
+        return "", [], []
+    wrong, diffs, compared = [], [], 0
+    for i, expected in enumerate(key.values):
+        if expected in ("", "?"):
+            continue
+        compared += 1
+        ours = ban_value(values[i]) if i < len(values) else ""
+        if ours != expected:
+            wrong.append(i)
+            diffs.append(f"{SHEET_TITLES[i]}: programa {ours or '?'}, gabarito {expected}")
+    if not compared:
+        return "", [], []
+    return (HIT if not wrong else f"{MISS}: " + ", ".join(SHEET_TITLES[i] for i in wrong)), wrong, diffs
+
+
+def ban_wrong_columns(text: str) -> set[int]:
+    """As colunas de bans erradas, pelo texto da coluna "Gabarito bans" (para pintar de vermelho)."""
+    from .bans import SHEET_TITLES
+
+    if not (text or "").startswith(MISS):
+        return set()
+    index = {_plain(t): i for i, t in enumerate(SHEET_TITLES)}
+    names = text.split(":", 1)[1] if ":" in text else ""
+    return {index[_plain(n)] for n in names.split(",") if _plain(n) in index}
 
 
 # --------------------------------------------------------------------------
@@ -365,19 +559,41 @@ def load_answer_keys(path: str | Path) -> list[AnswerKey]:
 @dataclass
 class MapCheck:
     map_number: int
-    status: str | None              # ACERTOU, ERROU ou None (sem gabarito)
+    status: str | None              # ACERTOU, ERROU ou None (sem gabarito) do W/L
     key: AnswerKey | None = None
     compared: int = 0
     differences: list[str] = field(default_factory=list)
     note: str = ""
+    wl_checked: bool = True         # False: só a planilha de gabarito dos bans foi escolhida
+    # Bans (planilha de gabarito dos bans), se ela foi escolhida
+    bans_checked: bool = False
+    ban_key: BanKey | None = None
+    ban_mark: str = ""              # coluna "Gabarito bans": ACERTOU / "ERROU: Nosso DEF 2, ..." / ""
+    ban_differences: list[str] = field(default_factory=list)
+    ban_note: str = ""
+
+    @property
+    def ban_status(self) -> str | None:
+        return self.ban_mark.split(":")[0] if self.ban_mark else None
 
     def text(self) -> str:
-        if self.status is None:
-            return f"Mapa {self.map_number}: sem gabarito ({self.note or 'partida não encontrada na planilha'})"
-        partial = (f", gabarito parcial: {self.compared} round(s) conferido(s)"
-                   if self.key and self.key.partial else "")
-        head = f"Mapa {self.map_number}: {self.status} (gabarito: {self.key.label}{partial})"
-        return head + "".join(f"\n    {d}" for d in self.differences)
+        lines = []
+        if self.wl_checked:
+            if self.status is None:
+                lines.append(f"Mapa {self.map_number}: sem gabarito ({self.note or 'partida não encontrada na planilha'})")
+            else:
+                partial = (f", gabarito parcial: {self.compared} round(s) conferido(s)"
+                           if self.key and self.key.partial else "")
+                lines.append(f"Mapa {self.map_number}: {self.status} (gabarito: {self.key.label}{partial})")
+                lines += [f"    {d}" for d in self.differences]
+        if self.bans_checked:
+            if self.ban_status is None:
+                why = self.ban_note or "mapa não encontrado na planilha de bans"
+                lines.append(f"Mapa {self.map_number}, bans: sem conferência ({why})")
+            else:
+                lines.append(f"Mapa {self.map_number}, bans: {self.ban_status} (gabarito: {self.ban_key.label})")
+                lines += [f"    {d}" for d in self.ban_differences]
+        return "\n".join(lines)
 
 
 def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, opponent: str | None
@@ -440,24 +656,37 @@ def _maps_nearby(keys: list[AnswerKey], date: dt.date, opponent: str) -> str:
     return f"; contra esse time, a planilha tem: {', '.join(names)}"
 
 
-def compare(maps, source, keys: list[AnswerKey]) -> list[MapCheck]:
-    """Confere cada mapa do vídeo com o gabarito da mesma partida (data + mapa; adversário desempata)."""
+def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] | None = None) -> list[MapCheck]:
+    """Confere cada mapa do vídeo com o gabarito da mesma partida (data + mapa; adversário desempata):
+    o W/L com ``keys`` e os bans com ``ban_keys`` (None = planilha não escolhida)."""
     from .report import opponent_name
 
     opponent = opponent_name(source.title) if source is not None else ""
     date_iso = source.date if source is not None else None
     checks = []
     for match in maps:
-        key, note = find_key(keys, match.name, date_iso, opponent)
-        if key is None:
-            checks.append(MapCheck(match.number, None, note=note))
-            continue
-        diffs = []
-        for n, expected in sorted(key.results.items()):
-            ours = match.rounds[n - 1].result if n <= len(match.rounds) else None
-            if ours != expected:
-                diffs.append(f"round {n}: programa {ours or 'não encontrou o round'}, gabarito {expected}")
-        checks.append(MapCheck(match.number, MISS if diffs else HIT, key, len(key.results), diffs))
+        if keys is None:
+            check = MapCheck(match.number, None, wl_checked=False)
+        else:
+            key, note = find_key(keys, match.name, date_iso, opponent)
+            if key is None:
+                check = MapCheck(match.number, None, note=note)
+            else:
+                diffs = []
+                for n, expected in sorted(key.results.items()):
+                    ours = match.rounds[n - 1].result if n <= len(match.rounds) else None
+                    if ours != expected:
+                        diffs.append(f"round {n}: programa {ours or 'não encontrou o round'}, gabarito {expected}")
+                check = MapCheck(match.number, MISS if diffs else HIT, key, len(key.results), diffs)
+        if ban_keys is not None:
+            check.bans_checked = True
+            check.ban_key, check.ban_note = find_key(ban_keys, match.name, date_iso, opponent)
+            if check.ban_key is not None:
+                if match.bans is None:
+                    check.ban_note = "os bans não foram lidos nesta análise"
+                else:
+                    check.ban_mark, _, check.ban_differences = ban_marks(check.ban_key, match.bans.sheet_values())
+        checks.append(check)
     return checks
 
 

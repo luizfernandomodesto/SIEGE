@@ -83,46 +83,67 @@ def answers_problem(answers_file: str, exc: BaseException) -> str:
     """A planilha de gabaritos não pôde ser lida: o motivo, em palavras do analista."""
     if isinstance(exc, FileNotFoundError):
         return (f"a planilha de gabaritos não está mais em {answers_file} (foi movida ou renomeada?). "
-                "Escolha de novo em Gabaritos > Escolher planilha...")
+                "Escolha de novo em Gabaritos > Adicionar planilhas...")
     if isinstance(exc, PermissionError):
         return f"não consegui abrir {Path(answers_file).name} (está aberta em outro programa?)"
     return f"não consegui ler {Path(answers_file).name} ({exc})"
 
 
-def check_answers(result: JobResult, answers_file: str | None, *, log=print) -> list | None:
-    """Confere o resultado com a planilha de gabaritos, se houver, e grava gabarito.txt.
+def answer_paths(answers) -> list[str]:
+    """As planilhas de gabarito escolhidas: um caminho, uma lista deles ou nada."""
+    items = [answers] if isinstance(answers, (str, Path)) else list(answers or [])
+    return [str(p).strip() for p in items if str(p).strip()]
 
-    Só compara: a planilha nunca é passada para a análise. Devolve os gabaritos lidos (ou None)."""
-    if not answers_file:
-        return None
-    from .answers import checks_text, compare, load_answer_keys
 
-    try:
-        keys = load_answer_keys(answers_file)
-    except Exception as exc:  # noqa: BLE001 - planilha aberta/corrompida: a análise vale do mesmo jeito
-        result.answers_error = answers_problem(answers_file, exc)
-        log(f"Gabaritos: {result.answers_error}")
-        return None
-    result.answers_error = None
-    result.checks = compare(result.maps, result.source, keys)
+def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None, list | None]:
+    """Confere o resultado com as planilhas de gabarito escolhidas (``answers``: um
+    caminho ou uma lista; cada uma é reconhecida como W/L, bans ou as duas) e grava gabarito.txt.
+
+    Só compara: as planilhas nunca são passadas para a análise. Devolve os
+    gabaritos lidos (W/L, bans; None = nenhuma planilha daquele tipo foi lida)."""
+    paths = answer_paths(answers)
+    if not paths:
+        return None, None
+    from .answers import checks_text, combine, compare, read_answer_file
+
+    files, problems = [], []
+    for path in paths:
+        try:
+            found = read_answer_file(path)
+        except Exception as exc:  # noqa: BLE001 - planilha aberta/corrompida: a análise vale do mesmo jeito
+            problems.append(answers_problem(path, exc))
+            continue
+        if not found.kind:
+            problems.append(f"não achei gabarito de W/L nem de bans em {Path(path).name}")
+            continue
+        files.append(found)
+    for problem in problems:
+        log(f"Gabaritos: {problem}")
+    result.answers_error = "; ".join(problems) or None
+    keys, ban_keys = combine(files)
+    if not files:
+        return None, None
+    result.checks = compare(result.maps, result.source, keys, ban_keys)
     text = checks_text(result.checks)
     log("Gabarito:\n  " + text.replace("\n", "\n  "))
+    listed = "".join(f"Planilha de gabarito: {f.path} ({f.kind})\n" for f in files)
     try:
-        (result.out_dir / "gabarito.txt").write_text(
-            f"Vídeo: {result.source.title}\nPlanilha de gabaritos: {answers_file}\n\n{text}\n", encoding="utf-8")
+        (result.out_dir / "gabarito.txt").write_text(f"Vídeo: {result.source.title}\n{listed}\n{text}\n",
+                                                     encoding="utf-8")
         with open(result.out_dir / "resultado.txt", "a", encoding="utf-8") as fh:
             fh.write(f"\nGabarito:\n{text}\n")
     except OSError:
         pass
-    return keys
+    return keys, ban_keys
 
 
-def finish_video(result: JobResult, settings: JobSettings, answers_file: str | None = None, *, log=print) -> None:
-    """Depois da análise: confere com o gabarito (se houver) e atualiza as planilhas.
+def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=print) -> None:
+    """Depois da análise: confere com os gabaritos (se houver) e atualiza as planilhas.
 
-    A planilha do vídeo ganha a coluna Gabarito (ACERTOU/ERROU por round; as
-    outras colunas ficam como a análise deixou) e a planilha geral é refeita."""
-    keys = check_answers(result, answers_file, log=log)
+    A planilha do vídeo ganha as colunas Gabarito (ACERTOU/ERROU por round) e
+    Gabarito bans (ACERTOU/ERROU do mapa, bans errados em vermelho); as outras
+    colunas ficam como a análise deixou. A planilha geral é refeita."""
+    keys, ban_keys = check_answers(result, answers, log=log)
     if result.checks and result.maps:
         try:
             write_sheet(result.maps, result.out_dir / SHEET_FILE, result.source, result.checks)
@@ -130,7 +151,7 @@ def finish_video(result: JobResult, settings: JobSettings, answers_file: str | N
             log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
     # Planilha geral, por data: a do conjunto e a de todos os resultados.
     for folder in dict.fromkeys([settings.output_dir, settings.results_root or settings.output_dir]):
-        if folder.is_dir() and write_combined_sheet(folder, keys) is None:
+        if folder.is_dir() and write_combined_sheet(folder, keys, ban_keys) is None:
             log(f"Planilha geral não atualizada ({folder / COMBINED_SHEET_FILE} aberta no Excel?).")
 
 

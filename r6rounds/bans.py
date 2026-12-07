@@ -159,6 +159,16 @@ class Icons:
         return self._by_size[size]
 
 
+def operator_sides(folder: Path = ICONS_DIR) -> dict[str, set[str]]:
+    """Sigla -> lados em que o operador existe ("atk"/"def"), pelos arquivos de ícone (sem abrir as imagens)."""
+    sides: dict[str, set[str]] = defaultdict(set)
+    for path in folder.glob("*.png"):
+        side, _, name = path.stem.partition("_")
+        if side in (ATK, DEF) and name:
+            sides[name].add(side)
+    return dict(sides)
+
+
 def _unit(v: np.ndarray) -> np.ndarray:
     v = v.astype(np.float32) - v.mean()
     n = float(np.linalg.norm(v))
@@ -332,10 +342,27 @@ def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud) -> BanObs | No
 # Decisão
 # --------------------------------------------------------------------------
 
+# As 12 colunas de bans das planilhas, na ordem da planilha de gabarito dos bans
+# do analista, seja qual for o lado em que começamos: os defensores que nós
+# banimos, os atacantes que eles baniram, os atacantes que nós banimos e os
+# defensores que eles baniram (cada grupo na ordem em que os bans foram feitos).
+SHEET_GROUPS = (("nosso_def", "Nosso DEF"), ("deles_atk", "Deles ATK"),
+                ("nosso_atk", "Nosso ATK"), ("deles_def", "Deles DEF"))
+SHEET_TITLES = tuple(f"{label} {n}" for _, label in SHEET_GROUPS for n in (1, 2, 3))
+
+
+def _group_label(half: int, row: int, we_defended_first: bool) -> str:
+    """Grupo da planilha ("Nosso ATK", "Deles DEF"...) da fileira ``row`` do HUD num tempo."""
+    top_bans_atk = we_defended_first if half == 1 else not we_defended_first
+    side = "ATK" if (row == 0) == top_bans_atk else "DEF"
+    return f"{'Nosso' if row == 0 else 'Deles'} {side}"
+
+
 @dataclass
 class MapBans:
-    """Os 12 bans de um mapa, na ordem da planilha: bans 1-3 nossos, 1-3 deles,
-    4-6 nossos, 4-6 deles ("?" = não deu para ver; "-" = não baniu)."""
+    """Os 12 bans de um mapa na ordem em que acontecem: ``values`` = bans 1-3
+    nossos, 1-3 deles (1º tempo), 4-6 nossos, 4-6 deles (2º tempo). Nas planilhas
+    vão na ordem por lado (``sheet_values``). "?" = não deu para ver; "-" = não baniu."""
 
     values: list[str]
     we_defended_first: bool | None = None
@@ -351,26 +378,39 @@ class MapBans:
         base = 0 if half == 1 else 6
         return self.values[base:base + 3], self.values[base + 3:base + 6]
 
+    def _sheet_order(self) -> list[int]:
+        """Para cada coluna de bans da planilha, o índice dela em ``values``."""
+        first = self.we_defended_first
+        # quem defende bane atacantes: no tempo em que defendemos, os nossos bans são atacantes
+        start = {"nosso_atk": 0 if first else 6, "deles_def": 3 if first else 9,
+                 "nosso_def": 6 if first else 0, "deles_atk": 9 if first else 3}
+        return [start[group] + i for group, _ in SHEET_GROUPS for i in range(3)]
+
+    def sheet_values(self) -> list[str]:
+        """Os 12 bans na ordem das colunas da planilha (SHEET_TITLES)."""
+        if self.we_defended_first is None:
+            return [UNKNOWN] * 12
+        return [self.values[i] for i in self._sheet_order()]
+
+    def sheet_votes(self) -> list[int]:
+        if self.we_defended_first is None:
+            return [0] * 12
+        return [self.votes[i] for i in self._sheet_order()]
+
     def by_side(self) -> dict[str, list[str]] | None:
-        """Os bans pelo lado do operador (como na planilha de gabarito dos bans):
-        nossos de defesa, deles de ataque, nossos de ataque, deles de defesa."""
+        """Os bans pelo lado do operador: nossos de defesa, deles de ataque, nossos de ataque, deles de defesa."""
         if self.we_defended_first is None:
             return None
-        ours1, theirs1 = self.half(1)
-        ours2, theirs2 = self.half(2)
-        if self.we_defended_first:        # 1º tempo: defendemos e banimos atacantes
-            return {"nosso_def": ours2, "deles_atk": theirs2, "nosso_atk": ours1, "deles_def": theirs1}
-        return {"nosso_def": ours1, "deles_atk": theirs1, "nosso_atk": ours2, "deles_def": theirs2}
+        values = self.sheet_values()
+        return {group: values[3 * k:3 * k + 3] for k, (group, _) in enumerate(SHEET_GROUPS)}
 
     def text(self) -> str:
         if not self.found:
             return "Bans: não apareceram no vídeo"
-        parts = []
-        for half in (1, 2):
-            ours, theirs = self.half(half)
-            parts.append(f"{half}º tempo: nosso {' '.join(ours)} | deles {' '.join(theirs)}")
+        values = self.sheet_values()
+        parts = [f"{label} {' '.join(values[3 * k:3 * k + 3])}" for k, (_, label) in enumerate(SHEET_GROUPS)]
         side = {True: " (começamos defendendo)", False: " (começamos atacando)"}.get(self.we_defended_first, "")
-        return "Bans" + side + ": " + "; ".join(parts)
+        return "Bans" + side + ": " + " | ".join(parts)
 
 
 def empty_bans() -> MapBans:
@@ -483,8 +523,8 @@ def decide(match, observations: list[BanObs]) -> MapBans:
                 votes.append(n)
                 total = cell_votes[i].total
                 if n and n / total < 0.5:
-                    who = "nosso" if row == 0 else "deles"
-                    notes.append(f"{half}º tempo, ban {CELLS[i][1] + 1} {who}: {name} em só {n} de {total} leituras")
+                    label = _group_label(half, row, we_defended_first)
+                    notes.append(f"{label} {CELLS[i][1] + 1}: {name} em só {n} de {total} leituras")
     return MapBans(values, we_defended_first, votes, notes)
 
 

@@ -1236,13 +1236,13 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
         assert "[Content_Types].xml" in zf.namelist()
         root = ElementTree.fromstring(zf.read("xl/worksheets/sheet1.xml"))
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-    # só as células com valor (a última linha de cada mapa tem as 20 células, as vazias
+    # só as células com valor (a última linha de cada mapa tem as 21 células, as vazias
     # só com a linha grossa embaixo)
     rows = [[v for v in ((c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t")))
                          for c in row.iter(f"{ns}c")) if v]
             for row in root.iter(f"{ns}row")]
     assert rows[0] == ["Adversário", "Round", "Mapa", "Resultado", "Data", "Placar final", "Observação", "Gabarito",
-                       *BAN_TITLES]
+                       *BAN_TITLES, "Gabarito bans"]
     assert len(rows) == 1 + 12 + 3
     # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899;
     # "NOT IN THE VOD" na coluna Observação, a letra sozinha no Resultado
@@ -1251,7 +1251,7 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     assert rows[12] == ["SHOPIFY", "12", "Villa", "L", "45830", "7x5"] and rows[15] == ["SHOPIFY", "3", "Mapa 2", "W", "45830", "2x1"]
     assert rows[13][1:4] == ["1", "Mapa 2", "L"]
     tsv = sheet_tsv(maps, source).splitlines()
-    no_bans = "\t" * 12                                  # as 12 colunas de bans (sem bans lidos)
+    no_bans = "\t" * 13                      # as 12 colunas de bans e o Gabarito bans (sem bans lidos)
     assert tsv[0] == "SHOPIFY\t1\tVilla\tW\t2025-06-22\t\tNOT IN THE VOD\t" + no_bans
     assert tsv[11] == "SHOPIFY\t12\tVilla\tL\t2025-06-22\t7x5\t\t" + no_bans
     assert tsv[12] == "SHOPIFY\t1\tMapa 2\tL\t2025-06-22\t\t\t" + no_bans
@@ -1328,7 +1328,7 @@ def test_combined_spreadsheet_sorted_from_oldest_to_newest(tmp_path):
         (None, "Bank", 1)]                                   # sem data (arquivo do computador): no fim
     assert rows[0][2:4] == ("L", "CLOUD9")
     assert [r.score for r in rows] == ["", "1x1", "", "", "2x1", "", "", "2x1", "1x0"]   # fim de cada partida
-    assert combined_tsv(results).splitlines()[0] == "CLOUD9\t1\tBorder\tL\t2026-06-16\t\t\t" + "\t" * 12
+    assert combined_tsv(results).splitlines()[0] == "CLOUD9\t1\tBorder\tL\t2026-06-16\t\t\t" + "\t" * 13
 
 
 def test_remake_goes_to_the_observation_column(tmp_path):
@@ -1361,9 +1361,9 @@ def test_old_spreadsheets_are_read_with_the_note_in_its_own_column(tmp_path):
                  (f"D{r}", "SR", "s", None), (f"E{r}", "46203", "n", None)]
     (tmp_path / "res" / "v").mkdir(parents=True)
     _xlsx(tmp_path / "res" / "v" / "planilha.xlsx", [("Rounds", head + body)])
-    assert combined_rows(tmp_path / "res") == [(1, "Bank", "L", "SHOPIFY", "2026-06-30", "NOT IN THE VOD", "", "", ()),
-                                               (2, "Bank", "W", "SHOPIFY", "2026-06-30", "", "", "", ()),
-                                               (3, "Bank", "?", "SHOPIFY", "2026-06-30", "", "", "1x1 (1 ?)", ())]
+    assert combined_rows(tmp_path / "res") == [(1, "Bank", "L", "SHOPIFY", "2026-06-30", "NOT IN THE VOD", "", "", (), ""),
+                                               (2, "Bank", "W", "SHOPIFY", "2026-06-30", "", "", "", (), ""),
+                                               (3, "Bank", "?", "SHOPIFY", "2026-06-30", "", "", "1x1 (1 ?)", (), "")]
     # planilha da 0.11.0: Round | Mapa | Resultado | Adversário | Data | Observação | Gabarito
     titles = ["Round", "Mapa", "Resultado", "Adversário", "Data", "Observação", "Gabarito"]
     head = [(f"{c}1", t, "s", None) for c, t in zip("ABCDEFG", titles)]
@@ -1374,8 +1374,8 @@ def test_old_spreadsheets_are_read_with_the_note_in_its_own_column(tmp_path):
                  (f"G{r}", mark, "s", None)]
     (tmp_path / "res" / "w").mkdir(parents=True)
     _xlsx(tmp_path / "res" / "w" / "planilha.xlsx", [("Rounds", head + body)])
-    assert combined_rows(tmp_path / "res")[:2] == [(1, "Lair", "W", "SF", "2026-06-08", "", "ACERTOU", "", ()),
-                                                   (2, "Lair", "W", "SF", "2026-06-08", "REMAKE", "ERROU", "2x0", ())]
+    assert combined_rows(tmp_path / "res")[:2] == [(1, "Lair", "W", "SF", "2026-06-08", "", "ACERTOU", "", (), ""),
+                                                   (2, "Lair", "W", "SF", "2026-06-08", "REMAKE", "ERROU", "2x0", (), "")]
 
 
 def test_final_score_is_from_our_team_view():

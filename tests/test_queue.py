@@ -231,10 +231,52 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         lines = ["Team Name;Round Number;Mapa;W OR L;Date"]
         lines += [f"Shopify;{n};Bank;{r};08/31/26" for n, r in enumerate("WLWLWLWLWLWL", start=1)]
         (tmp_path / "gabarito.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
-        monkeypatch.setattr(gui.filedialog, "askopenfilename", lambda **kw: str(tmp_path / "gabarito.csv"))
+        monkeypatch.setattr(gui.filedialog, "askopenfilenames", lambda **kw: (str(tmp_path / "gabarito.csv"),))
         assert app.pick_answers()
         texts = labels(row.result_frame)
         assert "ACERTOU" in texts and not any("NÃO conferido" in t for t in texts)
         assert (row.result.out_dir / "gabarito.txt").exists()
+    finally:
+        root.destroy()
+
+
+def test_any_number_of_answer_files_each_recognized(tmp_path, monkeypatch):
+    """Gabaritos: quantas planilhas o analista quiser; a janela mostra de que tipo
+    cada uma é (W/L ou bans). A planilha única da 0.14.0 continua escolhida."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    import datetime as dt
+
+    from test_answers import _ban_sheet, _sheet
+    from test_links import _xlsx
+
+    from r6rounds import gui
+
+    _sheet(tmp_path / "wl.xlsx")
+    _ban_sheet(tmp_path / "bans.xlsx", [(dt.date(2026, 11, 1), "LOS", "Fortress", ["aza"] * 12)])
+    _xlsx(tmp_path / "links.xlsx", [("Links", [("A1", "https://youtu.be/abc", "s", None)])])
+    gui._save_config({"answers_file": str(tmp_path / "wl.xlsx")})          # configuração da 0.14.0
+    warned = []
+    monkeypatch.setattr(gui.messagebox, "showwarning", lambda title, text: warned.append(text))
+    monkeypatch.setattr(gui.filedialog, "askopenfilenames",
+                        lambda **kw: (str(tmp_path / "bans.xlsx"), str(tmp_path / "links.xlsx")))
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        assert app.answers_files == [str(tmp_path / "wl.xlsx")]
+        assert app.pick_answers()
+        assert app.answers_files == [str(tmp_path / "wl.xlsx"), str(tmp_path / "bans.xlsx")]
+        assert len(warned) == 1 and "links.xlsx" in warned[0]                 # não é gabarito: não entra
+        texts = [str(w.cget("text")) for w in app.answers_box.winfo_children() if isinstance(w, gui.ttk.Label)]
+        assert texts == ["wl.xlsx  (W/L, 4 mapa(s))", "bans.xlsx  (bans, 1 mapa(s))"]
+        assert gui._load_config()["answers_files"] == app.answers_files
+        keys, ban_keys = app._keys()
+        assert len(keys) == 4 and len(ban_keys) == 1
+        app.set_answers([str(tmp_path / "bans.xlsx")])                         # "Tirar" da de W/L
+        assert app._keys()[0] is None
     finally:
         root.destroy()

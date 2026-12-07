@@ -1,5 +1,23 @@
 ## Novidades nesta versão
 
+- **Gabaritos: quantas planilhas você quiser.** Em "Gabaritos", **Adicionar planilhas...** aceita
+  várias de uma vez, e o programa reconhece sozinho se cada uma é de W/L (Team Name | Round Number |
+  Mapa | W OR L | Date) ou de bans (DAY | TEAM | MAP | 12 bans), pelos títulos; a lista mostra o tipo
+  de cada uma ("bans, 369 mapa(s)"). A planilha que você já tinha escolhido continua lá.
+- **Bans conferidos com o gabarito**: depois de cada vídeo, cada mapa mostra **bans ACERTOU** ou
+  **bans ERROU** (clique para ver quais: "Nosso DEF 2: programa WAM, gabarito MAV"). Na planilha, a
+  coluna nova **Gabarito bans** (depois dos bans) diz ACERTOU ou "ERROU: Nosso DEF 2, Deles ATK 1", e
+  os bans errados ficam em vermelho. A planilha geral é conferida de novo, até com vídeos já
+  analisados. `?` ou em branco no gabarito não é conferido; ban que o programa não viu conta como erro.
+- **Bans na ordem da sua planilha de gabarito**: Nosso DEF 1-3, Deles ATK 1-3, Nosso ATK 1-3, Deles
+  DEF 1-3, seja qual for o lado em que se começou (antes: na ordem dos tempos). As planilhas feitas
+  na 0.14.0 são lidas na ordem nova. O `resultado.txt` e o relatório também mostram nessa ordem.
+- **Copiar tudo** agora copia 21 colunas (a nova Gabarito bans no fim).
+- A busca dos bans gasta menos tempo em vídeo onde o HUD não aparece legível: 3 escolhas de operador
+  seguidas sem nenhuma leitura encerram a busca daquele tempo (fica `?`).
+
+### Versão 0.14.0
+
 - **Bans de operador.** O programa agora lê os 12 bans de cada mapa nos ícones do HUD que ficam ao
   lado do placar na escolha de operador (fileira de cima = nosso time, de baixo = adversário). Eles
   saem na **última linha de cada mapa** (a do placar final), em 12 colunas depois do Gabarito: Ban 1-3

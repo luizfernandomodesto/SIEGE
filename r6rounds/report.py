@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 import cv2
 
+from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import VideoSource, format_time
 
@@ -82,11 +83,16 @@ class SheetRow(NamedTuple):
     note: str = ""        # NOT IN THE VOD / REMAKE
     mark: str = ""        # ACERTOU / ERROU (gabarito)
     score: str = ""       # placar final da partida, só na última linha dela ("7x5", visão do nosso time)
-    bans: tuple = ()      # os 12 bans do mapa (bans.MapBans.values), só na última linha dele
+    bans: tuple = ()      # os 12 bans do mapa (bans.MapBans.sheet_values()), só na última linha dele
+    ban_check: str = ""   # ACERTOU / "ERROU: Nosso DEF 2, ..." (gabarito dos bans), só na última linha
 
 
-# Bans, depois do Gabarito: 1-3 nossos e deles (1º tempo), 4-6 nossos e deles (2º tempo).
-BAN_TITLES = tuple(f"Ban {n} {who}" for half in (0, 3) for who in ("nosso", "deles") for n in range(half + 1, half + 4))
+# Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
+# 1-3, Deles ATK 1-3, Nosso ATK 1-3, Deles DEF 1-3 (bans.SHEET_TITLES).
+BAN_TITLES = SHEET_BAN_TITLES
+# Na 0.14.0 as colunas de bans iam na ordem dos tempos: 1-3 nossos e deles, 4-6 nossos e deles.
+_HALF_ORDER_TITLES = tuple(f"Ban {n} {who}" for half in (0, 3) for who in ("nosso", "deles")
+                           for n in range(half + 1, half + 4))
 
 # Ordem das colunas: as 5 primeiras na mesma ordem da planilha de gabaritos do
 # analista (Team Name | Round Number | Mapa | W OR L | Date), para colar junto.
@@ -94,7 +100,8 @@ BAN_TITLES = tuple(f"Ban {n} {who}" for half in (0, 3) for who in ("nosso", "del
 SHEET_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Mapa", "map", 20),
                  ("Resultado", "result", 11), ("Data", "date", 12), ("Placar final", "score", 13),
                  ("Observação", "note", 24), ("Gabarito", "mark", 11)) + tuple(
-                     (title, f"ban:{i}", 12) for i, title in enumerate(BAN_TITLES))
+                     (title, f"ban:{i}", 12) for i, title in enumerate(BAN_TITLES)) + (
+                     ("Gabarito bans", "ban_check", 30),)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
@@ -210,14 +217,16 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     opponent = opponent_name(source.title) if source else ""
     date = date_text(source.date if source else None) or None
     keys = {c.map_number: c.key for c in checks or []}
+    ban_checks = {c.map_number: c.ban_mark for c in checks or []}
     rows = []
     for m in in_answer_key_order(list(maps), [keys.get(m.number) for m in maps]):
         results = [ev.result for ev in m.rounds]
         marks = round_marks(keys.get(m.number), results)
         last = len(m.rounds) - 1
-        bans = tuple(m.bans.values) if m.bans is not None else ()
+        bans = tuple(m.bans.sheet_values()) if m.bans is not None else ()
         rows += [SheetRow(ev.round_no, m.name or f"Mapa {m.number}", ev.result, opponent, date, sheet_note(ev), mark,
-                          final_score(results) if i == last else "", bans if i == last else ())
+                          final_score(results) if i == last else "", bans if i == last else (),
+                          ban_checks.get(m.number, "") if i == last else "")
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -248,8 +257,26 @@ COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 # versões antigas tinham outra ordem (Round | Mapa | Resultado | Adversário | Data
 # | Observação | Gabarito): a leitura vai pelo título, não pela posição.
 _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "mapa": "map", "resultado": "result",
-                   "data": "date", "placarfinal": "score", "observacao": "note", "gabarito": "mark"}
+                   "data": "date", "placarfinal": "score", "observacao": "note", "gabarito": "mark",
+                   "gabaritobans": "ban_check"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
+
+
+def _from_half_order(values: list[str]) -> list[str]:
+    """Bans de uma planilha da 0.14.0 (ordem dos tempos) na ordem das colunas de agora.
+
+    O lado em que começamos sai das próprias siglas: no tempo em que defendemos,
+    os nossos bans são atacantes e os deles, defensores."""
+    from .bans import ATK, MapBans, operator_sides
+
+    sides = operator_sides()
+    vote = 0                                  # > 0: começamos defendendo
+    for i, value in enumerate(values):
+        side = sides.get(value, set())
+        if len(side) == 1:                    # "-", "?" e sigla dos dois lados não dizem nada
+            attackers_here = i // 3 in (0, 3)     # nossos do 1º tempo e deles do 2º, se defendemos primeiro
+            vote += 1 if (ATK in side) == attackers_here else -1
+    return MapBans(list(values), None if vote == 0 else vote > 0).sheet_values()
 
 
 def read_sheet(sheet: Path) -> list[SheetRow]:
@@ -265,7 +292,10 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
     if not table:
         return []
     ban_titles = {_plain(t): f"ban:{i}" for i, t in enumerate(BAN_TITLES)}
-    titles = [_FIELD_BY_TITLE.get(_plain(c)) or ban_titles.get(_plain(c)) for c in table[0]]
+    half_order = {_plain(t): f"ban:{i}" for i, t in enumerate(_HALF_ORDER_TITLES)}
+    old_bans = any(_plain(c) in half_order for c in table[0])
+    titles = [_FIELD_BY_TITLE.get(_plain(c)) or (half_order if old_bans else ban_titles).get(_plain(c))
+              for c in table[0]]
     if not {"round", "map", "result"} <= set(titles):
         titles = list(_OLD_ORDER)
     out = []
@@ -277,6 +307,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                 bans[int(field[4:])] = cell.strip()
             elif field:
                 values[field] = cell.strip()
+        if old_bans and any(bans):
+            bans = _from_half_order(bans)
         if not values["round"].isdigit():
             continue
         iso, date = None, values["date"]
@@ -290,7 +322,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
             result, note = old.group(1), "; ".join(x for x in (old.group(2), note) if x)
         # vídeos antigos também saem com o nome completo do time ("SR" -> "SHOPIFY")
         out.append(SheetRow(int(values["round"]), values["map"], result, title_team(values["opponent"]), iso, note,
-                            values["mark"], bans=tuple(bans) if any(bans) else ()))
+                            values["mark"], bans=tuple(bans) if any(bans) else (), ban_check=values["ban_check"]))
     return with_scores(out)
 
 
@@ -311,18 +343,34 @@ def with_marks(rows: list[SheetRow], keys: list) -> list[SheetRow]:
     return [r for group in in_answer_key_order(groups, found) for r in group]
 
 
-def combined_rows(results_dir: Path, keys: list | None = None) -> list[SheetRow]:
+def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
+    """Refaz a coluna "Gabarito bans" das linhas de UM vídeo com a planilha de gabarito dos bans
+    (cada partida procura o gabarito pelo mapa + adversário + data, como na conferência)."""
+    from .answers import ban_marks, find_key
+
+    out: list[SheetRow] = []
+    for group in _map_groups(rows):
+        key, _ = find_key(ban_keys, group[0].map, group[0].date, group[0].opponent)
+        text = ban_marks(key, group[-1].bans)[0]
+        out += [r._replace(ban_check=text if i == len(group) - 1 else "") for i, r in enumerate(group)]
+    return out
+
+
+def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | None = None) -> list[SheetRow]:
     """Todas as planilhas de vídeo da pasta (e dos conjuntos dentro dela), da data mais antiga para a mais nova.
 
     Mesmo dia: um vídeo depois do outro (cada vídeo com seus mapas e rounds na ordem).
     Vídeo sem data (arquivo do computador) fica no fim. Com ``keys`` (planilha de
-    gabaritos), a coluna Gabarito é refeita para todos os vídeos, até os antigos."""
+    gabaritos), a coluna Gabarito é refeita para todos os vídeos, até os antigos;
+    com ``ban_keys`` (planilha de gabarito dos bans), a coluna Gabarito bans."""
     found = []
     for n_video, sheet in enumerate(sorted(results_dir.glob(f"**/{SHEET_FILE}"))):
         try:
             rows = read_sheet(sheet)
         except Exception:  # noqa: BLE001 - planilha corrompida/aberta: fica de fora desta vez
             continue
+        if ban_keys is not None:
+            rows = with_ban_marks(rows, ban_keys)
         if keys is not None:
             rows = with_marks(rows, keys)
         for n_row, row in enumerate(rows):
@@ -330,13 +378,13 @@ def combined_rows(results_dir: Path, keys: list | None = None) -> list[SheetRow]
     return [r for _, r in sorted(found, key=lambda x: x[0])]
 
 
-def combined_tsv(results_dir: Path, keys: list | None = None) -> str:
-    return _tsv(combined_rows(results_dir, keys))
+def combined_tsv(results_dir: Path, keys: list | None = None, ban_keys: list | None = None) -> str:
+    return _tsv(combined_rows(results_dir, keys, ban_keys))
 
 
-def write_combined_sheet(results_dir: Path, keys: list | None = None) -> Path | None:
+def write_combined_sheet(results_dir: Path, keys: list | None = None, ban_keys: list | None = None) -> Path | None:
     """Refaz a planilha geral (todos os vídeos, por data). None se não deu (ex.: aberta no Excel)."""
-    rows = combined_rows(results_dir, keys)
+    rows = combined_rows(results_dir, keys, ban_keys)
     if not rows:
         return None
     path = results_dir / COMBINED_SHEET_FILE
@@ -360,10 +408,13 @@ def map_ends(rows: list[SheetRow]) -> set[int]:
 
 
 # Formatos de célula (cellXfs): 0 normal, 1 título, 2 data, 3 ACERTOU, 4 ERROU,
-# 5 placar final; os mesmos com a borda grossa embaixo: + BORDERED.
+# 5 placar final e bans (centralizado), 6 ban errado (vermelho, centralizado);
+# os mesmos com a borda grossa embaixo: + BORDERED.
 _FORMATS = (('0', '0', ''), ('0', '1', ' applyFont="1"'), ('164', '0', ' applyNumberFormat="1"'),
-            ('0', '2', ' applyFont="1"'), ('0', '3', ' applyFont="1"'), ('0', '1', ' applyFont="1"'))
+            ('0', '2', ' applyFont="1"'), ('0', '3', ' applyFont="1"'), ('0', '1', ' applyFont="1"'),
+            ('0', '3', ' applyFont="1"'))
 BORDERED = len(_FORMATS)
+_CENTERED = (5, 6)
 
 
 def _cell_formats(border: int) -> str:
@@ -371,7 +422,7 @@ def _cell_formats(border: int) -> str:
     for n, (num, font, extra) in enumerate(_FORMATS):
         attrs = f'numFmtId="{num}" fontId="{font}" fillId="0" borderId="{border}" xfId="0"{extra}'
         attrs += ' applyBorder="1"' if border else ""
-        if n == 5:
+        if n in _CENTERED:
             out.append(f'<xf {attrs} applyAlignment="1"><alignment horizontal="center"/></xf>')
         else:
             out.append(f'<xf {attrs}/>')
@@ -399,22 +450,27 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
         return cell(ref, serial, 2 + edge)
 
+    from .answers import ban_wrong_columns
+
     mark_style = {"ACERTOU": 3, "ERROU": 4}
     letters = [_column_letter(n) for n in range(len(SHEET_COLUMNS))]
     ends = map_ends(data)
     rows = [f'<row r="1">{"".join(cell(c + "1", title, 1) for c, (title, _, _) in zip(letters, SHEET_COLUMNS))}</row>']
     for i, row in enumerate(data, start=2):
-        # última linha da partida: borda grossa embaixo, na linha inteira (estilos 6-11)
+        # última linha da partida: borda grossa embaixo, na linha inteira (estilos + BORDERED)
         edge = BORDERED if i - 2 in ends else 0
+        wrong = ban_wrong_columns(row.ban_check)
         cells = []
         for c, (_, field, _) in zip(letters, SHEET_COLUMNS):
             value = _value(row, field)
             ref = f"{c}{i}"
             if field == "date":
                 text = date_cell(ref, value, edge)
-            elif field == "mark":
-                text = cell(ref, value, mark_style.get(value, 0) + edge)
-            elif field == "score" or field.startswith("ban:"):
+            elif field in ("mark", "ban_check"):
+                text = cell(ref, value, mark_style.get(str(value).split(":")[0], 0) + edge)
+            elif field.startswith("ban:"):
+                text = cell(ref, value, (6 if int(field[4:]) in wrong else 5) + edge)
+            elif field == "score":
                 text = cell(ref, value, 5 + edge)
             else:
                 text = cell(ref, value, edge)
@@ -616,17 +672,13 @@ def _bans_html(bans) -> str:
     if not bans.found:
         return "<p class='muted'>Bans: não apareceram no vídeo (nenhuma escolha de operador com o HUD legível).</p>"
     side = {True: "começamos defendendo", False: "começamos atacando"}.get(bans.we_defended_first, "")
-    rows = []
-    for half in (1, 2):
-        ours, theirs = bans.half(half)
-        base = 0 if half == 1 else 6
-        votes = bans.votes[base:base + 6]
-        cells = "".join(f"<td title='{n} leitura(s)'>{esc(v)}</td>" for v, n in zip(ours + theirs, votes))
-        rows.append(f"<tr><td>{half}º tempo</td>{cells}</tr>")
+    cells = "".join(f"<td title='{n} leitura(s)'>{esc(v)}</td>"
+                    for v, n in zip(bans.sheet_values(), bans.sheet_votes()))
+    head = "".join(f"<th>{esc(t)}</th>" for t in BAN_TITLES)
     notes = "".join(f"<li>{esc(n)}</li>" for n in bans.notes)
-    return ("<div class='wrap'><table><tr><th>Bans" + (f" ({esc(side)})" if side else "") + "</th>"
-            "<th>Nosso 1</th><th>Nosso 2</th><th>Nosso 3</th><th>Deles 1</th><th>Deles 2</th><th>Deles 3</th></tr>"
-            + "".join(rows) + "</table></div>" + (f"<ul class='muted'>{notes}</ul>" if notes else ""))
+    return ("<div class='wrap'><table><tr><th>Bans</th>" + head + "</tr>"
+            f"<tr><td>{esc(side)}</td>{cells}</tr></table></div>"
+            + (f"<ul class='muted'>{notes}</ul>" if notes else ""))
 
 
 def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:

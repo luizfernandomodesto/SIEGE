@@ -25,6 +25,8 @@ DATA = Path(__file__).parent / "data"
 ROUND4 = DATA / "los_11_1_bans_escolha_round4.mp4"
 ROUND10 = DATA / "los_11_1_bans_escolha_round10.mp4"
 LOS_FORTRESS = ["SNA", "YIN", "GLA", "AZA", "SMO", "MIR", "AZA", "WAM", "NOO", "MON", "SNA", "GRIM"]
+# a mesma coisa na ordem das planilhas (e do gabarito de bans do analista, colunas D-O)
+LOS_SHEET = ["AZA", "WAM", "NOO", "MON", "SNA", "GRIM", "SNA", "YIN", "GLA", "AZA", "SMO", "MIR"]
 
 
 def _ev(round_no, t, result="W"):
@@ -66,6 +68,7 @@ def test_real_clips_give_the_12_bans(real_obs):
 
 def test_real_clips_match_the_analyst_answer_key_by_side(real_obs):
     result = bans.decide(_fortress(), real_obs[0] + real_obs[1])
+    assert result.sheet_values() == LOS_SHEET
     assert result.by_side() == {"nosso_def": ["AZA", "WAM", "NOO"], "deles_atk": ["MON", "SNA", "GRIM"],
                                 "nosso_atk": ["SNA", "YIN", "GLA"], "deles_def": ["AZA", "SMO", "MIR"]}
 
@@ -203,7 +206,7 @@ def test_note_when_the_winner_has_less_than_half_of_the_reads():
            _obs(24, ["SLE", "ZOF", "ASH"], ["MIR", "KAI", "BAN"])]
     result = bans.decide(m, obs)
     assert result.values[1] == "THA"
-    assert result.notes == ["1º tempo, ban 2 nosso: THA em só 2 de 5 leituras"]
+    assert result.notes == ["Nosso ATK 2: THA em só 2 de 5 leituras"]       # defendemos: banimos atacantes
 
 
 def test_reads_that_do_not_fit_the_half_sides_are_dropped():
@@ -254,14 +257,15 @@ def test_bans_go_to_the_last_row_of_each_map(tmp_path):
     source = VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01")
     out = write_outputs(source, maps, tmp_path / "a")
     rows = read_sheet(out / "planilha.xlsx")
-    assert [r.bans for r in rows if r.map == "Fortress"] == [()] * 11 + [tuple(LOS_FORTRESS)]
+    assert [r.bans for r in rows if r.map == "Fortress"] == [()] * 11 + [tuple(LOS_SHEET)]
     assert [r.bans for r in rows if r.map == "Lair"] == [()] * 10 + [(UNKNOWN,) * 12]
-    assert BAN_TITLES == ("Ban 1 nosso", "Ban 2 nosso", "Ban 3 nosso", "Ban 1 deles", "Ban 2 deles", "Ban 3 deles",
-                          "Ban 4 nosso", "Ban 5 nosso", "Ban 6 nosso", "Ban 4 deles", "Ban 5 deles", "Ban 6 deles")
+    # a ordem da planilha de gabarito dos bans, seja qual for o lado em que começamos
+    assert BAN_TITLES == ("Nosso DEF 1", "Nosso DEF 2", "Nosso DEF 3", "Deles ATK 1", "Deles ATK 2", "Deles ATK 3",
+                          "Nosso ATK 1", "Nosso ATK 2", "Nosso ATK 3", "Deles DEF 1", "Deles DEF 2", "Deles DEF 3")
     tsv = sheet_tsv(maps, source).splitlines()
-    assert tsv[11].split("\t")[-12:] == LOS_FORTRESS and tsv[0].split("\t")[-12:] == [""] * 12
+    assert tsv[11].split("\t")[-13:-1] == LOS_SHEET and tsv[0].split("\t")[-13:] == [""] * 13
     html = (out / "relatorio.html").read_text(encoding="utf-8")
-    assert "GRIM" in html and "começamos defendendo" in html
+    assert "GRIM" in html and "começamos defendendo" in html and "Nosso DEF 1" in html
 
 
 def test_maps_without_ban_search_leave_the_columns_empty(tmp_path):
@@ -284,8 +288,8 @@ def test_summary_has_the_bans_line(tmp_path):
     maps = _maps(("WLWLWLWLWLWL", "Fortress"))
     maps[0].bans = _fortress_bans()
     text = summary_text(VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1"), maps)
-    assert "1º tempo: nosso SNA YIN GLA | deles AZA SMO MIR" in text
-    assert "2º tempo: nosso AZA WAM NOO | deles MON SNA GRIM" in text
+    assert ("Bans (começamos defendendo): Nosso DEF AZA WAM NOO | Deles ATK MON SNA GRIM | Nosso ATK SNA YIN GLA"
+            " | Deles DEF AZA SMO MIR") in text
 
 
 def test_replay_recomputes_the_bans_from_the_readings(real_obs):

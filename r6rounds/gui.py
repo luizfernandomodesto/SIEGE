@@ -54,6 +54,13 @@ def _load_config() -> dict:
         return {}
 
 
+def _config_answers(cfg: dict) -> list[str]:
+    """Planilhas de gabarito salvas (até a 0.14.0 era uma só, em "answers_file")."""
+    if isinstance(cfg.get("answers_files"), list):
+        return [str(p) for p in cfg["answers_files"] if p]
+    return [cfg["answers_file"]] if cfg.get("answers_file") else []
+
+
 def _save_config(data: dict) -> None:
     """Atualiza as chaves informadas, mantendo as outras (ex.: token do GitHub)."""
     try:
@@ -188,6 +195,7 @@ class App:
         # ---- opções (valem para a fila toda) ----
         form = ttk.Frame(main)
         form.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        form.columnconfigure(1, weight=1)      # linhas largas (gabaritos) não empurram a caixa do navegador
         ttk.Label(form, text="Vídeo privado?").grid(row=0, column=0, sticky="w", padx=(0, 8))
         saved = cfg.get("browser", BROWSERS[0][0])
         self.browser = tk.StringVar(value=saved if saved in dict(BROWSERS) else BROWSERS[0][0])
@@ -207,16 +215,23 @@ class App:
         self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
         ttk.Checkbutton(extra, text="Apagar o vídeo baixado no final (economiza espaço)",
                         variable=self.delete_video).pack(side="left")
-        # Gabaritos: só para conferir DEPOIS da análise (nunca entram nela).
+        # Gabaritos (W/L e/ou bans, quantas planilhas quiser): só para conferir DEPOIS da análise.
         answers = ttk.Frame(form)
         answers.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        ttk.Label(answers, text="Gabaritos").pack(side="left")
-        self.answers_file = tk.StringVar(value=cfg.get("answers_file", ""))
-        ttk.Entry(answers, textvariable=self.answers_file, state="readonly", width=60).pack(side="left", padx=(4, 4))
-        ttk.Button(answers, text="Escolher planilha...", command=self.pick_answers).pack(side="left")
-        ttk.Button(answers, text="Tirar", width=6, command=lambda: self.set_answers("")).pack(side="left", padx=(4, 0))
-        ttk.Label(answers, text="(confere ACERTOU/ERROU depois de cada vídeo; não é usado na análise)",
-                  style="Muted.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Label(answers, text="Gabaritos").grid(row=0, column=0, sticky="nw")
+        self.answers_box = ttk.Frame(answers)
+        self.answers_box.grid(row=0, column=1, sticky="nw", padx=(6, 0))
+        answer_buttons = ttk.Frame(answers)
+        answer_buttons.grid(row=0, column=2, sticky="nw", padx=(10, 0))
+        ttk.Button(answer_buttons, text="Adicionar planilhas...", command=self.pick_answers).pack(side="left")
+        ttk.Button(answer_buttons, text="Tirar todas", command=lambda: self.set_answers([])).pack(side="left",
+                                                                                                 padx=(4, 0))
+        ttk.Label(answer_buttons, text="(W/L e/ou bans, quantas quiser: o tipo de cada uma é reconhecido sozinho; "
+                                       "confere ACERTOU/ERROU depois de cada vídeo, não é usada na análise)",
+                  style="Muted.TLabel", wraplength=330, justify="left").pack(side="left", padx=(8, 0))
+        self.answers_files: list[str] = _config_answers(cfg)
+        self.answer_kinds: dict[str, str] = {}
+        self._show_answers()
 
         # ---- ações ----
         actions = ttk.Frame(main)
@@ -391,22 +406,52 @@ class App:
                 return True
         return False
 
-    def _answer_keys(self) -> list | None:
-        """Gabaritos da planilha escolhida (para a coluna Gabarito da planilha geral), ou None."""
-        from .answers import load_answer_keys
+    def _keys(self) -> tuple[list | None, list | None]:
+        """Gabaritos de W/L e de bans das planilhas escolhidas (para as colunas de
+        gabarito da planilha geral); planilha que não abre fica de fora desta vez."""
+        from .answers import combine, read_answer_file
 
-        path = self.answers_file.get().strip()
-        if not path:
-            return None
-        try:
-            return load_answer_keys(path)
-        except Exception:  # noqa: BLE001 - planilha aberta/sumiu: fica a coluna que já estava
-            return None
+        files = []
+        for path in self.answers_files:
+            try:
+                files.append(read_answer_file(path))
+            except Exception:  # noqa: BLE001 - planilha aberta/sumiu: fica a coluna que já estava
+                pass
+        return combine(files)
+
+    def _answer_kind(self, path: str) -> str:
+        """Do que é a planilha, para mostrar na lista (lida uma vez)."""
+        from .answers import read_answer_file
+
+        if path not in self.answer_kinds:
+            try:
+                kind = read_answer_file(path).kind or "não reconhecida"
+            except FileNotFoundError:
+                kind = "não encontrada"
+            except Exception:  # noqa: BLE001
+                kind = "não deu para abrir"
+            self.answer_kinds[path] = kind
+        return self.answer_kinds[path]
+
+    def _show_answers(self) -> None:
+        for w in self.answers_box.winfo_children():
+            w.destroy()
+        if not self.answers_files:
+            ttk.Label(self.answers_box, text="nenhuma", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
+            return
+        for r, path in enumerate(self.answers_files):
+            kind = self._answer_kind(path)
+            bad = kind in ("não reconhecida", "não encontrada", "não deu para abrir")
+            ttk.Label(self.answers_box, text=f"{Path(path).name}  ({kind})",
+                      style="Miss.TLabel" if bad else "TLabel").grid(row=r, column=0, sticky="w")
+            ttk.Button(self.answers_box, text="Tirar", width=6,
+                       command=lambda p=path: self.set_answers([x for x in self.answers_files if x != p])
+                       ).grid(row=r, column=1, padx=(8, 0), pady=1)
 
     def open_combined(self) -> None:
         from .report import write_combined_sheet
 
-        path = write_combined_sheet(self.results_folder(), self._answer_keys())
+        path = write_combined_sheet(self.results_folder(), *self._keys())
         if path is None:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados (ou a planilha geral está aberta no "
                                              "Excel: feche e tente de novo).")
@@ -416,63 +461,75 @@ class App:
     def copy_combined(self) -> None:
         from .report import combined_tsv
 
-        text = combined_tsv(self.results_folder(), self._answer_keys())
+        text = combined_tsv(self.results_folder(), *self._keys())
         if not text:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
             return
         self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
-                        "planilha (Ctrl+V), preenche 20 colunas (as 8 de sempre e os 12 bans).")
+                        "planilha (Ctrl+V), preenche 21 colunas (as 8 de sempre, os 12 bans e o "
+                        "Gabarito bans).")
 
     def _answers_ready(self) -> bool:
-        """Antes de começar a fila: a planilha de gabaritos escolhida ainda está lá?
-        Se sumiu (movida, renomeada), avisa agora, e não só no registro depois de
+        """Antes de começar a fila: as planilhas de gabarito escolhidas ainda estão lá?
+        Se alguma sumiu (movida, renomeada), avisa agora, e não só no registro depois de
         cada vídeo. Devolve False se o analista preferiu não começar."""
-        from .answers import load_answer_keys
+        from .answers import read_answer_file
         from .job import answers_problem
 
-        path = self.answers_file.get().strip()
-        if not path:
-            return True
-        try:
-            load_answer_keys(path)
-            return True
-        except Exception as exc:  # noqa: BLE001
-            problem = answers_problem(path, exc)
-        choice = messagebox.askyesnocancel(
-            "R6 Rounds", f"Gabaritos: {problem}\n\nSem a planilha, os vídeos são analisados normalmente, mas sem "
-                         "a conferência ACERTOU/ERROU.\n\nSim: escolher a planilha agora\nNão: analisar sem "
-                         "conferir\nCancelar: não começar")
-        if choice is None:
-            return False
-        if choice:
-            return self.pick_answers()
+        for path in list(self.answers_files):
+            try:
+                read_answer_file(path)
+                continue
+            except Exception as exc:  # noqa: BLE001
+                problem = answers_problem(path, exc)
+            choice = messagebox.askyesnocancel(
+                "R6 Rounds", f"Gabaritos: {problem}\n\nSem essa planilha, os vídeos são analisados normalmente, "
+                             "mas sem a conferência ACERTOU/ERROU dela.\n\nSim: escolher a planilha agora\nNão: "
+                             "analisar sem ela\nCancelar: não começar")
+            if choice is None:
+                return False
+            if choice and not self.pick_answers():
+                return False
         return True
 
     def pick_answers(self) -> bool:
-        from .answers import ANSWERS_TYPES, load_answer_keys
+        """Adiciona planilhas de gabarito (W/L e/ou bans, o tipo é reconhecido pelos títulos)."""
+        from .answers import ANSWERS_TYPES, read_answer_file
 
-        path = filedialog.askopenfilename(title="Planilha de gabaritos (Team Name | Round Number | Mapa | W OR L "
-                                                "| Date)", filetypes=ANSWERS_TYPES)
-        if not path:
+        chosen = filedialog.askopenfilenames(title="Planilhas de gabarito (W/L e/ou bans)", filetypes=ANSWERS_TYPES)
+        if not chosen:
             return False
-        try:
-            keys = load_answer_keys(path)
-        except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("R6 Rounds", f"Não consegui ler a planilha de gabaritos:\n{exc}")
+        if isinstance(chosen, str):
+            chosen = self.root.tk.splitlist(chosen)
+        added = []
+        for path in chosen:
+            try:
+                found = read_answer_file(path)
+            except Exception as exc:  # noqa: BLE001
+                messagebox.showerror("R6 Rounds", f"Não consegui ler {Path(path).name}:\n{exc}")
+                continue
+            if not found.kind:
+                messagebox.showwarning(
+                    "R6 Rounds", f"Não achei gabarito em {Path(path).name}. Os títulos (na primeira linha) "
+                                 "precisam ser de um gabarito de W/L (Team Name, Round Number, Mapa, W OR L, Date) "
+                                 "ou de bans (DAY, TEAM, MAP e, a partir da primeira coluna com \"BANS\" no "
+                                 "título, os 12 bans: nossos de defesa, deles de ataque, nossos de ataque, deles "
+                                 "de defesa).")
+                continue
+            self.answer_kinds[path] = found.kind
+            added.append(path)
+        if not added:
             return False
-        if not keys:
-            messagebox.showwarning("R6 Rounds", "Não achei gabaritos nessa planilha. Ela precisa ter as colunas "
-                                                "do mapa, do resultado (W/L) e da data, com títulos na primeira "
-                                                "linha (ex.: Team Name, Round Number, Mapa, W OR L, Date).")
-            return False
-        self.set_answers(path)
-        self.status.set(f"Gabaritos: {len(keys)} mapa(s) com gabarito em {Path(path).name}.")
-        self.recheck_done(path)
+        # as planilhas que sumiram (movidas, renomeadas) saem da lista
+        keep = [p for p in self.answers_files if p not in added and Path(p).exists()]
+        self.set_answers(keep + added)
+        self.status.set("Gabaritos: " + "; ".join(f"{Path(p).name} ({self.answer_kinds[p]})" for p in added) + ".")
+        self.recheck_done()
         return True
 
-    def recheck_done(self, path: str) -> None:
-        """Planilha de gabaritos escolhida (de novo): os vídeos já analisados nesta
-        lista são conferidos com ela agora (resultado, planilha do vídeo e geral)."""
+    def recheck_done(self) -> None:
+        """Planilhas de gabarito escolhidas (de novo): os vídeos já analisados nesta
+        lista são conferidos agora (resultado, planilha do vídeo e geral)."""
         from .job import check_answers
         from .report import SHEET_FILE, write_combined_sheet, write_sheet
 
@@ -480,7 +537,7 @@ class App:
         if not done:
             return
         for row in done:
-            check_answers(row.result, path, log=self.log)
+            check_answers(row.result, self.answers_files, log=self.log)
             if row.result.checks:
                 try:
                     write_sheet(row.result.maps, row.result.out_dir / SHEET_FILE, row.result.source,
@@ -489,12 +546,16 @@ class App:
                     self.log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
             self.show_result(row, row.result)
         if not self.busy():       # com a fila rodando, a planilha geral é refeita depois de cada vídeo
-            write_combined_sheet(self.results_folder(), self._answer_keys())
-        self.status.set(f"Gabaritos: {len(done)} vídeo(s) já analisado(s) conferido(s) com {Path(path).name}.")
+            write_combined_sheet(self.results_folder(), *self._keys())
+        self.status.set(f"Gabaritos: {len(done)} vídeo(s) já analisado(s) conferido(s).")
 
-    def set_answers(self, path: str) -> None:
-        self.answers_file.set(path)
-        _save_config({"answers_file": path})
+    def set_answers(self, paths) -> None:
+        """As planilhas de gabarito (um caminho, uma lista ou nada)."""
+        from .job import answer_paths
+
+        self.answers_files = list(dict.fromkeys(answer_paths(paths)))
+        _save_config({"answers_files": self.answers_files})
+        self._show_answers()
 
     def import_spreadsheet(self) -> None:
         """Puxa os links de uma planilha (um vídeo por linha) para a fila, sem repetir vídeo."""
@@ -713,7 +774,7 @@ class App:
                 "cookies": self.cookies_path if browser == COOKIES_FILE else None,
                 "quality": int(self.quality.get()), "delete_video": self.delete_video.get(),
                 "max_rounds": self._max_rounds() or 12,
-                "answers_file": self.answers_file.get().strip() or None,
+                "answers_files": list(self.answers_files),
                 "output_dir": str(self.results_folder()),
                 "japan": bool(row.japan.get()),
             }
@@ -795,7 +856,7 @@ class App:
             # Só agora, com a análise pronta, a planilha de gabaritos é lida e comparada
             # (e as planilhas ganham a coluna Gabarito).
             with sheets:
-                finish_video(result, settings_for(job), job["answers_file"], log=self.row_log(job["row"]))
+                finish_video(result, settings_for(job), job["answers_files"], log=self.row_log(job["row"]))
             self.queue.put(("row_done", (job["row"], result)))
 
         def on_error(job: dict, exc: BaseException) -> None:
@@ -1064,6 +1125,12 @@ class App:
                                  else "Miss.TLabel", cursor="hand2")
                 mark.pack(side="left", padx=(0, 6))
                 mark.bind("<Button-1>", lambda _e, c=check: messagebox.showinfo("Gabarito", c.text()))
+            if check is not None and check.ban_status is not None:
+                # Conferência dos bans com a planilha de gabarito dos bans.
+                mark = ttk.Label(head, text=f"bans {check.ban_status}", cursor="hand2",
+                                 style="Hit.TLabel" if check.ban_status == "ACERTOU" else "Miss.TLabel")
+                mark.pack(side="left", padx=(0, 6))
+                mark.bind("<Button-1>", lambda _e, c=check: messagebox.showinfo("Gabarito", c.text()))
             ttk.Label(head, text=title, style="Map.TLabel").pack(side="left")
             # "*" = round antes do começo da gravação (vai como "NOT IN THE VOD" ao copiar)
             letters = " ".join(ev.result + ("*" if ev.before_recording else "") for ev in match.rounds)
@@ -1079,11 +1146,11 @@ class App:
         if result.maps:
             ttk.Button(buttons, text="Abrir planilha",
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(8, 0))
-            ttk.Button(buttons, text="Copiar tudo (20 colunas)",
+            ttk.Button(buttons, text="Copiar tudo (21 colunas)",
                        command=lambda: self.copy(sheet_tsv(result.maps, result.source, result.checks),
                                                  "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
-                                                 "20 colunas (adversário, round, mapa, resultado, data, placar final, "
-                                                 "observação, gabarito e os 12 bans).")
+                                                 "21 colunas (adversário, round, mapa, resultado, data, placar final, "
+                                                 "observação, gabarito, os 12 bans e o gabarito dos bans).")
                        ).pack(side="left", padx=(8, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",
@@ -1094,7 +1161,9 @@ class App:
                       style="Err.TLabel").pack(side="left", padx=(12, 0))
         problem = getattr(result, "answers_error", None)
         if problem and result.maps:
-            ttk.Label(box, text=f"Gabarito NÃO conferido: {problem}", style="Miss.TLabel", wraplength=760,
+            # outra planilha foi conferida: só esta ficou de fora
+            head = "Uma planilha de gabarito não foi lida" if result.checks else "Gabarito NÃO conferido"
+            ttk.Label(box, text=f"{head}: {problem}", style="Miss.TLabel", wraplength=760,
                       justify="left").grid(row=len(result.maps) + 1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
 

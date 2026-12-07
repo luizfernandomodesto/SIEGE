@@ -146,6 +146,12 @@ def test_answer_keys_never_reach_the_analysis():
         assert not any(w in p for p in inspect.signature(fn).parameters for w in ("answer", "gabarito", "key"))
     for cls in (Options, JobSettings):
         assert not any(w in f.name for f in dataclasses.fields(cls) for w in ("answer", "gabarito"))
+    # os bans também: a leitura e a decisão não recebem gabarito nenhum
+    from r6rounds.analyze import read_bans
+    from r6rounds.bans import BanSearch, decide, decide_all
+
+    for fn in (read_bans, BanSearch.__init__, decide, decide_all):
+        assert not any(w in p for p in inspect.signature(fn).parameters for w in ("answer", "gabarito"))
 
 
 def test_check_writes_gabarito_txt_after_the_analysis(tmp_path):
@@ -399,3 +405,204 @@ def test_known_teams_never_match_another_known_team():
     assert find_key([main, academy], "Bank", "2026-07-02", opponent_name("DZ AC 7/2"))[0] is academy
     # live depois da meia-noite: a abreviação conta como o nome certo
     assert find_key([academy], "Bank", "2026-07-03", opponent_name("DZ AC 7/2"))[0] is academy
+
+
+# ---------------------------------------------------------------- gabarito dos bans
+# Planilha de gabarito dos bans do analista: uma linha por mapa, DAY | TEAM | MAP e
+# os 12 bans (nossos DEF, deles ATK, nossos ATK, deles DEF), maiúsculas e minúsculas misturadas.
+
+LOS_HALVES = ["SNA", "YIN", "GLA", "AZA", "SMO", "MIR", "AZA", "WAM", "NOO", "MON", "SNA", "GRIM"]   # ordem dos tempos
+LOS_SHEET = ["AZA", "WAM", "NOO", "MON", "SNA", "GRIM", "SNA", "YIN", "GLA", "AZA", "SMO", "MIR"]    # ordem da planilha
+
+
+def _serial(day: dt.date) -> str:
+    return str((day - dt.date(1899, 12, 30)).days)
+
+
+def _ban_sheet(path, rows, tabs=()):
+    """DAY | TEAM | MAP | 100T BANS | | | ENEMY BANS | | | 100T BANS | | | ENEMY BANS | |"""
+    from r6rounds.report import _column_letter
+
+    head = ["DAY", "TEAM", " MAP", "100T BANS", "", "", "ENEMY BANS", "", "", "100T BANS", "", "", "ENEMY BANS"]
+    cells = [(f"{_column_letter(i)}1", t, "s", None) for i, t in enumerate(head) if t]
+    for r, (day, team, mapa, values) in enumerate(rows, start=2):
+        line = [_serial(day), team, mapa, *values]
+        cells += [(f"{_column_letter(i)}{r}", v, "n" if i == 0 else "s", None) for i, v in enumerate(line) if v]
+    _xlsx(path, [("(Scrim) Homepage", cells), *tabs])
+
+
+def _bans(values=LOS_HALVES, we_defended_first=True):
+    from r6rounds.bans import MapBans
+
+    return MapBans(list(values), we_defended_first, [20] * 12)
+
+
+def test_each_answer_file_is_recognized_by_its_titles(tmp_path):
+    """Quantas planilhas o analista quiser: cada aba é de W/L ou de bans, pelos títulos."""
+    from r6rounds.answers import read_answer_file
+
+    _sheet(tmp_path / "wl.xlsx")
+    _ban_sheet(tmp_path / "bans.xlsx", [(dt.date(2026, 11, 1), "LOS", "Fortress", [v.lower() for v in LOS_SHEET])])
+    _xlsx(tmp_path / "links.xlsx", [("Links", [("A1", "https://youtu.be/abc", "s", None)])])
+    wl, ban, other = (read_answer_file(tmp_path / f) for f in ("wl.xlsx", "bans.xlsx", "links.xlsx"))
+    assert (wl.kind, wl.ban_keys) == ("W/L, 4 mapa(s)", None)
+    assert (ban.kind, ban.keys) == ("bans, 1 mapa(s)", None)
+    assert other.kind == ""
+    # as duas coisas na mesma planilha, em abas diferentes
+    _ban_sheet(tmp_path / "tudo.xlsx", [(dt.date(2026, 11, 1), "LOS", "Fortress", LOS_SHEET)],
+               tabs=[("W/L", [("A1", "Team Name", "s", None), ("B1", "Mapa", "s", None), ("C1", "W OR L", "s", None),
+                              ("D1", "Date", "s", None), ("A2", "LOS", "s", None), ("B2", "Fortress", "s", None),
+                              ("C2", "w", "s", None), ("D2", "11/01/26", "s", None)])])
+    assert read_answer_file(tmp_path / "tudo.xlsx").kind == "W/L, 1 mapa(s) + bans, 1 mapa(s)"
+
+
+def test_ban_answer_key_in_the_analyst_layout(tmp_path):
+    from r6rounds.answers import load_ban_keys
+
+    values = ["wam", "Aza", "-", "", "?", "grim", "SNA", "yin", "gla", "kai", "mir", "ban"]
+    _ban_sheet(tmp_path / "bans.xlsx", [(dt.date(2026, 11, 5), "Falcons", "Labs", values),
+                                        (dt.date(2026, 11, 5), "Falcons", "", values),        # sem mapa: fora
+                                        (dt.date(2026, 11, 5), "Falcons", "Bank", [""] * 12)])  # sem bans: fora
+    [key] = load_ban_keys(tmp_path / "bans.xlsx")
+    assert (key.opponent, key.date, key.map_name) == ("Falcons", dt.date(2026, 11, 5), "Nighthaven Labs")
+    assert key.values == ["WAM", "AZA", "-", "", "?", "GRIM", "SNA", "YIN", "GLA", "KAI", "MIR", "BAN"]
+
+
+def _los(tmp_path, values):
+    from r6rounds.answers import load_ban_keys
+
+    _ban_sheet(tmp_path / "bans.xlsx", [(dt.date(2026, 11, 1), "LOS", "Fortress", values)])
+    maps = _maps(("WLWLWLWLWLWL", "Fortress"))
+    maps[0].bans = _bans()
+    return maps, VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01"), \
+        load_ban_keys(tmp_path / "bans.xlsx")
+
+
+def test_bans_right(tmp_path):
+    maps, source, ban_keys = _los(tmp_path, [v.lower() for v in LOS_SHEET])
+    [check] = compare(maps, source, None, ban_keys)
+    assert check.ban_status == HIT and check.ban_mark == HIT
+    assert check.text() == "Mapa 1, bans: ACERTOU (gabarito: LOS, 2026-11-01, Fortress)"   # sem gabarito de W/L
+
+
+def test_bans_wrong_say_which_ones(tmp_path):
+    values = list(LOS_SHEET)
+    values[1] = "mav"                  # Nosso DEF 2: o programa leu WAM
+    values[11] = "?"                   # Deles DEF 3: "?" no gabarito não é conferido
+    values[3] = "-"                    # Deles ATK 1: o gabarito diz que não baniram
+    maps, source, ban_keys = _los(tmp_path, values)
+    [check] = compare(maps, source, None, ban_keys)
+    assert check.ban_mark == "ERROU: Nosso DEF 2, Deles ATK 1"
+    assert check.ban_differences == ["Nosso DEF 2: programa WAM, gabarito MAV",
+                                     "Deles ATK 1: programa MON, gabarito -"]
+
+
+def test_ban_the_program_did_not_see_is_wrong(tmp_path):
+    from r6rounds.answers import ban_marks
+
+    maps, source, ban_keys = _los(tmp_path, LOS_SHEET)
+    seen = list(LOS_SHEET)
+    seen[6:9] = ["?"] * 3
+    assert ban_marks(ban_keys[0], seen)[0] == "ERROU: Nosso ATK 1, Nosso ATK 2, Nosso ATK 3"
+    assert ban_marks(ban_keys[0], ())[0] == ""             # vídeo analisado sem ler os bans: nada a conferir
+    maps[0].bans = None
+    [check] = compare(maps, source, None, ban_keys)
+    assert check.ban_status is None and "não foram lidos" in check.text()
+
+
+def test_both_answer_files_after_the_analysis(tmp_path):
+    """W/L e bans em planilhas separadas: as duas conferidas, a planilha do vídeo
+    ganha "Gabarito bans" (bans errados em vermelho) e a planilha geral também."""
+    import re
+    import zipfile
+
+    from r6rounds.job import JobResult, JobSettings, finish_video
+    from r6rounds.report import BORDERED, read_sheet, write_outputs
+
+    _sheet(tmp_path / "wl.xlsx")
+    values = list(LOS_SHEET)
+    values[3] = "thatcher"                                                  # Deles ATK 1 errado
+    _ban_sheet(tmp_path / "bans.xlsx", [(dt.date(2026, 5, 3), "FaZe", "Bank", values)])
+    maps = _maps((BANK.upper(), "Bank"))
+    maps[0].bans = _bans()
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    results = tmp_path / "resultados"
+    out = write_outputs(source, maps, results / "a")
+    result = JobResult(source, maps, out)
+    logs = []
+    finish_video(result, JobSettings(output_dir=results), [str(tmp_path / "wl.xlsx"), str(tmp_path / "bans.xlsx")],
+                 log=logs.append)
+    [check] = result.checks
+    assert (check.status, check.ban_status) == (HIT, MISS)
+    rows = read_sheet(out / "planilha.xlsx")
+    assert rows[-1].ban_check == "ERROU: Deles ATK 1" and rows[-1].bans == tuple(LOS_SHEET)
+    assert all(r.ban_check == "" for r in rows[:-1])
+    # célula do ban errado em vermelho (estilo 6), as outras centralizadas (5); última linha: + BORDERED
+    sheet = zipfile.ZipFile(out / "planilha.xlsx").read("xl/worksheets/sheet1.xml").decode()
+    styles = dict(re.findall(r'<c r="([A-Z]+)13"[^>]*? s="(\d+)"', sheet))
+    assert styles["L"] == str(6 + BORDERED) and styles["I"] == styles["M"] == str(5 + BORDERED)   # L = Deles ATK 1
+    assert styles["U"] == str(4 + BORDERED)                                                       # Gabarito bans
+    text = (out / "gabarito.txt").read_text(encoding="utf-8")
+    assert "wl.xlsx (W/L, 4 mapa(s))" in text and "bans.xlsx (bans, 1 mapa(s))" in text
+    assert "Mapa 1: ACERTOU" in text and "Mapa 1, bans: ERROU" in text and "Deles ATK 1: programa MON" in text
+    general = read_sheet(results / "planilha_geral.xlsx")
+    assert general[-1].ban_check == "ERROU: Deles ATK 1"
+
+
+def test_combined_sheet_checks_the_bans_of_videos_analyzed_before(tmp_path):
+    from r6rounds.answers import load_ban_keys
+    from r6rounds.report import combined_rows, write_outputs
+
+    _ban_sheet(tmp_path / "bans.xlsx", [(dt.date(2026, 5, 3), "FaZe", "Bank", LOS_SHEET)])
+    maps = _maps((BANK.upper(), "Bank"))
+    maps[0].bans = _bans()
+    results = tmp_path / "resultados"
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03"), maps, results / "a")
+    assert combined_rows(results)[-1].ban_check == ""                       # analisado sem conferir
+    rows = combined_rows(results, None, load_ban_keys(tmp_path / "bans.xlsx"))
+    assert rows[-1].ban_check == HIT and all(r.ban_check == "" for r in rows[:-1])
+
+
+def test_sheet_from_0_14_0_is_read_in_the_new_ban_order(tmp_path):
+    """Na 0.14.0 os bans iam na ordem dos tempos ("Ban 1 nosso"...): lidos de volta na ordem de agora."""
+    from r6rounds.report import _HALF_ORDER_TITLES, _column_letter, read_sheet
+
+    titles = ["Adversário", "Round", "Mapa", "Resultado", "Data", "Placar final", "Observação", "Gabarito",
+              *_HALF_ORDER_TITLES]
+    line = ["LOS", "12", "Fortress", "W", "46327", "7x5", "", "", *LOS_HALVES]
+    cells = [(f"{_column_letter(i)}1", t, "s", None) for i, t in enumerate(titles)]
+    cells += [(f"{_column_letter(i)}2", v, "n" if v.isdigit() else "s", None) for i, v in enumerate(line) if v]
+    (tmp_path / "v").mkdir()
+    _xlsx(tmp_path / "v" / "planilha.xlsx", [("Rounds", cells)])
+    [row] = read_sheet(tmp_path / "v" / "planilha.xlsx")
+    assert row.bans == tuple(LOS_SHEET)
+    # começando atacando: os nossos bans do 1º tempo são defensores
+    line[8:20] = ["MIR", "KAI", "AZA", "SNA", "ACE", "-", "ASH", "THE", "BB", "WAM", "VAL", "?"]
+    cells = [c for c in cells if not c[0].endswith("2")]
+    cells += [(f"{_column_letter(i)}2", v, "n" if v.isdigit() else "s", None) for i, v in enumerate(line) if v]
+    _xlsx(tmp_path / "v" / "planilha.xlsx", [("Rounds", cells)])
+    [row] = read_sheet(tmp_path / "v" / "planilha.xlsx")
+    assert row.bans == ("MIR", "KAI", "AZA", "SNA", "ACE", "-", "ASH", "THE", "BB", "WAM", "VAL", "?")
+
+
+def test_file_that_is_not_an_answer_key(tmp_path):
+    from r6rounds.job import JobResult, check_answers
+    from r6rounds.report import write_outputs
+
+    _xlsx(tmp_path / "links.xlsx", [("Links", [("A1", "https://youtu.be/abc", "s", None)])])
+    _sheet(tmp_path / "wl.xlsx")
+    maps = _maps((BANK.upper(), "Bank"))
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    result = JobResult(source, maps, write_outputs(source, maps, tmp_path / "out"))
+    logs = []
+    keys, ban_keys = check_answers(result, [str(tmp_path / "links.xlsx"), str(tmp_path / "wl.xlsx")], log=logs.append)
+    assert result.answers_error == "não achei gabarito de W/L nem de bans em links.xlsx"
+    assert len(keys) == 4 and ban_keys is None and result.checks[0].status == HIT      # a outra foi conferida
+    assert not result.checks[0].bans_checked
+
+
+def test_command_line_takes_any_number_of_answer_files():
+    from r6rounds.cli import build_parser
+
+    args = build_parser().parse_args(["v.mp4", "--gabarito", "wl.xlsx", "--gabarito", "bans.xlsx"])
+    assert args.gabarito == ["wl.xlsx", "bans.xlsx"]

@@ -57,9 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--conjunto", metavar="NOME",
                    help="nome do conjunto: os resultados vão para <pasta de resultados>/NOME (nome repetido não "
                         "é aceito)")
-    g.add_argument("--gabarito", metavar="PLANILHA",
-                   help="planilha de gabaritos (Team Name | Round Number | Mapa | W OR L | Date): depois de cada "
-                        "vídeo, confere e mostra ACERTOU/ERROU por mapa (não é usada na análise)")
+    g.add_argument("--gabarito", metavar="PLANILHA", action="append",
+                   help="planilha de gabarito (pode repetir, uma por vez): de W/L (Team Name | Round Number | Mapa | "
+                        "W OR L | Date) ou de bans (DAY | TEAM | MAP | 12 bans: nossos DEF, deles ATK, nossos ATK, "
+                        "deles DEF); o tipo é reconhecido pelos títulos. Depois de cada vídeo, confere e mostra "
+                        "ACERTOU/ERROU (não é usada na análise)")
     g.add_argument("--japao", action="store_true",
                    help="lives no Japão: a data dos vídeos (gabarito e planilha) é o dia no horário do Japão")
     g.add_argument("--sem-lobby", action="store_true",
