@@ -1,5 +1,22 @@
 ## Novidades nesta versão
 
+- **Bans lidos nas lives de junho e nas lives em 1080p.** Pelas fotos da pasta `bans` que você
+  mandou (C9 29/06, M80 30/06, SR 30/06 e Falcons 05/11), eram dois problemas:
+  - nas lives de junho o bloco de bans do HUD é maior e tem as colunas mais afastadas, e o
+    programa procurava os ícones no lugar do de novembro;
+  - em 1080p os ícones ficam com outro tamanho e a leitura não passava da nota mínima. Agora a tela
+    é reduzida para o tamanho de 720p antes da leitura.
+
+  Os dois tamanhos do bloco são lidos, e vale o que ficar mais parecido.
+- **Ícones que se confundiam** ganharam um molde tirado do próprio HUD: ACE (lido como SLE), THE
+  (BLI), ECH (ROO), CAS (LES), VAL (ORY), MIR, TUB, DOK, TWI e THA.
+- Nas fotos dessas 4 lives (as mesmas de onde saíram os moldes), a votação acerta 121 dos 126
+  bans. Testando cada live com moldes feitos só com as outras 3, acerta 116. Os 5 que erram são de tempos que
+  tinham uma foto só; no vídeo inteiro cada tempo tem dezenas de leituras. A LOS 01/11 continua
+  com os 12 bans certos. **Analise essas lives de novo** para ter os bans.
+
+### Versão 0.14.3
+
 - **Bans: menos chute.** Um ban só sai com pelo menos 3 leituras a favor; com menos, fica `?`. No
   Falcons 05/11 (Fortress), uma única leitura solta tinha virado 6 bans, 4 deles errados (ícones
   parecidos se confundem numa leitura só, como YIN e ZOF). Agora esse mapa sai `?`.

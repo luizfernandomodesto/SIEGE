@@ -15,6 +15,11 @@ ninguém aparece como uma torre (defesa) ou espadas (ataque): "-" na planilha.
 
 Os ícones são pequenos (8 px numa grade de 5 telas em 720p). Cada tela é lida
 em vários quadros e em várias escolhas de operador, e o resultado é a votação.
+Telas maiores que a de referência (lives em 1080p) são reduzidas para a largura
+dela antes de procurar o HUD: os ícones ficam do mesmo tamanho das lives em
+720p, em que tudo foi medido. O bloco de bans aparece em dois tamanhos (``LAYOUTS``:
+o das lives de novembro e um maior, com as colunas mais afastadas, o das lives de
+junho); cada tela é lida nos dois e vale o que tiver a melhor nota.
 Só entram telas com o HUD no tamanho normal: quem diminui a área do HUD nas
 configurações do jogo fica com ícones ainda menores e fora de proporção, que
 não dá para ler direito.
@@ -48,6 +53,31 @@ REF_CELLS = {(0, 0): (61.0, 29.0), (0, 1): (73.4, 29.0), (0, 2): (99.3, 29.0),
              (1, 0): (61.0, 41.5), (1, 1): (73.4, 41.5), (1, 2): (99.3, 41.5)}
 CELLS = sorted(REF_CELLS)            # (fileira, coluna), fileira 0 = nosso time
 REF_ICON = 7.67
+# Telas mais largas que isso são reduzidas para REF_W pixels de largura antes de
+# tudo (as de 416-418 px das lives em 720p ficam como estão).
+SHRINK_ABOVE = 1.1 * REF_W
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Onde ficam as 6 vagas de bans em relação ao placar: canto superior esquerdo
+    de cada ícone (em pixels da referência) e o lado do ícone."""
+
+    name: str
+    cells: dict
+    icon: float
+
+
+def _layout(name: str, x: float, col2: float, col3: float, top: float, bottom: float, icon: float) -> Layout:
+    cols = (x, x + col2, x + col3)
+    return Layout(name, {(row, col): (cols[col], y) for row, y in enumerate((top, bottom)) for col in range(3)}, icon)
+
+
+# Os dois tamanhos do bloco de bans. Medidos nas fotos das escolhas de operador:
+# "novembro" na LOS 11/01 (720p) e no Falcons 11/05 (1080p); "junho" no C9 6/29,
+# M80 6/30 e SR 6/30 (1080p), com os ícones maiores e as colunas mais afastadas.
+LAYOUTS = (Layout("novembro", REF_CELLS, REF_ICON),
+           _layout("junho", 62.5, 14.6, 43.4, 27.2, 42.0, 8.5))
 # Procura do HUD: metade de cima da tela, centrado na horizontal, nestas escalas
 # (em relação ao tamanho normal para a largura da tela).
 SEARCH_TOP = 0.5
@@ -120,8 +150,11 @@ class Icons:
     ``def_SIGLA.png``), o "sem ban" de cada lado (``sem_ban_atk.png``: espadas,
     ``sem_ban_def.png``: torre, recortados da barra do placar) e, quando o emblema
     não parece com o ícone do HUD, um molde tirado do próprio HUD
-    (``hud_def_NOO.png``: média das vagas de uma live, só o ícone). Um operador
-    pode ter mais de um molde: vale o que bater melhor."""
+    (``hud_def_NOO.png``: média das vagas de uma live, só o ícone; ``hud_atk_ACE.png``,
+    ``hud_def_ECH.png`` etc.: média das vagas das fotos das lives C9 6/29, M80 6/30,
+    SR 6/30 e Falcons 11/05, em que o emblema era confundido com outro: ACE com SLE,
+    THE com BLI, ECH com ROO, CAS com LES, VAL com ORY...). Um operador pode ter mais
+    de um molde: vale o que bater melhor."""
 
     def __init__(self, folder: Path = ICONS_DIR):
         names, sides, images = [], [], []
@@ -234,11 +267,11 @@ class Hud:
     x: int
     y: int
 
-    def icon_size(self) -> int:
-        return max(4, int(round(REF_ICON * self.k)))
+    def icon_size(self, layout: Layout = LAYOUTS[0]) -> int:
+        return max(4, int(round(layout.icon * self.k)))
 
-    def cell(self, row: int, col: int) -> tuple[int, int]:
-        cx, cy = REF_CELLS[(row, col)]
+    def cell(self, row: int, col: int, layout: Layout = LAYOUTS[0]) -> tuple[int, int]:
+        cx, cy = layout.cells[(row, col)]
         return int(round(self.x + self.k * cx)), int(round(self.y + self.k * cy))
 
     def full_scale(self, tile_w: int) -> bool:
@@ -281,17 +314,26 @@ def hud_near(gray: np.ndarray, hud: Hud, tol: int = 3) -> Hud:
     return Hud(float(m[y, x]), hud.k, int(x + x0), int(y + y0))
 
 
-def read_cells(gray: np.ndarray, hud: Hud, bank: Icons | None = None) -> np.ndarray:
+def tile_gray(image: np.ndarray) -> np.ndarray:
+    """Tela colorida -> cinza, reduzida para REF_W de largura se for bem maior."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    h, w = gray.shape[:2]
+    if w > SHRINK_ABOVE:
+        gray = cv2.resize(gray, (REF_W, max(1, int(round(h * REF_W / w)))), interpolation=cv2.INTER_AREA)
+    return gray
+
+
+def read_cells(gray: np.ndarray, hud: Hud, bank: Icons | None = None, layout: Layout = LAYOUTS[0]) -> np.ndarray:
     """Correlação de cada vaga (ordem de CELLS) com cada ícone: matriz (6, n_ícones).
 
     Cada vaga é comparada em 9 posições (1 px para cada lado) e vale a melhor."""
     bank = bank or icons()
-    size = hud.icon_size()
+    size = hud.icon_size(layout)
     mat = bank.matrix(size)
     h, w = gray.shape[:2]
     out = np.full((len(CELLS), len(bank)), -1.0, np.float32)
     for i, (row, col) in enumerate(CELLS):
-        x, y = hud.cell(row, col)
+        x, y = hud.cell(row, col, layout)
         patches = []
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
@@ -344,9 +386,15 @@ class BanObs:
 
 
 def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud) -> BanObs | None:
-    """Leitura de uma tela com o HUD já achado; None se não é a escolha de operador."""
-    obs = BanObs.from_cells(t, tile_id, read_cells(gray, hud))
-    return obs if max(obs.quality(True), obs.quality(False)) >= QUALITY_MIN else None
+    """Leitura de uma tela com o HUD já achado (nos dois tamanhos do bloco de bans,
+    vale o de melhor nota); None se não é a escolha de operador."""
+    best, best_q = None, -1.0
+    for layout in LAYOUTS:
+        obs = BanObs.from_cells(t, tile_id, read_cells(gray, hud, layout=layout))
+        q = max(obs.quality(True), obs.quality(False))
+        if q > best_q:
+            best, best_q = obs, q
+    return best if best_q >= QUALITY_MIN else None
 
 
 # --------------------------------------------------------------------------
@@ -622,18 +670,19 @@ class BanSearch:
                 if tile.w < MIN_TILE_W:
                     continue
                 key = (tile.x // 8, tile.y // 8, tile.w // 8, tile.h // 8)
-                gray = cv2.cvtColor(tile.crop(frame), cv2.COLOR_BGR2GRAY).astype(np.float32)
+                gray = tile_gray(tile.crop(frame))
+                gray_w = gray.shape[1]
                 hud = None
                 if key in self.geometry:
                     hud = hud_near(gray, self.geometry[key])
-                    look.hud(hud, t, tile.w, tile.h, frame)
+                    look.hud(hud, t, tile.w, tile.h, frame, gray_w)
                     if hud.score < HUD_MIN:
                         hud = None
                 if hud is None and t - last_find.get(key, -1e9) >= FIND_EVERY_S:
                     last_find[key] = t
                     hud = find_hud(gray)
-                    look.hud(hud, t, tile.w, tile.h, frame)
-                    if hud is not None and (hud.score < HUD_MIN or not hud.full_scale(tile.w)):
+                    look.hud(hud, t, tile.w, tile.h, frame, gray_w)
+                    if hud is not None and (hud.score < HUD_MIN or not hud.full_scale(gray_w)):
                         hud = None
                 if hud is None:
                     continue
@@ -671,10 +720,11 @@ class _Look:
         if self.photo and (self.fixed is None or abs(t - self.photo_at) < abs(self.fixed[0] - self.photo_at)):
             self.fixed = (t, frame.copy())
 
-    def hud(self, hud: Hud | None, t: float, w: int, h: int, frame: np.ndarray) -> None:
+    def hud(self, hud: Hud | None, t: float, w: int, h: int, frame: np.ndarray, gray_w: int | None = None) -> None:
+        """``w`` x ``h``: a tela no vídeo; ``gray_w``: a largura em que foi lida (reduzida ou não)."""
         if hud is None or (self.best is not None and hud.score <= self.best[0]):
             return
-        self.best = (hud.score, t, w, h, hud.k * REF_W / w)
+        self.best = (hud.score, t, w, h, hud.k * REF_W / (gray_w or w))
         if self.photo:
             self.best_frame = frame.copy()
 

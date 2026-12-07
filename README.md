@@ -88,7 +88,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    uma escolha de operador por tempo basta); 3 escolhas seguidas sem nenhum
    HUD legível encerram aquele tempo. Os bans não mudam nenhum W/L: são lidos depois.
    Só telas com o HUD em tamanho normal são lidas (jogador com a área de
-   exibição reduzida fica de fora).
+   exibição reduzida fica de fora). Lives em 1080p têm as telas reduzidas
+   para o tamanho das de 720p antes da leitura. O bloco de bans aparece em
+   dois tamanhos (o das lives de novembro e um maior, com as colunas mais
+   afastadas, o das lives de junho): cada tela é lida nos dois e vale o que
+   ficar mais parecido. Ícones que o emblema confunde com outro (ACE/SLE,
+   THE/BLI, ECH/ROO, CAS/LES, VAL/ORY...) também têm um molde tirado do próprio HUD.
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo

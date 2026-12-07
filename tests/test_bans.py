@@ -9,6 +9,15 @@ Trechos reais (LOS 11/01, Fortress), 8 s a 2 quadros por segundo, 720p:
 
 Gabarito dos bans do analista (colunas D-O): aza wam noo | mon sna grim | sna yin gla | aza smo mir
 (nossos de defesa, deles de ataque, nossos de ataque, deles de defesa).
+
+Telas reais de lives em 1080p (uma tela da grade, em cinza, das fotos da pasta bans):
+
+- ``c9_6_29_chalet_round4_tela_1080p.png``: C9 6/29, Chalet, escolha do round 4
+  (bloco de bans de junho). HUD: nosso GRIM DOK | THA, deles AZA SOL | TUB.
+- ``sr_6_30_bank_round4_tela_1080p.png``: SR 6/30, Bank, escolha do round 4 (junho).
+  HUD: nosso MON HIB | ACE, deles KAI ECH | VAL.
+- ``falcons_11_5_bank_round11_tela_1080p.png``: Falcons 11/05, Bank, escolha do
+  round 11 (bloco de novembro). HUD: nosso ACE HIB | SNA, deles WAM MIR | KAI.
 """
 
 from __future__ import annotations
@@ -138,6 +147,56 @@ def test_frame_without_hud_is_not_read():
     gray = rng.uniform(0, 255, (232, 416)).astype(np.float32)
     hud = bans.find_hud(gray)
     assert hud is None or hud.score < bans.HUD_MIN
+
+
+TILES_1080P = {
+    "c9_6_29_chalet_round4_tela_1080p.png": ("junho", ["GRIM", "DOK", "THA", "AZA", "SOL", "TUB"]),
+    "sr_6_30_bank_round4_tela_1080p.png": ("junho", ["MON", "HIB", "ACE", "KAI", "ECH", "VAL"]),
+    "falcons_11_5_bank_round11_tela_1080p.png": ("novembro", ["ACE", "HIB", "SNA", "WAM", "MIR", "KAI"]),
+}
+
+
+def _tile_1080p(name):
+    import cv2
+
+    gray = cv2.imread(str(DATA / name), cv2.IMREAD_GRAYSCALE)
+    return bans.tile_gray(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
+
+
+@pytest.mark.parametrize("name", sorted(TILES_1080P))
+def test_1080p_tiles_are_read_in_both_ban_block_sizes(name):
+    """Lives em 1080p (C9 6/29, SR 6/30, Falcons 11/05): a tela é reduzida para a largura
+    da referência, e o bloco de bans de junho (maior, colunas mais afastadas) é lido
+    tão bem quanto o de novembro. Na versão 0.14.3 essas lives não tiveram nenhuma leitura."""
+    _, expected = TILES_1080P[name]
+    gray = _tile_1080p(name)
+    assert gray.shape[1] == bans.REF_W
+    hud = bans.find_hud(gray)
+    assert hud.score >= bans.HUD_MIN and hud.full_scale(gray.shape[1])
+    obs = bans.read_tile(0.0, 0, gray, hud)
+    assert obs is not None and obs.quality(True) > obs.quality(False)   # fileira de cima = ataque
+    assert [obs.best(i, obs.side_of(row, True))[0] for i, (row, _) in enumerate(CELLS)] == expected
+
+
+@pytest.mark.parametrize("name", sorted(TILES_1080P))
+def test_each_tile_only_reads_well_in_its_own_ban_block_size(name):
+    layout_name, expected = TILES_1080P[name]
+    gray = _tile_1080p(name)
+    hud = bans.find_hud(gray)
+    for layout in bans.LAYOUTS:
+        obs = BanObs.from_cells(0.0, 0, bans.read_cells(gray, hud, layout=layout))
+        if layout.name == layout_name:
+            assert obs.quality(True) >= bans.QUALITY_MIN
+        else:
+            assert max(obs.quality(True), obs.quality(False)) < bans.QUALITY_MIN
+
+
+def test_720p_tiles_are_not_resized():
+    import numpy as np
+
+    for w in (416, 418, 450):
+        assert bans.tile_gray(np.zeros((232, w, 3), np.uint8)).shape == (232, w)
+    assert bans.tile_gray(np.zeros((350, 624, 3), np.uint8)).shape == (233, bans.REF_W)
 
 
 def test_icon_bank_has_every_operator_and_no_ban():
