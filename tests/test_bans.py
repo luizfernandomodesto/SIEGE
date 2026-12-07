@@ -46,6 +46,33 @@ def _search(clip, round_before, offset=0.0):
     return search.observations
 
 
+def test_op_selects_looked_at_are_saved_for_checking(tmp_path):
+    """Pasta bans dos resultados: uma linha por escolha de operador examinada e fotos
+    (o quadro com o HUD mais parecido e um quadro fixo), para ver o que o programa viu."""
+    import cv2
+
+    from r6rounds.layout import LayoutTracker
+    from r6rounds.report import write_outputs
+    from r6rounds.video import VideoSource
+
+    match = MatchMap(1, [_ev(3, -bans.WINDOW_FROM_S)], name="Fortress")
+    search = bans.BanSearch(ROUND4, fps=2.0, max_height=720, keyframes_only=False,
+                            make_tracker=lambda frame: LayoutTracker(), log=lambda *_: None)
+    search.run([match])
+    [line] = match.ban_log
+    assert line.startswith("Mapa 1, escolha do round 4 (0:00 a 1:05): 16 quadros; telas: 5x 416x232; ")
+    assert "melhor HUD 0,99 (precisa de 0,60)" in line and "HUD em 100% do tamanho normal;" in line
+    assert int(line.rsplit("; ", 1)[1].split()[0]) == len(search.observations) > 0
+    names = [name for name, _ in match.ban_shots]
+    assert names[0].startswith("escolha_mapa1_round04_") and any("_hud" in n for n in names)
+    assert all(img.shape == (720, 1280, 3) for _, img in match.ban_shots)       # o quadro inteiro
+    match.bans = bans.decide(match, search.observations)
+    out = write_outputs(VideoSource(path=ROUND4, title="LOS 11/1"), [match], tmp_path / "los")
+    assert (out / "bans" / "leitura.txt").read_text(encoding="utf-8").count("escolha do round") == 1
+    saved = sorted(p.name for p in (out / "bans").glob("*.jpg"))
+    assert saved == sorted(names) and cv2.imread(str(out / "bans" / saved[0])).shape == (720, 1280, 3)
+
+
 @pytest.fixture(scope="module")
 def real_obs():
     return _search(ROUND4, 3), _search(ROUND10, 9, offset=1000.0)
@@ -179,7 +206,7 @@ def test_same_team_does_not_ban_the_same_operator_twice():
     votos fica com ele e a outra vai para a 2ª opção dela."""
     m = _map((3, 0.0))
     obs = [_obs(20 + i, ["SLE", [("SLE", 0.8), ("SEN", 0.78)], "ASH"], ["MIR", "KAI", "BAN"]) for i in range(5)]
-    obs += [_obs(30, ["SLE", "SEN", "ASH"], ["MIR", "KAI", "BAN"])]
+    obs += [_obs(30 + i, ["SLE", "SEN", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(bans.MIN_VOTES)]
     result = bans.decide(m, obs)
     assert result.values[:3] == ["SLE", "SEN", "ASH"]
 
@@ -194,19 +221,47 @@ def test_nothing_read_is_unknown():
     result = bans.decide(_map((3, 0.0), (9, 1000.0)), [])
     assert result.values == [UNKNOWN] * 12 and result.we_defended_first is None
     assert not result.found and result.by_side() is None
-    assert result.text() == "Bans: não apareceram no vídeo"
+    assert result.text() == "Bans: não foram lidos (HUD dos bans não achado ou ilegível)"
 
 
 def test_note_when_the_winner_has_less_than_half_of_the_reads():
     m = _map((3, 0.0))
-    obs = [_obs(20, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]),
-           _obs(21, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]),
-           _obs(22, ["SLE", "THE", "ASH"], ["MIR", "KAI", "BAN"]),
-           _obs(23, ["SLE", "TWI", "ASH"], ["MIR", "KAI", "BAN"]),
-           _obs(24, ["SLE", "ZOF", "ASH"], ["MIR", "KAI", "BAN"])]
+    obs = [_obs(20 + i, ["SLE", name, "ASH"], ["MIR", "KAI", "BAN"])
+           for i, name in enumerate(["THA", "THA", "THA", "THE", "THE", "TWI", "ZOF"])]
     result = bans.decide(m, obs)
     assert result.values[1] == "THA"
-    assert result.notes == ["Nosso ATK 2: THA em só 2 de 5 leituras"]       # defendemos: banimos atacantes
+    assert result.notes == ["Nosso ATK 2: THA em só 3 de 7 leituras"]       # defendemos: banimos atacantes
+
+
+def test_a_ban_needs_a_few_agreeing_reads():
+    """Ícones parecidos se confundem numa leitura só (YIN/ZOF, MIR/LES): com menos de
+    MIN_VOTES leituras a favor, o ban fica "?" (melhor que um ban errado)."""
+    m = _map((3, 0.0))
+    obs = [_obs(20 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(bans.MIN_VOTES)]
+    obs += [_obs(30, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"], top_atk=False)]   # não bate com os lados
+    assert bans.decide(m, obs).values[:6] == ["SLE", "THA", "ASH", "MIR", "KAI", "BAN"]
+    few = bans.decide(m, obs[:bans.MIN_VOTES - 1])
+    assert few.values[:6] == ["?"] * 6 and not few.found
+    assert few.notes[0] == "Nosso ATK 1: só 2 leitura(s) (SLE), fica ?"
+    assert few.text() == "Bans: não foram lidos (HUD dos bans não achado ou ilegível)"
+
+
+# A única leitura de bans do Falcons 11/05 (Fortress, mapa 3, 2:45:27): notas baixas e
+# 4 de 6 erradas (gabarito: nosso ATK SNA YIN GLA, deles DEF KAI MIR BAN).
+FALCONS_ONE_READ = {
+    "t": 9927.0, "tile": 7,
+    "atk": [[["SNA", 0.629], ["BLI", 0.569], ["NOM", 0.507]], [["ZOF", 0.875], ["GLA", 0.865], ["MON", 0.853]],
+            [["GLA", 0.837], ["MON", 0.809], ["NOM", 0.789]], [["STR", 0.49], ["GRID", 0.453], ["DOK", 0.434]],
+            [["TWI", 0.838], ["ZOF", 0.81], ["BLI", 0.802]], [["GLA", 0.814], ["MON", 0.786], ["NOM", 0.786]]],
+    "def": [[["ELA", 0.537], ["AZA", 0.507], ["ALI", 0.493]], [["ROO", 0.818], ["ARU", 0.816], ["LES", 0.814]],
+            [["JAG", 0.834], ["ARU", 0.822], ["ROO", 0.822]], [["ECH", 0.694], ["KAP", 0.619], ["FEN", 0.522]],
+            [["LES", 0.852], ["ROO", 0.85], ["ARU", 0.814]], [["ARU", 0.826], ["LES", 0.79], ["BAN", 0.786]]]}
+
+
+def test_one_loose_read_does_not_become_bans():
+    m = _map(*[(n, 9200.0 + 100 * n) for n in range(1, 12)])          # a leitura cai numa escolha do 2º tempo
+    result = bans.decide(m, [bans.BanObs.from_dict(FALCONS_ONE_READ)])
+    assert result.sheet_values() == ["?"] * 12 and not result.found
 
 
 def test_reads_that_do_not_fit_the_half_sides_are_dropped():
@@ -322,12 +377,13 @@ def _windows_read(monkeypatch, found):
     by_lo = {lo: r for r, lo, _ in bans.op_select_windows(m)}
     read = []
 
-    def window(self, lo, hi):
+    def window(self, lo, hi, photo=False):
         r = by_lo[lo]
         read.append(r)
         top_atk = bans.half_of(r) == 1
         self.observations += [_obs(lo + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"], top_atk=top_atk)
                               for i in range(found(r))]
+        return bans._Look(photo=photo)
 
     monkeypatch.setattr(bans.BanSearch, "_window", window)
     bans.BanSearch("x.mp4", fps=2.0, max_height=720, keyframes_only=False, make_tracker=None).run([m])

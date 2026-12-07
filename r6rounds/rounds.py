@@ -396,6 +396,10 @@ class MatchMap:
     scores: list = field(default_factory=list)
     # Operadores banidos (bans.MapBans), lidos depois da montagem dos rounds; None se não foram procurados.
     bans: object = None
+    # Escolhas de operador examinadas atrás dos bans: uma linha por escolha (bans/leitura.txt)
+    # e fotos (nome do arquivo, imagem) para ver o que o programa viu.
+    ban_log: list = field(default_factory=list)
+    ban_shots: list = field(default_factory=list)
 
     @property
     def wins(self) -> int:

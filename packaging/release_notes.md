@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Bans: menos chute.** Um ban só sai com pelo menos 3 leituras a favor; com menos, fica `?`. No
+  Falcons 05/11 (Fortress), uma única leitura solta tinha virado 6 bans, 4 deles errados (ícones
+  parecidos se confundem numa leitura só, como YIN e ZOF). Agora esse mapa sai `?`.
+- **Pasta `bans` nos resultados de cada vídeo**, para entender quando os bans não são lidos: o
+  `leitura.txt` diz, para cada escolha de operador examinada, o tamanho das telas da grade, o quanto
+  o HUD pareceu com o de referência e quantas leituras deu; e há fotos do vídeo nessas escolhas de
+  operador (as 2 primeiras de cada tempo). Se os bans de uma live falharem, mande o zip com essa
+  pasta.
+- Quando nenhum ban é lido, o resultado diz "Bans: não foram lidos" (antes: "não apareceram no
+  vídeo", o que não era verdade).
+
+### Versão 0.14.2
+
 - **Sem a caixinha "Japão" na fila.** As 10 lives jogadas no Japão (Weibo 31/10; LOS e Team Liquid
   01/11; LOS e Virtus Pro 02/11; FearX e Team Liquid 03/11; Cyclops e FaZe 04/11; Falcons 05/11) já
   estão no programa, pelo link, cada uma com a data da sua lista. Não há nada para marcar, e nenhum

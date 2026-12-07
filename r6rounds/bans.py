@@ -72,10 +72,21 @@ WINDOW_TO_S = 75.0
 # as vagas de um tempo assim, as outras escolhas de operador dele não são lidas.
 SETTLED_VOTES = 8
 SETTLED_SHARE = 0.75
+# Um ban só sai com pelo menos tantas leituras (quadro x tela) em que ele foi o
+# melhor; com menos, fica "?". Os ícones parecidos se confundem numa leitura só
+# (YIN/ZOF, MIR/LES, AZA/ROO): na LOS 11/01 cada ban teve 16 a 29 leituras, e no
+# Falcons 11/05 uma leitura solta errou 4 de 6.
+MIN_VOTES = 3
 # Escolhas de operador seguidas sem nenhuma tela com o HUD legível: o tempo é
 # abandonado (o HUD desta live não dá para ler; não vale decodificar as outras).
 EMPTY_STOP = 3
 TOP = 3                               # leituras guardadas por vaga e por lado
+# Fotos (pasta bans dos resultados) das primeiras SHOTS_PER_HALF escolhas de
+# operador lidas em cada tempo: o quadro em que o HUD ficou mais parecido com o
+# de referência e um quadro fixo, PHOTO_AT_S depois do começo da janela. Com
+# elas dá para ver o que o programa viu quando os bans de uma live falham.
+SHOTS_PER_HALF = 2
+PHOTO_AT_S = 15.0
 
 # Ordem de leitura das escolhas de operador de cada tempo: as que mostram os 3
 # bans primeiro (rounds 4-6 / 10-12).
@@ -406,7 +417,7 @@ class MapBans:
 
     def text(self) -> str:
         if not self.found:
-            return "Bans: não apareceram no vídeo"
+            return "Bans: não foram lidos (HUD dos bans não achado ou ilegível)"
         values = self.sheet_values()
         parts = [f"{label} {' '.join(values[3 * k:3 * k + 3])}" for k, (_, label) in enumerate(SHEET_GROUPS)]
         side = {True: " (começamos defendendo)", False: " (começamos atacando)"}.get(self.we_defended_first, "")
@@ -519,12 +530,15 @@ def decide(match, observations: list[BanObs]) -> MapBans:
             idx = [CELLS.index((row, col)) for col in range(3)]
             picks = _pick_row([cell_votes[i].ranking() for i in idx])
             for (name, n), i in zip(picks, idx):
+                total = cell_votes[i].total
+                label = _group_label(half, row, we_defended_first)
+                if n and n < MIN_VOTES:
+                    notes.append(f"{label} {CELLS[i][1] + 1}: só {n} leitura(s) ({name}), fica ?")
+                    name = UNKNOWN
+                elif n and n / total < 0.5:
+                    notes.append(f"{label} {CELLS[i][1] + 1}: {name} em só {n} de {total} leituras")
                 values.append(name)
                 votes.append(n)
-                total = cell_votes[i].total
-                if n and n / total < 0.5:
-                    label = _group_label(half, row, we_defended_first)
-                    notes.append(f"{label} {CELLS[i][1] + 1}: {name} em só {n} de {total} leituras")
     return MapBans(values, we_defended_first, votes, notes)
 
 
@@ -575,29 +589,36 @@ class BanSearch:
     def _map(self, match) -> None:
         windows = {r: (lo, hi) for r, lo, hi in op_select_windows(match)}
         for half in (1, 2):
-            empty = 0
+            empty = looked = 0
             for r in PRIORITY[half]:
                 if r not in windows:
                     continue
                 before = len(self.observations)
-                self._window(*windows[r])
+                look = self._window(*windows[r], photo=looked < SHOTS_PER_HALF)
+                looked += 1
+                look.reads = len(self.observations) - before
+                match.ban_log.append(look.text(match.number, r, *windows[r]))
+                match.ban_shots += look.photos(match.number, r)
                 if settled(match, self.observations, half):
                     break
-                empty = empty + 1 if len(self.observations) == before else 0
+                empty = empty + 1 if look.reads == 0 else 0
                 if empty >= EMPTY_STOP:
                     break
 
-    def _window(self, lo: float, hi: float) -> None:
+    def _window(self, lo: float, hi: float, *, photo: bool = False) -> _Look:
         from .video import iter_frames
 
         self.windows_read += 1
+        look = _Look(photo=photo, photo_at=lo + PHOTO_AT_S)
         tracker = None
         last_find: dict[tuple, float] = {}
         for t, frame in iter_frames(self.path, self.fps, start=lo, end=hi, max_height=self.max_height,
                                     keyframes_only=self.keyframes_only):
             if tracker is None:
                 tracker = self.make_tracker(frame)
+            look.frame(t, frame)
             for tile in tracker.update(frame):
+                look.tiles[(tile.w, tile.h)] += 1
                 if tile.w < MIN_TILE_W:
                     continue
                 key = (tile.x // 8, tile.y // 8, tile.w // 8, tile.h // 8)
@@ -605,11 +626,13 @@ class BanSearch:
                 hud = None
                 if key in self.geometry:
                     hud = hud_near(gray, self.geometry[key])
+                    look.hud(hud, t, tile.w, tile.h, frame)
                     if hud.score < HUD_MIN:
                         hud = None
                 if hud is None and t - last_find.get(key, -1e9) >= FIND_EVERY_S:
                     last_find[key] = t
                     hud = find_hud(gray)
+                    look.hud(hud, t, tile.w, tile.h, frame)
                     if hud is not None and (hud.score < HUD_MIN or not hud.full_scale(tile.w)):
                         hud = None
                 if hud is None:
@@ -620,6 +643,81 @@ class BanSearch:
                     self.observations.append(obs)
             if self.on_progress is not None:
                 self.on_progress(min(100.0, 100 * (t - lo) / max(1e-6, hi - lo)), "bans")
+        return look
+
+
+def _clock(seconds: float) -> str:
+    from .video import format_time
+
+    return format_time(seconds)
+
+
+@dataclass
+class _Look:
+    """O que foi visto numa escolha de operador: para o bans/leitura.txt e as fotos.
+    Só observa; não muda nenhuma leitura."""
+
+    photo: bool = False
+    photo_at: float = 0.0
+    frames: int = 0
+    reads: int = 0
+    tiles: Counter = field(default_factory=Counter)       # (largura, altura) -> telas vistas
+    best: tuple | None = None          # (nota do HUD, segundo, largura, altura, escala relativa)
+    best_frame: np.ndarray | None = None
+    fixed: tuple | None = None         # (segundo, quadro) mais perto de photo_at
+
+    def frame(self, t: float, frame: np.ndarray) -> None:
+        self.frames += 1
+        if self.photo and (self.fixed is None or abs(t - self.photo_at) < abs(self.fixed[0] - self.photo_at)):
+            self.fixed = (t, frame.copy())
+
+    def hud(self, hud: Hud | None, t: float, w: int, h: int, frame: np.ndarray) -> None:
+        if hud is None or (self.best is not None and hud.score <= self.best[0]):
+            return
+        self.best = (hud.score, t, w, h, hud.k * REF_W / w)
+        if self.photo:
+            self.best_frame = frame.copy()
+
+    def sizes(self) -> str:
+        """Telas por tamanho, por quadro: "5x 416x232, 2x 212x118 (pequena demais)". O tamanho
+        varia 1-2 px de um quadro para outro: tamanhos a menos de ~8 px contam juntos."""
+        groups: dict[tuple[int, int], Counter] = defaultdict(Counter)
+        for (w, h), n in self.tiles.items():
+            groups[(round(w / 8), round(h / 8))][(w, h)] += n
+        parts = []
+        for sizes in sorted(groups.values(), key=lambda c: -max(w for w, _ in c)):
+            (w, h), _ = sizes.most_common(1)[0]
+            per_frame = sum(sizes.values()) / max(1, self.frames)
+            count = f"{per_frame:.0f}x" if per_frame >= 0.5 else "às vezes"
+            parts.append(f"{count} {w}x{h}" + (" (pequena demais)" if w < MIN_TILE_W else ""))
+        return ", ".join(parts) or "nenhuma"
+
+    def text(self, number: int, round_no: int, lo: float, hi: float) -> str:
+        def num(x: float) -> str:
+            return f"{x:.2f}".replace(".", ",")
+
+        line = (f"Mapa {number}, escolha do round {round_no} ({_clock(lo)} a {_clock(hi)}): "
+                f"{self.frames} quadros; telas: {self.sizes()}; ")
+        if self.best is None:
+            line += "HUD não procurado (nenhuma tela grande o bastante)"
+        else:
+            score, t, w, h, rel = self.best
+            size = "" if rel >= FULL_SCALE else ": reduzido, não é lido"
+            line += (f"melhor HUD {num(score)} (precisa de {num(HUD_MIN)}) em {_clock(t)}, tela {w}x{h}, "
+                     f"HUD em {100 * rel:.0f}% do tamanho normal{size}")
+        return line + f"; {self.reads} leitura(s)"
+
+    def photos(self, number: int, round_no: int) -> list[tuple[str, np.ndarray]]:
+        base = f"escolha_mapa{number}_round{round_no:02d}"
+        out = []
+        same = self.best_frame is not None and self.fixed is not None and self.best[1] == self.fixed[0]
+        if self.fixed is not None and not same:
+            out.append((f"{base}_{int(self.fixed[0]):05d}s.jpg", self.fixed[1]))
+        if self.best_frame is not None:
+            # nome com a nota do HUD nesse quadro (0-100)
+            hud = max(0, round(100 * self.best[0]))
+            out.append((f"{base}_{int(self.best[1]):05d}s_hud{hud:02d}.jpg", self.best_frame))
+        return out
 
 
 def decide_all(maps, observations: list[BanObs]) -> None:

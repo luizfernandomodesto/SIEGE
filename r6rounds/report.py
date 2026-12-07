@@ -597,6 +597,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                             [cv2.IMWRITE_JPEG_QUALITY, 85])
         for t, img in match.lobby_shots:
             cv2.imwrite(str(banners / _lobby_file(match, t)), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    _write_ban_shots(maps, out_dir / BAN_SHOTS_DIR)
 
     summary = summary_text(source, maps)
     if timing:
@@ -645,6 +646,29 @@ def _lobby_file(match: MatchMap, t: float) -> str:
     return f"lobby_mapa{match.number}_{int(t):05d}s.jpg"
 
 
+BAN_SHOTS_DIR = "bans"
+BAN_LOG_FILE = "leitura.txt"
+
+
+def _write_ban_shots(maps: list[MatchMap], folder: Path) -> None:
+    """Pasta bans: o que foi visto em cada escolha de operador examinada (leitura.txt)
+    e as fotos de algumas delas. Só para conferir; a planilha não depende disso."""
+    if folder.exists():
+        for old in list(folder.glob("*.jpg")) + [folder / BAN_LOG_FILE]:
+            old.unlink(missing_ok=True)
+    lines = [line for m in maps for line in m.ban_log]
+    if not lines:
+        return
+    folder.mkdir(exist_ok=True)
+    head = ("Escolhas de operador examinadas atrás dos bans (uma por linha). \"Telas\": quantas telas "
+            "de cada tamanho por quadro; \"melhor HUD\": o quanto o placar com os bans mais pareceu com o "
+            "de referência (de 0 a 1).")
+    (folder / BAN_LOG_FILE).write_text(head + "\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    for m in maps:
+        for name, img in m.ban_shots:
+            cv2.imwrite(str(folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+
+
 _CSS = """
 :root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#e5e5ea; --w:#1f9d55; --l:#d64545; --u:#b7791f; }
 @media (prefers-color-scheme: dark) {
@@ -674,7 +698,8 @@ a { color:inherit; }
 def _bans_html(bans) -> str:
     esc = html.escape
     if not bans.found:
-        return "<p class='muted'>Bans: não apareceram no vídeo (nenhuma escolha de operador com o HUD legível).</p>"
+        return ("<p class='muted'>Bans: não foram lidos (nenhuma escolha de operador com o HUD legível; "
+                "as telas examinadas estão na pasta bans).</p>")
     side = {True: "começamos defendendo", False: "começamos atacando"}.get(bans.we_defended_first, "")
     cells = "".join(f"<td title='{n} leitura(s)'>{esc(v)}</td>"
                     for v, n in zip(bans.sheet_values(), bans.sheet_votes()))
