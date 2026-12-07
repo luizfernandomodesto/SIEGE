@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Bans: CLA não sai mais JAG.** Na análise que você mandou com a 0.14.5, as 4 lives (C9 29/06, M80
+  30/06, SR 30/06 e Falcons 05/11) tiveram 143 dos 144 bans certos, e os W/L não mudaram. O que
+  errava era o CLA do SR 30/06 (Border, Nosso DEF 3): o emblema do JAG fica parecido com vários
+  ícones redondos do HUD, e as 181 leituras daquele tempo deram JAG. CLA, THO e SOL ganharam um
+  molde tirado do próprio HUD (só no bloco de bans de junho).
+- Nas fotos dessas 4 lives, a votação passa a acertar os 144. O molde de SOL, feito só com o SR, corrige
+  11 leituras de SOL do C9. Os de CLA e THO saíram de uma live só cada um; nas outras lives nenhuma leitura
+  mudou. A LOS 01/11 continua com os 12 bans certos. Das 4 lives, só o resultado do SR 30/06 deve
+  mudar: **analise essa live de novo**.
+
+### Versão 0.14.5
+
 - **Bans: o que ainda errava na 0.14.4**, pelas pastas `bans` que você mandou da nova análise
   (C9 29/06, M80 30/06, SR 30/06 e Falcons 05/11):
   - **C9 29/06, 2º tempo do Bank e outros tempos com `?`**: o HUD dessas telas é um pouco diferente do

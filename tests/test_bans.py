@@ -25,6 +25,11 @@ Telas reais de lives em 1080p (uma tela da grade, em cinza, das fotos da pasta b
   fileira de cima é defesa). HUD: nosso KAI ECH | AZA, deles GRIM YIN | DOK. A
   referência do HUD de novembro dá nota baixa nessa tela (0,59): na 0.14.4 esse
   tempo não teve nenhuma leitura.
+- ``sr_6_30_border_round10_tela_1080p.png``: SR 6/30, Border, escolha do round 10 (junho,
+  fileira de cima é defesa). HUD: nosso AZA WAM | CLA, deles YIN SNA | GLA. Na 0.14.5 o
+  CLA saía JAG (o emblema do JAG parece com vários ícones redondos no HUD).
+- ``c9_6_29_chalet_round10_tela_1080p.png``: C9 6/29, Chalet, escolha do round 10 (junho,
+  fileira de cima é defesa). HUD: nosso AZA THO | SOL, deles MON SNA | YIN.
 """
 
 from __future__ import annotations
@@ -160,7 +165,9 @@ def test_frame_without_hud_is_not_read():
 TILES_1080P = {
     "c9_6_29_chalet_round4_tela_1080p.png": ("junho", True, ["GRIM", "DOK", "THA", "AZA", "SOL", "TUB"]),
     "c9_6_29_bank_round11_tela_1080p.png": ("junho", False, ["KAI", "ECH", "AZA", "GRIM", "YIN", "DOK"]),
+    "c9_6_29_chalet_round10_tela_1080p.png": ("junho", False, ["AZA", "THO", "SOL", "MON", "SNA", "YIN"]),
     "sr_6_30_bank_round4_tela_1080p.png": ("junho", True, ["MON", "HIB", "ACE", "KAI", "ECH", "VAL"]),
+    "sr_6_30_border_round10_tela_1080p.png": ("junho", False, ["AZA", "WAM", "CLA", "YIN", "SNA", "GLA"]),
     "falcons_11_5_bank_round11_tela_1080p.png": ("novembro", True, ["ACE", "HIB", "SNA", "WAM", "MIR", "KAI"]),
     "falcons_11_5_bank_round5_tela_1080p.png": ("novembro", False, ["WAM", "AZA", "MIR", "GLA", "GRIM", "TWI"]),
 }
