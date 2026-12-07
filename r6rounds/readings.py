@@ -72,8 +72,14 @@ def inputs(data: dict) -> tuple[list[Detection], list[ScoreObs]]:
 
 
 def replay(data: dict) -> list[MatchMap]:
-    """Monta os rounds de novo a partir das leituras gravadas."""
+    """Monta os rounds de novo a partir das leituras gravadas (e os bans, se a análise os leu)."""
+    from .bans import BanObs, decide_all
+
     detections, scores = inputs(data)
     # "inicio" (onde a análise começou) só existe a partir da 0.13.7: antes, do começo do vídeo
-    return build_rounds(detections, scores, max_rounds=data["max_rounds"], lobbies=data["lobbies"],
+    maps = build_rounds(detections, scores, max_rounds=data["max_rounds"], lobbies=data["lobbies"],
                         in_lobby=data.get("lobby_com_banner"), start=data.get("inicio", 0.0))
+    # "bans" só existe a partir da 0.14.0
+    if "bans" in data:
+        decide_all(maps, [BanObs.from_dict(d) for d in data["bans"]])
+    return maps

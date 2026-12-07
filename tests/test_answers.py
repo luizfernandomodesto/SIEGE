@@ -261,7 +261,7 @@ def test_thick_line_under_the_last_round_of_each_map(tmp_path):
     import re
     import zipfile
 
-    from r6rounds.report import BORDERED, write_outputs
+    from r6rounds.report import BORDERED, SHEET_COLUMNS, write_outputs
 
     maps = _maps(("WLWLWLWLWLWL", "Bank"), ("WWWWWWLLLLL", "Lair"))      # o Lair com 11 rounds
     out = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03"), maps,
@@ -271,7 +271,7 @@ def test_thick_line_under_the_last_round_of_each_map(tmp_path):
     for number, body in re.findall(r'<row r="(\d+)">(.*?)</row>', sheet):
         styles = [int(s) for s in re.findall(r' s="(\d+)"', body)]
         if any(s >= BORDERED for s in styles):
-            assert len(styles) == 8 and all(s >= BORDERED for s in styles)     # a linha inteira
+            assert len(styles) == len(SHEET_COLUMNS) and all(s >= BORDERED for s in styles)  # a linha inteira
             edged.append(int(number) - 1)                                      # linha 1 = títulos
     assert edged == [12, 23]
 

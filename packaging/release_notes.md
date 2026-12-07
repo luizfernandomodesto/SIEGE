@@ -1,5 +1,20 @@
 ## Novidades nesta versão
 
+- **Bans de operador.** O programa agora lê os 12 bans de cada mapa nos ícones do HUD que ficam ao
+  lado do placar na escolha de operador (fileira de cima = nosso time, de baixo = adversário). Eles
+  saem na **última linha de cada mapa** (a do placar final), em 12 colunas depois do Gabarito: Ban 1-3
+  nosso, Ban 1-3 deles (1º tempo), Ban 4-6 nosso, Ban 4-6 deles (2º tempo), com a sigla de 3 letras
+  da sua planilha de ícones. `-` = o time não baniu (espada/torre no HUD); `?` = não apareceu no vídeo.
+  Também aparecem no `resultado.txt` e no topo de cada mapa no relatório.
+- Como o round 1 não mostra o HUD dos bans, o programa usa as escolhas de operador dos rounds
+  seguintes (do 4 ao 6 e do 10 ao 12 primeiro, que já têm os 3 bans de cada tempo) e para assim que
+  as leituras concordam. Na LOS 11/01 (Fortress) os 12 saem iguais ao seu gabarito de bans.
+- Os bans não mudam nenhum W/L (são lidos depois da montagem dos rounds). Custam alguns segundos
+  por mapa. `--sem-bans` desliga.
+- **Copiar tudo** agora copia 20 colunas (as 8 de sempre e os 12 bans).
+
+### Versão 0.13.10
+
 - **Telas escondidas por nome de jogador escrito por cima da grade** (5F 10/28, mapa 3, Fortress,
   que saiu sem nome). A live escreve o nome de cada jogador em letras grandes por cima da grade; no
   mapa 3 a grade era 2x2 e o "HNC" atravessava o vão entre as duas telas de cima. O programa acha as

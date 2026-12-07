@@ -1,0 +1,340 @@
+"""Bans: os 12 operadores banidos de cada mapa, lidos nos ícones do HUD da escolha de operador.
+
+Trechos reais (LOS 11/01, Fortress), 8 s a 2 quadros por segundo, 720p:
+
+- ``los_11_1_bans_escolha_round4.mp4``: escolha de operador do round 4 (1º tempo,
+  nós defendendo). HUD: nosso SNA YIN | GLA, deles AZA SMO | MIR.
+- ``los_11_1_bans_escolha_round10.mp4``: escolha de operador do round 10 (2º tempo).
+  HUD: nosso AZA WAM | NOO, deles MON SNA | GRIM.
+
+Gabarito dos bans do analista (colunas D-O): aza wam noo | mon sna grim | sna yin gla | aza smo mir
+(nossos de defesa, deles de ataque, nossos de ataque, deles de defesa).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from r6rounds import bans
+from r6rounds.bans import ATK, CELLS, DEF, NO_BAN, UNKNOWN, BanObs, MapBans
+from r6rounds.rounds import MatchMap, RoundEvent
+
+DATA = Path(__file__).parent / "data"
+ROUND4 = DATA / "los_11_1_bans_escolha_round4.mp4"
+ROUND10 = DATA / "los_11_1_bans_escolha_round10.mp4"
+LOS_FORTRESS = ["SNA", "YIN", "GLA", "AZA", "SMO", "MIR", "AZA", "WAM", "NOO", "MON", "SNA", "GRIM"]
+
+
+def _ev(round_no, t, result="W"):
+    return RoundEvent(t, t + 4, round_no, result, "texto", 1.0)
+
+
+def _search(clip, round_before, offset=0.0):
+    """Lê o trecho como a escolha de operador seguinte ao banner do round ``round_before``
+    (o banner fica 10 s antes do começo do trecho, onde a janela começa)."""
+    from r6rounds.layout import LayoutTracker
+
+    search = bans.BanSearch(clip, fps=2.0, max_height=720, keyframes_only=False,
+                            make_tracker=lambda frame: LayoutTracker(), log=lambda *_: None)
+    search.run([MatchMap(1, [_ev(round_before, -bans.WINDOW_FROM_S)])])
+    for obs in search.observations:
+        obs.t += offset
+    return search.observations
+
+
+@pytest.fixture(scope="module")
+def real_obs():
+    return _search(ROUND4, 3), _search(ROUND10, 9, offset=1000.0)
+
+
+def _fortress():
+    return MatchMap(1, [_ev(3, -bans.WINDOW_FROM_S), _ev(9, 1000.0 - bans.WINDOW_FROM_S)])
+
+
+# ---------------------------------------------------------------- trechos reais
+
+def test_real_clips_give_the_12_bans(real_obs):
+    first, second = real_obs
+    assert len(first) >= 15 and len(second) >= 15              # telas com o HUD inteiro, quadro a quadro
+    result = bans.decide(_fortress(), first + second)
+    assert result.values == LOS_FORTRESS
+    assert result.we_defended_first is True
+    assert not result.notes
+
+
+def test_real_clips_match_the_analyst_answer_key_by_side(real_obs):
+    result = bans.decide(_fortress(), real_obs[0] + real_obs[1])
+    assert result.by_side() == {"nosso_def": ["AZA", "WAM", "NOO"], "deles_atk": ["MON", "SNA", "GRIM"],
+                                "nosso_atk": ["SNA", "YIN", "GLA"], "deles_def": ["AZA", "SMO", "MIR"]}
+
+
+def test_half_not_seen_stays_unknown(real_obs):
+    result = bans.decide(MatchMap(1, [_ev(3, -bans.WINDOW_FROM_S)]), real_obs[0])
+    assert result.values == LOS_FORTRESS[:6] + [UNKNOWN] * 6
+    assert result.found
+
+
+def test_third_ban_only_from_the_op_select_after_it(real_obs):
+    """Na escolha de operador dos rounds 2 e 3 o 3º ban (round 4) ainda não aconteceu:
+    a coluna da direita do HUD não conta, mesmo que tenha algo desenhado."""
+    early = MatchMap(1, [_ev(1, -bans.WINDOW_FROM_S)])          # o mesmo trecho como escolha do round 2
+    result = bans.decide(early, real_obs[0])
+    assert result.values[:6] == ["SNA", "YIN", UNKNOWN, "AZA", "SMO", UNKNOWN]
+
+
+def test_bans_are_outside_the_op_select_windows_are_ignored(real_obs):
+    late = MatchMap(1, [_ev(3, 500.0)])                         # banner do round 3 bem depois do trecho
+    assert bans.decide(late, real_obs[0]).values == [UNKNOWN] * 12
+
+
+def test_hud_is_found_on_the_real_frame():
+    import cv2
+    import numpy as np
+
+    gray = cv2.cvtColor(cv2.imread(str(bans.ASSETS / "selftest_bans.png")), cv2.COLOR_BGR2GRAY).astype(np.float32)
+    hud = bans.find_hud(gray)
+    assert hud is not None and hud.score >= bans.HUD_MIN and hud.full_scale(gray.shape[1])
+    obs = bans.read_tile(0.0, 0, gray, hud)
+    assert obs is not None and obs.quality(True) > obs.quality(False)   # fileira de cima = ataque (defendemos)
+    assert [obs.best(i, obs.side_of(row, True))[0] for i, (row, _) in enumerate(CELLS)] == LOS_FORTRESS[:6]
+
+
+def test_frame_without_hud_is_not_read():
+    import numpy as np
+
+    rng = np.random.default_rng(1)
+    gray = rng.uniform(0, 255, (232, 416)).astype(np.float32)
+    hud = bans.find_hud(gray)
+    assert hud is None or hud.score < bans.HUD_MIN
+
+
+def test_icon_bank_has_every_operator_and_no_ban():
+    bank = bans.icons()
+    names = {(side, name) for name, side in zip(bank.names, bank.sides)}
+    assert {(ATK, NO_BAN), (DEF, NO_BAN)} <= names
+    assert {(ATK, "SLE"), (ATK, "NOM"), (ATK, "GRIM"), (DEF, "MIR"), (DEF, "NOO")} <= names
+    assert len({n for s, n in names if s == ATK}) >= 38 and len({n for s, n in names if s == DEF}) >= 38
+
+
+# ---------------------------------------------------------------- decisão (leituras montadas)
+
+def _obs(t, top, bottom, top_atk=True, score=0.9, other=0.3, tile=0):
+    """Leitura de uma tela: fileira de cima ``top`` (3 siglas) e de baixo ``bottom``.
+    O lado certo de cada fileira lê com ``score``; o lado errado lê lixo com ``other``."""
+    picks = {ATK: [], DEF: []}
+    for row, col in CELLS:
+        name = (top if row == 0 else bottom)[col]
+        right = ATK if (row == 0) == top_atk else DEF
+        for side in (ATK, DEF):
+            if side == right:
+                cell = [(name, score), ("XXX", score - 0.2)] if isinstance(name, str) else list(name)
+            else:
+                cell = [("LIXO", other)]
+            picks[side].append(cell)
+    return BanObs(t, tile, picks)
+
+
+def _map(*banners):
+    return MatchMap(1, [_ev(n, t) for n, t in banners])
+
+
+def test_sides_flip_at_halftime():
+    m = _map((3, 0.0), (9, 1000.0))
+    obs = [_obs(20 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"], top_atk=True) for i in range(5)]
+    obs += [_obs(1020 + i, ["MIR", "VAL", "ECH"], ["ASH", "ZOF", "-"], top_atk=False) for i in range(5)]
+    result = bans.decide(m, obs)
+    assert result.we_defended_first is True
+    assert result.values == ["SLE", "THA", "ASH", "MIR", "KAI", "BAN", "MIR", "VAL", "ECH", "ASH", "ZOF", "-"]
+    assert result.by_side() == {"nosso_def": ["MIR", "VAL", "ECH"], "deles_atk": ["ASH", "ZOF", "-"],
+                                "nosso_atk": ["SLE", "THA", "ASH"], "deles_def": ["MIR", "KAI", "BAN"]}
+
+
+def test_we_attacked_first():
+    m = _map((3, 0.0), (9, 1000.0))
+    obs = [_obs(20 + i, ["MIR", "VAL", "ECH"], ["SLE", "THA", "ASH"], top_atk=False) for i in range(5)]
+    obs += [_obs(1020 + i, ["ASH", "ZOF", "NOM"], ["MIR", "KAI", "BAN"], top_atk=True) for i in range(5)]
+    result = bans.decide(m, obs)
+    assert result.we_defended_first is False
+    assert result.by_side()["nosso_def"] == ["MIR", "VAL", "ECH"]
+    assert result.by_side()["deles_def"] == ["MIR", "KAI", "BAN"]
+    assert "começamos atacando" in result.text()
+
+
+def test_majority_of_reads_wins_each_slot():
+    m = _map((3, 0.0))
+    obs = [_obs(20 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(6)]
+    obs += [_obs(30 + i, ["SLE", "THE", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(2)]   # THA lido como THE
+    result = bans.decide(m, obs)
+    assert result.values[:6] == ["SLE", "THA", "ASH", "MIR", "KAI", "BAN"]
+    assert result.votes[1] == 6
+
+
+def test_same_team_does_not_ban_the_same_operator_twice():
+    """Duas vagas da mesma fileira com o mesmo operador mais votado: a vaga com mais
+    votos fica com ele e a outra vai para a 2ª opção dela."""
+    m = _map((3, 0.0))
+    obs = [_obs(20 + i, ["SLE", [("SLE", 0.8), ("SEN", 0.78)], "ASH"], ["MIR", "KAI", "BAN"]) for i in range(5)]
+    obs += [_obs(30, ["SLE", "SEN", "ASH"], ["MIR", "KAI", "BAN"])]
+    result = bans.decide(m, obs)
+    assert result.values[:3] == ["SLE", "SEN", "ASH"]
+
+
+def test_no_ban_may_repeat():
+    m = _map((3, 0.0))
+    obs = [_obs(20 + i, ["-", "-", "-"], ["MIR", "-", "-"]) for i in range(4)]
+    assert bans.decide(m, obs).values[:6] == ["-", "-", "-", "MIR", "-", "-"]
+
+
+def test_nothing_read_is_unknown():
+    result = bans.decide(_map((3, 0.0), (9, 1000.0)), [])
+    assert result.values == [UNKNOWN] * 12 and result.we_defended_first is None
+    assert not result.found and result.by_side() is None
+    assert result.text() == "Bans: não apareceram no vídeo"
+
+
+def test_note_when_the_winner_has_less_than_half_of_the_reads():
+    m = _map((3, 0.0))
+    obs = [_obs(20, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]),
+           _obs(21, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]),
+           _obs(22, ["SLE", "THE", "ASH"], ["MIR", "KAI", "BAN"]),
+           _obs(23, ["SLE", "TWI", "ASH"], ["MIR", "KAI", "BAN"]),
+           _obs(24, ["SLE", "ZOF", "ASH"], ["MIR", "KAI", "BAN"])]
+    result = bans.decide(m, obs)
+    assert result.values[1] == "THA"
+    assert result.notes == ["1º tempo, ban 2 nosso: THA em só 2 de 5 leituras"]
+
+
+def test_reads_that_do_not_fit_the_half_sides_are_dropped():
+    """Uma tela cuja leitura só bate com os lados trocados (ex.: o jogador abriu outro
+    vídeo) não vota no tempo em que os lados são os outros."""
+    m = _map((3, 0.0))
+    obs = [_obs(20 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"], top_atk=True) for i in range(6)]
+    obs += [_obs(30 + i, ["VAL", "ECH", "MUT"], ["ZOF", "NOM", "IQ"], top_atk=False) for i in range(2)]
+    result = bans.decide(m, obs)
+    assert result.values[:6] == ["SLE", "THA", "ASH", "MIR", "KAI", "BAN"]
+
+
+def test_settled_needs_enough_agreeing_reads():
+    m = _map((3, 0.0))
+    few = [_obs(20 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(bans.SETTLED_VOTES - 1)]
+    assert not bans.settled(m, few, 1)
+    enough = few + [_obs(40, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"])]
+    assert bans.settled(m, enough, 1)
+    assert not bans.settled(m, enough, 2)
+
+
+def test_op_select_windows_follow_the_banners():
+    m = _map((1, 100.0), (2, 140.0), (3, 300.0))
+    assert bans.op_select_windows(m) == [(2, 110.0, 140.0), (3, 150.0, 215.0), (4, 310.0, 375.0)]
+
+
+def test_observation_round_trip():
+    obs = _obs(12.5, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"], tile=3)
+    back = BanObs.from_dict(obs.to_dict())
+    assert back == obs
+
+
+# ---------------------------------------------------------------- saídas
+
+def _fortress_bans():
+    return MapBans(list(LOS_FORTRESS), True, [20] * 12)
+
+
+def test_bans_go_to_the_last_row_of_each_map(tmp_path):
+    from test_answers import _maps
+
+    from r6rounds.report import BAN_TITLES, read_sheet, sheet_tsv, write_outputs
+    from r6rounds.video import VideoSource
+
+    maps = _maps(("WLWLWLWLWLWL", "Fortress"), ("WWWWWWLLLLL", "Lair"))
+    maps[0].bans = _fortress_bans()
+    maps[1].bans = bans.empty_bans()
+    source = VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01")
+    out = write_outputs(source, maps, tmp_path / "a")
+    rows = read_sheet(out / "planilha.xlsx")
+    assert [r.bans for r in rows if r.map == "Fortress"] == [()] * 11 + [tuple(LOS_FORTRESS)]
+    assert [r.bans for r in rows if r.map == "Lair"] == [()] * 10 + [(UNKNOWN,) * 12]
+    assert BAN_TITLES == ("Ban 1 nosso", "Ban 2 nosso", "Ban 3 nosso", "Ban 1 deles", "Ban 2 deles", "Ban 3 deles",
+                          "Ban 4 nosso", "Ban 5 nosso", "Ban 6 nosso", "Ban 4 deles", "Ban 5 deles", "Ban 6 deles")
+    tsv = sheet_tsv(maps, source).splitlines()
+    assert tsv[11].split("\t")[-12:] == LOS_FORTRESS and tsv[0].split("\t")[-12:] == [""] * 12
+    html = (out / "relatorio.html").read_text(encoding="utf-8")
+    assert "GRIM" in html and "começamos defendendo" in html
+
+
+def test_maps_without_ban_search_leave_the_columns_empty(tmp_path):
+    from test_answers import _maps
+
+    from r6rounds.report import read_sheet, write_outputs
+    from r6rounds.video import VideoSource
+
+    maps = _maps(("WLW", "Bank"))
+    out = write_outputs(VideoSource(path=tmp_path / "v.mp4", title="x 1/1", date="2026-01-01"), maps, tmp_path / "a")
+    assert all(r.bans == () for r in read_sheet(out / "planilha.xlsx"))
+
+
+def test_summary_has_the_bans_line(tmp_path):
+    from test_answers import _maps
+
+    from r6rounds.report import summary_text
+    from r6rounds.video import VideoSource
+
+    maps = _maps(("WLWLWLWLWLWL", "Fortress"))
+    maps[0].bans = _fortress_bans()
+    text = summary_text(VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1"), maps)
+    assert "1º tempo: nosso SNA YIN GLA | deles AZA SMO MIR" in text
+    assert "2º tempo: nosso AZA WAM NOO | deles MON SNA GRIM" in text
+
+
+def test_replay_recomputes_the_bans_from_the_readings(real_obs):
+    """leituras.json.gz guarda as leituras dos bans: refazer a conta sem o vídeo dá o mesmo."""
+    from test_rounds import _video
+
+    from r6rounds.readings import dump, replay
+    from r6rounds.rounds import build_rounds
+
+    dets = _video("WLWLWLWLWLWL")
+    maps = build_rounds(dets)
+    starts = {ev.round_no: ev.t_start for ev in maps[0].rounds}
+    # as leituras reais, levadas para depois dos banners dos rounds 3 e 9 deste vídeo montado
+    first, second = real_obs
+    moved = [BanObs(o.t + starts[3] + bans.WINDOW_FROM_S, o.tile, o.picks) for o in first]
+    moved += [BanObs(o.t - 1000.0 + starts[9] + bans.WINDOW_FROM_S, o.tile, o.picks) for o in second]
+    bans.decide_all(maps, moved)
+    assert maps[0].bans.values == LOS_FORTRESS
+    data = dump(dets, [], max_rounds=12, lobbies=None, in_lobby=None)
+    data["bans"] = [o.to_dict() for o in moved]
+    again = replay(data)
+    assert again[0].bans.values == LOS_FORTRESS
+    del data["bans"]                                        # leituras de versões antigas: sem bans
+    assert replay(data)[0].bans is None
+
+
+def _windows_read(monkeypatch, found):
+    """Rounds cujas escolhas de operador foram lidas, com ``found(round)`` leituras em cada uma."""
+    m = _map(*[(n, 200.0 * n) for n in range(1, 12)])
+    by_lo = {lo: r for r, lo, _ in bans.op_select_windows(m)}
+    read = []
+
+    def window(self, lo, hi):
+        r = by_lo[lo]
+        read.append(r)
+        top_atk = bans.half_of(r) == 1
+        self.observations += [_obs(lo + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"], top_atk=top_atk)
+                              for i in range(found(r))]
+
+    monkeypatch.setattr(bans.BanSearch, "_window", window)
+    bans.BanSearch("x.mp4", fps=2.0, max_height=720, keyframes_only=False, make_tracker=None).run([m])
+    return read
+
+
+def test_rounds_4_to_6_and_10_to_12_are_read_first_and_agreeing_reads_stop_the_half(monkeypatch):
+    assert _windows_read(monkeypatch, lambda r: 20) == [4, 10]
+
+
+def test_half_without_any_legible_hud_is_given_up_after_three_op_selects(monkeypatch):
+    assert _windows_read(monkeypatch, lambda r: 0) == [4, 5, 6, 10, 11, 12]
+    # uma escolha com leituras (mas poucas) zera a contagem
+    assert _windows_read(monkeypatch, lambda r: 2 if r == 6 else 0) == [4, 5, 6, 2, 3, 10, 11, 12]

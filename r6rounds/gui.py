@@ -421,7 +421,7 @@ class App:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
             return
         self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
-                        "planilha (Ctrl+V), preenche 8 colunas.")
+                        "planilha (Ctrl+V), preenche 20 colunas (as 8 de sempre e os 12 bans).")
 
     def _answers_ready(self) -> bool:
         """Antes de começar a fila: a planilha de gabaritos escolhida ainda está lá?
@@ -1079,11 +1079,11 @@ class App:
         if result.maps:
             ttk.Button(buttons, text="Abrir planilha",
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(8, 0))
-            ttk.Button(buttons, text="Copiar tudo (8 colunas)",
+            ttk.Button(buttons, text="Copiar tudo (20 colunas)",
                        command=lambda: self.copy(sheet_tsv(result.maps, result.source, result.checks),
                                                  "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
-                                                 "8 colunas (adversário, round, mapa, resultado, data, placar final, "
-                                                 "observação, gabarito).")
+                                                 "20 colunas (adversário, round, mapa, resultado, data, placar final, "
+                                                 "observação, gabarito e os 12 bans).")
                        ).pack(side="left", padx=(8, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",

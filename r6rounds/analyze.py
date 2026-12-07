@@ -90,6 +90,7 @@ class Options:
     max_rounds: int = 12          # rounds no máximo por partida (scrim de 12 rounds)
     decode: str = "auto"          # "auto", "keyframes" (só quadros-chave) ou "full"
     lobby: bool = True            # procura o lobby para confirmar remake / partida nova
+    bans: bool = True             # lê os operadores banidos (ícones do HUD na escolha de operador)
 
 
 @dataclass
@@ -105,6 +106,8 @@ class ScanStats:
     t_scan_ocr: float = 0.0   # parte da varredura gasta no OCR
     t_lobby: float = 0.0
     t_rescan: float = 0.0
+    t_bans: float = 0.0
+    ban_windows: int = 0      # escolhas de operador lidas atrás dos bans
     t_total: float = 0.0
     # Entradas da montagem dos rounds (para leituras.json.gz; ver readings.py).
     readings: dict | None = None
@@ -485,11 +488,34 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
                 maps = build_rounds(detections + extra_dets, scores + extra_scores, max_rounds=opts.max_rounds,
                                     lobbies=lobbies.times, in_lobby=lobbies.with_banner, start=start)
     lobbies.attach(maps)
+    if opts.bans and maps:
+        read_bans(source, opts, keyframes_only, maps, stats, log=log, on_progress=on_progress)
     stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
         f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas")
     log(f"  tempo: {timing_text(stats)}")
     return maps
+
+
+def read_bans(source: VideoSource, opts: Options, keyframes_only: bool, maps: list[MatchMap], stats: ScanStats,
+              *, log=print, on_progress=None) -> None:
+    """Operadores banidos de cada mapa (``match.bans``), depois da montagem dos
+    rounds: não muda nenhum resultado de round. As leituras vão para
+    ``stats.readings["bans"]`` (leituras.json.gz), para refazer a conta sem o vídeo."""
+    from .bans import BanSearch, decide_all
+
+    log("Lendo os operadores banidos (ícones do HUD na escolha de operador)...")
+    search = BanSearch(source.path, fps=min(opts.fps, 2.0), max_height=opts.max_height,
+                       keyframes_only=keyframes_only, make_tracker=lambda frame: _make_tracker(source, opts, frame),
+                       log=log, on_progress=on_progress)
+    observations = search.run(maps)
+    decide_all(maps, observations)
+    stats.t_bans += search.seconds
+    stats.ban_windows += search.windows_read
+    if stats.readings is not None:
+        stats.readings["bans"] = [o.to_dict() for o in observations]
+    for match in maps:
+        log(f"  Mapa {match.number}: {match.bans.text()}")
 
 
 def timing_text(stats: ScanStats, download_s: float | None = None) -> str:
@@ -498,7 +524,7 @@ def timing_text(stats: ScanStats, download_s: float | None = None) -> str:
         parts.append(f"download {format_time(download_s)}")
     parts.append(f"análise {format_time(stats.t_total)} (varredura {format_time(stats.t_scan)}, "
                  f"dos quais OCR {format_time(stats.t_scan_ocr)}; lobby {format_time(stats.t_lobby)}; "
-                 f"reanálise {format_time(stats.t_rescan)})")
+                 f"reanálise {format_time(stats.t_rescan)}; bans {format_time(stats.t_bans)})")
     parts.append(f"leituras: {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, {stats.lobby_ocr} lobby")
     return ", ".join(parts)
 

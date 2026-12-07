@@ -66,6 +66,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="não procura a tela de lobby (remake e partida nova decididos só pela numeração dos rounds)")
     g.add_argument("--sem-reanalise", action="store_true",
                    help="não reanalisa trechos onde faltou algum round na sequência")
+    g.add_argument("--sem-bans", action="store_true",
+                   help="não lê os operadores banidos (ícones do HUD na escolha de operador)")
     g = p.add_argument_group("arquivos")
     g.add_argument("--qualidade", type=int, default=720, metavar="ALTURA",
                    help="altura máxima do vídeo baixado (padrão: 720; use 1080 se a leitura falhar)")
@@ -159,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             max_rounds=args.max_rounds,
             decode="full" if args.decodificar_tudo else "auto",
             lobby=not args.sem_lobby,
+            bans=not args.sem_bans,
         ),
     )
     videos = expand_inputs(args.videos)

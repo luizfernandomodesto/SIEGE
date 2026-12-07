@@ -394,6 +394,8 @@ class MatchMap:
     lobby_shots: list = field(default_factory=list)
     # Leituras do placar deste mapa (na numeração do jogo, antes de juntar remakes).
     scores: list = field(default_factory=list)
+    # Operadores banidos (bans.MapBans), lidos depois da montagem dos rounds; None se não foram procurados.
+    bans: object = None
 
     @property
     def wins(self) -> int:

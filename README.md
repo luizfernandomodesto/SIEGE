@@ -72,6 +72,21 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    rounds, dá para mudar em "Máx. rounds por partida"), lê o nome do mapa no placar e,
    se ainda faltar algum round, reanalisa só aquele trecho. O que mesmo assim
    não for resolvido aparece como `?` e entra na lista de "Conferir manualmente".
+7. **Bans.** Com os rounds montados, volta à escolha de operador (do 10º ao 75º
+   segundo depois de cada banner) e lê os ícones dos operadores banidos que
+   ficam no HUD, ao lado do placar: a fileira de cima é sempre o **nosso** time
+   e a de baixo o adversário; o bloco 2x2 são os bans dos rounds 1 e 7 (o da
+   esquerda é o primeiro), a coluna da direita o dos rounds 4 e 10. Cada tela
+   com o HUD inteiro vota quadro a quadro, ícone por ícone, contra os 78 ícones
+   de operador e os de "sem ban" (espada no ataque, torre na defesa, sai `-`).
+   O 3º ban de cada tempo só é lido nas escolhas dos rounds 4-6 e 10-12 (antes
+   dele, a vaga ainda está vazia). Quem defendeu primeiro sai dos próprios
+   ícones (a fileira de cima tem atacantes quando nós defendemos). O que não
+   apareceu no vídeo fica `?`. Para assim que as leituras concordam (em geral
+   uma escolha de operador por tempo basta); 3 escolhas seguidas sem nenhum
+   HUD legível encerram aquele tempo. Os bans não mudam nenhum W/L: são lidos depois.
+   Só telas com o HUD em tamanho normal são lidas (jogador com a área de
+   exibição reduzida fica de fora).
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo
@@ -419,14 +434,14 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 8 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou) e **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (8 colunas)** para colar direto noutra planilha |
-| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 8 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com a planilha de gabaritos escolhida, a coluna Gabarito é conferida de novo para todos os vídeos, até os analisados em versões antigas. Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
+| `planilha.xlsx` | Planilha com 20 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round) e os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador: **Ban 1-3 nosso**, **Ban 1-3 deles** (1º tempo), **Ban 4-6 nosso**, **Ban 4-6 deles** (2º tempo); `-` = não baniu, `?` = não apareceu no vídeo. Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (20 colunas)** para colar direto noutra planilha |
+| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 20 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com a planilha de gabaritos escolhida, a coluna Gabarito é conferida de novo para todos os vídeos, até os analisados em versões antigas. Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
-| `resultado.txt` | Todas as partidas (com o mapa), placar e a lista do que conferir |
-| `relatorio.html` | Tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |
+| `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir |
+| `relatorio.html` | Os bans de cada mapa (por tempo, nosso e deles) e a tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |
 | `rounds.csv` | Tudo em planilha (abre direto no Excel): mapa, round, placar, momento, link, como foi decidido |
 | `banners/` | Recorte do banner de cada round |
-| `leituras.json.gz` | O que a análise leu (cada banner, placar e lobby). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
+| `leituras.json.gz` | O que a análise leu (cada banner, placar, lobby e ícone de ban). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
 | `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 
 O programa apaga o vídeo baixado no fim (dá para desmarcar na janela). Pelo
@@ -480,6 +495,12 @@ rodada; use `--apagar-video` para não guardar.
   ainda pode apagar). Suspender de propósito ou fechar a tampa do notebook
   ainda para o processo.
 - `--sem-placar` pula a leitura do placar (mais rápido, menos conferência).
+- `--sem-bans` pula a leitura dos bans (as 12 colunas de bans ficam vazias).
+- Bans: o ícone do HUD tem uns 8 pixels de altura em 720p. Numa grade de 5
+  telas ele ainda é lido, mas operador com ícone muito parecido com outro pode
+  trocar; quando o vencedor de uma vaga teve menos da metade das leituras, o
+  relatório avisa. Se os bans de uma live saírem errados, analisar em 1080 ("Qualidade" na
+  janela, `--qualidade 1080` na linha de comando) deixa o ícone maior e pode resolver.
 - O último round de uma partida só é encontrado se aparecer o banner ou o
   placar dele: confira se a quantidade de rounds bate.
 

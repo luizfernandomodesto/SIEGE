@@ -97,9 +97,26 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
             assert (out / "relatorio.html").exists()
             return f"análise de vídeo ok ({letters})"
 
+    def bans():
+        import numpy as np
+
+        from . import bans as b
+
+        n = len(b.icons())
+        assert n >= 80, f"só {n} ícones de operador"
+        gray = cv2.cvtColor(cv2.imread(str(ASSETS / "selftest_bans.png")), cv2.COLOR_BGR2GRAY).astype(np.float32)
+        hud = b.find_hud(gray)
+        assert hud is not None and hud.score >= b.HUD_MIN, hud
+        obs = b.read_tile(0.0, 0, gray, hud)
+        assert obs is not None, "escolha de operador não reconhecida"
+        got = [obs.best(i, obs.side_of(row, True))[0] for i, (row, _) in enumerate(b.CELLS)]
+        assert got == ["SNA", "YIN", "GLA", "AZA", "SMO", "MIR"], got
+        return f"{n} ícones; nosso {' '.join(got[:3])} | deles {' '.join(got[3:])}"
+
     check("OCR banner", banner)
     check("OCR placar", scoreboard)
     check("OCR lobby", lobby)
+    check("bans", bans)
     check("vídeo de ponta a ponta", end_to_end)
 
     if gui:

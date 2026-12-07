@@ -1,0 +1,588 @@
+"""Operadores banidos de cada mapa, pelos ícones do HUD na escolha de operadores.
+
+Na escolha de operador (começo de cada round), embaixo do placar, o HUD mostra
+os bans do lado que está sendo jogado::
+
+    [nosso 1][nosso 2]   . . . . . .   [nosso 3]
+    [deles 1][deles 2]   . . . . . .   [deles 3]
+
+O bloco 2x2 tem os bans do round 1 (ou do 7, depois da troca de lado: 2 de cada
+time, na ordem em que foram feitos) e a coluna da direita o ban do round 4 (ou
+do 10). A fileira de cima é sempre o nosso time, a de baixo o adversário. Quem
+defende bane atacantes: a fileira de cima é toda de um lado (ataque ou defesa) e
+a de baixo toda do outro, e na troca de lado os dois se invertem. Quem não bane
+ninguém aparece como uma torre (defesa) ou espadas (ataque): "-" na planilha.
+
+Os ícones são pequenos (8 px numa grade de 5 telas em 720p). Cada tela é lida
+em vários quadros e em várias escolhas de operador, e o resultado é a votação.
+Só entram telas com o HUD no tamanho normal: quem diminui a área do HUD nas
+configurações do jogo fica com ícones ainda menores e fora de proporção, que
+não dá para ler direito.
+
+Esta passada vem depois da montagem dos rounds e não muda nada nela.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+ICONS_DIR = ASSETS / "operadores"
+HUD_FILE = ASSETS / "hud_bans.png"
+
+NO_BAN = "-"
+UNKNOWN = "?"
+ATK, DEF = "atk", "def"
+
+# Referência do HUD (barra do placar + bloco de bans), tirada de uma tela de
+# REF_W pixels de largura. Vagas: canto superior esquerdo de cada ícone, em
+# pixels da referência; REF_ICON é o lado do ícone.
+REF_W = 416
+REF_CELLS = {(0, 0): (61.0, 29.0), (0, 1): (73.4, 29.0), (0, 2): (99.3, 29.0),
+             (1, 0): (61.0, 41.5), (1, 1): (73.4, 41.5), (1, 2): (99.3, 41.5)}
+CELLS = sorted(REF_CELLS)            # (fileira, coluna), fileira 0 = nosso time
+REF_ICON = 7.67
+# Procura do HUD: metade de cima da tela, centrado na horizontal, nestas escalas
+# (em relação ao tamanho normal para a largura da tela).
+SEARCH_TOP = 0.5
+SCALES = np.arange(0.86, 1.145, 0.02)
+FULL_SCALE = 0.9
+CENTER_TOL = 0.02
+# Nota mínima do HUD (correlação das bordas com a referência). Na escolha de
+# operador fica entre 0,6 e 1; no resto do round, com o bloco de bans vazio, até ~0,59.
+HUD_MIN = 0.6
+# Nota mínima das 4 vagas do bloco 2x2 com a regra dos lados (média da melhor
+# correlação de cada vaga). Escolha de operador: 0,73-0,81; fase de ação: até ~0,65.
+QUALITY_MIN = 0.7
+# Telas mais estreitas que isso têm ícones de menos de ~6 px.
+MIN_TILE_W = 320
+# Procura completa do HUD numa tela no máximo a cada tantos segundos de vídeo.
+FIND_EVERY_S = 2.0
+# Escolha de operador do round N: entre tanto depois do banner do round N-1
+# (fim do round, placar, fase de ban nos rounds 4, 7 e 10)...
+WINDOW_FROM_S = 10.0
+WINDOW_TO_S = 75.0
+# Quantas leituras (quadro x tela) concordando bastam para uma vaga; com todas
+# as vagas de um tempo assim, as outras escolhas de operador dele não são lidas.
+SETTLED_VOTES = 8
+SETTLED_SHARE = 0.75
+# Escolhas de operador seguidas sem nenhuma tela com o HUD legível: o tempo é
+# abandonado (o HUD desta live não dá para ler; não vale decodificar as outras).
+EMPTY_STOP = 3
+TOP = 3                               # leituras guardadas por vaga e por lado
+
+# Ordem de leitura das escolhas de operador de cada tempo: as que mostram os 3
+# bans primeiro (rounds 4-6 / 10-12).
+PRIORITY = {1: (4, 5, 6, 2, 3), 2: (10, 11, 12, 7, 8, 9)}
+FULL_ROUNDS = {1: (4, 5, 6), 2: (10, 11, 12)}
+
+
+def half_of(round_no: int) -> int:
+    return 1 if round_no <= 6 else 2
+
+
+# --------------------------------------------------------------------------
+# Ícones
+# --------------------------------------------------------------------------
+
+def _badge_luminance(image: np.ndarray) -> np.ndarray:
+    """Emblema colorido (com transparência) -> luminância, recortada no desenho."""
+    if image.ndim == 2:
+        return image.astype(np.float32)
+    if image.shape[2] == 3:
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
+    alpha = image[:, :, 3].astype(np.float32) / 255
+    bgr = image[:, :, :3].astype(np.float32)
+    lum = (0.114 * bgr[:, :, 0] + 0.587 * bgr[:, :, 1] + 0.299 * bgr[:, :, 2]) * alpha
+    ys, xs = np.nonzero(alpha > 0.5)
+    return lum[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+
+class Icons:
+    """Moldes dos ícones: o emblema de cada operador (``atk_SIGLA.png`` /
+    ``def_SIGLA.png``), o "sem ban" de cada lado (``sem_ban_atk.png``: espadas,
+    ``sem_ban_def.png``: torre, recortados da barra do placar) e, quando o emblema
+    não parece com o ícone do HUD, um molde tirado do próprio HUD
+    (``hud_def_NOO.png``: média das vagas de uma live, só o ícone). Um operador
+    pode ter mais de um molde: vale o que bater melhor."""
+
+    def __init__(self, folder: Path = ICONS_DIR):
+        names, sides, images = [], [], []
+        for path in sorted(folder.glob("*.png")):
+            stem = path.stem
+            image = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_UNCHANGED)
+            if image is None:
+                continue
+            if stem.startswith("sem_ban_"):
+                side, name = stem[len("sem_ban_"):], NO_BAN
+            elif stem.startswith("hud_"):
+                side, name = stem[4:7], stem[8:]
+            elif stem[:4] in (ATK + "_", DEF + "_"):
+                side, name = stem[:3], stem[4:]
+            else:
+                continue
+            if side not in (ATK, DEF):
+                continue
+            names.append(name)
+            sides.append(side)
+            images.append(_badge_luminance(image))
+        self.names = names
+        self.sides = np.array(sides)
+        self.images = images
+        self._by_size: dict[int, np.ndarray] = {}
+        # sigla de cada lado -> índices dos moldes dela
+        self.groups: dict[str, dict[str, list[int]]] = {ATK: {}, DEF: {}}
+        for i, (name, side) in enumerate(zip(names, sides)):
+            self.groups[side].setdefault(name, []).append(i)
+
+    def __len__(self) -> int:
+        return len(self.names)
+
+    def ranked(self, scores: np.ndarray, side: str, top: int = TOP) -> list[tuple[str, float]]:
+        """As ``top`` melhores siglas do lado (cada sigla com o melhor dos seus moldes)."""
+        best = [(name, float(scores[idx].max())) for name, idx in self.groups[side].items()]
+        best.sort(key=lambda x: (-x[1], x[0]))
+        return [(name, round(s, 3)) for name, s in best[:top]]
+
+    def matrix(self, size: int) -> np.ndarray:
+        """Moldes no tamanho ``size`` x ``size``, achatados e normalizados (média 0, norma 1)."""
+        if size not in self._by_size:
+            rows = [_unit(cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA).ravel())
+                    for img in self.images]
+            self._by_size[size] = np.stack(rows)
+        return self._by_size[size]
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    v = v.astype(np.float32) - v.mean()
+    n = float(np.linalg.norm(v))
+    return v / n if n > 1e-6 else np.zeros_like(v)
+
+
+_ICONS: Icons | None = None
+
+
+def icons() -> Icons:
+    global _ICONS
+    if _ICONS is None:
+        _ICONS = Icons()
+    return _ICONS
+
+
+# --------------------------------------------------------------------------
+# HUD
+# --------------------------------------------------------------------------
+
+def _grad(gray: np.ndarray) -> np.ndarray:
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1)
+    return cv2.magnitude(gx, gy)
+
+
+_REF: np.ndarray | None = None
+_REF_GRAD: dict[tuple[int, int], np.ndarray] = {}
+
+
+def _ref() -> np.ndarray:
+    global _REF
+    if _REF is None:
+        _REF = cv2.imdecode(np.fromfile(str(HUD_FILE), np.uint8), cv2.IMREAD_GRAYSCALE).astype(np.float32)
+    return _REF
+
+
+def _ref_grad(k: float) -> np.ndarray:
+    ref = _ref()
+    size = (int(round(ref.shape[1] * k)), int(round(ref.shape[0] * k)))
+    if size not in _REF_GRAD:
+        _REF_GRAD[size] = _grad(cv2.resize(ref, size, interpolation=cv2.INTER_AREA))
+    return _REF_GRAD[size]
+
+
+@dataclass
+class Hud:
+    """Onde está o HUD numa tela: canto (x, y) da referência e a escala ``k``."""
+
+    score: float
+    k: float
+    x: int
+    y: int
+
+    def icon_size(self) -> int:
+        return max(4, int(round(REF_ICON * self.k)))
+
+    def cell(self, row: int, col: int) -> tuple[int, int]:
+        cx, cy = REF_CELLS[(row, col)]
+        return int(round(self.x + self.k * cx)), int(round(self.y + self.k * cy))
+
+    def full_scale(self, tile_w: int) -> bool:
+        return self.k >= FULL_SCALE * tile_w / REF_W
+
+
+def find_hud(gray: np.ndarray) -> Hud | None:
+    """Melhor posição do HUD na metade de cima da tela (centrado na horizontal)."""
+    h, w = gray.shape[:2]
+    region = _grad(gray[: int(SEARCH_TOP * h)])
+    tol = max(3, int(round(CENTER_TOL * w)))
+    best: Hud | None = None
+    for s in SCALES:
+        k = float(s) * w / REF_W
+        ref = _ref_grad(k)
+        rh, rw = ref.shape
+        x_mid = int(round(w / 2 - rw / 2))
+        x0, x1 = max(0, x_mid - tol), min(w, x_mid + tol + rw)
+        if rh >= region.shape[0] or x1 - x0 < rw:
+            continue
+        m = cv2.matchTemplate(region[:, x0:x1], ref, cv2.TM_CCOEFF_NORMED)
+        y, x = np.unravel_index(int(m.argmax()), m.shape)
+        score = float(m[y, x])
+        if best is None or score > best.score:
+            best = Hud(score, k, int(x + x0), int(y))
+    return best
+
+
+def hud_near(gray: np.ndarray, hud: Hud, tol: int = 3) -> Hud:
+    """O HUD na mesma escala, perto de onde já foi visto nesta tela (bem mais rápido que procurar)."""
+    ref = _ref_grad(hud.k)
+    rh, rw = ref.shape
+    h, w = gray.shape[:2]
+    x0, y0 = max(0, hud.x - tol), max(0, hud.y - tol)
+    x1, y1 = min(w, hud.x + rw + tol), min(h, hud.y + rh + tol)
+    if x1 - x0 < rw or y1 - y0 < rh:
+        return Hud(-1.0, hud.k, hud.x, hud.y)
+    m = cv2.matchTemplate(_grad(gray[y0:y1, x0:x1]), ref, cv2.TM_CCOEFF_NORMED)
+    y, x = np.unravel_index(int(m.argmax()), m.shape)
+    return Hud(float(m[y, x]), hud.k, int(x + x0), int(y + y0))
+
+
+def read_cells(gray: np.ndarray, hud: Hud, bank: Icons | None = None) -> np.ndarray:
+    """Correlação de cada vaga (ordem de CELLS) com cada ícone: matriz (6, n_ícones).
+
+    Cada vaga é comparada em 9 posições (1 px para cada lado) e vale a melhor."""
+    bank = bank or icons()
+    size = hud.icon_size()
+    mat = bank.matrix(size)
+    h, w = gray.shape[:2]
+    out = np.full((len(CELLS), len(bank)), -1.0, np.float32)
+    for i, (row, col) in enumerate(CELLS):
+        x, y = hud.cell(row, col)
+        patches = []
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                yy, xx = y + dy, x + dx
+                if 0 <= yy and yy + size <= h and 0 <= xx and xx + size <= w:
+                    patches.append(_unit(gray[yy:yy + size, xx:xx + size].ravel()))
+        if patches:
+            out[i] = (np.stack(patches) @ mat.T).max(axis=0)
+    return out
+
+
+# --------------------------------------------------------------------------
+# Leituras
+# --------------------------------------------------------------------------
+
+@dataclass
+class BanObs:
+    """Uma tela num quadro: as melhores leituras de cada vaga, para cada lado."""
+
+    t: float
+    tile: int
+    # lado ("atk"/"def") -> 6 vagas (ordem de CELLS) -> [(sigla, nota), ...] da melhor para a pior
+    picks: dict[str, list[list[tuple[str, float]]]]
+
+    @classmethod
+    def from_cells(cls, t: float, tile: int, cells: np.ndarray, bank: Icons | None = None) -> BanObs:
+        bank = bank or icons()
+        picks = {side: [bank.ranked(scores, side) for scores in cells] for side in (ATK, DEF)}
+        return cls(round(t, 3), tile, picks)
+
+    def side_of(self, row: int, top_atk: bool) -> str:
+        return ATK if (row == 0) == top_atk else DEF
+
+    def best(self, cell: int, side: str) -> tuple[str, float]:
+        return self.picks[side][cell][0]
+
+    def quality(self, top_atk: bool) -> float:
+        """Média da melhor nota das 4 vagas do bloco 2x2, com a fileira de cima em
+        ``top_atk`` (ataque) e a de baixo do outro lado."""
+        vals = [self.best(i, self.side_of(row, top_atk))[1] for i, (row, col) in enumerate(CELLS) if col < 2]
+        return float(np.mean(vals))
+
+    def to_dict(self) -> dict:
+        return {"t": self.t, "tile": self.tile,
+                **{side: [[[n, s] for n, s in cell] for cell in self.picks[side]] for side in (ATK, DEF)}}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> BanObs:
+        return cls(d["t"], d["tile"], {side: [[(n, s) for n, s in cell] for cell in d[side]] for side in (ATK, DEF)})
+
+
+def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud) -> BanObs | None:
+    """Leitura de uma tela com o HUD já achado; None se não é a escolha de operador."""
+    obs = BanObs.from_cells(t, tile_id, read_cells(gray, hud))
+    return obs if max(obs.quality(True), obs.quality(False)) >= QUALITY_MIN else None
+
+
+# --------------------------------------------------------------------------
+# Decisão
+# --------------------------------------------------------------------------
+
+@dataclass
+class MapBans:
+    """Os 12 bans de um mapa, na ordem da planilha: bans 1-3 nossos, 1-3 deles,
+    4-6 nossos, 4-6 deles ("?" = não deu para ver; "-" = não baniu)."""
+
+    values: list[str]
+    we_defended_first: bool | None = None
+    votes: list[int] = field(default_factory=lambda: [0] * 12)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def found(self) -> bool:
+        return any(v != UNKNOWN for v in self.values)
+
+    def half(self, half: int) -> tuple[list[str], list[str]]:
+        """(nossos, deles) de um tempo."""
+        base = 0 if half == 1 else 6
+        return self.values[base:base + 3], self.values[base + 3:base + 6]
+
+    def by_side(self) -> dict[str, list[str]] | None:
+        """Os bans pelo lado do operador (como na planilha de gabarito dos bans):
+        nossos de defesa, deles de ataque, nossos de ataque, deles de defesa."""
+        if self.we_defended_first is None:
+            return None
+        ours1, theirs1 = self.half(1)
+        ours2, theirs2 = self.half(2)
+        if self.we_defended_first:        # 1º tempo: defendemos e banimos atacantes
+            return {"nosso_def": ours2, "deles_atk": theirs2, "nosso_atk": ours1, "deles_def": theirs1}
+        return {"nosso_def": ours1, "deles_atk": theirs1, "nosso_atk": ours2, "deles_def": theirs2}
+
+    def text(self) -> str:
+        if not self.found:
+            return "Bans: não apareceram no vídeo"
+        parts = []
+        for half in (1, 2):
+            ours, theirs = self.half(half)
+            parts.append(f"{half}º tempo: nosso {' '.join(ours)} | deles {' '.join(theirs)}")
+        side = {True: " (começamos defendendo)", False: " (começamos atacando)"}.get(self.we_defended_first, "")
+        return "Bans" + side + ": " + "; ".join(parts)
+
+
+def empty_bans() -> MapBans:
+    return MapBans([UNKNOWN] * 12)
+
+
+def op_select_windows(match) -> list[tuple[int, float, float]]:
+    """(round, início, fim) da escolha de operador dos rounds 2 a 12 deste mapa,
+    contada do banner do round anterior."""
+    out = []
+    rounds = match.rounds
+    for i, ev in enumerate(rounds):
+        if ev.placeholder or ev.before_recording or ev.round_no is None:
+            continue
+        nxt = ev.round_no + 1
+        if not 2 <= nxt <= 12:
+            continue
+        lo, hi = ev.t_start + WINDOW_FROM_S, ev.t_start + WINDOW_TO_S
+        later = [e.t_start for e in rounds[i + 1:] if not e.placeholder and e.t_start > ev.t_start]
+        if later:
+            hi = min(hi, later[0])
+        if hi > lo:
+            out.append((nxt, lo, hi))
+    return out
+
+
+def _assign(match, observations: list[BanObs]) -> dict[int, list[tuple[int, BanObs]]]:
+    """Leituras de cada tempo do mapa: (round da escolha de operador, leitura)."""
+    by_half: dict[int, list[tuple[int, BanObs]]] = {1: [], 2: []}
+    for round_no, lo, hi in op_select_windows(match):
+        for obs in observations:
+            if lo <= obs.t <= hi:
+                by_half[half_of(round_no)].append((round_no, obs))
+    return by_half
+
+
+def _side_evidence(items: list[tuple[int, BanObs]]) -> dict[bool, float]:
+    ev = {True: 0.0, False: 0.0}
+    for _, obs in items:
+        a, d = obs.quality(True), obs.quality(False)
+        ev[a > d] += abs(a - d)
+    return ev
+
+
+@dataclass
+class _Votes:
+    count: Counter = field(default_factory=Counter)      # sigla -> leituras em que foi a melhor
+    score: Counter = field(default_factory=Counter)      # sigla -> soma das notas (desempate)
+
+    def ranking(self) -> list[tuple[str, int]]:
+        names = sorted(self.count, key=lambda n: (-self.count[n], -self.score[n], n))
+        return [(n, self.count[n]) for n in names]
+
+    @property
+    def total(self) -> int:
+        return sum(self.count.values())
+
+
+def _cell_votes(items: list[tuple[int, BanObs]], half: int, top_atk: bool) -> dict[int, _Votes]:
+    """Votos de cada vaga (índice em CELLS)."""
+    votes: dict[int, _Votes] = defaultdict(_Votes)
+    for round_no, obs in items:
+        if obs.quality(top_atk) < QUALITY_MIN:
+            continue                      # esta leitura não bate com os lados do tempo
+        for i, (row, col) in enumerate(CELLS):
+            if col == 2 and round_no not in FULL_ROUNDS[half]:
+                continue                  # 3º ban ainda não feito nessa escolha de operador
+            name, score = obs.best(i, obs.side_of(row, top_atk))
+            votes[i].count[name] += 1
+            votes[i].score[name] += score
+    return votes
+
+
+def _pick_row(rankings: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
+    """Uma sigla por vaga da fileira, sem repetir operador (o mesmo time não bane
+    o mesmo operador duas vezes); "sem ban" pode repetir."""
+    chosen: list[tuple[str, int] | None] = [None] * len(rankings)
+    taken: set[str] = set()
+    # a vaga com mais votos escolhe primeiro
+    order = sorted(range(len(rankings)), key=lambda i: -(rankings[i][0][1] if rankings[i] else 0))
+    for i in order:
+        for name, n in rankings[i]:
+            if name == NO_BAN or name not in taken:
+                chosen[i] = (name, n)
+                if name != NO_BAN:
+                    taken.add(name)
+                break
+    return [c if c is not None else (UNKNOWN, 0) for c in chosen]
+
+
+def decide(match, observations: list[BanObs]) -> MapBans:
+    """Os 12 bans de um mapa a partir das leituras (mesma conta ao vivo e ao refazer das leituras gravadas)."""
+    by_half = _assign(match, observations)
+    ev1, ev2 = _side_evidence(by_half[1]), _side_evidence(by_half[2])
+    # fileira de cima com atacantes no 1º tempo = nós defendemos (e banimos atacantes)
+    score_def_first = ev1[True] + ev2[False]
+    score_atk_first = ev1[False] + ev2[True]
+    if score_def_first == score_atk_first:
+        return empty_bans()
+    we_defended_first = score_def_first > score_atk_first
+    values, votes, notes = [], [], []
+    for half in (1, 2):
+        top_atk = we_defended_first if half == 1 else not we_defended_first
+        cell_votes = _cell_votes(by_half[half], half, top_atk)
+        for row in (0, 1):
+            idx = [CELLS.index((row, col)) for col in range(3)]
+            picks = _pick_row([cell_votes[i].ranking() for i in idx])
+            for (name, n), i in zip(picks, idx):
+                values.append(name)
+                votes.append(n)
+                total = cell_votes[i].total
+                if n and n / total < 0.5:
+                    who = "nosso" if row == 0 else "deles"
+                    notes.append(f"{half}º tempo, ban {CELLS[i][1] + 1} {who}: {name} em só {n} de {total} leituras")
+    return MapBans(values, we_defended_first, votes, notes)
+
+
+def settled(match, observations: list[BanObs], half: int) -> bool:
+    """Todas as vagas do tempo já têm leituras de sobra concordando?"""
+    by_half = _assign(match, observations)
+    items = by_half[half]
+    if not items:
+        return False
+    ev = _side_evidence(items)
+    top_atk = ev[True] > ev[False]
+    votes = _cell_votes(items, half, top_atk)
+    for i in range(len(CELLS)):
+        ranking = votes[i].ranking()
+        if not ranking or ranking[0][1] < SETTLED_VOTES or ranking[0][1] < SETTLED_SHARE * votes[i].total:
+            return False
+    return True
+
+
+# --------------------------------------------------------------------------
+# Passada no vídeo
+# --------------------------------------------------------------------------
+
+class BanSearch:
+    """Lê os bans nas escolhas de operador de cada mapa (depois da montagem dos rounds)."""
+
+    def __init__(self, path, *, fps: float, max_height: int, keyframes_only: bool, make_tracker,
+                 log=print, on_progress=None):
+        self.path, self.fps, self.max_height = path, fps, max_height
+        self.keyframes_only = keyframes_only
+        self.make_tracker = make_tracker
+        self.log, self.on_progress = log, on_progress
+        self.observations: list[BanObs] = []
+        # geometria do HUD por posição de tela (a mesma tela costuma ser o mesmo jogador a live toda)
+        self.geometry: dict[tuple[int, int, int, int], Hud] = {}
+        self.windows_read = 0
+        self.seconds = 0.0
+
+    def run(self, maps) -> list[BanObs]:
+        t0 = time.time()
+        try:
+            for match in maps:
+                self._map(match)
+        finally:
+            self.seconds += time.time() - t0
+        return self.observations
+
+    def _map(self, match) -> None:
+        windows = {r: (lo, hi) for r, lo, hi in op_select_windows(match)}
+        for half in (1, 2):
+            empty = 0
+            for r in PRIORITY[half]:
+                if r not in windows:
+                    continue
+                before = len(self.observations)
+                self._window(*windows[r])
+                if settled(match, self.observations, half):
+                    break
+                empty = empty + 1 if len(self.observations) == before else 0
+                if empty >= EMPTY_STOP:
+                    break
+
+    def _window(self, lo: float, hi: float) -> None:
+        from .video import iter_frames
+
+        self.windows_read += 1
+        tracker = None
+        last_find: dict[tuple, float] = {}
+        for t, frame in iter_frames(self.path, self.fps, start=lo, end=hi, max_height=self.max_height,
+                                    keyframes_only=self.keyframes_only):
+            if tracker is None:
+                tracker = self.make_tracker(frame)
+            for tile in tracker.update(frame):
+                if tile.w < MIN_TILE_W:
+                    continue
+                key = (tile.x // 8, tile.y // 8, tile.w // 8, tile.h // 8)
+                gray = cv2.cvtColor(tile.crop(frame), cv2.COLOR_BGR2GRAY).astype(np.float32)
+                hud = None
+                if key in self.geometry:
+                    hud = hud_near(gray, self.geometry[key])
+                    if hud.score < HUD_MIN:
+                        hud = None
+                if hud is None and t - last_find.get(key, -1e9) >= FIND_EVERY_S:
+                    last_find[key] = t
+                    hud = find_hud(gray)
+                    if hud is not None and (hud.score < HUD_MIN or not hud.full_scale(tile.w)):
+                        hud = None
+                if hud is None:
+                    continue
+                obs = read_tile(t, tile.id, gray, hud)
+                if obs is not None:
+                    self.geometry[key] = hud
+                    self.observations.append(obs)
+            if self.on_progress is not None:
+                self.on_progress(min(100.0, 100 * (t - lo) / max(1e-6, hi - lo)), "bans")
+
+
+def decide_all(maps, observations: list[BanObs]) -> None:
+    """Põe em cada mapa os bans decididos pelas leituras (``match.bans``)."""
+    for match in maps:
+        match.bans = decide(match, observations)
