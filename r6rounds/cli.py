@@ -62,8 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
                         "W OR L | Date) ou de bans (DAY | TEAM | MAP | 12 bans: nossos DEF, deles ATK, nossos ATK, "
                         "deles DEF); o tipo é reconhecido pelos títulos. Depois de cada vídeo, confere e mostra "
                         "ACERTOU/ERROU (não é usada na análise)")
-    g.add_argument("--japao", action="store_true",
-                   help="lives no Japão: a data dos vídeos (gabarito e planilha) é o dia no horário do Japão")
     g.add_argument("--sem-lobby", action="store_true",
                    help="não procura a tela de lobby (remake e partida nova decididos só pela numeração dos rounds)")
     g.add_argument("--sem-reanalise", action="store_true",
@@ -152,7 +150,6 @@ def main(argv: list[str] | None = None) -> int:
         results_root=Path(args.saida),
         videos_dir=Path(args.pasta_videos),
         delete_video=args.apagar_video,
-        japan=args.japao,
         options=Options(
             fps=args.fps,
             start=parse_time(args.inicio),

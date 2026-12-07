@@ -132,6 +132,8 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
     try:
         app = gui.build(root)
         monkeypatch.setattr(app, "show_result", lambda row, result: None)
+        heads = [w.cget("text") for w in app.table.grid_slaves(row=0)]
+        assert "Situação" in heads and "Japão" not in heads       # sem caixinha Japão: a data vem da lista
         while len(app.rows) < 4:
             app.add_row()
         for i, row in enumerate(app.rows):

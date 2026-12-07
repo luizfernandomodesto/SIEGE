@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **Sem a caixinha "Japão" na fila.** As 10 lives jogadas no Japão (Weibo 31/10; LOS e Team Liquid
+  01/11; LOS e Virtus Pro 02/11; FearX e Team Liquid 03/11; Cyclops e FaZe 04/11; Falcons 05/11) já
+  estão no programa, pelo link, cada uma com a data da sua lista. Não há nada para marcar, e nenhum
+  outro vídeo é tratado como do Japão.
+- Essas lives, se já foram analisadas antes, saem com a data da lista na planilha geral (e o
+  gabarito é conferido com ela), sem precisar analisar de novo.
+- Linha de comando: a opção `--japao` saiu.
+
+### Versão 0.14.1
+
 - **Gabaritos: quantas planilhas você quiser.** Em "Gabaritos", **Adicionar planilhas...** aceita
   várias de uma vez, e o programa reconhece sozinho se cada uma é de W/L (Team Name | Round Number |
   Mapa | W OR L | Date) ou de bans (DAY | TEAM | MAP | 12 bans), pelos títulos; a lista mostra o tipo

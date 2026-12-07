@@ -311,16 +311,44 @@ def test_match_date_is_the_publication_date_not_the_title():
     assert video_date("x", None, None) is None
 
 
-def test_japan_live_uses_the_day_in_japan():
-    import calendar
+# As lives do Japão (planilha jp.xlsx do analista: link e data de cada uma).
+# Nenhum outro vídeo é do Japão.
+JAPAN = {
+    "c0CVOf1RSGs": "2026-10-31",   # Weibo: Border, Club, Lair, Fortress
+    "DqrYlVf1RzE": "2026-11-05",   # Falcons: Fortress, Bank, Club
+    "-dLtCbLEPeI": "2026-11-04",   # Cyclops: Villa, Bank
+    "edLh24A8LeU": "2026-11-04",   # FaZe: Bank, Fortress, Lair
+    "m9hdltEhrSc": "2026-11-03",   # FearX: Club, Chalet, Border
+    "rGBGqzgLtwk": "2026-11-03",   # Team Liquid: Villa, Lair
+    "lAAsUft1bos": "2026-11-02",   # LOS: Chalet, Villa
+    "TYbZEVulyh8": "2026-11-02",   # Virtus Pro: Border, Bank, Kafe
+    "WEV3xWHRMk4": "2026-11-01",   # LOS: Labs, Fortress
+    "2JwEiAVEjBI": "2026-11-01",   # Team Liquid: Kafe, Chalet, Club
+}
 
-    from r6rounds.video import video_date
 
-    # 22h de Brasília do dia 9 = 01h UTC do dia 10 = 10h do dia 10 no Japão
-    start = calendar.timegm((2026, 7, 10, 1, 0, 0))
-    assert video_date("x", start, "20260710", japan=True) == "2026-07-10"
-    assert video_date("x", calendar.timegm((2026, 7, 10, 14, 59, 0)), japan=True) == "2026-07-10"   # 23h59 no Japão
-    assert video_date("x", calendar.timegm((2026, 7, 10, 15, 0, 0)), japan=True) == "2026-07-11"    # meia-noite lá
+def test_japan_lives_have_the_date_of_the_list():
+    from r6rounds.video import JAPAN_LIVES, japan_date
+
+    assert JAPAN_LIVES == JAPAN
+    for video_id, date in JAPAN.items():
+        assert japan_date(video_id) == date
+        assert japan_date(f"FALCONS_VS_W7M_{video_id}") == date            # pasta de resultados do vídeo
+    for other in ("3fws9JLWGSY", "partida", "", None, "x_c0CVOf1RSGsX", "c0CVOf1RSGs_2"):
+        assert japan_date(other) is None
+
+
+def test_combined_sheet_uses_the_japan_date_for_videos_analyzed_before(tmp_path):
+    """Live do Japão analisada antes (com a data daqui): na planilha geral vale a data da lista."""
+    from r6rounds.report import combined_rows, write_outputs
+
+    results = tmp_path / "resultados"
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title="faze 11/3", date="2026-11-03",
+                              video_id="edLh24A8LeU"), _maps((BANK.upper(), "Bank")), results / "faze_11_3_edLh24A8LeU")
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03", video_id="abc"),
+                  _maps((BANK.upper(), "Bank")), results / "faze_5_3_abc")
+    dates = {r.date for r in combined_rows(results)}
+    assert dates == {"2026-11-04", "2026-05-03"}
 
 
 # ---------------------------------------------------------------- abreviações dos times

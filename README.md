@@ -129,8 +129,8 @@ hora); **Tirar** tira uma, **Tirar todas** limpa a lista.
 
 Depois de cada vídeo, o programa procura a mesma partida: mesmo mapa, mesmo
 adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" acha
-"Cloud9") e mesma data (a de publicação da live, ou o dia no Japão para as lives marcadas
-"Japão"; 1 dia de diferença é aceito); gabarito de
+"Cloud9") e mesma data (a de publicação da live, ou a da lista para as lives do
+Japão; 1 dia de diferença é aceito); gabarito de
 outro time nunca é usado. Ele
 mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa, e
 **bans ACERTOU / bans ERROU** quando há gabarito de bans; clique para ver o que
@@ -383,10 +383,12 @@ necessário.
    com outro horário (`...?si=...&t=3064` e `...?si=...&t=6505`) contam como um
    só; na planilha ele entra uma vez, e se for digitado de novo na fila a linha
    fica "Repetido (= linha N)".
-   **Japão:** marque a caixinha da linha nas lives jogadas no Japão. A data do
-   vídeo (gabarito e planilhas) passa a ser o dia no horário do Japão: essas
-   lives começam antes da meia-noite daqui e terminam depois, mas lá é um dia
-   só. Sem marcar, vale o dia em que a live começou no horário do seu PC.
+   **Data do vídeo** (gabarito e planilhas): o dia em que a live começou, no
+   horário do seu PC. As 10 lives jogadas no Japão (31/10 a 05/11) já estão no
+   programa com a data certa de cada uma (Weibo 31/10; LOS e Team Liquid 01/11;
+   LOS e Virtus Pro 02/11; FearX e Team Liquid 03/11; Cyclops e FaZe 04/11;
+   Falcons 05/11), pelo link: não há nada para marcar. Nenhum outro vídeo é do
+   Japão.
 2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
    YouTube (de preferência Firefox). Não listado não precisa.
 3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em
@@ -417,8 +419,6 @@ Vídeo **privado** (usa o login do YouTube do navegador):
 ```bash
 python -m r6rounds "LINK" --navegador firefox
 ```
-
-Live jogada no Japão (a data vira o dia no horário do Japão): `--japao`.
 
 Só um trecho do vídeo (por exemplo, só a segunda partida):
 

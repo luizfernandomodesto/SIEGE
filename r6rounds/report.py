@@ -12,7 +12,7 @@ import cv2
 
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
-from .video import VideoSource, format_time
+from .video import VideoSource, format_time, japan_date
 
 
 def safe_name(text: str, limit: int = 60) -> str:
@@ -369,6 +369,10 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
             rows = read_sheet(sheet)
         except Exception:  # noqa: BLE001 - planilha corrompida/aberta: fica de fora desta vez
             continue
+        fixed = japan_date(sheet.parent.name)
+        if fixed:
+            # live do Japão analisada antes da lista: vale a data da lista
+            rows = [r._replace(date=fixed) for r in rows]
         if ban_keys is not None:
             rows = with_ban_marks(rows, ban_keys)
         if keys is not None:
