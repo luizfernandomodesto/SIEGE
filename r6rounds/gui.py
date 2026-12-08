@@ -17,7 +17,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import __version__, theme
+from . import __version__, effort, theme
 from .tools import FROZEN, IS_WINDOWS
 
 COOKIES_FILE = "__cookies_file__"
@@ -213,9 +213,21 @@ class App:
         self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
         ttk.Checkbutton(extra, text="Apagar o vídeo baixado no final (economiza espaço)",
                         variable=self.delete_video).pack(side="left")
+        # Quanto do PC a fila usa (só muda o tempo: o resultado de cada vídeo é o mesmo).
+        load = ttk.Frame(form)
+        load.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Label(load, text="Uso do computador").pack(side="left")
+        saved_effort = cfg.get("effort", effort.LIGHT)
+        self.effort = tk.StringVar(value=effort.LABELS.get(saved_effort, effort.LABELS[effort.LIGHT]))
+        effort_box = ttk.Combobox(load, textvariable=self.effort, values=list(effort.LABELS.values()),
+                                  state="readonly", width=30)
+        effort_box.pack(side="left", padx=(4, 8))
+        self.comboboxes.append(effort_box)
+        ttk.Label(load, text="(leve: demora mais, mas deixa o processador e a placa de vídeo folgados; "
+                             "o resultado é o mesmo)", style="Muted.TLabel").pack(side="left")
         # Gabaritos (W/L e/ou bans, quantas planilhas quiser): só para conferir DEPOIS da análise.
         answers = ttk.Frame(form)
-        answers.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        answers.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(answers, text="Gabaritos").grid(row=0, column=0, sticky="nw")
         self.answers_box = ttk.Frame(answers)
         self.answers_box.grid(row=0, column=1, sticky="nw", padx=(6, 0))
@@ -664,9 +676,10 @@ class App:
             return
         if not self._answers_ready():
             return
+        self.effort_mode = effort.mode_from_label(self.effort.get())
         _save_config({"last_link": pending[0].link.get().strip(), "browser": self.browser.get(),
                       "quality": self.quality.get(), "delete_video": self.delete_video.get(),
-                      "max_rounds": self._max_rounds()})
+                      "max_rounds": self._max_rounds(), "effort": self.effort_mode})
         for row in pending:
             if row.state == DUPLICATE:
                 self.set_row_state(row, NEW)
@@ -803,6 +816,7 @@ class App:
             finish_video, run_queue,
         )
 
+        effort.set_mode(getattr(self, "effort_mode", effort.LIGHT))
         workers = analysis_workers()
         try:
             # um leitor de OCR para cada análise que roda ao mesmo tempo
@@ -813,7 +827,10 @@ class App:
             self.log(traceback.format_exc())
             self.queue.put(("fatal", explain_error(exc)))
             return
-        if workers > 1:
+        if effort.light():
+            self.log("Uso do computador: leve (1 vídeo por vez, menos núcleos, prioridade baixa). "
+                     "Para terminar mais rápido, escolha \"Rápido\" antes de analisar.")
+        elif workers > 1:
             self.log(f"Analisando até {workers} vídeos ao mesmo tempo ({os.cpu_count()} núcleos no processador).")
         first: list[dict] = []
         sheets = threading.Lock()      # planilha geral: um vídeo de cada vez

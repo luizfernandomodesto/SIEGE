@@ -30,6 +30,12 @@ Telas reais de lives em 1080p (uma tela da grade, em cinza, das fotos da pasta b
   CLA saía JAG (o emblema do JAG parece com vários ícones redondos no HUD).
 - ``c9_6_29_chalet_round10_tela_1080p.png``: C9 6/29, Chalet, escolha do round 10 (junho,
   fileira de cima é defesa). HUD: nosso AZA THO | SOL, deles MON SNA | YIN.
+- ``sr_8_31_lair_round11_tela_1080p.png``: SR 8/31, Lair, escolha do round 11 (bloco de
+  novembro, fileira de cima é ataque). HUD: nosso SNA DEI | DOK, deles AZA MIR | SMO. Na
+  0.14.6 o DOK saía YIN, GLA ou ZOF: o molde do DOK só valia no bloco de junho.
+- ``ssg_8_30_chalet_round4_tela_1080p.png``: SSG 8/30, Chalet, escolha do round 4
+  (novembro, fileira de cima é defesa). HUD: nosso WAM AZA | ELA, deles BLI BB | MON. Na
+  0.14.6 o BLI saía THE.
 """
 
 from __future__ import annotations
@@ -168,6 +174,8 @@ TILES_1080P = {
     "c9_6_29_chalet_round10_tela_1080p.png": ("junho", False, ["AZA", "THO", "SOL", "MON", "SNA", "YIN"]),
     "sr_6_30_bank_round4_tela_1080p.png": ("junho", True, ["MON", "HIB", "ACE", "KAI", "ECH", "VAL"]),
     "sr_6_30_border_round10_tela_1080p.png": ("junho", False, ["AZA", "WAM", "CLA", "YIN", "SNA", "GLA"]),
+    "sr_8_31_lair_round11_tela_1080p.png": ("novembro", True, ["SNA", "DEI", "DOK", "AZA", "MIR", "SMO"]),
+    "ssg_8_30_chalet_round4_tela_1080p.png": ("novembro", False, ["WAM", "AZA", "ELA", "BLI", "BB", "MON"]),
     "falcons_11_5_bank_round11_tela_1080p.png": ("novembro", True, ["ACE", "HIB", "SNA", "WAM", "MIR", "KAI"]),
     "falcons_11_5_bank_round5_tela_1080p.png": ("novembro", False, ["WAM", "AZA", "MIR", "GLA", "GRIM", "TWI"]),
 }
@@ -234,6 +242,8 @@ def test_hud_templates_only_count_in_their_ban_block_size():
     assert not nov[idx[(ATK, "GLA", "junho")]] and not jun[idx[(ATK, "TWI", "novembro")]]
     assert nov[idx[(ATK, "ACE", None)]] and jun[idx[(ATK, "ACE", None)]]
     assert nov[idx[(ATK, "GLA", None)]]                                   # o emblema vale sempre
+    # DOK e THO: feitos com telas de junho, mas acertam também no bloco de novembro (SR 8/31)
+    assert (ATK, "DOK", None) in idx and (DEF, "THO", None) in idx and (ATK, "BLI", None) in idx
     gray = _tile_1080p("falcons_11_5_bank_round5_tela_1080p.png")
     cells = bans.read_cells(gray, bans.find_hud(gray), layout=bans.LAYOUTS[0])
     assert (cells[:, ~nov] == -1.0).all() and (cells[:, nov] > -1.0).all()

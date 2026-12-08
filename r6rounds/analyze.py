@@ -239,7 +239,12 @@ def ocr_helpers(cpus: int | None = None) -> int:
     """Leitores de OCR extras de cada análise (0 = tudo num leitor só, como antes).
 
     Cada OCR usa 2 núcleos; com 2 análises ao mesmo tempo (6 núcleos ou mais),
-    cada uma fica com metade do processador. 12 núcleos: 2 extras por análise."""
+    cada uma fica com metade do processador. 12 núcleos: 2 extras por análise.
+    No modo leve, nenhum extra."""
+    from . import effort
+
+    if effort.light():
+        return 0
     cpus = cpus if cpus is not None else (os.cpu_count() or 2)
     workers = 2 if cpus >= 6 else 1          # o mesmo de job.analysis_workers
     return max(0, min(3, cpus // (2 * workers) - 1))

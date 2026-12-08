@@ -116,3 +116,20 @@ def test_ocr_helpers_by_cpu_count():
     from r6rounds.analyze import ocr_helpers
 
     assert [ocr_helpers(n) for n in (1, 2, 4, 6, 8, 12, 16, 32)] == [0, 0, 1, 0, 1, 2, 3, 3]
+
+
+def test_light_mode_gives_the_same_result(tmp_path, reader):
+    """Uso do computador "leve" (1 vídeo por vez, sem leitores de OCR extras, ffmpeg e
+    OpenCV com 2 núcleos): demora mais, mas todas as decisões são as mesmas."""
+    from r6rounds import effort
+
+    before = effort.mode()
+    effort.set_mode(effort.LIGHT)
+    try:
+        video = tmp_path / "grid.mp4"
+        make_grid_video.main(str(video))
+        maps = scan(VideoSource(path=video, title="grade"), reader, Options(), log=lambda *_: None)
+    finally:
+        effort.set_mode(before)
+    assert [m.letters for m in maps] == [p for _, p in make_grid_video.MATCHES]
+    golden.check("grid_3_matches", maps)

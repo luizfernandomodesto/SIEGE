@@ -162,7 +162,8 @@ class Icons:
     (``hud_def_NOO.png``: média das vagas de uma live, só o ícone; ``hud_atk_ACE.png``,
     ``hud_def_ECH.png`` etc.: média das vagas das fotos das lives C9 6/29, M80 6/30,
     SR 6/30 e Falcons 11/05, em que o emblema era confundido com outro: ACE com SLE,
-    THE com BLI, ECH com ROO, CAS com LES, VAL com ORY, CLA/THO/SOL com JAG...). Um molde do HUD com o nome
+    THE com BLI, ECH com ROO, CAS com LES, VAL com ORY, CLA/THO/SOL com JAG, BLI com THE,
+    DOK com YIN...). Um molde do HUD com o nome
     de um tamanho do bloco no fim (``hud_atk_BB_junho.png``) foi feito só com telas
     desse tamanho e só vale nele: fora dele puxava ícones de outros operadores (o de
     BB lia o GRIM do Falcons como BB; o de GLA, o MON da LOS como GLA).

@@ -345,7 +345,11 @@ def decode_threads() -> int:
 
     Quando os quadros-chave são espaçados (ex.: a cada 5 s), o vídeo inteiro
     precisa ser decodificado, e isso é boa parte do tempo da análise. Os
-    quadros saem idênticos com qualquer número de núcleos."""
+    quadros saem idênticos com qualquer número de núcleos. No modo leve, 2."""
+    from . import effort
+
+    if effort.light():
+        return effort.LIGHT_THREADS
     return max(2, min(6, (os.cpu_count() or 4) // 2))
 
 

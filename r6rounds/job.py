@@ -279,8 +279,12 @@ def analysis_workers(cpus: int | None = None) -> int:
     Cada análise sozinha deixa boa parte do processador parada (o OCR usa 2
     núcleos e espera pelo vídeo; o ffmpeg decodifica em paralelo). Com 6 núcleos
     ou mais, duas análises juntas terminam a fila bem antes. Cada vídeo é
-    analisado do mesmo jeito: o resultado não muda.
+    analisado do mesmo jeito: o resultado não muda. No modo leve, um por vez.
     """
+    from . import effort
+
+    if effort.light():
+        return 1
     cpus = cpus if cpus is not None else (os.cpu_count() or 2)
     return 2 if cpus >= 6 else 1
 

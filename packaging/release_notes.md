@@ -1,5 +1,22 @@
 ## Novidades nesta versão
 
+- **Uso do computador: "Leve" ou "Rápido"** (nova opção, embaixo de "Qualidade"). O **Leve** é o
+  padrão: analisa um vídeo por vez, usa no máximo um terço do processador (no seu, 4 de 12 núcleos),
+  com prioridade baixa, e a placa de vídeo decodifica um vídeo só. O PC fica folgado, mas a fila
+  demora mais (cerca de 2 a 2,5 vezes). O **Rápido** é o de antes: dois vídeos ao mesmo tempo, o
+  computador todo. O resultado de cada vídeo é o mesmo nos dois (há um teste que exige isso).
+- **Bans das lives de agosto** (SR 31/08 e SSG 30/08, bloco de bans do tamanho de novembro): 70 dos 72
+  certos na 0.14.6. Os dois que erravam:
+  - SR 31/08, Lair, Nosso ATK 3: DOK saía YIN. O molde de DOK tirado do HUD só valia no bloco de
+    junho; ele também acerta no de novembro (todas as leituras de DOK das fotos do SR passam a sair
+    DOK, e esse molde nem foi feito com fotos do SR). O de THO também passa a valer nos dois.
+  - SSG 30/08, Chalet, Deles ATK 1: BLI saía THE. BLI ganhou um molde tirado do HUD (das fotos do M80
+    30/06; testando no SSG com o molde feito só com o M80, o BLI sai certo).
+  - Nas fotos das 6 lives (as 4 de junho/novembro e as 2 de agosto) nenhuma leitura piorou e a LOS 01/11
+    continua com os 12 bans certos. **Analise de novo o SR 31/08 e o SSG 30/08.**
+
+### Versão 0.14.6
+
 - **Bans: CLA não sai mais JAG.** Na análise que você mandou com a 0.14.5, as 4 lives (C9 29/06, M80
   30/06, SR 30/06 e Falcons 05/11) tiveram 143 dos 144 bans certos, e os W/L não mudaram. O que
   errava era o CLA do SR 30/06 (Border, Nosso DEF 3): o emblema do JAG fica parecido com vários

@@ -93,8 +93,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    dois tamanhos (o das lives de novembro e um maior, com as colunas mais
    afastadas, o das lives de junho): cada tela é lida nos dois e vale o que
    ficar mais parecido. Ícones que o emblema confunde com outro (ACE/SLE,
-   THE/BLI, ECH/ROO, CAS/LES, VAL/ORY, CLA/JAG...) também têm um molde tirado do próprio HUD;
-   o molde feito só com telas de um tamanho do bloco só vale nesse tamanho.
+   THE/BLI, ECH/ROO, CAS/LES, VAL/ORY, CLA/JAG, BLI/THE, DOK/YIN...) também têm um molde
+   tirado do próprio HUD; o molde feito só com telas de um tamanho do bloco só vale nesse
+   tamanho, menos os de DOK e THO (feitos com lives de junho, acertam também nas de agosto).
    O HUD é procurado com uma referência tirada de uma live de novembro; nas de
    junho, uma segunda referência (média de telas de junho) dá a nota no mesmo
    lugar, com mínimo um pouco mais alto (0,65 em vez de 0,60).
@@ -377,9 +378,13 @@ necessário.
 1. Cole o link da live na tabela **Fila de vídeos** (ou clique em **Arquivo...**
    para um vídeo do computador). Para analisar vários, clique em
    **+ Adicionar vídeo** e cole o próximo link na linha nova; eles são
-   analisados em ordem (dá para adicionar mais enquanto a fila roda). Em PC com
-   6 núcleos ou mais, dois vídeos são analisados ao mesmo tempo e as linhas do
-   log levam o número do vídeo na fila (`[3] ...`).
+   analisados em ordem (dá para adicionar mais enquanto a fila roda).
+   **Uso do computador:** "Leve" (o padrão) analisa um vídeo por vez e usa no
+   máximo um terço do processador (12 núcleos: 4), com prioridade baixa: o PC
+   fica folgado, mas a fila demora mais (cerca de 2 a 2,5 vezes). "Rápido" usa o
+   computador todo: em PC com 6 núcleos ou mais, dois vídeos são analisados ao
+   mesmo tempo e as linhas do log levam o número do vídeo na fila (`[3] ...`).
+   O resultado de cada vídeo é o mesmo nos dois.
    Cada linha mostra a situação (na fila, baixando, analisando, pronto, erro) e
    pode ter seu próprio trecho (início/fim). Um vídeo com erro não para a fila:
    clique em "Erro" para ver o motivo.
@@ -512,7 +517,11 @@ rodada; use `--apagar-video` para não guardar.
   tempo** (cada um com o seu leitor de OCR): uma análise sozinha deixa boa parte
   do processador parada, e duas juntas terminam a fila ~1,5-2x mais rápido. Cada
   vídeo é analisado do mesmo jeito (há um teste que roda duas análises juntas e
-  exige o resultado idêntico ao da análise sozinha). No disco ficam no máximo 3
+  exige o resultado idêntico ao da análise sozinha). Isso é o modo "Rápido"; no
+  "Leve" (o padrão) vai um vídeo por vez, sem leitores auxiliares, o ffmpeg e o
+  OpenCV com 2 núcleos, o programa (e o ffmpeg) presos a um terço dos núcleos e
+  com prioridade abaixo do normal; há um teste que exige o gabarito congelado
+  também no modo leve. No disco ficam no máximo 3
   vídeos baixados ao mesmo tempo (2 em análise + o próximo). O log mostra o andamento do download (porcentagem, MB e
   velocidade) e os avisos de pedaço que o YouTube recusou. Download que fica
   5 minutos sem receber nada é interrompido e tentado de novo do jeito simples;
