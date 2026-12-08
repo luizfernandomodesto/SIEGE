@@ -678,6 +678,17 @@ def reveal_phase(match, t: float, not_before: float = -1e18) -> int | None:
     return phases[0] if len(phases) == 1 else None
 
 
+def remake_half(match) -> int | None:
+    """Tempo (1 ou 2) em que a partida deste mapa foi recriada; None sem remake. O jogo
+    recriado faz as fases de ban dele de novo, com a numeração dele (SSG 8/30, Villa: o
+    jogo novo refez só a 2ª metade, e a revelação do "round 1" dele trouxe outros bans
+    deles que a do round 7 de antes): daquele tempo em diante, a tela de revelação não
+    conta e valem os ícones do HUD."""
+    halves = [half_of(ev.round_no) for ev in list(match.rounds) + list(match.discarded)
+              if ev.round_no and any(note.startswith("REMAKE") for note in ev.notes)]
+    return min(halves) if halves else None
+
+
 def _map_starts(maps) -> list[float]:
     """Para cada mapa, o último banner do mapa anterior (revelações antes disso são de outro mapa)."""
     out, last = [], -1e18
@@ -697,9 +708,10 @@ def _revealed(match, reveals: list, not_before: float) -> tuple[dict, dict, dict
     (rounds 1 e 7) os dois nomes revelados valem nas duas vagas: a ordem é a dos
     ícones e, se eles não mostram, a das revelações (o 1º revelado na 1ª vaga)."""
     by_phase: dict[int, list] = defaultdict(list)
+    remade = remake_half(match)
     for r in reveals:
         phase = reveal_phase(match, r.t, not_before)
-        if phase is not None:
+        if phase is not None and (remade is None or half_of(phase) < remade):
             by_phase[phase].append(r)
     cells: dict[int, dict] = {1: defaultdict(Counter), 2: defaultdict(Counter)}
     sides: dict[int, dict] = {1: {True: 0.0, False: 0.0}, 2: {True: 0.0, False: 0.0}}
@@ -973,13 +985,23 @@ def attach_reveal_photos(maps, reveals: list, photos: list) -> None:
     """Fotos e linhas do bans/leitura.txt das telas de revelação, em cada mapa."""
     starts = _map_starts(maps)
     for match, not_before in zip(maps, starts):
-        _, _, by_phase = _revealed(match, reveals, not_before)
+        remade = remake_half(match)
+        by_phase: dict[int, list] = defaultdict(list)
+        for r in reveals:
+            phase = reveal_phase(match, r.t, not_before)
+            if phase is not None:
+                by_phase[phase].append(r)
         for phase in sorted(by_phase):
-            items = [r for r in reveals if reveal_phase(match, r.t, not_before) == phase]
+            items = by_phase[phase]
             ours = Counter(r.ours for r in items).most_common(2)
             theirs = Counter(r.theirs for r in items).most_common(2)
             fmt = lambda c: ", ".join(f"{n} ({k}x)" for n, k in c)  # noqa: E731
-            weak = "" if items and max(k for _, k in ours) >= REVEAL_MIN_READS else " (poucas leituras: não conta)"
+            if remade is not None and half_of(phase) >= remade:
+                weak = " (a partida foi recriada neste tempo: não conta, valem os ícones)"
+            elif max(k for _, k in ours) < REVEAL_MIN_READS:
+                weak = " (poucas leituras: não conta)"
+            else:
+                weak = ""
             match.ban_log.append(f"Mapa {match.number}, tela de revelação do round {phase} "
                                  f"({_clock(items[0].t)}): nosso {fmt(ours)}; deles {fmt(theirs)}{weak}")
     for t, kind, img in photos:

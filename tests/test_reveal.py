@@ -229,3 +229,46 @@ def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, r
     scan(VideoSource(path=path, title="revelação"), reader,
          Options(rescan=False, lobby=False, decode="full", bans=False), log=lambda *_: None, stats=off)
     assert off.reveals == [] and off.reveal_ocr == 0
+
+
+# ---------------------------------------------------------------- lives reais
+
+# Leituras gravadas pela 0.14.8 (``tests/data/bans_reais``): os 12 bans de cada mapa,
+# na ordem da planilha (Nosso DEF, Deles ATK, Nosso ATK, Deles DEF), que bateram com
+# a planilha de gabarito dos bans do analista: 72 de 72. As telas de revelação foram
+# achadas nos rounds 1, 4, 7 e 10 (uma tela por ban, uma depois da outra nos rounds 1 e 7).
+REAL_BANS = {
+    "sr_8_31": [  # Bank, Lair, Fortress
+        "KAI WAM THO ACE HIB YIN GLA HIB ACE KAI WAM SMO",
+        "WAM TAC AZA MON BB GLA SNA DEI DOK AZA MIR SMO",
+        "WAM SMO AZA SNA GLA ACE SNA DEI YIN AZA SMO WAM",
+    ],
+    "ssg_8_30": [  # Villa (remake na 2ª metade), Border (remake no round 12), Chalet
+        "WAM AZA MIR SNA HIB ACE HIB ACE SNA AZA WAM MIR",
+        "WAM SMO MIR SNA YIN GRIM SNA DEI TWI WAM AZA ELA",
+        "WAM AZA ELA BLI BB MON SNA DEI GLA AZA WAM MIR",
+    ],
+}
+
+
+@pytest.mark.parametrize("name", sorted(REAL_BANS))
+def test_real_lives_bans_with_the_reveal_screens(name):
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / f"{name}.json.gz")
+    assert len(data["revelacoes"]) > 200
+    maps = readings.replay(data)
+    assert [" ".join(m.bans.sheet_values()) for m in maps] == REAL_BANS[name]
+
+
+def test_after_a_remake_the_reveal_screens_of_that_half_do_not_count():
+    """SSG 8/30, Villa: o jogo novo refez só a 2ª metade; a revelação do "round 1" dele
+    (WAMAI | SOLID SNAKE, AZAMI | HIBANA) trouxe bans deles diferentes da do round 7 de
+    antes (ACE e SNA). Daquele tempo em diante valem os ícones; o 1º tempo continua."""
+    from r6rounds import readings
+
+    villa = readings.replay(readings.load(DATA / "bans_reais" / "ssg_8_30.json.gz"))[0]
+    assert bans.remake_half(villa) == 2
+    reveals = [Reveal.from_dict(d) for d in readings.load(DATA / "bans_reais" / "ssg_8_30.json.gz")["revelacoes"]]
+    cells, _, phases = bans._revealed(villa, reveals, -1e18)
+    assert set(phases) == {4} and not cells[2]

@@ -108,7 +108,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    que lado cada time baniu. A fase sai do banner de antes (a revelação que vem
    logo depois do banner do round 3 é a do round 4). No round 1 e no 7 (2 bans de
    cada time) os dois nomes revelados ficam nas 2 primeiras vagas, na ordem dos
-   ícones ou, se eles não mostram, na ordem em que foram revelados. O
+   ícones ou, se eles não mostram, na ordem em que foram revelados (nesses rounds
+   o jogo revela um ban de cada time por vez: duas telas seguidas). Num mapa com
+   remake, a revelação não conta do tempo em que a partida foi recriada em diante
+   (o jogo novo refaz as fases de ban, com a numeração dele): ali valem os ícones. O
    `bans/leitura.txt` tem uma linha por revelação lida, e a pasta `bans/` uma
    foto de cada (e de até 6 telas que pareciam revelação mas não deram dois nomes).
 

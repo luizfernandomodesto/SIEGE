@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Tela de revelação conferida nas lives de agosto.** Na análise do SR 31/08 e do SSG 30/08 que você
+  mandou (com a 0.14.8), os 72 bans bateram com o gabarito e os W/L não mudaram. A tela de revelação
+  foi achada nos rounds 1, 4, 7 e 10 de quase todos os mapas (502 leituras nas duas lives); nos
+  rounds 1 e 7 o jogo revela um ban de cada time por vez, em duas telas seguidas, e as duas são lidas.
+  Onde a revelação decidiu, os ícones do HUD davam o mesmo.
+- **Remake: a revelação não conta no tempo em que a partida foi recriada.** No SSG 30/08 (Villa) o
+  jogo novo refez só a 2ª metade, e a revelação do "round 1" dele trouxe bans deles diferentes da
+  do round 7 de antes (HIBANA em vez de ACE). Daquele tempo em diante valem os ícones (que acertaram);
+  o 1º tempo continua com a revelação. O resultado dessas duas lives não muda.
+- As leituras dessas duas lives viraram teste: toda versão nova tem que continuar dando os 72 bans.
+
+### Versão 0.14.8
+
 - **Bans: a tela de revelação vale muito mais que os ícones.** Quando aparece a tela com o nome do
   operador banido em letras grandes ("THERMITE ⊘ NO BAN", depois da fase de ban dos rounds 1, 4, 7 e
   10), o programa lê os dois nomes (o nosso ban à esquerda, o deles à direita) e cada leitura dela vale
