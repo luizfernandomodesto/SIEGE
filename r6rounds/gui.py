@@ -830,7 +830,7 @@ class App:
         if effort.light():
             self.log("Uso do computador: leve (1 vídeo por vez, menos núcleos, prioridade baixa). "
                      "Para terminar mais rápido, escolha \"Rápido\" antes de analisar.")
-        elif workers > 1:
+        if workers > 1:
             self.log(f"Analisando até {workers} vídeos ao mesmo tempo ({os.cpu_count()} núcleos no processador).")
         first: list[dict] = []
         sheets = threading.Lock()      # planilha geral: um vídeo de cada vez
