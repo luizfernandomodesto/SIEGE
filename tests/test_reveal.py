@@ -1,0 +1,231 @@
+"""Tela de revelação dos bans ("THERMITE ⊘ NO BAN"): leitura e peso na decisão.
+
+- ``revelacao_round10_clubhouse.png``: a tela que o analista mandou (610x336, uma
+  tela da grade): round 10 do Clubhouse, nós banimos THERMITE e eles não baniram.
+- ``sr_8_31_pronto_cinco_nomes.jpg``: a tela de "pronto" depois da escolha de
+  operador (SR 8/31), com os 5 operadores do time na mesma altura dos nomes.
+- ``m80_6_30_pronto_um_nome_de_cada_lado.jpg``: a mesma tela no M80 6/30, só com
+  GRIM e RAM em branco (um de cada lado do centro, os dois atacantes).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import pytest
+
+from r6rounds import bans, reveal
+from r6rounds.bans import ATK, CELLS, DEF, UNKNOWN, BanObs
+from r6rounds.reveal import NO_BAN, Reveal
+from r6rounds.rounds import MatchMap, RoundEvent
+
+DATA = Path(__file__).parent / "data"
+REVEAL_R10 = DATA / "revelacao_round10_clubhouse.png"
+READY_FIVE = DATA / "sr_8_31_pronto_cinco_nomes.jpg"
+READY_TWO = DATA / "m80_6_30_pronto_um_nome_de_cada_lado.jpg"
+
+
+@pytest.fixture(scope="module")
+def reader():
+    from r6rounds.banner import BannerReader
+    return BannerReader()
+
+
+def _tile(path: Path, width: int | None = None, quality: int = 90):
+    img = cv2.imread(str(path))
+    if width:
+        img = cv2.resize(img, (width, round(width * img.shape[0] / img.shape[1])), interpolation=cv2.INTER_AREA)
+    return cv2.imdecode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])[1], cv2.IMREAD_COLOR)
+
+
+# ---------------------------------------------------------------- leitura
+
+@pytest.mark.parametrize("width", [610, 416, 320])
+@pytest.mark.parametrize("quality", [90, 40])
+def test_reads_the_reveal_screen_at_grid_tile_sizes(reader, width, quality):
+    """1080p (~620 px por tela), 720p (~416) e telas menores; vídeo bem comprimido."""
+    found, candidate = reveal.read_reveal(reader, _tile(REVEAL_R10, width, quality), t=12.0, tile=3)
+    assert candidate
+    assert (found.ours, found.ours_side, found.theirs, found.theirs_side) == ("THE", ATK, NO_BAN, None)
+    assert (found.t, found.tile) == (12.0, 3)
+
+
+@pytest.mark.parametrize("path", [READY_FIVE, READY_TWO])
+def test_ready_screen_with_operator_names_is_not_a_reveal(reader, path):
+    """Nomes de operador na mesma altura, mas do próprio time: 5 numa fileira (não
+    passa no filtro) ou um de cada lado, os dois do mesmo lado do jogo (lidos, recusados)."""
+    found, _ = reveal.read_reveal(reader, _tile(path))
+    assert found is None
+    assert reveal.name_boxes(_tile(READY_FIVE)) is None
+
+
+def test_operator_names_become_the_answer_key_codes():
+    codes = {ATK: {"THE", "SNA"}, DEF: {"NOO", "JAG"}}
+    assert reveal.match_name("THERMITE") == ("THE", ATK)
+    assert reveal.match_name("THERMlTE") == ("THE", ATK)           # OCR troca I por l
+    assert reveal.match_name("NO BAN") == reveal.match_name("NOBAN") == (NO_BAN, None)
+    assert reveal.match_name("Jäger") == ("JAG", DEF)
+    assert reveal.match_name("TUBARÃO") == ("TUB", DEF)
+    assert reveal.match_name("NØKK") == ("NOK", ATK)
+    assert reveal.match_name("SOLID SNAKE") == ("SNA", ATK)
+    assert reveal.match_name("SENS") == ("SEN", ATK) and reveal.match_name("SENTRY") == ("SEN", DEF)
+    assert reveal.match_name("NOOR", codes) == ("NOO", DEF)          # operador novo: pela sigla do ícone
+    assert reveal.match_name("CAIT") is None and reveal.match_name("") is None
+
+
+def test_watch_reads_once_per_second_per_tile_and_keeps_photos(reader):
+    img = _tile(REVEAL_R10, 416)
+    watch = reveal.RevealWatch(reader)
+    for t in (100.0, 100.5, 101.0, 101.5, 102.0):
+        watch.look(t, 0, img)
+        watch.look(t, 1, img)
+    assert [(r.t, r.tile) for r in watch.reveals] == [(100.0, 0), (100.0, 1), (101.0, 0), (101.0, 1),
+                                                      (102.0, 0), (102.0, 1)]
+    assert [(t, kind) for t, kind, _ in watch.photos] == [(100.0, "lida")]
+
+
+# ---------------------------------------------------------------- decisão
+
+def _ev(round_no: int, t: float) -> RoundEvent:
+    return RoundEvent(t, t + 4, round_no, "W", "texto", 1.0)
+
+
+def _map(number: int = 1, t0: float = 0.0) -> MatchMap:
+    """12 rounds, um banner a cada 200 s."""
+    return MatchMap(number, [_ev(n, t0 + 200.0 * n) for n in range(1, 13)])
+
+
+def _obs(t: float, top_atk: bool, top: list[str], bottom: list[str]) -> BanObs:
+    """Uma leitura do HUD com a fileira de cima ``top`` (do lado ``top_atk``) e a de baixo ``bottom``."""
+    picks = {ATK: [], DEF: []}
+    for row, col in CELLS:
+        side = ATK if (row == 0) == top_atk else DEF
+        name = (top if row == 0 else bottom)[col]
+        picks[side].append([(name, 0.8)])
+        picks[ATK if side == DEF else DEF].append([("XXX", 0.5)])
+    return BanObs(t, 0, picks)
+
+
+def _second_half_obs(match: MatchMap, n: int, top: list[str], bottom: list[str]) -> list[BanObs]:
+    """``n`` leituras na escolha de operador do round 11 (2º tempo, com os 3 bans), nós defendendo."""
+    lo = match.rounds[9].t_start + bans.WINDOW_FROM_S
+    return [_obs(lo + 0.25 * i, True, top, bottom) for i in range(n)]
+
+
+def _reveals(t: float, ours: str, ours_side, theirs: str, theirs_side, n: int = 3) -> list[Reveal]:
+    return [Reveal(t + i, i % 5, ours, ours_side, theirs, theirs_side) for i in range(n)]
+
+
+def test_reveal_phase_comes_from_the_banner_before_it():
+    match = _map()
+    assert bans.reveal_phase(match, 200.0 * 3 + 20) == 4
+    assert bans.reveal_phase(match, 200.0 * 6 + 20) == 7
+    assert bans.reveal_phase(match, 200.0 * 9 + 20) == 10
+    assert bans.reveal_phase(match, 200.0 - 300) == 1            # antes do banner do round 1
+    assert bans.reveal_phase(match, 200.0 * 4 + 20) is None      # round 5: não tem ban
+    assert bans.reveal_phase(match, 200.0 * 3 + 160) is None     # longe demais do banner
+    assert bans.reveal_phase(match, 200.0 - 300, not_before=-50.0) is None   # é do mapa anterior
+    missing = MatchMap(1, [ev for ev in _map().rounds if ev.round_no != 4])
+    assert bans.reveal_phase(missing, 200.0 * 3 + 20) == 4      # banner do round 4 não lido
+
+
+def test_reveal_outweighs_many_hud_reads():
+    """O ícone do 3º ban (round 10) leu GLA 12 vezes; a tela de revelação, THERMITE em 3."""
+    match = _map()
+    hud = _second_half_obs(match, 12, ["SNA", "DEI", "GLA"], ["AZA", "MIR", "SMO"])
+    without = bans.decide(match, hud)
+    assert without.values[6:] == ["SNA", "DEI", "GLA", "AZA", "MIR", "SMO"]
+    reveals = _reveals(200.0 * 9 + 20, "THE", ATK, NO_BAN, None)
+    result = bans.decide(match, hud, reveals)
+    assert result.values[6:] == ["SNA", "DEI", "THE", "AZA", "MIR", NO_BAN]
+    assert result.votes[8] == 3 and result.votes[11] == 3
+    assert "Nosso ATK 3: THE pela tela de revelação (os ícones davam GLA)" in result.notes
+    assert "Deles DEF 3: - pela tela de revelação (os ícones davam SMO)" in result.notes
+
+
+def test_a_single_reveal_read_does_not_count():
+    match = _map()
+    hud = _second_half_obs(match, 12, ["SNA", "DEI", "GLA"], ["AZA", "MIR", "SMO"])
+    result = bans.decide(match, hud, _reveals(200.0 * 9 + 20, "THE", ATK, NO_BAN, None, n=1))
+    assert result.values[6:] == ["SNA", "DEI", "GLA", "AZA", "MIR", "SMO"]
+
+
+def test_reveal_alone_gives_the_sides_and_its_bans():
+    """Sem nenhuma leitura do HUD: a revelação do round 4 diz quem bane o quê no 1º tempo."""
+    match = _map()
+    result = bans.decide(match, [], _reveals(200.0 * 3 + 20, "MIR", DEF, "THE", ATK))
+    assert result.we_defended_first is False                    # banimos um defensor: atacamos no 1º tempo
+    assert result.values[:6] == [UNKNOWN, UNKNOWN, "MIR", UNKNOWN, UNKNOWN, "THE"]
+    assert result.by_side()["nosso_def"] == [UNKNOWN, UNKNOWN, "MIR"]
+    assert result.by_side()["nosso_atk"] == [UNKNOWN] * 3      # o 2º tempo não foi visto
+
+
+def test_reveal_of_the_wrong_side_for_the_row_is_ignored():
+    """Um nome que não é do lado que a fileira bane naquele tempo não entra na vaga
+    (aqui os ícones decidem os lados: muitas leituras contra uma revelação com 2)."""
+    match = _map()
+    hud = _second_half_obs(match, 100, ["SNA", "DEI", "GLA"], ["AZA", "MIR", "SMO"])
+    result = bans.decide(match, hud, _reveals(200.0 * 9 + 20, "MIR", DEF, "THE", ATK, n=2))
+    assert result.values[6:] == ["SNA", "DEI", "GLA", "AZA", "MIR", "SMO"]
+
+
+def test_two_ban_phase_keeps_the_hud_order_or_the_reveal_order():
+    """Round 7 (2 bans de cada time): os dois nomes revelados entram nas 2 primeiras vagas;
+    a ordem é a dos ícones quando eles mostram, senão a das revelações."""
+    match = _map()
+    t = 200.0 * 6 + 20
+    reveals = _reveals(t, "ACE", ATK, "MIR", DEF) + _reveals(t + 10, "THE", ATK, "KAI", DEF)
+    alone = bans.decide(match, [], reveals)
+    assert alone.values[6:8] == ["ACE", "THE"] and alone.values[9:11] == ["MIR", "KAI"]
+    hud = _second_half_obs(match, 20, ["THE", "ACE", "GLA"], ["KAI", "MIR", "SMO"])
+    both = bans.decide(match, hud, reveals)
+    assert both.values[6:] == ["THE", "ACE", "GLA", "KAI", "MIR", "SMO"]
+    wrong = _second_half_obs(match, 20, ["THE", "ZOF", "GLA"], ["KAI", "LES", "SMO"])
+    fixed = bans.decide(match, wrong, reveals)
+    assert fixed.values[6:] == ["THE", "ACE", "GLA", "KAI", "MIR", "SMO"]
+
+
+def test_reveals_are_split_between_maps_and_saved_with_the_readings():
+    first, second = _map(1, 0.0), _map(2, 3000.0)
+    reveals = _reveals(3000.0 + 200.0 * 3 + 20, "THE", ATK, "MIR", DEF)
+    bans.decide_all([first, second], [], reveals)
+    assert not first.bans.found
+    assert second.bans.values[2] == "THE" and second.bans.values[5] == "MIR"
+    # o mesmo que vai para o leituras.json.gz (e volta ao refazer a conta)
+    assert [Reveal.from_dict(r.to_dict()) for r in reveals] == reveals
+
+
+def test_reveal_photos_and_log_go_to_the_map(reader):
+    match = _map()
+    img = _tile(REVEAL_R10, 416)
+    reveals = _reveals(200.0 * 9 + 20, "THE", ATK, NO_BAN, None)
+    bans.attach_reveal_photos([match], reveals, [(200.0 * 9 + 20, "lida", img), (50.0, "nao_lida", img)])
+    assert [name for name, _ in match.ban_shots] == ["revelacao_mapa1_round10_01820s.jpg",
+                                                     "revelacao_nao_lida_00050s.jpg"]
+    [line] = match.ban_log
+    assert line.startswith("Mapa 1, tela de revelação do round 10 (30:20): nosso THE (3x); deles - (3x)")
+
+
+# ---------------------------------------------------------------- varredura
+
+def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, reader):
+    """A procura vai junto com a varredura principal (os mesmos quadros)."""
+    from r6rounds.analyze import Options, ScanStats, scan
+    from r6rounds.video import VideoSource
+
+    img = cv2.resize(cv2.imread(str(REVEAL_R10)), (1280, 704))
+    path = tmp_path / "revelacao.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 2.0, (1280, 704))
+    for _ in range(8):
+        out.write(img)
+    out.release()
+    stats = ScanStats()
+    scan(VideoSource(path=path, title="revelação"), reader, Options(rescan=False, lobby=False, decode="full"),
+         log=lambda *_: None, stats=stats)
+    assert len(stats.reveals) >= 2
+    assert {(r.ours, r.theirs) for r in stats.reveals} == {("THE", NO_BAN)}
+    off = ScanStats()
+    scan(VideoSource(path=path, title="revelação"), reader,
+         Options(rescan=False, lobby=False, decode="full", bans=False), log=lambda *_: None, stats=off)
+    assert off.reveals == [] and off.reveal_ocr == 0

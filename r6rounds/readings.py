@@ -79,7 +79,10 @@ def replay(data: dict) -> list[MatchMap]:
     # "inicio" (onde a análise começou) só existe a partir da 0.13.7: antes, do começo do vídeo
     maps = build_rounds(detections, scores, max_rounds=data["max_rounds"], lobbies=data["lobbies"],
                         in_lobby=data.get("lobby_com_banner"), start=data.get("inicio", 0.0))
-    # "bans" só existe a partir da 0.14.0
+    # "bans" só existe a partir da 0.14.0; "revelacoes" (tela de revelação dos bans), da 0.14.8
     if "bans" in data:
-        decide_all(maps, [BanObs.from_dict(d) for d in data["bans"]])
+        from .reveal import Reveal
+
+        decide_all(maps, [BanObs.from_dict(d) for d in data["bans"]],
+                   [Reveal.from_dict(d) for d in data.get("revelacoes", [])])
     return maps

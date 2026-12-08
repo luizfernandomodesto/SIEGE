@@ -24,6 +24,10 @@ Só entram telas com o HUD no tamanho normal: quem diminui a área do HUD nas
 configurações do jogo fica com ícones ainda menores e fora de proporção, que
 não dá para ler direito.
 
+Quando a tela de revelação do ban aparece (o nome do operador em letras
+grandes, ``reveal.py``), ela pesa muito mais que os ícones: cada leitura dela
+vale ``REVEAL_WEIGHT`` leituras do HUD.
+
 Esta passada vem depois da montagem dos rounds e não muda nada nela.
 """
 
@@ -36,6 +40,9 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+from .reveal import MIN_READS as REVEAL_MIN_READS
+from .reveal import REVEAL_WEIGHT
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 ICONS_DIR = ASSETS / "operadores"
@@ -580,18 +587,33 @@ def _side_evidence(items: list[tuple[int, BanObs]]) -> dict[bool, float]:
 class _Votes:
     count: Counter = field(default_factory=Counter)      # sigla -> leituras em que foi a melhor
     score: Counter = field(default_factory=Counter)      # sigla -> soma das notas (desempate)
+    reveal: Counter = field(default_factory=Counter)     # sigla -> leituras da tela de revelação
 
-    def ranking(self) -> list[tuple[str, int]]:
+    def weight(self, name: str) -> float:
+        return self.count[name] + REVEAL_WEIGHT * self.reveal[name]
+
+    def ranking(self) -> list[tuple[str, float]]:
+        """(sigla, peso), do maior para o menor; sem tela de revelação, o peso são as leituras."""
+        names = sorted(set(self.count) | set(self.reveal), key=lambda n: (-self.weight(n), -self.score[n], n))
+        return [(n, self.weight(n)) for n in names]
+
+    def reads(self, name: str) -> int:
+        """Leituras (do HUD e da tela de revelação) de uma sigla."""
+        return self.count[name] + round(self.reveal[name])
+
+    def hud_top(self) -> str | None:
         names = sorted(self.count, key=lambda n: (-self.count[n], -self.score[n], n))
-        return [(n, self.count[n]) for n in names]
+        return names[0] if names else None
 
     @property
     def total(self) -> int:
-        return sum(self.count.values())
+        return sum(self.count.values()) + round(sum(self.reveal.values()))
 
 
-def _cell_votes(items: list[tuple[int, BanObs]], half: int, top_atk: bool) -> dict[int, _Votes]:
-    """Votos de cada vaga (índice em CELLS)."""
+def _cell_votes(items: list[tuple[int, BanObs]], half: int, top_atk: bool,
+                revealed: dict | None = None) -> dict[int, _Votes]:
+    """Votos de cada vaga (índice em CELLS). ``revealed``: (fileira, coluna) ->
+    {(sigla, lado): leituras} da tela de revelação neste tempo."""
     votes: dict[int, _Votes] = defaultdict(_Votes)
     for round_no, obs in items:
         if obs.quality(top_atk) < QUALITY_MIN:
@@ -602,7 +624,105 @@ def _cell_votes(items: list[tuple[int, BanObs]], half: int, top_atk: bool) -> di
             name, score = obs.best(i, obs.side_of(row, top_atk))
             votes[i].count[name] += 1
             votes[i].score[name] += score
+    for (row, col), names in (revealed or {}).items():
+        side = ATK if (row == 0) == top_atk else DEF
+        for (name, name_side), reads in names.items():
+            if name_side in (None, side):         # nome do lado que essa fileira bane neste tempo
+                votes[CELLS.index((row, col))].reveal[name] += reads
     return votes
+
+
+# --------------------------------------------------------------------------
+# Tela de revelação (reveal.py)
+# --------------------------------------------------------------------------
+
+BAN_PHASES = (1, 4, 7, 10)
+# Vagas de cada fase: no round 1 (e no 7) os 2 primeiros bans de cada time; no 4 (e no 10), o 3º.
+PHASE_COLS = {1: (0, 1), 4: (2,), 7: (0, 1), 10: (2,)}
+# A revelação da fase N vem logo depois do banner do round N-1 (fim do round,
+# placar, fase de ban): até tanto depois dele. A do round 1, até tanto antes do
+# banner do round 1 (escolha de operador, preparação e o round inteiro).
+REVEAL_AFTER_BANNER_S = 150.0
+REVEAL_BEFORE_ROUND1_S = 600.0
+# Na decisão dos lados (quem bane atacantes em cada tempo), cada leitura da tela de
+# revelação vale isso (as do HUD valem a diferença de nota, ~0,1-0,3 cada).
+REVEAL_SIDE_WEIGHT = 5.0
+# Fases de 2 bans: desempate pela ordem das revelações (em leituras; uma leitura do
+# HUD a mais numa das vagas já decide a ordem).
+REVEAL_ORDER_BONUS = 0.05
+
+
+def _banners(match) -> list[tuple[float, int]]:
+    return sorted((ev.t_start, ev.round_no) for ev in match.rounds
+                  if not ev.placeholder and not ev.before_recording and ev.round_no is not None)
+
+
+def reveal_phase(match, t: float, not_before: float = -1e18) -> int | None:
+    """Fase de ban (round 1, 4, 7 ou 10) de uma tela de revelação vista no
+    segundo ``t``, se ela é deste mapa; ``not_before``: o fim do mapa anterior."""
+    banners = _banners(match)
+    if not banners or t <= not_before:
+        return None
+    before = [(bt, n) for bt, n in banners if bt <= t]
+    after = [(bt, n) for bt, n in banners if bt > t]
+    if before:
+        prev_t, prev_n = before[-1]
+        if t - prev_t > REVEAL_AFTER_BANNER_S:
+            return None
+    else:
+        prev_n = 0
+        if after[0][0] - t > REVEAL_BEFORE_ROUND1_S:
+            return None
+    next_n = after[0][1] if after else 12
+    phases = [n for n in BAN_PHASES if prev_n < n <= next_n]
+    return phases[0] if len(phases) == 1 else None
+
+
+def _map_starts(maps) -> list[float]:
+    """Para cada mapa, o último banner do mapa anterior (revelações antes disso são de outro mapa)."""
+    out, last = [], -1e18
+    for match in maps:
+        out.append(last)
+        banners = _banners(match)
+        if banners:
+            last = banners[-1][0]
+    return out
+
+
+def _revealed(match, reveals: list, not_before: float) -> tuple[dict, dict, dict]:
+    """Da tela de revelação, para um mapa: (tempo -> (fileira, coluna) -> {(sigla, lado):
+    leituras}, tempo -> {fileira de cima bane atacantes?: peso}, fase -> leituras).
+
+    Só valem nomes lidos pelo menos ``reveal.MIN_READS`` vezes. Nas fases de 2 bans
+    (rounds 1 e 7) os dois nomes revelados valem nas duas vagas: a ordem é a dos
+    ícones e, se eles não mostram, a das revelações (o 1º revelado na 1ª vaga)."""
+    by_phase: dict[int, list] = defaultdict(list)
+    for r in reveals:
+        phase = reveal_phase(match, r.t, not_before)
+        if phase is not None:
+            by_phase[phase].append(r)
+    cells: dict[int, dict] = {1: defaultdict(Counter), 2: defaultdict(Counter)}
+    sides: dict[int, dict] = {1: {True: 0.0, False: 0.0}, 2: {True: 0.0, False: 0.0}}
+    for phase, items in by_phase.items():
+        half = half_of(phase)
+        cols = PHASE_COLS[phase]
+        for row in (0, 1):
+            reads: Counter = Counter()
+            first: dict = {}
+            for r in sorted(items, key=lambda r: r.t):
+                key = (r.ours, r.ours_side) if row == 0 else (r.theirs, r.theirs_side)
+                reads[key] += 1
+                first.setdefault(key, r.t)
+            names = [k for k, n in reads.most_common(len(cols)) if n >= REVEAL_MIN_READS]
+            names.sort(key=lambda k: first[k])
+            for k, key in enumerate(names):
+                for c, col in enumerate(cols):
+                    cells[half][(row, col)][key] += reads[key] + (REVEAL_ORDER_BONUS if c == k else 0.0)
+                name, side = key
+                if side is not None:
+                    # nossa fileira (0) com um atacante = fileira de cima bane atacantes
+                    sides[half][(side == ATK) == (row == 0)] += REVEAL_SIDE_WEIGHT * reads[key]
+    return cells, sides, {phase: len(items) for phase, items in by_phase.items()}
 
 
 def _pick_row(rankings: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
@@ -622,31 +742,42 @@ def _pick_row(rankings: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
     return [c if c is not None else (UNKNOWN, 0) for c in chosen]
 
 
-def decide(match, observations: list[BanObs]) -> MapBans:
-    """Os 12 bans de um mapa a partir das leituras (mesma conta ao vivo e ao refazer das leituras gravadas)."""
+def decide(match, observations: list[BanObs], reveals: list | None = None,
+           not_before: float = -1e18) -> MapBans:
+    """Os 12 bans de um mapa a partir das leituras (mesma conta ao vivo e ao refazer das
+    leituras gravadas). ``reveals``: telas de revelação lidas (``reveal.Reveal``), que
+    pesam muito mais que os ícones; ``not_before``: o fim do mapa anterior."""
     by_half = _assign(match, observations)
+    revealed, reveal_sides, _ = _revealed(match, reveals or [], not_before)
     ev1, ev2 = _side_evidence(by_half[1]), _side_evidence(by_half[2])
     # fileira de cima com atacantes no 1º tempo = nós defendemos (e banimos atacantes)
-    score_def_first = ev1[True] + ev2[False]
-    score_atk_first = ev1[False] + ev2[True]
+    score_def_first = ev1[True] + ev2[False] + reveal_sides[1][True] + reveal_sides[2][False]
+    score_atk_first = ev1[False] + ev2[True] + reveal_sides[1][False] + reveal_sides[2][True]
     if score_def_first == score_atk_first:
         return empty_bans()
     we_defended_first = score_def_first > score_atk_first
     values, votes, notes = [], [], []
     for half in (1, 2):
         top_atk = we_defended_first if half == 1 else not we_defended_first
-        cell_votes = _cell_votes(by_half[half], half, top_atk)
+        cell_votes = _cell_votes(by_half[half], half, top_atk, revealed[half])
         for row in (0, 1):
             idx = [CELLS.index((row, col)) for col in range(3)]
             picks = _pick_row([cell_votes[i].ranking() for i in idx])
-            for (name, n), i in zip(picks, idx):
-                total = cell_votes[i].total
-                label = _group_label(half, row, we_defended_first)
-                if n and n < MIN_VOTES:
-                    notes.append(f"{label} {CELLS[i][1] + 1}: só {n} leitura(s) ({name}), fica ?")
+            for (name, _), i in zip(picks, idx):
+                cell = cell_votes[i]
+                n, total = cell.reads(name) if name != UNKNOWN else 0, cell.total
+                label = f"{_group_label(half, row, we_defended_first)} {CELLS[i][1] + 1}"
+                if name != UNKNOWN and cell.reveal[name]:
+                    hud = cell.hud_top()
+                    if hud is None:
+                        notes.append(f"{label}: {name} pela tela de revelação")
+                    elif hud != name:
+                        notes.append(f"{label}: {name} pela tela de revelação (os ícones davam {hud})")
+                elif n and n < MIN_VOTES:
+                    notes.append(f"{label}: só {n} leitura(s) ({name}), fica ?")
                     name = UNKNOWN
                 elif n and n / total < 0.5:
-                    notes.append(f"{label} {CELLS[i][1] + 1}: {name} em só {n} de {total} leituras")
+                    notes.append(f"{label}: {name} em só {n} de {total} leituras")
                 values.append(name)
                 votes.append(n)
     return MapBans(values, we_defended_first, votes, notes)
@@ -832,7 +963,31 @@ class _Look:
         return out
 
 
-def decide_all(maps, observations: list[BanObs]) -> None:
+def decide_all(maps, observations: list[BanObs], reveals: list | None = None) -> None:
     """Põe em cada mapa os bans decididos pelas leituras (``match.bans``)."""
-    for match in maps:
-        match.bans = decide(match, observations)
+    for match, not_before in zip(maps, _map_starts(maps)):
+        match.bans = decide(match, observations, reveals, not_before)
+
+
+def attach_reveal_photos(maps, reveals: list, photos: list) -> None:
+    """Fotos e linhas do bans/leitura.txt das telas de revelação, em cada mapa."""
+    starts = _map_starts(maps)
+    for match, not_before in zip(maps, starts):
+        _, _, by_phase = _revealed(match, reveals, not_before)
+        for phase in sorted(by_phase):
+            items = [r for r in reveals if reveal_phase(match, r.t, not_before) == phase]
+            ours = Counter(r.ours for r in items).most_common(2)
+            theirs = Counter(r.theirs for r in items).most_common(2)
+            fmt = lambda c: ", ".join(f"{n} ({k}x)" for n, k in c)  # noqa: E731
+            weak = "" if items and max(k for _, k in ours) >= REVEAL_MIN_READS else " (poucas leituras: não conta)"
+            match.ban_log.append(f"Mapa {match.number}, tela de revelação do round {phase} "
+                                 f"({_clock(items[0].t)}): nosso {fmt(ours)}; deles {fmt(theirs)}{weak}")
+    for t, kind, img in photos:
+        found = next(((m, reveal_phase(m, t, nb)) for m, nb in zip(maps, starts)
+                      if reveal_phase(m, t, nb) is not None), None)
+        if kind == "lida" and found is not None:
+            match, phase = found
+            match.ban_shots.append((f"revelacao_mapa{match.number}_round{phase:02d}_{int(t):05d}s.jpg", img))
+        elif maps:
+            match = next((m for m in maps if _banners(m) and _banners(m)[-1][0] >= t), maps[-1])
+            match.ban_shots.append((f"revelacao_{kind}_{int(t):05d}s.jpg", img))

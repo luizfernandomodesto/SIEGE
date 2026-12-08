@@ -662,7 +662,8 @@ def _write_ban_shots(maps: list[MatchMap], folder: Path) -> None:
     folder.mkdir(exist_ok=True)
     head = ("Escolhas de operador examinadas atrás dos bans (uma por linha). \"Telas\": quantas telas "
             "de cada tamanho por quadro; \"melhor HUD\": o quanto o placar com os bans mais pareceu com o "
-            "de referência (de 0 a 1).")
+            "de referência (de 0 a 1). \"Tela de revelação\": o nome do operador banido em letras grandes, "
+            "lido depois da fase de ban (cada leitura vale 10 dos ícones).")
     (folder / BAN_LOG_FILE).write_text(head + "\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
     for m in maps:
         for name, img in m.ban_shots:

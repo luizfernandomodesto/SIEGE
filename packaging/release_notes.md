@@ -1,5 +1,24 @@
 ## Novidades nesta versão
 
+- **Bans: a tela de revelação vale muito mais que os ícones.** Quando aparece a tela com o nome do
+  operador banido em letras grandes ("THERMITE ⊘ NO BAN", depois da fase de ban dos rounds 1, 4, 7 e
+  10), o programa lê os dois nomes (o nosso ban à esquerda, o deles à direita) e cada leitura dela vale
+  10 leituras dos ícones pequenos do HUD. Ela também decide de que lado cada time baniu.
+  - É procurada na mesma passada que acha os banners: nenhum quadro do vídeo a mais é decodificado.
+    Um filtro rápido (dois nomes em branco na mesma linha, um de cada lado) e, só quando ele passa, o
+    OCR dos dois nomes.
+  - Só vale com os dois lados reconhecidos (um atacante e um defensor, ou "NO BAN") e em pelo menos 2
+    quadros/telas. A tela de "pronto" depois da escolha de operador, que tem nomes na mesma altura,
+    não passa (testado nas fotos de todas as lives que você mandou: nenhuma revelação falsa).
+  - Testado com a sua imagem do Clubhouse (round 10, THERMITE e NO BAN) no tamanho de uma tela de
+    live em 1080p, em 720p e menor, com o vídeo bem comprimido: lê certo em todos.
+  - Nos rounds 1 e 7 (2 bans de cada time) só vi a revelação de um ban por vez, a do round 10. Se a
+    desses rounds mostrar dois nomes de cada lado ao mesmo tempo, ela ainda não é lida: a pasta `bans`
+    guarda uma foto de cada revelação lida e de até 6 telas que pareciam revelação mas não deram dois
+    nomes. Mande o zip que eu ajusto.
+
+### Versão 0.14.7
+
 - **Uso do computador: "Leve" ou "Rápido"** (nova opção, embaixo de "Qualidade"). O **Leve** é o
   padrão: analisa um vídeo por vez, usa no máximo um terço do processador (no seu, 4 de 12 núcleos),
   com prioridade baixa, e a placa de vídeo decodifica um vídeo só. O PC fica folgado, mas a fila

@@ -99,6 +99,18 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    O HUD é procurado com uma referência tirada de uma live de novembro; nas de
    junho, uma segunda referência (média de telas de junho) dá a nota no mesmo
    lugar, com mínimo um pouco mais alto (0,65 em vez de 0,60).
+   **Tela de revelação do ban** ("THERMITE ⊘ NO BAN", o nome em letras grandes
+   logo depois da fase de ban dos rounds 1, 4, 7 e 10; à esquerda o nosso ban, à
+   direita o deles): é procurada durante a varredura principal (nenhum quadro a
+   mais) e lida com OCR. Só vale com os dois lados reconhecidos (nome de operador
+   ou "NO BAN", um atacante e um defensor) e lida em pelo menos 2 quadros/telas;
+   aí **cada leitura dela vale 10 leituras dos ícones**, e ela também decide de
+   que lado cada time baniu. A fase sai do banner de antes (a revelação que vem
+   logo depois do banner do round 3 é a do round 4). No round 1 e no 7 (2 bans de
+   cada time) os dois nomes revelados ficam nas 2 primeiras vagas, na ordem dos
+   ícones ou, se eles não mostram, na ordem em que foram revelados. O
+   `bans/leitura.txt` tem uma linha por revelação lida, e a pasta `bans/` uma
+   foto de cada (e de até 6 telas que pareciam revelação mas não deram dois nomes).
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo
@@ -473,7 +485,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `relatorio.html` | Os bans de cada mapa (por tempo, nosso e deles) e a tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |
 | `rounds.csv` | Tudo em planilha (abre direto no Excel): mapa, round, placar, momento, link, como foi decidido |
 | `banners/` | Recorte do banner de cada round |
-| `bans/` | O que o programa viu atrás dos bans: `leitura.txt` (uma linha por escolha de operador examinada: tamanho das telas, o quanto o HUD pareceu com o de referência, quantas leituras) e fotos do vídeo inteiro nas 2 primeiras escolhas de operador de cada tempo. Se os bans de uma live falharem, mande o zip com esta pasta |
+| `bans/` | O que o programa viu atrás dos bans: `leitura.txt` (uma linha por escolha de operador examinada: tamanho das telas, o quanto o HUD pareceu com o de referência, quantas leituras; e uma por tela de revelação lida) e fotos do vídeo inteiro nas 2 primeiras escolhas de operador de cada tempo, mais uma foto de cada tela de revelação (`revelacao_...jpg`). Se os bans de uma live falharem, mande o zip com esta pasta |
 | `leituras.json.gz` | O que a análise leu (cada banner, placar, lobby e ícone de ban). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
 | `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 

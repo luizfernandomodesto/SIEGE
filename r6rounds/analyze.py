@@ -108,6 +108,10 @@ class ScanStats:
     t_rescan: float = 0.0
     t_bans: float = 0.0
     ban_windows: int = 0      # escolhas de operador lidas atrás dos bans
+    # Telas de revelação dos bans achadas na varredura (reveal.Reveal) e fotos delas.
+    reveals: list = field(default_factory=list)
+    reveal_photos: list = field(default_factory=list)
+    reveal_ocr: int = 0
     t_total: float = 0.0
     # Entradas da montagem dos rounds (para leituras.json.gz; ver readings.py).
     readings: dict | None = None
@@ -355,6 +359,7 @@ def scan(
     continuous = max(INTRO_CONTINUOUS_S, 1.6 / fps)
     progress = Progress(start, end, "varredura", log, callback=on_progress)
     ocr = ParallelOcr(reader, ocr_helpers())
+    watch = _reveal_watch(reader) if opts.bans else None
     try:
         for t, frame in iter_frames(source.path, fps, start=start, end=opts.end, max_height=opts.max_height,
                                     keyframes_only=keyframes_only):
@@ -364,10 +369,12 @@ def scan(
             stats.tiles_seen[len(tiles)] += 1
             window, windows_without_score, last_intro_t = _scan_frame(
                 t, frame, tiles, fps, window, windows_without_score, last_intro_t, intro_seen, same, continuous,
-                ocr, reader, opts, stats, detections, scores)
+                ocr, reader, opts, stats, detections, scores, watch)
             progress.update(t, len(detections), f"  placares: {len(scores)}  telas: {len(tiles)}")
     finally:
         ocr.close()
+    if watch is not None:
+        stats.reveals, stats.reveal_photos, stats.reveal_ocr = watch.reveals, watch.photos, watch.ocr
 
     if tracker is not None:
         stats.layout_changes = tracker.changes
@@ -376,10 +383,21 @@ def scan(
                         on_progress)
 
 
+def _reveal_watch(reader):
+    """Procura da tela de revelação dos bans durante a varredura (só observa)."""
+    from .bans import operator_sides
+    from .reveal import RevealWatch
+
+    sides = operator_sides()
+    codes = {side: {c for c, s in sides.items() if side in s} for side in ("atk", "def")}
+    return RevealWatch(reader, codes)
+
+
 def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_t, intro_seen, same, continuous,
-                ocr, reader, opts, stats, detections, scores):
+                ocr, reader, opts, stats, detections, scores, watch=None):
     """Um quadro da varredura: decide tela por tela o que ler (banner, tela entre
-    rounds, placar). Devolve o estado que passa para o quadro seguinte."""
+    rounds, placar). Devolve o estado que passa para o quadro seguinte. ``watch``
+    procura a tela de revelação dos bans; não muda nenhuma decisão."""
     if window is not None and t - window.last_banner > NEW_ROUND_AFTER_S and t - window.start > SCORE_WATCH_S:
         windows_without_score = 0 if window.scores else windows_without_score + 1
         window = None
@@ -393,6 +411,8 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
         small = img.shape[0] < 40 or img.shape[1] < 60
         glyphs = 0 if small else aligned_white_glyphs(img)
         crops.append((tile, img, small, glyphs >= MIN_ALIGNED_GLYPHS, glyphs))
+        if watch is not None and not small:
+            watch.look(t, tile.id, img)
     # Telas que, pelo estado no começo do quadro, vão precisar de OCR: começam a
     # ser lidas juntas (ParallelOcr). As decisões abaixo continuam as de sempre.
     prepared: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -507,18 +527,22 @@ def read_bans(source: VideoSource, opts: Options, keyframes_only: bool, maps: li
     """Operadores banidos de cada mapa (``match.bans``), depois da montagem dos
     rounds: não muda nenhum resultado de round. As leituras vão para
     ``stats.readings["bans"]`` (leituras.json.gz), para refazer a conta sem o vídeo."""
-    from .bans import BanSearch, decide_all
+    from .bans import BanSearch, attach_reveal_photos, decide_all
 
     log("Lendo os operadores banidos (ícones do HUD na escolha de operador)...")
     search = BanSearch(source.path, fps=min(opts.fps, 2.0), max_height=opts.max_height,
                        keyframes_only=keyframes_only, make_tracker=lambda frame: _make_tracker(source, opts, frame),
                        log=log, on_progress=on_progress)
     observations = search.run(maps)
-    decide_all(maps, observations)
+    decide_all(maps, observations, stats.reveals)
+    attach_reveal_photos(maps, stats.reveals, stats.reveal_photos)
     stats.t_bans += search.seconds
     stats.ban_windows += search.windows_read
     if stats.readings is not None:
         stats.readings["bans"] = [o.to_dict() for o in observations]
+        stats.readings["revelacoes"] = [r.to_dict() for r in stats.reveals]
+    if stats.reveals:
+        log(f"  telas de revelação dos bans: {len(stats.reveals)} leitura(s)")
     for match in maps:
         log(f"  Mapa {match.number}: {match.bans.text()}")
 
