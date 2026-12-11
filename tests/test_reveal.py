@@ -144,6 +144,17 @@ def test_reveal_outweighs_many_hud_reads():
     assert "Deles DEF 3: - pela tela de revelação (os ícones davam SMO)" in result.notes
 
 
+def test_revealed_name_wins_against_any_number_of_hud_reads():
+    """TL 11/1, Kafe (0.14.8): o 3º ban deles foi revelado PULSE 11 vezes, e os ícones
+    leram ROOK 146 vezes (o PULSE nunca); com 10 leituras do HUD por leitura da
+    revelação, o ROOK ganhava. O nome revelado ganha, por mais ícones que haja contra."""
+    match = _map()
+    hud = _second_half_obs(match, 400, ["SNA", "DEI", "GLA"], ["AZA", "MIR", "ROO"])
+    result = bans.decide(match, hud, _reveals(200.0 * 9 + 20, "THE", ATK, "PUL", DEF, n=2))
+    assert result.values[6:] == ["SNA", "DEI", "THE", "AZA", "MIR", "PUL"]
+    assert "Deles DEF 3: PUL pela tela de revelação (os ícones davam ROO)" in result.notes
+
+
 def test_a_single_reveal_read_does_not_count():
     match = _map()
     hud = _second_half_obs(match, 12, ["SNA", "DEI", "GLA"], ["AZA", "MIR", "SMO"])
@@ -234,10 +245,51 @@ def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, r
 # ---------------------------------------------------------------- lives reais
 
 # Leituras gravadas pela 0.14.8 (``tests/data/bans_reais``): os 12 bans de cada mapa,
-# na ordem da planilha (Nosso DEF, Deles ATK, Nosso ATK, Deles DEF), que bateram com
-# a planilha de gabarito dos bans do analista: 72 de 72. As telas de revelação foram
+# na ordem da planilha (Nosso DEF, Deles ATK, Nosso ATK, Deles DEF), iguais à planilha
+# de gabarito dos bans do analista. Agosto: 72 de 72. As telas de revelação foram
 # achadas nos rounds 1, 4, 7 e 10 (uma tela por ban, uma depois da outra nos rounds 1 e 7).
+# Novembro: 8 lives certas; no TL 11/1 (Kafe) a 0.14.8 deu ROO no lugar do PUL revelado
+# (146 leituras erradas dos ícones contra 11 da revelação): desde a 0.14.10 o revelado
+# ganha sempre. O Liquid 11/3 fica de fora: o CAP do Lair (round 1 sem revelação) só sai
+# analisando o vídeo de novo, com o molde novo do HUD.
 REAL_BANS = {
+    "fearx_11_3": [  # Border, Chalet, Clubhouse
+        "WAM AZA NOO GRIM YIN SNA YIN GRIM GLA WAM SMO AZA",
+        "WAM AZA KAI SNA DEI GRIM SNA GRIM YIN AZA WAM THO",
+        "BAN MIR AZA ACE THE GRIM ACE THE GRIM KAI BAN WAM",
+    ],
+    "cag_11_4": [  # Bank, Villa
+        "WAM TUB AZA GLA MON GRIM ACE HIB GRIM WAM KAI AZA",
+        "WAM AZA MIR SNA DEI CAP SNA ACE YIN WAM AZA MIR",
+    ],
+    "faze_11_4": [  # Lair, Fortress, Bank
+        "WAM TAC SMO GRIM MON GLA SNA GRIM YIN MIR AZA WAM",
+        "WAM AZA MIR SNA YIN MON SNA YIN - KAI BAN MIR",
+        "WAM TUB MIR ACE HIB YIN ACE GLA HIB KAI MIR AZA",
+    ],
+    "los_11_2": [  # Villa, Chalet
+        "WAM AZA MIR SNA ACE HIB SNA ACE DEI KAI AZA PUL",
+        "WAM AZA CLA DEI GRIM SNA SNA GRIM YIN WAM AZA KAI",
+    ],
+    "vp_11_2": [  # Kafe, Bank, Border
+        "WAM KAI AZA GRIM YIN DEI SNA GRIM YIN AZA WAM MIR",
+        "WAM TUB AZA ACE HIB GLA ACE GLA HIB MIR ECH AZA",
+        "WAM AZA NOO GLA GRIM BLI YIN SNA NOM AZA WAM KAI",
+    ],
+    "los_11_1": [  # Fortress, Nighthaven Labs
+        "AZA WAM NOO MON SNA GRIM SNA YIN GLA AZA SMO MIR",
+        "BAN MIR KAI MON GRIM THE ACE GRIM THE KAI MIR BAN",
+    ],
+    "tl_11_1": [  # Clubhouse, Chalet, Kafe
+        "BAN MIR MUT ACE THE GRIM ACE THE MAV KAI MIR AZA",
+        "WAM AZA CLA GLA DEI ACE SNA GRIM ACE WAM KAI AZA",
+        "WAM AZA KAI SNA MON GRIM SNA GRIM YIN WAM KAI PUL",
+    ],
+    "falcons_11_5": [  # Clubhouse, Bank, Fortress
+        "BAN MIR KAI ACE THE GRIM ACE THE GRIM KAI MIR AZA",
+        "WAM AZA MIR GLA GRIM TWI ACE HIB SNA WAM MIR KAI",
+        "WAM AZA MIR SNA GLA GRIM SNA YIN GLA KAI MIR BAN",
+    ],
     "sr_8_31": [  # Bank, Lair, Fortress
         "KAI WAM THO ACE HIB YIN GLA HIB ACE KAI WAM SMO",
         "WAM TAC AZA MON BB GLA SNA DEI DOK AZA MIR SMO",
@@ -256,7 +308,7 @@ def test_real_lives_bans_with_the_reveal_screens(name):
     from r6rounds import readings
 
     data = readings.load(DATA / "bans_reais" / f"{name}.json.gz")
-    assert len(data["revelacoes"]) > 200
+    assert len(data["revelacoes"]) > 50
     maps = readings.replay(data)
     assert [" ".join(m.bans.sheet_values()) for m in maps] == REAL_BANS[name]
 

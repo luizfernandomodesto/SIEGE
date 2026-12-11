@@ -1,5 +1,22 @@
 ## Novidades nesta versão
 
+- **Bans: o nome revelado ganha sempre dos ícones.** Na análise de novembro (com a 0.14.8) que você
+  mandou, 2 dos 276 bans erraram. No TL 01/11 (Kafe), a tela de revelação leu PULSE 11 vezes, mas os
+  ícones leram ROOK 146 vezes, e como cada leitura da revelação valia 10 dos ícones, o ROOK ganhou.
+  Agora o nome revelado ganha na vaga, por mais leituras de ícone que haja contra. Os ícones só
+  servem para pôr na ordem os 2 nomes revelados dos rounds 1 e 7.
+- **Moldes do HUD para o PULSE e o CAPITÃO.** O ícone do PULSE no HUD quase nunca era reconhecido
+  (saía ROOK, LESION ou MIRA), e o do CAPITÃO saía GRIM, LION, NOMAD ou TWITCH. No Liquid 03/11 (Lair)
+  a revelação do round 1 não apareceu no vídeo e o CAPITÃO deles virou GRIM. Agora os dois têm um
+  molde tirado do próprio HUD das lives de novembro. Testando cada live com o molde feito só das
+  outras, o PULSE passou de 1 para 14 acertos em 14 vagas e o CAPITÃO de 2 para 7 em 10. Nenhuma das
+  outras 4.400 vagas das fotos de junho, agosto e novembro piorou.
+- Refazendo pelas leituras gravadas, novembro fica com 275 dos 276 bans certos. O que falta é o
+  CAPITÃO do Liquid 03/11, que só sai analisando esse vídeo de novo, já com o molde novo. As 8 lives
+  de novembro que ficaram certas viraram teste de bans.
+
+### Versão 0.14.9
+
 - **Tela de revelação conferida nas lives de agosto.** Na análise do SR 31/08 e do SSG 30/08 que você
   mandou (com a 0.14.8), os 72 bans bateram com o gabarito e os W/L não mudaram. A tela de revelação
   foi achada nos rounds 1, 4, 7 e 10 de quase todos os mapas (502 leituras nas duas lives); nos

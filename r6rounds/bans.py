@@ -25,8 +25,11 @@ configurações do jogo fica com ícones ainda menores e fora de proporção, qu
 não dá para ler direito.
 
 Quando a tela de revelação do ban aparece (o nome do operador em letras
-grandes, ``reveal.py``), ela pesa muito mais que os ícones: cada leitura dela
-vale ``REVEAL_WEIGHT`` leituras do HUD.
+grandes, ``reveal.py``), ela manda: na vaga, o nome revelado ganha de qualquer
+quantidade de leituras dos ícones (no TL 11/1, Kafe, o PULSE revelado 11 vezes
+perdia para 146 leituras erradas de ROOK no HUD). Os ícones só põem na ordem os
+2 nomes revelados dos rounds 1 e 7, em que cada leitura da revelação vale
+``REVEAL_WEIGHT`` leituras do HUD.
 
 Esta passada vem depois da montagem dos rounds e não muda nada nela.
 """
@@ -590,7 +593,10 @@ class _Votes:
     reveal: Counter = field(default_factory=Counter)     # sigla -> leituras da tela de revelação
 
     def weight(self, name: str) -> float:
-        return self.count[name] + REVEAL_WEIGHT * self.reveal[name]
+        w = self.count[name] + REVEAL_WEIGHT * self.reveal[name]
+        # nome revelado vem antes de qualquer quantidade de ícones; entre os revelados,
+        # vale a conta acima (é o que põe na ordem os 2 bans dos rounds 1 e 7)
+        return w + REVEAL_FIRST if self.reveal[name] else w
 
     def ranking(self) -> list[tuple[str, float]]:
         """(sigla, peso), do maior para o menor; sem tela de revelação, o peso são as leituras."""
@@ -650,6 +656,8 @@ REVEAL_SIDE_WEIGHT = 5.0
 # Fases de 2 bans: desempate pela ordem das revelações (em leituras; uma leitura do
 # HUD a mais numa das vagas já decide a ordem).
 REVEAL_ORDER_BONUS = 0.05
+# Somado ao peso de um nome revelado: mais que qualquer quantidade de leituras do HUD.
+REVEAL_FIRST = 1_000_000.0
 
 
 def _banners(match) -> list[tuple[float, int]]:

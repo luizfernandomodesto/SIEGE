@@ -10,8 +10,9 @@ jogador::
 À esquerda o ban do nosso time ("YOUR TEAM", em azul), à direita o do
 adversário; "NO BAN" quando o time não baniu ninguém. É uma confirmação muito
 mais forte que os ícones de 8 px do HUD (que se confundem: YIN/ZOF, MIR/LES...):
-na decisão (``bans.decide``) cada leitura desta tela vale ``REVEAL_WEIGHT``
-leituras dos ícones.
+na decisão (``bans.decide``) o nome revelado ganha dos ícones na vaga, por mais
+leituras que eles tenham; os ícones só põem na ordem os 2 nomes revelados dos
+rounds 1 e 7 (aí cada leitura desta tela vale ``REVEAL_WEIGHT`` leituras deles).
 
 A procura acontece na varredura principal, que já decodifica o vídeo inteiro:
 nenhum quadro a mais. Em cada tela, um filtro de ~0,2 ms (duas fileiras de
@@ -42,7 +43,8 @@ MIN_GLYPHS = 2                      # "IQ" tem 2 letras
 MIN_TILE_W = 300                    # telas menores: letras de menos de ~8 px
 # Leituras (quadro x tela) concordando para a tela de revelação valer.
 MIN_READS = 2
-# Uma leitura da tela de revelação vale tantas leituras dos ícones do HUD.
+# Entre os 2 nomes revelados de um round 1 ou 7: uma leitura da tela de revelação
+# vale tantas leituras dos ícones do HUD (contra nomes não revelados, o revelado ganha sempre).
 REVEAL_WEIGHT = 10
 # Semelhança mínima do texto lido com o nome do operador.
 MIN_SIMILARITY = 0.8

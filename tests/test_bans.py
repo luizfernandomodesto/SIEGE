@@ -178,6 +178,9 @@ TILES_1080P = {
     "ssg_8_30_chalet_round4_tela_1080p.png": ("novembro", False, ["WAM", "AZA", "ELA", "BLI", "BB", "MON"]),
     "falcons_11_5_bank_round11_tela_1080p.png": ("novembro", True, ["ACE", "HIB", "SNA", "WAM", "MIR", "KAI"]),
     "falcons_11_5_bank_round5_tela_1080p.png": ("novembro", False, ["WAM", "AZA", "MIR", "GLA", "GRIM", "TWI"]),
+    # 0.14.10: o PUL e o CAP do HUD só saem com os moldes hud_def_PUL_novembro / hud_atk_CAP_novembro
+    "tl_11_1_kafe_round5_tela_1080p.png": ("novembro", True, ["SNA", "GRIM", "YIN", "WAM", "KAI", "PUL"]),
+    "liquid_11_3_lair_round5_tela_1080p.png": ("novembro", False, ["BAN", "KAI", "MIR", "GLA", "CAP", "YIN"]),
 }
 
 
@@ -240,6 +243,8 @@ def test_hud_templates_only_count_in_their_ban_block_size():
     nov, jun = bank.allowed("novembro"), bank.allowed("junho")
     assert not nov[idx[(ATK, "BB", "junho")]] and jun[idx[(ATK, "BB", "junho")]]
     assert not nov[idx[(ATK, "GLA", "junho")]] and not jun[idx[(ATK, "TWI", "novembro")]]
+    assert nov[idx[(ATK, "CAP", "novembro")]] and not jun[idx[(ATK, "CAP", "novembro")]]
+    assert nov[idx[(DEF, "PUL", "novembro")]] and not jun[idx[(DEF, "PUL", "novembro")]]
     assert nov[idx[(ATK, "ACE", None)]] and jun[idx[(ATK, "ACE", None)]]
     assert nov[idx[(ATK, "GLA", None)]]                                   # o emblema vale sempre
     # DOK e THO: feitos com telas de junho, mas acertam também no bloco de novembro (SR 8/31)
@@ -247,6 +252,37 @@ def test_hud_templates_only_count_in_their_ban_block_size():
     gray = _tile_1080p("falcons_11_5_bank_round5_tela_1080p.png")
     cells = bans.read_cells(gray, bans.find_hud(gray), layout=bans.LAYOUTS[0])
     assert (cells[:, ~nov] == -1.0).all() and (cells[:, nov] > -1.0).all()
+
+
+@pytest.mark.parametrize("name, cell, wrong", [
+    ("tl_11_1_kafe_round5_tela_1080p.png", 5, {"ROO", "LES", "MIR"}),
+    ("liquid_11_3_lair_round5_tela_1080p.png", 4, {"GRIM", "LIO", "NOM", "YIN"}),
+])
+def test_pulse_and_capitao_need_the_hud_templates(monkeypatch, name, cell, wrong):
+    """Novembro (0.14.8): o ícone do PULSE no HUD nunca saía (ROOK, LESION, MIRA) e o do
+    CAPITÃO saía GRIM, LION, NOMAD... (TL 11/1 Kafe e Liquid 11/3 Lair erraram o ban).
+    Os moldes tirados do HUD das lives de novembro (cada live testada com o molde das
+    outras: PUL 14 de 14 vagas, CAP 7 de 10, nenhuma das outras 4 400 vagas piorou)."""
+    _, top_atk, expected = TILES_1080P[name]
+    gray = _tile_1080p(name)
+    hud = bans.find_hud(gray)
+    full = bans.icons()
+    keep = [i for i, (n, only) in enumerate(zip(full.names, full.layouts))
+            if not (n in ("PUL", "CAP") and only == "novembro")]
+    old = bans.Icons.__new__(bans.Icons)
+    old.__dict__.update(full.__dict__)
+    old.names, old.images = [full.names[i] for i in keep], [full.images[i] for i in keep]
+    old.layouts, old.sides, old._by_size = [full.layouts[i] for i in keep], full.sides[keep], {}
+    old.groups = {ATK: {}, DEF: {}}
+    for i, (n, side) in enumerate(zip(old.names, old.sides)):
+        old.groups[side].setdefault(n, []).append(i)
+    monkeypatch.setattr(bans, "_ICONS", old)
+    obs = bans.read_tile(0.0, 0, gray, hud)
+    row = CELLS[cell][0]
+    assert obs.best(cell, obs.side_of(row, top_atk))[0] in wrong
+    monkeypatch.setattr(bans, "_ICONS", full)
+    obs = bans.read_tile(0.0, 0, gray, hud)
+    assert obs.best(cell, obs.side_of(row, top_atk))[0] == expected[cell]
 
 
 def test_720p_tiles_are_not_resized():

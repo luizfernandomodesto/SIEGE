@@ -93,7 +93,7 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    dois tamanhos (o das lives de novembro e um maior, com as colunas mais
    afastadas, o das lives de junho): cada tela é lida nos dois e vale o que
    ficar mais parecido. Ícones que o emblema confunde com outro (ACE/SLE,
-   THE/BLI, ECH/ROO, CAS/LES, VAL/ORY, CLA/JAG, BLI/THE, DOK/YIN...) também têm um molde
+   THE/BLI, ECH/ROO, CAS/LES, VAL/ORY, CLA/JAG, BLI/THE, DOK/YIN, PUL/ROO, CAP/GRIM...) também têm um molde
    tirado do próprio HUD; o molde feito só com telas de um tamanho do bloco só vale nesse
    tamanho, menos os de DOK e THO (feitos com lives de junho, acertam também nas de agosto).
    O HUD é procurado com uma referência tirada de uma live de novembro; nas de
@@ -104,11 +104,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    direita o deles): é procurada durante a varredura principal (nenhum quadro a
    mais) e lida com OCR. Só vale com os dois lados reconhecidos (nome de operador
    ou "NO BAN", um atacante e um defensor) e lida em pelo menos 2 quadros/telas;
-   aí **cada leitura dela vale 10 leituras dos ícones**, e ela também decide de
-   que lado cada time baniu. A fase sai do banner de antes (a revelação que vem
+   aí **o nome revelado ganha dos ícones na vaga, por mais leituras que eles
+   tenham**, e ela também decide de que lado cada time baniu. A fase sai do banner de antes (a revelação que vem
    logo depois do banner do round 3 é a do round 4). No round 1 e no 7 (2 bans de
    cada time) os dois nomes revelados ficam nas 2 primeiras vagas, na ordem dos
-   ícones ou, se eles não mostram, na ordem em que foram revelados (nesses rounds
+   ícones (cada leitura da revelação vale 10 deles nessa conta) ou, se eles não
+   mostram, na ordem em que foram revelados (nesses rounds
    o jogo revela um ban de cada time por vez: duas telas seguidas). Num mapa com
    remake, a revelação não conta do tempo em que a partida foi recriada em diante
    (o jogo novo refaz as fases de ban, com a numeração dele): ali valem os ícones. O
