@@ -36,6 +36,9 @@ Telas reais de lives em 1080p (uma tela da grade, em cinza, das fotos da pasta b
 - ``ssg_8_30_chalet_round4_tela_1080p.png``: SSG 8/30, Chalet, escolha do round 4
   (novembro, fileira de cima é defesa). HUD: nosso WAM AZA | ELA, deles BLI BB | MON. Na
   0.14.6 o BLI saía THE.
+- ``ol_9_29_villa_round5_tela_1080p.png``: OL 9/29, Villa, escolha do round 5 (novembro,
+  fileira de cima é ataque). HUD: nosso SNA THA | ACE, deles WAM AZA | KAI. Na 0.14.10 o
+  THA saía YIN ou GRIM.
 """
 
 from __future__ import annotations
@@ -181,6 +184,8 @@ TILES_1080P = {
     # 0.14.10: o PUL e o CAP do HUD só saem com os moldes hud_def_PUL_novembro / hud_atk_CAP_novembro
     "tl_11_1_kafe_round5_tela_1080p.png": ("novembro", True, ["SNA", "GRIM", "YIN", "WAM", "KAI", "PUL"]),
     "liquid_11_3_lair_round5_tela_1080p.png": ("novembro", False, ["BAN", "KAI", "MIR", "GLA", "CAP", "YIN"]),
+    # 0.14.11: o THA do HUD no bloco de novembro só sai com o molde hud_atk_THA_novembro
+    "ol_9_29_villa_round5_tela_1080p.png": ("novembro", True, ["SNA", "THA", "ACE", "WAM", "AZA", "KAI"]),
 }
 
 
@@ -245,6 +250,8 @@ def test_hud_templates_only_count_in_their_ban_block_size():
     assert not nov[idx[(ATK, "GLA", "junho")]] and not jun[idx[(ATK, "TWI", "novembro")]]
     assert nov[idx[(ATK, "CAP", "novembro")]] and not jun[idx[(ATK, "CAP", "novembro")]]
     assert nov[idx[(DEF, "PUL", "novembro")]] and not jun[idx[(DEF, "PUL", "novembro")]]
+    assert nov[idx[(ATK, "THA", "novembro")]] and not jun[idx[(ATK, "THA", "novembro")]]
+    assert jun[idx[(ATK, "THA", "junho")]] and not nov[idx[(ATK, "THA", "junho")]]
     assert nov[idx[(ATK, "ACE", None)]] and jun[idx[(ATK, "ACE", None)]]
     assert nov[idx[(ATK, "GLA", None)]]                                   # o emblema vale sempre
     # DOK e THO: feitos com telas de junho, mas acertam também no bloco de novembro (SR 8/31)
@@ -257,18 +264,22 @@ def test_hud_templates_only_count_in_their_ban_block_size():
 @pytest.mark.parametrize("name, cell, wrong", [
     ("tl_11_1_kafe_round5_tela_1080p.png", 5, {"ROO", "LES", "MIR"}),
     ("liquid_11_3_lair_round5_tela_1080p.png", 4, {"GRIM", "LIO", "NOM", "YIN"}),
+    ("ol_9_29_villa_round5_tela_1080p.png", 1, {"GRIM", "YIN"}),
 ])
-def test_pulse_and_capitao_need_the_hud_templates(monkeypatch, name, cell, wrong):
+def test_pulse_capitao_and_thatcher_need_the_hud_templates(monkeypatch, name, cell, wrong):
     """Novembro (0.14.8): o ícone do PULSE no HUD nunca saía (ROOK, LESION, MIRA) e o do
     CAPITÃO saía GRIM, LION, NOMAD... (TL 11/1 Kafe e Liquid 11/3 Lair erraram o ban).
     Os moldes tirados do HUD das lives de novembro (cada live testada com o molde das
-    outras: PUL 14 de 14 vagas, CAP 7 de 10, nenhuma das outras 4 400 vagas piorou)."""
+    outras: PUL 14 de 14 vagas, CAP 7 de 10, nenhuma das outras 4 400 vagas piorou).
+    Setembro (0.14.10): no bloco de novembro o THATCHER saía GRIM ou YIN (OL 9/29 Villa
+    errou o ban); o molde do HUD (Liquid 11/3 e OL 9/29, cada uma testada com o molde da
+    outra) acerta 33 de 33 vagas de THA, e das outras 4 900 vagas uma piorou (GRIM->THA)."""
     _, top_atk, expected = TILES_1080P[name]
     gray = _tile_1080p(name)
     hud = bans.find_hud(gray)
     full = bans.icons()
     keep = [i for i, (n, only) in enumerate(zip(full.names, full.layouts))
-            if not (n in ("PUL", "CAP") and only == "novembro")]
+            if not (n in ("PUL", "CAP", "THA") and only == "novembro")]
     old = bans.Icons.__new__(bans.Icons)
     old.__dict__.update(full.__dict__)
     old.names, old.images = [full.names[i] for i in keep], [full.images[i] for i in keep]

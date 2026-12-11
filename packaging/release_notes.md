@@ -1,5 +1,27 @@
 ## Novidades nesta versão
 
+- **Bans: remake recriado com o placar não joga mais fora a tela de revelação.** Na análise de
+  setembro (com a 0.14.10) que você mandou, 2 dos 120 bans erraram. No OL 29/09 (Villa) a partida foi
+  recriada com o placar 1-0 no round 2, e o jogo novo seguiu a numeração da partida. A regra da 0.14.9
+  (do remake em diante, a revelação não conta) jogou fora as revelações dos rounds 4, 7 e 10, que
+  estavam certas. Agora ela só é descartada quando o jogo novo conta os rounds de outro jeito (como no
+  SSG 30/08, em que o round 8 da partida era o round 2 do jogo novo).
+- **Molde do HUD para o THATCHER.** No mesmo Villa, o 2º ban de ataque nosso (THATCHER) não teve
+  revelação (a do round 1 era uma tela com chiado) e os ícones liam YING ou GRIM. O THATCHER agora tem
+  um molde tirado do HUD das lives Liquid 03/11 e OL 29/09. Testando cada live com o molde feito só da
+  outra, ele acerta 33 de 33 vagas. Das outras 4.900 vagas das fotos de junho a novembro, uma piorou
+  (um GRIM lido como THATCHER numa foto; cada ban junta dezenas de leituras). Esse ban só sai certo analisando o
+  OL 29/09 de novo.
+- **Revelação depois de uma pausa entre os rounds.** No CAG 28/09 (Villa) a revelação do round 4
+  (CASTLE | MONTAGNE) apareceu 2:39 depois do fim do round 3, porque houve uma pausa, e a regra só
+  aceitava até 2:30. Aí o CASTLE saiu pelos ícones como JÄGER (no HUD o CASTLE vira um quadrado claro,
+  parecido com BANDIT e PULSE). Agora a revelação também vale se vier até 5:30 antes do fim do round da
+  fase. Já com as leituras gravadas, esse ban fica certo.
+- Nas lives já gravadas (junho a novembro), nenhum outro ban mudou. As lives HKM 30/09, SSG 30/09 e
+  CAG 28/09 viraram teste de bans, e o OL 29/09 tem um teste próprio.
+
+### Versão 0.14.10
+
 - **Bans: o nome revelado ganha sempre dos ícones.** Na análise de novembro (com a 0.14.8) que você
   mandou, 2 dos 276 bans erraram. No TL 01/11 (Kafe), a tela de revelação leu PULSE 11 vezes, mas os
   ícones leram ROOK 146 vezes, e como cada leitura da revelação valia 10 dos ícones, o ROOK ganhou.

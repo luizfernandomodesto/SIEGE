@@ -124,7 +124,11 @@ def test_reveal_phase_comes_from_the_banner_before_it():
     assert bans.reveal_phase(match, 200.0 * 9 + 20) == 10
     assert bans.reveal_phase(match, 200.0 - 300) == 1            # antes do banner do round 1
     assert bans.reveal_phase(match, 200.0 * 4 + 20) is None      # round 5: não tem ban
-    assert bans.reveal_phase(match, 200.0 * 3 + 160) is None     # longe demais do banner
+    # depois dos 150 s, só vale perto do fim do round da fase (pausa antes dele)
+    assert bans.reveal_phase(match, 200.0 * 3 + 160) == 4
+    paused = MatchMap(1, [_ev(n, 200.0 * n + (400.0 if n >= 4 else 0.0)) for n in range(1, 13)])
+    assert bans.reveal_phase(paused, 200.0 * 3 + 160) is None    # longe demais dos dois banners
+    assert bans.reveal_phase(paused, 200.0 * 4 + 400 - 300) == 4
     assert bans.reveal_phase(match, 200.0 - 300, not_before=-50.0) is None   # é do mapa anterior
     missing = MatchMap(1, [ev for ev in _map().rounds if ev.round_no != 4])
     assert bans.reveal_phase(missing, 200.0 * 3 + 20) == 4      # banner do round 4 não lido
@@ -252,7 +256,23 @@ def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, r
 # (146 leituras erradas dos ícones contra 11 da revelação): desde a 0.14.10 o revelado
 # ganha sempre. Liquid 11/3: o CAP do Lair (round 1 sem revelação) só saiu analisando o
 # vídeo de novo com a 0.14.10 (molde novo do HUD: 29 de 29 leituras; antes, GRIM).
+# Setembro (0.14.10): no CAG 9/28 (Villa) a revelação do round 4 veio 2:39 depois do
+# round 3 (pausa) e ficava de fora: o 3º ban nosso saía JAG pelos ícones (era CAS).
+# O OL 9/29 tem teste próprio (o THA do Villa só sai analisando de novo).
 REAL_BANS = {
+    "cag_9_28": [  # Chalet, Villa
+        "WAM AZA KAI YIN GRIM MON SNA MON GLA WAM MIR CLA",
+        "WAM AZA CAS GLA DEI MON SNA ACE MON AZA SMO MIR",
+    ],
+    "hkm_9_30": [  # Kafe, Border
+        "WAM PUL KAI YIN MON SNA SNA GRIM MON WAM AZA MIR",
+        "WAM AZA MIR YIN GLA ACE SNA ZOF DEI AZA MIR ELA",
+    ],
+    "ssg_9_30": [  # Lair, Fortress, Chalet
+        "BAN MIR KAI SNA YIN GLA SNA GLA MAV MIR AZA CLA",
+        "BAN KAI WAM SNA YIN GRIM SNA GLA MAV WAM AZA GOY",
+        "WAM AZA CLA SNA YIN GLA SNA GLA MON WAM AZA MIR",
+    ],
     "fearx_11_3": [  # Border, Chalet, Clubhouse
         "WAM AZA NOO GRIM YIN SNA YIN GRIM GLA WAM SMO AZA",
         "WAM AZA KAI SNA DEI GRIM SNA GRIM YIN AZA WAM THO",
@@ -328,3 +348,48 @@ def test_after_a_remake_the_reveal_screens_of_that_half_do_not_count():
     reveals = [Reveal.from_dict(d) for d in readings.load(DATA / "bans_reais" / "ssg_8_30.json.gz")["revelacoes"]]
     cells, _, phases = bans._revealed(villa, reveals, -1e18)
     assert set(phases) == {4} and not cells[2]
+
+
+def test_remake_with_the_same_round_numbers_keeps_the_reveal_screens():
+    """OL 9/29, Villa (0.14.10): recriada com o placar 1-0 no round 2, o jogo novo segue a
+    numeração da partida. As revelações dos rounds 4, 7 e 10 (ACE | KAIDO, WAMAI | SOLID
+    SNAKE, AZAMI | ACE, MIRA | MONTAGNE) são as da partida e valem; antes, o remake no 1º
+    tempo jogava fora todas. O 2º ban de ataque nosso (THA, sem revelação: a do round 1
+    era uma tela com chiado) veio dos ícones, que liam YIN: só sai certo analisando de
+    novo, com o molde do HUD do THATCHER (ver test_bans)."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "ol_9_29.json.gz")
+    maps = readings.replay(data)
+    villa = maps[0]
+    assert villa.name == "Villa" and bans.remake_half(villa) is None
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    _, _, phases = bans._revealed(villa, reveals, -1e18)
+    assert set(phases) == {4, 7, 10}
+    values = villa.bans.sheet_values()
+    assert values[:7] + values[8:] == "WAM AZA MIR SNA ACE MON SNA ACE WAM AZA KAI".split()
+    assert [" ".join(m.bans.sheet_values()) for m in maps[1:]] == [
+        "KAI BAN MIR THE ACE SNA ACE THE GRIM KAI BAN MIR",          # Clubhouse
+        "WAM AZA MIR SNA ACE DEI SNA GLA MON AZA WAM THO",           # Chalet
+    ]
+    assert not any("recriada" in line for line in villa.ban_log)
+
+
+def test_reveal_after_a_pause_counts_until_the_next_round_ends():
+    """CAG 9/28, Villa: CASTLE | MONTAGNE lido 2:39 depois do banner do round 3 (mais que
+    os 150 s de sempre: pausa antes do round 4) e 3:58 antes do fim do round 4: fica na
+    fase 4 e o 3º ban nosso é CAS (os ícones davam JAG). Longe dos dois banners, não vale."""
+    from r6rounds import readings
+
+    villa = readings.replay(readings.load(DATA / "bans_reais" / "cag_9_28.json.gz"))[1]
+    r3 = next(ev.t_start for ev in villa.rounds if ev.round_no == 3)
+    r4 = next(ev.t_start for ev in villa.rounds if ev.round_no == 4)
+    assert bans.reveal_phase(villa, r3 + 159) == 4
+    assert villa.bans.sheet_values()[2] == "CAS"
+    assert "Nosso DEF 3: CAS pela tela de revelação (os ícones davam JAG)" in villa.bans.notes
+    match = MatchMap(1, [RoundEvent(1000.0, 1010.0, 3, "W", "banner", 1.0),
+                         RoundEvent(1000.0 + 600, 1610.0, 4, "W", "banner", 1.0)])
+    assert bans.reveal_phase(match, 1000.0 + 150) == 4                  # logo depois do round 3
+    assert bans.reveal_phase(match, 1000.0 + 600 - 330) == 4            # perto do fim do round 4
+    assert bans.reveal_phase(match, 1000.0 + 200) is None               # no meio da pausa longa
+    assert r4 > r3
