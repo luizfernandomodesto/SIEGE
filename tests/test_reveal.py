@@ -259,7 +259,13 @@ def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, r
 # Setembro (0.14.10): no CAG 9/28 (Villa) a revelação do round 4 veio 2:39 depois do
 # round 3 (pausa) e ficava de fora: o 3º ban nosso saía JAG pelos ícones (era CAS).
 # O OL 9/29 tem teste próprio (o THA do Villa só sai analisando de novo).
+# Dezembro (0.14.11): DZ 12/10 conferida pelo analista (bans e W/L perfeitos).
 REAL_BANS = {
+    "dz_12_10": [  # Border, Fortress, Kafe
+        "WAM AZA CLA SNA GRIM LIO YIN GLA GRIM THO AZA ELA",
+        "WAM AZA NOO GRIM GLA ZOF SNA GRIM YIN MIR KAI CLA",
+        "WAM MIR KAI YIN GRIM ACE YIN SNA GLA PUL THO SOL",
+    ],
     "cag_9_28": [  # Chalet, Villa
         "WAM AZA KAI YIN GRIM MON SNA MON GLA WAM MIR CLA",
         "WAM AZA CAS GLA DEI MON SNA ACE MON AZA SMO MIR",
