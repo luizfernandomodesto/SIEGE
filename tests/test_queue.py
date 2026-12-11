@@ -236,7 +236,9 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         monkeypatch.setattr(gui.filedialog, "askopenfilenames", lambda **kw: (str(tmp_path / "gabarito.csv"),))
         assert app.pick_answers()
         texts = labels(row.result_frame)
-        assert "ACERTOU" in texts and not any("NÃO conferido" in t for t in texts)
+        # tabelinha W/L | Bans: ✔ no W/L (acertou) e — nos bans (sem gabarito de bans)
+        assert {"W/L", "Bans", "✔", "—"} <= set(texts) and "ACERTOU" not in texts
+        assert not any("NÃO conferido" in t for t in texts)
         assert (row.result.out_dir / "gabarito.txt").exists()
     finally:
         root.destroy()

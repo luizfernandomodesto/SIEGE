@@ -1123,34 +1123,32 @@ class App:
             ttk.Label(box, text="Nenhum round encontrado. Confira o link/trecho do vídeo.").grid(
                 row=0, column=0, sticky="w")
         checks = {c.map_number: c for c in (getattr(result, "checks", None) or [])}
-        for r, match in enumerate(result.maps):
+        # Conferência com os gabaritos (feita depois da análise): tabelinha à direita,
+        # uma coluna para o W/L e outra para os bans, com ✔ (acertou) ou ✘ (errou).
+        checked = any(c.status is not None or c.ban_status is not None for c in checks.values())
+        first = 1 if checked and result.maps else 0
+        if first:
+            ttk.Label(box, text="W/L", style="Head.TLabel").grid(row=0, column=2, padx=(16, 0))
+            ttk.Label(box, text="Bans", style="Head.TLabel").grid(row=0, column=4)
+            ttk.Separator(box, orient="vertical").grid(row=0, column=3, rowspan=len(result.maps) + 1, sticky="ns",
+                                                       padx=12)
+        for r, match in enumerate(result.maps, start=first):
             title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
             if match.remake:
                 title += " - remake"
-            head = ttk.Frame(box)
-            head.grid(row=r, column=0, sticky="w", padx=(0, 10), pady=2)
-            check = checks.get(match.number)
-            if check is not None and check.status is not None:
-                # Conferência com a planilha de gabaritos (feita depois da análise).
-                mark = ttk.Label(head, text=check.status, style="Hit.TLabel" if check.status == "ACERTOU"
-                                 else "Miss.TLabel", cursor="hand2")
-                mark.pack(side="left", padx=(0, 6))
-                mark.bind("<Button-1>", lambda _e, c=check: messagebox.showinfo("Gabarito", c.text()))
-            if check is not None and check.ban_status is not None:
-                # Conferência dos bans com a planilha de gabarito dos bans.
-                mark = ttk.Label(head, text=f"bans {check.ban_status}", cursor="hand2",
-                                 style="Hit.TLabel" if check.ban_status == "ACERTOU" else "Miss.TLabel")
-                mark.pack(side="left", padx=(0, 6))
-                mark.bind("<Button-1>", lambda _e, c=check: messagebox.showinfo("Gabarito", c.text()))
-            ttk.Label(head, text=title, style="Map.TLabel").pack(side="left")
+            ttk.Label(box, text=title, style="Map.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 16), pady=2)
             # "*" = round antes do começo da gravação (vai como "NOT IN THE VOD" ao copiar)
             letters = " ".join(ev.result + ("*" if ev.before_recording else "") for ev in match.rounds)
             ttk.Label(box, text=f"{score_line(match)}    {letters}", font=("Consolas", 10)).grid(
                 row=r, column=1, sticky="w")
+            if first:
+                check = checks.get(match.number)
+                for column, status in ((2, check and check.status), (4, check and check.ban_status)):
+                    self._check_mark(box, status, check).grid(row=r, column=column, padx=(16, 0) if column == 2 else 0)
             ttk.Button(box, text="Copiar", command=lambda m=match: self.copy(sheet_text(m))
-                       ).grid(row=r, column=2, padx=(8, 0), pady=2)
+                       ).grid(row=r, column=5, padx=(16, 0), pady=2)
         buttons = ttk.Frame(box)
-        buttons.grid(row=len(result.maps), column=0, columnspan=3, sticky="w", pady=(6, 0))
+        buttons.grid(row=len(result.maps) + first, column=0, columnspan=6, sticky="w", pady=(6, 0))
         ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
@@ -1175,8 +1173,21 @@ class App:
             # outra planilha foi conferida: só esta ficou de fora
             head = "Uma planilha de gabarito não foi lida" if result.checks else "Gabarito NÃO conferido"
             ttk.Label(box, text=f"{head}: {problem}", style="Miss.TLabel", wraplength=760,
-                      justify="left").grid(row=len(result.maps) + 1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+                      justify="left").grid(row=len(result.maps) + first + 1, column=0, columnspan=6, sticky="w",
+                                           pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
+
+    def _check_mark(self, box, status: str | None, check):
+        """✔ verde (ACERTOU), ✘ vermelho (ERROU) ou — (sem gabarito desse tipo para o mapa).
+        Clicar mostra o que foi conferido."""
+        if status is None:
+            return ttk.Label(box, text="—", style="Muted.TLabel")
+        hit = status == "ACERTOU"
+        mark = ttk.Label(box, text="✔" if hit else "✘", style="HitMark.TLabel" if hit else "MissMark.TLabel",
+                         cursor="hand2")
+        mark.bind("<Button-1>", lambda _e, c=check: messagebox.showinfo("Gabarito", c.text()))
+        Tooltip(mark, f"{status} (clique para ver o gabarito)", self)
+        return mark
 
 
 def download_label(text: str) -> str | None:
