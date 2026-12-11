@@ -244,14 +244,14 @@ def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, r
 
 # ---------------------------------------------------------------- lives reais
 
-# Leituras gravadas pela 0.14.8 (``tests/data/bans_reais``): os 12 bans de cada mapa,
+# Leituras gravadas pela 0.14.8 e 0.14.10 (``tests/data/bans_reais``): os 12 bans de cada mapa,
 # na ordem da planilha (Nosso DEF, Deles ATK, Nosso ATK, Deles DEF), iguais à planilha
 # de gabarito dos bans do analista. Agosto: 72 de 72. As telas de revelação foram
 # achadas nos rounds 1, 4, 7 e 10 (uma tela por ban, uma depois da outra nos rounds 1 e 7).
 # Novembro: 8 lives certas; no TL 11/1 (Kafe) a 0.14.8 deu ROO no lugar do PUL revelado
 # (146 leituras erradas dos ícones contra 11 da revelação): desde a 0.14.10 o revelado
-# ganha sempre. O Liquid 11/3 fica de fora: o CAP do Lair (round 1 sem revelação) só sai
-# analisando o vídeo de novo, com o molde novo do HUD.
+# ganha sempre. Liquid 11/3: o CAP do Lair (round 1 sem revelação) só saiu analisando o
+# vídeo de novo com a 0.14.10 (molde novo do HUD: 29 de 29 leituras; antes, GRIM).
 REAL_BANS = {
     "fearx_11_3": [  # Border, Chalet, Clubhouse
         "WAM AZA NOO GRIM YIN SNA YIN GRIM GLA WAM SMO AZA",
@@ -284,6 +284,10 @@ REAL_BANS = {
         "BAN MIR MUT ACE THE GRIM ACE THE MAV KAI MIR AZA",
         "WAM AZA CLA GLA DEI ACE SNA GRIM ACE WAM KAI AZA",
         "WAM AZA KAI SNA MON GRIM SNA GRIM YIN WAM KAI PUL",
+    ],
+    "tl_11_3": [  # Lair, Villa (leituras da 0.14.10)
+        "BAN KAI MIR GLA CAP YIN SNA GLA GRIM KAI BAN MIR",
+        "WAM AZA MIR ACE THA SNA SNA ACE HIB WAM AZA PUL",
     ],
     "falcons_11_5": [  # Clubhouse, Bank, Fortress
         "BAN MIR KAI ACE THE GRIM ACE THE GRIM KAI MIR AZA",
