@@ -66,6 +66,10 @@ def _get_json(url: str, token: str | None, timeout: float) -> dict:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        if exc.code == 401 and token:
+            # token vencido ou apagado: o GitHub recusa até o que é público, então
+            # tenta sem ele (repositório público responde; privado continua pedindo)
+            return _get_json(url, None, timeout)
         if exc.code in (401, 403, 404):
             raise NeedsToken(str(exc)) from exc
         raise
@@ -110,6 +114,8 @@ def _open_asset(update: Update, token: str | None, timeout: float):
         if exc.code in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
             plain = urllib.request.Request(exc.headers["Location"], headers={"User-Agent": USER_AGENT})
             return urllib.request.urlopen(plain, timeout=timeout)
+        if exc.code == 401 and update.download_url:
+            return _open_asset(update, None, timeout)      # token vencido: o link público
         if exc.code in (401, 403, 404):
             raise NeedsToken(str(exc)) from exc
         raise

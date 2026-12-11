@@ -14,6 +14,9 @@
 - Refazendo pelas leituras gravadas, novembro fica com 275 dos 276 bans certos. O que falta é o
   CAPITÃO do Liquid 03/11, que só sai analisando esse vídeo de novo, já com o molde novo. As 8 lives
   de novembro que ficaram certas viraram teste de bans.
+- **Atualização com o repositório público.** O repositório agora é público, e a atualização
+  automática não precisa mais de token. Se o token que você colou antes vencer, o programa tenta de
+  novo sem ele, em vez de parar de atualizar.
 
 ### Versão 0.14.9
 
@@ -236,7 +239,7 @@
 ### Versão 0.13.6
 
 - **Gabarito voltou a ser conferido, com aviso quando a planilha some.** Nos vídeos de agosto a
-  planilha de gabaritos não estava mais em `C:\Users\Luiz\Desktop\gabarito w l.xlsx` (foi movida
+  planilha de gabaritos não estava mais na Área de Trabalho, onde tinha sido escolhida (foi movida
   ou renomeada), e o erro só aparecia no `registro.txt`: por isso sumiram o ACERTOU/ERROU da aba
   e da planilha. Agora, ao começar a fila, o programa avisa e pergunta (escolher a planilha agora,
   analisar sem conferir ou não começar), e o quadro de cada vídeo mostra "Gabarito NÃO conferido"

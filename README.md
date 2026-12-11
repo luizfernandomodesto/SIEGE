@@ -364,9 +364,12 @@ arquivo novo do programa ("O arquivo já está sendo usado por outro processo").
 Desde a 0.13.10 o programa espera e abre de novo sozinho (até 6 vezes, 3 s
 entre elas) em vez de fechar com erro.
 
-**Repositório privado:** o GitHub só mostra os Releases de um repositório
-privado para quem tem acesso, então o programa precisa de um *token de leitura*,
-colado uma única vez (ele pede na primeira vez que abrir):
+O repositório é público: a atualização não precisa de nada. Um token colado
+quando ele era privado pode ficar (se vencer, o programa tenta sem ele).
+
+**Se o repositório voltar a ser privado:** o GitHub só mostra os Releases de um
+repositório privado para quem tem acesso, então o programa precisa de um *token
+de leitura*, colado uma única vez (ele pede na primeira vez que abrir):
 
 1. No GitHub, logado: foto do perfil → **Settings** → **Developer settings** →
    **Personal access tokens** → **Fine-grained tokens** → **Generate new token**.
@@ -376,8 +379,7 @@ colado uma única vez (ele pede na primeira vez que abrir):
 5. **Generate token**, copie e cole na janela do R6 Rounds.
 
 Esse token só consegue *ler* este repositório; fica guardado em
-`%APPDATA%\R6 Rounds\config.json`. Se o repositório for público, nada disso é
-necessário.
+`%APPDATA%\R6 Rounds\config.json`.
 
 ## O que fica no seu PC
 

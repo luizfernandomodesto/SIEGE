@@ -30,6 +30,9 @@ class FakeGitHub(BaseHTTPRequestHandler):
     def do_GET(self):
         base = f"http://127.0.0.1:{self.server.server_port}"
         authorized = self.headers.get("Authorization") == f"Bearer {TOKEN}"
+        if self.headers.get("Authorization") and not authorized and not self.path.startswith("/signed/"):
+            # como o GitHub: token vencido/inválido é recusado até no que é público
+            return self._send(401, b'{"message": "Bad credentials"}')
         if self.path == "/repos/x/releases/latest":
             if self.private and not authorized:
                 return self._send(404, b'{"message": "Not Found"}')
@@ -101,6 +104,22 @@ def test_private_repo_needs_token(server):
     FakeGitHub.private = True
     with pytest.raises(updater.NeedsToken):
         updater.check(current="0.5.0", api_url=_api(server))
+
+
+def test_public_repo_still_updates_with_an_expired_token(server, tmp_path):
+    """O token colado quando o repositório era privado vence; com o repositório
+    público, a atualização continua (sem o token)."""
+    FakeGitHub.private = False
+    update = updater.check("github_pat_vencido", current="0.5.0", api_url=_api(server))
+    assert update.version == "9.9.9"
+    path = updater.download(update, "github_pat_vencido", folder=tmp_path)
+    assert path.read_bytes() == PAYLOAD
+
+
+def test_private_repo_with_an_expired_token_asks_for_a_new_one(server):
+    FakeGitHub.private = True
+    with pytest.raises(updater.NeedsToken):
+        updater.check("github_pat_vencido", current="0.5.0", api_url=_api(server))
 
 
 def test_private_repo_with_token_does_not_leak_it_on_redirect(server, tmp_path):
