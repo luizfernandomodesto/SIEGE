@@ -17,6 +17,10 @@ from .banner import Reading
 from .rounds import Detection, MatchMap, ScoreObs, build_rounds
 
 FILE = "leituras.json.gz"
+# Recorte do bloco de bans de cada leitura dos bans (bans.icon_block), na ordem de
+# "bans" do leituras.json.gz: para testar moldes novos sem o vídeo (bans.reread).
+ICONS_FILE = "bans_icones.npz"
+ICONS_KEY = "bans_icones"
 FORMAT = 1
 
 
@@ -46,10 +50,37 @@ def dump(detections: list[Detection], scores: list[ScoreObs], *, max_rounds: int
 
 
 def save(out_dir: Path, data: dict) -> Path:
+    """Grava o leituras.json.gz e, se a análise leu os bans, o bans_icones.npz."""
+    data = dict(data)
+    icons = data.pop(ICONS_KEY, None)
     path = Path(out_dir) / FILE
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
+    icons_path = Path(out_dir) / ICONS_FILE
+    if icons and len(icons["blocos"]):
+        import numpy as np
+
+        np.savez_compressed(icons_path, blocos=np.stack(icons["blocos"]).astype(np.float16),
+                            meta=np.array(icons["meta"], np.float64),
+                            t=np.array(icons["t"], np.float64), tela=np.array(icons["tela"], np.int32))
+    elif icons_path.exists():
+        icons_path.unlink()        # de uma análise anterior na mesma pasta
     return path
+
+
+def load_icons(path: Path) -> dict | None:
+    """O bans_icones.npz (o arquivo ou a pasta dele): ``blocos`` (n, BLOCK_H, BLOCK_W),
+    ``meta`` (n, 8; ``bans.icon_block``), ``t`` e ``tela`` de cada leitura; None se não há.
+    Uma leitura refeita com outros moldes: ``bans.reread(blocos[i], meta[i], t[i], tela[i], bank)``."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / ICONS_FILE
+    if not path.exists():
+        return None
+    import numpy as np
+
+    with np.load(path) as z:
+        return {key: z[key] for key in ("blocos", "meta", "t", "tela")}
 
 
 def load(path: Path) -> dict:

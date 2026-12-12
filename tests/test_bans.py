@@ -45,6 +45,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from r6rounds import bans
@@ -562,3 +563,103 @@ def test_half_without_any_legible_hud_is_given_up_after_three_op_selects(monkeyp
     assert _windows_read(monkeypatch, lambda r: 0) == [4, 5, 6, 10, 11, 12]
     # uma escolha com leituras (mas poucas) zera a contagem
     assert _windows_read(monkeypatch, lambda r: 2 if r == 6 else 0) == [4, 5, 6, 2, 3, 10, 11, 12]
+
+
+# ---------------------------------------------------------------- recorte dos ícones (bans_icones.npz)
+
+@pytest.mark.parametrize("name", sorted(TILES_1080P))
+def test_the_saved_icon_crop_gives_the_same_reading(name):
+    """O recorte do bloco de bans gravado com cada leitura refaz a mesma leitura (com os
+    mesmos moldes): é com ele que um molde novo é testado nas lives inteiras, sem o vídeo."""
+    gray = _tile_1080p(name)
+    hud = bans.find_hud(gray)
+    obs = bans.read_tile(0.0, 0, gray, hud)
+    block, meta = bans.icon_block(gray, hud)
+    assert block.shape == (bans.BLOCK_H, bans.BLOCK_W) and block.dtype == np.float16
+    again = bans.reread(block, meta)
+    for side in (bans.ATK, bans.DEF):
+        assert [cell[0][0] for cell in obs.picks[side]] == [cell[0][0] for cell in again.picks[side]]
+        for a, b in zip(obs.picks[side], again.picks[side]):
+            assert abs(a[0][1] - b[0][1]) <= 0.01
+    # nos mesmos pixels: com o cinza em float16 (como no recorte), cada ícone dá a
+    # mesma nota em cada vaga, nos dois tamanhos do bloco
+    calls = []
+    real = bans.read_cells
+    try:
+        bans.read_cells = lambda g, h, bank=None, layout=bans.LAYOUTS[0]: calls.append(real(g, h, bank, layout)) or calls[-1]
+        bans.read_tile(0.0, 0, gray.astype(np.float16).astype(np.float32), hud)
+        bans.reread(block, meta)
+    finally:
+        bans.read_cells = real
+    n = len(bans.LAYOUTS)
+    for full, crop in zip(calls[:n], calls[n:]):
+        assert np.abs(full - crop).max() < 1e-5
+
+
+def test_the_icon_crop_holds_every_cell_up_to_the_largest_scale():
+    """As 9 posições de cada vaga, nos dois tamanhos do bloco, cabem no recorte de
+    escala 0,5 a 1,26 (tela de 457 px, a maior que não é reduzida), em qualquer posição."""
+    for k in np.arange(0.5, 1.2601, 0.01):
+        for hx in range(130, 134):
+            for hy in range(0, 4):
+                hud = bans.Hud(1.0, float(k), hx, hy)
+                _, (_, _, _, _, x0, y0, _, _) = bans.icon_block(np.zeros((300, 457), np.float32), hud)
+                for layout in bans.LAYOUTS:
+                    size = hud.icon_size(layout)
+                    for row, col in CELLS:
+                        cx, cy = hud.cell(row, col, layout)
+                        assert cx - 1 >= x0 and cy - 1 >= y0
+                        assert cx + 1 + size <= x0 + bans.BLOCK_W and cy + 1 + size <= y0 + bans.BLOCK_H
+
+
+def test_the_search_keeps_one_icon_crop_per_reading(tmp_path):
+    from r6rounds import readings
+    from r6rounds.layout import LayoutTracker
+
+    search = bans.BanSearch(ROUND4, fps=2.0, max_height=720, keyframes_only=False,
+                            make_tracker=lambda frame: LayoutTracker(), log=lambda *_: None)
+    search.run([MatchMap(1, [_ev(3, -bans.WINDOW_FROM_S)])])
+    assert len(search.blocks) == len(search.block_meta) == len(search.observations) > 0
+    for block, meta, obs in zip(search.blocks, search.block_meta, search.observations):
+        again = bans.reread(block, meta, obs.t, obs.tile)
+        assert again is not None and (again.t, again.tile) == (obs.t, obs.tile)
+        for side in (bans.ATK, bans.DEF):
+            for a, b in zip(obs.picks[side], again.picks[side]):
+                assert a[0][0] == b[0][0] and abs(a[0][1] - b[0][1]) <= 0.02
+    # gravado ao lado do leituras.json.gz (que não muda), na ordem de "bans"
+    data = {"formato": 1, "bans": [o.to_dict() for o in search.observations],
+            readings.ICONS_KEY: {"blocos": search.blocks, "meta": search.block_meta,
+                                 "t": [o.t for o in search.observations], "tela": [o.tile for o in search.observations]}}
+    readings.save(tmp_path, data)
+    assert readings.ICONS_KEY not in readings.load(tmp_path / readings.FILE)
+    icons = readings.load_icons(tmp_path)
+    assert icons["blocos"].shape == (len(search.observations), bans.BLOCK_H, bans.BLOCK_W)
+    assert list(icons["t"]) == [o.t for o in search.observations]
+    assert list(icons["tela"]) == [o.tile for o in search.observations]
+    for i in range(len(search.observations)):
+        from_file = bans.reread(icons["blocos"][i], icons["meta"][i], icons["t"][i], icons["tela"][i])
+        assert from_file.picks == bans.reread(search.blocks[i], search.block_meta[i]).picks
+    # análise sem bans na mesma pasta: o arquivo velho sai
+    readings.save(tmp_path, {"formato": 1})
+    assert readings.load_icons(tmp_path) is None
+
+
+def test_the_analysis_saves_the_icon_crops_next_to_the_readings(tmp_path):
+    """Na análise de verdade: o bans_icones.npz sai na pasta do vídeo, ao lado do
+    leituras.json.gz, um recorte por leitura de "bans"."""
+    from r6rounds import analyze, readings
+    from r6rounds.analyze import Options, ScanStats
+    from r6rounds.report import write_outputs
+    from r6rounds.video import VideoSource
+
+    source = VideoSource(path=ROUND4, title="LOS 11/1")
+    match = MatchMap(1, [_ev(3, -bans.WINDOW_FROM_S)], name="Fortress")
+    stats = ScanStats()
+    stats.readings = {"formato": readings.FORMAT}
+    analyze.read_bans(source, Options(), False, [match], stats, log=lambda *_: None)
+    out = write_outputs(source, [match], tmp_path / "los", readings=stats.readings)
+    data = readings.load(out / readings.FILE)
+    icons = readings.load_icons(out)
+    assert readings.ICONS_KEY not in data and len(data["bans"]) > 0
+    assert icons["blocos"].shape == (len(data["bans"]), bans.BLOCK_H, bans.BLOCK_W)
+    assert list(icons["t"]) == [o["t"] for o in data["bans"]]

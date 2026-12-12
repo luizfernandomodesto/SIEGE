@@ -537,6 +537,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `banners/` | Recorte do banner de cada round |
 | `bans/` | O que o programa viu atrás dos bans: `leitura.txt` (uma linha por escolha de operador examinada: tamanho das telas, o quanto o HUD pareceu com o de referência, quantas leituras; e uma por tela de revelação lida) e fotos do vídeo inteiro nas 2 primeiras escolhas de operador de cada tempo, mais uma foto de cada tela de revelação (`revelacao_...jpg`). Se os bans de uma live falharem, mande o zip com esta pasta |
 | `leituras.json.gz` | O que a análise leu (cada banner, placar, lobby e ícone de ban). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
+| `bans_icones.npz` | O recorte do bloco de bans de cada leitura dos ícones (em cinza, só as 6 vagas; uns 1,5 KB por leitura, 2 a 4 MB por live). Com ele dá para testar moldes novos dos ícones na live inteira sem o vídeo: um molde só entra numa versão se não piorar nenhuma live gravada. Mande junto com a pasta quando conferir os bans |
 | `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 
 O programa apaga o vídeo baixado no fim (dá para desmarcar na janela). Pelo
@@ -633,7 +634,10 @@ nova tem que continuar acertando todas (`tests/test_lives_reais.py`): as
 `.json.gz` são as leituras gravadas pela análise (`leituras.json.gz`, com o
 resultado conferido) e a montagem dos rounds é refeita com elas; as `.csv` são
 o `rounds.csv` de lives analisadas antes disso, e a montagem é refeita a partir
-dos banners e placares de cada round. O que tem que ficar igual é o resultado
+dos banners e placares de cada round. Os bans dessas lives são refeitos das
+escolhas gravadas em cada leitura; desde a 0.15.1 a análise também grava o
+recorte dos ícones (`bans_icones.npz`, `bans.icon_block`), e com ele a leitura
+pode ser refeita com outros moldes, nos mesmos pixels (`bans.reread`). O que tem que ficar igual é o resultado
 (mapa e W/L de cada round); a forma de detectar pode mudar. Para colocar uma
 live conferida nos testes: `python tests/add_live.py <zip da pasta> <nome>`
 (com `--certo Mapa=WLWL...` para um mapa que a execução errou, `--mapa-falso 3`

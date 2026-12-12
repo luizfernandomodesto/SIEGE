@@ -458,16 +458,65 @@ class BanObs:
         return cls(d["t"], d["tile"], {side: [[(n, s) for n, s in cell] for cell in d[side]] for side in (ATK, DEF)})
 
 
-def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud) -> BanObs | None:
+def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud, bank: Icons | None = None) -> BanObs | None:
     """Leitura de uma tela com o HUD já achado (nos dois tamanhos do bloco de bans,
-    vale o de melhor nota); None se não é a escolha de operador."""
+    vale o de melhor nota); None se não é a escolha de operador. ``bank``: outros
+    moldes (para testar moldes novos nos recortes gravados, ``reread``)."""
+    bank = bank or icons()
     best, best_q = None, -1.0
     for layout in LAYOUTS:
-        obs = BanObs.from_cells(t, tile_id, read_cells(gray, hud, layout=layout))
+        obs = BanObs.from_cells(t, tile_id, read_cells(gray, hud, bank, layout=layout), bank)
         q = max(obs.quality(True), obs.quality(False))
         if q > best_q:
             best, best_q = obs, q
     return best if best_q >= QUALITY_MIN else None
+
+
+# --------------------------------------------------------------------------
+# Recorte dos ícones (bans_icones.npz)
+# --------------------------------------------------------------------------
+
+# Com cada leitura vai o recorte do bloco de bans da tela (em cinza, na escala em que
+# foi lido, em float16): as 6 vagas dos dois tamanhos do bloco, com folga para as 9
+# posições de cada vaga; o resto do recorte fica preto (comprime quase a zero). Em
+# inteiro (uint8) o arredondamento trocava 39 de 8.600 vagas empatadas nas fotos de
+# junho; em float16, 1 (empate na 3ª casa), com ~1,5 KB por leitura. Com ele dá para
+# refazer a leitura com outros moldes, sem o vídeo, e só trocar um molde se ele não
+# piorar nenhuma live (``reread``).
+BLOCK_REF = (58.0, 24.0)              # canto do recorte, em pixels da referência
+BLOCK_H, BLOCK_W = 40, 76             # cabe o bloco até a escala 1,26 (tela de 457 px sem reduzir)
+
+
+def icon_block(gray: np.ndarray, hud: Hud) -> tuple[np.ndarray, tuple]:
+    """(recorte float16 BLOCK_H x BLOCK_W, meta): ``meta`` = (k, x, y, ref) do HUD, canto
+    (x0, y0) do recorte e (altura, largura) da tela, tudo em pixels da tela lida."""
+    x0 = max(0, int(np.floor(hud.x + hud.k * BLOCK_REF[0])))
+    y0 = max(0, int(np.floor(hud.y + hud.k * BLOCK_REF[1])))
+    h, w = gray.shape[:2]
+    keep = np.zeros((BLOCK_H, BLOCK_W), bool)
+    for layout in LAYOUTS:
+        size = hud.icon_size(layout)
+        for row, col in CELLS:
+            x, y = hud.cell(row, col, layout)
+            keep[max(0, y - 1 - y0):max(0, y + size + 1 - y0), max(0, x - 1 - x0):max(0, x + size + 1 - x0)] = True
+    block = np.zeros((BLOCK_H, BLOCK_W), np.float16)
+    ye, xe = min(h, y0 + BLOCK_H), min(w, x0 + BLOCK_W)
+    if ye > y0 and xe > x0:
+        block[:ye - y0, :xe - x0] = gray[y0:ye, x0:xe]
+    block[~keep] = 0
+    return block, (float(hud.k), int(hud.x), int(hud.y), int(hud.ref), x0, y0, h, w)
+
+
+def reread(block: np.ndarray, meta, t: float = 0.0, tile_id: int = 0, bank: Icons | None = None) -> BanObs | None:
+    """A leitura de uma tela refeita do recorte gravado (``icon_block``), com os moldes
+    ``bank``: o recorte volta para o lugar dele numa tela preta do tamanho da original,
+    e as vagas são lidas exatamente nos mesmos pixels."""
+    k, x, y, ref, x0, y0, h, w = meta
+    x0, y0, h, w = int(x0), int(y0), int(h), int(w)
+    gray = np.zeros((h, w), np.float32)
+    part = block[:max(0, min(BLOCK_H, h - y0)), :max(0, min(BLOCK_W, w - x0))]
+    gray[y0:y0 + part.shape[0], x0:x0 + part.shape[1]] = part
+    return read_tile(t, tile_id, gray, Hud(1.0, float(k), int(x), int(y), int(ref)), bank)
 
 
 # --------------------------------------------------------------------------
@@ -892,6 +941,9 @@ class BanSearch:
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
         self.observations: list[BanObs] = []
+        # recorte do bloco de bans de cada leitura (mesma ordem de observations)
+        self.blocks: list[np.ndarray] = []
+        self.block_meta: list[tuple] = []
         # geometria do HUD por posição de tela (a mesma tela costuma ser o mesmo jogador a live toda)
         self.geometry: dict[tuple[int, int, int, int], Hud] = {}
         self.windows_read = 0
@@ -962,6 +1014,9 @@ class BanSearch:
                 if obs is not None:
                     self.geometry[key] = hud
                     self.observations.append(obs)
+                    block, meta = icon_block(gray, hud)
+                    self.blocks.append(block)
+                    self.block_meta.append(meta)
             if self.on_progress is not None:
                 self.on_progress(min(100.0, 100 * (t - lo) / max(1e-6, hi - lo)), "bans")
         return look

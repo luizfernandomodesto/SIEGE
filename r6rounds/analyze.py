@@ -545,6 +545,11 @@ def read_bans(source: VideoSource, opts: Options, keyframes_only: bool, maps: li
     stats.ban_windows += search.windows_read
     if stats.readings is not None:
         stats.readings["bans"] = [o.to_dict() for o in observations]
+        # recorte dos ícones de cada leitura (vai para o bans_icones.npz, não para o json)
+        from .readings import ICONS_KEY
+
+        stats.readings[ICONS_KEY] = {"blocos": search.blocks, "meta": search.block_meta,
+                                     "t": [o.t for o in observations], "tela": [o.tile for o in observations]}
         stats.readings["revelacoes"] = [r.to_dict() for r in stats.reveals]
     if stats.reveals:
         log(f"  telas de revelação dos bans: {len(stats.reveals)} leitura(s)")

@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Bans: a análise grava o recorte dos ícones lidos (`bans_icones.npz`, na pasta do vídeo).** Até a
+  0.15.0, cada leitura do HUD guardava só os 3 nomes mais parecidos de cada vaga. Agora vai junto o
+  recorte do bloco de bans daquela tela (em cinza, só as 6 vagas: uns 1,5 KB por leitura, 2 a 4 MB
+  por live). Com ele eu consigo testar um molde novo de ícone na live inteira, sem o vídeo, nos mesmos
+  pixels que o programa leu. É o que falta para os ícones de junho que se confundem (GLAZ × MONTAGNE,
+  GLAZ × CAPITÃO, CASTLE × MUTE, BLITZ × IQ): os moldes novos só entram numa versão quando eu puder
+  conferir em todas as lives que eles corrigem esses bans sem estragar outros.
+- **Nenhum resultado muda:** W/L, bans e kills saem iguais aos da 0.15.0.
+
+### Versão 0.15.0
+
 - **Kills e mortes de cada jogador, round a round.** Caixinha nova na janela: "Ler kills e mortes
   (kill feed)", que já vem marcada. O programa lê o kill feed de cada tela (as linhas "quem matou → quem
   morreu") e conta, para Atom, GMZ, Hotancold, Spiritz e Kason, quantas kills cada um fez e se morreu
