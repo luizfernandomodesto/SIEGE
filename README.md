@@ -113,13 +113,22 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    mostram, na ordem em que foram revelados (nesses rounds
    o jogo revela um ban de cada time por vez: duas telas seguidas). Num mapa com
    remake em que o jogo novo conta os rounds de outro jeito (o round 8 da partida é o
-   round 2 dele), a revelação não conta do tempo em que a partida foi recriada em diante
-   (o jogo novo refaz as fases de ban, com a numeração dele): ali valem os ícones, e
-   só os das escolhas de operador do jogo novo, se elas foram lidas (M80 6/15,
-   Fortress: antes do remake deles BAN e KAI, no jogo novo KAI e BAN; o gabarito
-   anota os do jogo novo).
+   round 2 dele), o jogo novo refaz as fases de ban com a numeração dele. Nos ícones,
+   daquele tempo em diante só valem os das escolhas de operador do jogo novo, se elas
+   foram lidas (M80 6/15, Fortress: antes do remake deles BAN e KAI, no jogo novo KAI e
+   BAN; o gabarito anota os do jogo novo). Na revelação: a da fase de ban do começo do
+   jogo novo (entre o último banner antes do remake e o 1º do jogo novo) não dá para
+   pôr numa fase da partida e não conta; a de antes do remake naquele tempo só conta se
+   a do jogo novo não apareceu (aí o jogo novo repetiu os bans: DZ ACAD 7/13 Chalet,
+   WC 7/30 Kafe; quando ela aparece, pode ter outros: SSG 8/30 Villa); e as seguintes
+   do jogo novo caem na fase certa da partida (o round 4 dele é o 10 da partida) e contam.
    Recriada com o placar (o jogo novo segue a numeração), só não conta a revelação
-   entre o banner de antes e o do round refeito. O
+   entre o banner de antes e o do round refeito. **Tela de revelação parada:** uma
+   revelação de verdade fica no máximo uns 10 s numa tela; o mesmo par de nomes por
+   mais de 20 s na mesma tela é a tela de alguém congelada (CAG 7/5 Border: "KAID |
+   SOLID SNAKE" por 4 minutos), e esse par não conta naquela fase. Nomes curtos
+   (IQ) são lidos com folga dos lados, e o "1"/"0" que o OCR às vezes vê no lugar
+   de "I"/"O" vale como letra (WC 7/29: "10" era IQ). O
    `bans/leitura.txt` tem uma linha por revelação lida, e a pasta `bans/` uma
    foto de cada (e de até 6 telas que pareciam revelação mas não deram dois nomes).
 8. **Kills e mortes** (caixinha "Ler kills e mortes" na janela; `--kills` na linha
@@ -136,20 +145,24 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    baixo; o tamanho do HUD é de cada jogador; uma linha parada no lugar, de live
    congelada, não conta mais que uma linha de verdade) e escolhe, entre os moldes
    dos 5 nomes tirados da Lair do Liquid 11/3 (um jogo por jogador), o que melhor
-   bate com as linhas já vistas naquela tela; acompanha cada linha do
+   bate com as linhas já vistas naquela tela, entre os da escala que a posição do
+   feed indica (3 escalas de HUD: passo entre as linhas de 8,7, 9,5 e 11 px; a
+   posição do feed depende da escala); acompanha cada linha do
    feed enquanto ela sobe e dá nota a cada nome como vítima (encostado no ícone,
    à direita) e como quem matou (à esquerda), conferindo que é uma palavra inteira.
    O jogador que aparece como **YOU** na própria tela é achado por eliminação (o
    nome que quase não aparece naquela tela e aparece bastante nas outras). A
    mesma linha vista em várias telas é uma kill só; duas linhas iguais na mesma
-   tela são duas (multikill); uma tela sozinha só vale com leitura bem nítida.
+   tela são duas (multikill); uma tela sozinha só vale com leitura bem nítida. A
+   mesma linha lida com nomes diferentes em telas diferentes (as linhas que nascem
+   juntas, sem nenhuma tela com duas delas) fica com o nome lido em mais telas.
    Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. Cada
    kill vai para o round em que aconteceu (do fim do round anterior até o banner
    dele); round sem banner fica sem kills, e o seguinte também, se a tela de
    abertura dele não apareceu. Finalizar um derrubado aparece no feed com o nome
    de quem finalizou (o jogo dá a kill a quem derrubou): diferenças pequenas
    assim ficam. Conferido em duas lives de novembro/dezembro: Lair do Liquid
-   11/3 (60 de 60 kills e 60 de 60 mortes) e Kafe do DZ 12/10 (57/60 e 59/60);
+   11/3 (60 de 60 kills e 60 de 60 mortes) e Kafe do DZ 12/10 (58/60 e 59/60);
    as duas ficam em `tests/kills_reais` e nenhuma versão pode acertar menos.
    Lives antigas (maio), com outro visual do feed e tags diferentes nos nomes
    (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.

@@ -48,6 +48,22 @@ def test_victim_wins_over_killer_and_teamkill_counts_as_death():
     assert [(e.kind, e.who) for e in evs] == [("morte", "GMZ")]
 
 
+def test_one_line_read_with_different_names_keeps_the_majority():
+    """C9 29/06 Bank round 2: a kill do Hotancold lida "GMZ" em 2 telas e "Hotancold"
+    em 3 (cada tela com uma linha só ali) é uma kill só, do Hotancold."""
+    lines = [_line(tile, 478.0, killer="Hotancold", k=0.78) for tile in (2, 4, 5)]
+    lines += [_line(tile, 477.5, killer="GMZ", k=0.76) for tile in (3, 6)]
+    evs = KF.events(lines, owners={})
+    assert [(e.kind, e.who, e.count, e.tiles) for e in evs] == [("kill", "Hotancold", 1, 3)]
+    # duas linhas numa tela (duas kills juntas): cada leitura continua valendo
+    both = lines + [_line(2, 478.5, killer="GMZ", k=0.76)]
+    assert {(e.who, e.tiles) for e in KF.events(both, owners={})} == {("Hotancold", 3), ("GMZ", 3)}
+    # empate em telas: vale a soma das folgas
+    tie = [_line(0, 10.0, killer="Atom", k=0.90), _line(1, 10.0, killer="Atom", k=0.90),
+           _line(2, 10.5, killer="Kason", k=0.70), _line(3, 10.5, killer="Kason", k=0.70)]
+    assert [e.who for e in KF.events(tie, owners={})] == ["Atom"]
+
+
 def test_one_tile_only_needs_a_sharp_reading():
     weak = [_line(0, 10.0, killer="Spiritz", k=0.70)]
     sharp = [_line(0, 10.0, killer="Spiritz", k=0.95)]
@@ -182,6 +198,30 @@ def test_profiles_load_and_geometry_picks_the_nearest():
     # HUD do Atom (9,5) 14 px mais à esquerda (live de maio): ainda é o perfil 9,5
     assert profiles[KF.nearest_profile(558, 102.75)].pitch == pytest.approx(9.5)
     assert profiles[KF.nearest_profile(527, 111.75)].pitch == pytest.approx(8.7)
+
+
+def test_profile_is_chosen_within_the_scale_of_the_feed_position():
+    """M80 23/06 (texto do feed menos nítido): a nota dos nomes escolhia perfis de
+    outra escala em 3 telas (passo 9,5 numa tela de passo 8,7; 8,7 numa de 11).
+    A nota só escolhe entre os perfis da escala da posição."""
+    pitch = lambda k: round(KF.profiles()[k].pitch, 1)
+    june = {  # tela: (borda medida, notas dos 5 perfis), escolha antiga
+        3: ((537, 111.75), [0.71, 0.561, 0.591, 0.756, 0.746]),       # era 9,5 (Spiritz)
+        4: ((598, 96.75), [0.667, 0.758, 0.667, 0.71, 0.779]),        # era 8,7 (Kason)
+        6: ((543, 110.75), [0.733, 0.67, 0.651, 0.762, 0.72]),        # era 9,5 (Spiritz)
+        5: ((596, 96.75), [0.663, 0.658, 0.815, 0.719, 0.706]),
+    }
+    got = {tile: KF.pick_profile(*geo, fit) for tile, (geo, fit) in june.items()}
+    assert got == {3: 4, 4: 1, 6: 0, 5: 2}
+    assert [pitch(got[t]) for t in (3, 4, 6, 5)] == [8.7, 11.0, 8.7, 11.0]
+    # Liquid 03/11: a escolha de sempre (a nota já batia com a escala)
+    liquid = [((540, 112.75), [0.911, 0.519, 0.57, 0.748, 0.711]), ((601, 97.75), [0.655, 0.958, 0.668, 0.688, 0.633]),
+              ((600, 97.75), [0.676, 0.645, 0.948, 0.689, 0.635]), ((576, 103.75), [0.737, 0.627, 0.642, 0.931, 0.71]),
+              ((545, 110.75), [0.73, 0.62, 0.651, 0.759, 0.879])]
+    assert [KF.pick_profile(*geo, fit) for geo, fit in liquid] == [0, 1, 2, 3, 4]
+    # tela ampliada (borda longe de todos os perfis): vale a nota sozinha
+    assert KF.same_scale(599, 85.75) == [0, 1, 2, 3, 4]
+    assert KF.pick_profile(599, 85.75, [0.5, 0.4, 0.4, 0.6, 0.45]) == 3
 
 
 def test_measure_finds_right_edge_and_bottom_line():

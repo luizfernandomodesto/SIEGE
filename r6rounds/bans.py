@@ -725,6 +725,13 @@ REVEAL_SIDE_WEIGHT = 5.0
 REVEAL_ORDER_BONUS = 0.05
 # Somado ao peso de um nome revelado: mais que qualquer quantidade de leituras do HUD.
 REVEAL_FIRST = 1_000_000.0
+# Tela parada: a revelação fica uns 10 s na tela (no máximo 10 s nas lives de junho a
+# novembro, as 5 telas juntas). A mesma revelação por mais que isso numa tela, na mesma
+# fase, é o vídeo de um jogador parado numa revelação antiga (WC 7/1, Fortress: HIBANA |
+# WARDEN do round 7 do Bank, travada por mais de 20 min) ou outra partida aberta (CAG
+# 7/5, Border: KAID | SOLID SNAKE por 4 min, 83 leituras contra 10 da revelação de
+# verdade, e o mapa inteiro saía com os lados trocados): nessa fase, ela não conta.
+REVEAL_STUCK_S = 20.0
 
 
 def _banners(match) -> list[tuple[float, int]]:
@@ -798,11 +805,37 @@ def _remake_gaps(match) -> list[tuple[float, float]]:
     return gaps
 
 
-def _reveal_counts(match, t: float, phase: int) -> bool:
-    """A revelação vista em ``t`` (fase ``phase``) vale, com os remakes deste mapa?"""
-    remade = remake_half(match)
-    if remade is not None and half_of(phase) >= remade:
-        return False
+def _new_game_phases(match, reveals: list) -> list[tuple[int, float, float, bool]]:
+    """Remakes com outra numeração: (tempo recriado, banner antes do remake, banner do
+    1º round que conta do jogo novo, a fase de ban do jogo novo apareceu na tela?)."""
+    banners = _banners(match)
+    out = []
+    for ev in _remakes(match):
+        if not _renumbered(ev):
+            continue
+        before = [bt for bt, _ in banners if bt < ev.t_start]
+        lo = before[-1] if before else -1e18
+        items = [r for r in reveals if lo < r.t < ev.t_start]
+        stuck = stuck_reveals(items)
+        reads = Counter((r.ours, r.theirs) for r in items if (r.ours, r.theirs) not in stuck)
+        seen = any(n >= REVEAL_MIN_READS for n in reads.values())
+        out.append((half_of(ev.round_no), lo, ev.t_start, seen))
+    return out
+
+
+def _reveal_counts(match, t: float, phase: int, new_games: list | None = None) -> bool:
+    """A revelação vista em ``t`` (fase ``phase``) vale, com os remakes deste mapa?
+
+    Recriada com outra numeração (``remake_half``), naquele tempo: a fase de ban do
+    começo do jogo novo (entre o banner de antes do remake e o 1º do jogo novo) não dá
+    para pôr numa fase da partida e não conta; as de antes do remake só contam se a do
+    jogo novo não apareceu (o jogo novo pode banir outros: SSG 8/30, Villa, ACE virou
+    HIB; se ela não foi vista, valem as de antes: DZ ACAD 7/13, Chalet, MONTAGNE, e WC
+    7/30, Kafe, VALKYRIE, que os ícones liam GLA e ORY); as do jogo novo depois disso
+    caem nas fases da partida (o round 4 dele é o 10 da partida) e contam."""
+    for half, lo, start, seen in new_games or []:
+        if half_of(phase) >= half and (lo < t < start or (t <= lo and seen)):
+            return False
     return not any(a < t <= b for a, b in _remake_gaps(match))
 
 
@@ -817,18 +850,42 @@ def _map_starts(maps) -> list[float]:
     return out
 
 
+def stuck_reveals(items: list) -> set[tuple[str, str]]:
+    """Revelações (nosso, deles) que ficaram mais de ``REVEAL_STUCK_S`` na mesma tela
+    entre estas leituras (as de uma fase de ban): tela parada, em todas as telas."""
+    span: dict[tuple, tuple[float, float]] = {}
+    for r in items:
+        key = (r.tile, r.ours, r.theirs)
+        lo, hi = span.get(key, (r.t, r.t))
+        span[key] = (min(lo, r.t), max(hi, r.t))
+    return {(ours, theirs) for (_, ours, theirs), (lo, hi) in span.items() if hi - lo > REVEAL_STUCK_S}
+
+
+def _phase_reveals(match, reveals: list, not_before: float) -> dict[int, list]:
+    """As leituras da tela de revelação de cada fase deste mapa (sem as de tela parada)."""
+    by_phase: dict[int, list] = defaultdict(list)
+    for r in reveals:
+        phase = reveal_phase(match, r.t, not_before)
+        if phase is not None:
+            by_phase[phase].append(r)
+    for phase, items in by_phase.items():
+        stuck = stuck_reveals(items)
+        by_phase[phase] = [r for r in items if (r.ours, r.theirs) not in stuck]
+    return {phase: items for phase, items in by_phase.items() if items}
+
+
 def _revealed(match, reveals: list, not_before: float) -> tuple[dict, dict, dict]:
     """Da tela de revelação, para um mapa: (tempo -> (fileira, coluna) -> {(sigla, lado):
     leituras}, tempo -> {fileira de cima bane atacantes?: peso}, fase -> leituras).
 
-    Só valem nomes lidos pelo menos ``reveal.MIN_READS`` vezes. Nas fases de 2 bans
+    Só valem nomes lidos pelo menos ``reveal.MIN_READS`` vezes, e não as telas paradas
+    (``stuck_reveals``). Nas fases de 2 bans
     (rounds 1 e 7) os dois nomes revelados valem nas duas vagas: a ordem é a dos
     ícones e, se eles não mostram, a das revelações (o 1º revelado na 1ª vaga)."""
-    by_phase: dict[int, list] = defaultdict(list)
-    for r in reveals:
-        phase = reveal_phase(match, r.t, not_before)
-        if phase is not None and _reveal_counts(match, r.t, phase):
-            by_phase[phase].append(r)
+    phases = _phase_reveals(match, reveals, not_before)
+    new_games = _new_game_phases(match, reveals)
+    by_phase = {phase: [r for r in items if _reveal_counts(match, r.t, phase, new_games)]
+                for phase, items in phases.items()}
     cells: dict[int, dict] = {1: defaultdict(Counter), 2: defaultdict(Counter)}
     sides: dict[int, dict] = {1: {True: 0.0, False: 0.0}, 2: {True: 0.0, False: 0.0}}
     for phase, items in by_phase.items():
@@ -1107,24 +1164,34 @@ def attach_reveal_photos(maps, reveals: list, photos: list) -> None:
     """Fotos e linhas do bans/leitura.txt das telas de revelação, em cada mapa."""
     starts = _map_starts(maps)
     for match, not_before in zip(maps, starts):
+        new_games = _new_game_phases(match, reveals)
         by_phase: dict[int, list] = defaultdict(list)
         for r in reveals:
             phase = reveal_phase(match, r.t, not_before)
             if phase is not None:
                 by_phase[phase].append(r)
         for phase in sorted(by_phase):
-            items = by_phase[phase]
+            stuck = stuck_reveals(by_phase[phase])
+            parked = [r for r in by_phase[phase] if (r.ours, r.theirs) in stuck]
+            items = [r for r in by_phase[phase] if (r.ours, r.theirs) not in stuck]
+            fmt = lambda c: ", ".join(f"{n} ({k}x)" for n, k in c)  # noqa: E731
+            pairs = fmt(Counter(f"{r.ours} | {r.theirs}" for r in parked).most_common())
+            parked_text = f"; tela parada, não conta: {pairs}" if parked else ""
+            if not items:
+                match.ban_log.append(f"Mapa {match.number}, tela de revelação do round {phase} "
+                                     f"({_clock(parked[0].t)}): só tela parada, não conta: {pairs}")
+                continue
             ours = Counter(r.ours for r in items).most_common(2)
             theirs = Counter(r.theirs for r in items).most_common(2)
-            fmt = lambda c: ", ".join(f"{n} ({k}x)" for n, k in c)  # noqa: E731
-            if not all(_reveal_counts(match, r.t, phase) for r in items):
+            if not all(_reveal_counts(match, r.t, phase, new_games) for r in items):
                 weak = " (a partida foi recriada neste tempo: não conta, valem os ícones)"
             elif max(k for _, k in ours) < REVEAL_MIN_READS:
                 weak = " (poucas leituras: não conta)"
             else:
                 weak = ""
             match.ban_log.append(f"Mapa {match.number}, tela de revelação do round {phase} "
-                                 f"({_clock(items[0].t)}): nosso {fmt(ours)}; deles {fmt(theirs)}{weak}")
+                                 f"({_clock(items[0].t)}): nosso {fmt(ours)}; deles {fmt(theirs)}{weak}"
+                                 f"{parked_text}")
     for t, kind, img in photos:
         found = next(((m, reveal_phase(m, t, nb)) for m, nb in zip(maps, starts)
                       if reveal_phase(m, t, nb) is not None), None)

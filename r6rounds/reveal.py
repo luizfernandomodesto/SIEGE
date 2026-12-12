@@ -64,7 +64,7 @@ NAMES = {
         "ACE": ("ACE",), "AMA": ("AMARU",), "ASH": ("ASH",), "BB": ("BLACKBEARD",), "BLI": ("BLITZ",),
         "BRA": ("BRAVA",), "BUC": ("BUCK",), "CAP": ("CAPITAO",), "DEI": ("DEIMOS",), "DOK": ("DOKKAEBI",),
         "FIN": ("FINKA",), "FLO": ("FLORES",), "FUZ": ("FUZE",), "GLA": ("GLAZ",), "GRID": ("GRIDLOCK",),
-        "GRIM": ("GRIM",), "HIB": ("HIBANA",), "IAN": ("IANA",), "IQ": ("IQ",), "JAC": ("JACKAL",),
+        "GRIM": ("GRIM",), "HIB": ("HIBANA",), "IAN": ("IANA",), "IQ": ("IQ", "IO"), "JAC": ("JACKAL",),
         "KAL": ("KALI",), "LIO": ("LION",), "MAV": ("MAVERICK",), "MON": ("MONTAGNE",), "NOK": ("NOKK",),
         "NOM": ("NOMAD",), "OSA": ("OSA",), "RAM": ("RAM",), "RAU": ("RAUORA",), "SEN": ("SENS",),
         "SLE": ("SLEDGE",), "SNA": ("SOLIDSNAKE", "SNAKE"), "STR": ("STRIKER",), "THA": ("THATCHER",),
@@ -81,6 +81,10 @@ NAMES = {
         "VAL": ("VALKYRIE",), "VIG": ("VIGIL",), "WAM": ("WAMAI",), "WAR": ("WARDEN",),
     },
 }
+# Algarismos que o OCR lê no lugar de letras nos nomes: o IQ (só 2 letras) sai "10" ou
+# "1Q" quase sempre (WC 7/29: 1 leitura em vez de ~15 nas revelações do IQ, e os ícones
+# davam BLI).
+DIGIT_LETTERS = str.maketrans({"1": "I", "0": "O"})
 # Siglas de ícone sem o nome completo aqui (operador novo): vale o nome lido que começa com a sigla.
 NO_BAN_NAMES = ("NOBAN", "SEMBAN", "SEMBANIMENTO", "NENHUMBAN")
 
@@ -96,7 +100,7 @@ def match_name(text: str, icon_codes: dict[str, set[str]] | None = None) -> tupl
 
     ``icon_codes``: lado -> siglas que têm ícone (operadores novos, sem nome aqui,
     batem pelo começo do nome)."""
-    plain = _plain(text)
+    plain = _plain(text.translate(DIGIT_LETTERS))
     if len(plain) < 2:
         return None
     best, best_ratio = None, 0.0
@@ -179,6 +183,13 @@ def name_boxes(img: np.ndarray) -> tuple[tuple[int, int, int, int], tuple[int, i
     return None
 
 
+# Nome curto (o IQ: mais estreito que tanto a altura das letras): o reconhecedor lê
+# melhor com o fundo esticado dos lados (36 de 36 nas fotos do WC 7/29, de 624 a 320 px
+# de largura; sem isso, 27, e nos vídeos 1 leitura por revelação).
+SHORT_NAME_W = 1.5
+SHORT_NAME_PAD = 3.0
+
+
 def _line_crop(img: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
     """Recorte de um nome, com margem, na altura que o reconhecedor de texto usa (48 px)."""
     h, w = img.shape[:2]
@@ -186,6 +197,9 @@ def _line_crop(img: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
     x0, y0, x1, y1 = box
     crop = img[max(0, int(y0 - 0.45 * gh)):min(h, int(y1 + 0.45 * gh)),
                max(0, int(x0 - 0.8 * gh)):min(w, int(x1 + 0.8 * gh))]
+    if x1 - x0 < SHORT_NAME_W * (y1 - y0):
+        pad = int(SHORT_NAME_PAD * gh)
+        crop = cv2.copyMakeBorder(crop, 0, 0, pad, pad, cv2.BORDER_REPLICATE)
     scale = 48 / crop.shape[0]
     return cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
 

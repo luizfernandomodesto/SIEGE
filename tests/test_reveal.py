@@ -24,6 +24,7 @@ DATA = Path(__file__).parent / "data"
 REVEAL_R10 = DATA / "revelacao_round10_clubhouse.png"
 READY_FIVE = DATA / "sr_8_31_pronto_cinco_nomes.jpg"
 READY_TWO = DATA / "m80_6_30_pronto_um_nome_de_cada_lado.jpg"
+REVEAL_IQ = DATA / "wc_7_29_revelacao_iq.jpg"     # IQ | MAESTRO, round 10 do Bank (624x348)
 
 
 @pytest.fixture(scope="module")
@@ -49,6 +50,23 @@ def test_reads_the_reveal_screen_at_grid_tile_sizes(reader, width, quality):
     assert candidate
     assert (found.ours, found.ours_side, found.theirs, found.theirs_side) == ("THE", ATK, NO_BAN, None)
     assert (found.t, found.tile) == (12.0, 3)
+
+
+def test_reads_iq_although_the_ocr_sees_a_number(reader):
+    """WC 7/29: o OCR lê o IQ (2 letras) como "10" ou "1Q" quase sempre; saía 1 leitura
+    por revelação em vez de ~15 (não contava) e os ícones davam BLI. Na foto da análise,
+    em 9 larguras de 624 a 320 px e 2 qualidades, tem que sair IQ na maioria."""
+    assert reveal.match_name("10") == reveal.match_name("1Q") == reveal.match_name("IQ") == ("IQ", ATK)
+    assert reveal.match_name("TH0RN") == ("THO", DEF) and reveal.match_name("Q") is None
+    img = cv2.imread(str(REVEAL_IQ))
+    found = []
+    for width in (624, 600, 560, 520, 480, 440, 400, 360, 320):
+        for quality in (90, 60):
+            got, candidate = reveal.read_reveal(reader, _tile(REVEAL_IQ, width, quality))
+            assert candidate
+            found.append(got is not None and (got.ours, got.theirs) == ("IQ", "MAE"))
+    assert sum(found) >= 0.7 * len(found)
+    assert img.shape[:2] == (348, 624)
 
 
 @pytest.mark.parametrize("path", [READY_FIVE, READY_TWO])
@@ -260,6 +278,11 @@ def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, r
 # round 3 (pausa) e ficava de fora: o 3º ban nosso saía JAG pelos ícones (era CAS).
 # O OL 9/29 tem teste próprio (o THA do Villa só sai analisando de novo).
 # Dezembro (0.14.11): DZ 12/10 conferida pelo analista (bans e W/L perfeitos).
+# Julho (0.14.12, gabarito dos bans): CAG 7/5 (Border) e WC 7/1 (Fortress) tinham uma
+# tela parada numa revelação (ver test_a_stuck_reveal_screen_does_not_count); WC 7/30
+# (Kafe) foi recriado na 2ª metade (ver test_remake_without_the_new_game_ban_phase...).
+# No WC 7/30 (Border) o gabarito anota MIR no 3º ban de defesa nosso, mas a revelação do
+# round 4 mostra WAMAI | NOMAD (foto revelacao_mapa2_round04_04588s.jpg da análise).
 REAL_BANS = {
     "dz_12_10": [  # Border, Fortress, Kafe
         "WAM AZA CLA SNA GRIM LIO YIN GLA GRIM THO AZA ELA",
@@ -335,6 +358,21 @@ REAL_BANS = {
         "KAI AZA WAR MON ACE SNA MON SNA YIN KAI BAN SMO",
         "KAI MIR BAN THE ACE GRIM MON GRIM DOK BAN MIR KAI",
     ],
+    "cag_7_5": [  # Fortress, Nighthaven Labs, Border (tela parada no round 1)
+        "KAI BAN AZA MON BLI BB MON YIN BB CLA DEN THO",
+        "KAI BAN MIR SNA MON BLI ACE GRIM THA TUB CLA MIR",
+        "AZA MIR WAR THA GLA BLI YIN MON BLI CAS AZA MIR",
+    ],
+    "wc_7_1": [  # Kafe, Bank, Fortress (tela parada na revelação do round 7 do Bank)
+        "AZA WAM CAS MON BB CAP GRIM YIN SNA MIR ARU PUL",
+        "KAI CAS MIR MON BLI ACE MON HIB ACE KAI WAR CAS",
+        "KAI BAN MIR MON BLI BB MON YIN TWI KAI BAN MIR",
+    ],
+    "wc_7_30": [  # Kafe (recriado na 2ª metade), Border, Nighthaven Labs
+        "WAM MIR KAI BB BLI SNA DOK BRA SNA MIR VAL ECH",
+        "VAL AZA WAM SNA DEI NOM DOK YIN SNA WAR MUT MIR",
+        "KAI BAN MIR THE ACE MON DOK BRA MAV BAN MIR KAI",
+    ],
 }
 
 
@@ -351,14 +389,61 @@ def test_real_lives_bans_with_the_reveal_screens(name):
 def test_after_a_remake_the_reveal_screens_of_that_half_do_not_count():
     """SSG 8/30, Villa: o jogo novo refez só a 2ª metade; a revelação do "round 1" dele
     (WAMAI | SOLID SNAKE, AZAMI | HIBANA) trouxe bans deles diferentes da do round 7 de
-    antes (ACE e SNA). Daquele tempo em diante valem os ícones; o 1º tempo continua."""
+    antes (AZAMI | ACE): a do round 7 de antes não conta. A do round 4 do jogo novo
+    (MIRA | ACE, o round 10 da partida) conta; o 1º tempo continua."""
     from r6rounds import readings
 
     villa = readings.replay(readings.load(DATA / "bans_reais" / "ssg_8_30.json.gz"))[0]
     assert bans.remake_half(villa) == 2
     reveals = [Reveal.from_dict(d) for d in readings.load(DATA / "bans_reais" / "ssg_8_30.json.gz")["revelacoes"]]
+    [(half, _, _, seen)] = bans._new_game_phases(villa, reveals)
+    assert half == 2 and seen
     cells, _, phases = bans._revealed(villa, reveals, -1e18)
-    assert set(phases) == {4} and not cells[2]
+    assert phases[7] == 0 and phases[10] > 0
+    assert {key for counter in cells[2].values() for key in counter} == {("MIR", DEF), ("ACE", ATK)}
+
+
+def test_remake_without_the_new_game_ban_phase_keeps_the_reveal_before():
+    """DZ ACAD 7/13, Chalet, e WC 7/30, Kafe (0.14.12): recriados só com a 2ª metade, e a
+    fase de ban do começo do jogo novo não apareceu na tela. A revelação do round 7 de
+    antes do remake vale: o gabarito tem MONTAGNE (os ícones liam GLA) e VALKYRIE (ORY).
+    O 2º ban de ataque deles no Chalet (round 1, sem revelação: CAP no gabarito) vem dos
+    ícones, que liam THE."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "dz_acad_7_13.json.gz")
+    chalet = readings.replay(data)[0]
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    assert chalet.name == "Chalet" and bans.remake_half(chalet) == 2
+    assert [seen for *_, seen in bans._new_game_phases(chalet, reveals)] == [False]
+    values = chalet.bans.sheet_values()
+    assert values[:4] + values[5:] == "THO ELA DEN DOK YIN MON SNA DEI THO CAS CLA".split()
+    kafe = readings.replay(readings.load(DATA / "bans_reais" / "wc_7_30.json.gz"))[0]
+    assert kafe.name == "Kafe" and kafe.bans.by_side()["deles_def"] == ["MIR", "VAL", "ECH"]
+
+
+def test_a_stuck_reveal_screen_does_not_count():
+    """Uma revelação fica uns 10 s na tela. CAG 7/5, Border: uma tela ficou parada em
+    KAID | SOLID SNAKE (outra partida, com outras cores) por 4 min, 83 leituras contra 10
+    da revelação de verdade (YING | CASTLE e MONTAGNE | AZAMI): o mapa saía com os lados
+    trocados, 11 bans errados. WC 7/1, Fortress: uma tela travada na revelação do round 7
+    do Bank (HIBANA | WARDEN) até o round 4 do Fortress."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "cag_7_5.json.gz")
+    border = readings.replay(data)[2]
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    round1 = [r for r in reveals if bans.reveal_phase(border, r.t, bans._map_starts(readings.replay(data))[2]) == 1]
+    assert bans.stuck_reveals(round1) == {("KAI", "SNA")}
+    assert border.name == "Border" and border.bans.we_defended_first is True
+    assert border.bans.by_side()["nosso_atk"] == ["YIN", "MON", "BLI"]
+    fortress = readings.replay(readings.load(DATA / "bans_reais" / "wc_7_1.json.gz"))[2]
+    assert fortress.bans.by_side()["nosso_atk"][:2] == ["MON", "YIN"]
+    assert fortress.bans.by_side()["deles_def"][:2] == ["KAI", "BAN"]
+    real = [Reveal(60.0 + k, k % 5, "YIN", ATK, "CAS", DEF) for k in range(5)]
+    parked = [Reveal(55.0 + 2 * k, 7, "KAI", DEF, "SNA", ATK) for k in range(20)]
+    assert bans.stuck_reveals(real + parked) == {("KAI", "SNA")}
+    assert bans.stuck_reveals(real) == set()
 
 
 def test_after_a_remake_only_the_new_game_icons_count_in_that_half():

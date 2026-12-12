@@ -1,5 +1,45 @@
 ## Novidades nesta versão
 
+- **Julho (a análise com a 0.14.12 que você mandou): W/L todos certos; bans de 507 para 524 de 528
+  certos** (refazendo a conta com as leituras gravadas). As correções:
+  - **Tela de revelação parada não conta mais.** CAG 05/07, Border: a tela de um jogador ficou 4
+    minutos parada em "KAID | SOLID SNAKE" (83 leituras contra 10 da revelação de verdade), e o mapa
+    inteiro saía com os lados trocados (11 bans errados). WC 01/07, Fortress: "HIBANA | WARDEN" do
+    round 7 do Bank travada numa tela (4 errados). Uma revelação de verdade fica no máximo uns 10 s
+    numa tela (medido de junho a novembro); o mesmo par de nomes por mais de 20 s na mesma tela é
+    tela parada, e não conta naquela fase. Os dois mapas saem 12 de 12.
+  - **Remake com o jogo novo contando do round 1.** A revelação de antes do remake volta a valer
+    quando a fase de ban do jogo novo não aparece na live (o jogo novo repete os bans): DZ ACAD 13/07
+    Chalet (Nosso ATK 1: MON, saía GLA) e WC 30/07 Kafe (Deles DEF 2: VAL, saía ORY). Quando ela
+    aparece (SSG 30/08 Villa, que trocou ACE por HIB), continua valendo a do jogo novo.
+  - **IQ na revelação.** No WC 29/07 (Bank e Lair), o OCR lia "10" ou "1Q" no lugar de "IQ", a
+    revelação só valia uma vez e ficava o ícone (BLI). Agora nomes curtos são lidos com folga dos
+    lados e "1"/"0" valem como "I"/"O". Isso só aparece analisando o vídeo de novo (as leituras
+    gravadas já vieram com o "10"). Relendo as 1409 fotos de revelação gravadas de junho a novembro,
+    só 4 mudaram, todas para IQ (conferidas na foto).
+  - **Os 4 que ficam:** WC 29/07 Bank e Lair (IQ, corrigido para a próxima análise); DZ ACAD 13/07
+    Chalet Deles ATK 2 (sai THE, gabarito CAP: só ícones, sem revelação); e WC 30/07 Border Nosso DEF
+    3: sai WAM, o gabarito diz MIR, mas a foto da revelação (`bans/revelacao_mapa2_round04_04588s.jpg`)
+    mostra **WAMAI | NOMAD**: vale conferir o gabarito.
+  - Refeita a conta em 186 mapas (junho a novembro): só esses 4 mapas de julho mudam.
+- **Kills: perfil do HUD escolhido na escala certa.** Nas lives de junho com telas de 624 px (M80
+  23/06, OL 23/06, C9 29/06, M80 30/06, SR 30/06), o texto do feed bate menos com os moldes (notas
+  0,72 a 0,78, contra 0,85 a 0,96 em novembro), e a escolha do perfil errava em 3 das 5 telas: pegava
+  um perfil de outra escala (o passo entre as linhas do feed e o tamanho dos nomes errados), e os
+  nomes saíam trocados (muito "GMZ" que não era dele). O primeiro duelo dessas lives acertou 60 de 84.
+  Agora a posição do feed decide a escala (8,7, 9,5 ou 11 px entre as linhas) e a nota só escolhe
+  entre os perfis dessa escala. Nas 2 lives de teste e no CAG 28/06 a escolha não muda. Como a escolha
+  acontece lendo o vídeo, só dá para ver o efeito analisando de novo.
+- **Kills: a mesma linha do feed lida com nomes diferentes em telas diferentes vira uma só.** C9 29/06
+  Bank round 2: a kill do Hotancold era lida "GMZ" em 2 telas e "Hotancold" em 3, contava como duas
+  kills, e o primeiro duelo saía do GMZ. Linhas que nascem juntas, sem nenhuma tela com duas delas, são
+  uma linha só: vale o nome lido em mais telas. Com as leituras de junho: primeiro duelo de 60 para 62
+  de 84; DZ 10/12 Kafe: kills de 57 para 58 de 60 (o teste agora exige 58); Liquid 03/11 continua 60 de
+  60.
+- Nenhum W/L muda.
+
+### Versão 0.16.0
+
 - **Gabarito dos kills: a sua aba "Dados das Taticas" é reconhecida sozinha.** Adicione a planilha em
   "Gabaritos" como as outras (aparece "kills e OPK/OPD, N mapa(s)"). Depois de cada vídeo analisado com
   "Ler kills e mortes", a planilha ganha **Gabarito kills** round a round (ACERTOU, ou "ERROU: Atom Kills,

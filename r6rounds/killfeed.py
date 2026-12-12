@@ -20,8 +20,9 @@ da partida inteira; as 5 telas veem as mesmas linhas):
    'YOU' (o próprio nome escondido na tela do dono).
 4. Decisão (``decide``, só com as notas gravadas, sem o vídeo): rótulo de cada
    linha, kills e mortes juntadas entre as telas (a mesma linha vista em 2+
-   telas é uma kill só; duas linhas iguais na mesma tela são duas), e cada uma
-   no round em que aconteceu.
+   telas é uma kill só; duas linhas iguais na mesma tela são duas; a mesma linha
+   lida com nomes diferentes em telas diferentes fica com o rótulo da maioria), e
+   cada uma no round em que aconteceu.
 
 As notas vão para ``leituras.json.gz`` (``"kills"``), para refazer a conta sem o vídeo.
 """
@@ -76,6 +77,10 @@ CAL_MAX_FRAMES = 1200
 MEASURE_CAP = 12              # quadros que uma linha do feed fica no mesmo lugar (6 s)
 FIT_FRAMES = 300              # quadros (no máximo) usados para escolher o perfil da tela
 FIT_MIN_ROWS = 20             # com menos linhas que isso, vale o perfil mais perto
+# A posição do feed vem da escala do HUD: borda medida a até isso do perfil mais perto =
+# a escala (passo entre linhas) é a dele, e a nota dos nomes só escolhe entre os perfis
+# dessa escala. Mais longe que isso (tela ampliada, HUD diferente), vale a nota sozinha.
+FIT_SCALE_MAX = 20.0
 
 # Regra de decisão. No app (Liquid 11/3 Lair e DZ 12/10 Kafe): Lair 60/60 kills e 60/60
 # mortes, Kafe 57/60 e 59/60. Quem matou: 0,60 (no protótipo, com quadros em JPEG, era 0,62;
@@ -138,6 +143,21 @@ def profiles() -> list[Profile]:
 
 def nearest_profile(xr: float, yb: float) -> int:
     return int(np.argmin([p.distance(xr, yb) for p in profiles()]))
+
+
+def same_scale(xr: float, yb: float) -> list[int]:
+    """Perfis com a escala do HUD (o passo entre as linhas) do perfil mais perto da
+    borda medida; todos se a borda está longe de todos (``FIT_SCALE_MAX``)."""
+    ps = profiles()
+    near = ps[nearest_profile(xr, yb)]
+    if near.distance(xr, yb) > FIT_SCALE_MAX:
+        return list(range(len(ps)))
+    return [k for k, p in enumerate(ps) if abs(p.pitch - near.pitch) < 0.05]
+
+
+def pick_profile(xr: float, yb: float, fit: list[float]) -> int:
+    """O perfil de melhor nota (``fit``, um por perfil) entre os da escala da posição."""
+    return max(same_scale(xr, yb), key=lambda k: fit[k])
 
 
 # ---------------------------------------------------------------- imagem
@@ -394,7 +414,12 @@ class _TileFeed:
     def _fit_profile(self, xr: int, yb: float) -> int:
         """O perfil cujos moldes dos nomes melhor batem com as linhas de baixo já vistas
         nesta tela. Vários jogadores têm o feed quase no mesmo lugar e a borda medida varia
-        2-3 px (depende do ícone no fim da linha): escolher só pela posição é sorte."""
+        2-3 px (depende do ícone no fim da linha): escolher só pela posição é sorte.
+
+        A nota só escolhe entre os perfis da escala da posição (``same_scale``): nas lives
+        de junho com o texto do feed menos nítido (notas 0,72-0,78 em vez de 0,85-0,96),
+        a nota sozinha escolhia em 3 das 5 telas um perfil de outra escala (passo entre as
+        linhas e tamanho dos nomes errados), e os nomes saíam trocados (muito "GMZ")."""
         frames = [b for b in self.buffer if b is not None]
         rows = []
         for t, roi, x0, y0 in frames[::max(1, len(frames) // FIT_FRAMES)]:
@@ -412,7 +437,7 @@ class _TileFeed:
             best = sorted((max(max(_best(r[:, VICTIM_X:], tpl)[0], _best(r[:, :KILLER_X], tpl)[0])
                                for tpl in p.names.values()) for r in rows), reverse=True)
             self.fit.append(round(float(np.mean(best[:max(1, len(best) // 4)])), 3))
-        return int(np.argmax(self.fit))
+        return pick_profile(xr, yb, self.fit)
 
     # -- rastreio
     def _region(self, roi: np.ndarray, x0: int, y0: int) -> np.ndarray | None:
@@ -644,17 +669,60 @@ class FeedEvent:
     tiles: int
 
 
+def _one_label_per_line(labeled: list[tuple]) -> list[tuple]:
+    """A mesma linha do feed lida com nomes diferentes em telas diferentes vira um rótulo só.
+
+    As linhas que nascem juntas (a menos de ``GROUP_GAP_S`` uma da outra) sem nenhuma tela
+    com duas delas são uma linha só do feed (o feed é o mesmo em todas as telas): vale o
+    rótulo lido em mais telas (empate: a soma das folgas), e as outras leituras não contam.
+    Com duas linhas na mesma tela (duas kills juntas), cada leitura continua valendo.
+    No C9 29/06 Bank round 2, a kill do Hotancold era lida "GMZ" em 2 telas e
+    "Hotancold" em 3: viravam duas kills, e o primeiro duelo saía do GMZ."""
+    order = sorted(range(len(labeled)), key=lambda i: labeled[i][0].birth)
+    clusters: list[list[int]] = []
+    for i in order:
+        if clusters and labeled[i][0].birth - labeled[clusters[-1][-1]][0].birth <= GROUP_GAP_S:
+            clusters[-1].append(i)
+        else:
+            clusters.append([i])
+    out = list(labeled)
+    for c in clusters:
+        tiles = [labeled[i][0].tile for i in c]
+        if len(set(tiles)) < len(tiles):
+            continue
+        votes: dict[tuple[str, str], tuple[int, float]] = {}
+        for i in c:
+            _, key, q = labeled[i]
+            if key is not None:
+                n, m = votes.get(key, (0, 0.0))
+                votes[key] = (n + 1, m + q[1])
+        if len(votes) < 2:
+            continue
+        win = max(votes, key=lambda k: votes[k])
+        for i in c:
+            ln, key, _ = labeled[i]
+            if key is not None and key != win:
+                out[i] = (ln, None, None)
+    return out
+
+
 def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[FeedEvent]:
     owners = you_owners(lines_) if owners is None else owners
-    by: dict[tuple[str, str], list] = {}
+    labeled = []
     for ln in lines_:
         if ln.seen < MIN_OBS:
             continue
         victim, killer, vq, kq = label(ln, owners.get(ln.tile))
         if victim is not None:
-            by.setdefault(("morte", victim), []).append((ln, vq))
+            labeled.append((ln, ("morte", victim), vq))
         elif killer is not None:
-            by.setdefault(("kill", killer), []).append((ln, kq))
+            labeled.append((ln, ("kill", killer), kq))
+        else:
+            labeled.append((ln, None, None))
+    by: dict[tuple[str, str], list] = {}
+    for ln, key, q in _one_label_per_line(labeled):
+        if key is not None:
+            by.setdefault(key, []).append((ln, q))
     out = []
     for (kind, who), items in by.items():
         items.sort(key=lambda x: x[0].birth)
