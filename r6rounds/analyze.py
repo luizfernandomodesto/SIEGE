@@ -91,6 +91,7 @@ class Options:
     decode: str = "auto"          # "auto", "keyframes" (só quadros-chave) ou "full"
     lobby: bool = True            # procura o lobby para confirmar remake / partida nova
     bans: bool = True             # lê os operadores banidos (ícones do HUD na escolha de operador)
+    kills: bool = False           # lê o kill feed (kills e mortes do nosso time; precisa de 1080p)
 
 
 @dataclass
@@ -108,6 +109,8 @@ class ScanStats:
     t_rescan: float = 0.0
     t_bans: float = 0.0
     ban_windows: int = 0      # escolhas de operador lidas atrás dos bans
+    t_kills: float = 0.0      # passada do kill feed (2 quadros por segundo dentro dos mapas)
+    kills_note: str | None = None   # por que os kills não foram lidos (None: lidos ou não pedidos)
     # Telas de revelação dos bans achadas na varredura (reveal.Reveal) e fotos delas.
     reveals: list = field(default_factory=list)
     reveal_photos: list = field(default_factory=list)
@@ -515,6 +518,8 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
     lobbies.attach(maps)
     if opts.bans and maps:
         read_bans(source, opts, keyframes_only, maps, stats, log=log, on_progress=on_progress)
+    if opts.kills and maps:
+        read_kills(source, opts, maps, stats, start=start, end=end, log=log, on_progress=on_progress)
     stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
         f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas")
@@ -547,13 +552,59 @@ def read_bans(source: VideoSource, opts: Options, keyframes_only: bool, maps: li
         log(f"  Mapa {match.number}: {match.bans.text()}")
 
 
+KILLS_MIN_HEIGHT = 1000       # os kills precisam da live em 1080p
+
+
+def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: ScanStats, *, start: float = 0.0,
+               end: float | None = None, log=print, on_progress=None) -> None:
+    """Kills e mortes do nosso time em cada round (``ev.kills``), pelo kill feed,
+    depois da montagem dos rounds: não muda nenhum resultado de round nem de ban.
+    Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
+    dentro dos mapas. As notas vão para ``stats.readings["kills"]``."""
+    from .killfeed import KillFeedSearch, decide, round_windows, segments, to_readings
+
+    _, height, _ = probe(source.path)
+    if height < KILLS_MIN_HEIGHT:
+        stats.kills_note = (f"kills não lidos: o vídeo é {height}p e a leitura do kill feed precisa de 1080p "
+                            "(marque \"Ler kills e mortes\" na janela, ou use --kills, para baixar em 1080)")
+        log(f"Kill feed: {stats.kills_note}")
+        if stats.readings is not None:
+            stats.readings["kills"] = {"nota": stats.kills_note}
+        return
+    windows = round_windows(maps)
+    spans = [(max(lo, start), hi if end is None else min(hi, end)) for _, lo, hi in windows]
+    todo = segments([(None, lo, hi) for lo, hi in spans if hi > lo])
+    if not todo:
+        return
+    total = sum(hi - lo for lo, hi in todo)
+    log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
+    search = KillFeedSearch(source.path, max_height=max(opts.max_height, 1080),
+                            make_tracker=lambda frame: _make_tracker(source, opts, frame),
+                            log=log, on_progress=on_progress)
+    lines = search.run(todo)
+    stats.t_kills += search.seconds
+    data = to_readings(search)
+    if not any(f["perfil"] is not None for f in data["telas"]):
+        stats.kills_note = "kills não lidos: o kill feed não foi achado em nenhuma tela (grade diferente da de 5 telas?)"
+        data["nota"] = stats.kills_note
+        log(f"Kill feed: {stats.kills_note}")
+    else:
+        decide(maps, lines)
+        for match in maps:
+            read = sum(ev.kills is not None for ev in match.rounds)
+            log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
+    if stats.readings is not None:
+        stats.readings["kills"] = data
+
+
 def timing_text(stats: ScanStats, download_s: float | None = None) -> str:
     parts = []
     if download_s is not None:
         parts.append(f"download {format_time(download_s)}")
     parts.append(f"análise {format_time(stats.t_total)} (varredura {format_time(stats.t_scan)}, "
                  f"dos quais OCR {format_time(stats.t_scan_ocr)}; lobby {format_time(stats.t_lobby)}; "
-                 f"reanálise {format_time(stats.t_rescan)}; bans {format_time(stats.t_bans)})")
+                 f"reanálise {format_time(stats.t_rescan)}; bans {format_time(stats.t_bans)}"
+                 + (f"; kills {format_time(stats.t_kills)}" if stats.t_kills else "") + ")")
     parts.append(f"leituras: {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, {stats.lobby_ocr} lobby")
     return ", ".join(parts)
 

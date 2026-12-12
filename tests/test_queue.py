@@ -97,6 +97,8 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
 
     def analyze_video(fetched, reader, settings, *, log=print, on_progress=None):
         assert isinstance(reader, FakeReader)
+        # "Ler kills e mortes" vem marcada: o vídeo é baixado em 1080 mesmo com a qualidade em 720
+        assert settings.options.kills and settings.max_height == 720 and job.download_height(settings) == 1080
         if fetched.source.title == "v3":
             raise RuntimeError("o download ficou parado por 10 min")
         with lock:
@@ -178,6 +180,7 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
     from r6rounds import banner, gui
     from r6rounds.job import Fetched, JobResult
     from r6rounds.report import write_outputs
+    from r6rounds.killfeed import RoundKills
     from r6rounds.rounds import build_rounds
     from r6rounds.video import VideoSource
 
@@ -188,10 +191,13 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         return Fetched(item, VideoSource(path=tmp_path / "v.mp4", title="vs SR - 8/31", date="2026-08-31"), 1.0)
 
     def analyze_video(fetched, reader, settings, *, log=print, on_progress=None):
+        # caixinha dos kills desmarcada: baixa na qualidade escolhida
+        assert not settings.options.kills and job.download_height(settings) == 720
         maps = build_rounds(_video("WLWLWLWLWLWL"))
         maps[0].name = "Bank"
+        maps[0].rounds[0].kills = RoundKills(kills={"Atom": 2}, died={"GMZ"})
         out = write_outputs(fetched.source, maps, settings.output_dir / "sr")
-        return JobResult(fetched.source, maps, out)
+        return JobResult(fetched.source, maps, out, kills_note="kills não lidos no mapa 2 (teste)")
 
     monkeypatch.setattr(banner, "BannerReader", FakeReader)
     monkeypatch.setattr(job, "analysis_workers", lambda cpus=None: 1)
@@ -205,6 +211,8 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         pytest.skip("sem tela")
     try:
         app = gui.build(root)
+        assert app.kills.get()                  # vem marcada
+        app.kills.set(False)
         app.set_answers(str(tmp_path / "Desktop" / "gabarito w l.xlsx"))     # não existe mais
         app.rows[0].link.set("https://youtu.be/video0")
         app.start_queue()
@@ -240,6 +248,9 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         assert {"W/L", "Bans", "✔", "—"} <= set(texts) and "ACERTOU" not in texts
         assert not any("NÃO conferido" in t for t in texts)
         assert (row.result.out_dir / "gabarito.txt").exists()
+        # round com kills lidos: botão para copiar as 10 colunas; e o aviso de por que faltou algum
+        assert "Copiar kills (10 colunas)" in texts and "Kills: kills não lidos no mapa 2 (teste)" in texts
+        assert gui._load_config()["kills"] is False        # a escolha fica guardada para a próxima vez
     finally:
         root.destroy()
 

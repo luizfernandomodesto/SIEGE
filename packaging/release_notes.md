@@ -1,5 +1,52 @@
 ## Novidades nesta versão
 
+- **Kills e mortes de cada jogador, round a round.** Caixinha nova na janela: "Ler kills e mortes
+  (kill feed)", que já vem marcada. O programa lê o kill feed de cada tela (as linhas "quem matou → quem
+  morreu") e conta, para Atom, GMZ, Hotancold, Spiritz e Kason, quantas kills cada um fez e se morreu
+  em cada round. A planilha ganha as colunas Atom Kills, Atom Died, GMZ Kills, ... (Died = TRUE/FALSE),
+  e na janela o botão **Copiar kills (10 colunas)** copia essas colunas, uma linha por round, para colar
+  na sua planilha.
+- **Precisa da live em 1080p.** Com a caixinha marcada, o vídeo é baixado em 1080 mesmo com a qualidade
+  em 720. Em 720 o texto do feed fica pequeno e borrado demais: reduzindo a Lair do Liquid 03/11 para
+  720p, só 41 das 60 kills saem certas. A análise demora mais, porque o feed é lido a 2 quadros por
+  segundo dentro dos mapas. Se o vídeo não estiver em 1080, a janela avisa que os kills não foram lidos.
+  Desmarcando a caixinha, tudo fica como antes (720, sem kills).
+- **Conferido com os gabaritos de kills que você mandou:** Liquid 03/11 (Lair), 60 de 60 kills e 60 de
+  60 mortes; DZ 10/12 (Kafe), 57 de 60 kills e 59 de 60 mortes. As duas viraram teste, e nenhuma versão
+  pode acertar menos. Lives antigas (maio), com outro visual do feed, ainda não saem certas.
+- A coluna **Gabarito kills** fica vazia por enquanto: o programa ainda não reconhece a planilha de
+  gabarito dos kills.
+- **Junho (a análise com a 0.14.11 que você mandou): 2 correções.**
+  - **5F 08/06: o mapa 2 sumiu.** Era o vídeo que um jogador assistia entre o Kafe e a Lair: "WON
+    ROUND 5" em 3 telas, 65 s depois de o lobby aparecer. Um jogo começado no lobby estaria no round 1,
+    e nenhum round ao vivo termina tão rápido (nas lives gravadas, o 1º banner de verdade veio no mínimo
+    3 min depois do lobby), e o Kafe já tinha acabado no round 12. Agora o banner que vem menos de
+    2 min depois do lobby é ignorado quando o número não é o round 1 (nem a sequência dele) nem a
+    continuação da partida de antes (recriada com o placar). Ficam Kafe e Lair, como você conferiu.
+    Essa live virou teste.
+  - **M80 15/06, Fortress: ordem dos bans de defesa deles (KAI, BAN).** A partida foi recriada só com a
+    2ª metade. Antes do remake eles tinham banido BANDIT e depois KAID; no jogo novo, KAID e depois
+    BANDIT, que é o que o gabarito anota (como no SSG 30/08). Agora, no tempo do remake, valem só os
+    ícones das escolhas de operador do jogo novo. Os 36 bans dessa live viraram teste.
+- **Os outros erros de junho, sem mudança nesta versão:**
+  - 5F 03/06, Bank, round 11: o vídeo mostra "LOST ROUND 11" em 3 telas e o placar 6-5 em 5 telas
+    (2:38:46). Shopify 04/06, Bank, round 12: "WON ROUND 12" e "BOMB DISARMED" em 2 telas (3:04:09).
+    Os dois parecem erro do gabarito: vale conferir.
+  - SSG 03/06, Chalet: a gravação começa no round 7, e os bans do 1º tempo não aparecem no vídeo. Ficam
+    "?".
+  - GLAZ no lugar de MONTAGNE (5F 03/06 Lair, CAG 14/06 Border, CAG 28/06 Lair), GLAZ no lugar de
+    CAPITÃO (Outlast 04/06 Kafe), CASTLE no lugar de MUTE (SSG 16/06 parte 2, Border) e BLITZ no lugar
+    de IQ (WC 14/06 Kafe): no HUD de junho os ícones têm uns 8 px e esses se parecem. Nesses bans não
+    houve tela de revelação lida. Testei moldes novos tirados das fotos de junho: eles corrigem esses,
+    mas erram outros que hoje saem certos (GLAZ lido como MONTAGNE no SESH 16/06), então ficaram de
+    fora.
+- Nenhum outro W/L ou ban muda: as lives conferidas e os bans de agosto a dezembro continuam iguais.
+- **Resultados na janela (desde a 0.14.12).** Cada mapa mostra primeiro o nome, o placar e a sequência
+  de W/L. Ao lado vem uma tabelinha **W/L | Bans** com ✔ verde (acertou) ou ✘ vermelho (errou);
+  clicando na marca aparece o gabarito.
+
+### Versão 0.14.11
+
 - **Bans: remake recriado com o placar não joga mais fora a tela de revelação.** Na análise de
   setembro (com a 0.14.10) que você mandou, 2 dos 120 bans erraram. No OL 29/09 (Villa) a partida foi
   recriada com o placar 1-0 no round 2, e o jogo novo seguiu a numeração da partida. A regra da 0.14.9

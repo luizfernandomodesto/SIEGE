@@ -48,6 +48,14 @@ LIVE_ROUND_MIN_GAP_S = 60.0
 # lobby, carregar, escolher operador e a preparação levam bem mais de 1 min). É
 # replay/highlight que alguém está assistindo.
 LOBBY_WITH_BANNER_S = 8.0
+# Lobby à vista e, menos disso depois, um banner: nenhum round ao vivo termina tão
+# rápido (carregar, banir, escolher operador, 45 s de preparação e a ação). Nas lives
+# gravadas (259 vezes que o lobby apareceu), o primeiro banner de verdade veio no
+# mínimo 3 min depois. O "WON ROUND 5" do 5F 6/8 veio 65 s depois: um vídeo que
+# alguém assistia entre o Kafe e a Lair, que já tinha acabado no round 12. Um jogo
+# começado depois do lobby está no round 1 (e depois 2, 3...: o remake às vezes refaz
+# rounds às pressas) ou, recriado com o placar, segue a partida de antes: esses ficam.
+LOBBY_TO_ROUND_MIN_S = 120.0
 # O banner de um round aparece no máximo tanto tempo antes da tela "ROUND N+1"
 # (que fica na tela uns segundos depois do banner).
 BANNER_BEFORE_INTRO_S = 60.0
@@ -271,6 +279,39 @@ def drop_seen_in_lobby(events: list["RoundEvent"], in_lobby: list[float] | None,
     return kept
 
 
+def drop_right_after_lobby(events: list["RoundEvent"], lobbies: list[float] | None,
+                           ignored: list["RoundEvent"], max_rounds: int = 12) -> list["RoundEvent"]:
+    """Tira os banners que vêm logo depois de o lobby aparecer (menos de
+    ``LOBBY_TO_ROUND_MIN_S``) com um número que nenhum jogo começado ali teria: fica
+    o round 1 e os que vêm depois dele (2, 3...), e a continuação da partida que estava em
+    andamento (recriada com o placar, o jogo novo segue a numeração: até o round
+    seguinte ao último banner de antes do lobby, se ela não tinha acabado). O resto
+    vai para ``ignored``."""
+    if not lobbies:
+        return events
+    kept: list["RoundEvent"] = []
+    for ev in events:
+        seen = [t for t in lobbies if 0 <= ev.t_start - t < LOBBY_TO_ROUND_MIN_S]
+        if not seen or ev.round_no in (None, 1):
+            kept.append(ev)
+            continue
+        since = min(seen)
+        before = [k.round_no for k in kept if k.t_start < since and k.round_no is not None]
+        resumes = bool(before) and before[-1] < max_rounds and ev.round_no <= before[-1] + 1
+        chain = any(k.round_no is not None and k.round_no < ev.round_no and k.t_start >= since for k in kept)
+        if resumes or chain:
+            kept.append(ev)
+            continue
+        last = max(seen)
+        why = (f"a partida de antes acabou no round {before[-1]}" if before and before[-1] >= max_rounds
+               else "não continua a partida de antes")
+        ev.notes.insert(0, f"ignorado: o lobby estava na tela {ev.t_start - last:.0f} s antes (em "
+                           f"{_clock(last)}); um jogo começado ali estaria no round 1, não no "
+                           f"{ev.round_no}, e {why}: vídeo ou highlight assistido entre as partidas")
+        ignored.append(ev)
+    return kept
+
+
 def lobby_suspects(detections: list["Detection"], scores: list["ScoreObs"] | None = None
                    ) -> list[tuple[float, float]]:
     """Trechos onde o lobby decide o que aconteceu: entre dois rounds em que o
@@ -358,6 +399,9 @@ class RoundEvent:
     tiles_total: int = 0           # quantas telas leram o banner
     score_after: tuple[int, int] | None = None
     score_checked: bool = False    # o placar confirmou o resultado
+    # Kills e mortes do nosso time pelo kill feed (killfeed.RoundKills), lidos depois
+    # da montagem dos rounds; None = não lidos (sem 1080p, round sem banner...).
+    kills: object = None
 
     @property
     def main_text(self) -> str:
@@ -955,6 +999,7 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     events, ignored = drop_unlive(group_detections(detections))
     ignored = spectator + ignored
     events = drop_seen_in_lobby(events, in_lobby, ignored)
+    events = drop_right_after_lobby(events, lobbies, ignored, max_rounds)
     events, replaced = drop_replayed_rounds(events, lobbies, ignored)
     events = drop_after_the_end(events, max_rounds, ignored, lobbies)
     events = drop_outnumbered(events, lobbies, ignored)

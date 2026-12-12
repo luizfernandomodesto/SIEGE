@@ -570,12 +570,24 @@ def op_select_windows(match) -> list[tuple[int, float, float]]:
 
 
 def _assign(match, observations: list[BanObs]) -> dict[int, list[tuple[int, BanObs]]]:
-    """Leituras de cada tempo do mapa: (round da escolha de operador, leitura)."""
+    """Leituras de cada tempo do mapa: (round da escolha de operador, leitura).
+
+    No tempo em que a partida foi recriada com outra numeração (``remake_half``), o
+    jogo novo fez os bans dele de novo, e o gabarito anota os dele: valem só as
+    escolhas de operador depois do banner do 1º round que conta do jogo novo, se elas
+    têm leituras (M80 6/15, Fortress: antes do remake deles BAN e KAI, no jogo novo
+    KAI e BAN)."""
     by_half: dict[int, list[tuple[int, BanObs]]] = {1: [], 2: []}
     for round_no, lo, hi in op_select_windows(match):
         for obs in observations:
             if lo <= obs.t <= hi:
                 by_half[half_of(round_no)].append((round_no, obs))
+    remade = remake_half(match)
+    if remade is not None:
+        new_game = min(ev.t_start for ev in _remakes(match) if _renumbered(ev) and half_of(ev.round_no) == remade)
+        after = [(r, obs) for r, obs in by_half[remade] if obs.t >= new_game]
+        if after:
+            by_half[remade] = after
     return by_half
 
 

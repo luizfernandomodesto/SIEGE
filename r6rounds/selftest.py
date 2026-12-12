@@ -113,10 +113,31 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         assert got == ["SNA", "YIN", "GLA", "AZA", "SMO", "MIR"], got
         return f"{n} ícones; nosso {' '.join(got[:3])} | deles {' '.join(got[3:])}"
 
+    def kill_feed():
+        import numpy as np
+
+        from . import killfeed as kf
+
+        profiles = kf.profiles()
+        assert len(profiles) == 5, f"{len(profiles)} perfis de HUD"
+        # linha do feed de mentira: Atom (quem matou) à esquerda, Kason (vítima) encostado na direita
+        prof = profiles[0]
+        row = np.full((kf.ROW_H, kf.ROW_LEFT + kf.ROW_RIGHT), 40, np.float32)
+        atom, kason = prof.names["Atom"], prof.names["Kason"]
+        row[1:12, 20:20 + atom.shape[1]] = atom
+        x = kf.ROW_LEFT - 2 - kason.shape[1]
+        row[1:12, x:x + kason.shape[1]] = kason
+        scores, _ = kf.obs_scores(row, prof)
+        killer = kf.NAMES[int(np.argmax([s[2] for s in scores]))]
+        victim = kf.NAMES[int(np.argmax([s[0] for s in scores]))]
+        assert (killer, victim) == ("Atom", "Kason"), (killer, victim)
+        return "5 perfis de HUD; Atom -> Kason reconhecido"
+
     check("OCR banner", banner)
     check("OCR placar", scoreboard)
     check("OCR lobby", lobby)
     check("bans", bans)
+    check("kill feed", kill_feed)
     check("vídeo de ponta a ponta", end_to_end)
 
     if gui:

@@ -114,11 +114,45 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    o jogo revela um ban de cada time por vez: duas telas seguidas). Num mapa com
    remake em que o jogo novo conta os rounds de outro jeito (o round 8 da partida é o
    round 2 dele), a revelação não conta do tempo em que a partida foi recriada em diante
-   (o jogo novo refaz as fases de ban, com a numeração dele): ali valem os ícones.
+   (o jogo novo refaz as fases de ban, com a numeração dele): ali valem os ícones, e
+   só os das escolhas de operador do jogo novo, se elas foram lidas (M80 6/15,
+   Fortress: antes do remake deles BAN e KAI, no jogo novo KAI e BAN; o gabarito
+   anota os do jogo novo).
    Recriada com o placar (o jogo novo segue a numeração), só não conta a revelação
    entre o banner de antes e o do round refeito. O
    `bans/leitura.txt` tem uma linha por revelação lida, e a pasta `bans/` uma
    foto de cada (e de até 6 telas que pareciam revelação mas não deram dois nomes).
+8. **Kills e mortes** (caixinha "Ler kills e mortes" na janela; `--kills` na linha
+   de comando). Com os rounds montados, lê o **kill feed** (as linhas "quem matou
+   → quem morreu" no canto de cima à direita) de cada tela, dentro de cada round,
+   e conta para cada jogador do nosso time (Atom, GMZ, Hotancold, Spiritz, Kason)
+   quantas kills fez e se morreu. **Precisa da live em 1080p**: com a caixinha
+   marcada o vídeo é baixado em 1080 mesmo com a qualidade em 720 (em 720 o texto
+   do feed fica pequeno e borrado demais; reduzindo a Lair do Liquid 11/3 para
+   720p, 41 de 60 kills saem certos em vez de 60). É uma passada própria a 2
+   quadros por segundo, com todos os quadros decodificados, só dentro dos mapas:
+   a análise demora bem mais (a 1 quadro por segundo já erra kills).
+   Como funciona: em cada tela, mede onde fica o feed (borda direita e linha de
+   baixo; o tamanho do HUD é de cada jogador; uma linha parada no lugar, de live
+   congelada, não conta mais que uma linha de verdade) e escolhe, entre os moldes
+   dos 5 nomes tirados da Lair do Liquid 11/3 (um jogo por jogador), o que melhor
+   bate com as linhas já vistas naquela tela; acompanha cada linha do
+   feed enquanto ela sobe e dá nota a cada nome como vítima (encostado no ícone,
+   à direita) e como quem matou (à esquerda), conferindo que é uma palavra inteira.
+   O jogador que aparece como **YOU** na própria tela é achado por eliminação (o
+   nome que quase não aparece naquela tela e aparece bastante nas outras). A
+   mesma linha vista em várias telas é uma kill só; duas linhas iguais na mesma
+   tela são duas (multikill); uma tela sozinha só vale com leitura bem nítida.
+   Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. Cada
+   kill vai para o round em que aconteceu (do fim do round anterior até o banner
+   dele); round sem banner fica sem kills, e o seguinte também, se a tela de
+   abertura dele não apareceu. Finalizar um derrubado aparece no feed com o nome
+   de quem finalizou (o jogo dá a kill a quem derrubou): diferenças pequenas
+   assim ficam. Conferido em duas lives de novembro/dezembro: Lair do Liquid
+   11/3 (60 de 60 kills e 60 de 60 mortes) e Kafe do DZ 12/10 (57/60 e 59/60);
+   as duas ficam em `tests/kills_reais` e nenhuma versão pode acertar menos.
+   Lives antigas (maio), com outro visual do feed e tags diferentes nos nomes
+   (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo
@@ -263,7 +297,13 @@ depois do lobby, visto em 3 telas do highlight): se o primeiro banner depois do
 lobby não é do round 1, o programa olha se o lobby ainda estava na tela (em
 outra POV) junto com o banner. Se estava, ninguém está jogando: o banner é
 ignorado (sair do lobby, carregar, escolher operador e a preparação levam bem
-mais de 1 minuto).
+mais de 1 minuto). Mesmo sem ver o lobby junto com o banner (5F 6/8 na 0.14.11:
+o lobby em 50:59 e 53:08, o "WON ROUND 5" em 52:05): banner menos de 2 minutos
+depois de o lobby aparecer, com outro número que não o round 1 (ou a sequência
+dele, para os rounds refeitos às pressas num remake) nem a continuação da partida
+de antes (recriada com o placar, ela segue a numeração; no 5F 6/8 o Kafe já tinha
+acabado no round 12), é ignorado. Nas lives gravadas, o primeiro banner de verdade
+veio no mínimo 3 minutos depois do lobby.
 Highlight **antes do mapa começar sem o lobby à vista** (CAG 7/5: "ATTACKERS WON
 ROUND 2" numa tela, depois o Labs começa com "LOST ROUND 1" em 3 telas): banner
 visto numa tela só, que não continua a sequência, e logo depois um banner visto
@@ -488,7 +528,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 21 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round) os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (21 colunas)** para colar direto noutra planilha |
+| `planilha.xlsx` | Planilha com 21 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round) os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 11 colunas: **Atom Kills**, **Atom Died**, **GMZ Kills**, **GMZ Died**, ... (Hotancold, Spiritz, Kason): o número de kills e TRUE/FALSE se morreu, em todo round lido (vazio = não lido), e **Gabarito kills**. Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (21 colunas)** para colar direto noutra planilha (W/L e bans), e **Copiar kills (10 colunas)** para as colunas dos kills |
 | `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 21 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito e Gabarito bans são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir |

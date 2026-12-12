@@ -75,6 +75,8 @@ class JobResult:
     checks: list | None = None
     # Por que a conferência não foi feita (planilha sumiu, aberta...), para mostrar na tela.
     answers_error: str | None = None
+    # Por que os kills não foram lidos (vídeo em 720p...), para mostrar na tela.
+    kills_note: str | None = None
 
 
 def answers_problem(answers_file: str, exc: BaseException) -> str:
@@ -199,11 +201,24 @@ def _browser_login_failed(exc: BaseException) -> bool:
                                                       "7271", "10927", "app-bound"))
 
 
+KILLS_HEIGHT = 1080      # a leitura dos kills precisa da live em 1080p
+
+
+def download_height(settings: JobSettings) -> int:
+    """Qualidade do download: a escolhida, ou 1080 se os kills foram pedidos
+    (em 720 o texto do kill feed fica pequeno demais para ler)."""
+    options = settings.options
+    if options is not None and getattr(options, "kills", False):
+        return max(settings.max_height, KILLS_HEIGHT)
+    return settings.max_height
+
+
 def _download(item: str, settings: JobSettings, log):
+    height = download_height(settings)
     try:
         try:
             return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
-                            max_height=settings.max_height, log=log, update=settings.update_ytdlp)
+                            max_height=height, log=log, update=settings.update_ytdlp)
         except Exception as exc:
             if _needs_login(exc) or _browser_login_failed(exc):
                 raise
@@ -211,7 +226,7 @@ def _download(item: str, settings: JobSettings, log):
             # motivo: tenta do jeito simples antes de desistir.
             log(f"O download rápido falhou ({exc}); tentando o download simples...")
             return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
-                            max_height=settings.max_height, log=log, update=False, fast=False)
+                            max_height=height, log=log, update=False, fast=False)
     except Exception as exc:
         # O YouTube pediu login (às vezes até em vídeo não listado) ou o navegador
         # escolhido não deixou ler o login (Chrome/Edge no Windows): tenta o Firefox.
@@ -220,7 +235,7 @@ def _download(item: str, settings: JobSettings, log):
             raise
         log("O YouTube pediu login (ou não deu para ler o login do navegador escolhido): "
             "tentando com o login do Firefox...")
-        return download(item, settings.videos_dir, browser="firefox", max_height=settings.max_height,
+        return download(item, settings.videos_dir, browser="firefox", max_height=height,
                         log=log, update=False)
 
 
@@ -262,7 +277,7 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
         discard_video(fetched, settings)
-    return JobResult(source, maps, out)
+    return JobResult(source, maps, out, kills_note=stats.kills_note)
 
 
 def discard_video(fetched: Fetched, settings: JobSettings) -> None:

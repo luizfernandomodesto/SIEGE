@@ -1,0 +1,209 @@
+"""Kill feed (kills e mortes do nosso time): decisão com as notas das linhas, janelas
+dos rounds, 'YOU' por eliminação, leituras gravadas e colunas da planilha."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from r6rounds import killfeed as KF
+from r6rounds.rounds import MatchMap, RoundEvent
+
+LOW = (0.30, False, 0.35, False)
+
+
+def _obs(t, victim=None, killer=None, v=0.92, k=0.90, you=None):
+    names = []
+    for w in KF.NAMES:
+        a = list(LOW)
+        if w == victim:
+            a[0], a[1] = v, True
+        if w == killer:
+            a[2], a[3] = k, True
+        names.append(tuple(a))
+    return KF.Obs(t, 0, names, you or (0.2, False, 0.2, False))
+
+
+def _line(tile, t, victim=None, killer=None, n=4, **kw):
+    return KF.Line(tile, t, n, [_obs(t + 0.5 * i, victim, killer, **kw) for i in range(min(n, KF.KEEP_OBS))])
+
+
+def _round(n, t, result="W", **kw):
+    return RoundEvent(t_start=t, t_end=t + 3, round_no=n, result=result, how="", confidence=1.0, **kw)
+
+
+def test_same_line_on_several_tiles_is_one_kill_and_two_lines_are_two():
+    """A mesma linha vista em 3 telas é uma kill só; duas linhas iguais seguidas
+    (duas kills do mesmo jogador) contam 2, pelo 2º maior número por tela."""
+    lines = [_line(tile, 100.0 + 0.5 * tile, killer="Atom") for tile in range(3)]
+    lines += [_line(tile, 101.0 + 0.5 * tile, killer="Atom") for tile in range(2)]     # 2ª kill, 2 telas
+    evs = KF.events(lines, owners={})
+    assert [(e.kind, e.who, e.count) for e in evs] == [("kill", "Atom", 2)]
+
+
+def test_victim_wins_over_killer_and_teamkill_counts_as_death():
+    """Linha com um nosso dos dois lados (teamkill): conta a morte, não a kill."""
+    lines = [_line(tile, 50.0, victim="GMZ", killer="Kason") for tile in range(3)]
+    evs = KF.events(lines, owners={})
+    assert [(e.kind, e.who) for e in evs] == [("morte", "GMZ")]
+
+
+def test_one_tile_only_needs_a_sharp_reading():
+    weak = [_line(0, 10.0, killer="Spiritz", k=0.70)]
+    sharp = [_line(0, 10.0, killer="Spiritz", k=0.95)]
+    assert KF.events(weak, owners={}) == []
+    assert [(e.who, e.count, e.tiles) for e in KF.events(sharp, owners={})] == [("Spiritz", 1, 1)]
+
+
+def test_you_is_the_name_missing_on_its_own_tile():
+    """Na tela do Hotancold o nome dele aparece como 'YOU': ele quase não aparece
+    nela e aparece bastante nas outras. A linha com o YOU conta como dele."""
+    lines = []
+    for i in range(12):
+        for tile in range(5):
+            if tile == 1:
+                lines.append(_line(tile, 20.0 * i, you=(0.93, True, 0.2, False)))
+            else:
+                lines.append(_line(tile, 20.0 * i, victim="Hotancold"))
+            lines.append(_line(tile, 20.0 * i + 5, killer="Atom"))
+    assert KF.you_owners(lines) == {1: "Hotancold"}
+    victim, _, (score, _), _ = KF.label(lines[2 * 1], "Hotancold")
+    assert victim == "Hotancold" and score == pytest.approx(0.93)
+    assert KF.label(lines[2 * 1], None)[0] is None
+
+
+def test_round_windows_from_banner_to_banner():
+    """Round 1: até ROUND1_MAX_S antes do banner (ou da tela de abertura); os
+    outros: do fim do round anterior até logo depois do banner. Round sem banner
+    fica de fora, e o seguinte só entra se a tela de abertura dele foi vista."""
+    rounds = [_round(1, 400.0), _round(2, 700.0), KF_placeholder(3, 1000.0), _round(4, 1300.0), KF_placeholder(5, 1600.0),
+              _round(6, 1900.0)]
+    match = MatchMap(1, rounds, name="Lair", intro_times={1: 150.0, 6: 1650.0})
+    wins = {ev.round_no: (lo, hi) for ev, lo, hi in KF.round_windows([match])}
+    assert wins[1] == (145.0, 401.0)
+    assert wins[2] == (403.0, 701.0)
+    assert 3 not in wins and 4 not in wins and 5 not in wins     # 4: depois de um round sem banner
+    assert wins[6] == (1645.0, 1901.0)
+    assert KF.segments([(None, *w) for w in wins.values()]) == [(145.0, 701.0), (1645.0, 1901.0)]
+
+
+def KF_placeholder(n, t):
+    ev = _round(n, t, result="?")
+    ev.placeholder = True
+    return ev
+
+
+def test_decide_puts_kills_in_each_round():
+    match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0)], name="Lair")
+    lines = [_line(tile, 200.0, killer="Atom") for tile in range(3)]
+    lines += [_line(tile, 250.0, victim="GMZ") for tile in range(3)]
+    lines += [_line(tile, 500.0, killer="Kason") for tile in range(2)]
+    KF.decide([match], lines)
+    r1, r2 = (ev.kills for ev in match.rounds)
+    assert r1.kills == {"Atom": 1} and r1.died == {"GMZ"}
+    assert r2.kills == {"Kason": 1} and r2.died == set()
+    assert r1.text() == "Atom 1, GMZ 0 X, Hotancold 0, Spiritz 0, Kason 0"
+
+
+def test_lines_survive_the_readings_file():
+    line = _line(2, 123.5, victim="Spiritz", you=(0.81, True, 0.4, False))
+    again = KF.Line.from_dict(line.to_dict())
+    assert again.tile == 2 and again.birth == 123.5 and again.seen == line.seen
+    assert again.obs[0].names == [tuple(x) for x in line.obs[0].names]
+    assert again.obs[0].you == (0.81, True, 0.4, False)
+
+
+def test_replay_reads_the_kills(tmp_path):
+    from r6rounds import readings
+
+    data = {"formato": 1, "max_rounds": 12, "lobbies": [], "banners": [], "placares": []}
+    lines = [_line(tile, 200.0, killer="Atom") for tile in range(3)]
+    data["kills"] = {"telas": [], "linhas": [ln.to_dict() for ln in lines]}
+    # sem banners não há round: a decisão só roda (e não quebra)
+    assert readings.replay(data) == []
+    data["kills"] = {"nota": "kills não lidos: o vídeo é 720p"}
+    assert readings.replay(data) == []
+
+
+def test_sheet_has_kills_and_died_per_player(tmp_path):
+    from r6rounds.report import KILL_TITLES, SHEET_HEADER, kills_tsv, read_sheet, sheet_rows, write_sheet
+
+    assert KILL_TITLES[:4] == ("Atom Kills", "Atom Died", "GMZ Kills", "GMZ Died")
+    assert SHEET_HEADER[-11:] == KILL_TITLES + ("Gabarito kills",)
+    match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0)], name="Lair")
+    match.rounds[0].kills = KF.RoundKills({"Atom": 2}, {"GMZ", "Kason"})
+    rows = sheet_rows([match])
+    assert rows[0].kills == (2, "FALSE", 0, "TRUE", 0, "FALSE", 0, "FALSE", 0, "TRUE")
+    assert rows[1].kills == ()                              # não lido: células vazias
+    assert kills_tsv([match]).splitlines()[0] == "2\tFALSE\t0\tTRUE\t0\tFALSE\t0\tFALSE\t0\tTRUE"
+    path = tmp_path / "planilha.xlsx"
+    write_sheet([match], path)
+    again = read_sheet(path)
+    assert again[0].kills == rows[0].kills and again[1].kills == ()
+
+
+def test_profiles_load_and_geometry_picks_the_nearest():
+    profiles = KF.profiles()
+    assert len(profiles) == 5 and all(set(p.names) == set(KF.NAMES) for p in profiles)
+    assert {round(p.pitch, 1) for p in profiles} == {8.7, 9.5, 11.0}
+    # HUD do Atom (9,5) 14 px mais à esquerda (live de maio): ainda é o perfil 9,5
+    assert profiles[KF.nearest_profile(558, 102.75)].pitch == pytest.approx(9.5)
+    assert profiles[KF.nearest_profile(527, 111.75)].pitch == pytest.approx(8.7)
+
+
+def test_measure_finds_right_edge_and_bottom_line():
+    found = [(113, 400, 541)] * 30 + [(104, 380, 541)] * 25 + [(95, 390, 541)] * 20 + [(60, 200, 300)] * 50
+    xr, yb = KF.measure(found, 626)
+    assert xr == 539 and yb == pytest.approx(113.75)
+
+
+def test_measure_ignores_a_frozen_line():
+    """Kafe do DZ 12/10, tela de cima à esquerda: a live congelou com uma linha no meio da
+    animação (41 quadros iguais, 6 px à direita e 7 px acima). A borda é a do feed."""
+    found = ([(103, 388, 546)] * 41 + [(110, 432, 540)] * 27 + [(110, 425, 539)] * 18
+             + [(110, 440, 538)] * 5 + [(93, 400, 539)] * 2 + [(102, 410, 540)] * 1)
+    xr, yb = KF.measure(found, 624)
+    assert xr in (537, 538) and yb == pytest.approx(110.75)
+    # o centro da linha varia 1 px: continua sendo a mesma linha (a mais lida)
+    found = [(108, 400, 547)] * 80 + [(109, 400, 546)] * 19 + [(100, 400, 547)] * 10
+    assert KF.measure(found, 626) == (545, pytest.approx(108.75))
+
+
+def test_full_calibration_buffer_keeps_the_first_frames(monkeypatch):
+    """Tela com pouco feed no começo (Lair): o buffer enche antes das 150 linhas.
+    Calibra com o que já tem, em vez de jogar fora os primeiros minutos (o round 1)."""
+    monkeypatch.setattr(KF, "CAL_MAX_FRAMES", 20)
+    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 2)
+    tracked = []
+    feed = KF._TileFeed(1, (0, 0, 626, 352), [])
+    monkeypatch.setattr(feed, "_track", lambda t, *a: tracked.append(t))
+    roi = np.zeros((91, 338), np.uint8)
+    for i in range(30):
+        feed.frame(i / 2, roi, 0, 0, 626)
+    assert feed.prof is not None and tracked == [i / 2 for i in range(30)]
+    # sem feed nenhum: aí sim descarta os mais antigos
+    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [])
+    empty = KF._TileFeed(2, (0, 0, 626, 352), [])
+    for i in range(30):
+        empty.frame(i / 2, roi, 0, 0, 626)
+    assert empty.prof is None and len(empty.buffer) == 20
+
+
+def test_each_tile_keeps_one_crop_box():
+    """Kafe do DZ 12/10: a caixa achada varia 2 px (às vezes perde o topo escuro,
+    626x308). O recorte é sempre o da primeira caixa 16:9 daquela tela."""
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    first = search._feed((10, 180, 626, 352))
+    assert search._feed((10, 182, 626, 350)) is first and first.rect == (10, 180, 626, 352)
+    assert search._feed((1284, 224, 626, 308)) is None          # caixa cortada, sem tela ainda
+    other = search._feed((1284, 180, 626, 352))
+    assert other is not first and search._feed((1284, 224, 626, 308)) is other
+    assert other.rect == (1284, 180, 626, 352) and len(search.feeds) == 2
+
+
+def test_small_tiles_are_not_read():
+    """Grade de 5 em 720p (telas de 417 px): o kill feed não é lido (em 720p a
+    leitura erra muito)."""
+    assert KF.roi_gray(np.zeros((233, 417, 3), np.uint8)) is None
+    got = KF.roi_gray(np.zeros((350, 626, 3), np.uint8))
+    assert got is not None and got[3] == 1.0

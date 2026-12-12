@@ -213,9 +213,16 @@ class App:
         self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
         ttk.Checkbutton(extra, text="Apagar o vídeo baixado no final (economiza espaço)",
                         variable=self.delete_video).pack(side="left")
+        # Kills e mortes pelo kill feed: o texto do feed só dá para ler em 1080p.
+        kills = ttk.Frame(form)
+        kills.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.kills = tk.BooleanVar(value=cfg.get("kills", True))
+        ttk.Checkbutton(kills, text="Ler kills e mortes (kill feed)", variable=self.kills).pack(side="left")
+        ttk.Label(kills, text="(baixa o vídeo em 1080, mesmo com a qualidade em 720: em 720 o kill feed não dá para "
+                              "ler; a análise demora mais)", style="Muted.TLabel").pack(side="left", padx=(8, 0))
         # Quanto do PC a fila usa (só muda o tempo: o resultado de cada vídeo é o mesmo).
         load = ttk.Frame(form)
-        load.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        load.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(load, text="Uso do computador").pack(side="left")
         saved_effort = cfg.get("effort", effort.LIGHT)
         self.effort = tk.StringVar(value=effort.LABELS.get(saved_effort, effort.LABELS[effort.LIGHT]))
@@ -227,7 +234,7 @@ class App:
                              "o resultado é o mesmo)", style="Muted.TLabel").pack(side="left")
         # Gabaritos (W/L e/ou bans, quantas planilhas quiser): só para conferir DEPOIS da análise.
         answers = ttk.Frame(form)
-        answers.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        answers.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(answers, text="Gabaritos").grid(row=0, column=0, sticky="nw")
         self.answers_box = ttk.Frame(answers)
         self.answers_box.grid(row=0, column=1, sticky="nw", padx=(6, 0))
@@ -679,7 +686,7 @@ class App:
         self.effort_mode = effort.mode_from_label(self.effort.get())
         _save_config({"last_link": pending[0].link.get().strip(), "browser": self.browser.get(),
                       "quality": self.quality.get(), "delete_video": self.delete_video.get(),
-                      "max_rounds": self._max_rounds(), "effort": self.effort_mode})
+                      "max_rounds": self._max_rounds(), "effort": self.effort_mode, "kills": self.kills.get()})
         for row in pending:
             if row.state == DUPLICATE:
                 self.set_row_state(row, NEW)
@@ -782,7 +789,7 @@ class App:
                 "browser": None if browser == COOKIES_FILE else browser,
                 "cookies": self.cookies_path if browser == COOKIES_FILE else None,
                 "quality": int(self.quality.get()), "delete_video": self.delete_video.get(),
-                "max_rounds": self._max_rounds() or 12,
+                "max_rounds": self._max_rounds() or 12, "kills": self.kills.get(),
                 "answers_files": list(self.answers_files),
                 "output_dir": str(self.results_folder()),
             }
@@ -843,7 +850,8 @@ class App:
                 update_ytdlp=job is first[0],
                 output_dir=Path(job["output_dir"]),
                 results_root=default_output_dir(),
-                options=Options(start=job["start"], end=job["end"], max_rounds=job["max_rounds"]),
+                options=Options(start=job["start"], end=job["end"], max_rounds=job["max_rounds"],
+                                kills=job.get("kills", False)),
             )
 
         def next_job() -> dict | None:
@@ -1107,7 +1115,7 @@ class App:
                                                                                 pady=(2, 0))
 
     def show_result(self, row: QueueRow, result) -> None:
-        from .report import SHEET_FILE, score_line, sheet_text, sheet_tsv
+        from .report import SHEET_FILE, kills_tsv, score_line, sheet_text, sheet_tsv
 
         if self.results_hint is not None:
             self.results_hint.destroy()
@@ -1161,6 +1169,17 @@ class App:
                                                  "21 colunas (adversário, round, mapa, resultado, data, placar final, "
                                                  "observação, gabarito, os 12 bans e o gabarito dos bans).")
                        ).pack(side="left", padx=(8, 0))
+        if any(ev.kills is not None for m in result.maps for ev in m.rounds):
+            ttk.Button(buttons, text="Copiar kills (10 colunas)",
+                       command=lambda: self.copy(kills_tsv(result.maps),
+                                                 "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
+                                                 "10 colunas, uma linha por round: Kills e Died de Atom, GMZ, "
+                                                 "Hotancold, Spiritz e Kason.")
+                       ).pack(side="left", padx=(8, 0))
+        kills_note = getattr(result, "kills_note", None)
+        if kills_note:
+            ttk.Label(box, text=f"Kills: {kills_note}", style="Muted.TLabel", wraplength=760, justify="left").grid(
+                row=len(result.maps) + first + 2, column=0, columnspan=6, sticky="w", pady=(4, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",
                       style="Muted.TLabel").pack(side="left", padx=(12, 0))

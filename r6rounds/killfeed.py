@@ -1,0 +1,771 @@
+"""Kill feed: quem do nosso time matou e quem morreu em cada round.
+
+Lido depois da montagem dos rounds (não muda nenhum resultado de round nem de
+ban), numa passada própria a 2 quadros por segundo só dentro dos mapas: o kill
+feed precisa desses 2 quadros (a 1 quadro por segundo já erra kills), e a
+varredura principal costuma ler só os quadros-chave.
+
+Como funciona, em cada tela da grade (o kill feed de todo mundo mostra as kills
+da partida inteira; as 5 telas veem as mesmas linhas):
+
+1. Geometria do feed medida na própria live: borda direita e linha de baixo
+   (``lines`` + ``measure``). O tamanho do HUD é do jogador (cada um tem a sua
+   configuração), então a geometria escolhe o perfil mais parecido entre os
+   gravados em ``assets/killfeed_nomes.npz`` (a escala e os moldes dos nomes).
+2. Rastreio de cada linha do feed enquanto ela sobe (``_TileFeed._track``):
+   o texto (top-hat) da linha é procurado nas posições de cima no quadro seguinte.
+3. Notas dos 5 nomes do nosso time em cada observação da linha: como vítima
+   (encostado no ícone, à direita) e como quem matou (à esquerda), com a
+   checagem de que é uma palavra inteira (``obs_scores``). Mais a nota do
+   'YOU' (o próprio nome escondido na tela do dono).
+4. Decisão (``decide``, só com as notas gravadas, sem o vídeo): rótulo de cada
+   linha, kills e mortes juntadas entre as telas (a mesma linha vista em 2+
+   telas é uma kill só; duas linhas iguais na mesma tela são duas), e cada uma
+   no round em que aconteceu.
+
+As notas vão para ``leituras.json.gz`` (``"kills"``), para refazer a conta sem o vídeo.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+NAMES_FILE = ASSETS / "killfeed_nomes.npz"
+
+# Nosso time, na ordem da planilha de gabarito.
+NAMES = ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason")
+FPS = 2.0
+
+# Tela de referência (grade de 5 em 1080p): telas de outro tamanho são
+# redimensionadas para essa largura antes de tudo.
+REF_W = 626
+# Telas menores que isso (grade de 5 em 720p: 417 px) não são lidas: o texto do
+# feed fica pequeno e borrado demais (na Lair reduzida para 720p: 41/60 kills
+# certos em vez de 60/60). Os kills precisam da live em 1080p.
+MIN_TILE_W = 560
+SAME_SIZE = 8                 # até essa diferença de largura, a tela é lida como está
+ASPECT, ASPECT_TOL = 16 / 9, 0.04   # tela da grade: 16:9 (caixa mais baixa = perdeu um pedaço)
+
+# Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
+ROI = (0.45, 0.99, 0.14, 0.40)
+
+# Linha do feed: 13 linhas de pixels, de xr-200 a xr+4 (xr = borda direita do texto).
+ROW_H, ROW_LEFT, ROW_RIGHT = 13, 200, 4
+VICTIM_X = 116                # a vítima é procurada da coluna 116 em diante (encostada no ícone)
+KILLER_X = 165                # quem matou, até a coluna 165
+
+# Rastreio (top-hat do texto): energia mínima da linha e semelhança para ser a mesma linha.
+TOPHAT_K = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+ENERGY = 60
+SAME_LINE = 0.6
+MAX_GAP_S = 1.0               # a linha sumiu por mais que isso: acabou
+KEEP_OBS = 6                  # observações guardadas por linha (a regra usa as 6 primeiras)
+MIN_OBS = 2                   # linha vista uma vez só não conta
+
+# Calibração da geometria: linhas encostadas na borda direita necessárias e o
+# máximo de quadros guardados enquanto isso (cada um ~30 KB por tela).
+CAL_LINES = 150
+CAL_MIN_LINES = 30
+CAL_MAX_FRAMES = 1200
+MEASURE_CAP = 12              # quadros que uma linha do feed fica no mesmo lugar (6 s)
+FIT_FRAMES = 300              # quadros (no máximo) usados para escolher o perfil da tela
+FIT_MIN_ROWS = 20             # com menos linhas que isso, vale o perfil mais perto
+
+# Regra de decisão. No app (Liquid 11/3 Lair e DZ 12/10 Kafe): Lair 60/60 kills e 60/60
+# mortes, Kafe 57/60 e 59/60. Quem matou: 0,60 (no protótipo, com quadros em JPEG, era 0,62;
+# nos quadros do vídeo as notas saem um pouco mais baixas).
+RULE_HOW_Q = 0.75             # nota da linha = quantil 75% das observações
+VICTIM_MIN = 0.75
+KILLER_MIN, KILLER_MARGIN = 0.60, 0.03
+# linhas do mesmo rótulo a menos disso: o mesmo acontecimento (a mesma linha nasce em telas
+# diferentes com até 0,5 s de diferença em 609 de 618 casos, quase todo o resto até 1,5 s)
+GROUP_GAP_S = 1.5
+SINGLE_VICTIM = (0.80, 0.15)  # uma tela só basta se a leitura for nítida (nota, folga)
+SINGLE_KILLER = (0.75, 0.15)
+# 'YOU': o dono da tela aparece com o próprio nome em menos que isso nela...
+YOU_MAX_SELF = 5
+# ... e nas outras telas o nome dele aparece pelo menos isso (mediana).
+YOU_MIN_OTHERS = 10
+FULL_MIN = 0.80               # nome achado com essa nota: conta para o 'YOU'
+
+# Janela de cada round: do fim do round anterior até logo depois do banner dele.
+END_PAD_S = 1.0
+ROUND1_MAX_S = 420.0          # o round 1 começa no máximo isso antes do banner dele
+INTRO_PAD_S = 5.0             # a tela de abertura do round vem antes da escolha de operador
+START = "início"
+
+
+# ---------------------------------------------------------------- moldes
+
+@dataclass
+class Profile:
+    """HUD de um jogador: onde fica o feed na tela, passo entre linhas e os moldes dos nomes."""
+    xr: int
+    yb: float
+    pitch: float
+    names: dict[str, np.ndarray]
+    you: np.ndarray
+
+    def distance(self, xr: float, yb: float) -> float:
+        return float(np.hypot(xr - self.xr, 3.0 * (yb - self.yb)))
+
+
+_PROFILES: list[Profile] | None = None
+
+
+def profiles() -> list[Profile]:
+    global _PROFILES
+    if _PROFILES is None:
+        data = np.load(NAMES_FILE, allow_pickle=False)
+        geo = data["geo"]
+        you11 = data["you"].astype(np.float32)
+        out = []
+        for k, (xr, yb, pitch) in enumerate(geo):
+            s = float(pitch) / 11.0
+            you = you11 if abs(s - 1) <= 0.02 else cv2.resize(you11, None, fx=s, fy=s, interpolation=cv2.INTER_LINEAR)
+            out.append(Profile(int(xr), float(yb), float(pitch),
+                               {w: data[f"p{k}_{w}"].astype(np.float32) for w in NAMES}, you))
+        _PROFILES = out
+    return _PROFILES
+
+
+def nearest_profile(xr: float, yb: float) -> int:
+    return int(np.argmin([p.distance(xr, yb) for p in profiles()]))
+
+
+# ---------------------------------------------------------------- imagem
+
+def roi_gray(tile: np.ndarray) -> tuple[np.ndarray, int, int, float] | None:
+    """Região do feed, em cinza (o menor dos 3 canais: branco fica claro, cor
+    saturada não), na escala da tela de referência. Devolve (imagem, x0, y0,
+    escala): x0/y0 = canto da região em coordenadas da tela de referência."""
+    h, w = tile.shape[:2]
+    if w < MIN_TILE_W:
+        return None
+    x0, x1 = int(ROI[0] * w), int(ROI[1] * w)
+    y0, y1 = int(ROI[2] * h), int(ROI[3] * h)
+    gray = tile[y0:y1, x0:x1].min(axis=2)
+    if abs(w - REF_W) <= SAME_SIZE:
+        return gray, x0, y0, 1.0
+    f = REF_W / w
+    size = (max(1, int(round(gray.shape[1] * f))), max(1, int(round(gray.shape[0] * f))))
+    gray = cv2.resize(gray, size, interpolation=cv2.INTER_CUBIC if f > 1 else cv2.INTER_AREA)
+    return gray, int(round(x0 * f)), int(round(y0 * f)), f
+
+
+def lines(roi: np.ndarray, scale: float, x0: int, y0: int) -> list[tuple[int, int, int]]:
+    """Linhas de texto com cara de linha do kill feed (nome, arma, nome):
+    (y do centro, x esquerdo, x direito), em coordenadas da tela."""
+    s = scale
+    k = max(3, int(round(5 * s))) | 1
+    th = cv2.morphologyEx(roi, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+    mask = ((th > 45) & (roi > 120)).astype(np.uint8)
+    n, _, st, _ = cv2.connectedComponentsWithStats(mask, 8)
+    comps = [(st[i, 0], st[i, 1], st[i, 2], st[i, 3]) for i in range(1, n)
+             if 2 * s <= st[i, 3] <= 10 * s and st[i, 2] <= 45 * s and st[i, 4] >= 2]
+    comps.sort(key=lambda c: c[0])
+    groups: list[dict] = []
+    for c in comps:
+        cy = c[1] + c[3] / 2
+        best = None
+        for g in groups:
+            if abs(g["cy"] - cy) <= 2.5 * s and c[0] - g["x1"] <= 9 * s:
+                best = g
+                break
+        if best is None:
+            groups.append({"cy": cy, "x0": c[0], "x1": c[0] + c[2], "comps": [c]})
+        else:
+            best["comps"].append(c)
+            best["x1"] = max(best["x1"], c[0] + c[2])
+            best["cy"] = float(np.mean([q[1] + q[3] / 2 for q in best["comps"]]))
+    out = []
+    for g in groups:
+        wide = [c for c in g["comps"] if c[2] >= 13 * s and c[3] <= 8 * s]      # a arma
+        if g["x1"] - g["x0"] >= 90 * s and wide and len(g["comps"]) >= 6:
+            out.append((int(y0 + g["cy"]), x0 + g["x0"], x0 + g["x1"]))
+    return out
+
+
+def measure(found: list[tuple[int, int, int]], width: int) -> tuple[int, float] | None:
+    """(xr, yb): borda direita do texto do feed e centro da linha de baixo."""
+    if not found:
+        return None
+    # a mesma linha parada no mesmo lugar (live congelada) conta no máximo o que
+    # uma linha de verdade dura na tela: senão ela ganha da borda do feed
+    seen: dict[tuple[int, int], int] = {}
+    for cy, _, x1 in found:
+        if x1 >= 0.8 * width:
+            seen[(int(cy), int(x1))] = seen.get((int(cy), int(x1)), 0) + 1
+    if not seen:
+        return None
+    by_x: dict[int, int] = {}
+    for (_, x1), n in seen.items():
+        by_x[x1] = by_x.get(x1, 0) + min(MEASURE_CAP, n)
+    # borda direita: a coluna com mais linhas terminando nela ou do lado (o texto varia 1 px)
+    x_right = max(by_x, key=lambda x: (sum(by_x.get(x + d, 0) for d in (-1, 0, 1)), by_x[x]))
+    raw: dict[int, int] = {}
+    capped: dict[int, int] = {}
+    for (cy, x1), n in seen.items():
+        if abs(x1 - x_right) <= 2:
+            raw[cy] = raw.get(cy, 0) + n
+            capped[cy] = capped.get(cy, 0) + min(MEASURE_CAP, n)
+    # linhas do feed: alturas a até 2 px uma da outra são a mesma linha (o centro varia 1 px);
+    # a de baixo é a mais baixa com bastante leitura; dentro dela, o pixel mais baixo com
+    # pelo menos 30% das leituras do mais lido (a regra com que os perfis foram medidos)
+    rows: list[list[int]] = []
+    for cy in sorted(raw):
+        if rows and cy - rows[-1][-1] <= 2:
+            rows[-1].append(cy)
+        else:
+            rows.append([cy])
+    weight = [sum(capped[cy] for cy in row) for row in rows]
+    row = rows[max(i for i, w in enumerate(weight) if w >= 0.3 * max(weight))]
+    top = max(raw[cy] for cy in row)
+    y_bottom = float(max(cy for cy in row if raw[cy] >= 0.3 * top))
+    return int(round(x_right - 2)), y_bottom + 0.75
+
+
+def whiteness(r: np.ndarray) -> np.ndarray:
+    return r[3:10].max(axis=0)
+
+
+def threshold(prof: np.ndarray) -> float:
+    m = np.median(prof)
+    return float(np.clip(m + 0.4 * (np.percentile(prof, 97) - m), 120, 175))
+
+
+def gap_after(prof: np.ndarray, x: int, thr: float, need: int = 4, look: int = 4) -> bool:
+    """Há ``need`` colunas escuras seguidas começando até ``look`` px depois de x?"""
+    for s0 in range(x, min(len(prof), x + look + 1)):
+        if s0 + need <= len(prof) and (prof[s0:s0 + need] < thr).all():
+            return True
+    return False
+
+
+def gap_before(prof: np.ndarray, x: int, thr: float, need: int = 4, look: int = 4) -> bool:
+    for e0 in range(x, max(0, x - look) - 1, -1):
+        if e0 - need >= 0 and (prof[e0 - need:e0] < thr).all():
+            return True
+    return False
+
+
+def _best(img: np.ndarray, tpl: np.ndarray) -> tuple[float, int]:
+    if img.shape[0] < tpl.shape[0] or img.shape[1] < tpl.shape[1]:
+        return 0.0, 0
+    m = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
+    _, v, _, loc = cv2.minMaxLoc(m)
+    return float(v), int(loc[0])
+
+
+def obs_scores(r: np.ndarray, prof_: Profile) -> tuple[list[tuple], tuple]:
+    """Notas de uma observação da linha: para cada nome do time (na ordem de
+    NAMES) (vítima, palavra começa ali, quem matou, palavra termina ali), e as
+    do 'YOU' (vítima como última palavra, quem matou como palavra inteira)."""
+    prof = whiteness(r)
+    thr = threshold(prof)
+    victim, killer = r[:, VICTIM_X:], r[:, :KILLER_X]
+    out = []
+    for w in NAMES:
+        tpl = prof_.names[w]
+        v, xv = _best(victim, tpl)
+        k, xk = _best(killer, tpl)
+        out.append((v, gap_before(prof, VICTIM_X + xv + 3, thr), k, gap_after(prof, xk + tpl.shape[1] - 3, thr)))
+    you = prof_.you
+    tw = you.shape[1]
+    v, xv = _best(victim, you)
+    k, xk = _best(killer, you)
+    xv += VICTIM_X
+    victim_end = ROW_LEFT + ROW_RIGHT - 20 * prof_.pitch / 11.0
+    vword = gap_before(prof, xv + 3, thr) and gap_after(prof, xv + tw - 3, thr) and xv + tw - 3 >= victim_end
+    kword = gap_before(prof, xk + 3, thr) and gap_after(prof, xk + tw - 3, thr)
+    return out, (v, vword, k, kword)
+
+
+# ---------------------------------------------------------------- leitura
+
+@dataclass
+class Obs:
+    t: float
+    pos: int                    # 0 = linha de baixo do feed
+    names: list[tuple]          # por nome de NAMES: (vítima, ok, quem matou, ok)
+    you: tuple                  # (vítima, palavra, quem matou, palavra)
+
+
+@dataclass
+class Line:
+    """Uma linha do kill feed vista numa tela, do nascimento até sumir."""
+    tile: int
+    birth: float
+    seen: int                   # em quantos quadros
+    obs: list[Obs]
+
+    def to_dict(self) -> dict:
+        def flat(o: Obs) -> list:
+            vals = [round(float(o.t), 2), o.pos]
+            for v, vok, k, kok in o.names:
+                vals += [round(float(v), 3), int(vok), round(float(k), 3), int(kok)]
+            v, vw, k, kw = o.you
+            return vals + [round(float(v), 3), int(vw), round(float(k), 3), int(kw)]
+
+        return {"tela": self.tile, "t": round(float(self.birth), 2), "n": self.seen, "obs": [flat(o) for o in self.obs]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Line":
+        obs = []
+        for vals in d["obs"]:
+            names = [(vals[2 + 4 * i], bool(vals[3 + 4 * i]), vals[4 + 4 * i], bool(vals[5 + 4 * i]))
+                     for i in range(len(NAMES))]
+            y = vals[2 + 4 * len(NAMES):]
+            obs.append(Obs(vals[0], vals[1], names, (y[0], bool(y[1]), y[2], bool(y[3]))))
+        return cls(d["tela"], d["t"], d["n"], obs)
+
+
+class _TileFeed:
+    """Uma posição de tela na grade: calibra a geometria do feed e rastreia as linhas."""
+
+    def __init__(self, index: int, rect: tuple[int, int, int, int], out: list[Line]):
+        self.index, self.rect, self.out = index, rect, out
+        self.buffer: list = []          # (t, roi, x0, y0) até a geometria sair; None = fim de trecho
+        self.found: list[tuple[int, int, int]] = []
+        self.width = REF_W
+        self.right_lines = 0
+        self.geo: tuple[int, float, float] | None = None
+        self.profile: int | None = None
+        self.prof: Profile | None = None
+        self.fit: list[float] | None = None     # nota de cada perfil na escolha
+        self.top = 0
+        self.active: list[dict] = []
+        self.frames = 0
+
+    # -- calibração
+    def frame(self, t: float, roi: np.ndarray, x0: int, y0: int, width: int) -> None:
+        self.frames += 1
+        if self.prof is not None:
+            self._track(t, roi, x0, y0)
+            return
+        self.width = width
+        self.buffer.append((t, roi, x0, y0))
+        found = lines(roi, 1.0, x0, y0)
+        self.found += found
+        self.right_lines += sum(x1 >= 0.8 * width for _, _, x1 in found)
+        if self.right_lines >= CAL_LINES:
+            self.calibrate()
+        elif len(self.buffer) > CAL_MAX_FRAMES:
+            # buffer cheio: calibra com o que já tem (sem perder os quadros guardados);
+            # só descarta os mais antigos se quase não houve feed neles
+            if not (self.right_lines >= CAL_MIN_LINES and self.calibrate()):
+                self.buffer = self.buffer[-CAL_MAX_FRAMES:]
+
+    def end_segment(self) -> None:
+        if self.prof is None:
+            if self.buffer and self.buffer[-1] is not None:
+                self.buffer.append(None)
+        else:
+            self._flush()
+
+    def calibrate(self, final: bool = False) -> bool:
+        if self.prof is not None:
+            return True
+        if final and self.right_lines < CAL_MIN_LINES:
+            return False
+        geo = measure(self.found, self.width)
+        if geo is None:
+            return False
+        xr, yb = geo
+        self.profile = self._fit_profile(xr, yb)
+        self.prof = profiles()[self.profile]
+        self.geo = (xr, yb, self.prof.pitch)
+        self.top = int(round(yb - 3 * self.prof.pitch - 7))
+        buffered, self.buffer, self.found = self.buffer, [], []
+        for item in buffered:
+            if item is None:
+                self._flush()
+            else:
+                self._track(*item)
+        return True
+
+    def _fit_profile(self, xr: int, yb: float) -> int:
+        """O perfil cujos moldes dos nomes melhor batem com as linhas de baixo já vistas
+        nesta tela. Vários jogadores têm o feed quase no mesmo lugar e a borda medida varia
+        2-3 px (depende do ícone no fim da linha): escolher só pela posição é sorte."""
+        frames = [b for b in self.buffer if b is not None]
+        rows = []
+        for t, roi, x0, y0 in frames[::max(1, len(frames) // FIT_FRAMES)]:
+            a, c = int(round(yb - 6)) - y0, xr - ROW_LEFT - x0
+            if a < 0 or c < 0 or a + ROW_H > roi.shape[0] or c + ROW_LEFT + ROW_RIGHT > roi.shape[1]:
+                continue
+            r = roi[a:a + ROW_H, c:c + ROW_LEFT + ROW_RIGHT].astype(np.float32)
+            if ((r - cv2.morphologyEx(r, cv2.MORPH_OPEN, TOPHAT_K))[2:11] > 40).sum() >= ENERGY:
+                rows.append(r)
+        if len(rows) < FIT_MIN_ROWS:
+            self.fit = None
+            return nearest_profile(xr, yb)
+        self.fit = []
+        for p in profiles():
+            best = sorted((max(max(_best(r[:, VICTIM_X:], tpl)[0], _best(r[:, :KILLER_X], tpl)[0])
+                               for tpl in p.names.values()) for r in rows), reverse=True)
+            self.fit.append(round(float(np.mean(best[:max(1, len(best) // 4)])), 3))
+        return int(np.argmax(self.fit))
+
+    # -- rastreio
+    def _region(self, roi: np.ndarray, x0: int, y0: int) -> np.ndarray | None:
+        xr, yb, _ = self.geo
+        a, b = self.top - y0, int(yb) + 8 - y0
+        c, d = xr - ROW_LEFT - x0, xr + ROW_RIGHT - x0
+        if a < 0 or c < 0 or b > roi.shape[0] or d > roi.shape[1]:
+            return None
+        return roi[a:b, c:d].astype(np.float32)
+
+    def _row(self, reg: np.ndarray, j: int) -> np.ndarray:
+        xr, yb, p = self.geo
+        a = int(round(yb - j * p - 6)) - self.top
+        return reg[a:a + ROW_H]
+
+    def _band(self, tophat: np.ndarray, j: int, half: int = 0) -> np.ndarray:
+        xr, yb, p = self.geo
+        c = int(round(yb - j * p)) - self.top
+        return tophat[max(0, c - 4 - half):min(tophat.shape[0], c + 5 + half)]
+
+    @staticmethod
+    def _sim(core: np.ndarray, big: np.ndarray) -> float:
+        if core.std() < 1 or big.std() < 1 or big.shape[0] < core.shape[0]:
+            return 0.0
+        return float(cv2.matchTemplate(big, core, cv2.TM_CCOEFF_NORMED).max())
+
+    def _track(self, t: float, roi: np.ndarray, x0: int, y0: int) -> None:
+        reg = self._region(roi, x0, y0)
+        if reg is None:
+            return
+        tophat = reg - cv2.morphologyEx(reg, cv2.MORPH_OPEN, TOPHAT_K)
+        rows = []
+        for j in range(4):
+            r = self._row(reg, j)
+            core = self._band(tophat, j)
+            if r.shape[0] == ROW_H and core.shape[0] == 9 and (core > 40).sum() >= ENERGY:
+                rows.append((j, r, core, self._band(tophat, j, 2)))
+        pairs = []
+        for a, (j, r, core, big) in enumerate(rows):
+            for i, e in enumerate(self.active):
+                if e["pos"] > j:
+                    continue
+                v = max(self._sim(core, e["big"]), self._sim(e["core"], big))
+                if v >= SAME_LINE:
+                    pairs.append((v, a, i))
+        pairs.sort(reverse=True)
+        used_r, used_e = set(), set()
+        for v, a, i in pairs:
+            if a in used_r or i in used_e:
+                continue
+            used_r.add(a)
+            used_e.add(i)
+            j, r, core, big = rows[a]
+            e = self.active[i]
+            e.update(core=core, big=big, pos=j, last=t)
+            e["seen"] += 1
+            if len(e["obs"]) < KEEP_OBS:
+                e["obs"].append((t, j, r.copy()))
+        for a, (j, r, core, big) in enumerate(rows):
+            if a not in used_r and j <= 1:
+                self.active.append({"birth": t, "pos": j, "core": core, "big": big, "last": t, "seen": 1,
+                                    "obs": [(t, j, r.copy())]})
+        keep = []
+        for e in self.active:
+            if t - e["last"] <= MAX_GAP_S:
+                keep.append(e)
+            else:
+                self._done(e)
+        self.active = keep
+
+    def _flush(self) -> None:
+        for e in self.active:
+            self._done(e)
+        self.active = []
+
+    def _done(self, e: dict) -> None:
+        if e["seen"] < MIN_OBS:
+            return
+        obs = []
+        for t, j, r in e["obs"]:
+            names, you = obs_scores(r, self.prof)
+            obs.append(Obs(t, j, names, you))
+        self.out.append(Line(self.index, e["birth"], e["seen"], obs))
+
+    def info(self) -> dict:
+        x, y, w, h = self.rect
+        return {"tela": self.index, "retangulo": [int(x), int(y), int(w), int(h)],
+                "geometria": None if self.geo is None else [self.geo[0], round(self.geo[1], 2), self.geo[2]],
+                "perfil": self.profile, "ajuste": self.fit, "quadros": self.frames}
+
+
+def _iou(a, b) -> float:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    return inter / float(aw * ah + bw * bh - inter or 1)
+
+
+class KillFeedSearch:
+    """Lê o kill feed dentro dos mapas, a 2 quadros por segundo."""
+
+    def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None):
+        self.path, self.max_height = path, max_height
+        self.make_tracker = make_tracker
+        self.log, self.on_progress = log, on_progress
+        self.feeds: list[_TileFeed] = []
+        self.lines: list[Line] = []
+        self.seconds = 0.0
+        self.video_s = 0.0
+
+    def _feed(self, rect) -> _TileFeed | None:
+        """A tela (posição na grade) dessa caixa. A caixa achada no quadro varia uns
+        pixels (e às vezes perde o topo escuro); o recorte é sempre o da primeira caixa
+        16:9 da tela, senão a linha do feed muda de lugar dentro do recorte."""
+        best = max(self.feeds, key=lambda f: _iou(f.rect, rect), default=None)
+        if best is not None and _iou(best.rect, rect) >= 0.8:
+            return best
+        x, y, w, h = rect
+        if h <= 0 or abs(w / h - ASPECT) > ASPECT_TOL * ASPECT:
+            return None
+        feed = _TileFeed(len(self.feeds), rect, self.lines)
+        self.feeds.append(feed)
+        return feed
+
+    def run(self, segments: list[tuple[float, float]]) -> list[Line]:
+        from .video import iter_frames
+
+        t0 = time.time()
+        total = sum(hi - lo for lo, hi in segments) or 1.0
+        done = 0.0
+        try:
+            for lo, hi in segments:
+                tracker = None
+                for t, frame in iter_frames(self.path, FPS, start=lo, end=hi, max_height=self.max_height):
+                    if tracker is None:
+                        tracker = self.make_tracker(frame)
+                    for tile in tracker.update(frame):
+                        feed = self._feed(tile.rect)
+                        if feed is None:
+                            continue
+                        x, y, w, h = feed.rect
+                        got = roi_gray(frame[y:y + h, x:x + w])
+                        if got is None:
+                            continue
+                        roi, x0, y0, f = got
+                        feed.frame(t, roi, x0, y0, int(round(w * f)))
+                    if self.on_progress is not None:
+                        self.on_progress(min(100.0, 100 * (done + t - lo) / total), "kills")
+                for feed in self.feeds:
+                    feed.end_segment()
+                done += hi - lo
+            for feed in self.feeds:
+                feed.calibrate(final=True)
+                feed.end_segment()
+        finally:
+            self.seconds += time.time() - t0
+            self.video_s += done
+        self.lines.sort(key=lambda ln: (ln.birth, ln.tile))
+        return self.lines
+
+
+# ---------------------------------------------------------------- decisão
+
+def _quantile(vals: list[float]) -> float:
+    return float(np.quantile(np.array(vals, dtype=np.float64), RULE_HOW_Q))
+
+
+def you_owners(lines_: list[Line]) -> dict[int, str]:
+    """Tela -> jogador que aparece como 'YOU' nela: o nome que quase não aparece
+    nessa tela, mas aparece bastante nas outras (por eliminação)."""
+    count: dict[int, dict[str, int]] = {}
+    for ln in lines_:
+        c = count.setdefault(ln.tile, dict.fromkeys(NAMES, 0))
+        for i, w in enumerate(NAMES):
+            if any((o.names[i][0] >= FULL_MIN and o.names[i][1]) or (o.names[i][2] >= FULL_MIN and o.names[i][3])
+                   for o in ln.obs[:3]):
+                c[w] += 1
+    owners = {}
+    for tile, c in count.items():
+        others = [cc for t2, cc in count.items() if t2 != tile]
+        if not others:
+            continue
+        missing = [w for w in NAMES if c[w] < YOU_MAX_SELF and np.median([cc[w] for cc in others]) >= YOU_MIN_OTHERS]
+        if len(missing) == 1:
+            owners[tile] = missing[0]
+    taken = {}
+    for tile, w in owners.items():
+        taken.setdefault(w, []).append(tile)
+    return {tile: w for tile, w in owners.items() if len(taken[w]) == 1}
+
+
+def _scores(ln: Line, you: str | None) -> list[list[tuple]]:
+    out = []
+    for o in ln.obs[:KEEP_OBS]:
+        names = [list(x) for x in o.names]
+        if you is not None:
+            i = NAMES.index(you)
+            v, vw, k, kw = o.you
+            if vw and v > names[i][0]:
+                names[i][0], names[i][1] = v, True
+            if kw and k > names[i][2]:
+                names[i][2], names[i][3] = k, True
+        out.append(names)
+    return out
+
+
+def label(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tuple, tuple]:
+    """(vítima, quem matou, (nota, folga) da vítima, (nota, folga) de quem matou); None = nenhum do time."""
+    obs = _scores(ln, you)
+    v = [_quantile([o[i][0] for o in obs]) for i in range(len(NAMES))]
+    vok = [float(np.mean([o[i][1] for o in obs])) for i in range(len(NAMES))]
+    k = [_quantile([o[i][2] for o in obs]) for i in range(len(NAMES))]
+    kok = [float(np.mean([o[i][3] for o in obs])) for i in range(len(NAMES))]
+    vb, kb = int(np.argmax(v)), int(np.argmax(k))
+    vs, ks = sorted(v, reverse=True), sorted(k, reverse=True)
+    victim = NAMES[vb] if v[vb] >= VICTIM_MIN and vok[vb] >= 0.5 else None
+    killer = NAMES[kb] if ks[0] >= KILLER_MIN and ks[0] - ks[1] >= KILLER_MARGIN and kok[kb] >= 0.5 else None
+    return victim, killer, (vs[0], vs[0] - vs[1]), (ks[0], ks[0] - ks[1])
+
+
+@dataclass
+class FeedEvent:
+    t: float
+    kind: str        # "kill" (nosso jogador matou) ou "morte"
+    who: str
+    count: int       # kills juntas (2 linhas iguais na mesma tela = 2 kills)
+    tiles: int
+
+
+def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[FeedEvent]:
+    owners = you_owners(lines_) if owners is None else owners
+    by: dict[tuple[str, str], list] = {}
+    for ln in lines_:
+        if ln.seen < MIN_OBS:
+            continue
+        victim, killer, vq, kq = label(ln, owners.get(ln.tile))
+        if victim is not None:
+            by.setdefault(("morte", victim), []).append((ln, vq))
+        elif killer is not None:
+            by.setdefault(("kill", killer), []).append((ln, kq))
+    out = []
+    for (kind, who), items in by.items():
+        items.sort(key=lambda x: x[0].birth)
+        groups: list[list] = []
+        for x in items:
+            if groups and x[0].birth - groups[-1][-1][0].birth <= GROUP_GAP_S:
+                groups[-1].append(x)
+            else:
+                groups.append([x])
+        sharp = SINGLE_VICTIM if kind == "morte" else SINGLE_KILLER
+        for g in groups:
+            per: dict[int, int] = {}
+            for ln, _ in g:
+                per[ln.tile] = per.get(ln.tile, 0) + 1
+            if len(per) < 2 and not any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in g):
+                continue
+            cnt = sorted(per.values(), reverse=True)
+            out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per)))
+    return sorted(out, key=lambda e: (e.t, e.kind, e.who))
+
+
+@dataclass
+class RoundKills:
+    """Kills e mortes do nosso time num round (pelo kill feed)."""
+    kills: dict[str, int] = field(default_factory=dict)
+    died: set[str] = field(default_factory=set)
+    events: list[FeedEvent] = field(default_factory=list)
+
+    def kills_of(self, who: str) -> int:
+        return self.kills.get(who, 0)
+
+    def text(self) -> str:
+        parts = []
+        for w in NAMES:
+            parts.append(f"{w} {self.kills_of(w)}{' X' if w in self.died else ''}")
+        return ", ".join(parts)
+
+
+def round_windows(maps) -> list[tuple[object, float, float]]:
+    """(round, início, fim) de cada round com o banner achado: do fim do round
+    anterior (ou da tela de abertura dele) até logo depois do banner. Round sem
+    banner, ou depois de um sem banner e sem tela de abertura, fica de fora."""
+    out = []
+    prev_map_end: float | None = None
+    for match in maps:
+        discarded = [ev.t_end for ev in getattr(match, "discarded", []) if not ev.placeholder]
+        # fim do round anterior: START = nenhum round jogado ainda no vídeo, None = sem banner
+        last: float | str | None = START
+        for ev in match.rounds:
+            if ev.placeholder:
+                # round antes do começo da gravação: o seguinte é o primeiro do vídeo
+                last = START if (ev.before_recording and last == START) else None
+                continue
+            intro = match.intro_times.get(ev.round_no) if ev.round_no is not None else None
+            if intro is not None and intro >= ev.t_start:
+                intro = None
+            if last == START:
+                lo = ev.t_start - ROUND1_MAX_S
+                if prev_map_end is not None:
+                    lo = max(lo, prev_map_end)
+                if intro is not None:
+                    lo = max(lo, intro - INTRO_PAD_S)
+            elif last is None:
+                if intro is None:           # não dá para separar este round do anterior
+                    last = ev.t_end
+                    continue
+                lo = intro - INTRO_PAD_S
+            else:
+                lo = last
+            # round descartado (remake, replay...) no meio: este começa depois dele
+            lo = max([lo] + [t for t in discarded if t < ev.t_start])
+            hi = ev.t_start + END_PAD_S
+            out.append((ev, max(0.0, lo), hi))
+            last = max(ev.t_end, hi)
+        ends = [max(ev.t_end, ev.t_start + END_PAD_S) for ev in match.rounds if not ev.placeholder]
+        if ends:
+            prev_map_end = max(ends)
+    return out
+
+
+def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -> list[tuple[float, float]]:
+    """Trechos de vídeo a decodificar: as janelas dos rounds, juntando as vizinhas."""
+    spans = sorted((lo, hi) for _, lo, hi in windows)
+    out: list[list[float]] = []
+    for lo, hi in spans:
+        if out and lo - out[-1][1] <= join_s:
+            out[-1][1] = max(out[-1][1], hi)
+        else:
+            out.append([lo, hi])
+    return [(lo, hi) for lo, hi in out]
+
+
+def decide(maps, lines_: list[Line]) -> None:
+    """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida."""
+    evs = events(lines_)
+    for ev, lo, hi in round_windows(maps):
+        rk = RoundKills()
+        for fe in evs:
+            if lo <= fe.t < hi:
+                rk.events.append(fe)
+                if fe.kind == "kill":
+                    rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
+                else:
+                    rk.died.add(fe.who)
+        ev.kills = rk
+
+
+def to_readings(search: KillFeedSearch) -> dict:
+    # telas pequenas demais (outra grade) não têm quadro lido: não entram
+    return {"telas": [f.info() for f in search.feeds if f.frames],
+            "linhas": [ln.to_dict() for ln in search.lines]}
+
+
+def from_readings(data: dict) -> list[Line]:
+    return [Line.from_dict(d) for d in data.get("linhas", [])]

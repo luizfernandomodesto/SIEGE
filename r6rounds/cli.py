@@ -68,6 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="não reanalisa trechos onde faltou algum round na sequência")
     g.add_argument("--sem-bans", action="store_true",
                    help="não lê os operadores banidos (ícones do HUD na escolha de operador)")
+    g.add_argument("--kills", action="store_true",
+                   help="lê os kills e as mortes do nosso time em cada round pelo kill feed (baixa em 1080: "
+                        "em 720 o texto do feed fica pequeno demais)")
     g = p.add_argument_group("arquivos")
     g.add_argument("--qualidade", type=int, default=720, metavar="ALTURA",
                    help="altura máxima do vídeo baixado (padrão: 720; use 1080 se a leitura falhar)")
@@ -161,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             decode="full" if args.decodificar_tudo else "auto",
             lobby=not args.sem_lobby,
             bans=not args.sem_bans,
+            kills=args.kills,
         ),
     )
     videos = expand_inputs(args.videos)

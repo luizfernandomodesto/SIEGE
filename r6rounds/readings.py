@@ -85,4 +85,10 @@ def replay(data: dict) -> list[MatchMap]:
 
         decide_all(maps, [BanObs.from_dict(d) for d in data["bans"]],
                    [Reveal.from_dict(d) for d in data.get("revelacoes", [])])
+    # "kills" (notas das linhas do kill feed) só existe a partir da 0.15.0, e só com os kills pedidos
+    kills = data.get("kills")
+    if kills and kills.get("linhas") and not kills.get("nota"):
+        from .killfeed import decide, from_readings
+
+        decide(maps, from_readings(kills))
     return maps

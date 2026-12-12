@@ -330,6 +330,11 @@ REAL_BANS = {
         "WAM SMO MIR SNA YIN GRIM SNA DEI TWI WAM AZA ELA",
         "WAM AZA ELA BLI BB MON SNA DEI GLA AZA WAM MIR",
     ],
+    "m80_6_15": [  # Consulate, Fortress (remake na 2ª metade), Nighthaven Labs (leituras da 0.14.11)
+        "KAI SMO BAN MON BLI DOK MON SNA GRIM AZA KAI BAN",
+        "KAI AZA WAR MON ACE SNA MON SNA YIN KAI BAN SMO",
+        "KAI MIR BAN THE ACE GRIM MON GRIM DOK BAN MIR KAI",
+    ],
 }
 
 
@@ -354,6 +359,22 @@ def test_after_a_remake_the_reveal_screens_of_that_half_do_not_count():
     reveals = [Reveal.from_dict(d) for d in readings.load(DATA / "bans_reais" / "ssg_8_30.json.gz")["revelacoes"]]
     cells, _, phases = bans._revealed(villa, reveals, -1e18)
     assert set(phases) == {4} and not cells[2]
+
+
+def test_after_a_remake_only_the_new_game_icons_count_in_that_half():
+    """M80 6/15, Fortress: recriada só com a 2ª metade (o jogo novo refez os rounds 7-9).
+    Antes do remake deles BAN e KAI (revelação do round 7 e ícones dos rounds 7-9); o
+    jogo novo baniu KAI e BAN (ícones dos rounds 11 e 12), e o gabarito anota os do jogo
+    novo. Na 0.14.11 os ícones de antes (mais leituras) davam BAN KAI."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "m80_6_15.json.gz")
+    fortress = readings.replay(data)[1]
+    assert fortress.name == "Fortress" and bans.remake_half(fortress) == 2
+    assert fortress.bans.by_side()["deles_def"] == ["KAI", "BAN", "SMO"]
+    observations = [bans.BanObs.from_dict(d) for d in data["bans"]]
+    second = bans._assign(fortress, observations)[2]
+    assert second and {r for r, _ in second} == {11, 12}
 
 
 def test_remake_with_the_same_round_numbers_keeps_the_reveal_screens():

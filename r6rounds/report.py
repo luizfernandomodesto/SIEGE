@@ -11,6 +11,7 @@ from typing import NamedTuple
 import cv2
 
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
+from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import VideoSource, format_time, japan_date
 
@@ -85,6 +86,8 @@ class SheetRow(NamedTuple):
     score: str = ""       # placar final da partida, só na última linha dela ("7x5", visão do nosso time)
     bans: tuple = ()      # os 12 bans do mapa (bans.MapBans.sheet_values()), só na última linha dele
     ban_check: str = ""   # ACERTOU / "ERROU: Nosso DEF 2, ..." (gabarito dos bans), só na última linha
+    kills: tuple = ()     # kill feed: Kills e Died de cada jogador do time (KILL_TITLES); () = não lidos
+    kill_check: str = ""  # ACERTOU / "ERROU: ..." (gabarito dos kills) do round
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -97,18 +100,37 @@ _HALF_ORDER_TITLES = tuple(f"Ban {n} {who}" for half in (0, 3) for who in ("noss
 # Ordem das colunas: as 5 primeiras na mesma ordem da planilha de gabaritos do
 # analista (Team Name | Round Number | Mapa | W OR L | Date), para colar junto.
 # (título, campo, largura); "ban:N" é o N-ésimo valor de ``bans``.
-SHEET_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Mapa", "map", 20),
-                 ("Resultado", "result", 11), ("Data", "date", 12), ("Placar final", "score", 13),
-                 ("Observação", "note", 24), ("Gabarito", "mark", 11)) + tuple(
-                     (title, f"ban:{i}", 12) for i, title in enumerate(BAN_TITLES)) + (
-                     ("Gabarito bans", "ban_check", 30),)
+WL_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Mapa", "map", 20),
+              ("Resultado", "result", 11), ("Data", "date", 12), ("Placar final", "score", 13),
+              ("Observação", "note", 24), ("Gabarito", "mark", 11)) + tuple(
+                  (title, f"ban:{i}", 12) for i, title in enumerate(BAN_TITLES)) + (
+                  ("Gabarito bans", "ban_check", 30),)
+# Kills (kill feed), depois dos bans: Kills e Died de cada jogador, na ordem da
+# planilha de gabarito dos kills (Atom, GMZ, Hotancold, Spiritz, Kason).
+KILL_TITLES = tuple(f"{who} {what}" for who in KILL_NAMES for what in ("Kills", "Died"))
+KILL_COLUMNS = tuple((title, f"kill:{i}", 11) for i, title in enumerate(KILL_TITLES))
+SHEET_COLUMNS = WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
+
+
+def kill_values(ev: RoundEvent) -> tuple:
+    """Kills (número) e Died (TRUE/FALSE, como a caixinha da planilha) de cada jogador; () se não lidos."""
+    rk = ev.kills
+    if rk is None:
+        return ()
+    out = []
+    for who in KILL_NAMES:
+        out += [rk.kills_of(who), "TRUE" if who in rk.died else "FALSE"]
+    return tuple(out)
 
 
 def _value(row: SheetRow, field: str):
     if field.startswith("ban:"):
         i = int(field[4:])
         return row.bans[i] if i < len(row.bans) else ""
+    if field.startswith("kill:"):
+        i = int(field[5:])
+        return row.kills[i] if i < len(row.kills) else ""
     return getattr(row, field)
 
 
@@ -226,23 +248,29 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
         bans = tuple(m.bans.sheet_values()) if m.bans is not None else ()
         rows += [SheetRow(ev.round_no, m.name or f"Mapa {m.number}", ev.result, opponent, date, sheet_note(ev), mark,
                           final_score(results) if i == last else "", bans if i == last else (),
-                          ban_checks.get(m.number, "") if i == last else "")
+                          ban_checks.get(m.number, "") if i == last else "", kill_values(ev))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
 
-def ordered(row: SheetRow) -> list:
+def ordered(row: SheetRow, columns=SHEET_COLUMNS) -> list:
     """Os valores da linha na ordem das colunas da planilha."""
-    return [_value(row, field) for _, field, _ in SHEET_COLUMNS]
+    return [_value(row, field) for _, field, _ in columns]
 
 
-def _tsv(rows: list[SheetRow]) -> str:
-    return "\n".join("\t".join("" if v is None else str(v) for v in ordered(row)) for row in rows)
+def _tsv(rows: list[SheetRow], columns=WL_COLUMNS) -> str:
+    return "\n".join("\t".join("" if v is None else str(v) for v in ordered(row, columns)) for row in rows)
 
 
 def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None) -> str:
-    """As colunas separadas por tabulação: colando no Excel/Google Sheets cada uma vai para sua coluna."""
+    """As colunas de W/L e bans (WL_COLUMNS) separadas por tabulação: colando no
+    Excel/Google Sheets cada uma vai para sua coluna."""
     return _tsv(sheet_rows(maps, source, checks))
+
+
+def kills_tsv(maps: list[MatchMap]) -> str:
+    """Só as colunas dos kills (Atom Kills, Atom Died, GMZ Kills...), uma linha por round."""
+    return _tsv(sheet_rows(maps), KILL_COLUMNS)
 
 
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None) -> None:
@@ -258,7 +286,7 @@ COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 # | Observação | Gabarito): a leitura vai pelo título, não pela posição.
 _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "mapa": "map", "resultado": "result",
                    "data": "date", "placarfinal": "score", "observacao": "note", "gabarito": "mark",
-                   "gabaritobans": "ban_check"}
+                   "gabaritobans": "ban_check", "gabaritokills": "kill_check"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
 
@@ -292,6 +320,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
     if not table:
         return []
     ban_titles = {_plain(t): f"ban:{i}" for i, t in enumerate(BAN_TITLES)}
+    ban_titles.update({_plain(t): f"kill:{i}" for i, t in enumerate(KILL_TITLES)})
     half_order = {_plain(t): f"ban:{i}" for i, t in enumerate(_HALF_ORDER_TITLES)}
     old_bans = any(_plain(c) in half_order for c in table[0])
     titles = [_FIELD_BY_TITLE.get(_plain(c)) or (half_order if old_bans else ban_titles).get(_plain(c))
@@ -302,9 +331,13 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
     for raw in table[1:]:
         values = {f: "" for f in SheetRow._fields}
         bans = [""] * len(BAN_TITLES)
+        kills: list = [""] * len(KILL_TITLES)
         for field, cell in zip(titles, raw):
             if field and field.startswith("ban:"):
                 bans[int(field[4:])] = cell.strip()
+            elif field and field.startswith("kill:"):
+                value = cell.strip()
+                kills[int(field[5:])] = int(float(value)) if re.fullmatch(r"\d+(\.0+)?", value) else value
             elif field:
                 values[field] = cell.strip()
         if old_bans and any(bans):
@@ -322,7 +355,9 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
             result, note = old.group(1), "; ".join(x for x in (old.group(2), note) if x)
         # vídeos antigos também saem com o nome completo do time ("SR" -> "SHOPIFY")
         out.append(SheetRow(int(values["round"]), values["map"], result, title_team(values["opponent"]), iso, note,
-                            values["mark"], bans=tuple(bans) if any(bans) else (), ban_check=values["ban_check"]))
+                            values["mark"], bans=tuple(bans) if any(bans) else (), ban_check=values["ban_check"],
+                            kills=tuple(kills) if any(v != "" for v in kills) else (),
+                            kill_check=values["kill_check"]))
     return with_scores(out)
 
 
@@ -470,11 +505,11 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             ref = f"{c}{i}"
             if field == "date":
                 text = date_cell(ref, value, edge)
-            elif field in ("mark", "ban_check"):
+            elif field in ("mark", "ban_check", "kill_check"):
                 text = cell(ref, value, mark_style.get(str(value).split(":")[0], 0) + edge)
             elif field.startswith("ban:"):
                 text = cell(ref, value, (6 if int(field[4:]) in wrong else 5) + edge)
-            elif field == "score":
+            elif field == "score" or field.startswith("kill:"):
                 text = cell(ref, value, 5 + edge)
             else:
                 text = cell(ref, value, edge)
@@ -561,6 +596,10 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
         lines.extend(sheet_value(ev) for ev in match.rounds)
         if match.bans is not None:
             lines.append(match.bans.text())
+        if any(ev.kills is not None for ev in match.rounds):
+            lines.append("Kills e mortes (kill feed; X = morreu):")
+            lines.extend(f"  round {ev.round_no}: " + (ev.kills.text() if ev.kills is not None else "não lido")
+                         for ev in match.rounds)
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
     doubtful += [(m, ev) for m in maps for ev in m.discarded]
     if doubtful:

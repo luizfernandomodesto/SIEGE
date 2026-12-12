@@ -763,8 +763,15 @@ def test_real_live_5f_6_8_highlight_watched_in_the_lobby():
     assert not maps[1].remake and not maps[1].discarded
     (ignored,) = maps[0].discarded     # como os outros replays: no relatório do mapa em que caiu (antes do Lair)
     assert ignored.round_no == 5 and ignored.notes[0].startswith("ignorado: o lobby estava na tela")
-    # Sem saber que o lobby estava na tela com o banner, o highlight vira rounds 1-5 de uma partida a mais.
-    old = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[3068.0])
+    # Na 0.14.11 (junho), a conferência não viu o lobby junto com o banner: só o lobby em
+    # 50:59 e 53:08. "WON ROUND 5" 65 s depois do lobby não é de um jogo começado ali.
+    maps = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[3059.5, 3188.5])
+    assert letters(maps) == truth and [m.name for m in maps] == names
+    (ignored,) = maps[0].discarded
+    assert ignored.notes[0].startswith("ignorado: o lobby estava na tela 66 s antes (em 50:59)")
+    assert "estaria no round 1, não no 5, e a partida de antes acabou no round 12" in ignored.notes[0]
+    # Sem lobby nenhum visto, o highlight vira rounds 1-5 de uma partida a mais.
+    old = build_rounds(dets + highlight, scores, max_rounds=12, lobbies=[])
     assert letters(old) != truth and len(old) == 3
 
 
@@ -1223,7 +1230,7 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     import zipfile
     from xml.etree import ElementTree
 
-    from r6rounds.report import BAN_TITLES, SHEET_FILE, sheet_tsv, write_outputs
+    from r6rounds.report import BAN_TITLES, KILL_TITLES, SHEET_FILE, sheet_tsv, write_outputs
     from r6rounds.video import VideoSource
 
     maps = _mid_recording("WWWLWLLWWLWL", first_seen=4, scores_from=3)      # começa no 3-0
@@ -1241,8 +1248,9 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     rows = [[v for v in ((c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t")))
                          for c in row.iter(f"{ns}c")) if v]
             for row in root.iter(f"{ns}row")]
+    # depois dos bans, as colunas dos kills (vazias: kills não lidos)
     assert rows[0] == ["Adversário", "Round", "Mapa", "Resultado", "Data", "Placar final", "Observação", "Gabarito",
-                       *BAN_TITLES, "Gabarito bans"]
+                       *BAN_TITLES, "Gabarito bans", *KILL_TITLES, "Gabarito kills"]
     assert len(rows) == 1 + 12 + 3
     # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899;
     # "NOT IN THE VOD" na coluna Observação, a letra sozinha no Resultado
@@ -1361,7 +1369,7 @@ def test_old_spreadsheets_are_read_with_the_note_in_its_own_column(tmp_path):
                  (f"D{r}", "SR", "s", None), (f"E{r}", "46203", "n", None)]
     (tmp_path / "res" / "v").mkdir(parents=True)
     _xlsx(tmp_path / "res" / "v" / "planilha.xlsx", [("Rounds", head + body)])
-    assert combined_rows(tmp_path / "res") == [(1, "Bank", "L", "SHOPIFY", "2026-06-30", "NOT IN THE VOD", "", "", (), ""),
+    assert [tuple(r)[:10] for r in combined_rows(tmp_path / "res")] == [(1, "Bank", "L", "SHOPIFY", "2026-06-30", "NOT IN THE VOD", "", "", (), ""),
                                                (2, "Bank", "W", "SHOPIFY", "2026-06-30", "", "", "", (), ""),
                                                (3, "Bank", "?", "SHOPIFY", "2026-06-30", "", "", "1x1 (1 ?)", (), "")]
     # planilha da 0.11.0: Round | Mapa | Resultado | Adversário | Data | Observação | Gabarito
@@ -1374,7 +1382,7 @@ def test_old_spreadsheets_are_read_with_the_note_in_its_own_column(tmp_path):
                  (f"G{r}", mark, "s", None)]
     (tmp_path / "res" / "w").mkdir(parents=True)
     _xlsx(tmp_path / "res" / "w" / "planilha.xlsx", [("Rounds", head + body)])
-    assert combined_rows(tmp_path / "res")[:2] == [(1, "Lair", "W", "SF", "2026-06-08", "", "ACERTOU", "", (), ""),
+    assert [tuple(r)[:10] for r in combined_rows(tmp_path / "res")[:2]] == [(1, "Lair", "W", "SF", "2026-06-08", "", "ACERTOU", "", (), ""),
                                                    (2, "Lair", "W", "SF", "2026-06-08", "REMAKE", "ERROU", "2x0", (), "")]
 
 
