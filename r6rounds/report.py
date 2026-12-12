@@ -87,7 +87,10 @@ class SheetRow(NamedTuple):
     bans: tuple = ()      # os 12 bans do mapa (bans.MapBans.sheet_values()), só na última linha dele
     ban_check: str = ""   # ACERTOU / "ERROU: Nosso DEF 2, ..." (gabarito dos bans), só na última linha
     kills: tuple = ()     # kill feed: Kills e Died de cada jogador do time (KILL_TITLES); () = não lidos
-    kill_check: str = ""  # ACERTOU / "ERROU: ..." (gabarito dos kills) do round
+    kill_check: str = ""  # ACERTOU / "ERROU: Atom Kills, ..." (gabarito dos kills) do round
+    op_name: str = ""     # primeiro duelo do round: o jogador nosso que matou ou morreu primeiro ("Gomez")
+    op_kind: str = ""     # OPK (a 1ª kill do round foi dele) / OPD (ele foi a 1ª morte)
+    op_check: str = ""    # ACERTOU / ERROU (gabarito do primeiro duelo) do round
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -109,7 +112,9 @@ WL_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Mapa", "
 # planilha de gabarito dos kills (Atom, GMZ, Hotancold, Spiritz, Kason).
 KILL_TITLES = tuple(f"{who} {what}" for who in KILL_NAMES for what in ("Kills", "Died"))
 KILL_COLUMNS = tuple((title, f"kill:{i}", 11) for i, title in enumerate(KILL_TITLES))
-SHEET_COLUMNS = WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),)
+# Primeiro duelo do round, como nas colunas Nome e "OPK OR OPD" da planilha do analista.
+OP_COLUMNS = (("Nome", "op_name", 12), ("OPK OR OPD", "op_kind", 11), ("Gabarito OP", "op_check", 12))
+SHEET_COLUMNS = WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
@@ -122,6 +127,13 @@ def kill_values(ev: RoundEvent) -> tuple:
     for who in KILL_NAMES:
         out += [rk.kills_of(who), "TRUE" if who in rk.died else "FALSE"]
     return tuple(out)
+
+
+def opening_values(ev: RoundEvent) -> tuple[str, str]:
+    """(Nome, OPK/OPD) do primeiro duelo do round; ("", "") se o kill feed não foi lido ou não teve linha."""
+    rk = ev.kills
+    opening = rk.opening if rk is not None else None
+    return opening if opening is not None else ("", "")
 
 
 def _value(row: SheetRow, field: str):
@@ -240,15 +252,18 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     date = date_text(source.date if source else None) or None
     keys = {c.map_number: c.key for c in checks or []}
     ban_checks = {c.map_number: c.ban_mark for c in checks or []}
+    kill_checks = {c.map_number: (c.kill_marks, c.op_marks) for c in checks or []}
     rows = []
     for m in in_answer_key_order(list(maps), [keys.get(m.number) for m in maps]):
         results = [ev.result for ev in m.rounds]
         marks = round_marks(keys.get(m.number), results)
+        kill_marks, op_marks = kill_checks.get(m.number, ({}, {}))
         last = len(m.rounds) - 1
         bans = tuple(m.bans.sheet_values()) if m.bans is not None else ()
         rows += [SheetRow(ev.round_no, m.name or f"Mapa {m.number}", ev.result, opponent, date, sheet_note(ev), mark,
                           final_score(results) if i == last else "", bans if i == last else (),
-                          ban_checks.get(m.number, "") if i == last else "", kill_values(ev))
+                          ban_checks.get(m.number, "") if i == last else "", kill_values(ev),
+                          kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -268,9 +283,26 @@ def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None, checks: l
     return _tsv(sheet_rows(maps, source, checks))
 
 
+# A parte dos kills da planilha do analista (aba "Dados das Taticas"), colunas I a AF:
+# para cada jogador, Kills | 1vX | OP | Died | Objetivo (o Objetivo do Kason já é a AG).
+# 1vX, OP e Objetivo o programa não lê: vão vazias.
+PASTE_KILL_FIELDS = ("Kills", "1vX", "OP", "Died", "Objetivo")
+
+
+def kills_paste_values(row: SheetRow) -> list[str]:
+    """As 24 células das colunas I a AF de um round; Kills vazio quando é 0, como na planilha."""
+    out: list[str] = []
+    for n, _who in enumerate(KILL_NAMES):
+        kills, died = (row.kills[2 * n], row.kills[2 * n + 1]) if row.kills else ("", "")
+        cells = {"Kills": "" if kills in (0, "0", "") else str(kills), "Died": str(died)}
+        fields = PASTE_KILL_FIELDS if n < len(KILL_NAMES) - 1 else PASTE_KILL_FIELDS[:4]
+        out += [cells.get(f, "") for f in fields]
+    return out
+
+
 def kills_tsv(maps: list[MatchMap]) -> str:
-    """Só as colunas dos kills (Atom Kills, Atom Died, GMZ Kills...), uma linha por round."""
-    return _tsv(sheet_rows(maps), KILL_COLUMNS)
+    """Os kills e mortes de cada round, para colar nas colunas I a AF da planilha do analista."""
+    return "\n".join("\t".join(kills_paste_values(row)) for row in sheet_rows(maps))
 
 
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None) -> None:
@@ -286,7 +318,8 @@ COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 # | Observação | Gabarito): a leitura vai pelo título, não pela posição.
 _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "mapa": "map", "resultado": "result",
                    "data": "date", "placarfinal": "score", "observacao": "note", "gabarito": "mark",
-                   "gabaritobans": "ban_check", "gabaritokills": "kill_check"}
+                   "gabaritobans": "ban_check", "gabaritokills": "kill_check", "nome": "op_name",
+                   "opkoropd": "op_kind", "gabaritoop": "op_check"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
 
@@ -357,7 +390,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
         out.append(SheetRow(int(values["round"]), values["map"], result, title_team(values["opponent"]), iso, note,
                             values["mark"], bans=tuple(bans) if any(bans) else (), ban_check=values["ban_check"],
                             kills=tuple(kills) if any(v != "" for v in kills) else (),
-                            kill_check=values["kill_check"]))
+                            kill_check=values["kill_check"], op_name=values["op_name"], op_kind=values["op_kind"],
+                            op_check=values["op_check"]))
     return with_scores(out)
 
 
@@ -391,7 +425,30 @@ def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
     return out
 
 
-def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | None = None) -> list[SheetRow]:
+def with_kill_marks(rows: list[SheetRow], kill_keys: list) -> list[SheetRow]:
+    """Refaz as colunas "Gabarito kills" e "Gabarito OP" das linhas de UM vídeo com a planilha
+    de gabarito dos kills (cada partida procura o gabarito pelo mapa + adversário + data)."""
+    from .answers import find_key, kill_marks
+
+    out: list[SheetRow] = []
+    for group in _map_groups(rows):
+        key, _ = find_key(kill_keys, group[0].map, group[0].date, group[0].opponent)
+        ours = {}
+        for n, r in enumerate(group, start=1):
+            if not r.kills:
+                ours[n] = None
+                continue
+            kills = {who: int(r.kills[2 * i] or 0) for i, who in enumerate(KILL_NAMES)}
+            died = {who for i, who in enumerate(KILL_NAMES) if str(r.kills[2 * i + 1]).upper() == "TRUE"}
+            ours[n] = (kills, died, (r.op_name, r.op_kind) if r.op_kind else None)
+        kill_col, op_col, _ = kill_marks(key, ours)
+        out += [r._replace(kill_check=kill_col.get(n, ""), op_check=op_col.get(n, ""))
+                for n, r in enumerate(group, start=1)]
+    return out
+
+
+def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
+                  kill_keys: list | None = None) -> list[SheetRow]:
     """Todas as planilhas de vídeo da pasta (e dos conjuntos dentro dela), da data mais antiga para a mais nova.
 
     Mesmo dia: um vídeo depois do outro (cada vídeo com seus mapas e rounds na ordem).
@@ -410,6 +467,8 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
             rows = [r._replace(date=fixed) for r in rows]
         if ban_keys is not None:
             rows = with_ban_marks(rows, ban_keys)
+        if kill_keys is not None:
+            rows = with_kill_marks(rows, kill_keys)
         if keys is not None:
             rows = with_marks(rows, keys)
         for n_row, row in enumerate(rows):
@@ -417,13 +476,15 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
     return [r for _, r in sorted(found, key=lambda x: x[0])]
 
 
-def combined_tsv(results_dir: Path, keys: list | None = None, ban_keys: list | None = None) -> str:
-    return _tsv(combined_rows(results_dir, keys, ban_keys))
+def combined_tsv(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
+                 kill_keys: list | None = None) -> str:
+    return _tsv(combined_rows(results_dir, keys, ban_keys, kill_keys))
 
 
-def write_combined_sheet(results_dir: Path, keys: list | None = None, ban_keys: list | None = None) -> Path | None:
+def write_combined_sheet(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
+                         kill_keys: list | None = None) -> Path | None:
     """Refaz a planilha geral (todos os vídeos, por data). None se não deu (ex.: aberta no Excel)."""
-    rows = combined_rows(results_dir, keys, ban_keys)
+    rows = combined_rows(results_dir, keys, ban_keys, kill_keys)
     if not rows:
         return None
     path = results_dir / COMBINED_SHEET_FILE
@@ -489,7 +550,7 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
         return cell(ref, serial, 2 + edge)
 
-    from .answers import ban_wrong_columns
+    from .answers import ban_wrong_columns, kill_wrong_columns
 
     mark_style = {"ACERTOU": 3, "ERROU": 4}
     letters = [_column_letter(n) for n in range(len(SHEET_COLUMNS))]
@@ -499,17 +560,22 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         # última linha da partida: borda grossa embaixo, na linha inteira (estilos + BORDERED)
         edge = BORDERED if i - 2 in ends else 0
         wrong = ban_wrong_columns(row.ban_check)
+        kills_wrong = kill_wrong_columns(row.kill_check)
         cells = []
         for c, (_, field, _) in zip(letters, SHEET_COLUMNS):
             value = _value(row, field)
             ref = f"{c}{i}"
             if field == "date":
                 text = date_cell(ref, value, edge)
-            elif field in ("mark", "ban_check", "kill_check"):
+            elif field in ("mark", "ban_check", "kill_check", "op_check"):
                 text = cell(ref, value, mark_style.get(str(value).split(":")[0], 0) + edge)
             elif field.startswith("ban:"):
                 text = cell(ref, value, (6 if int(field[4:]) in wrong else 5) + edge)
-            elif field == "score" or field.startswith("kill:"):
+            elif field.startswith("kill:"):
+                text = cell(ref, value, (6 if KILL_TITLES[int(field[5:])] in kills_wrong else 5) + edge)
+            elif field in ("op_name", "op_kind"):
+                text = cell(ref, value, (6 if row.op_check == "ERROU" else 5) + edge)
+            elif field == "score":
                 text = cell(ref, value, 5 + edge)
             else:
                 text = cell(ref, value, edge)

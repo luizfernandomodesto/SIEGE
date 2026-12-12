@@ -95,15 +95,15 @@ def answer_paths(answers) -> list[str]:
     return [str(p).strip() for p in items if str(p).strip()]
 
 
-def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None, list | None]:
+def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None, list | None, list | None]:
     """Confere o resultado com as planilhas de gabarito escolhidas (``answers``: um
-    caminho ou uma lista; cada uma é reconhecida como W/L, bans ou as duas) e grava gabarito.txt.
+    caminho ou uma lista; cada uma é reconhecida como W/L, bans, kills ou várias) e grava gabarito.txt.
 
     Só compara: as planilhas nunca são passadas para a análise. Devolve os
-    gabaritos lidos (W/L, bans; None = nenhuma planilha daquele tipo foi lida)."""
+    gabaritos lidos (W/L, bans, kills; None = nenhuma planilha daquele tipo foi lida)."""
     paths = answer_paths(answers)
     if not paths:
-        return None, None
+        return None, None, None
     from .answers import checks_text, combine, compare, read_answer_file
 
     files, problems = [], []
@@ -114,16 +114,16 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
             problems.append(answers_problem(path, exc))
             continue
         if not found.kind:
-            problems.append(f"não achei gabarito de W/L nem de bans em {Path(path).name}")
+            problems.append(f"não achei gabarito de W/L, de bans nem de kills em {Path(path).name}")
             continue
         files.append(found)
     for problem in problems:
         log(f"Gabaritos: {problem}")
     result.answers_error = "; ".join(problems) or None
-    keys, ban_keys = combine(files)
+    keys, ban_keys, kill_keys = combine(files)
     if not files:
-        return None, None
-    result.checks = compare(result.maps, result.source, keys, ban_keys)
+        return None, None, None
+    result.checks = compare(result.maps, result.source, keys, ban_keys, kill_keys)
     text = checks_text(result.checks)
     log("Gabarito:\n  " + text.replace("\n", "\n  "))
     listed = "".join(f"Planilha de gabarito: {f.path} ({f.kind})\n" for f in files)
@@ -134,7 +134,7 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
             fh.write(f"\nGabarito:\n{text}\n")
     except OSError:
         pass
-    return keys, ban_keys
+    return keys, ban_keys, kill_keys
 
 
 def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=print) -> None:
@@ -143,7 +143,7 @@ def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=
     A planilha do vídeo ganha as colunas Gabarito (ACERTOU/ERROU por round) e
     Gabarito bans (ACERTOU/ERROU do mapa, bans errados em vermelho); as outras
     colunas ficam como a análise deixou. A planilha geral é refeita."""
-    keys, ban_keys = check_answers(result, answers, log=log)
+    keys, ban_keys, kill_keys = check_answers(result, answers, log=log)
     if result.checks and result.maps:
         try:
             write_sheet(result.maps, result.out_dir / SHEET_FILE, result.source, result.checks)
@@ -151,7 +151,7 @@ def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=
             log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
     # Planilha geral, por data: a do conjunto e a de todos os resultados.
     for folder in dict.fromkeys([settings.output_dir, settings.results_root or settings.output_dir]):
-        if folder.is_dir() and write_combined_sheet(folder, keys, ban_keys) is None:
+        if folder.is_dir() and write_combined_sheet(folder, keys, ban_keys, kill_keys) is None:
             log(f"Planilha geral não atualizada ({folder / COMBINED_SHEET_FILE} aberta no Excel?).")
 
 

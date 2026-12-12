@@ -102,7 +102,7 @@ def test_decide_puts_kills_in_each_round():
     r1, r2 = (ev.kills for ev in match.rounds)
     assert r1.kills == {"Atom": 1} and r1.died == {"GMZ"}
     assert r2.kills == {"Kason": 1} and r2.died == set()
-    assert r1.text() == "Atom 1, GMZ 0 X, Hotancold 0, Spiritz 0, Kason 0"
+    assert r1.text() == "Atom 1, GMZ 0 X, Hotancold 0, Spiritz 0, Kason 0; primeiro duelo: Atom OPK"
 
 
 def test_lines_survive_the_readings_file():
@@ -129,17 +129,50 @@ def test_sheet_has_kills_and_died_per_player(tmp_path):
     from r6rounds.report import KILL_TITLES, SHEET_HEADER, kills_tsv, read_sheet, sheet_rows, write_sheet
 
     assert KILL_TITLES[:4] == ("Atom Kills", "Atom Died", "GMZ Kills", "GMZ Died")
-    assert SHEET_HEADER[-11:] == KILL_TITLES + ("Gabarito kills",)
+    assert SHEET_HEADER[-14:] == KILL_TITLES + ("Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP")
     match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0)], name="Lair")
-    match.rounds[0].kills = KF.RoundKills({"Atom": 2}, {"GMZ", "Kason"})
+    match.rounds[0].kills = KF.RoundKills({"Atom": 2}, {"GMZ", "Kason"},
+                                          [KF.FeedEvent(250.0, "morte", "GMZ", 1, 4),
+                                           KF.FeedEvent(251.0, "kill", "Atom", 1, 3)])
     rows = sheet_rows([match])
     assert rows[0].kills == (2, "FALSE", 0, "TRUE", 0, "FALSE", 0, "FALSE", 0, "TRUE")
-    assert rows[1].kills == ()                              # não lido: células vazias
-    assert kills_tsv([match]).splitlines()[0] == "2\tFALSE\t0\tTRUE\t0\tFALSE\t0\tFALSE\t0\tTRUE"
+    assert (rows[0].op_name, rows[0].op_kind) == ("Gomez", "OPD")     # como na coluna Nome do analista
+    assert rows[1].kills == () and rows[1].op_name == ""                # não lido: células vazias
+    # colunas I a AF da planilha do analista: Kills | 1vX | OP | Died | Objetivo de cada um
+    # (o Objetivo do Kason já é a AG); Kills vazio quando é 0, como lá
+    first, second = kills_tsv([match]).split("\n")
+    assert first.split("\t") == ["2", "", "", "FALSE", "", "", "", "", "TRUE", "", "", "", "", "FALSE", "",
+                                  "", "", "", "FALSE", "", "", "", "", "TRUE"]
+    assert second.split("\t") == [""] * 24
     path = tmp_path / "planilha.xlsx"
     write_sheet([match], path)
     again = read_sheet(path)
     assert again[0].kills == rows[0].kills and again[1].kills == ()
+    assert (again[0].op_name, again[0].op_kind) == ("Gomez", "OPD")
+
+
+def test_opening_duel_is_the_first_line_of_the_round():
+    rk = KF.RoundKills({"Spiritz": 1}, {"Atom"}, [KF.FeedEvent(80.0, "morte", "Atom", 1, 5),
+                                                   KF.FeedEvent(41.5, "kill", "Spiritz", 1, 4)])
+    assert rk.opening == ("Spiritz", "OPK")
+    assert KF.RoundKills().opening is None
+
+
+def test_a_line_coming_back_right_after_the_banner_is_not_the_next_round():
+    """Liquid 03/11, round 10: a morte do GMZ e do Hotancold no fim do round 9 reapareceu
+    3 s depois do banner. Nos 30 s depois do fim de um round ninguém morre (escolha de
+    operador e preparação): o primeiro duelo do round 10 é a kill do Atom, como no gabarito."""
+    import gzip
+    import json
+    from pathlib import Path
+
+    from r6rounds import readings
+
+    data = json.load(gzip.open(Path(__file__).parent / "kills_reais" / "liquid_11_3_lair.json.gz"))
+    lair = readings.replay(data)[0]
+    r9, r10 = lair.rounds[8], lair.rounds[9]
+    assert r10.kills.opening == ("Atom", "OPK")
+    assert min(e.t for e in r10.kills.events) > r9.t_start + KF.QUIET_S
 
 
 def test_profiles_load_and_geometry_picks_the_nearest():

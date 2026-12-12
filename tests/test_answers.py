@@ -623,9 +623,9 @@ def test_file_that_is_not_an_answer_key(tmp_path):
     source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
     result = JobResult(source, maps, write_outputs(source, maps, tmp_path / "out"))
     logs = []
-    keys, ban_keys = check_answers(result, [str(tmp_path / "links.xlsx"), str(tmp_path / "wl.xlsx")], log=logs.append)
-    assert result.answers_error == "não achei gabarito de W/L nem de bans em links.xlsx"
-    assert len(keys) == 4 and ban_keys is None and result.checks[0].status == HIT      # a outra foi conferida
+    keys, ban_keys, kill_keys = check_answers(result, [str(tmp_path / "links.xlsx"), str(tmp_path / "wl.xlsx")], log=logs.append)
+    assert result.answers_error == "não achei gabarito de W/L, de bans nem de kills em links.xlsx"
+    assert len(keys) == 4 and ban_keys is None and kill_keys is None and result.checks[0].status == HIT  # a outra foi conferida
     assert not result.checks[0].bans_checked
 
 

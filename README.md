@@ -180,8 +180,8 @@ remake no lobby, e o "ROUND 12" era o vídeo da partida).
 **Conferir com os gabaritos.** Em "Gabaritos", clique em **Adicionar
 planilhas...** e escolha quantas planilhas de gabarito quiser (dá para escolher
 várias de uma vez). O programa reconhece sozinho o tipo de cada aba pelos títulos
-e mostra na lista ("W/L, 120 mapa(s)", "bans, 369 mapa(s)"); uma mesma planilha
-pode ter abas dos dois tipos. Planilha que não é gabarito não entra (aviso na
+e mostra na lista ("W/L, 120 mapa(s)", "bans, 369 mapa(s)", "kills e OPK/OPD,
+241 mapa(s)"); uma mesma planilha pode ter abas de vários tipos. Planilha que não é gabarito não entra (aviso na
 hora); **Tirar** tira uma, **Tirar todas** limpa a lista.
 
 - **W/L**: um round por linha, Team Name | Round Number | Mapa | W OR L | Date
@@ -192,6 +192,15 @@ hora); **Tirar** tira uma, **Tirar todas** limpa a lista.
   lado em que se começou (a mesma ordem das colunas de bans do programa).
   Maiúsculas e minúsculas tanto faz; `-` = não baniu; `?` ou em branco = não
   conferido.
+- **Kills** (a aba "Dados das Taticas"): um round por linha, Team Name | Round
+  Number | Nome | Map | Date | OPK OR OPD e, para cada jogador, Kills | 1vX | OP |
+  Died | Objetivo (Atom, GMZ, Hotancold, Spiritz, Kason; colunas I a AF). Nome e
+  OPK OR OPD são o primeiro duelo do round: o jogador nosso que fez a primeira
+  kill (OPK) ou que foi a primeira morte (OPD). Os kills só são conferidos nos
+  mapas que têm algum kill ou morte marcado (as linhas ainda não assistidas vêm
+  com as caixinhas desmarcadas), e o primeiro duelo, nos rounds com OPK ou OPD
+  ("Not in the VOD" e "Not Played" ficam de fora). Só confere os vídeos
+  analisados com "Ler kills e mortes".
 
 Depois de cada vídeo, o programa procura a mesma partida: mesmo mapa, mesmo
 adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" acha
@@ -199,7 +208,8 @@ adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" ac
 Japão; 1 dia de diferença é aceito); gabarito de
 outro time nunca é usado. Ele
 mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa, e
-**bans ACERTOU / bans ERROU** quando há gabarito de bans; clique para ver o que
+**bans ACERTOU / bans ERROU** quando há gabarito de bans, e o mesmo para os
+**kills** e o **OP** (primeiro duelo) com a planilha de kills; clique para ver o que
 ficou diferente (rounds, ou quais bans: "Nosso DEF 2: programa WAM, gabarito
 MAV"), o que também fica no `gabarito.txt`. Rounds em branco no gabarito não são
 conferidos. Ban que o programa não viu (`?`) e o gabarito tem conta como erro,
@@ -528,8 +538,8 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 21 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round) os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 11 colunas: **Atom Kills**, **Atom Died**, **GMZ Kills**, **GMZ Died**, ... (Hotancold, Spiritz, Kason): o número de kills e TRUE/FALSE se morreu, em todo round lido (vazio = não lido), e **Gabarito kills**. Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (21 colunas)** para colar direto noutra planilha (W/L e bans), e **Copiar kills (10 colunas)** para as colunas dos kills |
-| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 21 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito e Gabarito bans são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
+| `planilha.xlsx` | Planilha com 21 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round) os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 14 colunas: **Atom Kills**, **Atom Died**, **GMZ Kills**, **GMZ Died**, ... (Hotancold, Spiritz, Kason): o número de kills e TRUE/FALSE se morreu, em todo round lido (vazio = não lido); **Gabarito kills** (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas, que ficam em vermelho); **Nome** e **OPK OR OPD** (o primeiro duelo do round, pela primeira linha do kill feed: o jogador nosso que matou primeiro, OPK, ou que morreu primeiro, OPD; o GMZ sai "Gomez", como na planilha de kills) e **Gabarito OP**. Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (21 colunas)** para colar direto noutra planilha (W/L e bans), e **Copiar kills (colunas I a AF)** para colar na planilha de kills: clique na coluna I do round 1 e cole; para cada jogador vão Kills (vazio quando é 0, como lá) \| 1vX \| OP \| Died \| Objetivo, com 1vX, OP e Objetivo vazias (o programa não lê) |
+| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 21 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito, Gabarito bans, Gabarito kills e Gabarito OP são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir |
 | `relatorio.html` | Os bans de cada mapa (por tempo, nosso e deles) e a tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |

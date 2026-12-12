@@ -97,6 +97,7 @@ FULL_MIN = 0.80               # nome achado com essa nota: conta para o 'YOU'
 # Janela de cada round: do fim do round anterior até logo depois do banner dele.
 END_PAD_S = 1.0
 ROUND1_MAX_S = 420.0          # o round 1 começa no máximo isso antes do banner dele
+QUIET_S = 30.0                # depois do fim do round anterior: escolha de operador e preparação, sem kills
 INTRO_PAD_S = 5.0             # a tela de abertura do round vem antes da escolha de operador
 START = "início"
 
@@ -675,6 +676,11 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[Fee
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
 
 
+# Nome do jogador na coluna "Nome" do primeiro duelo (a planilha do analista usa "Gomez", não "GMZ").
+OPENING_NAMES = {"GMZ": "Gomez"}
+OPK, OPD = "OPK", "OPD"
+
+
 @dataclass
 class RoundKills:
     """Kills e mortes do nosso time num round (pelo kill feed)."""
@@ -685,17 +691,35 @@ class RoundKills:
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
 
+    @property
+    def opening(self) -> tuple[str, str] | None:
+        """O primeiro duelo do round: (jogador, "OPK") se a 1ª linha do feed foi uma kill
+        nossa, (jogador, "OPD") se foi a morte de um dos nossos; None sem nenhuma linha.
+        O jogador sai como na coluna "Nome" da planilha (``OPENING_NAMES``)."""
+        if not self.events:
+            return None
+        first = min(self.events, key=lambda e: (e.t, e.kind, e.who))
+        return OPENING_NAMES.get(first.who, first.who), (OPK if first.kind == "kill" else OPD)
+
     def text(self) -> str:
         parts = []
         for w in NAMES:
             parts.append(f"{w} {self.kills_of(w)}{' X' if w in self.died else ''}")
-        return ", ".join(parts)
+        opening = self.opening
+        return ", ".join(parts) + (f"; primeiro duelo: {' '.join(opening)}" if opening else "")
 
 
 def round_windows(maps) -> list[tuple[object, float, float]]:
     """(round, início, fim) de cada round com o banner achado: do fim do round
     anterior (ou da tela de abertura dele) até logo depois do banner. Round sem
     banner, ou depois de um sem banner e sem tela de abertura, fica de fora."""
+    return [(ev, lo, hi) for ev, lo, hi, _ in _windows(maps)]
+
+
+def _windows(maps) -> list[tuple[object, float, float, bool]]:
+    """``round_windows`` e, para cada janela, se ela começa num fim de verdade (o banner
+    do round anterior, a tela de abertura, o fim do mapa anterior ou de um round
+    descartado) ou só ``ROUND1_MAX_S`` antes do banner (o começo do round não é conhecido)."""
     out = []
     prev_map_end: float | None = None
     for match in maps:
@@ -726,7 +750,7 @@ def round_windows(maps) -> list[tuple[object, float, float]]:
             # round descartado (remake, replay...) no meio: este começa depois dele
             lo = max([lo] + [t for t in discarded if t < ev.t_start])
             hi = ev.t_start + END_PAD_S
-            out.append((ev, max(0.0, lo), hi))
+            out.append((ev, max(0.0, lo), hi, lo > ev.t_start - ROUND1_MAX_S))
             last = max(ev.t_end, hi)
         ends = [max(ev.t_end, ev.t_start + END_PAD_S) for ev in match.rounds if not ev.placeholder]
         if ends:
@@ -747,12 +771,18 @@ def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -
 
 
 def decide(maps, lines_: list[Line]) -> None:
-    """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida."""
+    """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida.
+
+    Nos primeiros ``QUIET_S`` segundos depois do fim do round anterior ninguém morre
+    (escolha de operador e preparação): uma linha que "nasce" ali é a do round anterior
+    voltando à tela (no Liquid 03/11, a morte do GMZ e do Hotancold no fim do round 9
+    reapareceu 3 s depois do banner e virava o primeiro duelo do round 10)."""
     evs = events(lines_)
-    for ev, lo, hi in round_windows(maps):
+    for ev, lo, hi, after_end in _windows(maps):
         rk = RoundKills()
+        start = lo + QUIET_S if after_end else lo
         for fe in evs:
-            if lo <= fe.t < hi:
+            if start <= fe.t < hi:
                 rk.events.append(fe)
                 if fe.kind == "kill":
                     rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count

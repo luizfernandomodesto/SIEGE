@@ -472,6 +472,212 @@ def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
 
 
 # --------------------------------------------------------------------------
+# Gabarito dos kills (e do primeiro duelo: Nome + OPK/OPD)
+# --------------------------------------------------------------------------
+
+# Jogadores do nosso time e como aparecem nos títulos das colunas ("GMZ Kills", "Gomez OP",
+# "Hot 1vX"...), na ordem da planilha. O nome de cada um é o do programa (killfeed.NAMES).
+KILL_PLAYERS = {"Atom": ("atom",), "GMZ": ("gmz", "gomez"), "Hotancold": ("hotancold", "hot"),
+                "Spiritz": ("spiritz", "spi"), "Kason": ("kason", "kas")}
+_KILL_COLUMNS = {
+    "date": ("date", "data", "dia", "day", "matchdate"),
+    "opponent": ("teamname", "team", "time", "adversario", "oponente", "opponent", "equipe", "vs", "contra"),
+    "round": ("roundnumber", "round", "rodada", "numerodoround"),
+    "map": ("map", "mapa", "mapname", "nomedomapa"),
+    "op_name": ("nome", "name", "jogador", "player"),
+    "op_kind": ("opkoropd", "opkopd", "opkouopd", "opening", "op"),
+}
+_KILLS_WORDS = ("kills", "kill", "abates")
+_DIED_WORDS = ("died", "morreu", "death", "morte")
+_TRUE = {"1", "TRUE", "VERDADEIRO", "SIM", "X", "YES"}
+
+
+@dataclass
+class KillRound:
+    """O gabarito de um round: kills e mortes do nosso time e o primeiro duelo."""
+
+    kills: dict[str, int] | None = None       # None: kills não preenchidos neste round
+    died: set[str] = field(default_factory=set)
+    opening: tuple[str, str] | None = None    # ("Spiritz", "OPK"); None: não preenchido
+
+
+@dataclass
+class KillKey:
+    """Gabarito dos kills de um mapa (linhas seguidas da planilha, uma por round)."""
+
+    opponent: str
+    date: dt.date
+    map_name: str
+    rounds: dict[int, KillRound] = field(default_factory=dict)
+    position: int = 0
+
+    @property
+    def label(self) -> str:
+        return f"{self.opponent or '?'}, {self.date.isoformat()}, {self.map_name}"
+
+
+def _kill_header(row: list[str]) -> dict | None:
+    found: dict = {}
+    for i, cell in enumerate(row):
+        key = _plain(cell)
+        for field_name, options in _KILL_COLUMNS.items():
+            if field_name not in found and key in options:
+                found[field_name] = i
+                break
+        else:
+            for who, prefixes in KILL_PLAYERS.items():
+                for prefix in prefixes:
+                    rest = key[len(prefix):] if key.startswith(prefix) else None
+                    if rest in _KILLS_WORDS:
+                        found.setdefault(("kills", who), i)
+                    elif rest in _DIED_WORDS:
+                        found.setdefault(("died", who), i)
+    players = all(("kills", who) in found and ("died", who) in found for who in KILL_PLAYERS)
+    return found if players and {"date", "map"} <= set(found) else None
+
+
+def opening_value(name: str, kind: str) -> tuple[str, str] | None:
+    """("Gomez", "OPK") da planilha -> como o programa escreve; None se não é um duelo
+    ("Not in the VOD", "Not Played", vazio)."""
+    from .killfeed import OPENING_NAMES
+
+    kind = _plain(kind).upper()
+    names = {_plain(n): n for n in KILL_PLAYERS} | {_plain(v): v for v in OPENING_NAMES.values()}
+    for who, prefixes in KILL_PLAYERS.items():
+        names.update({p: OPENING_NAMES.get(who, who) for p in prefixes})
+    who = names.get(_plain(name))
+    if kind not in ("OPK", "OPD") or who is None:
+        return None
+    return OPENING_NAMES.get(who, who), kind
+
+
+def load_kill_keys(path: str | Path) -> list[KillKey]:
+    """Lê a planilha de gabarito dos kills (todas as abas; uma linha por round)."""
+    return _kill_keys_from(read_tables(path)) or []
+
+
+def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
+    """Gabaritos dos kills das abas; None se nenhuma aba tem os títulos de um gabarito de kills
+    (Kills e Died de cada jogador do time, mapa e data).
+
+    Um round entra na conferência dos kills se o mapa tem algum kill ou morte marcados e
+    o round tem alguma coisa preenchida (um kill, uma morte ou o primeiro duelo): as
+    linhas que o analista ainda não assistiu vêm com todas as caixinhas desmarcadas."""
+    keys: list[KillKey] = []
+    found = False
+    for table in tables:
+        cols = None
+        body: list[list[str]] = []
+        for row in table:
+            if cols is None:
+                cols = _kill_header(row)
+                continue
+            body.append(row)
+        if cols is None:
+            continue
+        found = True
+
+        def get(row: list[str], name) -> str:
+            i = cols.get(name)
+            return row[i].strip() if i is not None and i < len(row) else ""
+
+        day_first = _day_first([get(r, "date") for r in body])
+        current: KillKey | None = None
+        last_round = 0
+        marked: dict[int, set[int]] = {}         # chave -> rounds com algum kill/morte marcado
+        for row in body:
+            date = _parse_date(get(row, "date"), day_first)
+            map_name = canonical_map(get(row, "map"))
+            if date is None or not map_name:
+                current = None
+                continue
+            opponent = get(row, "opponent")
+            round_text = get(row, "round")
+            round_no = int(float(round_text)) if re.fullmatch(r"\d+(\.0+)?", round_text) else None
+            same = (current is not None and current.date == date and current.map_name == map_name
+                    and _plain(current.opponent) == _plain(opponent)
+                    and (round_no is None or round_no > last_round))
+            if not same:
+                current = KillKey(opponent, date, map_name, position=len(keys))
+                keys.append(current)
+                last_round = 0
+            if round_no is None:
+                round_no = last_round + 1
+            last_round = round_no
+            kills, died = {}, set()
+            for who in KILL_PLAYERS:
+                text = get(row, ("kills", who))
+                kills[who] = int(float(text)) if re.fullmatch(r"\d+(\.0+)?", text) else 0
+                if get(row, ("died", who)).upper() in _TRUE:
+                    died.add(who)
+            rk = KillRound(kills, died, opening_value(get(row, "op_name"), get(row, "op_kind")))
+            current.rounds[round_no] = rk
+            if any(kills.values()) or died:
+                marked.setdefault(id(current), set()).add(round_no)
+        for key in keys:
+            done = marked.get(id(key), set())
+            for n, rk in key.rounds.items():
+                if not done or (n not in done and rk.opening is None):
+                    rk.kills = None
+    if not found:
+        return None
+    useful = [k for k in keys if any(r.kills is not None or r.opening is not None for r in k.rounds.values())]
+    return [replace(k, position=i) for i, k in enumerate(useful)]
+
+
+def kill_marks(key: KillKey | None, rounds: dict[int, object]) -> tuple[dict[int, str], dict[int, str], list[str]]:
+    """Confere os kills e o primeiro duelo de cada round com o gabarito.
+
+    ``rounds``: round -> (kills {jogador: n}, died {jogadores}, opening (Nome, OPK/OPD) ou None),
+    ou None se o kill feed não foi lido no round. Devolve as colunas "Gabarito kills"
+    (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas) e "Gabarito OP"
+    (ACERTOU/ERROU) de cada round, e as diferenças em palavras."""
+    if key is None:
+        return {}, {}, []
+    kill_col, op_col, diffs = {}, {}, []
+    for n in sorted(key.rounds):
+        truth = key.rounds[n]
+        ours = rounds.get(n)
+        if truth.kills is not None:
+            if ours is None:
+                kill_col[n] = f"{MISS}: kill feed não lido"
+                diffs.append(f"round {n}: kill feed não lido no round, gabarito {_kills_text(truth.kills, truth.died)}")
+            else:
+                wrong, words = [], []
+                for who in KILL_PLAYERS:
+                    k = ours[0].get(who, 0)
+                    if k != truth.kills.get(who, 0):
+                        wrong.append(f"{who} Kills")
+                        words.append(f"{who} {k} kill(s), gabarito {truth.kills.get(who, 0)}")
+                    d = who in ours[1]
+                    if d != (who in truth.died):
+                        wrong.append(f"{who} Died")
+                        words.append(f"{who} {'morreu' if d else 'vivo'}, gabarito "
+                                     f"{'morreu' if who in truth.died else 'vivo'}")
+                kill_col[n] = HIT if not wrong else f"{MISS}: " + ", ".join(wrong)
+                if words:
+                    diffs.append(f"round {n}: " + "; ".join(words))
+        if truth.opening is not None:
+            got = ours[2] if ours is not None else None
+            op_col[n] = HIT if got == truth.opening else MISS
+            if got != truth.opening:
+                diffs.append(f"round {n}, primeiro duelo: programa {' '.join(got) if got else 'não leu'}, "
+                             f"gabarito {' '.join(truth.opening)}")
+    return kill_col, op_col, diffs
+
+
+def _kills_text(kills: dict[str, int], died: set[str]) -> str:
+    return ", ".join(f"{who} {kills.get(who, 0)}{' X' if who in died else ''}" for who in KILL_PLAYERS)
+
+
+def kill_wrong_columns(text: str) -> set[str]:
+    """As colunas de kills erradas ("Atom Kills", "GMZ Died"...), pelo texto da coluna "Gabarito kills"."""
+    if not (text or "").startswith(MISS) or ":" not in text:
+        return set()
+    return {n.strip() for n in text.split(":", 1)[1].split(",")}
+
+
+# --------------------------------------------------------------------------
 # Várias planilhas de gabarito (W/L e/ou bans)
 # --------------------------------------------------------------------------
 
@@ -482,6 +688,7 @@ class AnswerFile:
     path: str
     keys: list[AnswerKey] | None        # None: nenhuma aba de W/L
     ban_keys: list[BanKey] | None       # None: nenhuma aba de bans
+    kill_keys: list[KillKey] | None = None   # None: nenhuma aba de kills
 
     @property
     def kind(self) -> str:
@@ -491,20 +698,23 @@ class AnswerFile:
             parts.append(f"W/L, {len(self.keys)} mapa(s)")
         if self.ban_keys is not None:
             parts.append(f"bans, {len(self.ban_keys)} mapa(s)")
+        if self.kill_keys is not None:
+            parts.append(f"kills e OPK/OPD, {len(self.kill_keys)} mapa(s)")
         return " + ".join(parts)
 
 
 def read_answer_file(path: str | Path) -> AnswerFile:
-    """Lê uma planilha de gabarito de qualquer tipo (W/L, bans ou as duas coisas em abas diferentes)."""
+    """Lê uma planilha de gabarito de qualquer tipo (W/L, bans, kills, ou várias em abas diferentes)."""
     tables = read_tables(path)
-    return AnswerFile(str(path), _answer_keys_from(tables), _ban_keys_from(tables))
+    return AnswerFile(str(path), _answer_keys_from(tables), _ban_keys_from(tables), _kill_keys_from(tables))
 
 
-def combine(files: list[AnswerFile]) -> tuple[list[AnswerKey] | None, list[BanKey] | None]:
-    """Os gabaritos de W/L e de bans de todas as planilhas, na ordem em que foram escolhidas
-    (None = nenhuma planilha daquele tipo)."""
+def combine(files: list[AnswerFile]) -> tuple[list[AnswerKey] | None, list[BanKey] | None, list[KillKey] | None]:
+    """Os gabaritos de W/L, de bans e de kills de todas as planilhas, na ordem em que foram
+    escolhidas (None = nenhuma planilha daquele tipo)."""
     keys: list[AnswerKey] | None = None
     ban_keys: list[BanKey] | None = None
+    kill_keys: list[KillKey] | None = None
     for f in files:
         if f.keys is not None:
             keys = keys or []
@@ -512,7 +722,10 @@ def combine(files: list[AnswerFile]) -> tuple[list[AnswerKey] | None, list[BanKe
         if f.ban_keys is not None:
             ban_keys = ban_keys or []
             ban_keys += [replace(k, position=len(ban_keys) + i) for i, k in enumerate(f.ban_keys)]
-    return keys, ban_keys
+        if f.kill_keys is not None:
+            kill_keys = kill_keys or []
+            kill_keys += [replace(k, position=len(kill_keys) + i) for i, k in enumerate(f.kill_keys)]
+    return keys, ban_keys, kill_keys
 
 
 def ban_marks(key: BanKey | None, values) -> tuple[str, list[int], list[str]]:
@@ -571,10 +784,30 @@ class MapCheck:
     ban_mark: str = ""              # coluna "Gabarito bans": ACERTOU / "ERROU: Nosso DEF 2, ..." / ""
     ban_differences: list[str] = field(default_factory=list)
     ban_note: str = ""
+    # Kills e primeiro duelo (planilha de gabarito dos kills), se ela foi escolhida
+    kills_checked: bool = False
+    kill_key: KillKey | None = None
+    kill_marks: dict[int, str] = field(default_factory=dict)    # round -> coluna "Gabarito kills"
+    op_marks: dict[int, str] = field(default_factory=dict)      # round -> coluna "Gabarito OP"
+    kill_differences: list[str] = field(default_factory=list)
+    kill_note: str = ""
 
     @property
     def ban_status(self) -> str | None:
         return self.ban_mark.split(":")[0] if self.ban_mark else None
+
+    @property
+    def kill_status(self) -> str | None:
+        """ACERTOU se todos os rounds conferidos acertaram os kills e as mortes; None sem conferência."""
+        if not self.kill_marks:
+            return None
+        return HIT if all(m == HIT for m in self.kill_marks.values()) else MISS
+
+    @property
+    def op_status(self) -> str | None:
+        if not self.op_marks:
+            return None
+        return HIT if all(m == HIT for m in self.op_marks.values()) else MISS
 
     def text(self) -> str:
         lines = []
@@ -593,6 +826,18 @@ class MapCheck:
             else:
                 lines.append(f"Mapa {self.map_number}, bans: {self.ban_status} (gabarito: {self.ban_key.label})")
                 lines += [f"    {d}" for d in self.ban_differences]
+        if self.kills_checked:
+            if self.kill_status is None and self.op_status is None:
+                why = self.kill_note or "mapa não encontrado na planilha de kills"
+                lines.append(f"Mapa {self.map_number}, kills: sem conferência ({why})")
+            else:
+                for name, status, marks in (("kills", self.kill_status, self.kill_marks),
+                                            ("primeiro duelo (OPK/OPD)", self.op_status, self.op_marks)):
+                    if status is not None:
+                        right = sum(m == HIT for m in marks.values())
+                        lines.append(f"Mapa {self.map_number}, {name}: {status}, {right} de {len(marks)} round(s) "
+                                     f"(gabarito: {self.kill_key.label})")
+                lines += [f"    {d}" for d in self.kill_differences]
         return "\n".join(lines)
 
 
@@ -656,9 +901,21 @@ def _maps_nearby(keys: list[AnswerKey], date: dt.date, opponent: str) -> str:
     return f"; contra esse time, a planilha tem: {', '.join(names)}"
 
 
-def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] | None = None) -> list[MapCheck]:
+def round_kills(match) -> dict[int, tuple | None]:
+    """Round (na ordem do mapa, como no W/L) -> (kills, mortes, primeiro duelo) lidos do kill feed,
+    ou None se o feed não foi lido no round."""
+    out = {}
+    for n, ev in enumerate(match.rounds, start=1):
+        rk = getattr(ev, "kills", None)
+        out[n] = None if rk is None else (dict(rk.kills), set(rk.died), rk.opening)
+    return out
+
+
+def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] | None = None,
+            kill_keys: list[KillKey] | None = None) -> list[MapCheck]:
     """Confere cada mapa do vídeo com o gabarito da mesma partida (data + mapa; adversário desempata):
-    o W/L com ``keys`` e os bans com ``ban_keys`` (None = planilha não escolhida)."""
+    o W/L com ``keys``, os bans com ``ban_keys`` e os kills e o primeiro duelo com ``kill_keys``
+    (None = planilha não escolhida)."""
     from .report import opponent_name
 
     opponent = opponent_name(source.title) if source is not None else ""
@@ -686,6 +943,15 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
                     check.ban_note = "os bans não foram lidos nesta análise"
                 else:
                     check.ban_mark, _, check.ban_differences = ban_marks(check.ban_key, match.bans.sheet_values())
+        if kill_keys is not None:
+            check.kills_checked = True
+            check.kill_key, check.kill_note = find_key(kill_keys, match.name, date_iso, opponent)
+            if check.kill_key is not None:
+                ours = round_kills(match)
+                if all(v is None for v in ours.values()):
+                    check.kill_note = "os kills não foram lidos nesta análise (caixinha \"Ler kills e mortes\")"
+                else:
+                    check.kill_marks, check.op_marks, check.kill_differences = kill_marks(check.kill_key, ours)
         checks.append(check)
     return checks
 

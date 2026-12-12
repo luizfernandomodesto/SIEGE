@@ -232,7 +232,7 @@ class App:
         self.comboboxes.append(effort_box)
         ttk.Label(load, text="(leve: demora mais, mas deixa o processador e a placa de vídeo folgados; "
                              "o resultado é o mesmo)", style="Muted.TLabel").pack(side="left")
-        # Gabaritos (W/L e/ou bans, quantas planilhas quiser): só para conferir DEPOIS da análise.
+        # Gabaritos (W/L, bans e/ou kills, quantas planilhas quiser): só para conferir DEPOIS da análise.
         answers = ttk.Frame(form)
         answers.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(answers, text="Gabaritos").grid(row=0, column=0, sticky="nw")
@@ -243,7 +243,7 @@ class App:
         ttk.Button(answer_buttons, text="Adicionar planilhas...", command=self.pick_answers).pack(side="left")
         ttk.Button(answer_buttons, text="Tirar todas", command=lambda: self.set_answers([])).pack(side="left",
                                                                                                  padx=(4, 0))
-        ttk.Label(answer_buttons, text="(W/L e/ou bans, quantas quiser: o tipo de cada uma é reconhecido sozinho; "
+        ttk.Label(answer_buttons, text="(W/L, bans e/ou kills, quantas quiser: o tipo de cada uma é reconhecido sozinho; "
                                        "confere ACERTOU/ERROU depois de cada vídeo, não é usada na análise)",
                   style="Muted.TLabel", wraplength=330, justify="left").pack(side="left", padx=(8, 0))
         self.answers_files: list[str] = _config_answers(cfg)
@@ -421,8 +421,8 @@ class App:
                 return True
         return False
 
-    def _keys(self) -> tuple[list | None, list | None]:
-        """Gabaritos de W/L e de bans das planilhas escolhidas (para as colunas de
+    def _keys(self) -> tuple[list | None, list | None, list | None]:
+        """Gabaritos de W/L, de bans e de kills das planilhas escolhidas (para as colunas de
         gabarito da planilha geral); planilha que não abre fica de fora desta vez."""
         from .answers import combine, read_answer_file
 
@@ -508,10 +508,11 @@ class App:
         return True
 
     def pick_answers(self) -> bool:
-        """Adiciona planilhas de gabarito (W/L e/ou bans, o tipo é reconhecido pelos títulos)."""
+        """Adiciona planilhas de gabarito (W/L, bans e/ou kills, o tipo é reconhecido pelos títulos)."""
         from .answers import ANSWERS_TYPES, read_answer_file
 
-        chosen = filedialog.askopenfilenames(title="Planilhas de gabarito (W/L e/ou bans)", filetypes=ANSWERS_TYPES)
+        chosen = filedialog.askopenfilenames(title="Planilhas de gabarito (W/L, bans e/ou kills)",
+                                             filetypes=ANSWERS_TYPES)
         if not chosen:
             return False
         if isinstance(chosen, str):
@@ -529,7 +530,8 @@ class App:
                                  "precisam ser de um gabarito de W/L (Team Name, Round Number, Mapa, W OR L, Date) "
                                  "ou de bans (DAY, TEAM, MAP e, a partir da primeira coluna com \"BANS\" no "
                                  "título, os 12 bans: nossos de defesa, deles de ataque, nossos de ataque, deles "
-                                 "de defesa).")
+                                 "de defesa) ou de kills (Map, Date e Kills e Died de cada jogador: Atom Kills, "
+                                 "Atom Died, GMZ Kills...; Nome e OPK OR OPD para o primeiro duelo).")
                 continue
             self.answer_kinds[path] = found.kind
             added.append(path)
@@ -1132,14 +1134,21 @@ class App:
                 row=0, column=0, sticky="w")
         checks = {c.map_number: c for c in (getattr(result, "checks", None) or [])}
         # Conferência com os gabaritos (feita depois da análise): tabelinha à direita,
-        # uma coluna para o W/L e outra para os bans, com ✔ (acertou) ou ✘ (errou).
-        checked = any(c.status is not None or c.ban_status is not None for c in checks.values())
+        # uma coluna para o W/L, uma para os bans e, com a planilha de kills, uma para os
+        # kills e outra para o primeiro duelo (OPK/OPD), com ✔ (acertou) ou ✘ (errou).
+        checked = any(c.status is not None or c.ban_status is not None or c.kill_status is not None
+                      or c.op_status is not None for c in checks.values())
+        with_kills = any(c.kill_status is not None or c.op_status is not None for c in checks.values())
         first = 1 if checked and result.maps else 0
+        columns = [(2, "W/L"), (4, "Bans")] + ([(6, "Kills"), (8, "OP")] if with_kills else [])
+        copy_col = columns[-1][0] + 1
         if first:
-            ttk.Label(box, text="W/L", style="Head.TLabel").grid(row=0, column=2, padx=(16, 0))
-            ttk.Label(box, text="Bans", style="Head.TLabel").grid(row=0, column=4)
-            ttk.Separator(box, orient="vertical").grid(row=0, column=3, rowspan=len(result.maps) + 1, sticky="ns",
-                                                       padx=12)
+            for column, head in columns:
+                ttk.Label(box, text=head, style="Head.TLabel").grid(row=0, column=column,
+                                                                    padx=(16, 0) if column == 2 else 0)
+                if column > 2:
+                    ttk.Separator(box, orient="vertical").grid(row=0, column=column - 1, rowspan=len(result.maps) + 1,
+                                                               sticky="ns", padx=12)
         for r, match in enumerate(result.maps, start=first):
             title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
             if match.remake:
@@ -1151,12 +1160,15 @@ class App:
                 row=r, column=1, sticky="w")
             if first:
                 check = checks.get(match.number)
-                for column, status in ((2, check and check.status), (4, check and check.ban_status)):
-                    self._check_mark(box, status, check).grid(row=r, column=column, padx=(16, 0) if column == 2 else 0)
+                statuses = {2: check and check.status, 4: check and check.ban_status,
+                            6: check and check.kill_status, 8: check and check.op_status}
+                for column, _ in columns:
+                    self._check_mark(box, statuses[column], check).grid(row=r, column=column,
+                                                                       padx=(16, 0) if column == 2 else 0)
             ttk.Button(box, text="Copiar", command=lambda m=match: self.copy(sheet_text(m))
-                       ).grid(row=r, column=5, padx=(16, 0), pady=2)
+                       ).grid(row=r, column=copy_col, padx=(16, 0), pady=2)
         buttons = ttk.Frame(box)
-        buttons.grid(row=len(result.maps) + first, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        buttons.grid(row=len(result.maps) + first, column=0, columnspan=copy_col + 1, sticky="w", pady=(6, 0))
         ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
@@ -1170,16 +1182,16 @@ class App:
                                                  "observação, gabarito, os 12 bans e o gabarito dos bans).")
                        ).pack(side="left", padx=(8, 0))
         if any(ev.kills is not None for m in result.maps for ev in m.rounds):
-            ttk.Button(buttons, text="Copiar kills (10 colunas)",
+            ttk.Button(buttons, text="Copiar kills (colunas I a AF)",
                        command=lambda: self.copy(kills_tsv(result.maps),
-                                                 "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
-                                                 "10 colunas, uma linha por round: Kills e Died de Atom, GMZ, "
-                                                 "Hotancold, Spiritz e Kason.")
+                                                 "Copiado! Na planilha de kills, clique na coluna I do round 1 e cole "
+                                                 "(Ctrl+V): preenche de I a AF, uma linha por round (Kills e Died de "
+                                                 "cada jogador; 1vX, OP e Objetivo vão vazias).")
                        ).pack(side="left", padx=(8, 0))
         kills_note = getattr(result, "kills_note", None)
         if kills_note:
             ttk.Label(box, text=f"Kills: {kills_note}", style="Muted.TLabel", wraplength=760, justify="left").grid(
-                row=len(result.maps) + first + 2, column=0, columnspan=6, sticky="w", pady=(4, 0))
+                row=len(result.maps) + first + 2, column=0, columnspan=copy_col + 1, sticky="w", pady=(4, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",
                       style="Muted.TLabel").pack(side="left", padx=(12, 0))
@@ -1192,7 +1204,7 @@ class App:
             # outra planilha foi conferida: só esta ficou de fora
             head = "Uma planilha de gabarito não foi lida" if result.checks else "Gabarito NÃO conferido"
             ttk.Label(box, text=f"{head}: {problem}", style="Miss.TLabel", wraplength=760,
-                      justify="left").grid(row=len(result.maps) + first + 1, column=0, columnspan=6, sticky="w",
+                      justify="left").grid(row=len(result.maps) + first + 1, column=0, columnspan=copy_col + 1, sticky="w",
                                            pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
 

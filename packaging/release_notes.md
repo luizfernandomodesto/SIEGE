@@ -1,5 +1,28 @@
 ## Novidades nesta versão
 
+- **Gabarito dos kills: a sua aba "Dados das Taticas" é reconhecida sozinha.** Adicione a planilha em
+  "Gabaritos" como as outras (aparece "kills e OPK/OPD, N mapa(s)"). Depois de cada vídeo analisado com
+  "Ler kills e mortes", a planilha ganha **Gabarito kills** round a round (ACERTOU, ou "ERROU: Atom Kills,
+  GMZ Died" com essas células em vermelho), e a tabelinha da janela ganha as colunas **Kills** e **OP**.
+  Os kills só são conferidos nos mapas em que você marcou kills ou mortes (as linhas ainda não assistidas
+  ficam com as caixinhas desmarcadas e não contam).
+- **Primeiro duelo de cada round (Nome + OPK/OPD).** O programa olha a primeira linha do kill feed do
+  round: se foi uma kill nossa, sai o nome de quem matou e OPK; se foi a morte de um dos nossos, o nome
+  de quem morreu e OPD (o GMZ sai "Gomez", como na sua planilha). Na planilha do vídeo: colunas **Nome**,
+  **OPK OR OPD** e **Gabarito OP**. Nas 2 lives com gabarito de kills que já são teste (Liquid 03/11
+  Lair e DZ 10/12 Kafe), acerta os 24 rounds.
+- **Linha do round anterior que volta à tela não conta mais.** No Liquid 03/11, round 10, a morte do GMZ e
+  do Hotancold no fim do round 9 reapareceu 3 s depois do banner e virava o primeiro duelo do round 10.
+  Nos primeiros 30 s depois do fim de um round (escolha de operador e preparação) ninguém morre: as
+  linhas que aparecem ali são ignoradas. Os kills e mortes das 2 lives de teste continuam iguais
+  (Liquid 60 de 60 e 60 de 60; DZ 57 de 60 e 59 de 60).
+- **Copiar kills agora vai direto nas colunas I a AF** da sua planilha de kills: clique na coluna I do
+  round 1 e cole. Para cada jogador vão Kills (vazio quando é 0, como você preenche), 1vX, OP, Died e
+  Objetivo; 1vX, OP e Objetivo vão vazias, porque o programa não lê.
+- Nenhum W/L ou ban muda.
+
+### Versão 0.15.1
+
 - **Bans: a análise grava o recorte dos ícones lidos (`bans_icones.npz`, na pasta do vídeo).** Até a
   0.15.0, cada leitura do HUD guardava só os 3 nomes mais parecidos de cada vaga. Agora vai junto o
   recorte do bloco de bans daquela tela (em cinza, só as 6 vagas: uns 1,5 KB por leitura, 2 a 4 MB

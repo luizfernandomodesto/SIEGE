@@ -248,8 +248,20 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         assert {"W/L", "Bans", "✔", "—"} <= set(texts) and "ACERTOU" not in texts
         assert not any("NÃO conferido" in t for t in texts)
         assert (row.result.out_dir / "gabarito.txt").exists()
-        # round com kills lidos: botão para copiar as 10 colunas; e o aviso de por que faltou algum
-        assert "Copiar kills (10 colunas)" in texts and "Kills: kills não lidos no mapa 2 (teste)" in texts
+        # round com kills lidos: botão para copiar as colunas I a AF; e o aviso de por que faltou algum
+        assert "Copiar kills (colunas I a AF)" in texts and "Kills: kills não lidos no mapa 2 (teste)" in texts
+        # com a planilha de kills também: colunas Kills (✔ no round 1, o único do gabarito) e OP
+        # (✘: o gabarito diz Atom OPK, e o round de teste não tem linha do feed)
+        kills = ["Team Name;Round Number;Nome;Map;Date;OPK OR OPD;" + ";".join(
+            f"{who} Kills;{who} Died" for who in ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason"))]
+        kills.append("Shopify;1;Atom;Bank;08/31/26;OPK;2;FALSE;;TRUE;;FALSE;;FALSE;;FALSE")
+        (tmp_path / "kills.csv").write_text("\n".join(kills) + "\n", encoding="utf-8")
+        monkeypatch.setattr(gui.filedialog, "askopenfilenames", lambda **kw: (str(tmp_path / "kills.csv"),))
+        assert app.pick_answers()
+        texts = labels(row.result_frame)
+        assert {"W/L", "Bans", "Kills", "OP", "✔", "✘"} <= set(texts)
+        assert "Mapa 1, kills: ACERTOU, 1 de 1 round(s)" in (row.result.out_dir / "gabarito.txt").read_text(
+            encoding="utf-8")
         assert gui._load_config()["kills"] is False        # a escolha fica guardada para a próxima vez
     finally:
         root.destroy()
@@ -289,8 +301,8 @@ def test_any_number_of_answer_files_each_recognized(tmp_path, monkeypatch):
         texts = [str(w.cget("text")) for w in app.answers_box.winfo_children() if isinstance(w, gui.ttk.Label)]
         assert texts == ["wl.xlsx  (W/L, 4 mapa(s))", "bans.xlsx  (bans, 1 mapa(s))"]
         assert gui._load_config()["answers_files"] == app.answers_files
-        keys, ban_keys = app._keys()
-        assert len(keys) == 4 and len(ban_keys) == 1
+        keys, ban_keys, kill_keys = app._keys()
+        assert len(keys) == 4 and len(ban_keys) == 1 and kill_keys is None
         app.set_answers([str(tmp_path / "bans.xlsx")])                         # "Tirar" da de W/L
         assert app._keys()[0] is None
     finally:
