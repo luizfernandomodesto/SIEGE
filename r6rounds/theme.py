@@ -6,7 +6,8 @@ claro (botões, campos, caixas de escolha...), para a janela não mudar de
 proporção ao trocar de modo. Os poucos elementos que não são
 do ttk (área de log, áreas com rolagem, lista aberta das caixas de escolha) são
 pintados à mão e voltam às cores originais no modo claro. No Windows, a barra
-de título também fica escura.
+de título também fica escura. A caixa de marcar do "clam" (marcada com um X) é
+trocada por um quadradinho com ✓ desenhado aqui, como a do Windows.
 
 Os ícones (lua no modo claro, sol no escuro) são desenhados aqui mesmo, sem
 depender de fonte com esses símbolos.
@@ -187,10 +188,9 @@ def _dark_ttk(style, p: Palette) -> None:
               selectbackground=[("readonly", p.surface)], selectforeground=[("readonly", p.fg)])
     style.configure("TSpinbox", background=p.raised, arrowcolor=p.fg, **field)
     style.map("TSpinbox", **field_map, background=[("pressed", p.pressed), ("active", p.hover)])
-    style.configure("TCheckbutton", background=p.bg, foreground=p.fg, indicatorbackground=p.surface,
-                    indicatorforeground="#ffffff", upperbordercolor=p.border, lowerbordercolor=p.border)
-    style.map("TCheckbutton", background=[("active", p.bg)],
-              indicatorbackground=[("disabled", p.bg), ("selected", p.accent), ("pressed", p.hover)])
+    style.configure("TCheckbutton", background=p.bg, foreground=p.fg)
+    style.map("TCheckbutton", background=[("active", p.bg)])
+    _check_indicator(style, p)
     style.configure("TScrollbar", background=p.raised, troughcolor=p.bg, arrowcolor=p.fg, gripcount=0, **flat)
     style.map("TScrollbar", background=[("pressed", p.pressed), ("active", p.hover)])
     style.configure("TProgressbar", background=p.accent, troughcolor=p.surface, bordercolor=p.border,
@@ -198,6 +198,84 @@ def _dark_ttk(style, p: Palette) -> None:
     style.configure("TLabelframe", background=p.bg, bordercolor=p.border, lightcolor=p.bg, darkcolor=p.bg)
     style.configure("TLabelframe.Label", background=p.bg, foreground=p.fg)
     style.configure("ComboboxPopdownFrame", bordercolor=p.border)
+
+
+CHECK_ELEMENT = "R6.Checkbutton.indicator"
+
+
+def _check_indicator(style, p: Palette) -> None:
+    """A caixa de marcar do modo escuro: quadradinho com ✓, como a do Windows no modo claro.
+    A do "clam" marca com um X. Desenhada aqui (imagens) e posta no lugar da do "clam"."""
+    import tkinter as tk
+
+    if CHECK_ELEMENT not in style.element_names():
+        master = style.master
+        size = max(13, round(13 * master.winfo_fpixels("1i") / 96))   # 13 px a 100%, como no Windows
+        hover_on = _mix(p.accent, "#ffffff", 0.18)
+        looks = {"off": (p.surface, p.muted, None), "off_hover": (p.surface, p.accent, None),
+                 "on": (p.accent, p.accent, "#ffffff"), "on_hover": (hover_on, hover_on, "#ffffff"),
+                 "off_disabled": (p.bg, p.disabled, None), "on_disabled": (p.disabled, p.disabled, p.bg)}
+        images = {name: tk.PhotoImage(master=master, data=base64.b64encode(check_png(size, *look)).decode("ascii"))
+                  for name, look in looks.items()}
+        master._r6_check_images = images            # as imagens somem se ninguém guardar
+        style.element_create(CHECK_ELEMENT, "image", images["off"],
+                             ("disabled", "selected", images["on_disabled"]), ("disabled", images["off_disabled"]),
+                             ("active", "selected", images["on_hover"]), ("selected", images["on"]),
+                             ("active", images["off_hover"]), sticky="")
+    style.layout("TCheckbutton", _swap_element(style.layout("TCheckbutton"), "Checkbutton.indicator",
+                                               CHECK_ELEMENT))
+
+
+def _swap_element(layout, old: str, new: str):
+    return [(new if name == old else name,
+             {**opts, "children": _swap_element(opts["children"], old, new)} if "children" in opts else opts)
+            for name, opts in layout]
+
+
+def _mix(a: str, b: str, t: float) -> str:
+    ca, cb = ([int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (a, b))
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
+
+
+def check_png(size: int, fill: str, border: str, mark: str | None) -> bytes:
+    """PNG da caixa de marcar: quadrado de cantos arredondados com ✓ (``mark``) ou vazio (``None``).
+    Sobra uma faixa transparente à direita, a distância até o texto."""
+    gap = max(3, round(size * 0.3))
+    sub = 4
+    n = size * sub
+    y, x = (np.mgrid[0:n, 0:n] + 0.5) / n * size      # coordenadas em pixels
+    r = size * 0.2
+    inner = 1.0                                       # espessura da borda: 1 px
+
+    def rounded(lo: float, hi: float, radius: float):
+        cx, cy = np.clip(x, lo + radius, hi - radius), np.clip(y, lo + radius, hi - radius)
+        return (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2
+
+    outer = rounded(0, size, r)
+    body = rounded(inner, size - inner, max(r - inner, 0.5))
+    tick = np.zeros_like(outer)
+    if mark:
+        pts = [(0.25, 0.52), (0.43, 0.70), (0.76, 0.32)]
+        width = size * 0.075
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            ax, ay, bx, by = ax * size, ay * size, bx * size, by * size
+            dx, dy = bx - ax, by - ay
+            t = np.clip(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1)
+            tick |= (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2 <= width ** 2
+    rgb = np.zeros((n, n, 3))
+    for layer, color in ((outer, border), (body, fill), (tick & body, mark)):
+        if color:
+            rgb[layer] = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+
+    def down(a):
+        return a.reshape(size, sub, size, sub, *a.shape[2:]).mean(axis=(1, 3))
+
+    alpha = down(outer.astype(float))
+    color = down(rgb * outer[..., None]) / np.maximum(alpha, 1e-9)[..., None]
+    rgba = np.zeros((size, size + gap, 4), np.uint8)
+    rgba[:, :size, :3] = np.round(np.clip(color, 0, 255)).astype(np.uint8)
+    rgba[:, :size, 3] = np.round(alpha * 255).astype(np.uint8)
+    return _png(rgba)
 
 
 # --------------------------------------------------------------------------

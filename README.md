@@ -266,6 +266,23 @@ e mostra na lista ("W/L, 120 mapa(s)", "bans, 369 mapa(s)", "kills e OPK/OPD,
 241 mapa(s)"); uma mesma planilha pode ter abas de vários tipos. Planilha que não é gabarito não entra (aviso na
 hora); **Tirar** tira uma, **Tirar todas** limpa a lista.
 
+**Gabarito direto do Google Sheets.** Em vez de um arquivo, clique em **Link do
+Google...** e cole o link da planilha. Ela precisa estar compartilhada por link
+(no Google Sheets: Compartilhar > Acesso geral > "Qualquer pessoa com o link",
+Leitor). O programa baixa a planilha inteira (todas as abas, só os valores) a
+cada vídeo que termina, então o que você preencher durante a fila já vale para os
+vídeos seguintes. Sem internet, usa a última cópia baixada e avisa no registro de
+quando ela é. Se a planilha deixar de estar compartilhada, o aviso diz o que fazer
+(e a cópia antiga não é usada). Na lista aparece "planilha do Google (…" com o
+fim do código do link; o link inteiro não vai para o `gabarito.txt`.
+
+Se a planilha oficial não pode ficar aberta para quem tem o link, faça uma cópia
+que se atualiza sozinha: numa planilha nova, uma aba para cada gabarito, com
+`=IMPORTRANGE("link da planilha oficial"; "Nome da aba!A1:AF")` na célula A1
+(com os títulos), clique em "Permitir acesso" e compartilhe por link só essa
+cópia. Ela acompanha a oficial com alguns minutos de atraso; a oficial continua
+fechada.
+
 - **W/L**: um round por linha, Team Name | Round Number | Mapa | W OR L | Date
   (os títulos podem estar em qualquer ordem, e em português também).
 - **Bans**: um mapa por linha, DAY | TEAM | MAP e, a partir da primeira coluna
@@ -573,6 +590,7 @@ Os resultados ficam em `Documentos\R6 Rounds\resultados`.
 atualização"), deixa a janela escura; no modo escuro ele vira um sol, que volta
 para o claro. A escolha fica salva para a próxima vez. Os dois modos têm a
 mesma proporção: botões, campos e caixas do escuro têm o tamanho que têm no claro.
+A caixa de marcar é a mesma nos dois: quadradinho com ✓ (no escuro era um X).
 
 ## Rodar pelo código-fonte (avançado)
 

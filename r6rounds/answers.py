@@ -35,6 +35,7 @@ import csv
 import datetime as dt
 import io
 import re
+import threading
 import unicodedata
 import zipfile
 from dataclasses import dataclass, field, replace
@@ -689,6 +690,8 @@ class AnswerFile:
     keys: list[AnswerKey] | None        # None: nenhuma aba de W/L
     ban_keys: list[BanKey] | None       # None: nenhuma aba de bans
     kill_keys: list[KillKey] | None = None   # None: nenhuma aba de kills
+    # planilha do Google lida da cópia baixada antes (sem internet): o aviso, com a data da cópia
+    note: str | None = None
 
     @property
     def kind(self) -> str:
@@ -703,10 +706,125 @@ class AnswerFile:
         return " + ".join(parts)
 
 
-def read_answer_file(path: str | Path) -> AnswerFile:
-    """Lê uma planilha de gabarito de qualquer tipo (W/L, bans, kills, ou várias em abas diferentes)."""
-    tables = read_tables(path)
-    return AnswerFile(str(path), _answer_keys_from(tables), _ban_keys_from(tables), _kill_keys_from(tables))
+def read_answer_file(path: str | Path, *, cached: bool = False) -> AnswerFile:
+    """Lê uma planilha de gabarito de qualquer tipo (W/L, bans, kills, ou várias em abas diferentes).
+    ``path`` também pode ser o link de uma planilha do Google Sheets (``fetch_sheet``; com
+    ``cached``, a cópia já baixada serve, sem esperar a internet: só para mostrar o tipo na janela)."""
+    link = is_sheet_link(str(path))
+    local, note = fetch_sheet(str(path), cached=cached) if link else (path, None)
+    tables = read_tables(local)
+    return AnswerFile(str(path).strip() if link else str(path),
+                      _answer_keys_from(tables), _ban_keys_from(tables), _kill_keys_from(tables), note)
+
+
+# --------------------------------------------------------------------------
+# Planilha do Google Sheets pelo link
+# --------------------------------------------------------------------------
+# A planilha precisa estar compartilhada como "Qualquer pessoa com o link pode ver" (ou publicada
+# na Web): o programa baixa a planilha inteira como .xlsx (todas as abas, só os valores) e lê como
+# um arquivo. A planilha oficial pode continuar fechada: uma cópia com IMPORTRANGE só das abas de
+# gabarito, essa sim compartilhada por link, se atualiza sozinha.
+
+_SHEET_RE = re.compile(r"(?:https?://)?docs\.google\.com/spreadsheets/(?:u/\d+/)?d/(e/)?([A-Za-z0-9_-]{10,})")
+SHEET_FRESH_S = 120.0          # baixada há menos que isso: usa a mesma (vários vídeos lidos juntos)
+SHEET_TIMEOUT_S = 30.0
+_fetched: dict[str, float] = {}     # link -> quando foi baixada (relógio do processo)
+_fetching = threading.Lock()        # a janela e a fila podem pedir a mesma planilha ao mesmo tempo
+
+
+class SheetError(RuntimeError):
+    """A planilha do Google não pôde ser baixada (e não há cópia baixada antes)."""
+
+
+def is_sheet_link(text: str) -> bool:
+    return bool(_SHEET_RE.match((text or "").strip()))
+
+
+def sheet_export_url(link: str) -> str:
+    """O endereço que devolve a planilha inteira em .xlsx."""
+    m = _SHEET_RE.match(link.strip())
+    if not m:
+        raise ValueError(f"não é link de planilha do Google: {link}")
+    if m.group(1):                                       # publicada na Web (.../d/e/2PACX.../pubhtml)
+        return f"https://docs.google.com/spreadsheets/d/e/{m.group(2)}/pub?output=xlsx"
+    return f"https://docs.google.com/spreadsheets/d/{m.group(2)}/export?format=xlsx"
+
+
+def answer_name(path: str) -> str:
+    """Nome da planilha para mostrar: o do arquivo, ou "planilha do Google (...fim do código)"."""
+    m = _SHEET_RE.match((path or "").strip())
+    if m:
+        return f"planilha do Google (…{m.group(2)[-6:]})"
+    return Path(path).name
+
+
+def sheets_cache_dir() -> Path:
+    import os
+
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(base) / "R6 Rounds" / "gabaritos"
+
+
+def _download(url: str, timeout: float) -> bytes:
+    import urllib.request
+
+    request = urllib.request.Request(url, headers={"User-Agent": "R6Rounds"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def fetch_sheet(link: str, *, cache_dir: Path | None = None, download=None, now: float | None = None,
+                cached: bool = False) -> tuple[Path, str | None]:
+    """Baixa a planilha do link para a pasta de cache e devolve (arquivo, aviso).
+
+    Baixada há menos de ``SHEET_FRESH_S``: usa a mesma (a fila lê os gabaritos várias vezes por vídeo).
+    Sem internet (ou o Google fora do ar): usa a última cópia baixada, com o aviso dizendo de quando
+    ela é. Planilha que não está compartilhada por link: o Google devolve a página de login em vez
+    da planilha, e aí é erro (``SheetError``) com o que fazer, mesmo com cópia antiga (senão a
+    conferência seguiria para sempre com ela, sem ninguém perceber). ``cached``: se já há cópia
+    baixada, usa ela sem baixar de novo."""
+    m = _SHEET_RE.match(link.strip())
+    if not m:
+        raise SheetError(f"não é link de planilha do Google: {link}")
+    folder = cache_dir or sheets_cache_dir()
+    target = folder / f"gabarito_{m.group(2)}.xlsx"
+    with _fetching:
+        return _fetch_locked(link.strip(), target, download, now, cached)
+
+
+def _fetch_locked(key: str, target: Path, download, now: float | None, cached: bool) -> tuple[Path, str | None]:
+    import time
+
+    clock = time.monotonic() if now is None else now
+    if target.exists() and (cached or (key in _fetched and clock - _fetched[key] < SHEET_FRESH_S)):
+        return target, None
+    try:
+        data = (download or _download)(sheet_export_url(key), SHEET_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - sem internet, Google fora do ar, link apagado...
+        code = getattr(exc, "code", None)
+        if code in (401, 403):
+            raise SheetError(_NOT_SHARED) from exc
+        if code == 404:
+            raise SheetError("não achei a planilha do Google desse link: ela foi apagada, ou não está "
+                             "compartilhada por link (no Google Sheets, Compartilhar > Acesso geral > "
+                             "\"Qualquer pessoa com o link\")") from exc
+        if target.exists():
+            when = dt.datetime.fromtimestamp(target.stat().st_mtime).strftime("%d/%m %H:%M")
+            return target, (f"não consegui baixar a planilha do Google ({exc}): usando a cópia baixada em "
+                            f"{when}, que pode estar desatualizada")
+        raise SheetError(f"não consegui baixar a planilha do Google ({exc}) e não há cópia baixada antes") from exc
+    if data[:2] != b"PK":
+        raise SheetError(_NOT_SHARED)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_suffix(".baixando")
+    part.write_bytes(data)
+    part.replace(target)
+    _fetched[key] = clock
+    return target, None
+
+
+_NOT_SHARED = ("a planilha do Google não está compartilhada por link: no Google Sheets, clique em "
+               "Compartilhar e, em Acesso geral, escolha \"Qualquer pessoa com o link\" (Leitor)")
 
 
 def combine(files: list[AnswerFile]) -> tuple[list[AnswerKey] | None, list[BanKey] | None, list[KillKey] | None]:

@@ -239,6 +239,8 @@ class App:
         answer_buttons = ttk.Frame(answers)
         answer_buttons.grid(row=0, column=2, sticky="nw", padx=(10, 0))
         ttk.Button(answer_buttons, text="Adicionar planilhas...", command=self.pick_answers).pack(side="left")
+        ttk.Button(answer_buttons, text="Link do Google...", command=self.pick_sheet_link).pack(side="left",
+                                                                                               padx=(4, 0))
         ttk.Button(answer_buttons, text="Tirar todas", command=lambda: self.set_answers([])).pack(side="left",
                                                                                                  padx=(4, 0))
         self.answers_files: list[str] = _config_answers(cfg)
@@ -454,14 +456,16 @@ class App:
         return combine(files)
 
     def _answer_kind(self, path: str) -> str:
-        """Do que é a planilha, para mostrar na lista (lida uma vez)."""
-        from .answers import read_answer_file
+        """Do que é a planilha, para mostrar na lista (lida uma vez; a do Google, da cópia já baixada)."""
+        from .answers import SheetError, read_answer_file
 
         if path not in self.answer_kinds:
             try:
-                kind = read_answer_file(path).kind or "não reconhecida"
+                kind = read_answer_file(path, cached=True).kind or "não reconhecida"
             except FileNotFoundError:
                 kind = "não encontrada"
+            except SheetError:
+                kind = "não deu para baixar"
             except Exception:  # noqa: BLE001
                 kind = "não deu para abrir"
             self.answer_kinds[path] = kind
@@ -473,10 +477,12 @@ class App:
         if not self.answers_files:
             ttk.Label(self.answers_box, text="nenhuma", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
             return
+        from .answers import answer_name
+
         for r, path in enumerate(self.answers_files):
             kind = self._answer_kind(path)
-            bad = kind in ("não reconhecida", "não encontrada", "não deu para abrir")
-            ttk.Label(self.answers_box, text=f"{Path(path).name}  ({kind})",
+            bad = kind in ("não reconhecida", "não encontrada", "não deu para abrir", "não deu para baixar")
+            ttk.Label(self.answers_box, text=f"{answer_name(path)}  ({kind})",
                       style="Miss.TLabel" if bad else "TLabel").grid(row=r, column=0, sticky="w")
             ttk.Button(self.answers_box, text="Tirar", width=6,
                        command=lambda p=path: self.set_answers([x for x in self.answers_files if x != p])
@@ -528,7 +534,7 @@ class App:
 
     def pick_answers(self) -> bool:
         """Adiciona planilhas de gabarito (W/L, bans e/ou kills, o tipo é reconhecido pelos títulos)."""
-        from .answers import ANSWERS_TYPES, read_answer_file
+        from .answers import ANSWERS_TYPES
 
         chosen = filedialog.askopenfilenames(title="Planilhas de gabarito (W/L, bans e/ou kills)",
                                              filetypes=ANSWERS_TYPES)
@@ -536,30 +542,58 @@ class App:
             return False
         if isinstance(chosen, str):
             chosen = self.root.tk.splitlist(chosen)
+        return self.add_answers(chosen)
+
+    def pick_sheet_link(self) -> bool:
+        """Adiciona o link de uma planilha do Google Sheets (baixada a cada vídeo, para conferir)."""
+        from .answers import is_sheet_link
+
+        link = simpledialog.askstring(
+            "Gabarito do Google Sheets",
+            "Cole o link da planilha do Google Sheets com os gabaritos.\n\n"
+            "Ela precisa estar compartilhada por link: no Google Sheets, Compartilhar > Acesso geral >\n"
+            "\"Qualquer pessoa com o link\" (Leitor). Se a planilha oficial não pode ficar assim, use uma\n"
+            "cópia com IMPORTRANGE só das abas de gabarito: ela se atualiza sozinha.\n\n"
+            "O programa baixa a planilha a cada vídeo (sem internet, usa a última cópia baixada).",
+            parent=self.root)
+        if not link or not link.strip():
+            return False
+        if not is_sheet_link(link):
+            messagebox.showerror("R6 Rounds", "Isso não é um link de planilha do Google Sheets (o link começa com "
+                                              "https://docs.google.com/spreadsheets/d/...).")
+            return False
+        return self.add_answers([link.strip()])
+
+    def add_answers(self, chosen) -> bool:
+        """Lê as planilhas (arquivos ou links do Google) e põe na lista as que têm gabarito."""
+        from .answers import answer_name, is_sheet_link, read_answer_file
+
         added = []
         for path in chosen:
             try:
                 found = read_answer_file(path)
             except Exception as exc:  # noqa: BLE001
-                messagebox.showerror("R6 Rounds", f"Não consegui ler {Path(path).name}:\n{exc}")
+                messagebox.showerror("R6 Rounds", f"Não consegui ler {answer_name(path)}:\n{exc}")
                 continue
             if not found.kind:
                 messagebox.showwarning(
-                    "R6 Rounds", f"Não achei gabarito em {Path(path).name}. Os títulos (na primeira linha) "
+                    "R6 Rounds", f"Não achei gabarito em {answer_name(path)}. Os títulos (na primeira linha) "
                                  "precisam ser de um gabarito de W/L (Team Name, Round Number, Mapa, W OR L, Date) "
                                  "ou de bans (DAY, TEAM, MAP e, a partir da primeira coluna com \"BANS\" no "
                                  "título, os 12 bans: nossos de defesa, deles de ataque, nossos de ataque, deles "
                                  "de defesa) ou de kills (Map, Date e Kills e Died de cada jogador: Atom Kills, "
                                  "Atom Died, GMZ Kills...; Nome e OPK OR OPD para o primeiro duelo).")
                 continue
+            if found.note:
+                messagebox.showwarning("R6 Rounds", f"Gabaritos: {found.note}.")
             self.answer_kinds[path] = found.kind
             added.append(path)
         if not added:
             return False
-        # as planilhas que sumiram (movidas, renomeadas) saem da lista
-        keep = [p for p in self.answers_files if p not in added and Path(p).exists()]
+        # as planilhas que sumiram (movidas, renomeadas) saem da lista; os links ficam
+        keep = [p for p in self.answers_files if p not in added and (is_sheet_link(p) or Path(p).exists())]
         self.set_answers(keep + added)
-        self.status.set("Gabaritos: " + "; ".join(f"{Path(p).name} ({self.answer_kinds[p]})" for p in added) + ".")
+        self.status.set("Gabaritos: " + "; ".join(f"{answer_name(p)} ({self.answer_kinds[p]})" for p in added) + ".")
         self.recheck_done()
         return True
 

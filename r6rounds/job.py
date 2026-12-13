@@ -81,12 +81,16 @@ class JobResult:
 
 def answers_problem(answers_file: str, exc: BaseException) -> str:
     """A planilha de gabaritos não pôde ser lida: o motivo, em palavras do analista."""
+    from .answers import SheetError, answer_name
+
+    if isinstance(exc, SheetError):
+        return str(exc)
     if isinstance(exc, FileNotFoundError):
         return (f"a planilha de gabaritos não está mais em {answers_file} (foi movida ou renomeada?). "
                 "Escolha de novo em Gabaritos > Adicionar planilhas...")
     if isinstance(exc, PermissionError):
-        return f"não consegui abrir {Path(answers_file).name} (está aberta em outro programa?)"
-    return f"não consegui ler {Path(answers_file).name} ({exc})"
+        return f"não consegui abrir {answer_name(answers_file)} (está aberta em outro programa?)"
+    return f"não consegui ler {answer_name(answers_file)} ({exc})"
 
 
 def answer_paths(answers) -> list[str]:
@@ -104,7 +108,7 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
     paths = answer_paths(answers)
     if not paths:
         return None, None, None
-    from .answers import checks_text, combine, compare, read_answer_file
+    from .answers import answer_name, checks_text, combine, compare, is_sheet_link, read_answer_file
 
     files, problems = [], []
     for path in paths:
@@ -114,8 +118,10 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
             problems.append(answers_problem(path, exc))
             continue
         if not found.kind:
-            problems.append(f"não achei gabarito de W/L, de bans nem de kills em {Path(path).name}")
+            problems.append(f"não achei gabarito de W/L, de bans nem de kills em {answer_name(path)}")
             continue
+        if found.note:
+            log(f"Gabaritos: {found.note}")
         files.append(found)
     for problem in problems:
         log(f"Gabaritos: {problem}")
@@ -126,7 +132,9 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
     result.checks = compare(result.maps, result.source, keys, ban_keys, kill_keys, result.kills_note)
     text = checks_text(result.checks)
     log("Gabarito:\n  " + text.replace("\n", "\n  "))
-    listed = "".join(f"Planilha de gabarito: {f.path} ({f.kind})\n" for f in files)
+    # (o link de uma planilha do Google não vai para o arquivo: só o fim do código dela)
+    listed = "".join(f"Planilha de gabarito: {answer_name(f.path) if is_sheet_link(f.path) else f.path} "
+                     f"({f.kind}{'; ' + f.note if f.note else ''})\n" for f in files)
     try:
         (result.out_dir / "gabarito.txt").write_text(f"Vídeo: {result.source.title}\n{listed}\n{text}\n",
                                                      encoding="utf-8")

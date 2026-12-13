@@ -144,3 +144,49 @@ def test_dark_mode_keeps_the_window_proportions(tmp_path, monkeypatch):
         assert measure() == dark
     finally:
         root.destroy()
+
+
+def test_dark_checkbox_is_a_box_with_a_tick_not_an_x():
+    """No modo escuro, a caixa de marcar do "clam" mostrava um X; agora é o quadradinho com ✓,
+    como a do Windows no modo claro."""
+    on = _decode_png(theme.check_png(13, "#4c8df6", "#4c8df6", "#ffffff"))
+    off = _decode_png(theme.check_png(13, "#2a2c30", "#a0a3aa", None))
+    assert on.shape[0] == 13 and on.shape[1] > 13 and (on[:, 13:, 3] == 0).all()   # folga até o texto
+    white = (on[..., :3].min(axis=2) > 230) & (on[..., 3] == 255)
+    assert white.sum() >= 8
+    rows, cols = np.nonzero(white)
+    # ✓: a perna curta desce da esquerda até embaixo e a longa sobe até a direita (um X teria os 4 cantos)
+    assert white[2:5, 2:5].sum() == 0 and white[2:5, 9:12].sum() > 0 and white[9:12, 2:5].sum() == 0
+    assert cols.min() <= 5 and cols.max() >= 8 and rows.max() >= 8
+    assert not ((off[..., :3].min(axis=2) > 230) & (off[..., 3] > 0)).any()          # desmarcada: vazia
+    assert off[6, 6, 3] == 255 and tuple(off[6, 6, :3]) == (0x2A, 0x2C, 0x30)
+
+
+def test_dark_mode_uses_the_tick_checkbox(tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        root.update()
+
+        def elements(layout):
+            for name, opts in layout:
+                yield name
+                yield from elements(opts.get("children", []))
+
+        assert theme.CHECK_ELEMENT not in elements(app.style.layout("TCheckbutton"))
+        app.toggle_theme()
+        app.toggle_theme()
+        app.toggle_theme()
+        root.update()
+        assert app.dark
+        assert theme.CHECK_ELEMENT in list(elements(app.style.layout("TCheckbutton")))
+        assert "Checkbutton.indicator" not in list(elements(app.style.layout("TCheckbutton")))
+    finally:
+        root.destroy()

@@ -1,5 +1,22 @@
 ## Novidades nesta versão
 
+- **Gabarito direto do Google Sheets.** Em "Gabaritos", o botão novo **Link do Google...** aceita o
+  link de uma planilha do Google Sheets compartilhada por link ("Qualquer pessoa com o link",
+  Leitor). Não precisa mais baixar uma cópia a cada vez.
+  - A planilha é baixada inteira (todas as abas, só os valores) a cada vídeo que termina: o que você
+    preencher durante a fila já vale para os vídeos seguintes.
+  - Sem internet, a conferência usa a última cópia baixada, e o registro diz de quando ela é.
+  - Se a planilha não estiver compartilhada por link, o aviso diz o que fazer, e a cópia antiga não
+    é usada.
+  - A planilha oficial pode continuar fechada: use uma cópia com IMPORTRANGE só das abas de gabarito
+    (passo a passo no README) e compartilhe por link só a cópia.
+  - Como sempre, a planilha só é lida depois da análise, para conferir.
+- **Modo escuro: caixa de marcar com ✓.** No modo escuro, as caixas ("Apagar o vídeo baixado", "Ler
+  kills e mortes") apareciam marcadas com um X. Agora são o mesmo quadradinho com ✓ do modo claro.
+- Nenhum resultado de análise muda.
+
+### Versão 0.17.6
+
 - **M80 6/15 (analisado na 0.17.5): agora lido inteiro.** W/L e bans certos nos 3 mapas (Consulate,
   Fortress com remake e Nighthaven Labs). O primeiro duelo acertou 25 de 36 rounds.
 - **Primeiro duelo nas lives de junho: consenso entre telas.** Nas lives de junho (telas de 624 px), o
