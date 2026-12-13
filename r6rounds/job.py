@@ -215,28 +215,34 @@ def download_height(settings: JobSettings) -> int:
 
 def _download(item: str, settings: JobSettings, log):
     height = download_height(settings)
-    try:
+
+    def fast_then_simple(update: bool, cookies: str | None, browser: str | None):
         try:
-            return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
-                            max_height=height, log=log, update=settings.update_ytdlp)
+            return download(item, settings.videos_dir, cookies=cookies, browser=browser,
+                            max_height=height, log=log, update=update)
         except Exception as exc:
             if _needs_login(exc) or _browser_login_failed(exc):
                 raise
             # O download rápido (em pedaços, vários ao mesmo tempo) falhou por outro
-            # motivo: tenta do jeito simples antes de desistir.
+            # motivo (ex.: um pedaço que o YouTube não entregou): tenta do jeito simples
+            # antes de desistir.
             log(f"O download rápido falhou ({exc}); tentando o download simples...")
-            return download(item, settings.videos_dir, cookies=settings.cookies, browser=settings.browser,
+            return download(item, settings.videos_dir, cookies=cookies, browser=browser,
                             max_height=height, log=log, update=False, fast=False)
+
+    try:
+        return fast_then_simple(settings.update_ytdlp, settings.cookies, settings.browser)
     except Exception as exc:
         # O YouTube pediu login (às vezes até em vídeo não listado) ou o navegador
-        # escolhido não deixou ler o login (Chrome/Edge no Windows): tenta o Firefox.
+        # escolhido não deixou ler o login (Chrome/Edge no Windows): tenta o Firefox,
+        # também primeiro o rápido e depois o simples (antes o Firefox só tentava o
+        # rápido: na M80 6/15 um pedaço faltando terminava a análise aí).
         if (settings.cookies or (settings.browser or "") == "firefox"
                 or not (_needs_login(exc) or _browser_login_failed(exc)) or not firefox_has_login()):
             raise
         log("O YouTube pediu login (ou não deu para ler o login do navegador escolhido): "
             "tentando com o login do Firefox...")
-        return download(item, settings.videos_dir, browser="firefox", max_height=height,
-                        log=log, update=False)
+        return fast_then_simple(False, None, "firefox")
 
 
 @dataclass
@@ -390,6 +396,9 @@ def explain_error(exc: BaseException) -> str:
                 + firefox_tip)
     if "private video" in low or "members-only" in low or "this video is private" in low:
         return "Vídeo privado: o YouTube precisa do login da conta que tem acesso. " + firefox_tip
+    if ("fragment" in low and "not found" in low) or "veio incompleto" in low:
+        return ("O YouTube não entregou o vídeo inteiro (faltou um pedaço mesmo tentando de novo, "
+                f"no download rápido e no simples). Tente de novo em alguns minutos.\n({text})")
     if "unable to download" in low or "http error 403" in low:
         return f"O YouTube recusou o download. Tente de novo em alguns minutos.\n({text})"
     if "is not a valid url" in low or "unsupported url" in low:

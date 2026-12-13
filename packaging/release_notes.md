@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **M80 6/15: o download pelo login do Firefox agora também tenta o jeito simples.** Na 0.17.4 a M80
+  6/15 deu "ERROR: fragment 5 not found, unable to continue". O login do navegador escolhido não
+  funcionou, o programa passou para o login do Firefox e baixou do jeito rápido. Faltou o pedaço 5 do
+  vídeo e o erro foi direto para a tela, sem tentar o download simples (que só existia sem o
+  Firefox). Agora o Firefox também tenta o rápido e, se falhar, o simples. Na 0.17.2, provavelmente
+  esse mesmo pedaço faltando é que fez a live ser lida só nos primeiros minutos.
+  - Se o download simples também falhar, a mensagem diz que o YouTube não entregou o vídeo inteiro e
+    pede para tentar de novo em alguns minutos.
+  - Para o M80 6/15, é só analisar de novo.
+
+### Versão 0.17.4
+
 - **Vídeo lido só no começo agora dá erro claro, em vez de "Nenhum round encontrado".** No M80 6/15,
   a análise leu só os primeiros minutos da live: a varredura levou 9 segundos (nas outras lives,
   5 a 6 minutos), não achou nenhum banner e terminou como se estivesse tudo certo.

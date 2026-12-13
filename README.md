@@ -599,7 +599,8 @@ Todas as opções: `python -m r6rounds --help`. Se o yt-dlp reclamar de
 - **Não listados** não precisam de login: basta o link.
 - O YouTube às vezes pede login para liberar o download **até de vídeo não
   listado** ("Sign in to confirm you're not a bot"). Se o Firefox estiver
-  instalado e logado no YouTube, o programa tenta sozinho com o login dele.
+  instalado e logado no YouTube, o programa tenta sozinho com o login dele
+  (também primeiro o download rápido e, se falhar, o simples).
 - **Privados** (ou quando o YouTube pede login) precisam da sua conta:
   - Na janela, escolha "Sim, logado no Firefox" (na linha de comando:
     `--navegador firefox`). **No Windows o Chrome e o Edge não funcionam**: eles

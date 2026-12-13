@@ -113,6 +113,37 @@ def test_fast_download_failure_falls_back_to_simple_download(monkeypatch, tmp_pa
     assert any("download simples" in line for line in logs)
 
 
+@pytest.mark.parametrize("browser, error", [(None, BOT), ("chrome", CHROME)])
+def test_firefox_login_also_falls_back_to_simple_download(monkeypatch, tmp_path, browser, error):
+    # M80 6/15 na 0.17.4: o login do Chrome falhou, o Firefox baixou do jeito rápido, faltou o
+    # pedaço 5 e o erro foi direto para a tela, sem tentar o download simples com o Firefox.
+    download, calls = _fake_download([error, "ERROR: fragment 5 not found, unable to continue"])
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: True)
+    logs = []
+    settings = job.JobSettings(browser=browser, videos_dir=tmp_path)
+    source = job._download("https://youtu.be/x", settings, logs.append)
+    assert source.title == "v" and calls == [browser, "firefox", ("firefox", "simples")]
+    assert any("Firefox" in line for line in logs) and any("download simples" in line for line in logs)
+
+
+def test_firefox_simple_download_failure_reaches_the_screen(monkeypatch, tmp_path):
+    fragment = "ERROR: fragment 5 not found, unable to continue"
+    download, calls = _fake_download([CHROME, fragment, "ERROR: unable to download video data: HTTP Error 403"])
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: True)
+    with pytest.raises(RuntimeError, match="403"):
+        job._download("https://youtu.be/x", job.JobSettings(browser="chrome", videos_dir=tmp_path), print)
+    assert calls == ["chrome", "firefox", ("firefox", "simples")]
+
+
+def test_missing_fragment_message_says_the_video_did_not_come_whole():
+    message = job.explain_error(RuntimeError("ERROR: fragment 5 not found, unable to continue"))
+    assert "pedaço" in message and "fragment 5" in message
+    message = job.explain_error(RuntimeError("o vídeo baixado veio incompleto (0:04:10 de 3:20:00)"))
+    assert "pedaço" in message and "incompleto" in message
+
+
 def test_login_errors_skip_the_simple_download(monkeypatch, tmp_path):
     download, calls = _fake_download([BOT])
     monkeypatch.setattr(job, "download", download)
