@@ -94,9 +94,19 @@ def answers_problem(answers_file: str, exc: BaseException) -> str:
 
 
 def answer_paths(answers) -> list[str]:
-    """As planilhas de gabarito escolhidas: um caminho, uma lista deles ou nada."""
+    """As planilhas de gabarito escolhidas: um caminho, uma lista deles ou nada (sem repetir: o
+    mesmo link do Google com outra aba aberta é a mesma planilha)."""
+    from .answers import sheet_id
+
     items = [answers] if isinstance(answers, (str, Path)) else list(answers or [])
-    return [str(p).strip() for p in items if str(p).strip()]
+    seen, paths = set(), []
+    for p in items:
+        text = str(p).strip()
+        key = sheet_id(text) or text
+        if text and key not in seen:
+            seen.add(key)
+            paths.append(text)
+    return paths
 
 
 def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None, list | None, list | None]:

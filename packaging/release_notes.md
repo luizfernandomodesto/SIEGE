@@ -11,6 +11,13 @@
   - A planilha oficial pode continuar fechada: use uma cópia com IMPORTRANGE só das abas de gabarito
     (passo a passo no README) e compartilhe por link só a cópia.
   - Como sempre, a planilha só é lida depois da análise, para conferir.
+  - As planilhas antigas podem continuar na lista: o mesmo mapa em duas planilhas é conferido com o
+    da planilha do Google (entre dois arquivos, com o do escolhido por último). Antes, o mapa
+    repetido ficava sem conferência ("mais de um gabarito"). O mesmo link com outra aba aberta
+    não entra duas vezes.
+  - A janela usa a cópia já baixada para mostrar a lista e a planilha geral: não fica esperando a
+    internet nem o download que a fila esteja fazendo. Sem internet, a fila tenta baixar de novo só
+    depois de 2 minutos (e não a cada leitura).
 - **A planilha única de gabaritos.** O link da planilha com as abas "(Scrim) Homepage" e "Dados das
   Taticas" traz os três gabaritos de uma vez.
   - W/L, kills e primeiro duelo vêm da "Dados das Taticas" (o OP agora fica entre Kills e Died, e o
@@ -18,14 +25,26 @@
   - Os bans vêm da tabela de mapas da Homepage, das colunas ocultas com as siglas (as do lado têm o
     ícone e saem vazias). Antes, essa tabela saía com um ban sim, outro não, e as colunas "Ban 1
     Nosso"... da "Dados das Taticas" (todas #REF!) viravam milhares de "mapas" de bans; agora elas
-    são ignoradas.
+    são ignoradas. Nos quatro grupos de bans vale o jeito (colunas seguidas ou uma sim, uma não) que
+    acha mais siglas nas linhas de mapa: uma anotação numa coluna de ícone, um ban ainda em branco
+    em todos os mapas ou uma cópia com IMPORTRANGE cortada antes do último ban não desalinham os
+    outros.
+  - No passo a passo do IMPORTRANGE (README), o intervalo agora vai até a coluna AZ: com A1:AF, o
+    último ban da Homepage e o 1vX da "Dados das Taticas" ficavam de fora.
   - Conferido com as planilhas antigas: bans iguais em 364 de 369 mapas (os outros 5 foram corrigidos
     na nova: Packer 8/19 Villa, Maxouou 10/26 e Zakkilla, agora 7/16); kills e primeiro duelo iguais
     em todos os rounds que as antigas tinham.
   - W/L conferido com as 87 lives dos testes: 233 mapas iguais.
-  - Nas lives de maio, muitos rounds têm as mortes marcadas e os kills ainda não (o jogador do OPK
-    sem nenhum kill). Round assim fica fora da conferência dos kills; o primeiro duelo dele continua
-    sendo conferido.
+  - Gabarito de kills que não fecha não é conferido, para uma leitura certa não sair ERROU. Nas lives
+    de maio:
+    - G2 5/5 Chalet e Falcons 5/5 Labs e Lair têm as mortes marcadas, os kills em branco e, no round
+      12, o total do mapa (Spiritz 12, por exemplo). Jogador com mais de 5 kills num round não
+      existe: os kills desses mapas ficam de fora (o primeiro duelo continua).
+    - Five Fears 6/8 Kafe round 2 tem 6 kills do time (cada jogador com 3 ou menos): sai só esse
+      round.
+    - 35 rounds (em 10 mapas) têm o OPK de quem não tem kill (ou o OPD de quem não morreu). Neles só
+      o primeiro duelo é conferido: ele é o mesmo das planilhas antigas, e os kills de maio entraram
+      depois.
   - Os links de VOD da planilha não são usados.
 - A planilha de gabaritos é lida de novo só quando muda (a planilha inteira leva alguns segundos).
 - **Modo escuro: caixa de marcar com ✓.** No modo escuro, as caixas ("Apagar o vídeo baixado", "Ler

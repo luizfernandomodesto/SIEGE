@@ -437,21 +437,33 @@ def _ban_header(row: list[str]) -> dict | None:
     return found
 
 
-def _ban_columns(header: list[str], groups: list[int], body: list[list[str]]) -> list[int]:
-    """As 12 colunas com as siglas dos bans.
+_BAN_CODE = re.compile(r"[A-Z0-9]{2,6}|[-?]")     # o que cabe numa coluna de ban ("TAC", "GRIM", "-")
 
-    Cada título com "ban" ("100T BANS", "ENEMY BANS"...) vale até o próximo título; dentro
-    dele, as colunas com alguma sigla, na ordem. Na planilha do Google, cada ban ocupa duas
-    colunas (a sigla, numa coluna oculta, e o ícone, que sai vazio) e há colunas de placar
-    entre os lados: os quatro grupos dão as 12 colunas. Se não der 12, vale o modelo antigo:
-    as 12 colunas seguidas a partir do primeiro título com "ban"."""
-    width = max([len(header)] + [len(r) for r in body])
-    filled = {i for r in body for i, c in enumerate(r) if c.strip()}
-    columns = []
-    for g in groups:
-        end = next((j for j in range(g + 1, len(header)) if header[j].strip()), width)
-        columns += [j for j in range(g, end) if j in filled][:3]
-    return columns if len(columns) == BAN_COUNT else list(range(groups[0], groups[0] + BAN_COUNT))
+
+def _ban_columns(header: list[str], groups: list[int], rows: list[list[str]]) -> list[int]:
+    """As 12 colunas com as siglas dos bans (``rows``: as linhas de mapa da tabela).
+
+    Com quatro títulos com "ban" ("100T BANS", "ENEMY BANS"...), cada um tem três bans: em colunas
+    seguidas (modelo antigo) ou uma sim, uma não (planilha do Google: a sigla numa coluna oculta e
+    o ícone ao lado, que sai vazio). Vale o jeito, o mesmo nos quatro, que acha mais siglas nas
+    linhas de mapa: uma anotação solta num ícone, um ban ainda em branco em todos os mapas ou o
+    último grupo cortado (cópia com IMPORTRANGE até a coluna AF) não desalinham os outros. Uma sim,
+    uma não só se cabe antes do título seguinte (empate: o grupo com 6 colunas decide). Fora isso,
+    vale o modelo antigo: as 12 colunas seguidas a partir do primeiro título com "ban"."""
+    if len(groups) != BAN_COUNT // 3:
+        return list(range(groups[0], groups[0] + BAN_COUNT))
+    titled = [j for j, c in enumerate(header) if c.strip()]
+    spans = [next((j for j in titled if j > g), g + 99) - g for g in groups]
+
+    def codes(j: int) -> int:
+        return sum(1 for r in rows if j < len(r) and _BAN_CODE.fullmatch(ban_value(r[j])))
+
+    def columns(step: int) -> list[int]:
+        return [g + k * step for g in groups for k in range(3)]
+
+    steps = [1] + ([2] if all(span > 4 for span in spans[:-1]) else [])
+    step = max(steps, key=lambda st: (sum(codes(j) for j in columns(st)), st == 2 and spans[0] >= 6))
+    return columns(step)
 
 
 def ban_value(text: str) -> str:
@@ -486,12 +498,11 @@ def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
             return row[i].strip() if i is not None and i < len(row) else ""
 
         day_first = _day_first([get(r, "date") for r in body])
-        columns = _ban_columns(header, cols["groups"], body)
-        for row in body:
-            date = _parse_date(get(row, "date"), day_first)
-            map_name = canonical_map(get(row, "map"))
-            if date is None or not map_name:
-                continue
+        maps = [(row, date, map_name) for row in body
+                for date, map_name in [(_parse_date(get(row, "date"), day_first), canonical_map(get(row, "map")))]
+                if date is not None and map_name]
+        columns = _ban_columns(header, cols["groups"], [row for row, _, _ in maps])
+        for row, date, map_name in maps:
             values = [ban_value(row[j]) if j < len(row) else "" for j in columns]
             if any(v not in ("", "?") for v in values):
                 keys.append(BanKey(get(row, "opponent"), date, map_name, values, position=len(keys)))
@@ -515,6 +526,7 @@ _KILL_COLUMNS = {
     "op_kind": ("opkoropd", "opkopd", "opkouopd", "opening", "op"),
 }
 _KILLS_WORDS = ("kills", "kill", "abates")
+ROUND_MAX_KILLS = 5          # 5 adversários: mais que isso num round é o total do mapa
 _DIED_WORDS = ("died", "morreu", "death", "morte")
 _TRUE = {"1", "TRUE", "VERDADEIRO", "SIM", "X", "YES"}
 
@@ -590,14 +602,22 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
     Um round entra na conferência dos kills se o mapa tem algum kill ou morte marcados e
     o round tem alguma coisa preenchida (um kill, uma morte ou o primeiro duelo): as
     linhas que o analista ainda não assistiu vêm com todas as caixinhas desmarcadas.
-    Round em que o primeiro duelo não fecha com os kills (OPK de quem não tem kill, OPD
-    de quem não morreu) está com os kills pela metade: só o primeiro duelo é conferido.
-    Na planilha do Google, vários rounds de maio têm as mortes marcadas e os kills ainda não."""
+    Gabarito que não fecha não é conferido (senão uma leitura certa sairia ERROU). Na planilha
+    do Google, as lives de maio têm de tudo:
+    - jogador com mais de 5 kills num round (o total do mapa digitado no round 12, com os
+      outros rounds sem kills): os kills do mapa inteiro ficam de fora;
+    - mais de 5 kills do time num round (cada jogador com 5 ou menos): só aquele round sai;
+    - primeiro duelo de quem não tem kill (OPK) ou não morreu (OPD): os kills do round estão pela
+      metade (mortes marcadas, kills ainda não) ou não fecham com o primeiro duelo. Só o primeiro
+      duelo é conferido: ele é o mesmo das planilhas antigas, os kills de maio entraram depois."""
     from .killfeed import OPENING_NAMES
 
     player_of = {v: k for k, v in OPENING_NAMES.items()}     # "Gomez" (primeiro duelo) -> "GMZ"
     keys: list[KillKey] = []
     found = False
+    marked: dict[int, set[int]] = {}          # chave -> rounds com algum kill/morte marcado
+    unfinished: set[tuple[int, int]] = set()  # (chave, round) cujos kills não fecham
+    totals: set[int] = set()                  # chaves com o total do mapa digitado num round
     for table in tables:
         cols = None
         body: list[list[str]] = []
@@ -617,8 +637,6 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
         day_first = _day_first([get(r, "date") for r in body])
         current: KillKey | None = None
         last_round = 0
-        marked: dict[int, set[int]] = {}         # chave -> rounds com algum kill/morte marcado
-        unfinished: set[tuple[int, int]] = set()  # (chave, round) com o primeiro duelo sem os kills
         for row in body:
             date = _parse_date(get(row, "date"), day_first)
             map_name = canonical_map(get(row, "map"))
@@ -648,15 +666,20 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
             current.rounds[round_no] = rk
             if any(kills.values()) or died:
                 marked.setdefault(id(current), set()).add(round_no)
+            if max(kills.values()) > ROUND_MAX_KILLS:
+                totals.add(id(current))
+            elif sum(kills.values()) > ROUND_MAX_KILLS:
+                unfinished.add((id(current), round_no))
             if rk.opening is not None:
                 who = player_of.get(rk.opening[0], rk.opening[0])
                 if (rk.opening[1] == "OPK" and not kills.get(who)) or (rk.opening[1] == "OPD" and who not in died):
                     unfinished.add((id(current), round_no))
-        for key in keys:
-            done = marked.get(id(key), set())
-            for n, rk in key.rounds.items():
-                if not done or (n not in done and rk.opening is None) or (id(key), n) in unfinished:
-                    rk.kills = None
+    for key in keys:
+        done = marked.get(id(key), set())
+        for n, rk in key.rounds.items():
+            if (not done or (n not in done and rk.opening is None) or (id(key), n) in unfinished
+                    or id(key) in totals):
+                rk.kills = None
     if not found:
         return None
     useful = [k for k in keys if any(r.kills is not None or r.opening is not None for r in k.rounds.values())]
@@ -781,7 +804,8 @@ def _read_keys(local: Path) -> tuple:
 _SHEET_RE = re.compile(r"(?:https?://)?docs\.google\.com/spreadsheets/(?:u/\d+/)?d/(e/)?([A-Za-z0-9_-]{10,})")
 SHEET_FRESH_S = 120.0          # baixada há menos que isso: usa a mesma (vários vídeos lidos juntos)
 SHEET_TIMEOUT_S = 30.0
-_fetched: dict[str, float] = {}     # link -> quando foi baixada (relógio do processo)
+# link -> (quando foi baixada ou tentada, relógio do processo; o aviso, se ficou a cópia antiga)
+_fetched: dict[str, tuple[float, str | None]] = {}
 _fetching = threading.Lock()        # a janela e a fila podem pedir a mesma planilha ao mesmo tempo
 
 
@@ -791,6 +815,12 @@ class SheetError(RuntimeError):
 
 def is_sheet_link(text: str) -> bool:
     return bool(_SHEET_RE.match((text or "").strip()))
+
+
+def sheet_id(text: str) -> str | None:
+    """O código da planilha do link (o mesmo com outra aba, ?gid= ou ?usp=); None se não é link."""
+    m = _SHEET_RE.match((text or "").strip())
+    return (m.group(1) or "") + m.group(2) if m else None
 
 
 def sheet_export_url(link: str) -> str:
@@ -839,18 +869,36 @@ def fetch_sheet(link: str, *, cache_dir: Path | None = None, download=None, now:
     m = _SHEET_RE.match(link.strip())
     if not m:
         raise SheetError(f"não é link de planilha do Google: {link}")
-    folder = cache_dir or sheets_cache_dir()
-    target = folder / f"gabarito_{m.group(2)}.xlsx"
-    with _fetching:
-        return _fetch_locked(link.strip(), target, download, now, cached)
-
-
-def _fetch_locked(key: str, target: Path, download, now: float | None, cached: bool) -> tuple[Path, str | None]:
     import time
 
-    clock = time.monotonic() if now is None else now
-    if target.exists() and (cached or (key in _fetched and clock - _fetched[key] < SHEET_FRESH_S)):
+    folder = cache_dir or sheets_cache_dir()
+    target = folder / f"gabarito_{m.group(2)}.xlsx"
+    key, clock = link.strip(), time.monotonic() if now is None else now
+    # a cópia que já serve não espera o download que outra parte do programa esteja fazendo
+    hit = _usable_copy(key, target, clock, cached)
+    if hit is not None:
+        return hit
+    with _fetching:
+        return _usable_copy(key, target, clock, cached) or _fetch_locked(key, target, download, clock)
+
+
+def _usable_copy(key: str, target: Path, clock: float, cached: bool) -> tuple[Path, str | None] | None:
+    if not target.exists():
+        return None
+    if cached:
         return target, None
+    last = _fetched.get(key)
+    if last is not None and clock - last[0] < SHEET_FRESH_S:
+        return target, last[1]
+    return None
+
+
+def _old_copy_note(target: Path, problem: str) -> str:
+    when = dt.datetime.fromtimestamp(target.stat().st_mtime).strftime("%d/%m %H:%M")
+    return f"{problem}: usando a cópia baixada em {when}, que pode estar desatualizada"
+
+
+def _fetch_locked(key: str, target: Path, download, clock: float) -> tuple[Path, str | None]:
     try:
         data = (download or _download)(sheet_export_url(key), SHEET_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 - sem internet, Google fora do ar, link apagado...
@@ -862,18 +910,43 @@ def _fetch_locked(key: str, target: Path, download, now: float | None, cached: b
                              "compartilhada por link (no Google Sheets, Compartilhar > Acesso geral > "
                              "\"Qualquer pessoa com o link\")") from exc
         if target.exists():
-            when = dt.datetime.fromtimestamp(target.stat().st_mtime).strftime("%d/%m %H:%M")
-            return target, (f"não consegui baixar a planilha do Google ({exc}): usando a cópia baixada em "
-                            f"{when}, que pode estar desatualizada")
+            # (sem tentar de novo por um tempo: cada tentativa sem internet pode levar 30 s)
+            note = _old_copy_note(target, f"não consegui baixar a planilha do Google ({exc})")
+            _fetched[key] = (clock, note)
+            return target, note
         raise SheetError(f"não consegui baixar a planilha do Google ({exc}) e não há cópia baixada antes") from exc
     if data[:2] != b"PK":
         raise SheetError(_NOT_SHARED)
-    target.parent.mkdir(parents=True, exist_ok=True)
     part = target.with_suffix(".baixando")
-    part.write_bytes(data)
-    part.replace(target)
-    _fetched[key] = clock
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(data)
+        _replace(part, target)
+    except OSError as exc:
+        # (antivírus ou a cópia aberta noutra leitura): fica a cópia de antes, se houver
+        try:
+            part.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if not target.exists():
+            raise SheetError(f"baixei a planilha do Google, mas não consegui gravar em {target.parent} ({exc})") from exc
+        return target, _old_copy_note(target, f"baixei a planilha do Google, mas não consegui gravar a cópia nova ({exc})")
+    _fetched[key] = (clock, None)
     return target, None
+
+
+def _replace(part: Path, target: Path, tries: int = 5) -> None:
+    """Troca a cópia; no Windows, falha enquanto alguém lê a de antes: tenta de novo um pouco depois."""
+    import time
+
+    for attempt in range(tries):
+        try:
+            part.replace(target)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.2)
 
 
 _NOT_SHARED = ("a planilha do Google não está compartilhada por link: no Google Sheets, clique em "
@@ -882,21 +955,42 @@ _NOT_SHARED = ("a planilha do Google não está compartilhada por link: no Googl
 
 def combine(files: list[AnswerFile]) -> tuple[list[AnswerKey] | None, list[BanKey] | None, list[KillKey] | None]:
     """Os gabaritos de W/L, de bans e de kills de todas as planilhas, na ordem em que foram
-    escolhidas (None = nenhuma planilha daquele tipo)."""
-    keys: list[AnswerKey] | None = None
-    ban_keys: list[BanKey] | None = None
-    kill_keys: list[KillKey] | None = None
-    for f in files:
-        if f.keys is not None:
-            keys = keys or []
-            keys += [replace(k, position=len(keys) + i) for i, k in enumerate(f.keys)]
-        if f.ban_keys is not None:
-            ban_keys = ban_keys or []
-            ban_keys += [replace(k, position=len(ban_keys) + i) for i, k in enumerate(f.ban_keys)]
-        if f.kill_keys is not None:
-            kill_keys = kill_keys or []
-            kill_keys += [replace(k, position=len(kill_keys) + i) for i, k in enumerate(f.kill_keys)]
-    return keys, ban_keys, kill_keys
+    escolhidas (None = nenhuma planilha daquele tipo).
+
+    O mesmo mapa (dia, mapa e adversário) preenchido em duas planilhas entra uma vez só: vale o
+    da planilha do Google; entre arquivos, o da escolhida por último. Senão a planilha do Google
+    junto das planilhas antigas deixaria todo mapa com "mais de um gabarito" e nada seria conferido."""
+    rank = sorted(range(len(files)), key=lambda i: (not is_sheet_link(files[i].path), -i))
+
+    def merged(get, filled):
+        lists = [get(f) for f in files]
+        if all(x is None for x in lists):
+            return None
+        chosen: list[tuple] = []                       # (planilha, gabarito) que já entraram
+        for i in rank:
+            for k in lists[i] or []:
+                twins = [(j, o) for j, o in chosen if j != i and _same_map(k, o)]
+                if any(filled(o) for _, o in twins) or (twins and not filled(k)):
+                    continue                           # o mapa já veio de uma planilha que vale mais
+                gone = {id(o) for _, o in twins}               # (o das outras estava em branco)
+                chosen = [c for c in chosen if id(c[1]) not in gone]
+                chosen.append((i, k))
+        keep = {(i, id(k)) for i, k in chosen}       # (a mesma planilha lida duas vezes traz os mesmos objetos)
+        out = [k for i, x in enumerate(lists) for k in x or [] if (i, id(k)) in keep]
+        return [replace(k, position=n) for n, k in enumerate(out)]
+
+    return (merged(lambda f: f.keys, lambda k: bool(k.results)),
+            merged(lambda f: f.ban_keys, lambda k: any(v and v != "?" for v in k.values)),
+            merged(lambda f: f.kill_keys, lambda k: True))
+
+
+def _same_map(a, b) -> bool:
+    """Dois gabaritos do mesmo mapa da mesma partida (de planilhas diferentes)?"""
+    if a.date != b.date or a.map_name != b.map_name:
+        return False
+    if not _plain(a.opponent) or not _plain(b.opponent):
+        return not _plain(a.opponent) and not _plain(b.opponent)
+    return opponent_score(a.opponent, b.opponent) >= 2.0
 
 
 def ban_marks(key: BanKey | None, values) -> tuple[str, list[int], list[str]]:

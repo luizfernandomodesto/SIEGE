@@ -173,7 +173,7 @@ def test_window_keeps_google_links_in_the_list(tmp_path, monkeypatch):
 # A planilha única do analista no Google: tudo num arquivo só, em duas abas
 # --------------------------------------------------------------------------
 
-def _google_layout(path):
+def _google_layout(path, rounds=None):
     """Como a planilha do Google (dados inventados): "(Scrim) Homepage" com o painel em cima e, na
     linha 50, um mapa por linha com os bans em colunas ocultas (cada ban em duas colunas: a sigla e o
     ícone, que sai vazio) e o placar entre os lados; "Dados das Taticas" com um round por linha, as
@@ -204,7 +204,7 @@ def _google_layout(path):
         tactics += [f"{p}\nKills", f"{op}\nOP", f"{p}\nDied", f"{p}\nObjetivo"]
     tactics += ["Atom\n1vX", "GMZ\n1vX", "Hot\n1vX", "Spi\n1vX", "Kas\n1vX"]
     cells = row(1, tactics)
-    rounds = [  # W/L, primeiro duelo, kills e mortes (Atom, GMZ, Hotancold, Spiritz, Kason)
+    rounds = rounds or [  # W/L, primeiro duelo, kills e mortes (Atom, GMZ, Hotancold, Spiritz, Kason)
         ("w", "OPK", "Spiritz", [0, 1, 0, 2, 1], [0, 0, 1, 0, 0]),
         ("l", "OPD", "Gomez", [1, 0, 0, 0, 0], [1, 1, 1, 1, 1]),
         ("w", "OPK", "Kason", [0, 0, 0, 0, 0], [1, 0, 0, 0, 0]),    # OPK do Kason sem kill: kills pela metade
@@ -245,3 +245,192 @@ def test_per_round_ban_columns_never_become_ban_answer_keys(tmp_path):
     home, tactics = answers.read_tables(tmp_path / "google.xlsx")
     assert answers._ban_keys_from([tactics]) is None
     assert len(answers._ban_keys_from([home])) == 1
+
+
+def test_map_total_typed_in_one_round_leaves_the_map_kills_out(tmp_path):
+    """Maio, na planilha do Google: mortes marcadas, kills em branco e, no último round, o total do
+    mapa (Spiritz 12...). Mais de 5 kills do time num round não existe: os kills do mapa não são
+    conferidos (senão uma leitura certa sairia ERROU), e o primeiro duelo continua."""
+    _google_layout(tmp_path / "google.xlsx", rounds=[
+        ("w", "OPD", "Atom", [0, 0, 0, 0, 0], [1, 0, 0, 0, 0]),
+        ("l", "OPD", "Spiritz", [0, 0, 0, 0, 0], [1, 1, 1, 1, 1]),
+        ("w", "OPK", "Kason", [9, 7, 11, 12, 7], [0, 1, 0, 0, 0]),
+    ])
+    [kill] = read_answer_file(tmp_path / "google.xlsx").kill_keys
+    assert all(r.kills is None for r in kill.rounds.values())
+    assert [r.opening for r in kill.rounds.values()] == [("Atom", "OPD"), ("Spiritz", "OPD"), ("Kason", "OPK")]
+
+
+def test_team_kills_over_5_in_one_round_leaves_only_that_round_out(tmp_path):
+    """Five Fears 6/8 Kafe, round 2: 6 kills do time, cada jogador com 3 ou menos (digitação). Só esse
+    round sai; os outros do mapa continuam conferidos (antes o mapa inteiro saía)."""
+    _google_layout(tmp_path / "google.xlsx", rounds=[
+        ("w", "OPK", "Spiritz", [0, 1, 0, 2, 1], [0, 0, 1, 0, 0]),
+        ("w", "OPK", "Kason", [0, 1, 1, 1, 3], [1, 0, 0, 0, 0]),
+        ("l", "OPD", "Atom", [1, 0, 0, 0, 0], [1, 1, 1, 1, 1]),
+    ])
+    [kill] = read_answer_file(tmp_path / "google.xlsx").kill_keys
+    r1, r2, r3 = (kill.rounds[n] for n in (1, 2, 3))
+    assert r1.kills == {"Atom": 0, "GMZ": 1, "Hotancold": 0, "Spiritz": 2, "Kason": 1}
+    assert r2.kills is None and r2.opening == ("Kason", "OPK")
+    assert r3.kills == {"Atom": 1, "GMZ": 0, "Hotancold": 0, "Spiritz": 0, "Kason": 0}
+
+
+def test_kills_of_every_tab_are_checked(tmp_path):
+    """Duas abas de kills no mesmo arquivo: antes, a segunda apagava os kills da primeira."""
+    import copy
+
+    _google_layout(tmp_path / "google.xlsx")
+    _, tactics = answers.read_tables(tmp_path / "google.xlsx")
+    other = [[("Bank" if c == "Lair" else c) for c in row] for row in copy.deepcopy(tactics)]
+    lair, bank = answers._kill_keys_from([tactics, other])
+    assert (lair.map_name, bank.map_name) == ("Lair", "Bank")
+    assert lair.rounds[1].kills == bank.rounds[1].kills == {"Atom": 0, "GMZ": 1, "Hotancold": 0, "Spiritz": 2,
+                                                            "Kason": 1}
+
+
+# --------------------------------------------------------------------------
+# Colunas dos bans: o jeito que acha mais siglas, grupo por grupo
+# --------------------------------------------------------------------------
+
+DAY = str((dt.date(2026, 12, 11) - dt.date(1899, 12, 30)).days)
+GOOGLE_BANS_HEAD = ["", "DAY", "TEAM", "Tier", "MAP", "our points", "Enemy Points", "ATK", "100T BANS", "", "", "", "",
+                    "", "ENEMY BANS", "", "", "", "", "", "our points", "Enemy Points", "DEF", "100T BANS", "", "", "",
+                    "", "", "ENEMY BANS", "", "", "", "", "", "RESULT", "W L T"]
+TWELVE = ["TAC", "WAM", "AZA", "GLA", "MON", "GRIM", "SNA", "YIN", "GLA", "AZA", "MIR", "-"]
+
+
+def _google_bans_row(team, map_name, codes):
+    def pairs(a):                      # sigla (coluna oculta), ícone (sai vazio)
+        return [x for v in a for x in (v, "")]
+    return ["", DAY, team, "2", map_name, "4", "2", "4x2", *pairs(codes[0:3]), *pairs(codes[3:6]), "5", "1", "5x1",
+            *pairs(codes[6:9]), *pairs(codes[9:12]), "9x3", "W"]
+
+
+def test_a_note_in_an_icon_column_does_not_shift_the_bans():
+    table = [GOOGLE_BANS_HEAD, _google_bans_row("JJ", "Lair", TWELVE), _google_bans_row("SR", "Bank", TWELVE)]
+    table[2][9] = "obs"                                   # anotação na coluna do ícone, numa linha só
+    keys = answers._ban_keys_from([table])
+    assert [k.values for k in keys] == [TWELVE, TWELVE]
+
+
+def test_a_ban_still_blank_in_every_map_does_not_shift_the_others():
+    """O 3º ban de defesa deles ainda em branco em todos os mapas: antes, 11 colunas com sigla
+    faziam cair nas 12 colunas seguidas (sigla, ícone, sigla...)."""
+    codes = TWELVE[:11] + [""]
+    table = [GOOGLE_BANS_HEAD, _google_bans_row("JJ", "Lair", codes), _google_bans_row("SR", "Bank", codes)]
+    assert [k.values for k in answers._ban_keys_from([table])] == [codes, codes]
+
+
+def test_copy_cut_at_column_af_keeps_the_first_eleven_bans():
+    """Cópia com IMPORTRANGE só até a coluna AF: o último grupo fica com 2 siglas (a 3ª, em AH, não
+    veio). Antes, o grupo cortado era lido sigla, ícone, sigla e a leitura certa saía ERROU."""
+    rows = [_google_bans_row("JJ", "Lair", TWELVE)[:32], _google_bans_row("SR", "Bank", TWELVE)[:32]]
+    keys = answers._ban_keys_from([[GOOGLE_BANS_HEAD[:32], *rows]])
+    assert [k.values for k in keys] == [TWELVE[:11] + [""]] * 2
+
+
+def test_old_layout_does_not_read_the_notes_column_as_a_ban():
+    """Modelo antigo (os 12 bans seguidos) com uma coluna de observações sem título depois: o
+    último ban em branco continua em branco, e não vira "REMAKENOROUND3"."""
+    head = ["DAY", "TEAM", "MAP", "100T BANS", "", "", "ENEMY BANS", "", "", "100T BANS", "", "", "ENEMY BANS", "",
+            "", ""]
+    first = ["2026-12-11", "JJ", "Lair", *TWELVE[:11], "", "REMAKE NO ROUND 3"]
+    second = ["2026-12-11", "SR", "Bank", *TWELVE[:11], "", ""]
+    keys = answers._ban_keys_from([[head, first, second]])
+    assert [k.values for k in keys] == [TWELVE[:11] + [""]] * 2
+
+
+# --------------------------------------------------------------------------
+# A planilha do Google junto das planilhas antigas
+# --------------------------------------------------------------------------
+
+def test_same_map_in_two_sheets_is_checked_with_the_google_one(tmp_path):
+    """A planilha do Google e as antigas na lista: o mesmo mapa nas duas ficava com "mais de um
+    gabarito" e sem conferência. Vale o da planilha do Google; o que só a antiga tem continua."""
+    from r6rounds.answers import AnswerFile, AnswerKey, BanKey, combine, find_key
+
+    day = dt.date(2026, 12, 11)
+    google = AnswerFile(LINK, [AnswerKey("Cloud9", day, "Lair", {1: "W"}, rows=1)],
+                        [BanKey("Cloud9", day, "Lair", ["?"] * 12)])
+    old = AnswerFile("/gabaritos/antigo.xlsx",
+                     [AnswerKey("C9", day, "Lair", {1: "L"}, rows=1), AnswerKey("C9", day, "Bank", {1: "W"}, rows=1)],
+                     [BanKey("C9", day, "Lair", TWELVE)])
+    keys, ban_keys, kill_keys = combine([old, google])
+    assert kill_keys is None
+    lair, why = find_key(keys, "Lair", day.isoformat(), "C9")
+    assert why == "" and lair.results == {1: "W"}                     # o da planilha do Google
+    assert find_key(keys, "Bank", day.isoformat(), "C9")[0].results == {1: "W"}   # só a antiga tem
+    assert [k.values for k in ban_keys] == [TWELVE]       # na do Google os bans estão em branco: vale a antiga
+    assert [k.position for k in keys] == list(range(len(keys)))
+    # entre dois arquivos, vale o escolhido por último
+    newer = AnswerFile("/gabaritos/novo.xlsx", [AnswerKey("C9", day, "Lair", {1: "W", 2: "W"}, rows=2)], None)
+    keys, _, _ = combine([old, newer])
+    assert find_key(keys, "Lair", day.isoformat(), "C9")[0].results == {1: "W", 2: "W"}
+    # a mesma planilha na lista duas vezes (escrita de dois jeitos: o cache devolve os mesmos objetos)
+    keys, _, _ = combine([old, AnswerFile("/GABARITOS/ANTIGO.xlsx", old.keys, old.ban_keys)])
+    assert len(keys) == 2 and find_key(keys, "Lair", day.isoformat(), "C9")[1] == ""
+    # outro adversário no mesmo dia e mapa não é o mesmo mapa
+    other = AnswerFile("/gabaritos/outro.xlsx", [AnswerKey("Shopify", day, "Lair", {1: "L"}, rows=1)], None)
+    keys, _, _ = combine([old, other])
+    assert len(keys) == 3
+
+
+def test_the_same_google_sheet_with_another_tab_open_is_not_added_twice():
+    from r6rounds.job import answer_paths
+
+    other_tab = f"https://docs.google.com/spreadsheets/d/{ID}/edit?gid=1803954#gid=1803954"
+    shared = f"https://docs.google.com/spreadsheets/d/{ID}/edit?usp=sharing"
+    assert answer_paths([LINK, other_tab, f" {shared} ", "/a.xlsx", "/a.xlsx", "/b.xlsx"]) == [LINK, "/a.xlsx",
+                                                                                               "/b.xlsx"]
+
+
+# --------------------------------------------------------------------------
+# Download: sem travar a janela, sem tentar a cada leitura sem internet
+# --------------------------------------------------------------------------
+
+def test_offline_waits_a_while_before_trying_again(tmp_path):
+    """Sem internet, cada tentativa pode levar 30 s: a fila lê os gabaritos várias vezes por vídeo."""
+    cache = tmp_path / "cache"
+    fetch_sheet(LINK, cache_dir=cache, download=FakeGoogle(_xlsx_bytes(tmp_path)), now=0.0)
+    offline = FakeGoogle(error=urllib.error.URLError("sem internet"))
+    _, note = fetch_sheet(LINK, cache_dir=cache, download=offline, now=10_000.0)
+    _, again = fetch_sheet(LINK, cache_dir=cache, download=offline, now=10_000.0 + answers.SHEET_FRESH_S - 1)
+    assert len(offline.urls) == 1 and again == note and "desatualizada" in note
+    fetch_sheet(LINK, cache_dir=cache, download=offline, now=10_000.0 + answers.SHEET_FRESH_S + 1)
+    assert len(offline.urls) == 2
+
+
+def test_copy_that_cannot_be_replaced_falls_back_to_the_old_one(tmp_path, monkeypatch):
+    """No Windows, trocar a cópia falha enquanto outra leitura (ou o antivírus) está com ela aberta."""
+    cache = tmp_path / "cache"
+    google = FakeGoogle(_xlsx_bytes(tmp_path))
+    fetch_sheet(LINK, cache_dir=cache, download=google, now=0.0)
+
+    def busy(part, target, tries=5):
+        raise PermissionError("o arquivo está sendo usado por outro processo")
+    monkeypatch.setattr(answers, "_replace", busy)
+    path, note = fetch_sheet(LINK, cache_dir=cache, download=google, now=10_000.0)
+    assert path.read_bytes()[:2] == b"PK" and "não consegui gravar a cópia nova" in note and "desatualizada" in note
+    assert not list(cache.glob("*.baixando"))
+    with pytest.raises(SheetError, match="não consegui gravar"):
+        fetch_sheet(LINK, cache_dir=tmp_path / "vazia", download=google, now=20_000.0)
+
+
+def test_a_copy_that_serves_does_not_wait_for_another_download(tmp_path):
+    """A janela (lista, planilha geral) não espera o download que a fila esteja fazendo."""
+    import threading
+
+    cache = tmp_path / "cache"
+    fetch_sheet(LINK, cache_dir=cache, download=FakeGoogle(_xlsx_bytes(tmp_path)), now=0.0)
+    never = FakeGoogle(error=AssertionError("não era para baixar"))
+    got = []
+    calls = [lambda: fetch_sheet(LINK, cache_dir=cache, download=never, cached=True),
+             lambda: fetch_sheet(LINK, cache_dir=cache, download=never, now=answers.SHEET_FRESH_S - 1)]
+    with answers._fetching:                               # a fila baixando a planilha
+        threads = [threading.Thread(target=lambda c=c: got.append(c()), daemon=True) for c in calls]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        assert len(got) == 2 and all(path.exists() and note is None for path, note in got)

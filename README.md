@@ -276,11 +276,18 @@ quando ela é. Se a planilha deixar de estar compartilhada, o aviso diz o que fa
 (e a cópia antiga não é usada). Na lista aparece "planilha do Google (…" com o
 fim do código do link; o link inteiro não vai para o `gabarito.txt`.
 
+Com a planilha do Google, as planilhas antigas podem sair da lista (**Tirar**).
+Se ficarem, não atrapalham: o mesmo mapa (dia, mapa e adversário) em duas
+planilhas é conferido com o da planilha do Google (entre dois arquivos, com o do
+escolhido por último), e os mapas que só estão nas antigas continuam valendo. O
+mesmo link com outra aba aberta é a mesma planilha (não entra duas vezes).
+
 Se a planilha oficial não pode ficar aberta para quem tem o link, faça uma cópia
 que se atualiza sozinha: numa planilha nova, uma aba para cada gabarito, com
-`=IMPORTRANGE("link da planilha oficial"; "Nome da aba!A1:AF")` na célula A1
-(com os títulos), clique em "Permitir acesso" e compartilhe por link só essa
-cópia. Ela acompanha a oficial com alguns minutos de atraso; a oficial continua
+`=IMPORTRANGE("link da planilha oficial"; "Nome da aba!A1:AZ")` na célula A1
+(com os títulos; o intervalo tem que ir até a última coluna usada: na planilha
+única, os bans vão até a coluna AH da Homepage e o 1vX até AR da "Dados das
+Taticas"), clique em "Permitir acesso" e compartilhe por link só essa cópia. Ela acompanha a oficial com alguns minutos de atraso; a oficial continua
 fechada.
 
 **A planilha única (abas "(Scrim) Homepage" e "Dados das Taticas").** Um link só
@@ -302,10 +309,13 @@ tinham.
   atacantes, nossos 3 de atacantes e os 3 deles de defensores, seja qual for o
   lado em que se começou (a mesma ordem das colunas de bans do programa).
   Maiúsculas e minúsculas tanto faz; `-` = não baniu; `?` ou em branco = não
-  conferido. Pode haver colunas entre os grupos (o placar de cada lado) e colunas
-  vazias entre os bans (a dos ícones): cada título com "BANS" vale até o próximo
-  título, e contam as colunas dele que têm sigla. Tabela com número do round (um
-  round por linha) nunca é lida como gabarito de bans.
+  conferido. Pode haver colunas entre os grupos (o placar de cada lado) e uma
+  coluna vazia entre um ban e outro (a dos ícones): cada um dos quatro títulos com
+  "BANS" tem 3 bans, em colunas seguidas ou uma sim, uma não (o mesmo jeito nos
+  quatro: vale o que acha mais siglas nas linhas de mapa; uma anotação solta, um
+  ban ainda em branco em todos os mapas ou uma cópia cortada antes do último ban
+  não desalinham os outros). Tabela com número do round (um round por linha) nunca
+  é lida como gabarito de bans.
 - **Kills** (a aba "Dados das Taticas"): um round por linha, Team Name | Round
   Number | Nome | Map | Date | OPK OR OPD e, para cada jogador, Kills | 1vX | OP |
   Died | Objetivo (Atom, GMZ, Hotancold, Spiritz, Kason; colunas I a AF). Nome e
@@ -316,8 +326,11 @@ tinham.
   ("Not in the VOD" e "Not Played" ficam de fora). Só confere os vídeos
   analisados com "Ler kills e mortes". As colunas são achadas pelos títulos, em
   qualquer ordem (OP antes de Died, 1vX no fim...). Round em que o primeiro duelo
-  não fecha com os kills (OPK de quem não tem kill, OPD de quem não morreu) está
-  com os kills pela metade: só o primeiro duelo dele é conferido.
+  não fecha com os kills (OPK de quem não tem kill, OPD de quem não morreu) tem os
+  kills pela metade ou errados: só o primeiro duelo dele é conferido. Jogador com
+  mais de 5 kills num round é o total do mapa digitado num round só: o mapa fica
+  sem a conferência dos kills (o primeiro duelo continua). Mais de 5 kills do time
+  num round, com cada jogador em 5 ou menos, tira só aquele round.
 
 Depois de cada vídeo, o programa procura a mesma partida: mesmo mapa, mesmo
 adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" acha

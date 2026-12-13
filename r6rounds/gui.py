@@ -444,13 +444,14 @@ class App:
 
     def _keys(self) -> tuple[list | None, list | None, list | None]:
         """Gabaritos de W/L, de bans e de kills das planilhas escolhidas (para as colunas de
-        gabarito da planilha geral); planilha que não abre fica de fora desta vez."""
+        gabarito da planilha geral); planilha que não abre fica de fora desta vez. A do Google
+        vem da cópia baixada (a fila baixa de novo a cada vídeo): a janela não espera a internet."""
         from .answers import combine, read_answer_file
 
         files = []
         for path in self.answers_files:
             try:
-                files.append(read_answer_file(path))
+                files.append(read_answer_file(path, cached=True))
             except Exception:  # noqa: BLE001 - planilha aberta/sumiu: fica a coluna que já estava
                 pass
         return combine(files)
@@ -471,6 +472,10 @@ class App:
             self.answer_kinds[path] = kind
         return self.answer_kinds[path]
 
+    def _px(self, pixels: int) -> int:
+        """Pixels medidos a 100% de escala -> na escala da tela."""
+        return round(pixels * self.root.winfo_fpixels("1i") / 96)
+
     def _show_answers(self) -> None:
         for w in self.answers_box.winfo_children():
             w.destroy()
@@ -482,7 +487,8 @@ class App:
         for r, path in enumerate(self.answers_files):
             kind = self._answer_kind(path)
             bad = kind in ("não reconhecida", "não encontrada", "não deu para abrir", "não deu para baixar")
-            ttk.Label(self.answers_box, text=f"{answer_name(path)}  ({kind})",
+            # a planilha única tem W/L, bans e kills: o tipo quebra a linha em vez de alargar a janela
+            ttk.Label(self.answers_box, text=f"{answer_name(path)}  ({kind})", wraplength=self._px(420),
                       style="Miss.TLabel" if bad else "TLabel").grid(row=r, column=0, sticky="w")
             ttk.Button(self.answers_box, text="Tirar", width=6,
                        command=lambda p=path: self.set_answers([x for x in self.answers_files if x != p])
@@ -512,13 +518,14 @@ class App:
     def _answers_ready(self) -> bool:
         """Antes de começar a fila: as planilhas de gabarito escolhidas ainda estão lá?
         Se alguma sumiu (movida, renomeada), avisa agora, e não só no registro depois de
-        cada vídeo. Devolve False se o analista preferiu não começar."""
+        cada vídeo (a do Google é baixada a cada vídeo; aqui basta a cópia que já existe).
+        Devolve False se o analista preferiu não começar."""
         from .answers import read_answer_file
         from .job import answers_problem
 
         for path in list(self.answers_files):
             try:
-                read_answer_file(path)
+                read_answer_file(path, cached=True)
                 continue
             except Exception as exc:  # noqa: BLE001
                 problem = answers_problem(path, exc)
@@ -570,6 +577,9 @@ class App:
 
         added = []
         for path in chosen:
+            if is_sheet_link(path):
+                self.status.set("Baixando a planilha do Google...")
+                self.root.update_idletasks()
             try:
                 found = read_answer_file(path)
             except Exception as exc:  # noqa: BLE001
