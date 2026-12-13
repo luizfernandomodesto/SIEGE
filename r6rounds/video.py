@@ -50,14 +50,30 @@ JAPAN_LIVES = {
 }
 
 
-def japan_date(folder_or_id: str | None) -> str | None:
-    """Data de uma live do Japão, pelo id do vídeo ou pelo nome da pasta de
-    resultados (que termina em ``_<id>``); None para qualquer outro vídeo."""
+# Lives com a data errada no título (pelo analista): vale esta, a do gabarito.
+TITLE_DATE_FIXES = {
+    "3HC88bMKgP4": "2026-07-12",   # Arial: o título diz 07/10
+}
+
+
+def _listed_date(table: dict[str, str], folder_or_id: str | None) -> str | None:
     name = folder_or_id or ""
-    for video_id, date in JAPAN_LIVES.items():
+    for video_id, date in table.items():
         if name == video_id or name.endswith("_" + video_id):
             return date
     return None
+
+
+def japan_date(folder_or_id: str | None) -> str | None:
+    """Data de uma live do Japão, pelo id do vídeo ou pelo nome da pasta de
+    resultados (que termina em ``_<id>``); None para qualquer outro vídeo."""
+    return _listed_date(JAPAN_LIVES, folder_or_id)
+
+
+def fixed_date(folder_or_id: str | None) -> str | None:
+    """Data certa de uma live das listas (Japão, ou título com a data errada), pelo id do vídeo
+    ou pelo nome da pasta de resultados; None para qualquer outro vídeo."""
+    return japan_date(folder_or_id) or _listed_date(TITLE_DATE_FIXES, folder_or_id)
 
 
 @dataclass
@@ -115,7 +131,7 @@ def download(
     ``fast``: baixa em pedaços, 4 ao mesmo tempo. O YouTube limita a velocidade
     de cada conexão, então várias conexões juntas baixam bem mais rápido.
 
-    Live do Japão (JAPAN_LIVES): a data é a da lista.
+    Live do Japão (JAPAN_LIVES) ou com a data do título errada (TITLE_DATE_FIXES): a data é a da lista.
     """
     folder.mkdir(parents=True, exist_ok=True)
     if update:
@@ -183,7 +199,7 @@ def download(
         if line.startswith("R6META "):
             vid, page, rel_ts, up_ts, released, uploaded, title = (line[7:].split("\t", 6) + [""] * 6)[:7]
             meta.update(id=vid, page=page, title=title,
-                        date=japan_date(vid) or video_date(title, _to_float(rel_ts) or _to_float(up_ts),
+                        date=fixed_date(vid) or video_date(title, _to_float(rel_ts) or _to_float(up_ts),
                                                            released or uploaded))
         elif line.startswith("R6DUR "):
             meta["duration"] = _to_float(line[6:].strip())
@@ -328,7 +344,7 @@ def video_date(title: str, timestamp: float | None = None, yyyymmdd: str | None 
     É a data de publicação do vídeo. A data escrita no título NÃO é usada (às
     vezes vem errada). O yt-dlp dá release_date em UTC (live às 22h de Brasília
     cairia no dia seguinte), por isso a conta é feita com o horário de início.
-    (As lives do Japão têm a data da lista JAPAN_LIVES.)
+    (As lives do Japão e as de TITLE_DATE_FIXES têm a data da lista.)
     """
     import datetime as dt
 

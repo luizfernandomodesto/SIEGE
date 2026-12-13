@@ -166,6 +166,35 @@ def test_decide_puts_who_planted_or_defused_in_each_round():
     assert "desativou: ? (não deu para saber quem)" in rounds[2].kills.text()
 
 
+def test_bomb_disarmed_is_our_plant():
+    """WON + "BOMB DISARMED": plantamos e o desativador terminou (Shopify 6/4 Bank round 12, o
+    único nas lives conferidas). Com a tela de quem plantou, é ele; sem, plant de quem não se sabe.
+    "PROTECTED BOMBS" (defesa, acabou o tempo) e "FAILED TO DISARM A BOMB" (ataque sem plant) não."""
+    rounds = [_round(1, 300.0, "W", "BOMB DISARMED"),
+              _round(2, 600.0, "W", "BOMBOISARMEO"),
+              _round(3, 900.0, "W", "PROTECTED BOMBS"),
+              _round(4, 1200.0, "L", "FAILED TO DISARM A BOMB"),
+              _round(5, 1500.0, "W", "DEFUSER DISARLED")]
+    match = MatchMap(1, rounds, name="Bank")
+    for ev in rounds:
+        ev.kills = KF.RoundKills()
+    rounds[4].kills.died = {"GMZ", "Hotancold", "Spiritz", "Kason"}
+    OBJ.decide([match], [_plant(280.0, planter_tile=2)], {0: "Atom", 1: "Hotancold", 2: "Kason"}, KF.NAMES)
+    assert [ev.kills.objective for ev in rounds] == [("Kason", "plant"), (None, "plant"), (), (), ("Atom", "defuse")]
+
+
+def test_bomb_disarmed_counts_in_any_reading_of_the_round():
+    """As 3 leituras reais do Shopify 6/4 Bank round 12: o motivo mais lido do round (empate, o
+    primeiro) é "SCMDEAWE"; o "BOMBDISARMED" de uma das leituras basta."""
+    ev = _round(12, 11049.5, "W")
+    for t, reason in ((11049.0, ""), (11049.2, "SCMDEAWE"), (11049.5, "BOMBDISARMED")):
+        ev.readings.append(Detection(t, Reading(12, "W", 1.0, "WONROUND12", reason_text=reason)))
+    assert ev.reason_text == "SCMDEAWE"
+    ev.kills = KF.RoundKills()
+    OBJ.decide([MatchMap(3, [ev], name="Bank")], [], {}, KF.NAMES)
+    assert ev.kills.objective == (None, "plant")
+
+
 DEVICE = Path(__file__).parent / "data" / "objetivo_desarme.npz"
 # Telas (em cinza, já reduzidas para 312x175) dos trechos que o analista baixou, com o desativador
 # plantado: "com_" mostra o aparelho de desativar (de quem desativa, ou de quem assiste quem

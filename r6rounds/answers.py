@@ -103,6 +103,8 @@ TEAMS = {
     # "HKKM" no título da live de 10/13
     "HAKIKIMORI": ("HKM", "HKKM", "HAKIKIMORI"),
     "AELIX": ("ALX", "AELIX"),
+    # "ADAK" no título da live de 10/31 (Japão): é o Weibo (pelo analista)
+    "WEIBO": ("ADAK", "WBG", "WEIBO", "WEIBO GAMING"),
 }
 
 

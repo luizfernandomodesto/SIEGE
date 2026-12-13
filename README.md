@@ -222,7 +222,11 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    algumas lives) no canto do ícone dele na barra de cima; na tela de quem
    plantou, ele está no ícone do dono (o mais à direita do nosso time) até o
    plant, e some com ele. Na defesa nenhuma tela nossa tem o quadradinho (o plant
-   foi deles). A desativação é o round ganho com "DEFUSER DISABLED". Se só um
+   foi deles). Sem achar a tela de quem plantou, o plant nosso ainda vem do fim
+   do round: perdido com "FAILED TO PROTECT THE DEFUSER" (eles desativaram) ou
+   ganho com "BOMB DISARMED" (o desativador terminou; nas lives conferidas, só no
+   round 12 do Bank da Shopify 6/4). A desativação é o round ganho com
+   "DEFUSER DISABLED". Se só um
    jogador nosso estava vivo, é dele. Com 2 ou mais vivos, é de quem estava com o
    aparelho de desativar (o "rádio" com as linhas enchendo) na própria tela; as
    telas de quem já morreu e está assistindo outro não contam.
@@ -381,6 +385,7 @@ gabarito da DarkZero Academy.
 | CAG | CYCLOPS |
 | HKM, HKKM | HAKIKIMORI |
 | ALX | AELIX |
+| ADAK, WBG | WEIBO |
 
 Se o título tem algo solto depois do time ("x 5f dbnhdbhcbhb"), vale o time
 da lista do começo do nome ("5f" → FIVE FEARS), a não ser que a palavra
@@ -606,7 +611,8 @@ Esse token só consegue *ler* este repositório; fica guardado em
    programa com a data certa de cada uma (Weibo 31/10; LOS e Team Liquid 01/11;
    LOS e Virtus Pro 02/11; FearX e Team Liquid 03/11; Cyclops e FaZe 04/11;
    Falcons 05/11), pelo link: não há nada para marcar. Nenhum outro vídeo é do
-   Japão.
+   Japão. A live do Arial com "07/10" no título foi no dia 12/07 (a data do
+   gabarito): ela também já está no programa com a data certa.
 2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
    YouTube (de preferência Firefox). Não listado não precisa.
 3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em

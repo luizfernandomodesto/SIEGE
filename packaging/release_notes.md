@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **ADAK é o Weibo.** A live do Japão de 31/10 tem "ADAK" no título, e a planilha chama o time de
+  Weibo. Agora os 4 mapas dela (Fortress, Lair, Clubhouse e Border) são conferidos com o gabarito
+  do Weibo: W/L igual nos 4.
+- **Arial 07/10 é de 12/07.** O título da live diz 07/10, mas a partida foi em 12/07 (a data da
+  planilha). A data certa já está no programa, pelo link da live, como nas lives do Japão. Os 3
+  mapas (Kafe, Chalet e Consulate) passam a ser conferidos: W/L igual nos 3. Na planilha geral, a
+  live analisada antes também passa a sair com 12/07.
+- **"BOMB DISARMED" é plant nosso.** O round ganho com "BOMB DISARMED" (plantamos e o desativador
+  terminou) agora marca o plant nosso no Objetivo, mesmo quando não deu para achar a tela de quem
+  plantou (aí sai "?"). Nas lives conferidas ele aparece uma vez só: Shopify 6/4 Bank round 12.
+- Nenhum resultado de W/L, bans ou kills muda.
+
+### Versão 0.17.7
+
 - **Gabarito direto do Google Sheets.** Em "Gabaritos", o botão novo **Link do Google...** aceita o
   link de uma planilha do Google Sheets compartilhada por link ("Qualquer pessoa com o link",
   Leitor). Não precisa mais baixar uma cópia a cada vez.

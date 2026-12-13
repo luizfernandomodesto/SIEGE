@@ -351,6 +351,23 @@ def test_combined_sheet_uses_the_japan_date_for_videos_analyzed_before(tmp_path)
     assert dates == {"2026-11-04", "2026-05-03"}
 
 
+def test_live_with_the_wrong_date_in_the_title_gets_the_date_of_the_list(tmp_path):
+    """Arial: o título diz 07/10, mas a partida foi em 07/12 (a data do gabarito)."""
+    from r6rounds.report import combined_rows, write_outputs
+    from r6rounds.video import TITLE_DATE_FIXES, fixed_date, japan_date
+
+    assert TITLE_DATE_FIXES == {"3HC88bMKgP4": "2026-07-12"}
+    assert fixed_date("3HC88bMKgP4") == fixed_date("vs_ARIAL_-_7_10_3HC88bMKgP4") == "2026-07-12"
+    assert japan_date("3HC88bMKgP4") is None                         # não é do Japão
+    assert fixed_date("edLh24A8LeU") == "2026-11-04"                 # as do Japão continuam
+    assert fixed_date("3fws9JLWGSY") is None and fixed_date("x_3HC88bMKgP4X") is None
+    results = tmp_path / "resultados"
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title="vs ARIAL - 7/10", date="2026-07-10",
+                              video_id="3HC88bMKgP4"), _maps((BANK.upper(), "Bank")),
+                  results / "vs_ARIAL_-_7_10_3HC88bMKgP4")
+    assert {r.date for r in combined_rows(results)} == {"2026-07-12"}  # analisada antes da lista
+
+
 # ---------------------------------------------------------------- abreviações dos times
 
 import pytest  # noqa: E402
@@ -366,7 +383,8 @@ from r6rounds.report import opponent_name  # noqa: E402
     ("Shopify Rebellion", "SHOPIFY"), ("Cloud 9", "CLOUD9"), ("DarkZero AC", "DARKZERO AC"),
     ("Five Fears", "FIVE FEARS"), ("DarkZero Academy", "DARKZERO AC"), ("CAG", "CYCLOPS"),
     ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO AC"), ("HKM", "HAKIKIMORI"), ("Hakikimori", "HAKIKIMORI"),
-    ("HKKM", "HAKIKIMORI"), ("ALX", "AELIX"), ("Aelix", "AELIX"),
+    ("HKKM", "HAKIKIMORI"), ("ALX", "AELIX"), ("Aelix", "AELIX"), ("ADAK", "WEIBO"), ("Weibo", "WEIBO"),
+    ("WBG", "WEIBO"), ("Weibo Gaming", "WEIBO"),
 ])
 def test_team_abbreviations_from_the_analyst(short, team):
     assert known_team(short) == team

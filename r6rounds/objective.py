@@ -12,7 +12,9 @@ e M80 06/09 round 2 (plant deles):
    cima, em todas as telas do time dele. O dono da tela é o ícone do nosso time mais à
    direita (colado no placar); na tela de quem plantou, o quadradinho está nesse ícone
    até o plant e some com ele. Na defesa nenhuma tela nossa tem o quadradinho.
-3. Quem desativou (``decide``): o round termina com "DEFUSER DISABLED" (vitória nossa). Com
+3. Plant nosso sem a tela de quem plantou: o round termina com "FAILED TO PROTECT THE DEFUSER"
+   (derrota: eles desativaram) ou "BOMB DISARMED" (vitória: o desativador terminou).
+4. Quem desativou (``decide``): o round termina com "DEFUSER DISABLED" (vitória nossa). Com
    um só jogador nosso vivo (pelo kill feed), é ele (C9 29/06 e M80 23/06: os outros 4
    mortos, assistindo a tela dele). Com 2+ vivos, é o vivo cuja tela mostra o aparelho de
    desativar na mão (``device_score``: o rádio com a tela de linhas que vão se preenchendo,
@@ -69,6 +71,11 @@ MIN_SUPPORT = 4                # (tela, quadro) com o retângulo nos 3 s depois 
 AFTER_MAX_SHARE = 0.2          # depois do plant nosso, quadros (de todas as telas) ainda com quadradinho
 DEFUSED_RE = re.compile(r"DEFUS")   # "DEFUSER DISABLED" (lido também "DEFUSER DISARLED", "DEFUSESSANEE")
 PLANTED_RE = re.compile(r"PROTECT")  # "FAILED TO PROTECT THE DEFUSER": plantamos e eles desativaram
+# "BOMB DISARMED" com WON: plantamos e o desativador terminou (eles não desativaram). Lido com
+# erros de OCR ("BOMB DISARMEO", "BOMBOISARMED"): vale pela semelhança. Não confundir com
+# "FAILED TO DISARM A BOMB" (LOST: acabou o tempo sem plant) nem "PROTECTED BOMBS" (WON na defesa).
+DISARMED = "BOMBDISARMED"
+DISARMED_MIN = 0.75
 PLANT, DEFUSE = "plant", "defuse"
 # Aparelho de desativar na mão: molde (cinza, com DEVICE_MARGIN px de sobra em volta) tirado da
 # tela do Atom no CAG 28/06 round 5, comparado pelas bordas (log da força da borda: vale para
@@ -518,4 +525,18 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
             rk.objective = (owners.get(tile) if tile is not None else None, PLANT)
         elif ev.result == "L" and PLANTED_RE.search(reason) and "FAIL" in reason:
             rk.objective = (None, PLANT)
+        elif ev.result == "W" and any(bomb_disarmed(d.reading.reason_text) for d in getattr(ev, "readings", ())):
+            # (cada leitura: no Shopify 6/4 Bank round 12 o motivo mais lido saiu "SCMDEAWE", empatado
+            # com o "BOMBDISARMED" de outra tela)
+            rk.objective = (None, PLANT)
     return owners
+
+
+def bomb_disarmed(reason: str) -> bool:
+    """O motivo é "BOMB DISARMED" (o nosso desativador terminou)?"""
+    from difflib import SequenceMatcher
+
+    s = re.sub(r"[^A-Z]", "", (reason or "").upper())
+    if len(s) < 8 or "FAIL" in s or DEFUSED_RE.search(s) or PLANTED_RE.search(s):
+        return False
+    return SequenceMatcher(None, s, DISARMED).ratio() >= DISARMED_MIN
