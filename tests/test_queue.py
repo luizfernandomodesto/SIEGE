@@ -334,13 +334,26 @@ def test_short_window_shrinks_the_video_list_not_the_results(tmp_path, monkeypat
                 root.update()
             return app.table_canvas.winfo_height(), app.results_canvas.winfo_height()
 
-        table_tall, results_tall = at(1400)
-        table_short, results_short = at(850)
-        assert table_short < table_tall / 2 and app.table_scroll.winfo_ismapped()
-        # os resultados continuam com (quase) a altura deles; sobrando altura, ficam com ela toda
-        assert results_short >= 0.85 * int(app.results_canvas.cget("height")) and results_tall > results_short
-        assert table_short >= app._row_height()                  # sobram umas 2 linhas, que rolam
-        assert at(1400) == (table_tall, results_tall)          # crescendo de novo, volta ao que era
+        # a altura que dá depende da tela (no CI do Windows, 768 px): as contas vão pelo que a
+        # janela pediu e pelo que ela ganhou
+        root.update()
+        table_req, results_req = int(app.table_canvas.cget("height")), int(app.results_canvas.cget("height"))
+        floor = app._row_height() * 1.8 + 2
+        short = 0
+        for height in (900, 800, 700):
+            table, results = at(height)
+            if app.main.winfo_height() >= app.main.winfo_reqheight():
+                continue                                       # coube tudo: nada encolhe
+            short += 1
+            assert table < table_req and app.table_scroll.winfo_ismapped()
+            assert table >= app._row_height()                  # sobram umas 2 linhas, que rolam
+            # os resultados só perdem altura depois de a lista chegar no mínimo
+            assert results >= 0.85 * results_req or table <= floor
+        assert short                                           # 26 vídeos não cabem em 900 px
+        if root.winfo_screenheight() > app.main.winfo_reqheight() + 150:
+            # sobrando altura, ela vai para os resultados, e a lista volta ao tamanho dela
+            table, results = at(app.main.winfo_reqheight() + 100)
+            assert results > results_req and table == table_req
 
         def texts(widget):
             out = []
