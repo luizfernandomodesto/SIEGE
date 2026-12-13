@@ -372,3 +372,32 @@ def test_short_window_shrinks_the_video_list_not_the_results(tmp_path, monkeypat
         assert (theme.winfo_rooty(), theme.winfo_height()) == (update.winfo_rooty(), update.winfo_height())
     finally:
         root.destroy()
+
+
+def test_video_without_rounds_shows_the_whole_warning(tmp_path, monkeypatch):
+    """Vídeo sem nenhum round: o aviso fica numa linha e os botões embaixo dele (na mesma linha,
+    os botões cobriam o aviso e sobrava só "do vídeo.", M80 6/15 na 0.17.2)."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui
+    from r6rounds.job import JobResult
+    from r6rounds.video import VideoSource
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        row = app.rows[0]
+        app.show_result(row, JobResult(VideoSource(path=tmp_path / "v.mp4", title="M80 6/15"), [], tmp_path / "m80"))
+        root.update()
+        cells = {}
+        for w in row.result_frame.winfo_children():
+            text = str(w.cget("text")) if "text" in w.keys() else ""
+            cells[text or w.winfo_class()] = int(w.grid_info()["row"])
+        warning = cells["Nenhum round encontrado. Confira o link/trecho do vídeo."]
+        assert warning == 0 and cells["TFrame"] == 1
+    finally:
+        root.destroy()

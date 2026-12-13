@@ -1149,8 +1149,8 @@ class App:
         box.columnconfigure(1, weight=1)
         row.result_frame = box
         if not result.maps:
-            ttk.Label(box, text="Nenhum round encontrado. Confira o link/trecho do vídeo.").grid(
-                row=0, column=0, sticky="w")
+            ttk.Label(box, text="Nenhum round encontrado. Confira o link/trecho do vídeo.", style="Miss.TLabel").grid(
+                row=0, column=0, columnspan=3, sticky="w")
         checks = {c.map_number: c for c in (getattr(result, "checks", None) or [])}
         # Conferência com os gabaritos (feita depois da análise): tabelinha à direita,
         # uma coluna para o W/L, uma para os bans e, com a planilha de kills, uma para os
@@ -1186,8 +1186,11 @@ class App:
                                                                        padx=(16, 0) if column == 2 else 0)
             ttk.Button(box, text="Copiar", command=lambda m=match: self.copy(sheet_text(m))
                        ).grid(row=r, column=copy_col, padx=(16, 0), pady=2)
+        # linha logo abaixo dos mapas (sem mapa, abaixo do aviso de nenhum round: na mesma linha, os
+        # botões cobriam o aviso e sobrava só "do vídeo.")
+        below = len(result.maps) + first if result.maps else 1
         buttons = ttk.Frame(box)
-        buttons.grid(row=len(result.maps) + first, column=0, columnspan=copy_col + 1, sticky="w", pady=(6, 0))
+        buttons.grid(row=below, column=0, columnspan=copy_col + 1, sticky="w", pady=(6, 0))
         ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
@@ -1203,7 +1206,7 @@ class App:
         if any(ev.kills is not None for m in result.maps for ev in m.rounds):
             # numa fileira própria: na largura mínima da janela não cabem todos numa só
             kill_buttons = ttk.Frame(box)
-            kill_buttons.grid(row=len(result.maps) + first + 1, column=0, columnspan=copy_col + 1, sticky="w",
+            kill_buttons.grid(row=below + 1, column=0, columnspan=copy_col + 1, sticky="w",
                               pady=(6, 0))
             ttk.Button(kill_buttons, text="Copiar kills (colunas I a AF)",
                        command=lambda: self.copy(kills_tsv(result.maps),
@@ -1220,7 +1223,7 @@ class App:
         kills_note = getattr(result, "kills_note", None)
         if kills_note:
             ttk.Label(box, text=f"Kills: {kills_note}", style="Muted.TLabel", wraplength=760, justify="left").grid(
-                row=len(result.maps) + first + 3, column=0, columnspan=copy_col + 1, sticky="w", pady=(4, 0))
+                row=below + 3, column=0, columnspan=copy_col + 1, sticky="w", pady=(4, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",
                       style="Muted.TLabel").pack(side="left", padx=(12, 0))
@@ -1233,7 +1236,7 @@ class App:
             # outra planilha foi conferida: só esta ficou de fora
             head = "Uma planilha de gabarito não foi lida" if result.checks else "Gabarito NÃO conferido"
             ttk.Label(box, text=f"{head}: {problem}", style="Miss.TLabel", wraplength=760,
-                      justify="left").grid(row=len(result.maps) + first + 2, column=0, columnspan=copy_col + 1, sticky="w",
+                      justify="left").grid(row=below + 2, column=0, columnspan=copy_col + 1, sticky="w",
                                            pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
 

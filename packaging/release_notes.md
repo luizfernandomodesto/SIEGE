@@ -17,6 +17,8 @@
   enquanto: no M80 10/12 completou a morte do Spiritz no round 12 do Fortress, e nas 3 lives com
   gabarito de kills não mudou nada. O "ENEMIES ELIMINATED" (5 adversários mortos) não diz quem
   matou, então não entra na conta.
+- **Janela:** quando um vídeo não tem nenhum round achado, o aviso "Nenhum round encontrado" agora
+  aparece inteiro. Antes os botões ficavam por cima dele e sobrava só "do vídeo." (o seu M80 6/15).
 - Para ter os kills do M80 10/12, analise de novo com "Ler kills e mortes". Nenhum W/L nem ban
   muda. Nas lives em grade, só mudam as mortes dos rounds com "YOUR TEAM HAS BEEN ELIMINATED" lido
   no banner (os kills e o primeiro duelo continuam iguais).
