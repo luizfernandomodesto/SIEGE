@@ -133,11 +133,22 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         assert (killer, victim) == ("Atom", "Kason"), (killer, victim)
         return "5 perfis de HUD; Atom -> Kason reconhecido"
 
+    def full_screen_feed():
+        # linha do feed de uma live de uma tela só (M80 10/12), lida pelo OCR: "Kason.100T [arma] Gaveni.M80"
+        from . import feedocr
+
+        crop = cv2.imread(str(ASSETS / "selftest_feed.png"), cv2.IMREAD_GRAYSCALE)
+        [[_, _, text, _]] = feedocr.read(reader, {"recortes": [crop], "linha": [0], "obs": [1]})
+        got = feedocr.parse(text)
+        assert got is not None and (got.killer, got.victim) == ("Kason", None), (text, got)
+        return f"\"{text}\": Kason matou"
+
     check("OCR banner", banner)
     check("OCR placar", scoreboard)
     check("OCR lobby", lobby)
     check("bans", bans)
     check("kill feed", kill_feed)
+    check("kill feed de uma tela só (OCR)", full_screen_feed)
     check("vídeo de ponta a ponta", end_to_end)
 
     if gui:

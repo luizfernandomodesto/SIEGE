@@ -187,16 +187,28 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    pouco, e quase tudo saiu "Gomez".
    **Live de uma tela só** (a tela de um jogador em tela cheia, sem a grade): o
    programa reconhece sozinha (a maior parte dos quadros é de uma tela da largura
-   do vídeo), sem caixinha para marcar. A leitura do feed ainda é só para a grade
-   (os moldes dos nomes são do tamanho de uma tela da grade; no M80 10/12, de uma
-   tela só, nenhum kill dos 18 rounds com gabarito saía certo): nessa live os
-   kills saem **não lidos** (colunas vazias, com o aviso na janela), em vez de 0
-   kill e 0 morte em todo round, e cada linha do feed vai recortada em resolução
-   cheia no `kills_linhas.npz`, para montar a leitura dessas lives sem o vídeo.
-   O recorte pega a linha inteira, com o ícone do operador de quem matou (à
-   esquerda) e o de quem morreu (à direita), e vai junto a barra de cima da tela
-   (os ícones dos operadores dos dois times, com quem já morreu): o dono da tela
-   é o ícone mais à direita do time dele, como na escolha de operadores.
+   do vídeo), sem caixinha para marcar. Os moldes dos nomes são do tamanho de uma
+   tela da grade, então nessa live cada linha do feed é recortada em resolução
+   cheia e **lida pelo OCR** (`r6rounds/feedocr.py`), só a faixa do texto: "GMZ.100T
+   [arma] Savage.M80" = o GMZ matou um adversário. O nick precisa vir com a tag
+   depois (".100T", mesmo lido "1ooT" ou "iooT"); a linha fica encostada na
+   direita, então quem morreu é o último nick, e o que vem antes de quem matou é
+   outro texto da tela (o nick de um jogador flutuando no mapa). Mensagens que não
+   são kill ("has found the bombs", "Friendly Fire...") ficam de fora, e a mesma
+   kill lida em duas linhas seguidas (o rastreio perdeu a linha e achou de novo)
+   conta uma vez. No M80 10/12 (18 rounds com gabarito): 61 de 62 kills e 62 de
+   66 mortes (uma pelo motivo do banner, abaixo), nenhuma a mais, primeiro duelo
+   certo em 17 de 18; as que faltam não aparecem em nenhuma linha recortada. Os textos do OCR vão para o
+   `leituras.json.gz` ("ocr"), e a conta é refeita sem o vídeo; os dois mapas
+   estão em `tests/kills_reais`. O Objetivo (plant/desativação) não é lido nessas
+   lives. Cada linha também vai recortada no `kills_linhas.npz`, com o ícone do
+   operador de quem matou (à esquerda) e o de quem morreu (à direita), e a barra
+   de cima da tela (os ícones dos operadores dos dois times, com quem já morreu).
+   **Time eliminado:** round perdido com "YOUR TEAM HAS BEEN ELIMINATED" lido no
+   banner (o motivo embaixo do "LOST ROUND") = os 5 morreram, mesmo quem o feed
+   não mostrou (na grade e na tela cheia). O motivo só é lido em alguns rounds;
+   no M80 10/12, completou a morte do Spiritz no round 12 do Fortress. O resumo do
+   round diz quais mortes vieram só do banner.
    **Objetivo (plant e desativação):** na mesma passada, pela barra de cima de
    cada tela. Quando o desativador é plantado, o tempo do round vira um
    retângulo vermelho com o ícone dele, em todas as telas (do ataque e da
@@ -612,7 +624,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `banners/` | Recorte do banner de cada round |
 | `bans/` | O que o programa viu atrás dos bans: `leitura.txt` (uma linha por escolha de operador examinada: tamanho das telas, o quanto o HUD pareceu com o de referência, quantas leituras; e uma por tela de revelação lida) e fotos do vídeo inteiro nas 2 primeiras escolhas de operador de cada tempo, mais uma foto de cada tela de revelação (`revelacao_...jpg`). Se os bans de uma live falharem, mande o zip com esta pasta |
 | `leituras.json.gz` | O que a análise leu (cada banner, placar, lobby e ícone de ban; com "Ler kills e mortes", as linhas do kill feed e, em cada plant, os quadradinhos da barra de cima de cada tela). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
-| `kills_linhas.npz` | Com "Ler kills e mortes", nas lives de uma tela só e nas em grade com o aviso de jogador quase sem kill nem morte (nick com outra tag?). Na grade, cada linha do feed de cada tela, do tamanho em que é lida. Na tela cheia: cada linha do kill feed recortada da tela cheia em resolução cheia, com os ícones de operador das duas pontas (2 recortes por linha, uns 5 KB cada), com o segundo, a tela e a linha do `leituras.json.gz` de cada recorte, e a barra de cima da tela no momento de cada linha (em cores, metade da resolução, uns 40 KB). Fica com umas dezenas de MB por live. Com ele dá para montar a leitura do feed dessas lives sem o vídeo. Mande junto com a pasta |
+| `kills_linhas.npz` | Com "Ler kills e mortes", nas lives de uma tela só e nas em grade com o aviso de jogador quase sem kill nem morte (nick com outra tag?). Na grade, cada linha do feed de cada tela, do tamanho em que é lida. Na tela cheia: cada linha do kill feed recortada da tela cheia em resolução cheia, com os ícones de operador das duas pontas (2 recortes por linha, uns 5 KB cada; são esses que o OCR lê), com o segundo, a tela e a linha do `leituras.json.gz` de cada recorte, e a barra de cima da tela no momento de cada linha (em cores, metade da resolução, uns 40 KB). Fica com umas dezenas de MB por live. Com ele dá para melhorar a leitura do feed dessas lives sem o vídeo. Mande junto com a pasta |
 | `bans_icones.npz` | O recorte do bloco de bans de cada leitura dos ícones (em cinza, só as 6 vagas; uns 1,5 KB por leitura, 2 a 4 MB por live). Com ele dá para testar moldes novos dos ícones na live inteira sem o vídeo: um molde só entra numa versão se não piorar nenhuma live gravada. Mande junto com a pasta quando conferir os bans |
 | `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 

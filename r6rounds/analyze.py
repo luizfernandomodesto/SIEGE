@@ -520,7 +520,8 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
     if opts.bans and maps:
         read_bans(source, opts, keyframes_only, maps, stats, log=log, on_progress=on_progress)
     if opts.kills and maps:
-        read_kills(source, opts, maps, stats, start=start, end=end, log=log, on_progress=on_progress)
+        read_kills(source, opts, maps, stats, start=start, end=end, log=log, on_progress=on_progress,
+                   reader=reader)
     stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
         f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas")
@@ -562,11 +563,12 @@ KILLS_MIN_HEIGHT = 1000       # os kills precisam da live em 1080p
 
 
 def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: ScanStats, *, start: float = 0.0,
-               end: float | None = None, log=print, on_progress=None) -> None:
+               end: float | None = None, log=print, on_progress=None, reader: BannerReader | None = None) -> None:
     """Kills e mortes do nosso time em cada round (``ev.kills``), pelo kill feed,
     depois da montagem dos rounds: não muda nenhum resultado de round nem de ban.
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
-    dentro dos mapas. As notas vão para ``stats.readings["kills"]``."""
+    dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
+    tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
     from .killfeed import (KillFeedSearch, decide, line_crops, round_windows, segments, silent_players, silent_text,
                            single_screen, to_readings)
 
@@ -593,14 +595,24 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     data = to_readings(search)
     crops = None
     if single_screen(data["telas"], search.frame_w):
-        # o feed de uma tela cheia ainda não tem leitura (moldes do tamanho da grade): sem
-        # isso a planilha saía com 0 kill e 0 morte em todo round
+        # tela cheia: os moldes dos nomes são do tamanho da grade, então cada linha do feed
+        # (recortada em resolução cheia) é lida pelo OCR
         crops = line_crops(search)
-        stats.kills_note = ("kills não lidos: live de uma tela só (tela cheia), e a leitura do kill feed ainda é só "
-                            "para a grade de 5 telas; as linhas do feed foram recortadas em resolução cheia no "
-                            "kills_linhas.npz, para montar essa leitura")
-        data["nota"] = stats.kills_note
-        log(f"Kill feed: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")
+        if crops is None or reader is None:
+            stats.kills_note = "kills não lidos: live de uma tela só (tela cheia) sem nenhuma linha do kill feed achada"
+            data["nota"] = stats.kills_note
+            log(f"Kill feed: {stats.kills_note}")
+        else:
+            from .feedocr import feed_lines, read as read_texts
+
+            log(f"Kill feed: live de uma tela só: lendo {len(crops['recortes'])} recortes das linhas pelo OCR...")
+            t0 = time.time()
+            data["ocr"] = read_texts(reader, crops)
+            stats.t_kills += time.time() - t0
+            decide(maps, feed_lines(lines, data["ocr"]))
+            for match in maps:
+                read = sum(ev.kills is not None for ev in match.rounds)
+                log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
     elif not any(f["perfil"] is not None for f in data["telas"]):
         stats.kills_note = "kills não lidos: o kill feed não foi achado em nenhuma tela (grade diferente da de 5 telas?)"
         data["nota"] = stats.kills_note

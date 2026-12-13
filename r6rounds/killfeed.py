@@ -36,6 +36,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .banner import LOSS, reason_side
 from .objective import ObjectiveTracker
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -926,6 +927,9 @@ class RoundKills:
     # plant ou desativação nossa no round (objective.decide): (jogador, "plant"/"defuse"), com o
     # jogador None quando não deu para saber quem; () nenhum; None = não lido (leitura antiga)
     objective: tuple | None = None
+    # round perdido com "YOUR TEAM HAS BEEN ELIMINATED" no banner: as mortes que só o banner deu
+    # (o feed não mostrou), já em ``died``
+    wiped: list[str] = field(default_factory=list)
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -958,6 +962,8 @@ class RoundKills:
         if self.objective:
             who, kind = self.objective
             text += f"; {'plantou' if kind == 'plant' else 'desativou'}: {who or '? (não deu para saber quem)'}"
+        if self.wiped:
+            text += f"; mortes só pelo banner (time eliminado): {', '.join(self.wiped)}"
         return text
 
 
@@ -1032,7 +1038,10 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     Nos primeiros ``QUIET_S`` segundos depois do fim do round anterior ninguém morre
     (escolha de operador e preparação): uma linha que "nasce" ali é a do round anterior
     voltando à tela (no Liquid 03/11, a morte do GMZ e do Hotancold no fim do round 9
-    reapareceu 3 s depois do banner e virava o primeiro duelo do round 10)."""
+    reapareceu 3 s depois do banner e virava o primeiro duelo do round 10).
+
+    Round perdido com o motivo "YOUR TEAM HAS BEEN ELIMINATED" no banner: os 5 morreram, mesmo
+    os que o feed não mostrou (``RoundKills.wiped``)."""
     evs = events(lines_)
     for ev, lo, hi, after_end in _windows(maps):
         rk = RoundKills()
@@ -1044,6 +1053,9 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                     rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
                 else:
                     rk.died.add(fe.who)
+        if getattr(ev, "result", None) == LOSS and reason_side(getattr(ev, "reason_text", "") or "") == LOSS:
+            rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
+            rk.died.update(NAMES)
         ev.kills = rk
     if objective is not None:
         from .objective import decide as decide_objective

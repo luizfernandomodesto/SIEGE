@@ -1,5 +1,28 @@
 ## Novidades nesta versão
 
+- **Kills e mortes nas lives de uma tela só.** Até aqui, na live com a tela de um jogador em tela
+  cheia (sem a grade do Discord), os kills saíam "não lidos". Com os recortes do M80 10/12 que você
+  mandou, a leitura dessas lives ficou pronta: cada linha do kill feed é lida pelo OCR (o texto
+  "GMZ.100T [arma] Savage.M80" diz quem matou e quem morreu).
+  - M80 10/12, nos 18 rounds com gabarito (12 do Fortress e 6 do Villa): 61 de 62 kills e 62 de
+    66 mortes certas, nenhum kill nem morte a mais, e o primeiro duelo certo em 17 de 18 rounds.
+  - As 4 mortes e o kill que faltam não aparecem em nenhuma linha do feed que o programa achou
+    (no round 1 do Fortress, por exemplo, a morte do Hotancold, que foi o primeiro duelo).
+  - O nick de um jogador flutuando no mapa, à esquerda da linha do feed, não confunde mais a
+    leitura: vale o que está encostado na direita.
+  - O Objetivo (quem plantou ou desativou) ainda não é lido nessas lives.
+- **Sua ideia do motivo do round:** quando o banner diz "YOUR TEAM HAS BEEN ELIMINATED", os 5
+  morreram, mesmo quem o kill feed não mostrou. Vale na grade e na tela cheia. O motivo só é lido
+  em alguns rounds (na maioria, o OCR do banner não pega a linha de baixo), então ajuda pouco por
+  enquanto: no M80 10/12 completou a morte do Spiritz no round 12 do Fortress, e nas 3 lives com
+  gabarito de kills não mudou nada. O "ENEMIES ELIMINATED" (5 adversários mortos) não diz quem
+  matou, então não entra na conta.
+- Para ter os kills do M80 10/12, analise de novo com "Ler kills e mortes". Nenhum W/L nem ban
+  muda. Nas lives em grade, só mudam as mortes dos rounds com "YOUR TEAM HAS BEEN ELIMINATED" lido
+  no banner (os kills e o primeiro duelo continuam iguais).
+
+### Versão 0.17.2
+
 - **Kills de lives em que a grade do Discord muda de lugar.** Você conferiu que no SSG 6/16 parte 1
   e no M80 6/15 os nicks são os de sempre (.100T): o problema não era a tag. Nas duas, as telas da
   grade mudaram de lugar na live (subiram 24 px), e o programa continuava recortando cada tela na
