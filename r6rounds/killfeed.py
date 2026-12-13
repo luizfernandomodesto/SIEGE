@@ -71,6 +71,12 @@ CROP_OBS = (1, 3)             # observações da linha recortadas em resolução
 # com folga: na tela cheia do M80 10/12 ela vai de uns 24% a 74% da largura e desce até uns 13% da
 # altura na preparação (no round, fica mais alta).
 BAR = (0.22, 0.78, 0.0, 0.16)
+# Jogador do nosso time quase sem kill nem morte lida num mapa: nas lives conferidas, o menor é 8
+# kills+mortes num mapa (no gabarito de kills, 7). Quase nada = o nick dele no feed não bate com o
+# molde, que tem a tag (em maio: Hotancold.M80 e Kason.SSG, e os moldes são do .100T). Aí as linhas
+# do feed vão recortadas para o kills_linhas.npz também nas lives em grade (``silent_players``).
+SILENT_MIN_ROUNDS = 8         # rounds com os kills lidos no mapa
+SILENT_MAX = 2                # kills + mortes lidas até isso: quase nada
 ASPECT, ASPECT_TOL = 16 / 9, 0.04   # tela da grade: 16:9 (caixa mais baixa = perdeu um pedaço)
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
@@ -416,9 +422,11 @@ class _TileFeed:
             return
         self.width = width
         if native is not None:
-            # guardado comprimido: são até CAL_MAX_FRAMES quadros da tela cheia
+            # guardado comprimido: são até CAL_MAX_FRAMES quadros da tela cheia (na grade, o
+            # recorte sai da própria região lida, que já está guardada: None)
             full, f, bar = native
-            native = (cv2.imencode(".png", full)[1], f, None if bar is None else cv2.imencode(".png", bar)[1])
+            native = (None if full is roi else cv2.imencode(".png", full)[1], f,
+                      None if bar is None else cv2.imencode(".png", bar)[1])
         self.buffer.append((t, roi, x0, y0, native))
         found = lines(roi, 1.0, x0, y0)
         self.found += found
@@ -459,7 +467,7 @@ class _TileFeed:
             t, roi, x0, y0, native = item
             if native is not None:
                 full, f, bar = native
-                native = (cv2.imdecode(full, cv2.IMREAD_GRAYSCALE), f,
+                native = (roi if full is None else cv2.imdecode(full, cv2.IMREAD_GRAYSCALE), f,
                           None if bar is None else cv2.imdecode(bar, cv2.IMREAD_COLOR))
             self._track(t, roi, x0, y0, native)
         return True
@@ -661,7 +669,11 @@ class KillFeedSearch:
                         if got is None:
                             continue
                         roi, x0, y0, f, full = got
-                        native = (full, f, bar_crop(frame[y:y + h, x:x + w])) if f < NATIVE_MAX_F else None
+                        # recorte de cada linha: em resolução cheia na tela cheia (com a barra de
+                        # cima); na grade, da própria região lida (do mesmo tamanho em toda tela),
+                        # que só é gravado se algum jogador sair quase sem kill nem morte
+                        native = ((full, f, bar_crop(frame[y:y + h, x:x + w])) if f < NATIVE_MAX_F
+                                  else (roi, 1.0, None))
                         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
                     if self.on_progress is not None:
                         self.on_progress(min(100.0, 100 * (done + t - lo) / total), "kills")
@@ -959,6 +971,40 @@ def decide(maps, lines_: list[Line]) -> None:
                 else:
                     rk.died.add(fe.who)
         ev.kills = rk
+
+
+def silent_players(maps) -> list[tuple[object, list[str]]]:
+    """(mapa, jogadores) dos mapas com SILENT_MIN_ROUNDS+ rounds de kills lidos em que algum
+    jogador do time teve no máximo SILENT_MAX kills + mortes lidas."""
+    out = []
+    for match in maps:
+        read = [ev.kills for ev in match.rounds if getattr(ev, "kills", None) is not None]
+        if len(read) < SILENT_MIN_ROUNDS:
+            continue
+        silent = [w for w in NAMES if sum(rk.kills_of(w) + (w in rk.died) for rk in read) <= SILENT_MAX]
+        if silent:
+            out.append((match, silent))
+    return out
+
+
+def silent_text(silent: list[tuple[object, list[str]]]) -> str:
+    """O aviso da janela para ``silent_players``."""
+    def names(ws: list[str]) -> str:
+        if len(ws) == len(NAMES):
+            return f"os {len(NAMES)}"
+        return ws[0] if len(ws) == 1 else ", ".join(ws[:-1]) + " e " + ws[-1]
+
+    where = "; ".join(f"mapa {getattr(m, 'number', '?')}"
+                      + (f" ({m.name})" if getattr(m, "name", None) else "") + f": {names(ws)}"
+                      for m, ws in silent)
+    text = (f"jogador quase sem kill nem morte lida ({where}). Nas lives conferidas, cada um tem pelo menos 8 "
+            "kills+mortes por mapa: o nick no kill feed deve estar diferente do de sempre (outra tag, como em "
+            "maio: Hotancold.M80 e Kason.SSG em vez de .100T), e os kills desse jogador na planilha estão "
+            "faltando.")
+    if any(len(ws) == len(NAMES) for _, ws in silent):
+        text += (" Com os 5 sem nada no mapa, ou o kill feed não foi lido nesse mapa, ou o time todo trocou "
+                 "de tag.")
+    return text + " As linhas do feed foram recortadas no kills_linhas.npz, para a leitura aprender o nick novo"
 
 
 def to_readings(search: KillFeedSearch) -> dict:

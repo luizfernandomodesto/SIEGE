@@ -110,7 +110,8 @@ class ScanStats:
     t_bans: float = 0.0
     ban_windows: int = 0      # escolhas de operador lidas atrás dos bans
     t_kills: float = 0.0      # passada do kill feed (2 quadros por segundo dentro dos mapas)
-    kills_note: str | None = None   # por que os kills não foram lidos (None: lidos ou não pedidos)
+    # por que os kills não foram lidos, ou o aviso de jogador quase sem kill nem morte (None: lidos ou não pedidos)
+    kills_note: str | None = None
     # Telas de revelação dos bans achadas na varredura (reveal.Reveal) e fotos delas.
     reveals: list = field(default_factory=list)
     reveal_photos: list = field(default_factory=list)
@@ -566,7 +567,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     depois da montagem dos rounds: não muda nenhum resultado de round nem de ban.
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``."""
-    from .killfeed import KillFeedSearch, decide, line_crops, round_windows, segments, single_screen, to_readings
+    from .killfeed import (KillFeedSearch, decide, line_crops, round_windows, segments, silent_players, silent_text,
+                           single_screen, to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -608,6 +610,13 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
+        silent = silent_players(maps)
+        if silent:
+            # nick fora do molde (outra tag?): os recortes das linhas servem para aprender o nick novo
+            crops = line_crops(search)
+            stats.kills_note = silent_text(silent)
+            data["aviso"] = stats.kills_note
+            log(f"Kill feed: aviso: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")
     if stats.readings is not None:
         stats.readings["kills"] = data
         if crops is not None:

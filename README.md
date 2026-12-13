@@ -171,6 +171,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    delas, o Chalet do C9 6/29 (junho, gabarito só do primeiro duelo: 10 de 12).
    Lives antigas (maio), com outro visual do feed e tags diferentes nos nomes
    (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.
+   **Nick com outra tag:** os moldes dos nomes têm a tag (Atom.100T, GMZ.100T...).
+   Se um jogador sai com no máximo 2 kills+mortes num mapa com 8+ rounds lidos
+   (nas lives conferidas, o menor é 8), a janela avisa que o nick dele no feed
+   deve estar diferente e que os kills dele na planilha estão faltando, e as
+   linhas do feed vão recortadas no `kills_linhas.npz`, para a leitura aprender o
+   nick novo (sem esse aviso, o arquivo não é gravado nas lives em grade).
    **Live de uma tela só** (a tela de um jogador em tela cheia, sem a grade): o
    programa reconhece sozinha (a maior parte dos quadros é de uma tela da largura
    do vídeo), sem caixinha para marcar. A leitura do feed ainda é só para a grade
@@ -578,7 +584,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `banners/` | Recorte do banner de cada round |
 | `bans/` | O que o programa viu atrás dos bans: `leitura.txt` (uma linha por escolha de operador examinada: tamanho das telas, o quanto o HUD pareceu com o de referência, quantas leituras; e uma por tela de revelação lida) e fotos do vídeo inteiro nas 2 primeiras escolhas de operador de cada tempo, mais uma foto de cada tela de revelação (`revelacao_...jpg`). Se os bans de uma live falharem, mande o zip com esta pasta |
 | `leituras.json.gz` | O que a análise leu (cada banner, placar, lobby e ícone de ban). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
-| `kills_linhas.npz` | Só nas lives de uma tela só, com "Ler kills e mortes": cada linha do kill feed recortada da tela cheia em resolução cheia, com os ícones de operador das duas pontas (2 recortes por linha, uns 5 KB cada), com o segundo, a tela e a linha do `leituras.json.gz` de cada recorte, e a barra de cima da tela no momento de cada linha (em cores, metade da resolução, uns 40 KB). Fica com umas dezenas de MB por live. Com ele dá para montar a leitura do feed dessas lives sem o vídeo. Mande junto com a pasta |
+| `kills_linhas.npz` | Com "Ler kills e mortes", nas lives de uma tela só e nas em grade com o aviso de jogador quase sem kill nem morte (nick com outra tag?). Na grade, cada linha do feed de cada tela, do tamanho em que é lida. Na tela cheia: cada linha do kill feed recortada da tela cheia em resolução cheia, com os ícones de operador das duas pontas (2 recortes por linha, uns 5 KB cada), com o segundo, a tela e a linha do `leituras.json.gz` de cada recorte, e a barra de cima da tela no momento de cada linha (em cores, metade da resolução, uns 40 KB). Fica com umas dezenas de MB por live. Com ele dá para montar a leitura do feed dessas lives sem o vídeo. Mande junto com a pasta |
 | `bans_icones.npz` | O recorte do bloco de bans de cada leitura dos ícones (em cinza, só as 6 vagas; uns 1,5 KB por leitura, 2 a 4 MB por live). Com ele dá para testar moldes novos dos ícones na live inteira sem o vídeo: um molde só entra numa versão se não piorar nenhuma live gravada. Mande junto com a pasta quando conferir os bans |
 | `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 

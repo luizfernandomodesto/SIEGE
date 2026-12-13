@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Aviso de nick com outra tag no kill feed.** A leitura dos kills reconhece o nick inteiro, com a tag
+  (Atom.100T, GMZ.100T, Hotancold.100T, Spiritz.100T, Kason.100T). Em maio, com Hotancold.M80 e
+  Kason.SSG, os kills e mortes dos dois não eram reconhecidos, e a planilha saía sem eles, sem aviso.
+  - Agora, se um jogador sai com no máximo 2 kills+mortes num mapa (nas lives conferidas, o menor é
+    8), a janela avisa qual jogador e qual mapa, e que o nick dele no feed deve estar diferente.
+  - Nesse caso, as linhas do feed vão recortadas no `kills_linhas.npz` (também nas lives em grade),
+    para a leitura aprender o nick novo sem o vídeo. Rode uma live de maio com "Ler kills e mortes" e
+    mande a pasta: com ela dá para montar a leitura que aceita qualquer tag, e aí uma troca de tag no
+    futuro não deixa a planilha sem os kills.
+- Nenhum resultado de análise muda (W/L, bans e kills continuam iguais; o que muda é o aviso).
+
+### Versão 0.16.5
+
 - **Live de uma tela só: o `kills_linhas.npz` agora leva os ícones de operador e a barra de cima.**
   Pela sua dica: cada linha do kill feed tem o ícone do operador de quem matou à esquerda e o de
   quem morreu à direita, e na barra de cima o dono da tela é o ícone mais à direita do time dele

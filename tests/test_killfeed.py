@@ -423,3 +423,88 @@ def test_full_screen_lines_keep_their_crops_through_calibration(monkeypatch):
     assert crop.shape == (round((KF.ROW_H + 2 * KF.CROP_PAD) / f), round((KF.CROP_LEFT + KF.CROP_RIGHT + 2 * KF.CROP_PAD) / f))
     assert crop.max() == 255 and (crop == 20).any()
     assert all(np.array_equal(ln.bar, bar) for ln in out)    # a barra, também a dos quadros guardados
+
+
+def _fake_map(number, name, rounds):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(number=number, name=name, rounds=[SimpleNamespace(kills=rk) for rk in rounds])
+
+
+def test_player_without_kills_or_deaths_in_a_map_is_flagged():
+    """Nick com outra tag (maio: Hotancold.M80, Kason.SSG) não bate com o molde (.100T): o jogador
+    sai quase sem kill nem morte no mapa, o que nunca acontece numa live lida certa (o menor é 8)."""
+    normal = [KF.RoundKills(kills={"Atom": 1, "GMZ": 1}, died={"Hotancold", "Spiritz", "Kason"}) for _ in range(12)]
+    may = [KF.RoundKills(kills={"Atom": 1, "GMZ": 1, "Kason": 1 if i == 3 else 0}, died={"Spiritz"})
+           for i in range(12)]
+    short = [KF.RoundKills(kills={"Atom": 1}) for _ in range(KF.SILENT_MIN_ROUNDS - 1)]
+    maps = [_fake_map(1, "Lair", normal), _fake_map(2, "Kafe", may), _fake_map(3, "Bank", short)]
+    silent = KF.silent_players(maps)
+    assert [(m.number, ws) for m, ws in silent] == [(2, ["Hotancold", "Kason"])]
+    text = KF.silent_text(silent)
+    assert "mapa 2 (Kafe): Hotancold e Kason" in text and "kills_linhas.npz" in text
+    # os 5 sem nada: ou o feed não foi lido no mapa, ou o time todo trocou de tag
+    empty = KF.silent_players([_fake_map(4, "Villa", [KF.RoundKills() for _ in range(12)])])
+    assert [ws for _, ws in empty] == [list(KF.NAMES)]
+    assert "mapa 4 (Villa): os 5" in KF.silent_text(empty) and "trocou de tag" in KF.silent_text(empty)
+
+
+def test_conferred_kills_lives_have_no_silent_player():
+    """Nas lives de kills conferidas, ninguém sai com o aviso (nem perto: o menor é 8 por mapa)."""
+    import gzip
+    import json
+    from pathlib import Path
+
+    from r6rounds import readings
+
+    cases = sorted((Path(__file__).parent / "kills_reais").glob("*.json.gz"))
+    assert cases
+    for case in cases:
+        data = json.loads(gzip.decompress(case.read_bytes()))
+        # o caso guarda só as linhas do mapa conferido
+        maps = [m for m in readings.replay(data) if m.number == data["gabarito_kills"]["mapa"]]
+        assert maps and KF.silent_players(maps) == [], case.name
+
+
+def test_grid_lines_are_cropped_from_the_read_region():
+    """Na grade, cada linha também vai recortada (da região lida, do mesmo tamanho em toda tela),
+    para o kills_linhas.npz quando algum jogador sai quase sem kill nem morte."""
+    roi = np.zeros((92, 338), np.uint8)
+    roi[40:60, 50:300] = np.arange(250, dtype=np.uint8)[None, :]
+    feed = KF._TileFeed(0, (0, 0, 626, 352), [])
+    feed.geo = (300, 110.0, 8.7)
+    x0, y0 = 281, 49
+    crop = feed._crop((roi, 1.0, None), 0, x0, y0)
+    pad = KF.CROP_PAD
+    assert crop.shape == (KF.ROW_H + 2 * pad, KF.CROP_LEFT + KF.CROP_RIGHT + 2 * pad)
+    ry, rx = int(round(110.0 - 6)) - y0 - pad, 300 - KF.CROP_LEFT - x0 - pad
+    want = np.zeros_like(crop)
+    a0, c0 = max(0, ry), max(0, rx)
+    a1, c1 = min(roi.shape[0], ry + crop.shape[0]), min(roi.shape[1], rx + crop.shape[1])
+    want[a0 - ry:a1 - ry, c0 - rx:c1 - rx] = roi[a0:a1, c0:c1]
+    assert np.array_equal(crop, want)
+
+
+def test_grid_lines_keep_their_crops_through_calibration(monkeypatch):
+    """Na grade, os quadros guardados até calibrar não levam uma cópia da região (o recorte sai
+    dela mesma), e as linhas saem com os recortes do tamanho da grade."""
+    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 6)
+    tile = np.full((352, 626, 3), 20, np.uint8)
+    rng = np.random.default_rng(5)
+    for x in range(400, 538, 6):                       # "letras" na linha de baixo do feed
+        if rng.random() < 0.8:
+            tile[int(113.75 - 4):int(113.75 - 4) + 8, x:x + 4] = 255
+    out = []
+    feed = KF._TileFeed(0, (0, 0, 626, 352), out)
+    roi, x0, y0, f, full = KF._roi(tile)
+    assert f == 1.0 and full is roi
+    for i in range(40):
+        feed.frame(i / 2, roi, x0, y0, 626, (roi, 1.0, None))
+        if i == 10:
+            assert feed.prof is None and feed.buffer[-1][4][0] is None
+    assert feed.prof is not None
+    feed.end_segment()
+    assert out and all(len(ln.crops) == len(KF.CROP_OBS) and ln.bar is None for ln in out)
+    crop = out[0].crops[0]
+    assert crop.shape == (KF.ROW_H + 2 * KF.CROP_PAD, KF.CROP_LEFT + KF.CROP_RIGHT + 2 * KF.CROP_PAD)
+    assert crop.max() == 255 and (crop == 20).any()
