@@ -105,3 +105,41 @@ def test_window_opens_in_dark_mode_when_saved(tmp_path, monkeypatch):
         assert app.dark and app.style.theme_use() == "clam"
     finally:
         root.destroy()
+
+
+def test_dark_mode_keeps_the_window_proportions(tmp_path, monkeypatch):
+    """Trocar de modo não muda a proporção da janela: no escuro (tema "clam"), botões, campos
+    e caixas ficavam mais altos, e a fila e o "Analisar fila" desciam (cada linha uns 6 px)."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        for i in range(12):
+            app.add_row(f"https://www.youtube.com/live/video{i}")
+
+        def measure():
+            for _ in range(3):
+                root.update()
+            sizes = theme.sizes(app.style)
+            return sizes, app._row_height(), app.main.winfo_reqwidth(), app.main.winfo_reqheight()
+
+        light = measure()
+        app.toggle_theme()
+        dark = measure()
+        assert app.dark
+        for name, (w, h) in light[0].items():
+            dw, dh = dark[0][name]
+            assert abs(dw - w) <= 3 and abs(dh - h) <= 2, name
+        assert dark[1] == light[1]                                    # linha da fila
+        assert abs(dark[2] - light[2]) <= 4 and abs(dark[3] - light[3]) <= 4
+        app.toggle_theme()
+        app.toggle_theme()                                            # de novo: o mesmo tamanho
+        assert measure() == dark
+    finally:
+        root.destroy()

@@ -519,7 +519,8 @@ Os resultados ficam em `Documentos\R6 Rounds\resultados`.
 
 **Modo escuro:** o botão com a lua, no alto da janela (ao lado de "Verificar
 atualização"), deixa a janela escura; no modo escuro ele vira um sol, que volta
-para o claro. A escolha fica salva para a próxima vez.
+para o claro. A escolha fica salva para a próxima vez. Os dois modos têm a
+mesma proporção: botões, campos e caixas do escuro têm o tamanho que têm no claro.
 
 ## Rodar pelo código-fonte (avançado)
 

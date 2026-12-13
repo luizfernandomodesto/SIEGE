@@ -9,6 +9,10 @@
     ícones do feed aos operadores de cada time, saber quem é o dono da tela e conferir as mortes.
   - O arquivo fica maior (umas dezenas de MB por live de uma tela só). Nas lives em grade ele não
     é gravado.
+- **Modo escuro com a mesma proporção do claro.** Trocando o sol pela lua (ou o contrário), a janela
+  mudava de proporção: no escuro, os botões e caixas ficavam mais altos (cada linha da fila uns 6 px),
+  e a fila, as opções e o "Analisar fila" desciam. Agora o modo escuro mede os tamanhos do claro e usa
+  os mesmos; o título das molduras ("Fila de vídeos", "Resultados") também fica na borda, como no claro.
 - Nenhum resultado de análise muda (W/L, bans e kills das lives em grade continuam iguais).
 
 ### Versão 0.16.4

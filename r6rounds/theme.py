@@ -1,7 +1,9 @@
 """Modo claro / modo escuro da janela.
 
 O tema claro é o do Windows ("vista"), como sempre foi. O escuro usa o tema
-"clam" do Tk, que deixa trocar todas as cores. Os poucos elementos que não são
+"clam" do Tk, que deixa trocar todas as cores, com os tamanhos medidos no tema
+claro (botões, campos, caixas de escolha...), para a janela não mudar de
+proporção ao trocar de modo. Os poucos elementos que não são
 do ttk (área de log, áreas com rolagem, lista aberta das caixas de escolha) são
 pintados à mão e voltam às cores originais no modo claro. No Windows, a barra
 de título também fica escura.
@@ -51,13 +53,103 @@ def palette(dark: bool) -> Palette:
     return DARK if dark else LIGHT
 
 
+# Estilos cujo tamanho o modo escuro copia do claro: (estilo, widget, opções do recorte de medida).
+# O "clam" tem bordas e folgas maiores que o tema do Windows: sem isso, cada linha da fila ficava uns
+# 6 px mais alta no modo escuro, e a janela mudava de proporção ao trocar de modo.
+SIZED = (("TButton", "Button", {"text": "Arquivo..."}),
+         ("Icon.TButton", "Button", {"text": "x"}),
+         ("Run.TButton", "Button", {"text": "Analisar fila"}),
+         ("TEntry", "Entry", {"width": 10}),
+         ("TCombobox", "Combobox", {"width": 10}),
+         ("TSpinbox", "Spinbox", {"width": 4}),
+         ("TCheckbutton", "Checkbutton", {"text": "x"}))
+# Opções copiadas do tema claro como estão (a largura mínima dos botões; o título das molduras na
+# borda, como no Windows, e não acima dela), com o valor do Tk quando o tema claro não muda a opção.
+COPIED = {("TButton", "width"): None,
+          ("TLabelframe", "labeloutside"): False, ("TLabelframe", "labelmargins"): (8, 0, 8, 0)}
+_LIGHT: dict[str, dict] = {}       # tema claro -> tamanhos medidos nele
+_CLAM: dict[tuple[str, str], object] = {}   # (estilo, opção) -> valor original no "clam"
+
+
 def apply_styles(style, dark: bool, light_theme: str) -> Palette:
     """Troca o tema do ttk e (re)configura os estilos do programa. Devolve as cores."""
     pal = palette(dark)
+    if dark and light_theme not in _LIGHT:
+        style.theme_use(light_theme)
+        _own_styles(style, LIGHT)
+        _LIGHT[light_theme] = {"sizes": sizes(style),
+                               "copied": {key: style.lookup(*key) for key in COPIED}}
     style.theme_use("clam" if dark else light_theme)
     if dark:
         _dark_ttk(style, pal)
-    # Estilos próprios do programa: valem por tema, então são refeitos a cada troca.
+    _own_styles(style, pal)
+    if dark:
+        _match_sizes(style, _LIGHT[light_theme])
+    return pal
+
+
+def sizes(style, *only: str) -> dict[str, tuple[int, int]]:
+    """O tamanho (largura, altura) de cada estilo de ``SIZED`` (ou só de ``only``) no tema atual."""
+    from tkinter import ttk
+
+    out = {}
+    for name, widget, options in SIZED:
+        if only and name not in only:
+            continue
+        probe = getattr(ttk, widget)(style.master, style=name, **options)
+        out[name] = (probe.winfo_reqwidth(), probe.winfo_reqheight())
+        probe.destroy()
+    return out
+
+
+def _ints(tk, value) -> list[int]:
+    if value is None or value == "":
+        return []
+    items = value if isinstance(value, (tuple, list)) else tk.splitlist(str(value))
+    return [int(round(float(str(v)))) for v in items]
+
+
+def _match_sizes(style, light: dict) -> None:
+    """Acerta a folga interna (padding) de cada estilo do "clam" para ele ficar do tamanho
+    que tem no tema claro (``COPIED`` vai copiado antes). Parte sempre do "clam" original,
+    então dá o mesmo resultado a cada troca de modo."""
+    for (name, option), value in _CLAM.items():
+        style.configure(name, **{option: value})
+    for (name, option), value in light["copied"].items():
+        value = COPIED[name, option] if value == "" else value
+        if value is not None:
+            _set(style, name, option, value)
+    _pad_to(style, light["sizes"])
+    # sem folga para tirar, a caixa de número ainda pode ficar mais alta: as setas dela encolhem
+    arrows = _ints(style.tk, style.lookup("TSpinbox", "arrowsize"))
+    size = arrows[0] if arrows else 10
+    while size > 7 and sizes(style, "TSpinbox")["TSpinbox"][1] > light["sizes"]["TSpinbox"][1]:
+        size -= 1
+        _set(style, "TSpinbox", "arrowsize", size)
+    _pad_to(style, light["sizes"])
+
+
+def _pad_to(style, target: dict[str, tuple[int, int]]) -> None:
+    now = sizes(style)
+    for name, (w, h) in target.items():
+        dw, dh = w - now[name][0], h - now[name][1]
+        if not (dw or dh):
+            continue
+        pad = _ints(style.tk, style.lookup(name, "padding")) or [0]
+        pad = (pad * 4)[:4] if len(pad) == 1 else (pad * 2)[:4] if len(pad) == 2 else (pad + [pad[1]])[:4]
+        left, top, right, bottom = pad
+        _set(style, name, "padding", (max(0, left + dw // 2), max(0, top + dh // 2),
+                                      max(0, right + dw - dw // 2), max(0, bottom + dh - dh // 2)))
+
+
+def _set(style, name: str, option: str, value) -> None:
+    """Muda uma opção do "clam", guardando antes o valor original dele (``_CLAM``)."""
+    _CLAM.setdefault((name, option), style.lookup(name, option))
+    style.configure(name, **{option: value})
+
+
+def _own_styles(style, pal: Palette) -> None:
+    """Estilos próprios do programa: valem por tema, então são refeitos a cada troca."""
     style.configure("Title.TLabel", font=("Segoe UI", 15, "bold"))
     style.configure("Muted.TLabel", foreground=pal.muted)
     style.configure("Head.TLabel", foreground=pal.muted, font=("Segoe UI", 9, "bold"))
@@ -71,7 +163,6 @@ def apply_styles(style, dark: bool, light_theme: str) -> Palette:
     style.configure("HitMark.TLabel", foreground=pal.ok, font=("Segoe UI Symbol", 12, "bold"))
     style.configure("MissMark.TLabel", foreground=pal.err, font=("Segoe UI Symbol", 12, "bold"))
     style.configure("Icon.TButton", padding=(6, 3))
-    return pal
 
 
 def _dark_ttk(style, p: Palette) -> None:
