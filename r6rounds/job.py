@@ -266,10 +266,22 @@ def fetch_video(item: str, settings: JobSettings, *, log=print) -> Fetched:
 
 def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print, on_progress=None) -> JobResult:
     """Segunda etapa: analisa e grava os arquivos (e apaga o vídeo baixado, se pedido)."""
+    from .video import VideoReadError
+
     source = fetched.source
     try:
         stats = ScanStats()
-        maps = scan(source, reader, settings.options, log=log, on_progress=on_progress, stats=stats)
+        try:
+            maps = scan(source, reader, settings.options, log=log, on_progress=on_progress, stats=stats)
+        except VideoReadError:
+            # arquivo baixado incompleto ou corrompido: apaga, para a próxima análise baixar de novo
+            # (o yt-dlp reaproveitaria o mesmo arquivo)
+            if is_url(fetched.item):
+                try:
+                    source.path.unlink()
+                except OSError:
+                    pass
+            raise
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
         out = write_outputs(source, maps, settings.output_dir / folder,
                             timing=timing_text(stats, fetched.download_s), readings=stats.readings)

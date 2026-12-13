@@ -27,6 +27,13 @@ PREFETCH_BYTES = 256 * 1024 * 1024
 STALL_S = 300.0
 _POLL_S = 5.0          # de quanto em quanto tempo confere se parou (sem linhas novas do yt-dlp)
 
+# Vídeo que acaba antes da hora. No M80 6/15 (0.17.2), a análise leu só uns minutos de uma live de
+# quase 3 horas (varredura de 9 s, contra 5-6 min nas outras) e saiu "Nenhum round encontrado", sem
+# erro nenhum. Baixado com menos que a duração do YouTube (com essa folga), o arquivo é apagado e o
+# download é tentado de novo do jeito simples; a leitura que para antes do fim do arquivo é tentada de
+# novo sem a GPU, do ponto onde parou, e se parar de novo o vídeo dá erro (em vez de sair sem rounds).
+SHORT_MIN_S, SHORT_FRAC = 30.0, 0.01
+
 # Lives jogadas no Japão (pela lista do analista): vale esta data, a mesma do
 # gabarito, e não a do horário daqui. Nenhum outro vídeo é do Japão.
 JAPAN_LIVES = {
@@ -126,6 +133,7 @@ def download(
         # dia da live (release_date) ou do envio (upload_date); o título por último (pode ter de tudo)
         "--print", "before_dl:R6META %(id)s\t%(webpage_url)s\t%(release_timestamp|)s\t%(timestamp|)s"
                    "\t%(release_date|)s\t%(upload_date|)s\t%(title)s",
+        "--print", "before_dl:R6DUR %(duration|)s",
         "--print", "after_move:R6FILE %(filepath)s",
         "--no-simulate",
         "--progress-template",
@@ -136,6 +144,9 @@ def download(
         # Trata o vídeo do YouTube como uma lista de pedaços (cada um um trecho do
         # arquivo), para o --concurrent-fragments valer também para ele.
         cmd += ["--extractor-args", "youtube:formats=dashy"]
+        # pedaço que não veio nem tentando de novo: erro, e aí vai o download simples (sem isso o arquivo
+        # saía com um buraco). No simples, um buraco de poucos segundos ainda deixa a live analisável.
+        cmd += ["--abort-on-unavailable-fragments"]
     deno = deno_exe()
     if deno:
         cmd += ["--js-runtimes", f"deno:{deno}"]
@@ -174,6 +185,8 @@ def download(
             meta.update(id=vid, page=page, title=title,
                         date=japan_date(vid) or video_date(title, _to_float(rel_ts) or _to_float(up_ts),
                                                            released or uploaded))
+        elif line.startswith("R6DUR "):
+            meta["duration"] = _to_float(line[6:].strip())
         elif line.startswith("R6FILE "):
             meta["file"] = line[7:].strip()
         elif line.startswith("R6PROG "):
@@ -198,8 +211,9 @@ def download(
     code = proc.wait()
     if code != 0 or "file" not in meta:
         raise RuntimeError(errors[-1] if errors else f"yt-dlp terminou com erro (código {code})")
-    log("  download concluído.")
     path = Path(meta["file"])
+    _check_complete(path, meta.get("duration"))
+    log("  download concluído.")
     return VideoSource(
         path=path,
         title=meta.get("title") or meta.get("id") or path.stem,
@@ -207,6 +221,39 @@ def download(
         page_url=meta.get("page") or url,
         date=meta.get("date"),
     )
+
+
+def short_by(duration: float | None, expected: float | None) -> bool:
+    """``duration`` (o que o arquivo tem, ou até onde foi lido) bem menos que ``expected``?"""
+    if not expected:
+        return False
+    return duration is None or duration < expected - max(SHORT_MIN_S, SHORT_FRAC * expected)
+
+
+def _check_complete(path: Path, expected: float | None) -> None:
+    """O arquivo baixado tem a duração do vídeo no YouTube? Senão apaga (para não ser
+    reaproveitado) e dá erro. Arquivo sem duração no cabeçalho passa (a leitura confere)."""
+    try:
+        got = probe(path)[2]
+    except SystemExit:
+        got = None
+        if expected:
+            got = 0.0
+    if got is not None and short_by(got, expected):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        raise RuntimeError(f"o vídeo baixado veio incompleto ({format_time(got)} de {format_time(expected)})")
+
+
+class VideoReadError(RuntimeError):
+    """A leitura do vídeo parou bem antes do fim do arquivo (arquivo incompleto ou corrompido)."""
+
+    def __init__(self, reached: float, expected: float):
+        self.reached, self.expected = reached, expected
+        super().__init__(f"a leitura do vídeo parou em {format_time(reached)} de {format_time(expected)}: o arquivo "
+                         "baixado deve estar incompleto ou corrompido. Analise de novo (o vídeo é baixado de novo)")
 
 
 class DownloadProgress:
@@ -390,7 +437,7 @@ def iter_frames(
     ``keyframes_only``: decodifica só os quadros-chave (muito mais leve); use
     ``fps`` igual a 1 / intervalo entre eles.
     """
-    width, height, _ = probe(path)
+    width, height, duration = probe(path)
     if height > max_height:
         out_h = max_height
         out_w = int(round(width * out_h / height / 2) * 2)
@@ -462,4 +509,13 @@ def iter_frames(
     if index == 0 and hwaccel:
         # Decodificação por GPU falhou nesta máquina: tenta de novo só com CPU.
         yield from iter_frames(path, fps, start=start, end=end, max_height=max_height, hwaccel=False,
+                               keyframes_only=keyframes_only)
+        return
+    # o ffmpeg parou antes do fim (do trecho pedido ou do arquivo): sem a GPU, do ponto onde parou
+    stop_at = duration if end is None or duration is None else min(end, duration)
+    reached = start + index / fps
+    if stop_at is not None and stop_at > start and short_by(reached, stop_at) and stop_at - reached > 3.0 / fps:
+        if not hwaccel:
+            raise VideoReadError(reached, stop_at)
+        yield from iter_frames(path, fps, start=reached, end=end, max_height=max_height, hwaccel=False,
                                keyframes_only=keyframes_only)

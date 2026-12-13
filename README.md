@@ -676,7 +676,14 @@ rodada; use `--apagar-video` para não guardar.
   vídeos baixados ao mesmo tempo (2 em análise + o próximo). O log mostra o andamento do download (porcentagem, MB e
   velocidade) e os avisos de pedaço que o YouTube recusou. Download que fica
   5 minutos sem receber nada é interrompido e tentado de novo do jeito simples;
-  se parar de novo, o vídeo fica com erro e a fila segue. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
+  se parar de novo, o vídeo fica com erro e a fila segue. **Vídeo incompleto:**
+  arquivo baixado com menos que a duração do vídeo no YouTube (mais de 30 s ou
+  1% a menos), ou, no download rápido, com um pedaço que o YouTube não entregou,
+  é apagado e baixado de novo do jeito simples. Leitura do vídeo que para antes do fim do arquivo é
+  tentada de novo sem a placa de vídeo, do ponto onde parou; parando de novo, o
+  vídeo fica com ERRO dizendo onde a leitura parou, e o arquivo é apagado. No M80
+  6/15 (0.17.2), só os primeiros minutos da live foram lidos e o resultado saiu
+  "Nenhum round encontrado", sem erro nenhum. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
   cada etapa e quantas leituras de texto foram feitas.
   Para forçar a decodificação de todos os quadros: `--decodificar-tudo`.
 - Enquanto a fila roda, o Windows não entra em suspensão automática (a tela

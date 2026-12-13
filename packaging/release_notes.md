@@ -1,5 +1,22 @@
 ## Novidades nesta versão
 
+- **Vídeo lido só no começo agora dá erro claro, em vez de "Nenhum round encontrado".** No M80 6/15,
+  a análise leu só os primeiros minutos da live: a varredura levou 9 segundos (nas outras lives,
+  5 a 6 minutos), não achou nenhum banner e terminou como se estivesse tudo certo.
+  - Depois do download, o programa confere se o arquivo tem a duração do vídeo no YouTube. Se veio
+    menor, apaga o arquivo e baixa de novo do jeito simples. No download rápido, um pedaço do vídeo
+    que o YouTube não entrega nem tentando de novo também faz baixar de novo do jeito simples (antes
+    o arquivo saía com um buraco).
+  - Se a leitura do vídeo parar antes do fim do arquivo, o programa tenta de novo sem a placa de
+    vídeo, do ponto onde parou. Se parar de novo, o vídeo aparece com ERRO dizendo em que minuto a
+    leitura parou, e o arquivo é apagado para a próxima análise baixar de novo.
+  - Para o M80 6/15, é só analisar de novo.
+- **SSG 6/16 parte 1 (analisado na 0.17.2):** a grade subiu perto dos 5:45 e o recorte foi junto. W/L e
+  bans certos nos 3 mapas, primeiro duelo certo em 32 de 36 rounds (antes, depois do round 1 quase
+  nada do feed era lido). O Consulate entrou nos testes do primeiro duelo.
+
+### Versão 0.17.3
+
 - **Kills e mortes nas lives de uma tela só.** Até aqui, na live com a tela de um jogador em tela
   cheia (sem a grade do Discord), os kills saíam "não lidos". Com os recortes do M80 10/12 que você
   mandou, a leitura dessas lives ficou pronta: cada linha do kill feed é lida pelo OCR (o texto

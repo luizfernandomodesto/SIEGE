@@ -282,3 +282,71 @@ def test_queue_row_shows_download_progress():
                               "download simples...") == "Baixando de novo"
     assert gui.download_label("  download concluído.") == "Baixado, na fila"
     assert gui.download_label("  aviso do download: Got error: HTTP Error 403") is None
+
+
+# ---------------------------------------------------------------- vídeo incompleto (M80 6/15 na 0.17.2)
+
+def _clip(path, seconds):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([tools.ffmpeg_exe(), "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=10",
+                    "-t", str(seconds), "-pix_fmt", "yuv420p", str(path)], check=True, **tools.hidden())
+    return path
+
+
+def test_reading_that_stops_before_the_end_is_retried_without_gpu_and_then_fails(tmp_path, monkeypatch):
+    """O arquivo diz 200 s e o ffmpeg para em 20 s: tenta de novo sem a GPU do ponto onde parou e,
+    parando de novo, dá erro (antes a análise seguia com os 20 s e saía "Nenhum round encontrado")."""
+    clip = _clip(tmp_path / "v.mp4", 20)
+    assert [t for t, _ in video.iter_frames(clip, 1.0)] == [float(t) for t in range(20)]   # inteiro: sem erro
+    real = video.probe
+    monkeypatch.setattr(video, "probe", lambda p: (*real(p)[:2], 200.0))
+    got = []
+    with pytest.raises(video.VideoReadError) as err:
+        for t, _ in video.iter_frames(clip, 1.0):
+            got.append(t)
+    assert got == [float(t) for t in range(20)]
+    assert (err.value.reached, err.value.expected) == (20.0, 200.0) and "0:20 de 3:20" in str(err.value)
+    # trecho pedido que acaba antes do fim do arquivo: não é erro
+    assert len(list(video.iter_frames(clip, 1.0, start=5.0, end=15.0))) == 10
+
+
+def test_download_shorter_than_the_video_is_deleted_and_fails(tmp_path, monkeypatch):
+    clip = _clip(tmp_path / "src" / "partida.mp4", 2)
+    out = tmp_path / "videos" / "x_1080p.mp4"
+    for duration, complete in ((3600, False), (2, True), ("", True)):
+        _fake_ytdlp(tmp_path, monkeypatch, f"""
+        import shutil
+        print("R6META x\\thttps://youtu.be/x\\t\\t\\t\\t\\tpartida", flush=True)
+        print("R6DUR {duration}", flush=True)
+        print("R6PROG 1000 1000 NA NA 1 1 finished", flush=True)
+        shutil.copy({str(clip)!r}, {str(out)!r})
+        print("R6FILE " + {str(out)!r}, flush=True)
+        """)
+        out.parent.mkdir(exist_ok=True)
+        if complete:
+            assert video.download("https://youtu.be/x", tmp_path / "videos", log=lambda *_: None,
+                                  update=False).path == out
+        else:
+            with pytest.raises(RuntimeError, match=r"incompleto \(0:02 de 1:00:00\)"):
+                video.download("https://youtu.be/x", tmp_path / "videos", log=lambda *_: None, update=False)
+            assert not out.exists()          # apagado: o download simples não reaproveita o arquivo
+
+
+def test_broken_downloaded_file_is_deleted_when_the_reading_fails(tmp_path, monkeypatch):
+    clip = _clip(tmp_path / "videos" / "x_1080p.mp4", 1)
+
+    def scan(*_a, **_k):
+        raise video.VideoReadError(20.0, 200.0)
+
+    monkeypatch.setattr(job, "scan", scan)
+    settings = job.JobSettings(output_dir=tmp_path / "out", videos_dir=tmp_path / "videos")
+    fetched = job.Fetched("https://youtu.be/x", VideoSource(path=clip, title="M80 6/15"), 1.0)
+    with pytest.raises(video.VideoReadError):
+        job.analyze_video(fetched, None, settings, log=lambda *_: None)
+    assert not clip.exists()
+    # arquivo do próprio analista (não baixado): nunca é apagado
+    mine = _clip(tmp_path / "meu.mp4", 1)
+    with pytest.raises(video.VideoReadError):
+        job.analyze_video(job.Fetched(str(mine), VideoSource(path=mine, title="meu")), None, settings,
+                          log=lambda *_: None)
+    assert mine.exists()
