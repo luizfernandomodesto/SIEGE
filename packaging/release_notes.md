@@ -1,5 +1,33 @@
 ## Novidades nesta versão
 
+- **Primeiro duelo de junho: o C9 29/06 refeito na 0.16.1 foi de 10 para 17 de 24 certos** (a escolha
+  do perfil do HUD na escala certa: as 5 telas agora pegam 5 perfis diferentes, com o passo certo).
+  Com as duas regras novas abaixo, chega a **20 de 24**:
+  - **Morte com nota um pouco mais baixa.** Em junho, o nome de quem morreu sai com nota 0,70 a 0,75
+    em várias telas (o mínimo era 0,75). Agora vale também com 0,70, se o nome tiver folga para o 2º
+    mais parecido e aparecer em 2 telas ou mais (numa tela só, continua precisando de leitura nítida).
+    C9 29/06 Chalet round 5: a morte do GMZ, que só passava em 1 tela, agora é o primeiro duelo
+    (Gomez OPD), como no gabarito.
+  - **Duas linhas quase juntas: vale a ordem dentro das telas.** Quando duas linhas do feed nascem
+    no mesmo segundo, o programa olha as telas que mostram as duas: a que nasceu antes (ou, no
+    mesmo quadro, a de cima) é a primeira. C9 29/06 Chalet round 9: as mortes do Kason e do Spiritz
+    nasciam juntas em telas diferentes; nas telas com as duas, a do Spiritz era a de cima (Spiritz
+    OPD, como no gabarito).
+  - Refazendo a conta com as leituras antigas de junho (as 6 lives da 0.16.0, ainda com os perfis
+    errados): de 62 para 67 de 84. Liquid 03/11 e DZ 10/12 continuam iguais (kills, mortes e os 24
+    primeiros duelos).
+  - **O Chalet do C9 29/06 virou teste** (`tests/kills_reais`): 10 de 12 primeiros duelos, e nenhuma
+    versão pode acertar menos.
+  - Os 4 que ficam no C9: Bank round 6 (Hotancold OPK, gabarito Kason OPK), Chalet 7 (Atom OPK,
+    gabarito Hotancold OPK), Chalet 11 (Atom OPK, gabarito Kason OPD: a morte do Kason só sai nítida
+    em 1 tela) e Lair 12 (Gomez OPD, gabarito Atom OPK).
+- **Zakkilla:** com o gabarito como você padronizou ("Zakkilla", 16/07), o vídeo "vs ZAKKILLA - 7/15"
+  (publicado em 16/07) passa a ser conferido. Não precisou mudar nada no programa: o nome é comparado
+  sem diferença de maiúsculas.
+- Nenhum W/L ou ban muda.
+
+### Versão 0.16.1
+
 - **Julho (a análise com a 0.14.12 que você mandou): W/L todos certos; bans de 507 para 524 de 528
   certos** (refazendo a conta com as leituras gravadas). As correções:
   - **Tela de revelação parada não conta mais.** CAG 05/07, Border: a tela de um jogador ficou 4

@@ -156,6 +156,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    tela são duas (multikill); uma tela sozinha só vale com leitura bem nítida. A
    mesma linha lida com nomes diferentes em telas diferentes (as linhas que nascem
    juntas, sem nenhuma tela com duas delas) fica com o nome lido em mais telas.
+   Quem morreu vale com nota 0,75; com 0,70 a 0,75 também vale, se o nome tiver
+   folga para o 2º e aparecer em 2+ telas (em junho o texto sai menos nítido). No
+   primeiro duelo, entre duas linhas que nascem quase juntas, vale a ordem nas telas
+   que mostram as duas (a que nasceu antes, ou a de cima no mesmo quadro).
    Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. Cada
    kill vai para o round em que aconteceu (do fim do round anterior até o banner
    dele); round sem banner fica sem kills, e o seguinte também, se a tela de
@@ -163,7 +167,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    de quem finalizou (o jogo dá a kill a quem derrubou): diferenças pequenas
    assim ficam. Conferido em duas lives de novembro/dezembro: Lair do Liquid
    11/3 (60 de 60 kills e 60 de 60 mortes) e Kafe do DZ 12/10 (58/60 e 59/60);
-   as duas ficam em `tests/kills_reais` e nenhuma versão pode acertar menos.
+   as duas ficam em `tests/kills_reais` e nenhuma versão pode acertar menos. Junto
+   delas, o Chalet do C9 6/29 (junho, gabarito só do primeiro duelo: 10 de 12).
    Lives antigas (maio), com outro visual do feed e tags diferentes nos nomes
    (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.
 

@@ -87,6 +87,11 @@ FIT_SCALE_MAX = 20.0
 # nos quadros do vídeo as notas saem um pouco mais baixas).
 RULE_HOW_Q = 0.75             # nota da linha = quantil 75% das observações
 VICTIM_MIN = 0.75
+# Vítima com nota um pouco abaixo disso também conta, com folga para o 2º nome, mas nunca
+# numa tela só (uma tela sozinha precisa de SINGLE_VICTIM): nas lives de junho, o nome de
+# quem morreu sai com 0,70-0,75 em várias telas (C9 29/06 Chalet round 5, a morte do GMZ).
+# Com 0,70 e 0,03: Liquid 03/11 e DZ 10/12 iguais; com 0,68 ou sem a folga, a Liquid erra mortes.
+VICTIM_WEAK, VICTIM_WEAK_MARGIN = 0.70, 0.03
 KILLER_MIN, KILLER_MARGIN = 0.60, 0.03
 # linhas do mesmo rótulo a menos disso: o mesmo acontecimento (a mesma linha nasce em telas
 # diferentes com até 0,5 s de diferença em 609 de 618 casos, quase todo o resto até 1,5 s)
@@ -655,7 +660,8 @@ def label(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tup
     kok = [float(np.mean([o[i][3] for o in obs])) for i in range(len(NAMES))]
     vb, kb = int(np.argmax(v)), int(np.argmax(k))
     vs, ks = sorted(v, reverse=True), sorted(k, reverse=True)
-    victim = NAMES[vb] if v[vb] >= VICTIM_MIN and vok[vb] >= 0.5 else None
+    sure = v[vb] >= VICTIM_MIN or (v[vb] >= VICTIM_WEAK and vs[0] - vs[1] >= VICTIM_WEAK_MARGIN)
+    victim = NAMES[vb] if sure and vok[vb] >= 0.5 else None
     killer = NAMES[kb] if ks[0] >= KILLER_MIN and ks[0] - ks[1] >= KILLER_MARGIN and kok[kb] >= 0.5 else None
     return victim, killer, (vs[0], vs[0] - vs[1]), (ks[0], ks[0] - ks[1])
 
@@ -667,6 +673,17 @@ class FeedEvent:
     who: str
     count: int       # kills juntas (2 linhas iguais na mesma tela = 2 kills)
     tiles: int
+    # tela -> (nascimento, -posição) da 1ª linha dela: a ordem entre duas linhas quase juntas
+    order: dict[int, tuple[float, int]] = field(default_factory=dict, compare=False)
+
+
+def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
+    """``a`` veio antes de ``b``, pelas telas que mostram as duas? (None: nenhuma tela decide.)
+    Na mesma tela, a linha que nasceu antes (ou, no mesmo quadro, a de cima) é a mais velha."""
+    common = a.order.keys() & b.order.keys()
+    wa = sum(a.order[t] < b.order[t] for t in common)
+    wb = sum(b.order[t] < a.order[t] for t in common)
+    return None if wa == wb else wa > wb
 
 
 def _one_label_per_line(labeled: list[tuple]) -> list[tuple]:
@@ -740,7 +757,11 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[Fee
             if len(per) < 2 and not any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in g):
                 continue
             cnt = sorted(per.values(), reverse=True)
-            out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per)))
+            order: dict[int, tuple[float, int]] = {}
+            for ln, _ in g:
+                key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
+                order[ln.tile] = min(order.get(ln.tile, key), key)
+            out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per), order))
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
 
 
@@ -763,10 +784,19 @@ class RoundKills:
     def opening(self) -> tuple[str, str] | None:
         """O primeiro duelo do round: (jogador, "OPK") se a 1ª linha do feed foi uma kill
         nossa, (jogador, "OPD") se foi a morte de um dos nossos; None sem nenhuma linha.
-        O jogador sai como na coluna "Nome" da planilha (``OPENING_NAMES``)."""
+        O jogador sai como na coluna "Nome" da planilha (``OPENING_NAMES``).
+
+        Duas linhas que nascem quase juntas (a menos de ``GROUP_GAP_S``): vale a ordem nas
+        telas que mostram as duas (``_came_first``). No C9 29/06 Chalet round 9, a morte do
+        Kason e a do Spiritz nasciam no mesmo segundo em telas diferentes; nas telas com as
+        duas, a do Spiritz estava em cima (a mais velha), como no gabarito."""
         if not self.events:
             return None
-        first = min(self.events, key=lambda e: (e.t, e.kind, e.who))
+        evs = sorted(self.events, key=lambda e: (e.t, e.kind, e.who))
+        near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
+        first = next((a for i, a in enumerate(near)
+                      if all(_came_first(a, b) is not False if j > i else _came_first(a, b) is True
+                             for j, b in enumerate(near) if j != i)), evs[0])
         return OPENING_NAMES.get(first.who, first.who), (OPK if first.kind == "kill" else OPD)
 
     def text(self) -> str:

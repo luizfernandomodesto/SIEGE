@@ -64,6 +64,49 @@ def test_one_line_read_with_different_names_keeps_the_majority():
     assert [e.who for e in KF.events(tie, owners={})] == ["Atom"]
 
 
+def test_a_slightly_weaker_victim_counts_on_two_tiles_with_a_clear_margin():
+    """Junho (C9 29/06 Chalet round 5): o nome de quem morreu sai com 0,70-0,75 em
+    várias telas. Vale com folga para o 2º nome e em 2+ telas; numa tela só, não."""
+    two = [_line(tile, 300.0, victim="GMZ", v=0.72) for tile in (2, 4)]
+    assert [(e.kind, e.who) for e in KF.events(two, owners={})] == [("morte", "GMZ")]
+    assert KF.events(two[:1], owners={}) == []
+    assert KF.events([_line(tile, 300.0, victim="GMZ", v=0.68) for tile in (2, 4)], owners={}) == []
+
+    def close(tile):   # GMZ 0,72 e Atom 0,71: sem folga
+        obs = []
+        for i in range(4):
+            o = _obs(300.0 + 0.5 * i, victim="GMZ", v=0.72)
+            o.names[0] = (0.71, True, 0.35, False)
+            obs.append(o)
+        return KF.Line(tile, 300.0, 4, obs)
+    assert KF.events([close(2), close(4)], owners={}) == []
+
+
+def test_opening_goes_by_the_order_inside_the_tiles_that_show_both_lines():
+    """C9 29/06 Chalet round 9: a morte do Kason e a do Spiritz nascem no mesmo segundo
+    em telas diferentes; na tela que mostra as duas, a do Spiritz nasceu antes."""
+    lines = [_line(3, 100.0, victim="Spiritz"), _line(5, 100.0, victim="Spiritz"),
+             _line(2, 100.0, victim="Kason"), _line(5, 101.0, victim="Kason")]
+    rk = KF.RoundKills({}, {"Kason", "Spiritz"}, KF.events(lines, owners={}))
+    assert [e.who for e in sorted(rk.events, key=lambda e: (e.t, e.kind, e.who))] == ["Kason", "Spiritz"]
+    assert rk.opening == ("Spiritz", "OPD")
+
+    # no mesmo quadro, a linha de cima (posição 1) é a mais velha
+    def at(tile, t, pos, **kw):
+        ln = _line(tile, t, **kw)
+        ln.obs = [KF.Obs(o.t, pos, o.names, o.you) for o in ln.obs]
+        return ln
+    lines = [at(2, 50.0, 1, victim="Kason"), at(2, 50.0, 0, killer="Atom"),
+             at(4, 50.0, 1, victim="Kason"), at(4, 50.0, 0, killer="Atom")]
+    rk = KF.RoundKills({"Atom": 1}, {"Kason"}, KF.events(lines, owners={}))
+    assert rk.opening == ("Kason", "OPD")
+    # as telas não concordam (empate): fica a ordem de sempre (o tempo e depois kill antes de morte)
+    lines = [at(2, 50.0, 1, victim="Kason"), at(2, 50.0, 0, killer="Atom"),
+             at(4, 50.0, 0, victim="Kason"), at(4, 50.0, 1, killer="Atom")]
+    rk = KF.RoundKills({"Atom": 1}, {"Kason"}, KF.events(lines, owners={}))
+    assert rk.opening == ("Atom", "OPK")
+
+
 def test_one_tile_only_needs_a_sharp_reading():
     weak = [_line(0, 10.0, killer="Spiritz", k=0.70)]
     sharp = [_line(0, 10.0, killer="Spiritz", k=0.95)]
