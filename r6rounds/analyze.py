@@ -606,7 +606,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         data["nota"] = stats.kills_note
         log(f"Kill feed: {stats.kills_note}")
     else:
-        decide(maps, lines, data["objetivo"])
+        decide(maps, lines, data["objetivo"], data["desarme"], data["dono"])
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")

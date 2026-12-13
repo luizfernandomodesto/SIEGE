@@ -12,19 +12,25 @@ e M80 06/09 round 2 (plant deles):
    cima, em todas as telas do time dele. O dono da tela é o ícone do nosso time mais à
    direita (colado no placar); na tela de quem plantou, o quadradinho está nesse ícone
    até o plant e some com ele. Na defesa nenhuma tela nossa tem o quadradinho.
-3. Quem desativou (``decide``): o round termina com "DEFUSER DISABLED" (vitória nossa) e
-   vai para o único jogador nosso vivo (pelo kill feed). Nos dois trechos de desativação
-   os outros 4 estavam mortos, assistindo a tela dele. Com 2+ vivos fica sem dono.
+3. Quem desativou (``decide``): o round termina com "DEFUSER DISABLED" (vitória nossa). Com
+   um só jogador nosso vivo (pelo kill feed), é ele (C9 29/06 e M80 23/06: os outros 4
+   mortos, assistindo a tela dele). Com 2+ vivos, é o vivo cuja tela mostra o aparelho de
+   desativar na mão (``device_score``: o rádio com a tela de linhas que vão se preenchendo,
+   no meio da tela, sempre no mesmo lugar e tamanho). No CAG 28/06 round 5 o Atom
+   desativou com o Kason vivo dando cobertura. A tela de quem assiste quem desativa também
+   mostra o aparelho: por isso só contam as telas dos vivos.
 
-O que foi visto vai para ``leituras.json.gz`` (``"kills"`` -> ``"objetivo"``): para cada
-plant, as posições dos quadradinhos em cada tela, 3 s antes e 3 s depois. ``decide``
-refaz a conta só com isso.
+O que foi visto vai para ``leituras.json.gz`` (``"kills"``): em ``"objetivo"``, para cada
+plant, as posições dos quadradinhos em cada tela, 3 s antes e 3 s depois; em ``"desarme"``,
+os quadros (tempo, tela, nota) com o aparelho na tela. ``decide`` refaz a conta só com isso.
 """
 
 from __future__ import annotations
 
 import re
 from collections import deque
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -64,6 +70,48 @@ AFTER_MAX_SHARE = 0.2          # depois do plant nosso, quadros (de todas as tel
 DEFUSED_RE = re.compile(r"DEFUS")   # "DEFUSER DISABLED" (lido também "DEFUSER DISARLED", "DEFUSESSANEE")
 PLANTED_RE = re.compile(r"PROTECT")  # "FAILED TO PROTECT THE DEFUSER": plantamos e eles desativaram
 PLANT, DEFUSE = "plant", "defuse"
+# Aparelho de desativar na mão: molde (cinza, com DEVICE_MARGIN px de sobra em volta) tirado da
+# tela do Atom no CAG 28/06 round 5, comparado pelas bordas (log da força da borda: vale para
+# tela escura, tela cinza de pouca vida e a tela do aparelho em qualquer cor de time)
+DEVICE_FILE = Path(__file__).resolve().parent / "assets" / "objetivo_desarme.png"
+DEVICE_SIZE = (312, 175)               # a tela é reduzida para isso antes de comparar
+DEVICE_REGION = (0.38, 0.74, 0.38, 0.78)  # onde o molde fica na tela (frações de x0, x1, y0, y1)
+DEVICE_MARGIN = 4
+DEVICE_SCALES = (0.90, 0.95, 1.00, 1.05, 1.10)
+DEVICE_PAD = 12                        # folga de posição, em px da tela reduzida
+# Notas: telas com o aparelho (C9 29/06 e M80 23/06, de outras pessoas): 0,65-0,93; 1.932
+# quadros sem ele (com o desativador plantado, nos 7 trechos): no máximo 0,59
+DEVICE_KEEP = 0.50                     # gravado a partir disso (para refazer a conta depois)
+DEVICE_MIN = 0.65
+DEVICE_LOOK_S = 25.0                   # quadros olhados antes do fim do round (desativar leva ~7 s)
+DEVICE_MIN_FRAMES = 2
+# Dono de cada tela (``owners_by_death``): na barra de cima, o ícone do dono da tela (o mais à
+# direita do nosso time, ao lado do placar) fica claro enquanto ele está vivo e escurece no
+# quadro em que ele morre, até o fim do round (e a barra some da tela dele por 1 a 3 s). A tela
+# que escurece junto com a morte de um jogador no kill feed é a dele. Nos trechos C9 29/06, CAG
+# 28/06, M80 23/06 e DZ Acad 11/06, as 10 mortes lidas no kill feed caem na tela certa, no mesmo
+# meio segundo. O lugar do ícone vem do número do placar do nosso time (``score_digits``): o
+# par de números brancos em volta do relógio, o nosso à esquerda e o deles à direita.
+TOP = (0.25, 0.75, 0.0, 0.18)          # região da barra (frações x0, x1, y0, y1)...
+TOP_W = 312                            # ... levada para essa largura
+DIGIT_H = (7, 22)                      # altura do número (px da região)
+DIGIT_MAX_W, DIGIT_MIN_AREA = 14, 15
+DIGIT_DY = 2                           # os dois números na mesma altura e do mesmo tamanho (px)
+DIGIT_MID = 8                          # o meio entre os dois a até isso do meio da região (px)
+DIGIT_GAP = (2.6, 6.0)                 # o espaço entre eles (o relógio), em alturas do número
+DIGIT_BH = 0.53                        # altura do número / altura da barra
+SLOT_X = (2.1, 1.5)                    # ícone do dono: de 2,1 a 1,5 alturas da barra à esquerda do número...
+SLOT_Y = (-0.2, 0.8)                   # ... e de 0,2 acima a 0,8 abaixo do topo dele
+GEO_KEEP, GEO_MIN = 15, 5              # números achados guardados por tela; mínimo para medir o ícone
+DEATH_BEFORE = (6.0, 1.0)              # ícone antes da morte: de 6 s a 1 s antes dela...
+DEATH_AFTER = (0.5, 8.0)               # ... e depois: de 0,5 s a 8 s depois (no máximo até o banner)
+DEATH_MIN_FRAMES = 3                   # quadros em cada lado, no mínimo
+DEATH_DROP = 0.8                       # depois, até 80% do brilho de antes...
+DEATH_SHARE = 0.8                      # ... com 80% dos quadros de cada lado do lado certo do meio-termo
+OWNER_MIN_VOTES = 2                    # mortes casadas para dar a tela a um jogador
+TEAM_SIZE = 5
+ALIVE_LOOK_S = 4.0                     # vivo num instante: o ícone nos 4 s antes dele...
+ALIVE_REF_Q = 90                       # ... comparado com o mais claro dele no round (percentil)
 
 
 def _red_mask(bgr: np.ndarray) -> np.ndarray:
@@ -125,12 +173,95 @@ def owner_badge(dxs: list[float]) -> bool:
     return any(OWNER_DX[0] <= dx <= OWNER_DX[1] for dx in dxs)
 
 
+def _edges(gray: np.ndarray) -> np.ndarray:
+    g = gray.astype(np.float32)
+    mag = cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))
+    return cv2.GaussianBlur(np.log1p(mag), (5, 5), 0)
+
+
+@lru_cache(maxsize=1)
+def _device_templates() -> tuple[tuple[int, int], list[np.ndarray]]:
+    m = DEVICE_MARGIN
+    base = _edges(cv2.imread(str(DEVICE_FILE), cv2.IMREAD_GRAYSCALE))[m:-m, m:-m]
+    w, h = DEVICE_SIZE
+    x0, x1, y0, y1 = DEVICE_REGION
+    center = (int(round((int(x0 * w) + base.shape[1] / 2))), int(round(int(y0 * h) + base.shape[0] / 2)))
+    return center, [cv2.resize(base, None, fx=s, fy=s) for s in DEVICE_SCALES]
+
+
+def device_score(tile: np.ndarray) -> float:
+    """O quanto o meio da tela parece o aparelho de desativar na mão (de -1 a 1; com o
+    aparelho, 0,65 ou mais)."""
+    small = cv2.resize(tile, DEVICE_SIZE, interpolation=cv2.INTER_AREA)
+    feat = _edges(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+    (cx, cy), templates = _device_templates()
+    best = -1.0
+    for tp in templates:
+        ax, ay = int(cx - tp.shape[1] / 2) - DEVICE_PAD, int(cy - tp.shape[0] / 2) - DEVICE_PAD
+        win = feat[max(0, ay):ay + tp.shape[0] + 2 * DEVICE_PAD, max(0, ax):ax + tp.shape[1] + 2 * DEVICE_PAD]
+        if win.shape[0] < tp.shape[0] or win.shape[1] < tp.shape[1]:
+            continue
+        best = max(best, float(cv2.matchTemplate(win, tp, cv2.TM_CCOEFF_NORMED).max()))
+    return best
+
+
+def top_strip(tile: np.ndarray) -> np.ndarray | None:
+    """O meio da barra de cima (``TOP``), com ``TOP_W`` de largura."""
+    th, tw = tile.shape[:2]
+    reg = tile[int(TOP[2] * th):int(TOP[3] * th), int(TOP[0] * tw):int(TOP[1] * tw)]
+    if reg.shape[0] < 4 or reg.shape[1] < 16:
+        return None
+    h = max(1, int(round(TOP_W * reg.shape[0] / reg.shape[1])))
+    return cv2.resize(reg, (TOP_W, h), interpolation=cv2.INTER_AREA if reg.shape[1] > TOP_W else cv2.INTER_LINEAR)
+
+
+def score_digits(top: np.ndarray) -> tuple[int, int, int] | None:
+    """(x da borda direita, y do topo, altura) do número do placar do nosso time na região da
+    barra (``top_strip``): o branco à esquerda do relógio com um par do mesmo tamanho e altura
+    à direita (o placar deles), os dois à mesma distância do meio. None se não achou."""
+    hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
+    mask = ((hsv[..., 2] > 180) & (hsv[..., 1] < 70)).astype(np.uint8)
+    n, _, st, _ = cv2.connectedComponentsWithStats(mask)
+    mid = top.shape[1] / 2
+    blobs = [tuple(int(v) for v in st[i][:4]) for i in range(1, n)
+             if DIGIT_H[0] <= st[i][3] <= DIGIT_H[1] and st[i][2] <= DIGIT_MAX_W and st[i][4] >= DIGIT_MIN_AREA]
+    best = None
+    for ax, ay, aw, ah in blobs:
+        if ax + aw > mid:
+            continue
+        for bx, by, _, bh in blobs:
+            if bx < mid or abs(ay - by) > DIGIT_DY or abs(ah - bh) > DIGIT_DY:
+                continue
+            off, gap = abs((ax + aw + bx) / 2 - mid), bx - (ax + aw)
+            if off <= DIGIT_MID and DIGIT_GAP[0] * ah <= gap <= DIGIT_GAP[1] * ah and (best is None or off < best[0]):
+                best = (off, (ax + aw, ay, ah))
+    return None if best is None else best[1]
+
+
+def slot_brightness(top: np.ndarray, digits: tuple[float, float, float]) -> float | None:
+    """Brilho médio (máximo dos 3 canais) do ícone do dono da tela, a partir do número do placar."""
+    xr, y, h = digits
+    bh = h / DIGIT_BH
+    x0, x1 = int(round(xr - SLOT_X[0] * bh)), int(round(xr - SLOT_X[1] * bh))
+    y0, y1 = int(round(y + SLOT_Y[0] * bh)), int(round(y + SLOT_Y[1] * bh))
+    reg = top[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+    if reg.size == 0:
+        return None
+    return float(reg.max(axis=2).mean())
+
+
 class ObjectiveTracker:
     """Acompanha a barra de cima de cada tela, quadro a quadro (``tile`` para cada tela,
-    ``end_frame`` no fim do quadro), e grava cada plant em ``records``."""
+    ``end_frame`` no fim do quadro), e grava cada plant em ``records``, os quadros com o
+    aparelho de desativar em ``devices`` ([tempo, tela, nota]) e o brilho do ícone do dono de
+    cada tela em ``slots`` ([tempo, tela, brilho, 1 se o placar foi achado no quadro])."""
 
     def __init__(self):
         self.records: list[dict] = []
+        self.devices: list[list] = []
+        self.slots: list[list] = []
+        self.digits: dict[int, deque] = {}                 # tela -> números do placar achados (os últimos)
+        self.attacking = False      # o plant em andamento é nosso: ninguém nosso desativa
         self.buffers: dict[int, deque] = {}               # tela -> (t, faixa) dos últimos BUFFER_S
         self.geo: dict[int, tuple[int, int, int, int]] = {}  # tela -> retângulo (o último visto)
         self.width: dict[int, int] = {}
@@ -148,6 +279,21 @@ class ObjectiveTracker:
         if box is not None:
             self.boxes[index] = box
             self.geo[index] = box
+            # só com o desativador plantado (e não por nós) alguém nosso pode estar desativando
+            if not self.attacking:
+                score = device_score(tile)
+                if score >= DEVICE_KEEP:
+                    self.devices.append([round(float(t), 2), index, round(score, 3)])
+        top = top_strip(tile)
+        if top is not None:
+            found = score_digits(top)
+            seen = self.digits.setdefault(index, deque(maxlen=GEO_KEEP))
+            if found is not None:
+                seen.append(found)
+            if len(seen) >= GEO_MIN:
+                v = slot_brightness(top, tuple(float(x) for x in np.median(np.array(seen), axis=0)))
+                if v is not None:
+                    self.slots.append([round(float(t), 2), index, int(round(v)), int(found is not None)])
 
     def _add(self, rec: dict, index: int, frames) -> None:
         box, w = self.geo[index], self.width[index]
@@ -174,6 +320,7 @@ class ObjectiveTracker:
                 self._close()
         if boxes:
             if rec is None and (self.last_box is None or t - self.last_box > REARM_S):
+                self.attacking = False
                 self.open = {"t": t, "apoio": len(boxes), "telas": {}}
                 for index in self.geo:
                     if self.buffers.get(index):
@@ -188,6 +335,7 @@ class ObjectiveTracker:
             for seen in rec["telas"].values():
                 seen["quadros"].sort()
             self.records.append(rec)
+            self.attacking = ours(rec)
         else:                    # retângulo vermelho de um quadro só: não era o plant
             self.last_box = None
 
@@ -196,6 +344,7 @@ class ObjectiveTracker:
         self.buffers.clear()
         self.boxes = {}
         self.last_box = None
+        self.attacking = False
 
 
 def planter_tile(rec: dict) -> int | None:
@@ -227,20 +376,141 @@ def ours(rec: dict) -> bool:
     return max(before, default=0) >= CARRIER_MIN_FRAMES and sum(after) <= AFTER_MAX_SHARE * len(after)
 
 
-def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, ...]) -> None:
+def slot_series(slots: list | None) -> dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Tela -> (tempos, brilhos, placar achado no quadro) do ícone do dono
+    (``ObjectiveTracker.slots``), em ordem."""
+    by: dict[int, list[tuple[float, float, bool]]] = {}
+    for t, tile, v, found in slots or []:
+        by.setdefault(int(tile), []).append((float(t), float(v), bool(found)))
+    out = {}
+    for tile, pts in by.items():
+        pts.sort()
+        out[tile] = tuple(np.array([p[i] for p in pts]) for i in range(3))
+    return out
+
+
+def dropped_at(ts: np.ndarray, vs: np.ndarray, t: float, end: float) -> bool:
+    """O ícone do dono da tela escureceu na hora ``t`` (claro antes, escuro depois, até ``end``)."""
+    before = vs[(ts >= t - DEATH_BEFORE[0]) & (ts <= t - DEATH_BEFORE[1])]
+    after = vs[(ts >= t + DEATH_AFTER[0]) & (ts <= min(end, t + DEATH_AFTER[1]))]
+    if len(before) < DEATH_MIN_FRAMES or len(after) < DEATH_MIN_FRAMES:
+        return False
+    a, b = float(np.median(before)), float(np.median(after))
+    if b > DEATH_DROP * a:
+        return False
+    mid = (a + b) / 2
+    return bool(np.mean(before > mid) >= DEATH_SHARE and np.mean(after < mid) >= DEATH_SHARE)
+
+
+def alive_at(ts: np.ndarray, vs: np.ndarray, found: np.ndarray, lo: float, t: float) -> bool | None:
+    """O dono da tela estava vivo no instante ``t``: o ícone nos ``ALIVE_LOOK_S`` antes, perto do
+    mais claro dele desde ``lo`` (o começo da janela do round, com todos vivos na preparação).
+    Só os quadros com o placar achado (sem ele, a barra não está na tela: o que se mede é o
+    fundo). None se a tela não tem quadros ali."""
+    ref = vs[(ts >= lo) & (ts <= t) & found]
+    now = vs[(ts >= t - ALIVE_LOOK_S) & (ts <= t) & found]
+    if len(ref) < 2 * DEATH_MIN_FRAMES or len(now) < DEATH_MIN_FRAMES:
+        return None
+    return float(np.median(now)) > DEATH_DROP * float(np.percentile(ref, ALIVE_REF_Q))
+
+
+def owners_by_death(windows, series: dict[int, tuple[np.ndarray, ...]]) -> dict[int, str]:
+    """Tela -> jogador: a tela cujo ícone do dono escurece na hora da morte dele no kill feed
+    (só uma tela; ``OWNER_MIN_VOTES`` mortes casadas e pelo menos o dobro das de outro jogador).
+    Uma morte casada só basta para o último jogador sem tela, numa tela sem voto para outro.
+    O mesmo jogador fica em duas telas só se elas não aparecem juntas (a grade mudou no meio)."""
+    votes: dict[int, dict[str, int]] = {}
+    for ev, _, _ in windows:
+        rk = getattr(ev, "kills", None)
+        if rk is None:
+            continue
+        for fe in rk.events:
+            if fe.kind != "morte":
+                continue
+            hit = [tile for tile, (ts, vs, _) in series.items() if dropped_at(ts, vs, fe.t, ev.t_start)]
+            if len(hit) == 1:
+                count = votes.setdefault(hit[0], {})
+                count[fe.who] = count.get(fe.who, 0) + 1
+
+    def together(a: int, b: int) -> bool:
+        ta, tb = series[a][0], series[b][0]
+        return min(ta[-1], tb[-1]) > max(ta[0], tb[0])
+
+    owners: dict[int, str] = {}
+
+    def give(tile: int, who: str) -> None:
+        if not any(w == who and together(o, tile) for o, w in owners.items()):
+            owners[tile] = who
+
+    ranked = {tile: sorted(count.items(), key=lambda kv: -kv[1]) for tile, count in votes.items()}
+    for tile, r in sorted(ranked.items(), key=lambda kv: -kv[1][0][1]):
+        if r[0][1] >= OWNER_MIN_VOTES and (len(r) == 1 or r[0][1] >= 2 * r[1][1]):
+            give(tile, r[0][0])
+    for tile, r in ranked.items():
+        if tile in owners or len(r) > 1:
+            continue
+        mates = [o for o in owners if together(o, tile)]
+        left = {w for w, _ in r} - {owners[o] for o in mates}
+        if len(mates) == TEAM_SIZE - 1 and left == {r[0][0]}:
+            give(tile, r[0][0])
+    return owners
+
+
+def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: float, hi: float,
+            dead_tiles: set[int] | frozenset = frozenset()) -> str | None:
+    """Quem desativou, entre os vivos: o único vivo, ou o dono da tela que mostrou o aparelho em
+    mais quadros (pelo menos ``DEVICE_MIN_FRAMES``) nos ``DEVICE_LOOK_S`` antes do fim do round.
+    Não contam as telas de ``dead_tiles`` (dono morto, assistindo outro) nem as de dono morto no
+    kill feed; a tela sem dono conhecido conta, e se for a de mais quadros não dá para saber
+    (senão quem só assiste levaria o desarme). None se não deu para saber (empate, tela do
+    jogador não conhecida, leitura antiga)."""
+    if len(alive) == 1:
+        return alive[0]
+    if not devices or len(alive) < 2:
+        return None
+    start = max(lo, hi - DEVICE_LOOK_S)
+    frames: dict[int, set] = {}
+    for t, tile, score in devices:
+        tile = int(tile)
+        who = owners.get(tile)
+        if start <= t <= hi and score >= DEVICE_MIN and tile not in dead_tiles and (who is None or who in alive):
+            frames.setdefault(tile, set()).add(t)
+    ranked = sorted(((len(ts), tile) for tile, ts in frames.items()), reverse=True)
+    if not ranked or ranked[0][0] < DEVICE_MIN_FRAMES or (len(ranked) > 1 and ranked[1][0] == ranked[0][0]):
+        return None
+    return owners.get(ranked[0][1])
+
+
+def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, ...],
+           devices: list | None = None, slots: list | None = None) -> dict[int, str]:
     """Põe ``ev.kills.objective`` = (jogador ou None, PLANT/DEFUSE) nos rounds com os kills lidos:
-    o plant nosso (jogador None se não deu para saber quem) ou a desativação nossa; () se nenhum."""
+    o plant nosso (jogador None se não deu para saber quem) ou a desativação nossa; () se nenhum.
+    ``devices``: os quadros com o aparelho de desativar (``ObjectiveTracker.devices``; None nas
+    leituras de antes da 0.17.1). ``slots``: o brilho do ícone do dono de cada tela
+    (``ObjectiveTracker.slots``, da 0.17.1): dá o dono de cada tela pelas mortes
+    (``owners_by_death``, no lugar de ``owners``) e quem já morreu sem a morte lida no feed.
+    Devolve o dono de cada tela usado."""
     from .killfeed import round_windows
 
-    for ev, lo, hi in round_windows(maps):
+    windows = round_windows(maps)
+    series = slot_series(slots)
+    if series:
+        found = owners_by_death(windows, series)
+        owners = {**{t: w for t, w in owners.items() if t not in found and w not in found.values()}, **found}
+    for ev, lo, hi in windows:
         rk = getattr(ev, "kills", None)
         if rk is None:
             continue
         rk.objective = ()
         reason = (getattr(ev, "reason_text", "") or "").upper()
         if ev.result == "W" and DEFUSED_RE.search(reason) and "FAIL" not in reason:
-            alive = [w for w in names if w not in rk.died]
-            rk.objective = (alive[0] if len(alive) == 1 else None, DEFUSE)
+            # telas com o dono morto no fim do round (pelo ícone): as de quem só assiste
+            dead_tiles = {tile for tile, (ts, vs, found) in series.items()
+                          if alive_at(ts, vs, found, lo, ev.t_start) is False
+                          or any(fe.kind == "morte" and dropped_at(ts, vs, fe.t, ev.t_start) for fe in rk.events)}
+            dead = set(rk.died) | {owners[t] for t in dead_tiles if t in owners}
+            alive = [w for w in names if w not in dead]
+            rk.objective = (defuser(alive, devices, owners, lo, hi, dead_tiles), DEFUSE)
             continue
         rec = next((r for r in records if lo <= r["t"] < hi), None)
         if rec is not None and ours(rec):
@@ -248,3 +518,4 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
             rk.objective = (owners.get(tile) if tile is not None else None, PLANT)
         elif ev.result == "L" and PLANTED_RE.search(reason) and "FAIL" in reason:
             rk.objective = (None, PLANT)
+    return owners

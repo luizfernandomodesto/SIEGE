@@ -196,11 +196,19 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    algumas lives) no canto do ícone dele na barra de cima; na tela de quem
    plantou, ele está no ícone do dono (o mais à direita do nosso time) até o
    plant, e some com ele. Na defesa nenhuma tela nossa tem o quadradinho (o plant
-   foi deles). A desativação é o round ganho com "DEFUSER DISABLED", e vai para o
-   único jogador nosso vivo naquela hora (pelo kill feed); com 2 ou mais vivos, ou
-   sem achar a tela de quem plantou, o round sai com o objetivo **sem dono** ("?"
-   nas 5 colunas). Visto nos trechos SR 6/22, DZ Acad 6/11 e 5F 6/3 (plant nosso),
-   C9 6/29 e M80 6/23 (desativação nossa) e M80 9/6 (plant deles).
+   foi deles). A desativação é o round ganho com "DEFUSER DISABLED". Se só um
+   jogador nosso estava vivo, é dele. Com 2 ou mais vivos, é de quem estava com o
+   aparelho de desativar (o "rádio" com as linhas enchendo) na própria tela; as
+   telas de quem já morreu e está assistindo outro não contam.
+   **De quem é cada tela:** pela barra de cima. O ícone do dono da tela é o mais
+   à direita do nosso time, do lado do placar; enquanto ele está vivo o ícone fica
+   aceso, e escurece no momento em que ele morre. Cada morte nossa no kill feed
+   que bate com o ícone de uma tela só escurecendo dá um voto: a tela fica com o
+   jogador que tiver 2 votos ou mais (e o dobro do segundo), e a última tela que
+   sobra fica com o último nome. Sem saber de quem é a tela de quem plantou ou
+   desativou, o round sai com o objetivo **sem dono** ("?" nas 5 colunas). Visto
+   nos trechos SR 6/22, DZ Acad 6/11 e 5F 6/3 (plant nosso), C9 6/29, M80 6/23 e
+   CAG 6/28 (desativação nossa) e M80 9/6 (plant deles).
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo

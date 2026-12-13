@@ -965,10 +965,12 @@ def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -
     return [(lo, hi) for lo, hi in out]
 
 
-def decide(maps, lines_: list[Line], objective: list[dict] | None = None) -> None:
+def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
+           slots: list | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
-    barra de cima (``objective``, os plants de ``ObjectiveTracker``), também quem plantou ou
-    desativou (``RoundKills.objective``).
+    barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
+    de desativar (``devices``) e o brilho do ícone do dono de cada tela (``slots``, que dá de quem
+    é cada tela), também quem plantou ou desativou (``RoundKills.objective``).
 
     Nos primeiros ``QUIET_S`` segundos depois do fim do round anterior ninguém morre
     (escolha de operador e preparação): uma linha que "nasce" ali é a do round anterior
@@ -989,7 +991,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None) -> Non
     if objective is not None:
         from .objective import decide as decide_objective
 
-        decide_objective(maps, objective, you_owners(lines_), NAMES)
+        decide_objective(maps, objective, you_owners(lines_), NAMES, devices, slots)
 
 
 def silent_players(maps) -> list[tuple[object, list[str]]]:
@@ -1030,7 +1032,8 @@ def to_readings(search: KillFeedSearch) -> dict:
     # telas pequenas demais (outra grade) não têm quadro lido: não entram
     return {"telas": [f.info() for f in search.feeds if f.frames],
             "linhas": [ln.to_dict() for ln in search.lines],
-            "objetivo": search.objective.records}
+            "objetivo": search.objective.records, "desarme": search.objective.devices,
+            "dono": search.objective.slots}
 
 
 def single_screen(telas: list[dict], frame_w: int) -> bool:

@@ -166,6 +166,198 @@ def test_decide_puts_who_planted_or_defused_in_each_round():
     assert "desativou: ? (não deu para saber quem)" in rounds[2].kills.text()
 
 
+DEVICE = Path(__file__).parent / "data" / "objetivo_desarme.npz"
+# Telas (em cinza, já reduzidas para 312x175) dos trechos que o analista baixou, com o desativador
+# plantado: "com_" mostra o aparelho de desativar (de quem desativa, ou de quem assiste quem
+# desativa); "sem_" não. O molde saiu da tela do Atom no CAG 28/06; C9 29/06 e M80 23/06 são
+# de outras pessoas, em outras salas e cores de time. sem_dz, sem_cag_1 e sem_cag_4 são as
+# telas sem o aparelho mais parecidas com ele (0,55-0,59); sem_cag_kason é o Kason vivo dando
+# cobertura enquanto o Atom desativava.
+
+
+def _device_tiles() -> dict[str, np.ndarray]:
+    z = np.load(DEVICE)
+    return {k: cv2.cvtColor(cv2.imdecode(z[k], cv2.IMREAD_GRAYSCALE), cv2.COLOR_GRAY2BGR) for k in z.files}
+
+
+def test_device_in_hand_is_recognized():
+    tiles = _device_tiles()
+    assert len(tiles) == 12
+    for name, tile in tiles.items():
+        score = OBJ.device_score(tile)
+        assert (score >= OBJ.DEVICE_MIN) == name.startswith("com_"), (name, score)
+    # a tela pode vir maior (626x352 na grade de 5): a nota quase não muda
+    big = cv2.resize(tiles["com_c9_atom"], (626, 352))
+    assert OBJ.device_score(big) >= OBJ.DEVICE_MIN
+
+
+def test_tracker_looks_for_the_device_only_while_defending_a_plant(monkeypatch):
+    """O aparelho só é procurado nas telas com o desativador plantado, e não depois de um plant
+    nosso (no ataque ninguém nosso desativa)."""
+    looked = []
+    monkeypatch.setattr(OBJ, "device_score", lambda tile: looked.append(tile.shape) or 0.9)
+    tracker = OBJ.ObjectiveTracker()
+    before, after = _tiles("c9_6_29_r4", "antes"), _tiles("c9_6_29_r4", "depois")
+    for i in range(-6, 7):                       # plant deles: o aparelho é procurado
+        t = 100.0 + 0.5 * i
+        for k, tile in enumerate(before if t < 100.0 else after):
+            tracker.tile(k, t, tile)
+        tracker.end_frame(t)
+    tracker.end_segment()
+    assert len(looked) == len(tracker.devices) > 0 and all(t >= 100.0 for t, _, _ in tracker.devices)
+    assert 2 not in {k for _, k, _ in tracker.devices}       # tela preta: sem o retângulo, nem procura
+    json.dumps(tracker.devices)
+    looked.clear()
+    tracker = OBJ.ObjectiveTracker()
+    before, after = _tiles("sr_6_22_r4", "antes"), _tiles("sr_6_22_r4", "depois")
+    for i in range(-6, 21):                      # plant nosso: só nos 3 s em que ainda não se sabe
+        t = 100.0 + 0.5 * i
+        for k, tile in enumerate(before if t < 100.0 else after):
+            tracker.tile(k, t, tile)
+        tracker.end_frame(t)
+    assert tracker.attacking and tracker.devices and max(t for t, _, _ in tracker.devices) <= 100.0 + OBJ.LOOK_S
+
+
+def test_defuse_with_two_alive_goes_to_the_one_holding_the_device():
+    """CAG 28/06 round 5: o Atom desativou com o Kason vivo. A tela do Atom mostra o aparelho; a
+    do Hotancold (morto, assistindo o Atom) também, mas morto não conta."""
+    owners = {0: "Atom", 1: "GMZ", 2: "Hotancold", 3: "Kason", 4: "Spiritz"}
+
+    def defused(devices, died=("GMZ", "Hotancold", "Spiritz")):
+        ev = _round(5, 600.0, "W", "DEFUSER DISABLED")
+        ev.kills = KF.RoundKills(died=set(died))
+        OBJ.decide([MatchMap(1, [ev])], [], owners, KF.NAMES, devices)
+        return ev.kills.objective
+
+    atom = [[590.0 + 0.5 * i, 0, 0.93] for i in range(13)]
+    hot = [[596.0 + 0.5 * i, 2, 0.89] for i in range(3)]
+    assert defused(atom + hot + [[595.0, 3, 0.66], [596.0, 3, 0.55]]) == ("Atom", "defuse")
+    assert defused(hot) == (None, "defuse")                                # só a tela de um morto
+    assert defused([[590.0 + 0.5 * i, 3, 0.8] for i in range(13)] + atom) == (None, "defuse")   # empate
+    assert defused([[590.0, 0, 0.93]]) == (None, "defuse")                 # um quadro só
+    assert defused([[590.0 + 0.5 * i, 0, 0.6] for i in range(13)]) == (None, "defuse")   # nota baixa
+    assert defused([[300.0 + 0.5 * i, 0, 0.93] for i in range(13)]) == (None, "defuse")  # round antes
+    assert defused(None) == (None, "defuse")                               # leitura de antes da 0.17.1
+    assert defused([], died=("GMZ", "Hotancold", "Spiritz", "Kason")) == ("Atom", "defuse")  # um vivo só
+
+
+OWNER_STRIPS = Path(__file__).parent / "data" / "objetivo_dono_barras.npz"
+# Meio da barra de cima (``OBJ.top_strip``) de telas dos trechos que o analista baixou, com o
+# dono da tela vivo (ícone claro) e morto (ícone escuro, com um X embaixo); a do SR é no ataque.
+
+
+def _owner_strips() -> dict[str, np.ndarray]:
+    z = np.load(OWNER_STRIPS)
+    return {k: cv2.imdecode(z[k], cv2.IMREAD_COLOR) for k in z.files if k != "meta"}
+
+
+def test_owner_icon_is_found_from_the_score_and_darkens_when_he_dies():
+    strips = _owner_strips()
+    assert len(strips) == 9
+    geo = {}
+    for name, top in strips.items():
+        found = OBJ.score_digits(top)
+        assert found is not None, name
+        xr, y, h = found
+        assert 125 <= xr <= 135 and 8 <= h <= 14, (name, found)     # colado no relógio, no meio da região
+        geo[name] = found
+    v = {name: OBJ.slot_brightness(top, geo[name]) for name, top in strips.items()}
+    for who in ("c9_kason", "c9_gmz", "m80_atom"):
+        assert v[f"{who}_morto"] <= OBJ.DEATH_DROP * v[f"{who}_vivo"], (who, v)
+    assert v["cag_atom_vivo_fim"] > OBJ.DEATH_DROP * v["cag_atom_vivo"]
+    # a tela inteira (624x350) passa pelo rastreador: o brilho é gravado a cada quadro
+    tracker = OBJ.ObjectiveTracker()
+    for i in range(8):
+        tile = np.zeros((350, 624, 3), np.uint8)
+        top = strips["c9_kason_vivo" if i < 6 else "c9_kason_morto"]
+        tile[:top.shape[0], 156:468] = top
+        tracker.tile(3, 10.0 + 0.5 * i, tile)
+        tracker.end_frame(10.0 + 0.5 * i)
+    assert [s[1] for s in tracker.slots] == [3] * 4 and all(s[3] == 1 for s in tracker.slots)
+    assert tracker.slots[-1][2] <= OBJ.DEATH_DROP * tracker.slots[0][2]
+    json.dumps(tracker.slots)
+
+
+OWNERS = Path(__file__).parent / "data" / "objetivo_donos.json.gz"
+# O que o rastreador gravou nos trechos (``ObjectiveTracker.slots`` e ``devices``, com a grade
+# de 5 telas na mesma ordem nos 5) e as mortes do nosso time lidas no kill feed. Fim do round
+# (banner) aos 74 s. A tela de cada morte, conferida no vídeo (no CAG, o nome de cada um está
+# escrito em cima da tela; C9, M80 23/06 e CAG: Atom, GMZ, Hotancold em cima, Kason e Spiritz
+# embaixo; no DZ e no M80 06/09 o Kason é o de cima à direita). No M80 06/09 a tela do GMZ (cima
+# à esquerda) quase não aparece: a morte dele fica sem tela.
+DEATH_TILES = {"c9": {"GMZ": 1, "Kason": 3, "Hotancold": 2}, "cag": {"GMZ": 1, "Spiritz": 4},
+               "m80d": {"Kason": 3, "Hotancold": 2, "Atom": 0, "Spiritz": 4}, "dz": {"Spiritz": 4},
+               "m80p": {"Kason": 1, "GMZ": None}}
+CLIP_END = 74.0
+
+
+def _owner_clips() -> dict:
+    import gzip
+
+    with gzip.open(OWNERS, "rt") as f:
+        return json.load(f)
+
+
+def test_each_death_darkens_the_icon_of_that_player_screen_only():
+    clips = _owner_clips()
+    for key, expected in DEATH_TILES.items():
+        series = OBJ.slot_series(clips[key]["dono"])
+        deaths = {who: t for t, who in clips[key]["mortes"]}
+        assert set(deaths) == set(expected), key
+        for who, tile in expected.items():
+            hit = [k for k, (ts, vs, _) in series.items() if OBJ.dropped_at(ts, vs, deaths[who], CLIP_END)]
+            assert hit == ([] if tile is None else [tile]), (key, who, hit)
+
+
+def _clip_rounds(keys: list[str], gap: float = 100.0):
+    """Os trechos um depois do outro (cada um um round, ``gap`` s depois do anterior), como uma live."""
+    clips = _owner_clips()
+    rounds, slots, devices = [], [], []
+    for n, key in enumerate(keys):
+        off = n * gap
+        ev = _round(n + 1, off + CLIP_END, "W", "DEFUSER DISABLED")
+        deaths = [(t + off, who) for t, who in clips[key]["mortes"]]
+        ev.kills = KF.RoundKills(died={who for _, who in deaths},
+                                 events=[KF.FeedEvent(t, "morte", who, 1, 2) for t, who in deaths])
+        rounds.append(ev)
+        slots += [[t + off, k, v, f] for t, k, v, f in clips[key]["dono"]]
+        devices += [[t + off, k, s] for t, k, s in clips[key]["desarme"]]
+    return MatchMap(1, rounds, name="Bank"), slots, devices
+
+
+def test_screen_owners_come_from_the_deaths_and_name_who_defused():
+    """C9 29/06, M80 23/06 e CAG 28/06 em sequência: Hotancold e Kason morrem em 2 rounds, GMZ e
+    Spiritz também; o Atom só no M80 (uma morte), mas é o único nome que sobra para a tela dele.
+    Quem desativou: o Atom no C9 (o Spiritz já estava morto antes do trecho, e o kill feed não
+    leu: a tela dele assiste o Atom), o GMZ no M80 (o único vivo) e o Atom no CAG (com o Kason
+    vivo)."""
+    match, slots, devices = _clip_rounds(["c9", "m80d", "cag"])
+    owners = OBJ.decide([match], [], {}, KF.NAMES, devices, slots)
+    assert owners == {0: "Atom", 1: "GMZ", 2: "Hotancold", 3: "Kason", 4: "Spiritz"}
+    assert [ev.kills.objective for ev in match.rounds] == [("Atom", "defuse"), ("GMZ", "defuse"), ("Atom", "defuse")]
+    # um round só: cada jogador morre uma vez, nenhuma tela ganha dono (e o nome antigo não entra)
+    match, slots, devices = _clip_rounds(["c9"])
+    assert OBJ.decide([match], [], {}, KF.NAMES, devices, slots) == {}
+    assert match.rounds[0].kills.objective == (None, "defuse")
+
+
+def test_a_dead_screen_watching_the_defuser_does_not_count():
+    """A tela de quem já morreu assiste quem desativa e mostra o aparelho também: o ícone escuro
+    tira ela da conta, mesmo com o dono dela "vivo" no kill feed (morte não lida). E se a tela com
+    mais quadros do aparelho não tem dono conhecido, fica "?" (não vai para quem só assiste)."""
+    match, slots, devices = _clip_rounds(["c9", "m80d", "cag", "m80d"])
+    ev = match.rounds[0]
+    ev.kills.died -= {"Kason"}           # a morte do Kason (tela 3) não lida no feed
+    ev.kills.events = [fe for fe in ev.kills.events if fe.who != "Kason"]
+    watching = [[60.0 + 0.5 * i, 3, 0.8] for i in range(20)]   # a tela dele, assistindo o Atom
+    owners = OBJ.decide([match], [], {}, KF.NAMES, devices + watching, slots)
+    assert owners[3] == "Kason" and ev.kills.objective == ("Atom", "defuse")
+    match, slots, devices = _clip_rounds(["c9", "m80d"])        # tela do Atom sem dono conhecido
+    owners = OBJ.decide([match], [], {4: "Spiritz"}, KF.NAMES, devices, slots)
+    assert 0 not in owners and owners[4] == "Spiritz"
+    assert match.rounds[0].kills.objective == (None, "defuse")     # não o Spiritz, que só assistia
+
+
 def test_old_readings_without_objective_leave_the_column_empty():
     """Leitura de antes da 0.17.0 (sem "objetivo"): o Objetivo fica vazio (não lido), não FALSE."""
     from r6rounds.report import objective_values

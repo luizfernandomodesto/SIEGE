@@ -151,6 +151,8 @@ def replay(data: dict) -> list[MatchMap]:
     if kills and kills.get("linhas") and not kills.get("nota"):
         from .killfeed import decide, from_readings
 
-        # "objetivo" (plants vistos na barra de cima) só existe a partir da 0.17.0
-        decide(maps, from_readings(kills), kills.get("objetivo"))
+        # "objetivo" (plants vistos na barra de cima) só existe a partir da 0.17.0; "desarme"
+        # (quadros com o aparelho de desativar na tela) e "dono" (brilho do ícone do dono de
+        # cada tela), da 0.17.1
+        decide(maps, from_readings(kills), kills.get("objetivo"), kills.get("desarme"), kills.get("dono"))
     return maps

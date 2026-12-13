@@ -1,5 +1,26 @@
 ## Novidades nesta versão
 
+- **Objetivo: agora sai o nome de quem plantou ou desativou nas lives inteiras.** Na 0.17.0 quase
+  todo round com objetivo nosso saía "?", porque o programa não sabia de quem era cada tela. Nos 20
+  vídeos de junho, o jeito antigo (o "YOU" ao lado do nick) achou o dono de só 2 telas.
+  - **De quem é cada tela:** na barra de cima, o ícone do dono da tela é o mais à direita do nosso
+    time, do lado do placar. Enquanto ele está vivo o ícone fica aceso, e escurece no momento em que
+    ele morre. Cada morte nossa no kill feed em que só uma tela escurece dá um voto para aquele
+    jogador naquela tela. A tela fica com quem tiver 2 votos ou mais (e o dobro do segundo), e a
+    última que sobra fica com o último nome. Nos trechos que você mandou, as 11 mortes do kill feed
+    caíram na tela certa, nenhuma na errada.
+  - **Desativação com 2 ou mais vivos:** vai para quem estava com o aparelho de desativar (o
+    "rádio" com as linhas enchendo, como você explicou) na própria tela. As telas de quem já morreu
+    e está assistindo outro jogador não contam (pela barra de cima: o ícone do dono está apagado).
+  - Conferido com o que você confirmou: Atom desativou no C9 6/29 e no CAG 6/28, e GMZ no M80 6/23.
+  - Quando não dá para ter certeza de quem é a tela, continua saindo "?", para preencher à mão.
+- As leituras da live (`leituras.json`) guardam também a barra do dono de cada tela ("dono") e o
+  aparelho de desativar ("desarme"): mudanças futuras nessa regra podem ser conferidas sem o vídeo.
+  Lives lidas na 0.17.0 refazem o Objetivo só com "Ler kills e mortes" de novo.
+- Nenhum outro resultado muda (W/L, bans, kills, mortes e primeiro duelo continuam iguais).
+
+### Versão 0.17.0
+
 - **Coluna Objetivo: quem plantou ou desativou o desativador em cada round.** Na planilha, do lado
   do Died de cada jogador (Atom Objetivo, GMZ Objetivo...), TRUE para quem plantou ou desativou e
   FALSE para os outros. O "Copiar kills (colunas I a AF)" agora também preenche o Objetivo da
