@@ -21,6 +21,11 @@ FILE = "leituras.json.gz"
 # "bans" do leituras.json.gz: para testar moldes novos sem o vídeo (bans.reread).
 ICONS_FILE = "bans_icones.npz"
 ICONS_KEY = "bans_icones"
+# Linhas do kill feed recortadas em resolução cheia (killfeed.line_crops), nas lives de uma
+# tela só: para montar a leitura dessas lives sem o vídeo.
+KILL_CROPS_FILE = "kills_linhas.npz"
+KILL_CROPS_KEY = "kills_linhas"
+KILL_CROPS_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos")
 FORMAT = 1
 
 
@@ -50,9 +55,11 @@ def dump(detections: list[Detection], scores: list[ScoreObs], *, max_rounds: int
 
 
 def save(out_dir: Path, data: dict) -> Path:
-    """Grava o leituras.json.gz e, se a análise leu os bans, o bans_icones.npz."""
+    """Grava o leituras.json.gz e, se a análise leu os bans, o bans_icones.npz (e, numa
+    live de uma tela só, o kills_linhas.npz)."""
     data = dict(data)
     icons = data.pop(ICONS_KEY, None)
+    crops = data.pop(KILL_CROPS_KEY, None)
     path = Path(out_dir) / FILE
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
@@ -65,6 +72,13 @@ def save(out_dir: Path, data: dict) -> Path:
                             t=np.array(icons["t"], np.float64), tela=np.array(icons["tela"], np.int32))
     elif icons_path.exists():
         icons_path.unlink()        # de uma análise anterior na mesma pasta
+    crops_path = Path(out_dir) / KILL_CROPS_FILE
+    if crops and len(crops["recortes"]):
+        import numpy as np
+
+        np.savez_compressed(crops_path, **{key: crops[key] for key in KILL_CROPS_FIELDS})
+    elif crops_path.exists():
+        crops_path.unlink()
     return path
 
 
@@ -81,6 +95,20 @@ def load_icons(path: Path) -> dict | None:
 
     with np.load(path) as z:
         return {key: z[key] for key in ("blocos", "meta", "t", "tela")}
+
+
+def load_kill_crops(path: Path) -> dict | None:
+    """O kills_linhas.npz (o arquivo ou a pasta dele), com os campos de
+    ``killfeed.line_crops``; None se não há."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / KILL_CROPS_FILE
+    if not path.exists():
+        return None
+    import numpy as np
+
+    with np.load(path) as z:
+        return {key: z[key] for key in KILL_CROPS_FIELDS}
 
 
 def load(path: Path) -> dict:

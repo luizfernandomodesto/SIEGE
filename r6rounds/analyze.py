@@ -566,7 +566,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     depois da montagem dos rounds: não muda nenhum resultado de round nem de ban.
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``."""
-    from .killfeed import KillFeedSearch, decide, round_windows, segments, to_readings
+    from .killfeed import KillFeedSearch, decide, line_crops, round_windows, segments, single_screen, to_readings
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -589,7 +589,17 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     lines = search.run(todo)
     stats.t_kills += search.seconds
     data = to_readings(search)
-    if not any(f["perfil"] is not None for f in data["telas"]):
+    crops = None
+    if single_screen(data["telas"], search.frame_w):
+        # o feed de uma tela cheia ainda não tem leitura (moldes do tamanho da grade): sem
+        # isso a planilha saía com 0 kill e 0 morte em todo round
+        crops = line_crops(search)
+        stats.kills_note = ("kills não lidos: live de uma tela só (tela cheia), e a leitura do kill feed ainda é só "
+                            "para a grade de 5 telas; as linhas do feed foram recortadas em resolução cheia no "
+                            "kills_linhas.npz, para montar essa leitura")
+        data["nota"] = stats.kills_note
+        log(f"Kill feed: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")
+    elif not any(f["perfil"] is not None for f in data["telas"]):
         stats.kills_note = "kills não lidos: o kill feed não foi achado em nenhuma tela (grade diferente da de 5 telas?)"
         data["nota"] = stats.kills_note
         log(f"Kill feed: {stats.kills_note}")
@@ -600,6 +610,10 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
     if stats.readings is not None:
         stats.readings["kills"] = data
+        if crops is not None:
+            from .readings import KILL_CROPS_KEY
+
+            stats.readings[KILL_CROPS_KEY] = crops
 
 
 def timing_text(stats: ScanStats, download_s: float | None = None) -> str:

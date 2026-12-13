@@ -122,6 +122,10 @@ def test_without_the_kill_feed_the_map_is_not_checked(tmp_path):
     maps = _maps(("WLW", "Bank"))
     [check] = compare(maps, source, None, None, load_kill_keys(tmp_path / "kills.xlsx"))
     assert check.kill_status is None and "Ler kills e mortes" in check.text()
+    # live de uma tela só (M80 10/12): a caixinha estava marcada, o aviso é o da análise
+    note = "kills não lidos: live de uma tela só (tela cheia)"
+    [check] = compare(maps, source, None, None, load_kill_keys(tmp_path / "kills.xlsx"), note)
+    assert check.kill_status is None and note in check.text() and "caixinha" not in check.text()
 
 
 def test_sheet_and_combined_sheet_get_the_kills_check(tmp_path):

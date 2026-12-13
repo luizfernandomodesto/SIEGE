@@ -3,6 +3,7 @@ dos rounds, 'YOU' por eliminação, leituras gravadas e colunas da planilha."""
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -323,3 +324,91 @@ def test_small_tiles_are_not_read():
     assert KF.roi_gray(np.zeros((233, 417, 3), np.uint8)) is None
     got = KF.roi_gray(np.zeros((350, 626, 3), np.uint8))
     assert got is not None and got[3] == 1.0
+
+
+def test_full_screen_line_is_cropped_at_full_resolution():
+    """Live de uma tela só (M80 10/12): a tela é reduzida para a largura da grade para
+    achar e seguir as linhas, e cada linha também sai recortada da tela cheia, no mesmo
+    lugar (para montar a leitura dessas lives sem o vídeo)."""
+    rng = np.random.default_rng(3)
+    small = cv2.GaussianBlur(rng.integers(0, 255, (60, 200)).astype(np.uint8), (0, 0), 2)
+    tile = cv2.resize(small, (1916, 1076), interpolation=cv2.INTER_CUBIC)
+    tile = np.dstack([tile] * 3)
+    roi, x0, y0, f, full = KF._roi(tile)
+    assert f == pytest.approx(626 / 1916) and full.shape == (int(0.40 * 1076) - int(0.14 * 1076),
+                                                             int(0.99 * 1916) - int(0.45 * 1916))
+    assert KF.roi_gray(tile)[0].shape == roi.shape
+    feed = KF._TileFeed(0, (2, 2, 1916, 1076), [])
+    feed.geo = (544, 110.75, 8.7)
+    for j in range(3):
+        crop = feed._crop((full, f), j, x0, y0)
+        pad = KF.CROP_PAD
+        assert crop.shape == (round((KF.ROW_H + 2 * pad) / f), round((KF.ROW_LEFT + KF.ROW_RIGHT + 2 * pad) / f))
+        ry, rx = int(round(110.75 - j * 8.7 - 6)) - y0 - pad, 544 - KF.ROW_LEFT - x0 - pad
+        want = roi[ry:ry + KF.ROW_H + 2 * pad, rx:rx + KF.ROW_LEFT + KF.ROW_RIGHT + 2 * pad].astype(np.float32)
+        got = cv2.resize(crop, (want.shape[1], want.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32)
+        assert np.corrcoef(got.ravel(), want.ravel())[0, 1] > 0.95
+    # fora do quadro: preto, do mesmo tamanho
+    edge = feed._crop((full[:40], f), 0, x0, y0)
+    assert edge.shape == crop.shape and edge.max() == 0
+
+
+def test_lines_of_a_full_screen_go_to_the_crops_file(tmp_path, monkeypatch):
+    """Os recortes vão das linhas (observações CROP_OBS) para o kills_linhas.npz, com a
+    linha, o segundo, a tela e a posição de cada um; uma análise sem recorte apaga o
+    arquivo de uma análise anterior na mesma pasta."""
+    from r6rounds import readings as R
+
+    obs = [KF.Obs(10 + i / 2, i // 3, [(0.0, False, 0.0, False)] * 5, (0.0, False, 0.0, False)) for i in range(6)]
+    crop = lambda v: np.full((58, 643), v, np.uint8)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    search.lines = [KF.Line(0, 10.0, 6, obs, [crop(1), crop(2)]), KF.Line(0, 20.0, 2, obs[:2], [crop(3)]),
+                    KF.Line(0, 30.0, 2, obs[:2])]
+    got = KF.line_crops(search)
+    assert got["recortes"].shape == (3, 58, 643) and list(got["recortes"][:, 0, 0]) == [1, 2, 3]
+    assert list(got["linha"]) == [0, 0, 1] and list(got["obs"]) == [1, 3, 1]
+    assert list(got["t"]) == [10.5, 11.5, 10.5] and list(got["pos"]) == [0, 1, 0] and list(got["tela"]) == [0, 0, 0]
+    R.save(tmp_path, {"formato": 1, R.KILL_CROPS_KEY: got})
+    back = R.load_kill_crops(tmp_path)
+    assert all(np.array_equal(back[k], got[k]) for k in R.KILL_CROPS_FIELDS)
+    assert "kills_linhas" not in R.load(tmp_path / R.FILE)
+    R.save(tmp_path, {"formato": 1})
+    assert R.load_kill_crops(tmp_path) is None
+    search.lines = search.lines[2:]
+    assert KF.line_crops(search) is None
+
+
+def test_single_screen_live_is_told_apart_from_a_grid():
+    """M80 10/12: uma tela de 1916 px em quase todos os quadros. Numa grade, alguém
+    maximiza uma tela por uns segundos (tela cheia em ~100 de ~75 mil quadros): é grade."""
+    tela = lambda i, w, n: {"tela": i, "retangulo": [0, 0, w, int(w * 9 / 16)], "quadros": n}
+    assert KF.single_screen([tela(0, 1916, 11925)], 1920)
+    grid = [tela(i, 626, 15000) for i in range(5)] + [tela(5, 1916, 104)]
+    assert not KF.single_screen(grid, 1920)
+    assert not KF.single_screen([], 1920) and not KF.single_screen([tela(0, 1916, 10)], 0)
+
+
+def test_full_screen_lines_keep_their_crops_through_calibration(monkeypatch):
+    """Os quadros guardados até a geometria sair (comprimidos) também dão recorte: as
+    linhas do começo da live (o round 1) não ficam sem."""
+    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 6)
+    f = 626 / 1916
+    tile = np.full((1076, 1916, 3), 20, np.uint8)
+    rng = np.random.default_rng(5)
+    for x in range(400, 538, 6):                       # "letras" na linha de baixo do feed
+        if rng.random() < 0.8:
+            a, c = int((113.75 - 4) / f), int(x / f)
+            tile[a:a + int(8 / f), c:c + int(4 / f)] = 255
+    out = []
+    feed = KF._TileFeed(0, (2, 2, 1916, 1076), out)
+    roi, x0, y0, ff, full = KF._roi(tile)
+    for i in range(40):
+        feed.frame(i / 2, roi, x0, y0, int(round(1916 * ff)), (full, ff))
+        if i == 10:
+            assert feed.prof is None and isinstance(feed.buffer[-1][4][0], np.ndarray)
+    assert feed.prof is not None
+    feed.end_segment()
+    assert out and out[0].birth == 0.0 and all(len(ln.crops) == len(KF.CROP_OBS) for ln in out)
+    crop = out[0].crops[0]
+    assert crop.shape == (round((KF.ROW_H + 2 * KF.CROP_PAD) / f), round((KF.ROW_LEFT + KF.ROW_RIGHT + 2 * KF.CROP_PAD) / f))
+    assert crop.max() == 255 and crop.min() == 20

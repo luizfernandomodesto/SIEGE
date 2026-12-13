@@ -1,5 +1,23 @@
 ## Novidades nesta versão
 
+- **Live de uma tela só (a tela de um jogador em tela cheia, sem a grade).** O programa reconhece
+  sozinho esse tipo de live (a maior parte dos quadros vem de uma tela da largura do vídeo): não
+  precisa marcar nada, e a mesma versão continua lendo as lives em grade de 5 telas.
+  - W/L e bans: iguais aos da grade. No M80 10/12 (de uma tela só, na 0.16.1), o W/L bate com o
+    gabarito de kills em todo round em que os 5 nossos morreram, e as telas de revelação deram 8 dos
+    12 bans de cada mapa. Os ícones de ban no HUD ainda não são lidos em tela cheia.
+  - **Kills: saem "não lidos" nessas lives**, com o aviso na janela, em vez de 0 kill e 0 morte em todo
+    round (como saiu no M80 10/12: nenhum dos 18 rounds com gabarito certo). A leitura do feed foi
+    montada com o texto do tamanho de uma tela da grade, e em tela cheia ela não funciona. No
+    gabarito.txt, o mapa sai "kills não lidos: live de uma tela só", e não ERROU.
+  - Para montar essa leitura, cada linha do feed agora sai recortada em resolução cheia no
+    `kills_linhas.npz`, na pasta do vídeo. Rode de novo o M80 10/12 de uma tela só, com "Ler kills e
+    mortes" marcado, e mande a pasta (com esse arquivo): com o gabarito de kills dele (Fortress e
+    Villa, 18 rounds), dá para montar e conferir a leitura sem o vídeo.
+- Nenhum W/L, ban ou kill de live em grade muda.
+
+### Versão 0.16.2
+
 - **Primeiro duelo de junho: o C9 29/06 refeito na 0.16.1 foi de 10 para 17 de 24 certos** (a escolha
   do perfil do HUD na escala certa: as 5 telas agora pegam 5 perfis diferentes, com o passo certo).
   Com as duas regras novas abaixo, chega a **20 de 24**:

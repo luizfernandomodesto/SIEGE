@@ -51,6 +51,16 @@ REF_W = 626
 # certos em vez de 60/60). Os kills precisam da live em 1080p.
 MIN_TILE_W = 560
 SAME_SIZE = 8                 # até essa diferença de largura, a tela é lida como está
+# Live de uma tela só (a tela de um jogador em 1080p, sem a grade): o feed sai 3x maior que
+# numa tela da grade, e os moldes dos nomes são do tamanho da grade. Reduzida para esse
+# tamanho, a leitura errava tudo (M80 10/12: nenhum kill nos 18 rounds com gabarito). Até ela
+# ter leitura própria, os kills não são lidos nela, e cada linha vai recortada em resolução
+# cheia para o kills_linhas.npz (``line_crops``), para montar essa leitura sem o vídeo.
+FULL_SCREEN_W = 0.9           # tela com essa fração da largura do quadro: tela cheia
+FULL_SCREEN_SHARE = 0.5       # tela cheia em pelo menos isso dos quadros lidos: live de uma tela só
+NATIVE_MAX_F = 0.6            # tela reduzida a menos que isso: a linha também é recortada em resolução cheia
+CROP_PAD = 3                  # px (na escala da grade) a mais em volta da linha recortada
+CROP_OBS = (1, 3)             # observações da linha recortadas em resolução cheia (a 1ª ainda pode estar entrando)
 ASPECT, ASPECT_TOL = 16 / 9, 0.04   # tela da grade: 16:9 (caixa mais baixa = perdeu um pedaço)
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
@@ -171,18 +181,24 @@ def roi_gray(tile: np.ndarray) -> tuple[np.ndarray, int, int, float] | None:
     """Região do feed, em cinza (o menor dos 3 canais: branco fica claro, cor
     saturada não), na escala da tela de referência. Devolve (imagem, x0, y0,
     escala): x0/y0 = canto da região em coordenadas da tela de referência."""
+    got = _roi(tile)
+    return None if got is None else got[:4]
+
+
+def _roi(tile: np.ndarray) -> tuple[np.ndarray, int, int, float, np.ndarray] | None:
+    """``roi_gray`` e a mesma região em resolução cheia (antes de reduzir)."""
     h, w = tile.shape[:2]
     if w < MIN_TILE_W:
         return None
     x0, x1 = int(ROI[0] * w), int(ROI[1] * w)
     y0, y1 = int(ROI[2] * h), int(ROI[3] * h)
-    gray = tile[y0:y1, x0:x1].min(axis=2)
+    full = tile[y0:y1, x0:x1].min(axis=2)
     if abs(w - REF_W) <= SAME_SIZE:
-        return gray, x0, y0, 1.0
+        return full, x0, y0, 1.0, full
     f = REF_W / w
-    size = (max(1, int(round(gray.shape[1] * f))), max(1, int(round(gray.shape[0] * f))))
-    gray = cv2.resize(gray, size, interpolation=cv2.INTER_CUBIC if f > 1 else cv2.INTER_AREA)
-    return gray, int(round(x0 * f)), int(round(y0 * f)), f
+    size = (max(1, int(round(full.shape[1] * f))), max(1, int(round(full.shape[0] * f))))
+    gray = cv2.resize(full, size, interpolation=cv2.INTER_CUBIC if f > 1 else cv2.INTER_AREA)
+    return gray, int(round(x0 * f)), int(round(y0 * f)), f, full
 
 
 def lines(roi: np.ndarray, scale: float, x0: int, y0: int) -> list[tuple[int, int, int]]:
@@ -330,6 +346,8 @@ class Line:
     birth: float
     seen: int                   # em quantos quadros
     obs: list[Obs]
+    # recortes da linha em resolução cheia (CROP_OBS), só nas telas reduzidas a menos de NATIVE_MAX_F
+    crops: list[np.ndarray] = field(default_factory=list, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -357,7 +375,7 @@ class _TileFeed:
 
     def __init__(self, index: int, rect: tuple[int, int, int, int], out: list[Line]):
         self.index, self.rect, self.out = index, rect, out
-        self.buffer: list = []          # (t, roi, x0, y0) até a geometria sair; None = fim de trecho
+        self.buffer: list = []          # (t, roi, x0, y0, nativo) até a geometria sair; None = fim de trecho
         self.found: list[tuple[int, int, int]] = []
         self.width = REF_W
         self.right_lines = 0
@@ -370,13 +388,18 @@ class _TileFeed:
         self.frames = 0
 
     # -- calibração
-    def frame(self, t: float, roi: np.ndarray, x0: int, y0: int, width: int) -> None:
+    def frame(self, t: float, roi: np.ndarray, x0: int, y0: int, width: int,
+              native: tuple[np.ndarray, float] | None = None) -> None:
+        """``native`` = (região em resolução cheia, fator de redução) para recortar as linhas."""
         self.frames += 1
         if self.prof is not None:
-            self._track(t, roi, x0, y0)
+            self._track(t, roi, x0, y0, native)
             return
         self.width = width
-        self.buffer.append((t, roi, x0, y0))
+        if native is not None:
+            # guardado comprimido: são até CAL_MAX_FRAMES quadros da tela cheia
+            native = (cv2.imencode(".png", native[0])[1], native[1])
+        self.buffer.append((t, roi, x0, y0, native))
         found = lines(roi, 1.0, x0, y0)
         self.found += found
         self.right_lines += sum(x1 >= 0.8 * width for _, _, x1 in found)
@@ -412,8 +435,11 @@ class _TileFeed:
         for item in buffered:
             if item is None:
                 self._flush()
-            else:
-                self._track(*item)
+                continue
+            t, roi, x0, y0, native = item
+            if native is not None:
+                native = (cv2.imdecode(native[0], cv2.IMREAD_GRAYSCALE), native[1])
+            self._track(t, roi, x0, y0, native)
         return True
 
     def _fit_profile(self, xr: int, yb: float) -> int:
@@ -427,7 +453,7 @@ class _TileFeed:
         linhas e tamanho dos nomes errados), e os nomes saíam trocados (muito "GMZ")."""
         frames = [b for b in self.buffer if b is not None]
         rows = []
-        for t, roi, x0, y0 in frames[::max(1, len(frames) // FIT_FRAMES)]:
+        for t, roi, x0, y0, _ in frames[::max(1, len(frames) // FIT_FRAMES)]:
             a, c = int(round(yb - 6)) - y0, xr - ROW_LEFT - x0
             if a < 0 or c < 0 or a + ROW_H > roi.shape[0] or c + ROW_LEFT + ROW_RIGHT > roi.shape[1]:
                 continue
@@ -469,7 +495,24 @@ class _TileFeed:
             return 0.0
         return float(cv2.matchTemplate(big, core, cv2.TM_CCOEFF_NORMED).max())
 
-    def _track(self, t: float, roi: np.ndarray, x0: int, y0: int) -> None:
+    def _crop(self, native: tuple[np.ndarray, float], j: int, x0: int, y0: int) -> np.ndarray:
+        """A linha ``j`` em resolução cheia, com CROP_PAD em volta (sempre do mesmo tamanho
+        na mesma tela: fora do quadro fica preto)."""
+        full, f = native
+        xr, yb, p = self.geo
+        ry, rx = int(round(yb - j * p - 6)) - y0 - CROP_PAD, xr - ROW_LEFT - x0 - CROP_PAD
+        h = int(round((ROW_H + 2 * CROP_PAD) / f))
+        w = int(round((ROW_LEFT + ROW_RIGHT + 2 * CROP_PAD) / f))
+        a, c = int(round(ry / f)), int(round(rx / f))
+        out = np.zeros((h, w), np.uint8)
+        a0, c0 = max(0, a), max(0, c)
+        a1, c1 = min(full.shape[0], a + h), min(full.shape[1], c + w)
+        if a1 > a0 and c1 > c0:
+            out[a0 - a:a1 - a, c0 - c:c1 - c] = full[a0:a1, c0:c1]
+        return out
+
+    def _track(self, t: float, roi: np.ndarray, x0: int, y0: int,
+               native: tuple[np.ndarray, float] | None = None) -> None:
         reg = self._region(roi, x0, y0)
         if reg is None:
             return
@@ -500,11 +543,13 @@ class _TileFeed:
             e.update(core=core, big=big, pos=j, last=t)
             e["seen"] += 1
             if len(e["obs"]) < KEEP_OBS:
+                if native is not None and len(e["obs"]) in CROP_OBS:
+                    e["crops"].append(self._crop(native, j, x0, y0))
                 e["obs"].append((t, j, r.copy()))
         for a, (j, r, core, big) in enumerate(rows):
             if a not in used_r and j <= 1:
                 self.active.append({"birth": t, "pos": j, "core": core, "big": big, "last": t, "seen": 1,
-                                    "obs": [(t, j, r.copy())]})
+                                    "obs": [(t, j, r.copy())], "crops": []})
         keep = []
         for e in self.active:
             if t - e["last"] <= MAX_GAP_S:
@@ -525,7 +570,7 @@ class _TileFeed:
         for t, j, r in e["obs"]:
             names, you = obs_scores(r, self.prof)
             obs.append(Obs(t, j, names, you))
-        self.out.append(Line(self.index, e["birth"], e["seen"], obs))
+        self.out.append(Line(self.index, e["birth"], e["seen"], obs, e["crops"]))
 
     def info(self) -> dict:
         x, y, w, h = self.rect
@@ -554,6 +599,7 @@ class KillFeedSearch:
         self.lines: list[Line] = []
         self.seconds = 0.0
         self.video_s = 0.0
+        self.frame_w = 0
 
     def _feed(self, rect) -> _TileFeed | None:
         """A tela (posição na grade) dessa caixa. A caixa achada no quadro varia uns
@@ -581,16 +627,17 @@ class KillFeedSearch:
                 for t, frame in iter_frames(self.path, FPS, start=lo, end=hi, max_height=self.max_height):
                     if tracker is None:
                         tracker = self.make_tracker(frame)
+                        self.frame_w = frame.shape[1]
                     for tile in tracker.update(frame):
                         feed = self._feed(tile.rect)
                         if feed is None:
                             continue
                         x, y, w, h = feed.rect
-                        got = roi_gray(frame[y:y + h, x:x + w])
+                        got = _roi(frame[y:y + h, x:x + w])
                         if got is None:
                             continue
-                        roi, x0, y0, f = got
-                        feed.frame(t, roi, x0, y0, int(round(w * f)))
+                        roi, x0, y0, f, full = got
+                        feed.frame(t, roi, x0, y0, int(round(w * f)), (full, f) if f < NATIVE_MAX_F else None)
                     if self.on_progress is not None:
                         self.on_progress(min(100.0, 100 * (done + t - lo) / total), "kills")
                 for feed in self.feeds:
@@ -893,6 +940,41 @@ def to_readings(search: KillFeedSearch) -> dict:
     # telas pequenas demais (outra grade) não têm quadro lido: não entram
     return {"telas": [f.info() for f in search.feeds if f.frames],
             "linhas": [ln.to_dict() for ln in search.lines]}
+
+
+def single_screen(telas: list[dict], frame_w: int) -> bool:
+    """Live de uma tela só: a maior parte dos quadros lidos é de uma tela da largura do
+    quadro inteiro (numa grade, a tela cheia só aparece de passagem, quando alguém
+    maximiza uma tela por uns segundos)."""
+    total = sum(t["quadros"] for t in telas)
+    full = sum(t["quadros"] for t in telas if frame_w and t["retangulo"][2] >= FULL_SCREEN_W * frame_w)
+    return total > 0 and full >= FULL_SCREEN_SHARE * total
+
+
+def line_crops(search: KillFeedSearch) -> dict | None:
+    """Os recortes em resolução cheia das linhas (``Line.crops``) para o kills_linhas.npz:
+    ``recortes`` (n, h, w), e de cada um a ``linha`` (índice em "linhas" do leituras.json.gz),
+    ``obs`` (qual observação da linha), ``t``, ``tela`` e ``pos``. Telas de tamanhos
+    diferentes têm recortes de tamanhos diferentes: vai o tamanho da tela com mais recortes.
+    None se não há recorte."""
+    items = []
+    for i, ln in enumerate(search.lines):
+        for k, crop in zip(CROP_OBS, ln.crops):
+            o = ln.obs[k]
+            items.append((crop, i, k, o.t, ln.tile, o.pos))
+    if not items:
+        return None
+    shapes: dict[tuple, int] = {}
+    for it in items:
+        shapes[it[0].shape] = shapes.get(it[0].shape, 0) + 1
+    shape = max(shapes, key=shapes.get)
+    items = [it for it in items if it[0].shape == shape]
+    return {"recortes": np.stack([it[0] for it in items]).astype(np.uint8),
+            "linha": np.array([it[1] for it in items], np.int32),
+            "obs": np.array([it[2] for it in items], np.int32),
+            "t": np.array([it[3] for it in items], np.float64),
+            "tela": np.array([it[4] for it in items], np.int32),
+            "pos": np.array([it[5] for it in items], np.int32)}
 
 
 def from_readings(data: dict) -> list[Line]:

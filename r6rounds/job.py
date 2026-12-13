@@ -123,7 +123,7 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
     keys, ban_keys, kill_keys = combine(files)
     if not files:
         return None, None, None
-    result.checks = compare(result.maps, result.source, keys, ban_keys, kill_keys)
+    result.checks = compare(result.maps, result.source, keys, ban_keys, kill_keys, result.kills_note)
     text = checks_text(result.checks)
     log("Gabarito:\n  " + text.replace("\n", "\n  "))
     listed = "".join(f"Planilha de gabarito: {f.path} ({f.kind})\n" for f in files)

@@ -171,6 +171,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    delas, o Chalet do C9 6/29 (junho, gabarito só do primeiro duelo: 10 de 12).
    Lives antigas (maio), com outro visual do feed e tags diferentes nos nomes
    (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.
+   **Live de uma tela só** (a tela de um jogador em tela cheia, sem a grade): o
+   programa reconhece sozinha (a maior parte dos quadros é de uma tela da largura
+   do vídeo), sem caixinha para marcar. A leitura do feed ainda é só para a grade
+   (os moldes dos nomes são do tamanho de uma tela da grade; no M80 10/12, de uma
+   tela só, nenhum kill dos 18 rounds com gabarito saía certo): nessa live os
+   kills saem **não lidos** (colunas vazias, com o aviso na janela), em vez de 0
+   kill e 0 morte em todo round, e cada linha do feed vai recortada em resolução
+   cheia no `kills_linhas.npz`, para montar a leitura dessas lives sem o vídeo.
 
 **Mapa repetido é a mesma partida.** Nunca há mapa repetido num vídeo; se o
 mesmo mapa aparece de novo é um **remake**: os rounds de antes continuam valendo
@@ -565,6 +573,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `banners/` | Recorte do banner de cada round |
 | `bans/` | O que o programa viu atrás dos bans: `leitura.txt` (uma linha por escolha de operador examinada: tamanho das telas, o quanto o HUD pareceu com o de referência, quantas leituras; e uma por tela de revelação lida) e fotos do vídeo inteiro nas 2 primeiras escolhas de operador de cada tempo, mais uma foto de cada tela de revelação (`revelacao_...jpg`). Se os bans de uma live falharem, mande o zip com esta pasta |
 | `leituras.json.gz` | O que a análise leu (cada banner, placar, lobby e ícone de ban). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
+| `kills_linhas.npz` | Só nas lives de uma tela só, com "Ler kills e mortes": cada linha do kill feed recortada da tela cheia em resolução cheia (2 recortes por linha, uns 3,5 KB cada; uns 4 MB por live), com o segundo, a tela e a linha do `leituras.json.gz` de cada recorte. Com ele dá para montar a leitura do feed dessas lives sem o vídeo. Mande junto com a pasta |
 | `bans_icones.npz` | O recorte do bloco de bans de cada leitura dos ícones (em cinza, só as 6 vagas; uns 1,5 KB por leitura, 2 a 4 MB por live). Com ele dá para testar moldes novos dos ícones na live inteira sem o vídeo: um molde só entra numa versão se não piorar nenhuma live gravada. Mande junto com a pasta quando conferir os bans |
 | `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 

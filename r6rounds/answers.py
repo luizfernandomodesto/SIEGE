@@ -912,10 +912,10 @@ def round_kills(match) -> dict[int, tuple | None]:
 
 
 def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] | None = None,
-            kill_keys: list[KillKey] | None = None) -> list[MapCheck]:
+            kill_keys: list[KillKey] | None = None, kills_note: str | None = None) -> list[MapCheck]:
     """Confere cada mapa do vídeo com o gabarito da mesma partida (data + mapa; adversário desempata):
     o W/L com ``keys``, os bans com ``ban_keys`` e os kills e o primeiro duelo com ``kill_keys``
-    (None = planilha não escolhida)."""
+    (None = planilha não escolhida). ``kills_note``: por que a análise não leu os kills."""
     from .report import opponent_name
 
     opponent = opponent_name(source.title) if source is not None else ""
@@ -949,7 +949,7 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
             if check.kill_key is not None:
                 ours = round_kills(match)
                 if all(v is None for v in ours.values()):
-                    check.kill_note = "os kills não foram lidos nesta análise (caixinha \"Ler kills e mortes\")"
+                    check.kill_note = kills_note or "os kills não foram lidos nesta análise (caixinha \"Ler kills e mortes\")"
                 else:
                     check.kill_marks, check.op_marks, check.kill_differences = kill_marks(check.kill_key, ours)
         checks.append(check)
