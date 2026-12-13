@@ -308,3 +308,54 @@ def test_any_number_of_answer_files_each_recognized(tmp_path, monkeypatch):
         assert app._keys()[0] is None
     finally:
         root.destroy()
+
+
+def test_short_window_shrinks_the_video_list_not_the_results(tmp_path, monkeypatch):
+    """Diminuindo a altura da janela, a lista de vídeos encolhe primeiro (e rola), não os
+    resultados; os avisos entre parênteses óbvios saíram; o sol/lua tem a altura do
+    "Verificar atualização"."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        for i in range(26):
+            app.add_row(f"https://www.youtube.com/live/video{i}")
+
+        def at(height):
+            root.geometry(f"1087x{height}")
+            for _ in range(5):
+                root.update()
+            return app.table_canvas.winfo_height(), app.results_canvas.winfo_height()
+
+        table_tall, results_tall = at(1400)
+        table_short, results_short = at(850)
+        assert table_short < table_tall / 2 and app.table_scroll.winfo_ismapped()
+        # os resultados continuam com (quase) a altura deles; sobrando altura, ficam com ela toda
+        assert results_short >= 0.85 * int(app.results_canvas.cget("height")) and results_tall > results_short
+        assert table_short >= app._row_height()                  # sobram umas 2 linhas, que rolam
+        assert at(1400) == (table_tall, results_tall)          # crescendo de novo, volta ao que era
+
+        def texts(widget):
+            out = []
+            for w in widget.winfo_children():
+                try:
+                    out.append(str(w.cget("text")))
+                except tk.TclError:
+                    pass
+                out += texts(w)
+            return out
+
+        shown = " ".join(texts(root))
+        for gone in ("Cole os links", "um link por linha", "ex.: julho", "leve: demora", "quantas quiser"):
+            assert gone not in shown
+        theme, update = app.theme_button, app.update_button
+        assert (theme.winfo_rooty(), theme.winfo_height()) == (update.winfo_rooty(), update.winfo_height())
+    finally:
+        root.destroy()

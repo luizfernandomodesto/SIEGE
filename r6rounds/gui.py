@@ -16,6 +16,7 @@ from pathlib import Path
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import font as tkfont
 
 from . import __version__, effort, theme
 from .tools import FROZEN, IS_WINDOWS
@@ -133,25 +134,26 @@ class App:
         main.columnconfigure(0, weight=1)
 
         header = ttk.Frame(main)
-        header.grid(row=0, column=0, sticky="ew")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         header.columnconfigure(0, weight=1)
         ttk.Label(header, text="R6 Rounds", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+        # Os dois botões num quadro só, esticados na altura dele: ficam alinhados em cima e embaixo.
+        top_buttons = ttk.Frame(header)
+        top_buttons.grid(row=0, column=1, sticky="e")
         # Modo escuro: lua no modo claro, sol no escuro.
-        self.theme_button = ttk.Button(header, style="Icon.TButton", compound="image", command=self.toggle_theme,
+        self.theme_button = ttk.Button(top_buttons, style="Icon.TButton", compound="image", command=self.toggle_theme,
                                        takefocus=False)
-        self.theme_button.grid(row=0, column=1, sticky="e", padx=(0, 8))
+        self.theme_button.pack(side="left", fill="y", padx=(0, 8))
         Tooltip(self.theme_button, lambda: "Modo claro" if self.dark else "Modo escuro", self)
-        self.update_button = ttk.Button(header, text="Verificar atualização",
+        self.update_button = ttk.Button(top_buttons, text="Verificar atualização",
                                         command=lambda: self.check_updates(manual=True))
-        self.update_button.grid(row=0, column=2, sticky="e")
-        ttk.Label(main, text="Cole os links das lives (grade do Discord ou POV). Use o + para pôr mais vídeos "
-                             "na fila; eles são analisados um depois do outro.",
-                  style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 10))
+        self.update_button.pack(side="left", fill="y")
 
         # ---- fila (tabela) ----
-        table_box = ttk.LabelFrame(main, text="Fila de vídeos", padding=(10, 6))
-        table_box.grid(row=2, column=0, sticky="ew")
+        table_box = self.table_box = ttk.LabelFrame(main, text="Fila de vídeos", padding=(10, 6))
+        table_box.grid(row=2, column=0, sticky="nsew")
         table_box.columnconfigure(0, weight=1)
+        table_box.rowconfigure(1, weight=1)       # janela baixa: a lista de vídeos encolhe e rola
         # Nome do conjunto: os resultados de todos os vídeos da fila vão para resultados\<nome>.
         set_row = ttk.Frame(table_box)
         set_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
@@ -160,9 +162,6 @@ class App:
         self.claimed_set: str | None = None       # conjunto reservado por esta sessão do programa
         self.set_entry = ttk.Entry(set_row, textvariable=self.set_name, width=28)
         self.set_entry.pack(side="left", padx=(6, 8))
-        ttk.Label(set_row, text="(ex.: julho; os resultados destes vídeos ficam juntos em resultados\\<nome>. "
-                                "Nome repetido não é aceito. Em branco: direto em resultados)",
-                  style="Muted.TLabel").pack(side="left")
         # A tabela fica dentro de uma área com rolagem: com muitos vídeos (planilha
         # importada) ela não empurra o resto da janela para fora da tela.
         self.table_canvas = tk.Canvas(table_box, highlightthickness=0, height=60)
@@ -171,10 +170,13 @@ class App:
         self.table.columnconfigure(1, weight=1)
         table_window = self.table_canvas.create_window((0, 0), window=self.table, anchor="nw")
         self.table.bind("<Configure>", lambda _e: self._fit_table())
-        self.table_canvas.bind("<Configure>",
-                               lambda e: self.table_canvas.itemconfigure(table_window, width=e.width))
+        def table_resized(e):
+            self.table_canvas.itemconfigure(table_window, width=e.width)
+            self._table_scrollbar()
+
+        self.table_canvas.bind("<Configure>", table_resized)
         self.table_canvas.configure(yscrollcommand=self.table_scroll.set)
-        self.table_canvas.grid(row=1, column=0, sticky="ew")
+        self.table_canvas.grid(row=1, column=0, sticky="nsew")
         self.table_scroll.grid(row=1, column=1, sticky="ns")
         self.table_scroll.grid_remove()
         for col, (text, width) in enumerate([("#", 3), ("Link do YouTube ou arquivo", 0), ("", 0),
@@ -186,8 +188,6 @@ class App:
         self.add_button.pack(side="left")
         ttk.Button(table_buttons, text="Importar planilha...", command=self.import_spreadsheet).pack(
             side="left", padx=(8, 0))
-        ttk.Label(table_buttons, text="(um link por linha; vídeo repetido entra uma vez só)",
-                  style="Muted.TLabel").pack(side="left", padx=(8, 0))
         self.add_row(cfg.get("last_link", "") if cfg.get("last_link") else "")
 
         # ---- opções (valem para a fila toda) ----
@@ -230,8 +230,6 @@ class App:
                                   state="readonly", width=30)
         effort_box.pack(side="left", padx=(4, 8))
         self.comboboxes.append(effort_box)
-        ttk.Label(load, text="(leve: demora mais, mas deixa o processador e a placa de vídeo folgados; "
-                             "o resultado é o mesmo)", style="Muted.TLabel").pack(side="left")
         # Gabaritos (W/L, bans e/ou kills, quantas planilhas quiser): só para conferir DEPOIS da análise.
         answers = ttk.Frame(form)
         answers.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
@@ -243,9 +241,6 @@ class App:
         ttk.Button(answer_buttons, text="Adicionar planilhas...", command=self.pick_answers).pack(side="left")
         ttk.Button(answer_buttons, text="Tirar todas", command=lambda: self.set_answers([])).pack(side="left",
                                                                                                  padx=(4, 0))
-        ttk.Label(answer_buttons, text="(W/L, bans e/ou kills, quantas quiser: o tipo de cada uma é reconhecido sozinho; "
-                                       "confere ACERTOU/ERROU depois de cada vídeo, não é usada na análise)",
-                  style="Muted.TLabel", wraplength=330, justify="left").pack(side="left", padx=(8, 0))
         self.answers_files: list[str] = _config_answers(cfg)
         self.answer_kinds: dict[str, str] = {}
         self._show_answers()
@@ -272,11 +267,15 @@ class App:
         self.log_box.configure(yscrollcommand=log_scroll.set)
         self.log_box.grid(row=0, column=0, sticky="nsew")
         log_scroll.grid(row=0, column=1, sticky="ns")
+        # janela baixa: o log encolhe até 2 linhas (depois da fila, antes dos resultados)
+        self.log_min = 2 * tkfont.Font(root=root, font=self.log_box.cget("font")).metrics("linespace") + 10
 
         # ---- resultados (rolável, um bloco por vídeo) ----
         results_box = ttk.LabelFrame(main, text="Resultados", padding=(8, 6))
         results_box.grid(row=7, column=0, sticky="nsew")
-        main.rowconfigure(7, weight=1)
+        self.main = main
+        main.bind("<Configure>", lambda _e: self._fit_rows())
+        self._fit_rows()
         results_box.columnconfigure(0, weight=1)
         results_box.rowconfigure(1, weight=1)
         overall = ttk.Frame(results_box)
@@ -285,7 +284,7 @@ class App:
         ttk.Button(overall, text="Copiar planilha geral", command=self.copy_combined).pack(side="left", padx=(8, 0))
         ttk.Label(overall, text="(todos os vídeos do conjunto, ou de todos os resultados se não houver conjunto, "
                                 "da data mais antiga para a mais nova)", style="Muted.TLabel").pack(side="left", padx=(8, 0))
-        canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0, height=90 if small_screen else 180)
+        canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0, height=130 if small_screen else 260)
         scroll = ttk.Scrollbar(results_box, orient="vertical", command=canvas.yview)
         self.results = ttk.Frame(canvas)
         self.results.columnconfigure(0, weight=1)
@@ -378,15 +377,35 @@ class App:
         """Altura da área da fila: a tabela inteira até ~8 vídeos; mais que isso, rola."""
         self.table_canvas.configure(scrollregion=self.table_canvas.bbox("all"))
         needed = self.table.winfo_reqheight()
-        row_h = max((w.winfo_reqheight() for r in self.rows[:1] for w in r.widgets), default=26) + 4
+        row_h = self._row_height()
         limit = int(row_h * (TABLE_VISIBLE_ROWS + 0.8))
         limit = min(limit, max(int(row_h * 3.8), int(self.root.winfo_screenheight() * 0.3)))   # tela pequena
         self.table_canvas.configure(height=min(needed, limit))
-        if needed > limit:
+        self._table_scrollbar()
+
+    def _row_height(self) -> int:
+        return max((w.winfo_reqheight() for r in self.rows[:1] for w in r.widgets), default=26) + 4
+
+    def _table_scrollbar(self) -> None:
+        """Barra de rolagem da fila quando a tabela não cabe: por ter muitos vídeos, ou porque a
+        janela ficou baixa e a fila encolheu (``_fit_rows``)."""
+        shown = self.table_canvas.winfo_height() if self.table_canvas.winfo_ismapped() else 0
+        room = shown if shown > 1 else int(self.table_canvas.cget("height"))
+        if self.table.winfo_reqheight() > room + 1:
             self.table_scroll.grid()
         else:
             self.table_scroll.grid_remove()
             self.table_canvas.yview_moveto(0)
+
+    def _fit_rows(self) -> None:
+        """Quem cresce e quem encolhe com a altura da janela. Sobrando altura, vai toda para os
+        resultados. Faltando, sai primeiro da lista de vídeos (até umas 2 linhas, que rolam): o
+        que importa ver são os resultados, não os links. Só depois os resultados encolhem."""
+        short = self.main.winfo_height() > 1 and self.main.winfo_height() < self.main.winfo_reqheight()
+        keep = self.table_box.winfo_reqheight() - self.table_canvas.winfo_reqheight() + int(self._row_height() * 1.8)
+        self.main.rowconfigure(2, weight=100 if short else 0, minsize=keep if short else 0)
+        self.main.rowconfigure(6, weight=10 if short else 0, minsize=self.log_min if short else 0)
+        self.main.rowconfigure(7, weight=1)
 
     def _on_wheel(self, event) -> None:
         """Roda do mouse: rola a área com rolagem (fila ou resultados) que está embaixo do mouse."""

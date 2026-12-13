@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Janela mais limpa:** saíram os avisos entre parênteses que já eram óbvios: o texto embaixo do
+  título, o do "Nome do conjunto", o "(um link por linha...)" da fila, o do "Uso do computador" e o
+  dos gabaritos. O botão do sol/lua agora fica alinhado com o "Verificar atualização".
+- **Janela baixa: quem encolhe é a lista de vídeos, não os resultados.** Diminuindo a altura da
+  janela, a lista de vídeos encolhe primeiro (até umas 2 linhas, com barra de rolagem), depois o
+  log, e só então os resultados. Sobrando altura, ela vai toda para os resultados, que também
+  começam maiores.
+- Nenhum resultado de análise muda (é só a janela).
+
+### Versão 0.16.3
+
 - **Live de uma tela só (a tela de um jogador em tela cheia, sem a grade).** O programa reconhece
   sozinho esse tipo de live (a maior parte dos quadros vem de uma tela da largura do vídeo): não
   precisa marcar nada, e a mesma versão continua lendo as lives em grade de 5 telas.
