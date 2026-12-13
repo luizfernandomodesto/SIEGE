@@ -1117,7 +1117,7 @@ class App:
                                                                                 pady=(2, 0))
 
     def show_result(self, row: QueueRow, result) -> None:
-        from .report import SHEET_FILE, kills_tsv, score_line, sheet_text, sheet_tsv
+        from .report import SHEET_FILE, kills_tsv, names_tsv, score_line, sheet_text, sheet_tsv
 
         if self.results_hint is not None:
             self.results_hint.destroy()
@@ -1182,16 +1182,26 @@ class App:
                                                  "observação, gabarito, os 12 bans e o gabarito dos bans).")
                        ).pack(side="left", padx=(8, 0))
         if any(ev.kills is not None for m in result.maps for ev in m.rounds):
-            ttk.Button(buttons, text="Copiar kills (colunas I a AF)",
+            # numa fileira própria: na largura mínima da janela não cabem todos numa só
+            kill_buttons = ttk.Frame(box)
+            kill_buttons.grid(row=len(result.maps) + first + 1, column=0, columnspan=copy_col + 1, sticky="w",
+                              pady=(6, 0))
+            ttk.Button(kill_buttons, text="Copiar kills (colunas I a AF)",
                        command=lambda: self.copy(kills_tsv(result.maps),
                                                  "Copiado! Na planilha de kills, clique na coluna I do round 1 e cole "
                                                  "(Ctrl+V): preenche de I a AF, uma linha por round (Kills e Died de "
                                                  "cada jogador; 1vX, OP e Objetivo vão vazias).")
+                       ).pack(side="left")
+            ttk.Button(kill_buttons, text="Copiar Nome (coluna D)",
+                       command=lambda: self.copy(names_tsv(result.maps),
+                                                 "Copiado! Na planilha de kills, clique na coluna D (Nome) do round 1 e "
+                                                 "cole (Ctrl+V): o jogador do primeiro duelo de cada round, uma linha "
+                                                 "por round (vazio onde não foi lido).")
                        ).pack(side="left", padx=(8, 0))
         kills_note = getattr(result, "kills_note", None)
         if kills_note:
             ttk.Label(box, text=f"Kills: {kills_note}", style="Muted.TLabel", wraplength=760, justify="left").grid(
-                row=len(result.maps) + first + 2, column=0, columnspan=copy_col + 1, sticky="w", pady=(4, 0))
+                row=len(result.maps) + first + 3, column=0, columnspan=copy_col + 1, sticky="w", pady=(4, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
             ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",
                       style="Muted.TLabel").pack(side="left", padx=(12, 0))
@@ -1204,7 +1214,7 @@ class App:
             # outra planilha foi conferida: só esta ficou de fora
             head = "Uma planilha de gabarito não foi lida" if result.checks else "Gabarito NÃO conferido"
             ttk.Label(box, text=f"{head}: {problem}", style="Miss.TLabel", wraplength=760,
-                      justify="left").grid(row=len(result.maps) + first + 1, column=0, columnspan=copy_col + 1, sticky="w",
+                      justify="left").grid(row=len(result.maps) + first + 2, column=0, columnspan=copy_col + 1, sticky="w",
                                            pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
 

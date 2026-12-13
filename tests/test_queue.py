@@ -250,6 +250,7 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         assert (row.result.out_dir / "gabarito.txt").exists()
         # round com kills lidos: botão para copiar as colunas I a AF; e o aviso de por que faltou algum
         assert "Copiar kills (colunas I a AF)" in texts and "Kills: kills não lidos no mapa 2 (teste)" in texts
+        assert "Copiar Nome (coluna D)" in texts         # o jogador do primeiro duelo, para a coluna D
         # com a planilha de kills também: colunas Kills (✔ no round 1, o único do gabarito) e OP
         # (✘: o gabarito diz Atom OPK, e o round de teste não tem linha do feed)
         kills = ["Team Name;Round Number;Nome;Map;Date;OPK OR OPD;" + ";".join(

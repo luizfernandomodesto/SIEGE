@@ -305,6 +305,13 @@ def kills_tsv(maps: list[MatchMap]) -> str:
     return "\n".join("\t".join(kills_paste_values(row)) for row in sheet_rows(maps))
 
 
+def names_tsv(maps: list[MatchMap]) -> str:
+    """O jogador do primeiro duelo de cada round ("Gomez" para o GMZ; vazio se não foi lido),
+    um por linha, na mesma ordem do ``kills_tsv``: para colar na coluna D (Nome) da planilha do
+    analista."""
+    return "\n".join(row.op_name for row in sheet_rows(maps))
+
+
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None) -> None:
     """Planilha do Excel (.xlsx), uma linha por round (colunas em SHEET_COLUMNS), sem biblioteca extra."""
     _write_xlsx(sheet_rows(maps, source, checks), path)

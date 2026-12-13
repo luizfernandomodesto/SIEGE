@@ -14,6 +14,9 @@
     `kills_linhas.npz`, na pasta do vídeo. Rode de novo o M80 10/12 de uma tela só, com "Ler kills e
     mortes" marcado, e mande a pasta (com esse arquivo): com o gabarito de kills dele (Fortress e
     Villa, 18 rounds), dá para montar e conferir a leitura sem o vídeo.
+- **Botão "Copiar Nome (coluna D)"** na janela, ao lado do "Copiar kills (colunas I a AF)": copia o
+  jogador do primeiro duelo de cada round (o GMZ sai "Gomez"), um por linha, nas mesmas linhas do
+  "Copiar kills". Na planilha de kills, clique na coluna D (Nome) do round 1 e cole (Ctrl+V).
 - Nenhum W/L, ban ou kill de live em grade muda.
 
 ### Versão 0.16.2

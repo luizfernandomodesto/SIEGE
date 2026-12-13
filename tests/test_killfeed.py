@@ -186,7 +186,7 @@ def test_replay_reads_the_kills(tmp_path):
 
 
 def test_sheet_has_kills_and_died_per_player(tmp_path):
-    from r6rounds.report import KILL_TITLES, SHEET_HEADER, kills_tsv, read_sheet, sheet_rows, write_sheet
+    from r6rounds.report import KILL_TITLES, SHEET_HEADER, kills_tsv, names_tsv, read_sheet, sheet_rows, write_sheet
 
     assert KILL_TITLES[:4] == ("Atom Kills", "Atom Died", "GMZ Kills", "GMZ Died")
     assert SHEET_HEADER[-14:] == KILL_TITLES + ("Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP")
@@ -204,6 +204,8 @@ def test_sheet_has_kills_and_died_per_player(tmp_path):
     assert first.split("\t") == ["2", "", "", "FALSE", "", "", "", "", "TRUE", "", "", "", "", "FALSE", "",
                                   "", "", "", "FALSE", "", "", "", "", "TRUE"]
     assert second.split("\t") == [""] * 24
+    # coluna D (Nome) da planilha do analista, nas mesmas linhas
+    assert names_tsv([match]).split("\n") == ["Gomez", ""]
     path = tmp_path / "planilha.xlsx"
     write_sheet([match], path)
     again = read_sheet(path)
