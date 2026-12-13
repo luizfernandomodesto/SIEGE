@@ -283,6 +283,18 @@ que se atualiza sozinha: numa planilha nova, uma aba para cada gabarito, com
 cópia. Ela acompanha a oficial com alguns minutos de atraso; a oficial continua
 fechada.
 
+**A planilha única (abas "(Scrim) Homepage" e "Dados das Taticas").** Um link só
+traz os três gabaritos: W/L, kills e primeiro duelo da "Dados das Taticas" (um
+round por linha) e os bans da tabela de mapas da "(Scrim) Homepage" (título
+DAY | TEAM | MAP | ... | 100T BANS | ENEMY BANS ..., com as siglas nas colunas
+ocultas: do ataque, nossos bans de defensores e os deles de atacantes; da defesa,
+nossos de atacantes e os deles de defensores). As colunas "Ban 1 Nosso"... da
+"Dados das Taticas" não são usadas, nem os links de VOD da planilha: os vídeos da
+fila continuam vindo do que você cola ou importa. Conferido com as planilhas
+antigas: bans iguais em 364 de 369 mapas (os outros 5 foram corrigidos na
+planilha nova), kills e primeiro duelo iguais em todos os rounds que as antigas
+tinham.
+
 - **W/L**: um round por linha, Team Name | Round Number | Mapa | W OR L | Date
   (os títulos podem estar em qualquer ordem, e em português também).
 - **Bans**: um mapa por linha, DAY | TEAM | MAP e, a partir da primeira coluna
@@ -290,7 +302,10 @@ fechada.
   atacantes, nossos 3 de atacantes e os 3 deles de defensores, seja qual for o
   lado em que se começou (a mesma ordem das colunas de bans do programa).
   Maiúsculas e minúsculas tanto faz; `-` = não baniu; `?` ou em branco = não
-  conferido.
+  conferido. Pode haver colunas entre os grupos (o placar de cada lado) e colunas
+  vazias entre os bans (a dos ícones): cada título com "BANS" vale até o próximo
+  título, e contam as colunas dele que têm sigla. Tabela com número do round (um
+  round por linha) nunca é lida como gabarito de bans.
 - **Kills** (a aba "Dados das Taticas"): um round por linha, Team Name | Round
   Number | Nome | Map | Date | OPK OR OPD e, para cada jogador, Kills | 1vX | OP |
   Died | Objetivo (Atom, GMZ, Hotancold, Spiritz, Kason; colunas I a AF). Nome e
@@ -299,7 +314,10 @@ fechada.
   mapas que têm algum kill ou morte marcado (as linhas ainda não assistidas vêm
   com as caixinhas desmarcadas), e o primeiro duelo, nos rounds com OPK ou OPD
   ("Not in the VOD" e "Not Played" ficam de fora). Só confere os vídeos
-  analisados com "Ler kills e mortes".
+  analisados com "Ler kills e mortes". As colunas são achadas pelos títulos, em
+  qualquer ordem (OP antes de Died, 1vX no fim...). Round em que o primeiro duelo
+  não fecha com os kills (OPK de quem não tem kill, OPD de quem não morreu) está
+  com os kills pela metade: só o primeiro duelo dele é conferido.
 
 Depois de cada vídeo, o programa procura a mesma partida: mesmo mapa, mesmo
 adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" acha

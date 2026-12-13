@@ -11,6 +11,23 @@
   - A planilha oficial pode continuar fechada: use uma cópia com IMPORTRANGE só das abas de gabarito
     (passo a passo no README) e compartilhe por link só a cópia.
   - Como sempre, a planilha só é lida depois da análise, para conferir.
+- **A planilha única de gabaritos.** O link da planilha com as abas "(Scrim) Homepage" e "Dados das
+  Taticas" traz os três gabaritos de uma vez.
+  - W/L, kills e primeiro duelo vêm da "Dados das Taticas" (o OP agora fica entre Kills e Died, e o
+    1vX no fim: as colunas são achadas pelos títulos).
+  - Os bans vêm da tabela de mapas da Homepage, das colunas ocultas com as siglas (as do lado têm o
+    ícone e saem vazias). Antes, essa tabela saía com um ban sim, outro não, e as colunas "Ban 1
+    Nosso"... da "Dados das Taticas" (todas #REF!) viravam milhares de "mapas" de bans; agora elas
+    são ignoradas.
+  - Conferido com as planilhas antigas: bans iguais em 364 de 369 mapas (os outros 5 foram corrigidos
+    na nova: Packer 8/19 Villa, Maxouou 10/26 e Zakkilla, agora 7/16); kills e primeiro duelo iguais
+    em todos os rounds que as antigas tinham.
+  - W/L conferido com as 87 lives dos testes: 233 mapas iguais.
+  - Nas lives de maio, muitos rounds têm as mortes marcadas e os kills ainda não (o jogador do OPK
+    sem nenhum kill). Round assim fica fora da conferência dos kills; o primeiro duelo dele continua
+    sendo conferido.
+  - Os links de VOD da planilha não são usados.
+- A planilha de gabaritos é lida de novo só quando muda (a planilha inteira leva alguns segundos).
 - **Modo escuro: caixa de marcar com ✓.** No modo escuro, as caixas ("Apagar o vídeo baixado", "Ler
   kills e mortes") apareciam marcadas com um X. Agora são o mesmo quadradinho com ✓ do modo claro.
 - Nenhum resultado de análise muda.

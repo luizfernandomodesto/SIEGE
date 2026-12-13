@@ -414,18 +414,44 @@ class BanKey:
         return f"{self.opponent or '?'}, {self.date.isoformat()}, {self.map_name}"
 
 
-def _ban_header(row: list[str]) -> dict[str, int] | None:
-    found: dict[str, int] = {}
+def _ban_header(row: list[str]) -> dict | None:
+    """Títulos de uma tabela de bans: dia, time, mapa e os títulos com "ban" (``groups``).
+    Tabela com número do round é de um round por linha: as colunas "Ban 1 Nosso"... de lá
+    não são o gabarito dos bans (na planilha do analista, ficam com #REF!)."""
+    found: dict = {}
+    groups: list[int] = []
     for i, cell in enumerate(row):
         key = _plain(cell)
+        if key in _KILL_COLUMNS["round"]:
+            return None
         for field_name, options in _BAN_COLUMNS.items():
             if field_name not in found and key in options:
                 found[field_name] = i
                 break
         else:
-            if "bans" not in found and "ban" in key:
-                found["bans"] = i
-    return found if {"date", "map", "bans"} <= set(found) else None
+            if "ban" in key:
+                groups.append(i)
+    if not groups or not {"date", "map"} <= set(found):
+        return None
+    found["groups"] = groups
+    return found
+
+
+def _ban_columns(header: list[str], groups: list[int], body: list[list[str]]) -> list[int]:
+    """As 12 colunas com as siglas dos bans.
+
+    Cada título com "ban" ("100T BANS", "ENEMY BANS"...) vale até o próximo título; dentro
+    dele, as colunas com alguma sigla, na ordem. Na planilha do Google, cada ban ocupa duas
+    colunas (a sigla, numa coluna oculta, e o ícone, que sai vazio) e há colunas de placar
+    entre os lados: os quatro grupos dão as 12 colunas. Se não der 12, vale o modelo antigo:
+    as 12 colunas seguidas a partir do primeiro título com "ban"."""
+    width = max([len(header)] + [len(r) for r in body])
+    filled = {i for r in body for i, c in enumerate(r) if c.strip()}
+    columns = []
+    for g in groups:
+        end = next((j for j in range(g + 1, len(header)) if header[j].strip()), width)
+        columns += [j for j in range(g, end) if j in filled][:3]
+    return columns if len(columns) == BAN_COUNT else list(range(groups[0], groups[0] + BAN_COUNT))
 
 
 def ban_value(text: str) -> str:
@@ -444,11 +470,11 @@ def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
     keys: list[BanKey] = []
     found = False
     for table in tables:
-        cols = None
+        cols = header = None
         body: list[list[str]] = []
         for row in table:
             if cols is None:
-                cols = _ban_header(row)
+                cols, header = _ban_header(row), row
                 continue
             body.append(row)
         if cols is None:
@@ -460,13 +486,13 @@ def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
             return row[i].strip() if i is not None and i < len(row) else ""
 
         day_first = _day_first([get(r, "date") for r in body])
-        start = cols["bans"]
+        columns = _ban_columns(header, cols["groups"], body)
         for row in body:
             date = _parse_date(get(row, "date"), day_first)
             map_name = canonical_map(get(row, "map"))
             if date is None or not map_name:
                 continue
-            values = [ban_value(row[start + i]) if start + i < len(row) else "" for i in range(BAN_COUNT)]
+            values = [ban_value(row[j]) if j < len(row) else "" for j in columns]
             if any(v not in ("", "?") for v in values):
                 keys.append(BanKey(get(row, "opponent"), date, map_name, values, position=len(keys)))
     return keys if found else None
@@ -563,7 +589,13 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
 
     Um round entra na conferência dos kills se o mapa tem algum kill ou morte marcados e
     o round tem alguma coisa preenchida (um kill, uma morte ou o primeiro duelo): as
-    linhas que o analista ainda não assistiu vêm com todas as caixinhas desmarcadas."""
+    linhas que o analista ainda não assistiu vêm com todas as caixinhas desmarcadas.
+    Round em que o primeiro duelo não fecha com os kills (OPK de quem não tem kill, OPD
+    de quem não morreu) está com os kills pela metade: só o primeiro duelo é conferido.
+    Na planilha do Google, vários rounds de maio têm as mortes marcadas e os kills ainda não."""
+    from .killfeed import OPENING_NAMES
+
+    player_of = {v: k for k, v in OPENING_NAMES.items()}     # "Gomez" (primeiro duelo) -> "GMZ"
     keys: list[KillKey] = []
     found = False
     for table in tables:
@@ -586,6 +618,7 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
         current: KillKey | None = None
         last_round = 0
         marked: dict[int, set[int]] = {}         # chave -> rounds com algum kill/morte marcado
+        unfinished: set[tuple[int, int]] = set()  # (chave, round) com o primeiro duelo sem os kills
         for row in body:
             date = _parse_date(get(row, "date"), day_first)
             map_name = canonical_map(get(row, "map"))
@@ -615,10 +648,14 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
             current.rounds[round_no] = rk
             if any(kills.values()) or died:
                 marked.setdefault(id(current), set()).add(round_no)
+            if rk.opening is not None:
+                who = player_of.get(rk.opening[0], rk.opening[0])
+                if (rk.opening[1] == "OPK" and not kills.get(who)) or (rk.opening[1] == "OPD" and who not in died):
+                    unfinished.add((id(current), round_no))
         for key in keys:
             done = marked.get(id(key), set())
             for n, rk in key.rounds.items():
-                if not done or (n not in done and rk.opening is None):
+                if not done or (n not in done and rk.opening is None) or (id(key), n) in unfinished:
                     rk.kills = None
     if not found:
         return None
@@ -712,9 +749,25 @@ def read_answer_file(path: str | Path, *, cached: bool = False) -> AnswerFile:
     ``cached``, a cópia já baixada serve, sem esperar a internet: só para mostrar o tipo na janela)."""
     link = is_sheet_link(str(path))
     local, note = fetch_sheet(str(path), cached=cached) if link else (path, None)
+    return AnswerFile(str(path).strip() if link else str(path), *_read_keys(Path(local)), note)
+
+
+_parsed: dict[str, tuple[tuple[int, int], tuple]] = {}   # arquivo -> (data e tamanho, gabaritos lidos)
+
+
+def _read_keys(local: Path) -> tuple:
+    """Os gabaritos de W/L, bans e kills do arquivo, lidos de novo só se ele mudou: a planilha do
+    Google inteira (milhares de linhas) leva alguns segundos, e a janela e a fila leem várias vezes."""
+    st = local.stat()
+    stamp = (st.st_mtime_ns, st.st_size)
+    name = str(local.resolve())
+    hit = _parsed.get(name)
+    if hit and hit[0] == stamp:
+        return hit[1]
     tables = read_tables(local)
-    return AnswerFile(str(path).strip() if link else str(path),
-                      _answer_keys_from(tables), _ban_keys_from(tables), _kill_keys_from(tables), note)
+    keys = (_answer_keys_from(tables), _ban_keys_from(tables), _kill_keys_from(tables))
+    _parsed[name] = (stamp, keys)
+    return keys
 
 
 # --------------------------------------------------------------------------

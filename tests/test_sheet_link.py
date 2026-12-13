@@ -1,11 +1,13 @@
 """Gabarito pelo link do Google Sheets: baixado como .xlsx a cada vídeo, com a última cópia
 guardada para quando não houver internet. A planilha continua só conferindo, depois da análise."""
 
+import datetime as dt
 import io
 import urllib.error
 
 import pytest
 from test_answers import BANK, _maps, _sheet
+from test_links import _xlsx
 
 from r6rounds import answers
 from r6rounds.answers import (SheetError, answer_name, fetch_sheet, is_sheet_link, read_answer_file,
@@ -165,3 +167,81 @@ def test_window_keeps_google_links_in_the_list(tmp_path, monkeypatch):
         assert app.answers_files == [LINK, str(tmp_path / "bans_local.xlsx")]
     finally:
         root.destroy()
+
+
+# --------------------------------------------------------------------------
+# A planilha única do analista no Google: tudo num arquivo só, em duas abas
+# --------------------------------------------------------------------------
+
+def _google_layout(path):
+    """Como a planilha do Google (dados inventados): "(Scrim) Homepage" com o painel em cima e, na
+    linha 50, um mapa por linha com os bans em colunas ocultas (cada ban em duas colunas: a sigla e o
+    ícone, que sai vazio) e o placar entre os lados; "Dados das Taticas" com um round por linha, as
+    colunas "Ban 1 Nosso"... sem uso (#REF!) e, por jogador, Kills | OP | Died | Objetivo."""
+    from r6rounds.report import _column_letter
+
+    def row(r, values):
+        return [(f"{_column_letter(i)}{r}", v, "n" if v.replace(".", "").isdigit() else "s", None)
+                for i, v in enumerate(values) if v != ""]
+
+    day = str((dt.date(2026, 12, 11) - dt.date(1899, 12, 30)).days)
+    home = row(2, ["", "", "", "100 Thieves - vods lookup"]) + row(9, ["", "Specify\nOpponent", "0", "", "", "", "",
+                                                                        "Maps", "Total Scrims"])
+    head = ["", "DAY", "TEAM", "Tier", " MAP", "our points", "Enemy Points", "ATK", "100T BANS", "", "", "", "", "",
+            "ENEMY BANS", "", "", "", "", "", "our points", "Enemy Points", "DEF", "100T BANS", "", "", "", "", "",
+            "ENEMY BANS", "", "", "", "", "", "RESULT", "W L T", "VOD LINK"]
+    home += row(50, head)
+
+    def bans(a):        # 3 siglas -> sigla, ícone (vazio), sigla, ícone...
+        return [x for v in a for x in (v, "")]
+    home += row(51, ["", day, "JJ", "2", "Lair", "4", "2", "4x2", *bans(["tac", "wam", "aza"]),
+                     *bans(["gla", "mon", "grim"]), "5", "1", "5x1", *bans(["sna", "yin", "gla"]),
+                     *bans(["aza", "mir", "-"]), "9x3", "W", "Link"])
+    tactics = ["Team Name", "HIGHLIGHT", "Round \nNumber", "Ban 1 Nosso", "Ban 2 Nosso", "Ban 3 Nosso", "Ban 1 Inimigo",
+               "Ban 2 Inimigo", "Ban 3 Inimigo", "Tier", "Map", "Bomb", "Side", "Strat", "W OR L", "Date",
+               "OPK OR \nOPD", "Nome", ""]
+    for p, op in (("Atom", "Atom"), ("GMZ", "Gomez"), ("Hotancold", "Hot"), ("Spiritz", "Spi"), ("Kason", "Kas")):
+        tactics += [f"{p}\nKills", f"{op}\nOP", f"{p}\nDied", f"{p}\nObjetivo"]
+    tactics += ["Atom\n1vX", "GMZ\n1vX", "Hot\n1vX", "Spi\n1vX", "Kas\n1vX"]
+    cells = row(1, tactics)
+    rounds = [  # W/L, primeiro duelo, kills e mortes (Atom, GMZ, Hotancold, Spiritz, Kason)
+        ("w", "OPK", "Spiritz", [0, 1, 0, 2, 1], [0, 0, 1, 0, 0]),
+        ("l", "OPD", "Gomez", [1, 0, 0, 0, 0], [1, 1, 1, 1, 1]),
+        ("w", "OPK", "Kason", [0, 0, 0, 0, 0], [1, 0, 0, 0, 0]),    # OPK do Kason sem kill: kills pela metade
+    ]
+    for n, (wl, kind, name, kills, died) in enumerate(rounds, start=1):
+        values = ["JJ", "", str(n), *(["#REF!"] * 6), "2", "Lair", "(Lair) Master", "Defesa", "", wl, day, kind, name, ""]
+        for k, d in zip(kills, died):
+            values += [str(k) if k else "", "", str(d), "0"]
+        values += ["", "", "", "", ""]
+        cells += row(n + 1, values)
+    _xlsx(path, [("(Scrim) Homepage", home), ("Dados das Taticas", cells)])
+
+
+def test_reads_the_single_google_sheet_layout(tmp_path):
+    """Bans pelas colunas ocultas da Homepage (as "Ban 1 Nosso" da Dados das Taticas não contam);
+    W/L e kills pela Dados das Taticas, com o OP entre Kills e Died e o 1vX no fim."""
+    _google_layout(tmp_path / "google.xlsx")
+    found = read_answer_file(tmp_path / "google.xlsx")
+    assert found.kind == "W/L, 1 mapa(s) + bans, 1 mapa(s) + kills e OPK/OPD, 1 mapa(s)"
+    [ban] = found.ban_keys
+    assert (ban.opponent, ban.date, ban.map_name) == ("JJ", dt.date(2026, 12, 11), "Lair")
+    # nossos DEF (no ataque), deles ATK, nossos ATK (na defesa), deles DEF
+    assert ban.values == ["TAC", "WAM", "AZA", "GLA", "MON", "GRIM", "SNA", "YIN", "GLA", "AZA", "MIR", "-"]
+    [wl] = found.keys
+    assert wl.results == {1: "W", 2: "L", 3: "W"}
+    [kill] = found.kill_keys
+    r1, r2, r3 = (kill.rounds[n] for n in (1, 2, 3))
+    assert r1.kills == {"Atom": 0, "GMZ": 1, "Hotancold": 0, "Spiritz": 2, "Kason": 1} and r1.died == {"Hotancold"}
+    assert r1.opening == ("Spiritz", "OPK") and r2.opening == ("Gomez", "OPD")
+    assert r2.died == {"Atom", "GMZ", "Hotancold", "Spiritz", "Kason"}
+    # OPK do Kason sem kill dele: os kills do round não estão completos, só o primeiro duelo vale
+    assert r3.kills is None and r3.opening == ("Kason", "OPK")
+
+
+def test_per_round_ban_columns_never_become_ban_answer_keys(tmp_path):
+    """Só a Dados das Taticas: antes, cada round virava um "mapa" de bans (com Tier, Map, Bomb...)."""
+    _google_layout(tmp_path / "google.xlsx")
+    home, tactics = answers.read_tables(tmp_path / "google.xlsx")
+    assert answers._ban_keys_from([tactics]) is None
+    assert len(answers._ban_keys_from([home])) == 1
