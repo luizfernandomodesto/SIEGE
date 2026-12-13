@@ -157,7 +157,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    mesma linha lida com nomes diferentes em telas diferentes (as linhas que nascem
    juntas, sem nenhuma tela com duas delas) fica com o nome lido em mais telas.
    Quem morreu vale com nota 0,75; com 0,70 a 0,75 também vale, se o nome tiver
-   folga para o 2º e aparecer em 2+ telas (em junho o texto sai menos nítido). No
+   folga para o 2º e aparecer em 2+ telas (em junho o texto sai menos nítido).
+   **Consenso entre telas:** a mesma linha com o mesmo nome do time na frente em 3
+   telas ou mais vale mesmo com notas mais baixas (0,60 como vítima, 0,58 como quem
+   matou), se nenhum outro nome aparecer em tantas telas. Numa linha sem ninguém do
+   time, o nome na frente muda de uma tela para outra. Em 17 lives de junho, o
+   primeiro duelo foi de 421 para 441 certos em 528. No
    primeiro duelo, entre duas linhas que nascem quase juntas, vale a ordem nas telas
    que mostram as duas (a que nasceu antes, ou a de cima no mesmo quadro).
    Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. Cada
@@ -168,7 +173,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    assim ficam. Conferido em duas lives de novembro/dezembro: Lair do Liquid
    11/3 (60 de 60 kills e 60 de 60 mortes) e Kafe do DZ 12/10 (58/60 e 59/60);
    as duas ficam em `tests/kills_reais` e nenhuma versão pode acertar menos. Junto
-   delas, o Chalet do C9 6/29 (junho, gabarito só do primeiro duelo: 10 de 12).
+   delas, o Chalet do C9 6/29, o Consulate do SSG 6/16 parte 1 e o do M80 6/15
+   (junho, gabarito só do primeiro duelo: 10, 11 e 10 de 12).
    Lives antigas (maio), com outro visual do feed e tags diferentes nos nomes
    (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.
    **Nick com outra tag:** os moldes dos nomes têm a tag (Atom.100T, GMZ.100T...).

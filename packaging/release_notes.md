@@ -1,5 +1,28 @@
 ## Novidades nesta versão
 
+- **M80 6/15 (analisado na 0.17.5): agora lido inteiro.** W/L e bans certos nos 3 mapas (Consulate,
+  Fortress com remake e Nighthaven Labs). O primeiro duelo acertou 25 de 36 rounds.
+- **Primeiro duelo nas lives de junho: consenso entre telas.** Nas lives de junho (telas de 624 px), o
+  texto do kill feed bate pouco com os moldes dos nomes, e muita linha de verdade sai com nota 0,60
+  a 0,75 em todas as telas. Só valia o que passava do mínimo em alguma tela. Agora, quando a
+  mesma linha do feed tem o mesmo nome do time na frente em 3 telas ou mais (0,60 como vítima, 0,58
+  como quem matou), e nenhum outro nome aparece em tantas telas, ela vale. Numa linha sem ninguém do
+  time, o nome na frente muda de uma tela para outra.
+  - M80 6/15 Consulate round 12: a morte do Spiritz (o primeiro duelo, pelo gabarito) saía com 0,77,
+    0,69 e 0,64 em 3 telas. Só a de 0,77 passava, numa tela só, e não contava.
+  - M80 6/15: primeiro duelo de 25 para 28 de 36. Refazendo a conta com as leituras gravadas de 17
+    lives de junho, com o gabarito do primeiro duelo: de 421 para 441 de 528 (21 rounds a mais certos,
+    1 a menos: Arial 6/15 mapa 1 round 6).
+  - Kills e mortes nessas lives sobem um pouco (uns 2% a mais). Não dá para conferir, porque o
+    gabarito de kills de junho só tem o primeiro duelo. As lives de novembro e dezembro (Liquid 11/3 e
+    DZ 12/10, com kills e mortes no gabarito) não mudam.
+  - O Consulate do M80 6/15 entrou nos testes (10 de 12 primeiros duelos), e o do SSG 6/16 parte 1
+    agora exige 11 de 12 (eram 10).
+  - Para ver isso nas suas planilhas, analise de novo as lives de junho.
+- Nenhum W/L nem ban muda.
+
+### Versão 0.17.5
+
 - **M80 6/15: o download pelo login do Firefox agora também tenta o jeito simples.** Na 0.17.4 a M80
   6/15 deu "ERROR: fragment 5 not found, unable to continue". O login do navegador escolhido não
   funcionou, o programa passou para o login do Firefox e baixou do jeito rápido. Faltou o pedaço 5 do

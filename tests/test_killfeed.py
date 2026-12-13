@@ -83,6 +83,27 @@ def test_a_slightly_weaker_victim_counts_on_two_tiles_with_a_clear_margin():
     assert KF.events([close(2), close(4)], owners={}) == []
 
 
+def test_the_same_weak_name_on_three_tiles_counts():
+    """M80 6/15 Consulate round 12: a morte do Spiritz (o primeiro duelo) saía com 0,77, 0,69 e
+    0,64 em 3 telas; só a de 0,77 passava, sozinha, e não contava. O mesmo nome na frente em 3
+    telas vale; em 2, abaixo do mínimo do consenso ou com um nome diferente em cada tela, não."""
+    weak = [_line(4, 2631.0, victim="Spiritz", v=0.77), _line(3, 2631.0, victim="Spiritz", v=0.69),
+            _line(2, 2630.5, victim="Spiritz", v=0.64)]
+    assert [(e.kind, e.who, e.tiles) for e in KF.events(weak, owners={})] == [("morte", "Spiritz", 3)]
+    assert KF.events(weak[1:], owners={}) == []
+    assert KF.events([_line(t, 10.0, victim="Spiritz", v=0.58) for t in (1, 2, 3)], owners={}) == []
+    kills = [_line(t, 10.0, killer="Kason", k=0.59) for t in (1, 2, 3)]
+    assert [(e.kind, e.who, e.tiles) for e in KF.events(kills, owners={})] == [("kill", "Kason", 3)]
+    # linha sem ninguém do time: o nome na frente muda de uma tela para outra
+    mixed = [_line(1, 10.0, victim="Atom", v=0.66), _line(2, 10.0, victim="GMZ", v=0.66),
+             _line(3, 10.0, victim="Kason", v=0.66), _line(4, 10.0, victim="Atom", v=0.66)]
+    assert KF.events(mixed, owners={}) == []
+    # empate: 3 telas com um nome e 3 com outro
+    tie = [_line(t, 10.0, victim="Atom", v=0.66) for t in (1, 2, 3)]
+    tie += [_line(t, 10.0, victim="GMZ", v=0.66) for t in (4, 5, 6)]
+    assert KF.events(tie, owners={}) == []
+
+
 def test_opening_goes_by_the_order_inside_the_tiles_that_show_both_lines():
     """C9 29/06 Chalet round 9: a morte do Kason e a do Spiritz nascem no mesmo segundo
     em telas diferentes; na tela que mostra as duas, a do Spiritz nasceu antes."""

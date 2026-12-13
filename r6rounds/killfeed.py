@@ -136,6 +136,16 @@ KILLER_MIN, KILLER_MARGIN = 0.60, 0.03
 GROUP_GAP_S = 1.5
 SINGLE_VICTIM = (0.80, 0.15)  # uma tela só basta se a leitura for nítida (nota, folga)
 SINGLE_KILLER = (0.75, 0.15)
+# Consenso entre telas: a mesma linha do feed (nascendo junto em várias telas) com o mesmo nome
+# do nosso time na frente, como vítima ou como quem matou, em CONSENSUS_TILES telas ou mais
+# vale, mesmo com a nota de cada tela abaixo do mínimo (``_by_consensus``). Nas lives de junho
+# (telas de 624 px), o texto do feed bate pouco com os moldes, e muita linha de verdade sai com
+# 0,60 a 0,75 em todas as telas. Numa linha sem ninguém do time, o nome na frente muda de uma
+# tela para outra. M80 6/15 Consulate round 12: a morte do Spiritz (o primeiro duelo) saía
+# com 0,77, 0,69 e 0,64 em 3 telas, e só a de 0,77 passava, sozinha. Refazendo a conta em 17 lives
+# de junho com gabarito do primeiro duelo: 441 de 528 certos, contra 421 (21 a mais, 1 a menos).
+CONSENSUS_TILES = 3
+CONSENSUS_VICTIM, CONSENSUS_KILLER = 0.60, 0.58
 # 'YOU': o dono da tela aparece com o próprio nome em menos que isso nela...
 YOU_MAX_SELF = 5
 # ... e nas outras telas o nome dele aparece pelo menos isso (mediana).
@@ -799,13 +809,19 @@ def _scores(ln: Line, you: str | None) -> list[list[tuple]]:
     return out
 
 
-def label(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tuple, tuple]:
-    """(vítima, quem matou, (nota, folga) da vítima, (nota, folga) de quem matou); None = nenhum do time."""
+def _line_scores(ln: Line, you: str | None) -> tuple[list[float], list[float], list[float], list[float]]:
+    """Por nome de NAMES: nota como vítima, fração de palavra inteira, nota como quem matou, idem."""
     obs = _scores(ln, you)
     v = [_quantile([o[i][0] for o in obs]) for i in range(len(NAMES))]
     vok = [float(np.mean([o[i][1] for o in obs])) for i in range(len(NAMES))]
     k = [_quantile([o[i][2] for o in obs]) for i in range(len(NAMES))]
     kok = [float(np.mean([o[i][3] for o in obs])) for i in range(len(NAMES))]
+    return v, vok, k, kok
+
+
+def label(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tuple, tuple]:
+    """(vítima, quem matou, (nota, folga) da vítima, (nota, folga) de quem matou); None = nenhum do time."""
+    v, vok, k, kok = _line_scores(ln, you)
     vb, kb = int(np.argmax(v)), int(np.argmax(k))
     vs, ks = sorted(v, reverse=True), sorted(k, reverse=True)
     sure = v[vb] >= VICTIM_MIN or (v[vb] >= VICTIM_WEAK and vs[0] - vs[1] >= VICTIM_WEAK_MARGIN)
@@ -843,15 +859,8 @@ def _one_label_per_line(labeled: list[tuple]) -> list[tuple]:
     Com duas linhas na mesma tela (duas kills juntas), cada leitura continua valendo.
     No C9 29/06 Bank round 2, a kill do Hotancold era lida "GMZ" em 2 telas e
     "Hotancold" em 3: viravam duas kills, e o primeiro duelo saía do GMZ."""
-    order = sorted(range(len(labeled)), key=lambda i: labeled[i][0].birth)
-    clusters: list[list[int]] = []
-    for i in order:
-        if clusters and labeled[i][0].birth - labeled[clusters[-1][-1]][0].birth <= GROUP_GAP_S:
-            clusters[-1].append(i)
-        else:
-            clusters.append([i])
     out = list(labeled)
-    for c in clusters:
+    for c in _born_together(labeled):
         tiles = [labeled[i][0].tile for i in c]
         if len(set(tiles)) < len(tiles):
             continue
@@ -871,6 +880,57 @@ def _one_label_per_line(labeled: list[tuple]) -> list[tuple]:
     return out
 
 
+def _born_together(labeled: list[tuple]) -> list[list[int]]:
+    """Índices das linhas agrupados pelo nascimento: cada uma a menos de ``GROUP_GAP_S`` da anterior."""
+    order = sorted(range(len(labeled)), key=lambda i: labeled[i][0].birth)
+    clusters: list[list[int]] = []
+    for i in order:
+        if clusters and labeled[i][0].birth - labeled[clusters[-1][-1]][0].birth <= GROUP_GAP_S:
+            clusters[-1].append(i)
+        else:
+            clusters.append([i])
+    return clusters
+
+
+def _weak_labels(ln: Line, you: str | None) -> list[tuple[tuple[str, str], tuple[float, float]]]:
+    """Rótulos possíveis de uma linha sem rótulo, para o consenso: o nome na frente como vítima
+    (nota >= CONSENSUS_VICTIM) e o nome na frente como quem matou (>= CONSENSUS_KILLER), cada um
+    só se estiver sozinho na frente e for palavra inteira na maioria das observações."""
+    v, vok, k, kok = _line_scores(ln, you)
+    out = []
+    for kind, scores, ok, low in (("morte", v, vok, CONSENSUS_VICTIM), ("kill", k, kok, CONSENSUS_KILLER)):
+        best = int(np.argmax(scores))
+        top = sorted(scores, reverse=True)
+        if top[0] >= low and top[0] > top[1] and ok[best] >= 0.5:
+            out.append(((kind, NAMES[best]), (top[0], top[0] - top[1])))
+    return out
+
+
+def _by_consensus(labeled: list[tuple], owners: dict[int, str]) -> list[tuple]:
+    """Linhas sem rótulo que nasceram junto: o rótulo que aparece em ``CONSENSUS_TILES`` telas ou
+    mais (contando as linhas já rotuladas e as notas fracas das outras, ``_weak_labels``), sem
+    empate com outro, vale para as linhas sem rótulo que o mostram."""
+    out = list(labeled)
+    for c in _born_together(labeled):
+        support: dict[tuple[str, str], dict[int, tuple[int, tuple]]] = {}
+        for i in c:
+            ln, key, q = labeled[i]
+            if key is not None:
+                support.setdefault(key, {})[ln.tile] = (i, q)
+                continue
+            for weak, wq in _weak_labels(ln, owners.get(ln.tile)):
+                support.setdefault(weak, {}).setdefault(ln.tile, (i, wq))
+        ranked = sorted(support.items(), key=lambda kv: len(kv[1]), reverse=True)
+        if (not ranked or len(ranked[0][1]) < CONSENSUS_TILES
+                or (len(ranked) > 1 and len(ranked[1][1]) == len(ranked[0][1]))):
+            continue
+        key, tiles = ranked[0]
+        for i, q in tiles.values():
+            if out[i][1] is None:
+                out[i] = (out[i][0], key, q)
+    return out
+
+
 def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[FeedEvent]:
     owners = you_owners(lines_) if owners is None else owners
     labeled = []
@@ -885,7 +945,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[Fee
         else:
             labeled.append((ln, None, None))
     by: dict[tuple[str, str], list] = {}
-    for ln, key, q in _one_label_per_line(labeled):
+    for ln, key, q in _by_consensus(_one_label_per_line(labeled), owners):
         if key is not None:
             by.setdefault(key, []).append((ln, q))
     out = []
