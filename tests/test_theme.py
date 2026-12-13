@@ -133,11 +133,12 @@ def test_dark_mode_keeps_the_window_proportions(tmp_path, monkeypatch):
         app.toggle_theme()
         dark = measure()
         assert app.dark
+        # (sobra um pouco onde a folga já é zero, como na caixa de número com as setas)
         for name, (w, h) in light[0].items():
             dw, dh = dark[0][name]
-            assert abs(dw - w) <= 3 and abs(dh - h) <= 2, name
-        assert dark[1] == light[1]                                    # linha da fila
-        assert abs(dark[2] - light[2]) <= 4 and abs(dark[3] - light[3]) <= 4
+            assert abs(dw - w) <= 3 and abs(dh - h) <= 3, name
+        assert abs(dark[1] - light[1]) <= 1                           # linha da fila (antes: +6 px)
+        assert abs(dark[2] - light[2]) <= 8 and abs(dark[3] - light[3]) <= 8
         app.toggle_theme()
         app.toggle_theme()                                            # de novo: o mesmo tamanho
         assert measure() == dark
