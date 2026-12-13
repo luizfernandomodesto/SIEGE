@@ -186,30 +186,36 @@ def test_replay_reads_the_kills(tmp_path):
 
 
 def test_sheet_has_kills_and_died_per_player(tmp_path):
-    from r6rounds.report import KILL_TITLES, SHEET_HEADER, kills_tsv, names_tsv, read_sheet, sheet_rows, write_sheet
+    from r6rounds.report import KILL_HEADER, SHEET_HEADER, kills_tsv, names_tsv, read_sheet, sheet_rows, write_sheet
 
-    assert KILL_TITLES[:4] == ("Atom Kills", "Atom Died", "GMZ Kills", "GMZ Died")
-    assert SHEET_HEADER[-14:] == KILL_TITLES + ("Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP")
-    match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0)], name="Lair")
+    # do lado do Died de cada um, o Objetivo (plantou ou desativou no round)
+    assert KILL_HEADER[:6] == ("Atom Kills", "Atom Died", "Atom Objetivo", "GMZ Kills", "GMZ Died", "GMZ Objetivo")
+    assert SHEET_HEADER[-19:] == KILL_HEADER + ("Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP")
+    match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0), _round(3, 900.0)], name="Lair")
     match.rounds[0].kills = KF.RoundKills({"Atom": 2}, {"GMZ", "Kason"},
                                           [KF.FeedEvent(250.0, "morte", "GMZ", 1, 4),
-                                           KF.FeedEvent(251.0, "kill", "Atom", 1, 3)])
+                                           KF.FeedEvent(251.0, "kill", "Atom", 1, 3)], ("Hotancold", "plant"))
+    match.rounds[2].kills = KF.RoundKills({}, set(), [], (None, "defuse"))
     rows = sheet_rows([match])
     assert rows[0].kills == (2, "FALSE", 0, "TRUE", 0, "FALSE", 0, "FALSE", 0, "TRUE")
+    assert rows[0].obj == ("FALSE", "FALSE", "TRUE", "FALSE", "FALSE")
     assert (rows[0].op_name, rows[0].op_kind) == ("Gomez", "OPD")     # como na coluna Nome do analista
-    assert rows[1].kills == () and rows[1].op_name == ""                # não lido: células vazias
+    assert rows[1].kills == () and rows[1].obj == () and rows[1].op_name == ""   # não lido: células vazias
+    assert rows[2].obj == ("?",) * 5                                     # desativou, sem saber quem
     # colunas I a AF da planilha do analista: Kills | 1vX | OP | Died | Objetivo de cada um
-    # (o Objetivo do Kason já é a AG); Kills vazio quando é 0, como lá
-    first, second = kills_tsv([match]).split("\n")
-    assert first.split("\t") == ["2", "", "", "FALSE", "", "", "", "", "TRUE", "", "", "", "", "FALSE", "",
-                                  "", "", "", "FALSE", "", "", "", "", "TRUE"]
+    # (o Objetivo do Kason já é a AG); Kills vazio quando é 0, como lá; Objetivo sem dono vazio
+    first, second, third = kills_tsv([match]).split("\n")
+    assert first.split("\t") == ["2", "", "", "FALSE", "FALSE", "", "", "", "TRUE", "FALSE", "", "", "", "FALSE",
+                                  "TRUE", "", "", "", "FALSE", "FALSE", "", "", "", "TRUE"]
     assert second.split("\t") == [""] * 24
+    assert third.split("\t") == ["", "", "", "FALSE", ""] * 4 + ["", "", "", "FALSE"]
     # coluna D (Nome) da planilha do analista, nas mesmas linhas
-    assert names_tsv([match]).split("\n") == ["Gomez", ""]
+    assert names_tsv([match]).split("\n") == ["Gomez", "", ""]
     path = tmp_path / "planilha.xlsx"
     write_sheet([match], path)
     again = read_sheet(path)
     assert again[0].kills == rows[0].kills and again[1].kills == ()
+    assert again[0].obj == rows[0].obj and again[1].obj == () and again[2].obj == ("?",) * 5
     assert (again[0].op_name, again[0].op_kind) == ("Gomez", "OPD")
 
 

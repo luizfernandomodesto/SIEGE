@@ -1,3 +1,3 @@
 """Extrai o resultado (W/L) de cada round de VODs de Rainbow Six Siege."""
 
-__version__ = "0.16.6"
+__version__ = "0.17.0"

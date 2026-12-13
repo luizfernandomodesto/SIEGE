@@ -36,6 +36,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .objective import ObjectiveTracker
+
 ASSETS = Path(__file__).resolve().parent / "assets"
 NAMES_FILE = ASSETS / "killfeed_nomes.npz"
 
@@ -632,6 +634,7 @@ class KillFeedSearch:
         self.seconds = 0.0
         self.video_s = 0.0
         self.frame_w = 0
+        self.objective = ObjectiveTracker()
 
     def _feed(self, rect) -> _TileFeed | None:
         """A tela (posição na grade) dessa caixa. A caixa achada no quadro varia uns
@@ -665,6 +668,7 @@ class KillFeedSearch:
                         if feed is None:
                             continue
                         x, y, w, h = feed.rect
+                        self.objective.tile(feed.index, t, frame[y:y + h, x:x + w])
                         got = _roi(frame[y:y + h, x:x + w])
                         if got is None:
                             continue
@@ -675,10 +679,12 @@ class KillFeedSearch:
                         native = ((full, f, bar_crop(frame[y:y + h, x:x + w])) if f < NATIVE_MAX_F
                                   else (roi, 1.0, None))
                         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
+                    self.objective.end_frame(t)
                     if self.on_progress is not None:
                         self.on_progress(min(100.0, 100 * (done + t - lo) / total), "kills")
                 for feed in self.feeds:
                     feed.end_segment()
+                self.objective.end_segment()
                 done += hi - lo
             for feed in self.feeds:
                 feed.calibrate(final=True)
@@ -860,6 +866,9 @@ class RoundKills:
     kills: dict[str, int] = field(default_factory=dict)
     died: set[str] = field(default_factory=set)
     events: list[FeedEvent] = field(default_factory=list)
+    # plant ou desativação nossa no round (objective.decide): (jogador, "plant"/"defuse"), com o
+    # jogador None quando não deu para saber quem; () nenhum; None = não lido (leitura antiga)
+    objective: tuple | None = None
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -888,7 +897,11 @@ class RoundKills:
         for w in NAMES:
             parts.append(f"{w} {self.kills_of(w)}{' X' if w in self.died else ''}")
         opening = self.opening
-        return ", ".join(parts) + (f"; primeiro duelo: {' '.join(opening)}" if opening else "")
+        text = ", ".join(parts) + (f"; primeiro duelo: {' '.join(opening)}" if opening else "")
+        if self.objective:
+            who, kind = self.objective
+            text += f"; {'plantou' if kind == 'plant' else 'desativou'}: {who or '? (não deu para saber quem)'}"
+        return text
 
 
 def round_windows(maps) -> list[tuple[object, float, float]]:
@@ -952,8 +965,10 @@ def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -
     return [(lo, hi) for lo, hi in out]
 
 
-def decide(maps, lines_: list[Line]) -> None:
-    """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida.
+def decide(maps, lines_: list[Line], objective: list[dict] | None = None) -> None:
+    """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
+    barra de cima (``objective``, os plants de ``ObjectiveTracker``), também quem plantou ou
+    desativou (``RoundKills.objective``).
 
     Nos primeiros ``QUIET_S`` segundos depois do fim do round anterior ninguém morre
     (escolha de operador e preparação): uma linha que "nasce" ali é a do round anterior
@@ -971,6 +986,10 @@ def decide(maps, lines_: list[Line]) -> None:
                 else:
                     rk.died.add(fe.who)
         ev.kills = rk
+    if objective is not None:
+        from .objective import decide as decide_objective
+
+        decide_objective(maps, objective, you_owners(lines_), NAMES)
 
 
 def silent_players(maps) -> list[tuple[object, list[str]]]:
@@ -1010,7 +1029,8 @@ def silent_text(silent: list[tuple[object, list[str]]]) -> str:
 def to_readings(search: KillFeedSearch) -> dict:
     # telas pequenas demais (outra grade) não têm quadro lido: não entram
     return {"telas": [f.info() for f in search.feeds if f.frames],
-            "linhas": [ln.to_dict() for ln in search.lines]}
+            "linhas": [ln.to_dict() for ln in search.lines],
+            "objetivo": search.objective.records}
 
 
 def single_screen(telas: list[dict], frame_w: int) -> bool:

@@ -1,5 +1,27 @@
 ## Novidades nesta versão
 
+- **Coluna Objetivo: quem plantou ou desativou o desativador em cada round.** Na planilha, do lado
+  do Died de cada jogador (Atom Objetivo, GMZ Objetivo...), TRUE para quem plantou ou desativou e
+  FALSE para os outros. O "Copiar kills (colunas I a AF)" agora também preenche o Objetivo da
+  planilha de kills. Lido com "Ler kills e mortes", na mesma passada do kill feed, pela barra de cima
+  de cada tela:
+  - Plant: na hora do plant, o tempo do round vira o retângulo vermelho com o ícone do desativador.
+  - Quem plantou: quem carrega o desativador tem um quadradinho amarelo no ícone dele na barra de
+    cima. Na tela de quem plantou, ele fica no ícone do dono da tela (o mais à direita do nosso time)
+    até o plant, e some com ele. Na defesa nenhuma tela nossa tem o quadradinho (o plant foi deles).
+  - Quem desativou: o round ganho com "DEFUSER DISABLED" vai para o único jogador nosso vivo naquela
+    hora (pelo kill feed).
+  - Quando não dá para saber quem (2 ou mais vivos na desativação, ou a tela de quem plantou fora da
+    grade), o round sai com "?" nas 5 colunas (vazio no "Copiar kills"), para preencher à mão.
+  - Conferido nos trechos que você baixou: plant nosso no SR 6/22 round 4, DZ Acad 6/11 round 11 e
+    5F 6/3 round 2; plant deles no M80 9/6 round 2 e nos dois de desativação (C9 6/29 round 4 e
+    M80 6/23 round 3).
+- Lives analisadas antes desta versão ficam com o Objetivo vazio: para ter a coluna, analise de novo
+  com "Ler kills e mortes".
+- Nenhum outro resultado muda (W/L, bans, kills, mortes e primeiro duelo continuam iguais).
+
+### Versão 0.16.6
+
 - **Aviso de nick com outra tag no kill feed.** A leitura dos kills reconhece o nick inteiro, com a tag
   (Atom.100T, GMZ.100T, Hotancold.100T, Spiritz.100T, Kason.100T). Em maio, com Hotancold.M80 e
   Kason.SSG, os kills e mortes dos dois não eram reconhecidos, e a planilha saía sem eles, sem aviso.
