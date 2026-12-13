@@ -326,6 +326,48 @@ def test_each_tile_keeps_one_crop_box():
     assert other.rect == (1284, 180, 626, 352) and len(search.feeds) == 2
 
 
+def test_the_crop_follows_a_tile_that_moved_but_not_a_jittering_box():
+    """SSG 6/16 parte 1: depois do round 1 a grade subiu 24 px (de y 204 para 180). Com o
+    recorte preso na primeira caixa, o feed saía do lugar calibrado: 97% dos nomes lidos no
+    round 1 e 1-6% no resto da live. Mudou de lugar (as quatro bordas juntas, 3 quadros
+    seguidos): o recorte vai junto, na mesma tela."""
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    feed = search._feed((12, 204, 624, 348), 0.0)
+    for i in range(2):
+        assert search._feed((12, 180, 624, 350), 10 + i / 2) is feed
+    assert feed.rect == (12, 204, 624, 348)                         # 2 quadros: ainda não
+    assert search._feed((12, 180, 624, 350), 11.0) is feed
+    assert feed.rect == (12, 180, 624, 350) and len(search.feeds) == 1
+    info = feed.info()
+    assert info["retangulo"] == [12, 204, 624, 348] and info["mudou_de_lugar"] == [[11.0, 12, 180, 624, 350]]
+    # a caixa nova volta a ser a de sempre: a tremida dela não move o recorte
+    for _ in range(5):
+        assert search._feed((12, 182, 624, 348), 12.0) is feed
+    assert feed.rect == (12, 180, 624, 350)
+    # a mudança some antes de completar os 3 quadros: o recorte fica onde estava
+    other = search._feed((648, 204, 624, 348), 0.0)
+    search._feed((648, 180, 624, 350), 1.0)
+    search._feed((648, 180, 624, 350), 1.5)
+    search._feed((648, 204, 624, 348), 2.0)
+    search._feed((648, 180, 624, 350), 2.5)
+    assert other.rect == (648, 204, 624, 348) and "mudou_de_lugar" not in other.info()
+
+
+def test_box_jitter_seen_in_june_does_not_move_the_crop():
+    """As variações da caixa nos trechos de junho (C9 6/29: a borda esquerda anda 8 px e a
+    direita 2; a de baixo sobe 14; DZ 12/10: perde o topo) nunca são a tela inteira andando."""
+    boxes = {(1284, 180, 624, 350): [(1292, 180, 614, 348), (1286, 180, 622, 350)],
+             (330, 542, 624, 350): [(332, 542, 620, 336)],
+             (12, 180, 624, 350): [(12, 180, 624, 348)],
+             (10, 180, 626, 352): [(10, 182, 626, 350), (10, 224, 626, 308)]}
+    for first, seen in boxes.items():
+        search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+        feed = search._feed(first, 0.0)
+        for i, box in enumerate(seen * 10):
+            assert search._feed(box, i / 2) is feed
+        assert feed.rect == first and not feed.moves
+
+
 def test_small_tiles_are_not_read():
     """Grade de 5 em 720p (telas de 417 px): o kill feed não é lido (em 720p a
     leitura erra muito)."""

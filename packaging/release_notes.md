@@ -1,5 +1,24 @@
 ## Novidades nesta versão
 
+- **Kills de lives em que a grade do Discord muda de lugar.** Você conferiu que no SSG 6/16 parte 1
+  e no M80 6/15 os nicks são os de sempre (.100T): o problema não era a tag. Nas duas, as telas da
+  grade mudaram de lugar na live (subiram 24 px), e o programa continuava recortando cada tela na
+  primeira posição em que a achou. Com isso o kill feed saía do lugar esperado dentro do recorte.
+  - SSG 6/16 parte 1: no round 1 do Consulate, 97% dos nomes do feed foram lidos; depois que a grade
+    subiu, só 1% a 6% até o fim da live (os mapas inteiros sem kill nem morte).
+  - M80 6/15: a primeira posição durou pouco. Três telas ficaram sem nenhuma linha do feed, e as
+    outras duas ficaram com o molde dos nomes de outro jogador: quase tudo saiu "Gomez", errado.
+  - Agora, quando a tela inteira muda de lugar, o recorte vai junto. Num trecho real com a grade
+    movida 24 px de propósito, a leitura voltou a sair igual à do vídeo sem mexer (só se perdem os
+    poucos segundos da troca). Nos 7 trechos que você mandou, em que a grade não se move, a leitura
+    sai idêntica à de antes.
+  - O aviso de jogador quase sem kill nem morte agora diz as duas possibilidades: nick com outra tag
+    (confira na escolha de operadores) ou feed não lido direito.
+- Para ter os kills dessas duas lives, analise de novo com "Ler kills e mortes". Nenhum W/L nem ban
+  muda.
+
+### Versão 0.17.1
+
 - **Objetivo: agora sai o nome de quem plantou ou desativou nas lives inteiras.** Na 0.17.0 quase
   todo round com objetivo nosso saía "?", porque o programa não sabia de quem era cada tela. Nos 20
   vídeos de junho, o jeito antigo (o "YOU" ao lado do nick) achou o dono de só 2 telas.

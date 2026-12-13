@@ -173,10 +173,18 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.
    **Nick com outra tag:** os moldes dos nomes têm a tag (Atom.100T, GMZ.100T...).
    Se um jogador sai com no máximo 2 kills+mortes num mapa com 8+ rounds lidos
-   (nas lives conferidas, o menor é 8), a janela avisa que o nick dele no feed
-   deve estar diferente e que os kills dele na planilha estão faltando, e as
-   linhas do feed vão recortadas no `kills_linhas.npz`, para a leitura aprender o
-   nick novo (sem esse aviso, o arquivo não é gravado nas lives em grade).
+   (nas lives conferidas, o menor é 8), a janela avisa que os kills dele na
+   planilha estão faltando: ou o nick dele no feed está diferente (confira na
+   escolha de operadores), ou o feed não foi lido direito. As linhas do feed vão
+   recortadas no `kills_linhas.npz`, para a leitura aprender o nick novo (sem esse
+   aviso, o arquivo não é gravado nas lives em grade).
+   **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
+   achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
+   sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
+   (as quatro bordas andando juntas, 6 px ou mais, em 3 quadros seguidos), o
+   recorte vai junto. No SSG 6/16 parte 1, a grade subiu 24 px depois do round 1
+   e o feed deixou de ser lido até o fim. No M80 6/15, a primeira posição durou
+   pouco, e quase tudo saiu "Gomez".
    **Live de uma tela só** (a tela de um jogador em tela cheia, sem a grade): o
    programa reconhece sozinha (a maior parte dos quadros é de uma tela da largura
    do vídeo), sem caixinha para marcar. A leitura do feed ainda é só para a grade

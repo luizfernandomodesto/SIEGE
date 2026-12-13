@@ -80,6 +80,15 @@ BAR = (0.22, 0.78, 0.0, 0.16)
 SILENT_MIN_ROUNDS = 8         # rounds com os kills lidos no mapa
 SILENT_MAX = 2                # kills + mortes lidas até isso: quase nada
 ASPECT, ASPECT_TOL = 16 / 9, 0.04   # tela da grade: 16:9 (caixa mais baixa = perdeu um pedaço)
+# A grade pode mudar de lugar no meio da live. No SSG 6/16 parte 1, depois do round 1, as telas
+# subiram 24 px. No M80 6/15, a primeira posição durou pouco. Com o recorte preso na primeira caixa,
+# o feed sai do lugar calibrado e quase nada é lido (SSG: 97% dos nomes lidos no round 1, 1-6%
+# depois; M80: 3 das 5 telas sem nenhuma linha e as outras com o molde de outro jogador).
+# Mudou de lugar = a caixa 16:9 da mesma tela com as quatro bordas andando juntas (até MOVE_SKEW px
+# de diferença entre elas) por MOVE_MIN px ou mais, em MOVE_FRAMES quadros seguidos. A variação da
+# detecção é outra coisa: a caixa cresce ou encolhe por um lado (até 14 px nos trechos de junho) e
+# volta, e aí o recorte continua o mesmo.
+MOVE_MIN, MOVE_SKEW, MOVE_FRAMES = 6, 3, 3
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
 ROI = (0.45, 0.99, 0.14, 0.40)
@@ -401,6 +410,7 @@ class _TileFeed:
 
     def __init__(self, index: int, rect: tuple[int, int, int, int], out: list[Line]):
         self.index, self.rect, self.out = index, rect, out
+        self.first = rect               # a primeira caixa (a identidade da tela nas leituras)
         self.buffer: list = []          # (t, roi, x0, y0, nativo) até a geometria sair; None = fim de trecho
         self.found: list[tuple[int, int, int]] = []
         self.width = REF_W
@@ -412,6 +422,25 @@ class _TileFeed:
         self.top = 0
         self.active: list[dict] = []
         self.frames = 0
+        self.moving: tuple[tuple, int] | None = None     # (caixa nova, quadros seguidos nela)
+        self.moves: list[list] = []                      # [t, x, y, w, h] de cada mudança de lugar
+
+    def follow(self, rect, t: float = 0.0) -> None:
+        """A caixa achada para esta tela neste quadro: se a tela mudou de lugar (``MOVE_*``),
+        o recorte passa para a caixa nova. O feed calibrado continua valendo: ele é medido
+        dentro da tela, e quem mudou de lugar foi a tela inteira."""
+        rect = tuple(int(v) for v in rect)
+        if _shift(self.rect, rect) is None:
+            self.moving = None
+            return
+        if self.moving is not None and _same_box(self.moving[0], rect):
+            self.moving = (self.moving[0], self.moving[1] + 1)
+        else:
+            self.moving = (rect, 1)
+        if self.moving[1] >= MOVE_FRAMES:
+            self.rect = self.moving[0]
+            self.moves.append([round(float(t), 2), *self.rect])
+            self.moving = None
 
     # -- calibração
     def frame(self, t: float, roi: np.ndarray, x0: int, y0: int, width: int,
@@ -607,10 +636,36 @@ class _TileFeed:
         self.out.append(Line(self.index, e["birth"], e["seen"], obs, e["crops"], e.get("bar")))
 
     def info(self) -> dict:
-        x, y, w, h = self.rect
-        return {"tela": self.index, "retangulo": [int(x), int(y), int(w), int(h)],
-                "geometria": None if self.geo is None else [self.geo[0], round(self.geo[1], 2), self.geo[2]],
-                "perfil": self.profile, "ajuste": self.fit, "quadros": self.frames}
+        x, y, w, h = self.first
+        out = {"tela": self.index, "retangulo": [int(x), int(y), int(w), int(h)],
+               "geometria": None if self.geo is None else [self.geo[0], round(self.geo[1], 2), self.geo[2]],
+               "perfil": self.profile, "ajuste": self.fit, "quadros": self.frames}
+        if self.moves:
+            out["mudou_de_lugar"] = self.moves
+        return out
+
+
+def _edges(old, new) -> tuple[int, int, int, int]:
+    """Quanto cada borda andou de ``old`` para ``new``: esquerda, direita, cima, baixo."""
+    x, y, w, h = old
+    X, Y, W, H = new
+    return X - x, X + W - x - w, Y - y, Y + H - y - h
+
+
+def _shift(old, new) -> tuple[int, int] | None:
+    """(dx, dy) se a caixa ``new`` é a ``old`` inteira em outro lugar: 16:9, as quatro bordas
+    andando juntas (até MOVE_SKEW px de diferença) e por pelo menos MOVE_MIN px; None se não."""
+    _, _, W, H = new
+    if H <= 0 or abs(W / H - ASPECT) > ASPECT_TOL * ASPECT:
+        return None
+    dl, dr, dt, db = _edges(old, new)
+    if abs(dl - dr) > MOVE_SKEW or abs(dt - db) > MOVE_SKEW:
+        return None
+    return (dl, dt) if max(abs(dl), abs(dt)) >= MOVE_MIN else None
+
+
+def _same_box(a, b) -> bool:
+    return max(abs(d) for d in _edges(a, b)) <= MOVE_SKEW
 
 
 def _iou(a, b) -> float:
@@ -636,12 +691,14 @@ class KillFeedSearch:
         self.frame_w = 0
         self.objective = ObjectiveTracker()
 
-    def _feed(self, rect) -> _TileFeed | None:
+    def _feed(self, rect, t: float = 0.0) -> _TileFeed | None:
         """A tela (posição na grade) dessa caixa. A caixa achada no quadro varia uns
         pixels (e às vezes perde o topo escuro); o recorte é sempre o da primeira caixa
-        16:9 da tela, senão a linha do feed muda de lugar dentro do recorte."""
+        16:9 da tela, senão a linha do feed muda de lugar dentro do recorte. Só quando a
+        tela inteira muda de lugar (``_TileFeed.follow``) o recorte vai junto."""
         best = max(self.feeds, key=lambda f: _iou(f.rect, rect), default=None)
         if best is not None and _iou(best.rect, rect) >= 0.8:
+            best.follow(rect, t)
             return best
         x, y, w, h = rect
         if h <= 0 or abs(w / h - ASPECT) > ASPECT_TOL * ASPECT:
@@ -664,7 +721,7 @@ class KillFeedSearch:
                         tracker = self.make_tracker(frame)
                         self.frame_w = frame.shape[1]
                     for tile in tracker.update(frame):
-                        feed = self._feed(tile.rect)
+                        feed = self._feed(tile.rect, t)
                         if feed is None:
                             continue
                         x, y, w, h = feed.rect
@@ -1019,9 +1076,9 @@ def silent_text(silent: list[tuple[object, list[str]]]) -> str:
                       + (f" ({m.name})" if getattr(m, "name", None) else "") + f": {names(ws)}"
                       for m, ws in silent)
     text = (f"jogador quase sem kill nem morte lida ({where}). Nas lives conferidas, cada um tem pelo menos 8 "
-            "kills+mortes por mapa: o nick no kill feed deve estar diferente do de sempre (outra tag, como em "
-            "maio: Hotancold.M80 e Kason.SSG em vez de .100T), e os kills desse jogador na planilha estão "
-            "faltando.")
+            "kills+mortes por mapa, então os kills desse jogador na planilha estão faltando. Ou o nick no kill "
+            "feed está diferente do de sempre (outra tag, como em maio: Hotancold.M80 e Kason.SSG em vez de "
+            ".100T: confira na escolha de operadores), ou o feed não foi lido direito nesse mapa.")
     if any(len(ws) == len(NAMES) for _, ws in silent):
         text += (" Com os 5 sem nada no mapa, ou o kill feed não foi lido nesse mapa, ou o time todo trocou "
                  "de tag.")
