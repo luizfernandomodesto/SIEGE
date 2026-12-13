@@ -60,7 +60,17 @@ FULL_SCREEN_W = 0.9           # tela com essa fração da largura do quadro: tel
 FULL_SCREEN_SHARE = 0.5       # tela cheia em pelo menos isso dos quadros lidos: live de uma tela só
 NATIVE_MAX_F = 0.6            # tela reduzida a menos que isso: a linha também é recortada em resolução cheia
 CROP_PAD = 3                  # px (na escala da grade) a mais em volta da linha recortada
+# Largura do recorte (na escala da grade, a partir da borda direita do feed): mais que a da leitura,
+# para pegar os ícones de operador das duas pontas da linha (quem matou à esquerda, quem morreu à
+# direita) mesmo com dois nomes compridos.
+CROP_LEFT, CROP_RIGHT = 260, 20
 CROP_OBS = (1, 3)             # observações da linha recortadas em resolução cheia (a 1ª ainda pode estar entrando)
+# Barra de cima (ícones dos operadores dos dois times, quem já morreu, o placar): o dono da tela é
+# o ícone mais à direita do time dele. Vai junto com cada linha (na última observação de CROP_OBS,
+# com a morte já marcada nela), em cores e na metade da resolução (fração da tela: x0, x1, y0, y1),
+# com folga: na tela cheia do M80 10/12 ela vai de uns 24% a 74% da largura e desce até uns 13% da
+# altura na preparação (no round, fica mais alta).
+BAR = (0.22, 0.78, 0.0, 0.16)
 ASPECT, ASPECT_TOL = 16 / 9, 0.04   # tela da grade: 16:9 (caixa mais baixa = perdeu um pedaço)
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
@@ -183,6 +193,13 @@ def roi_gray(tile: np.ndarray) -> tuple[np.ndarray, int, int, float] | None:
     escala): x0/y0 = canto da região em coordenadas da tela de referência."""
     got = _roi(tile)
     return None if got is None else got[:4]
+
+
+def bar_crop(tile: np.ndarray) -> np.ndarray:
+    """A barra de cima da tela (``BAR``), em cores, na metade da resolução."""
+    h, w = tile.shape[:2]
+    bar = tile[int(BAR[2] * h):int(BAR[3] * h), int(BAR[0] * w):int(BAR[1] * w)]
+    return cv2.resize(bar, (max(1, bar.shape[1] // 2), max(1, bar.shape[0] // 2)), interpolation=cv2.INTER_AREA)
 
 
 def _roi(tile: np.ndarray) -> tuple[np.ndarray, int, int, float, np.ndarray] | None:
@@ -348,6 +365,7 @@ class Line:
     obs: list[Obs]
     # recortes da linha em resolução cheia (CROP_OBS), só nas telas reduzidas a menos de NATIVE_MAX_F
     crops: list[np.ndarray] = field(default_factory=list, repr=False, compare=False)
+    bar: np.ndarray | None = field(default=None, repr=False, compare=False)    # barra de cima (BAR)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -389,8 +407,9 @@ class _TileFeed:
 
     # -- calibração
     def frame(self, t: float, roi: np.ndarray, x0: int, y0: int, width: int,
-              native: tuple[np.ndarray, float] | None = None) -> None:
-        """``native`` = (região em resolução cheia, fator de redução) para recortar as linhas."""
+              native: tuple | None = None) -> None:
+        """``native`` = (região do feed em resolução cheia, fator de redução, barra de cima ou
+        None) para recortar as linhas."""
         self.frames += 1
         if self.prof is not None:
             self._track(t, roi, x0, y0, native)
@@ -398,7 +417,8 @@ class _TileFeed:
         self.width = width
         if native is not None:
             # guardado comprimido: são até CAL_MAX_FRAMES quadros da tela cheia
-            native = (cv2.imencode(".png", native[0])[1], native[1])
+            full, f, bar = native
+            native = (cv2.imencode(".png", full)[1], f, None if bar is None else cv2.imencode(".png", bar)[1])
         self.buffer.append((t, roi, x0, y0, native))
         found = lines(roi, 1.0, x0, y0)
         self.found += found
@@ -438,7 +458,9 @@ class _TileFeed:
                 continue
             t, roi, x0, y0, native = item
             if native is not None:
-                native = (cv2.imdecode(native[0], cv2.IMREAD_GRAYSCALE), native[1])
+                full, f, bar = native
+                native = (cv2.imdecode(full, cv2.IMREAD_GRAYSCALE), f,
+                          None if bar is None else cv2.imdecode(bar, cv2.IMREAD_COLOR))
             self._track(t, roi, x0, y0, native)
         return True
 
@@ -495,14 +517,15 @@ class _TileFeed:
             return 0.0
         return float(cv2.matchTemplate(big, core, cv2.TM_CCOEFF_NORMED).max())
 
-    def _crop(self, native: tuple[np.ndarray, float], j: int, x0: int, y0: int) -> np.ndarray:
-        """A linha ``j`` em resolução cheia, com CROP_PAD em volta (sempre do mesmo tamanho
-        na mesma tela: fora do quadro fica preto)."""
-        full, f = native
+    def _crop(self, native: tuple, j: int, x0: int, y0: int) -> np.ndarray:
+        """A linha ``j`` em resolução cheia, de CROP_LEFT antes da borda direita do feed até
+        CROP_RIGHT depois, com CROP_PAD em volta (sempre do mesmo tamanho na mesma tela: fora
+        do quadro fica preto)."""
+        full, f = native[0], native[1]
         xr, yb, p = self.geo
-        ry, rx = int(round(yb - j * p - 6)) - y0 - CROP_PAD, xr - ROW_LEFT - x0 - CROP_PAD
+        ry, rx = int(round(yb - j * p - 6)) - y0 - CROP_PAD, xr - CROP_LEFT - x0 - CROP_PAD
         h = int(round((ROW_H + 2 * CROP_PAD) / f))
-        w = int(round((ROW_LEFT + ROW_RIGHT + 2 * CROP_PAD) / f))
+        w = int(round((CROP_LEFT + CROP_RIGHT + 2 * CROP_PAD) / f))
         a, c = int(round(ry / f)), int(round(rx / f))
         out = np.zeros((h, w), np.uint8)
         a0, c0 = max(0, a), max(0, c)
@@ -511,8 +534,7 @@ class _TileFeed:
             out[a0 - a:a1 - a, c0 - c:c1 - c] = full[a0:a1, c0:c1]
         return out
 
-    def _track(self, t: float, roi: np.ndarray, x0: int, y0: int,
-               native: tuple[np.ndarray, float] | None = None) -> None:
+    def _track(self, t: float, roi: np.ndarray, x0: int, y0: int, native: tuple | None = None) -> None:
         reg = self._region(roi, x0, y0)
         if reg is None:
             return
@@ -545,6 +567,8 @@ class _TileFeed:
             if len(e["obs"]) < KEEP_OBS:
                 if native is not None and len(e["obs"]) in CROP_OBS:
                     e["crops"].append(self._crop(native, j, x0, y0))
+                    if len(e["obs"]) == CROP_OBS[-1] and native[2] is not None:
+                        e["bar"] = native[2]
                 e["obs"].append((t, j, r.copy()))
         for a, (j, r, core, big) in enumerate(rows):
             if a not in used_r and j <= 1:
@@ -570,7 +594,7 @@ class _TileFeed:
         for t, j, r in e["obs"]:
             names, you = obs_scores(r, self.prof)
             obs.append(Obs(t, j, names, you))
-        self.out.append(Line(self.index, e["birth"], e["seen"], obs, e["crops"]))
+        self.out.append(Line(self.index, e["birth"], e["seen"], obs, e["crops"], e.get("bar")))
 
     def info(self) -> dict:
         x, y, w, h = self.rect
@@ -637,7 +661,8 @@ class KillFeedSearch:
                         if got is None:
                             continue
                         roi, x0, y0, f, full = got
-                        feed.frame(t, roi, x0, y0, int(round(w * f)), (full, f) if f < NATIVE_MAX_F else None)
+                        native = (full, f, bar_crop(frame[y:y + h, x:x + w])) if f < NATIVE_MAX_F else None
+                        feed.frame(t, roi, x0, y0, int(round(w * f)), native)
                     if self.on_progress is not None:
                         self.on_progress(min(100.0, 100 * (done + t - lo) / total), "kills")
                 for feed in self.feeds:
@@ -954,9 +979,10 @@ def single_screen(telas: list[dict], frame_w: int) -> bool:
 def line_crops(search: KillFeedSearch) -> dict | None:
     """Os recortes em resolução cheia das linhas (``Line.crops``) para o kills_linhas.npz:
     ``recortes`` (n, h, w), e de cada um a ``linha`` (índice em "linhas" do leituras.json.gz),
-    ``obs`` (qual observação da linha), ``t``, ``tela`` e ``pos``. Telas de tamanhos
-    diferentes têm recortes de tamanhos diferentes: vai o tamanho da tela com mais recortes.
-    None se não há recorte."""
+    ``obs`` (qual observação da linha), ``t``, ``tela`` e ``pos``; mais a barra de cima de cada
+    linha (``barras`` (m, h, w, 3), com a ``barra_linha`` e o ``barra_t`` de cada uma). Telas de
+    tamanhos diferentes têm recortes de tamanhos diferentes: vai o tamanho da tela com mais
+    recortes. None se não há recorte."""
     items = []
     for i, ln in enumerate(search.lines):
         for k, crop in zip(CROP_OBS, ln.crops):
@@ -969,12 +995,21 @@ def line_crops(search: KillFeedSearch) -> dict | None:
         shapes[it[0].shape] = shapes.get(it[0].shape, 0) + 1
     shape = max(shapes, key=shapes.get)
     items = [it for it in items if it[0].shape == shape]
-    return {"recortes": np.stack([it[0] for it in items]).astype(np.uint8),
-            "linha": np.array([it[1] for it in items], np.int32),
-            "obs": np.array([it[2] for it in items], np.int32),
-            "t": np.array([it[3] for it in items], np.float64),
-            "tela": np.array([it[4] for it in items], np.int32),
-            "pos": np.array([it[5] for it in items], np.int32)}
+    out = {"recortes": np.stack([it[0] for it in items]).astype(np.uint8),
+           "linha": np.array([it[1] for it in items], np.int32),
+           "obs": np.array([it[2] for it in items], np.int32),
+           "t": np.array([it[3] for it in items], np.float64),
+           "tela": np.array([it[4] for it in items], np.int32),
+           "pos": np.array([it[5] for it in items], np.int32)}
+    tiles = {int(t) for t in out["tela"]}
+    bars = [(i, ln) for i, ln in enumerate(search.lines) if ln.bar is not None and ln.tile in tiles]
+    if bars:
+        size = max({b.bar.shape for _, b in bars}, key=lambda s_: sum(b.bar.shape == s_ for _, b in bars))
+        bars = [(i, ln) for i, ln in bars if ln.bar.shape == size]
+        out["barras"] = np.stack([ln.bar for _, ln in bars]).astype(np.uint8)
+        out["barra_linha"] = np.array([i for i, _ in bars], np.int32)
+        out["barra_t"] = np.array([ln.obs[CROP_OBS[-1]].t for _, ln in bars], np.float64)
+    return out
 
 
 def from_readings(data: dict) -> list[Line]:

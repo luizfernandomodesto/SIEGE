@@ -341,13 +341,13 @@ def test_full_screen_line_is_cropped_at_full_resolution():
                                                              int(0.99 * 1916) - int(0.45 * 1916))
     assert KF.roi_gray(tile)[0].shape == roi.shape
     feed = KF._TileFeed(0, (2, 2, 1916, 1076), [])
-    feed.geo = (544, 110.75, 8.7)
+    feed.geo = (560, 110.75, 8.7)
     for j in range(3):
         crop = feed._crop((full, f), j, x0, y0)
         pad = KF.CROP_PAD
-        assert crop.shape == (round((KF.ROW_H + 2 * pad) / f), round((KF.ROW_LEFT + KF.ROW_RIGHT + 2 * pad) / f))
-        ry, rx = int(round(110.75 - j * 8.7 - 6)) - y0 - pad, 544 - KF.ROW_LEFT - x0 - pad
-        want = roi[ry:ry + KF.ROW_H + 2 * pad, rx:rx + KF.ROW_LEFT + KF.ROW_RIGHT + 2 * pad].astype(np.float32)
+        assert crop.shape == (round((KF.ROW_H + 2 * pad) / f), round((KF.CROP_LEFT + KF.CROP_RIGHT + 2 * pad) / f))
+        ry, rx = int(round(110.75 - j * 8.7 - 6)) - y0 - pad, 560 - KF.CROP_LEFT - x0 - pad
+        want = roi[ry:ry + KF.ROW_H + 2 * pad, rx:rx + KF.CROP_LEFT + KF.CROP_RIGHT + 2 * pad].astype(np.float32)
         got = cv2.resize(crop, (want.shape[1], want.shape[0]), interpolation=cv2.INTER_AREA).astype(np.float32)
         assert np.corrcoef(got.ravel(), want.ravel())[0, 1] > 0.95
     # fora do quadro: preto, do mesmo tamanho
@@ -364,15 +364,20 @@ def test_lines_of_a_full_screen_go_to_the_crops_file(tmp_path, monkeypatch):
     obs = [KF.Obs(10 + i / 2, i // 3, [(0.0, False, 0.0, False)] * 5, (0.0, False, 0.0, False)) for i in range(6)]
     crop = lambda v: np.full((58, 643), v, np.uint8)
     search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
-    search.lines = [KF.Line(0, 10.0, 6, obs, [crop(1), crop(2)]), KF.Line(0, 20.0, 2, obs[:2], [crop(3)]),
+    bar = np.full((43, 479, 3), 7, np.uint8)
+    search.lines = [KF.Line(0, 10.0, 6, obs, [crop(1), crop(2)], bar), KF.Line(0, 20.0, 2, obs[:2], [crop(3)]),
                     KF.Line(0, 30.0, 2, obs[:2])]
     got = KF.line_crops(search)
+    # a barra de cima vai uma vez por linha, no segundo da última observação recortada
+    assert got["barras"].shape == (1, 43, 479, 3) and list(got["barra_linha"]) == [0]
+    assert list(got["barra_t"]) == [11.5]
     assert got["recortes"].shape == (3, 58, 643) and list(got["recortes"][:, 0, 0]) == [1, 2, 3]
     assert list(got["linha"]) == [0, 0, 1] and list(got["obs"]) == [1, 3, 1]
     assert list(got["t"]) == [10.5, 11.5, 10.5] and list(got["pos"]) == [0, 1, 0] and list(got["tela"]) == [0, 0, 0]
     R.save(tmp_path, {"formato": 1, R.KILL_CROPS_KEY: got})
     back = R.load_kill_crops(tmp_path)
-    assert all(np.array_equal(back[k], got[k]) for k in R.KILL_CROPS_FIELDS)
+    assert set(back) == set(R.KILL_CROPS_FIELDS + R.KILL_BAR_FIELDS)
+    assert all(np.array_equal(back[k], got[k]) for k in back)
     assert "kills_linhas" not in R.load(tmp_path / R.FILE)
     R.save(tmp_path, {"formato": 1})
     assert R.load_kill_crops(tmp_path) is None
@@ -401,16 +406,20 @@ def test_full_screen_lines_keep_their_crops_through_calibration(monkeypatch):
         if rng.random() < 0.8:
             a, c = int((113.75 - 4) / f), int(x / f)
             tile[a:a + int(8 / f), c:c + int(4 / f)] = 255
+    tile[30:90, 700:1200] = (40, 40, 200)                # a barra de cima (em cores)
     out = []
     feed = KF._TileFeed(0, (2, 2, 1916, 1076), out)
     roi, x0, y0, ff, full = KF._roi(tile)
+    bar = KF.bar_crop(tile)
+    assert bar.shape == ((int(0.16 * 1076) - int(0.0 * 1076)) // 2, (int(0.78 * 1916) - int(0.22 * 1916)) // 2, 3)
     for i in range(40):
-        feed.frame(i / 2, roi, x0, y0, int(round(1916 * ff)), (full, ff))
+        feed.frame(i / 2, roi, x0, y0, int(round(1916 * ff)), (full, ff, bar))
         if i == 10:
             assert feed.prof is None and isinstance(feed.buffer[-1][4][0], np.ndarray)
     assert feed.prof is not None
     feed.end_segment()
     assert out and out[0].birth == 0.0 and all(len(ln.crops) == len(KF.CROP_OBS) for ln in out)
     crop = out[0].crops[0]
-    assert crop.shape == (round((KF.ROW_H + 2 * KF.CROP_PAD) / f), round((KF.ROW_LEFT + KF.ROW_RIGHT + 2 * KF.CROP_PAD) / f))
-    assert crop.max() == 255 and crop.min() == 20
+    assert crop.shape == (round((KF.ROW_H + 2 * KF.CROP_PAD) / f), round((KF.CROP_LEFT + KF.CROP_RIGHT + 2 * KF.CROP_PAD) / f))
+    assert crop.max() == 255 and (crop == 20).any()
+    assert all(np.array_equal(ln.bar, bar) for ln in out)    # a barra, também a dos quadros guardados

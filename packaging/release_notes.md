@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Live de uma tela só: o `kills_linhas.npz` agora leva os ícones de operador e a barra de cima.**
+  Pela sua dica: cada linha do kill feed tem o ícone do operador de quem matou à esquerda e o de
+  quem morreu à direita, e na barra de cima o dono da tela é o ícone mais à direita do time dele
+  (como na escolha de operadores), com quem já morreu marcado.
+  - O recorte de cada linha ficou mais largo, para pegar os dois ícones mesmo com nomes compridos.
+  - Junto com cada linha vai a barra de cima da tela naquele momento (em cores), para ligar os
+    ícones do feed aos operadores de cada time, saber quem é o dono da tela e conferir as mortes.
+  - O arquivo fica maior (umas dezenas de MB por live de uma tela só). Nas lives em grade ele não
+    é gravado.
+- Nenhum resultado de análise muda (W/L, bans e kills das lives em grade continuam iguais).
+
+### Versão 0.16.4
+
 - **Janela mais limpa:** saíram os avisos entre parênteses que já eram óbvios: o texto embaixo do
   título, o do "Nome do conjunto", o "(um link por linha...)" da fila, o do "Uso do computador" e o
   dos gabaritos. O botão do sol/lua agora fica alinhado com o "Verificar atualização".

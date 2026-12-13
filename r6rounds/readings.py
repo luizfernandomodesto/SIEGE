@@ -26,6 +26,7 @@ ICONS_KEY = "bans_icones"
 KILL_CROPS_FILE = "kills_linhas.npz"
 KILL_CROPS_KEY = "kills_linhas"
 KILL_CROPS_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos")
+KILL_BAR_FIELDS = ("barras", "barra_linha", "barra_t")     # a partir da 0.16.5
 FORMAT = 1
 
 
@@ -76,7 +77,8 @@ def save(out_dir: Path, data: dict) -> Path:
     if crops and len(crops["recortes"]):
         import numpy as np
 
-        np.savez_compressed(crops_path, **{key: crops[key] for key in KILL_CROPS_FIELDS})
+        np.savez_compressed(crops_path, **{key: crops[key] for key in KILL_CROPS_FIELDS + KILL_BAR_FIELDS
+                                           if key in crops})
     elif crops_path.exists():
         crops_path.unlink()
     return path
@@ -99,7 +101,7 @@ def load_icons(path: Path) -> dict | None:
 
 def load_kill_crops(path: Path) -> dict | None:
     """O kills_linhas.npz (o arquivo ou a pasta dele), com os campos de
-    ``killfeed.line_crops``; None se não há."""
+    ``killfeed.line_crops`` (as barras de cima, só se gravadas); None se não há."""
     path = Path(path)
     if path.is_dir():
         path = path / KILL_CROPS_FILE
@@ -108,7 +110,7 @@ def load_kill_crops(path: Path) -> dict | None:
     import numpy as np
 
     with np.load(path) as z:
-        return {key: z[key] for key in KILL_CROPS_FIELDS}
+        return {key: z[key] for key in KILL_CROPS_FIELDS + KILL_BAR_FIELDS if key in z.files}
 
 
 def load(path: Path) -> dict:
