@@ -305,6 +305,106 @@ def test_720p_tiles_are_not_resized():
     assert bans.tile_gray(np.zeros((350, 624, 3), np.uint8)).shape == (233, bans.REF_W)
 
 
+# ---------------------------------------------------------------- uma tela só, área do HUD reduzida
+
+# Lives de uma tela só de dezembro sem o Discord em volta (o jogo na tela toda, 1080p): a área
+# do HUD foi reduzida no jogo para 90% da largura e 75% da altura, e o HUD encolhe junto, fora
+# de proporção. Recortes em cinza só do placar e do bloco de bans (``SINGLE_CROP`` da tela
+# de 1916x1076); nome -> (fileira de cima é ataque, as 6 vagas na ordem de CELLS):
+# - ``jj_12_9_villa_round4_hud_reduzido.png``: JJ 12/9, Villa, escolha do round 4. HUD: nosso
+#   ACE SNA | BLI, deles AZA MIR | CLA (BLI e CLA também na tela de revelação do round 4).
+# - ``m80_12_10_villa_round10_hud_reduzido.png``: M80 12/10, Villa, escolha do round 10. HUD:
+#   nosso SNA ACE | NOM, deles WAM MIR | MUT. A revelação do round 7 (SNA, ACE | WAM, MIR) não
+#   conta (partida recriada naquele tempo): só os ícones dão esses 4 bans.
+# Na 0.17.8 o HUD dessas telas dava 0,50-0,59 (precisa de 0,60) e nenhuma leitura em 8 lives.
+SINGLE_SCREEN = {
+    "jj_12_9_villa_round4_hud_reduzido.png": (True, ["ACE", "SNA", "BLI", "AZA", "MIR", "CLA"]),
+    "m80_12_10_villa_round10_hud_reduzido.png": (True, ["SNA", "ACE", "NOM", "WAM", "MIR", "MUT"]),
+}
+SINGLE_SIZE = (1076, 1916)
+SINGLE_CROP = (560, 120)              # canto do recorte na tela
+
+
+def _single_screen_tile(name):
+    """O recorte de volta no lugar dele numa tela de 1916x1076 com o cinza do fundo do jogo."""
+    import cv2
+
+    crop = cv2.imread(str(DATA / name), cv2.IMREAD_GRAYSCALE)
+    tile = np.full(SINGLE_SIZE, int(np.median(crop)), np.uint8)
+    x0, y0 = SINGLE_CROP
+    tile[y0:y0 + crop.shape[0], x0:x0 + crop.shape[1]] = crop
+    return cv2.cvtColor(tile, cv2.COLOR_GRAY2BGR)
+
+
+@pytest.mark.parametrize("name", sorted(SINGLE_SCREEN))
+def test_single_screen_hud_in_a_reduced_hud_area(name):
+    """Na tela toda o HUD não é aceito; na área de 90% x 75% esticada de volta ele fica do
+    tamanho normal (escala 1,00, no mesmo lugar do da 5F 12/3 pelo Discord) e as 6 vagas saem."""
+    top_atk, expected = SINGLE_SCREEN[name]
+    tile = _single_screen_tile(name)
+    full = bans.tile_gray(tile)
+    hud = bans.find_hud(full)
+    assert not (hud.legible() and hud.full_scale(full.shape[1]) and bans.read_tile(0.0, 0, full, hud))
+    assert bans.HUD_AREAS[1] == (0.915, 0.75)
+    gray = bans.tile_gray(tile, bans.HUD_AREAS[1])
+    assert gray.shape == full.shape == (234, bans.REF_W)
+    hud = bans.find_hud(gray)
+    assert hud.legible() and hud.full_scale(gray.shape[1]) and abs(hud.k - 1.0) < 0.03
+    assert abs(hud.x - 116) <= 2 and abs(hud.y - 1) <= 2
+    obs = bans.read_tile(0.0, 0, gray, hud)
+    assert obs is not None and (obs.quality(True) > obs.quality(False)) == top_atk
+    assert [obs.best(i, obs.side_of(row, top_atk))[0] for i, (row, _) in enumerate(CELLS)] == expected
+
+
+def _frames(tile, n=4):
+    def iter_frames(path, fps, *, start=None, end=None, **_):
+        for i in range(n):
+            yield (start or 0.0) + i / fps, tile.copy()
+    return iter_frames
+
+
+def test_single_screen_search_falls_back_to_the_reduced_hud_area(monkeypatch):
+    """BanSearch numa live de uma tela só: sem leitura na área normal, procura na reduzida,
+    guarda a área da tela e as escolhas seguintes já são lidas nela."""
+    from r6rounds import video
+    from r6rounds.layout import LayoutTracker
+
+    name = "jj_12_9_villa_round4_hud_reduzido.png"
+    tile = _single_screen_tile(name)
+    monkeypatch.setattr(video, "iter_frames", _frames(tile))
+    h, w = SINGLE_SIZE
+    search = bans.BanSearch("x.mp4", fps=2.0, max_height=1080, keyframes_only=False,
+                            make_tracker=lambda frame: LayoutTracker(fixed_area=(0, 0, w, h)), log=lambda *_: None)
+    match = MatchMap(1, [_ev(3, -bans.WINDOW_FROM_S)])
+    search.run([match])
+    assert len(search.observations) == 4 and list(search.areas.values()) == [bans.HUD_AREAS[1]]
+    [line] = match.ban_log
+    assert "HUD em 100% do tamanho normal (área do HUD reduzida: 92% x 75% da tela); 4 leitura(s)" in line
+    top_atk, expected = SINGLE_SCREEN[name]
+    for obs in search.observations:
+        assert [obs.best(i, obs.side_of(row, top_atk))[0] for i, (row, _) in enumerate(CELLS)] == expected
+    # o recorte gravado (bans_icones.npz) refaz a mesma leitura sem saber da área
+    for block, meta, obs in zip(search.blocks, search.block_meta, search.observations):
+        again = bans.reread(block, meta)
+        assert again is not None and again.picks == obs.picks
+
+
+def test_reduced_hud_area_is_only_tried_on_a_single_screen(monkeypatch):
+    """A mesma tela ocupando só metade do quadro (uma tela da grade): nada muda, nenhuma leitura."""
+    from r6rounds import video
+    from r6rounds.layout import LayoutTracker
+
+    tile = _single_screen_tile("jj_12_9_villa_round4_hud_reduzido.png")
+    h, w = SINGLE_SIZE
+    frame = np.zeros((h, 2 * w, 3), np.uint8)
+    frame[:, :w] = tile
+    monkeypatch.setattr(video, "iter_frames", _frames(frame))
+    search = bans.BanSearch("x.mp4", fps=2.0, max_height=1080, keyframes_only=False,
+                            make_tracker=lambda f: LayoutTracker(fixed_area=(0, 0, w, h)), log=lambda *_: None)
+    search.run([MatchMap(1, [_ev(3, -bans.WINDOW_FROM_S)])])
+    assert search.observations == [] and search.areas == {}
+
+
 def test_icon_bank_has_every_operator_and_no_ban():
     bank = bans.icons()
     names = {(side, name) for name, side in zip(bank.names, bank.sides)}

@@ -43,8 +43,15 @@ def dump(detections: list[Detection], scores: list[ScoreObs], *, max_rounds: int
                 "how": r.how}
 
     def score(o: ScoreObs) -> dict:
-        return {"t": round(o.t, 3), "us": o.us, "them": o.them, "map": o.map_name, "tile": o.tile,
-                "kind": o.kind, "timeline": list(o.timeline) if o.timeline else None}
+        out = {"t": round(o.t, 3), "us": o.us, "them": o.them, "map": o.map_name, "tile": o.tile,
+               "kind": o.kind, "timeline": list(o.timeline) if o.timeline else None}
+        # causa de cada round pelo ícone da linha do tempo ("causas", com o W/L de cada
+        # célula em "causas_wl") e nosso lado na 1ª metade ("lado"): só quando lidos
+        if o.causes and o.cause_results:
+            out["causas"], out["causas_wl"] = o.causes, o.cause_results
+        if o.side:
+            out["lado"] = o.side
+        return out
 
     return {
         "formato": FORMAT, "versao": __version__, "max_rounds": max_rounds, "inicio": round(start, 3),
@@ -125,8 +132,10 @@ def inputs(data: dict) -> tuple[list[Detection], list[ScoreObs]]:
         for d in data["banners"]
     ]
     scores = [
+        # "causas"/"causas_wl"/"lado" (ícones e rótulos da linha do tempo) só existem a partir da 0.17.10
         ScoreObs(o["t"], o["us"], o["them"], o.get("map"), o.get("tile", 0), o.get("kind", "placar"),
-                 tuple(o["timeline"]) if o.get("timeline") else None)
+                 tuple(o["timeline"]) if o.get("timeline") else None,
+                 o.get("causas"), o.get("causas_wl"), o.get("lado"))
         for o in data["placares"]
     ]
     return detections, scores
@@ -152,10 +161,11 @@ def replay(data: dict) -> list[MatchMap]:
         from .killfeed import decide, from_readings
 
         if "ocr" in kills:
-            # live de uma tela só (a partir da 0.17.3): as linhas lidas pelo OCR
+            # live de uma tela só (a partir da 0.17.3): as linhas lidas pelo OCR; "ocr_vizinhas" (as
+            # linhas vizinhas de cada recorte), a partir da 0.17.10
             from .feedocr import feed_lines
 
-            decide(maps, feed_lines(from_readings(kills), kills["ocr"]))
+            decide(maps, feed_lines(from_readings(kills), kills["ocr"], kills.get("ocr_vizinhas")), single=True)
         else:
             # "objetivo" (plants vistos na barra de cima) só existe a partir da 0.17.0; "desarme"
             # (quadros com o aparelho de desativar na tela) e "dono" (brilho do ícone do dono de

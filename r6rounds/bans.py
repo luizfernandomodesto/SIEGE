@@ -22,7 +22,9 @@ o das lives de novembro e um maior, com as colunas mais afastadas, o das lives d
 junho); cada tela é lida nos dois e vale o que tiver a melhor nota.
 Só entram telas com o HUD no tamanho normal: quem diminui a área do HUD nas
 configurações do jogo fica com ícones ainda menores e fora de proporção, que
-não dá para ler direito.
+não dá para ler direito numa tela da grade. Numa live de uma tela só (o jogo na
+tela toda, ícones grandes), a área reduzida (``HUD_AREAS``) é recortada e esticada
+de volta, e o HUD fica do tamanho normal.
 
 Quando a tela de revelação do ban aparece (o nome do operador em letras
 grandes, ``reveal.py``), ela manda: na vaga, o nome revelado ganha de qualquer
@@ -72,6 +74,20 @@ REF_ICON = 7.67
 # Telas mais largas que isso são reduzidas para REF_W pixels de largura antes de
 # tudo (as de 416-418 px das lives em 720p ficam como estão).
 SHRINK_ABOVE = 1.1 * REF_W
+# Área do HUD (largura, altura, em fração da tela), centrada: a primeira é a normal
+# (o HUD na tela toda). Com a área do HUD reduzida nas configurações do jogo, o HUD
+# encolhe junto com ela, cada direção na sua proporção: nas lives de uma tela só de
+# dezembro sem o Discord em volta (C9 12/5, CAG 12/4, DZ 12/7 e 12/10, JJ 12/9 e 12/11,
+# M80 12/10), em ~90% da largura e 75% da altura (placar 140 px mais para baixo, ícones
+# mais largos que altos). Na tela toda a referência dava só 0,50-0,59 e nenhuma
+# leitura; recortada essa área e esticada de volta para o tamanho da tela, o HUD fica
+# do tamanho normal (escala 1,00, como o da 5F 12/3 pelo Discord). A largura do recorte
+# é a que dá a melhor nota média de leitura nas 142 fotos das 7 lives (sem gabarito):
+# 0,915 (nota 0,819, 95 lidas) contra 0,90 (nota 0,765, 84 lidas).
+HUD_AREAS = ((1.0, 1.0), (0.915, 0.75))
+# A outra área só é procurada numa tela que ocupa quase o quadro inteiro (uma tela
+# só: em 1080p ela já tem os ícones grandes), quando a área atual não deu leitura.
+SINGLE_SCREEN_W = 0.9
 
 
 @dataclass(frozen=True)
@@ -386,12 +402,21 @@ def hud_near(gray: np.ndarray, hud: Hud, tol: int = 3) -> Hud:
     return _other_refs(gray, Hud(score, hud.k, x, y))
 
 
-def tile_gray(image: np.ndarray) -> np.ndarray:
-    """Tela colorida -> cinza, reduzida para REF_W de largura se for bem maior."""
+def tile_gray(image: np.ndarray, area: tuple[float, float] = HUD_AREAS[0]) -> np.ndarray:
+    """Tela colorida -> cinza, reduzida para REF_W de largura se for bem maior.
+
+    ``area``: a área do HUD (``HUD_AREAS``); fora da normal, só o centro dessa largura e
+    altura da tela, esticado para o tamanho que a tela inteira teria (o HUD volta à
+    proporção normal)."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
     h, w = gray.shape[:2]
+    size = (REF_W, max(1, int(round(h * REF_W / w)))) if w > SHRINK_ABOVE else (w, h)
+    if tuple(area) != HUD_AREAS[0]:
+        cw, ch = int(round(w * area[0])), int(round(h * area[1]))
+        x0, y0 = (w - cw) // 2, (h - ch) // 2
+        return cv2.resize(gray[y0:y0 + ch, x0:x0 + cw], size, interpolation=cv2.INTER_AREA)
     if w > SHRINK_ABOVE:
-        gray = cv2.resize(gray, (REF_W, max(1, int(round(h * REF_W / w)))), interpolation=cv2.INTER_AREA)
+        gray = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
     return gray
 
 
@@ -1003,6 +1028,8 @@ class BanSearch:
         self.block_meta: list[tuple] = []
         # geometria do HUD por posição de tela (a mesma tela costuma ser o mesmo jogador a live toda)
         self.geometry: dict[tuple[int, int, int, int], Hud] = {}
+        # área do HUD (HUD_AREAS) em que a geometria foi achada
+        self.areas: dict[tuple[int, int, int, int], tuple[float, float]] = {}
         self.windows_read = 0
         self.seconds = 0.0
 
@@ -1051,25 +1078,43 @@ class BanSearch:
                 if tile.w < MIN_TILE_W:
                     continue
                 key = (tile.x // 8, tile.y // 8, tile.w // 8, tile.h // 8)
-                gray = tile_gray(tile.crop(frame))
+                crop = tile.crop(frame)
+                area = self.areas.get(key, HUD_AREAS[0])
+                gray = tile_gray(crop, area)
                 gray_w = gray.shape[1]
                 hud = None
+                searched = False
                 if key in self.geometry:
                     hud = hud_near(gray, self.geometry[key])
-                    look.hud(hud, t, tile.w, tile.h, frame, gray_w)
+                    look.hud(hud, t, tile.w, tile.h, frame, gray_w, area)
                     if not hud.legible():
                         hud = None
                 if hud is None and t - last_find.get(key, -1e9) >= FIND_EVERY_S:
                     last_find[key] = t
+                    searched = True
                     hud = find_hud(gray)
-                    look.hud(hud, t, tile.w, tile.h, frame, gray_w)
+                    look.hud(hud, t, tile.w, tile.h, frame, gray_w, area)
                     if hud is not None and (not hud.legible() or not hud.full_scale(gray_w)):
                         hud = None
-                if hud is None:
-                    continue
-                obs = read_tile(t, tile.id, gray, hud)
+                obs = None if hud is None else read_tile(t, tile.id, gray, hud)
+                if obs is None and searched and tile.w >= SINGLE_SCREEN_W * frame.shape[1]:
+                    # uma tela só sem leitura na área atual: o HUD pode estar na outra área
+                    for other in HUD_AREAS:
+                        if other == area:
+                            continue
+                        other_gray = tile_gray(crop, other)
+                        other_hud = find_hud(other_gray)
+                        look.hud(other_hud, t, tile.w, tile.h, frame, other_gray.shape[1], other)
+                        if (other_hud is None or not other_hud.legible()
+                                or not other_hud.full_scale(other_gray.shape[1])):
+                            continue
+                        obs = read_tile(t, tile.id, other_gray, other_hud)
+                        if obs is not None:
+                            gray, hud, area = other_gray, other_hud, other
+                            break
                 if obs is not None:
                     self.geometry[key] = hud
+                    self.areas[key] = area
                     self.observations.append(obs)
                     block, meta = icon_block(gray, hud)
                     self.blocks.append(block)
@@ -1095,7 +1140,7 @@ class _Look:
     frames: int = 0
     reads: int = 0
     tiles: Counter = field(default_factory=Counter)       # (largura, altura) -> telas vistas
-    best: tuple | None = None          # (nota do HUD, segundo, largura, altura, escala relativa, nota mínima)
+    best: tuple | None = None          # (nota do HUD, segundo, largura, altura, escala relativa, nota mínima, área do HUD)
     best_frame: np.ndarray | None = None
     fixed: tuple | None = None         # (segundo, quadro) mais perto de photo_at
 
@@ -1104,11 +1149,13 @@ class _Look:
         if self.photo and (self.fixed is None or abs(t - self.photo_at) < abs(self.fixed[0] - self.photo_at)):
             self.fixed = (t, frame.copy())
 
-    def hud(self, hud: Hud | None, t: float, w: int, h: int, frame: np.ndarray, gray_w: int | None = None) -> None:
-        """``w`` x ``h``: a tela no vídeo; ``gray_w``: a largura em que foi lida (reduzida ou não)."""
+    def hud(self, hud: Hud | None, t: float, w: int, h: int, frame: np.ndarray, gray_w: int | None = None,
+            area: tuple[float, float] = HUD_AREAS[0]) -> None:
+        """``w`` x ``h``: a tela no vídeo; ``gray_w``: a largura em que foi lida (reduzida ou não);
+        ``area``: a área do HUD em que foi procurado (``HUD_AREAS``)."""
         if hud is None or (self.best is not None and hud.margin() <= self.best[0] - self.best[5]):
             return
-        self.best = (hud.score, t, w, h, hud.k * REF_W / (gray_w or w), hud.need())
+        self.best = (hud.score, t, w, h, hud.k * REF_W / (gray_w or w), hud.need(), tuple(area))
         if self.photo:
             self.best_frame = frame.copy()
 
@@ -1135,8 +1182,10 @@ class _Look:
         if self.best is None:
             line += "HUD não procurado (nenhuma tela grande o bastante)"
         else:
-            score, t, w, h, rel, need = self.best
+            score, t, w, h, rel, need, area = self.best
             size = "" if rel >= FULL_SCALE else ": reduzido, não é lido"
+            if area != HUD_AREAS[0]:
+                size += f" (área do HUD reduzida: {100 * area[0]:.0f}% x {100 * area[1]:.0f}% da tela)"
             line += (f"melhor HUD {num(score)} (precisa de {num(need)}) em {_clock(t)}, tela {w}x{h}, "
                      f"HUD em {100 * rel:.0f}% do tamanho normal{size}")
         return line + f"; {self.reads} leitura(s)"

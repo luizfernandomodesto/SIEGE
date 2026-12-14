@@ -36,7 +36,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .banner import LOSS, reason_side
+from .banner import LOSS, normalize, reason_side
+from .cause import NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective, wiped_out
 from .objective import ObjectiveTracker
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -172,6 +173,19 @@ QUIET_S = 75.0
 QUIET_INTRO_S = 30.0          # depois da tela de abertura do round (a ação começa uns 65 s depois dela)
 INTRO_PAD_S = 5.0             # a tela de abertura do round vem antes da escolha de operador
 START = "início"
+# Live de uma tela só: round perdido em que a última morte nossa no feed nasce junto com o banner
+# (no máximo isso antes dele) foi o time eliminado: os 5 morreram, mesmo os que o feed não deu
+# (``_eliminated_at_banner``). Nas 3 lives de dezembro com gabarito dos kills (DZ 10/12, JJ 11/12 e
+# M80 10/12), os 24 rounds perdidos assim tinham os 5 mortos; em 3 deles (M80 10/12 Fortress rounds
+# 1 e 3, Villa round 5) faltava uma morte no feed. Perdido sem ser eliminado (acabou o tempo), a
+# última morte veio 2 s antes do banner (Liquid 03/11 Lair round 3) ou bem antes.
+LAST_DEATH_S = 1.0
+# A linha de uma morte ainda na tela "renasce" uma fileira abaixo quando entra uma linha nova (o
+# rastreador perde a velha): a mesma morte de novo, 2 a 4 s depois. Em 7 rounds das lives de
+# dezembro ela renasceu junto com o banner (DZ 10/12 Border round 6: o Hotancold, 4 s depois).
+# Para ``_eliminated_at_banner`` ela não é a última morte: só a morte de um jogador sem outra
+# morte nos ``REBORN_S`` antes.
+REBORN_S = 7.0
 
 
 # ---------------------------------------------------------------- moldes
@@ -1042,6 +1056,9 @@ class RoundKills:
     # round perdido com "YOUR TEAM HAS BEEN ELIMINATED" no banner: as mortes que só o banner deu
     # (o feed não mostrou), já em ``died``
     wiped: list[str] = field(default_factory=list)
+    # de onde vieram as mortes de ``wiped``: "banner" (o motivo lido nele ou, na live de uma tela
+    # só, a última morte junto com ele) ou "ícone do placar" (a mira na linha do tempo)
+    wiped_by: str = "banner"
     # linhas que só ordenam o primeiro duelo (``_order_only``), fora de ``events``; a que vira o
     # primeiro duelo conta em ``kills`` ou ``died`` (``decide``)
     order_only: list[FeedEvent] = field(default_factory=list)
@@ -1085,7 +1102,7 @@ class RoundKills:
             who, kind = self.objective
             text += f"; {'plantou' if kind == 'plant' else 'desativou'}: {who or '? (não deu para saber quem)'}"
         if self.wiped:
-            text += f"; mortes só pelo banner (time eliminado): {', '.join(self.wiped)}"
+            text += f"; mortes só pelo {self.wiped_by} (time eliminado): {', '.join(self.wiped)}"
         return text
 
 
@@ -1155,8 +1172,28 @@ def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -
     return [(lo, hi) for lo, hi in out]
 
 
+def _eliminated_at_banner(rk: RoundKills, t_banner: float, reason: str) -> bool:
+    """Round perdido numa live de uma tela só: a última morte nossa no feed nasceu no banner
+    (até ``LAST_DEATH_S`` antes), então foi o time eliminado. Não vale com outro motivo lido no
+    banner ("FAILED TO DISARM A BOMB": acabou o tempo; "YOUR TEAM HAS BEEN ELIMINATED" já conta
+    em ``decide``)."""
+    text = normalize(reason)
+    if len(text) >= 8 and "ELIM" not in text:
+        return False
+    deaths: list[float] = []
+    seen: dict[str, float] = {}
+    for fe in sorted(rk.events, key=lambda e: e.t):
+        if fe.kind == "kill":
+            continue
+        if fe.who in seen and fe.t - seen[fe.who] <= REBORN_S:
+            continue                    # a mesma linha renascida (REBORN_S)
+        seen[fe.who] = fe.t
+        deaths.append(fe.t)
+    return bool(deaths) and max(deaths) >= t_banner - LAST_DEATH_S
+
+
 def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
-           slots: list | None = None) -> None:
+           slots: list | None = None, single: bool = False) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``) e o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -1169,8 +1206,15 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     round 10) ou uma leitura falsa (M80 6/15 Consulate round 9: uma "kill do Atom" 45 s depois
     do banner do round 8; o primeiro duelo era a morte do GMZ, 2 minutos depois).
 
-    Round perdido com o motivo "YOUR TEAM HAS BEEN ELIMINATED" no banner: os 5 morreram, mesmo
-    os que o feed não mostrou (``RoundKills.wiped``)."""
+    Round perdido com o motivo "YOUR TEAM HAS BEEN ELIMINATED" no banner, ou com a mira no ícone
+    dele na linha do tempo do placar (``ev.cause``, de ``rounds.apply_causes``): os 5 morreram,
+    mesmo os que o feed não mostrou (``RoundKills.wiped``). Numa live de uma tela só (``single``,
+    o feed lido pelo OCR), sem o ícone lido, também o round perdido com a última morte nossa no
+    banner (``_eliminated_at_banner``). Perdido com a ampulheta (o tempo acabou), ninguém é
+    completado.
+
+    Sem a barra de cima (``objective`` None: a live de uma tela só), o Objetivo vem só do placar
+    (``_objective_by_icon``): ninguém, ou plant/desativação nossa sem saber de quem ("?")."""
     evs = events(lines_)
     for ev, lo, hi, quiet in _windows(maps):
         rk = RoundKills()
@@ -1195,25 +1239,74 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 rk.kills[first.who] = rk.kills.get(first.who, 0) + 1
             else:
                 rk.died.add(first.who)
-        if getattr(ev, "result", None) == LOSS and reason_side(getattr(ev, "reason_text", "") or "") == LOSS:
-            rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
-            rk.died.update(NAMES)
+        reason = getattr(ev, "reason_text", "") or ""
+        if getattr(ev, "result", None) == LOSS:
+            # o ícone do round na linha do tempo do placar (``cause.wiped_out``): com a mira, os 5
+            # morreram; com a ampulheta, não; sem ele (ou com o losango), vale o que já valia,
+            # menos no plant nosso que eles desativaram (o round acaba na desativação, e uma morte
+            # junto com o banner não quer dizer time eliminado)
+            # (com "FAILED TO PROTECT THE DEFUSER" lido no banner, o ícone não é usado)
+            from .objective import banner_objective
+
+            cause, side = for_decision(ev)
+            by_icon = None if banner_objective(ev) else wiped_out(ev.result, cause)
+            if by_icon and "FAIL" in normalize(reason):
+                # os outros motivos lidos no banner que não são eliminação ("FAILED TO DISARM A
+                # BOMB": acabou o tempo; "FAILED TO DISABLE THE DEFUSER": o desativador deles
+                # terminou) também valem mais que a mira: alguém estava vivo
+                by_icon = None
+            defused_by_them = our_objective(ev.result, cause, side) == OUR_PLANT
+            if reason_side(reason) == LOSS or by_icon or (
+                    by_icon is None and single and not defused_by_them
+                    and _eliminated_at_banner(rk, ev.t_start, reason)):
+                rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
+                if by_icon and reason_side(reason) != LOSS:
+                    rk.wiped_by = "ícone do placar"
+                rk.died.update(NAMES)
         ev.kills = rk
     if objective is not None:
         from .objective import decide as decide_objective
 
         decide_objective(maps, objective, you_owners(lines_), NAMES, devices, slots)
+    else:
+        _objective_by_icon(maps, single)
+
+
+def _objective_by_icon(maps, single: bool = False) -> None:
+    """O Objetivo só pelo ícone do round na linha do tempo do placar (``cause.our_objective``),
+    para a análise sem a barra de cima (a live de uma tela só): ninguém (mira, ampulheta, ou o
+    plant deles), ou o plant ou a desativação nossa sem saber de quem (jogador None: sai "?").
+    Na live de uma tela só (``single``) o motivo lido no banner do round ("DEFUSER DISABLED",
+    "FAILED TO PROTECT THE DEFUSER", "BOMB DISARMED": ``objective.banner_objective``) também diz,
+    e vale mais que o ícone. Round sem o ícone (ou sem o lado) e sem esse motivo fica como estava
+    (Objetivo não lido); a leitura em grade de antes da 0.17.0 (sem a barra de cima gravada)
+    também fica como estava."""
+    from .objective import DEFUSE, PLANT, banner_objective
+
+    for match in maps:
+        for ev in match.rounds:
+            rk = getattr(ev, "kills", None)
+            if rk is None:
+                continue
+            ours = (banner_objective(ev) if single else None) or our_objective(ev.result, *for_decision(ev))
+            if ours == NOTHING_OURS:
+                rk.objective = ()
+            elif ours in (OUR_PLANT, OUR_DEFUSE):
+                rk.objective = (None, PLANT if ours == OUR_PLANT else DEFUSE)
 
 
 def silent_players(maps) -> list[tuple[object, list[str]]]:
     """(mapa, jogadores) dos mapas com SILENT_MIN_ROUNDS+ rounds de kills lidos em que algum
-    jogador do time teve no máximo SILENT_MAX kills + mortes lidas."""
+    jogador do time teve no máximo SILENT_MAX kills + mortes lidas. Só contam as mortes lidas no
+    feed: as completadas pelo time eliminado (``RoundKills.wiped``: o banner, a mira do placar)
+    vêm para os 5 em todo round perdido assim, também para quem o feed nunca mostrou."""
     out = []
     for match in maps:
         read = [ev.kills for ev in match.rounds if getattr(ev, "kills", None) is not None]
         if len(read) < SILENT_MIN_ROUNDS:
             continue
-        silent = [w for w in NAMES if sum(rk.kills_of(w) + (w in rk.died) for rk in read) <= SILENT_MAX]
+        silent = [w for w in NAMES
+                  if sum(rk.kills_of(w) + (w in rk.died and w not in rk.wiped) for rk in read) <= SILENT_MAX]
         if silent:
             out.append((match, silent))
     return out

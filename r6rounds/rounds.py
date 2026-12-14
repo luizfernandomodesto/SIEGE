@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from .banner import LOSS, WIN, Reading, hue_distance
+from .cause import FROM_LETTER as CAUSE_LETTERS, other_side
 
 UNKNOWN = "?"
 
@@ -378,6 +379,12 @@ class ScoreObs:
     kind: str = "placar"
     # Linha do tempo do placar (resultado de cada round já jogado, em ordem), se lida.
     timeline: tuple[str, ...] | None = None
+    # Causa de cada round pelo ícone da célula (uma letra por round: K, O, T ou ?) e o
+    # W/L de cada célula nessa leitura (scoreboard.timeline_grid); nosso lado na 1ª
+    # metade ("ATK"/"DEF"). Informação a mais: não entra em nenhuma decisão de W/L.
+    causes: str | None = None
+    cause_results: str | None = None
+    side: str | None = None
 
 
 @dataclass
@@ -402,6 +409,18 @@ class RoundEvent:
     # Kills e mortes do nosso time pelo kill feed (killfeed.RoundKills), lidos depois
     # da montagem dos rounds; None = não lidos (sem 1080p, round sem banner...).
     kills: object = None
+    # Como o round acabou, pelo ícone da linha do tempo do placar: "kills", "objetivo",
+    # "tempo" ou None (não lido), com (placares que leram isso, placares que leram
+    # algum ícone); e o nosso lado no round ("ATK"/"DEF"/None). Ver cause.py.
+    cause: str | None = None
+    cause_votes: tuple[int, int] = (0, 0)
+    side: str | None = None
+    # A causa e o lado acima são o que se MOSTRA. Para DECIDIR mortes e Objetivo
+    # (``cause.for_decision``) não valem com o voto fraco: ``cause_weak`` = só a leram
+    # placares com as células todas do mesmo resultado (grade não conferida pelo W/L);
+    # ``side_weak`` = menos de ``SIDE_MIN_VOTES`` placares leram esse lado.
+    cause_weak: bool = False
+    side_weak: bool = False
 
     @property
     def main_text(self) -> str:
@@ -796,6 +815,72 @@ def apply_timeline(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds:
             ev.score_checked = True
 
 
+# Placares iguais para o lado DECIDIR (um placar sozinho lê o lado errado em 3 a 4% das
+# vezes na grade em 1080p, 10% no placar de depois do round 1; dois iguais, 0,1 a 0,2%).
+SIDE_MIN_VOTES = 2
+
+
+def _grid_checked(obs: ScoreObs) -> bool:
+    """A grade dessa leitura foi conferida pelo W/L das células? Só quando há round ganho
+    E round perdido: com as células todas iguais (todo placar de depois do round 1, um
+    2-0, um 0-3...) qualquer coluna dentro da faixa colorida fecha com o placar, e a grade
+    sai com o espaçamento errado sem ser descartada. Medido nas 699 leituras do estudo
+    (moldes sem o vídeo testado): ícone errado em 10 de 370 células lidas (2,7%) nos
+    placares de células iguais e em 3 de 3309 (0,09%) nos outros; em 720p, 4,9% e 0,13%."""
+    return WIN in (obs.cause_results or "") and LOSS in (obs.cause_results or "")
+
+
+def apply_causes(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds: int = 12,
+                 replayed_from: tuple[int, float] | None = None) -> None:
+    """A causa de cada round (``ev.cause``) e o nosso lado nele (``ev.side``), pelo
+    voto de todos os placares do jogo: a célula de um round aparece em todo placar
+    lido depois dele. Não muda W/L nem mapa; com os kills lidos, entra na conta das
+    mortes e do Objetivo (``killfeed.decide`` e ``objective.decide``).
+
+    A causa e o lado saem sempre que há maioria (é o que se mostra). Para decidir, o voto
+    tem que ser firme (``ev.cause_weak`` / ``ev.side_weak``, lidos por
+    ``cause.for_decision``): a causa precisa de pelo menos um placar com a grade conferida
+    (``_grid_checked``) entre os que votaram nela; o lado, de ``SIDE_MIN_VOTES`` placares.
+
+    Um placar só vota num round se a célula dele tem o resultado do round (uma
+    grade lida torta não vota). Depois de um remake com o placar recriado as
+    células dos rounds antigos são de rounds refeitos às pressas: como em
+    ``apply_timeline``, ``replayed_from=(N, t)`` faz as leituras a partir de ``t``
+    valerem só para os rounds N em diante.
+    O lado vem dos rótulos de cada metade (a troca é depois do round 6, como no placar)."""
+    readings = [o for o in scores if o.causes and o.cause_results and len(o.causes) == len(o.cause_results)]
+    for idx, ev in enumerate(rounds[:max_rounds]):
+        n = idx + 1
+        if ev.result not in (WIN, LOSS):
+            continue
+        voters = [
+            o for o in readings
+            if len(o.causes) >= n and o.cause_results[n - 1] == ev.result and o.causes[n - 1] in CAUSE_LETTERS
+            and not (replayed_from and o.t >= replayed_from[1] and n < replayed_from[0])]
+        votes = Counter(o.causes[n - 1] for o in voters)
+        if not votes:
+            continue
+        (letter, count), total = votes.most_common(1)[0], sum(votes.values())
+        if count * 2 > total:          # empate não decide
+            ev.cause, ev.cause_votes = CAUSE_LETTERS[letter], (count, total)
+            ev.cause_weak = not any(o.causes[n - 1] == letter and _grid_checked(o) for o in voters)
+    sides = Counter(o.side for o in scores if o.side)
+    if not sides:
+        return
+    side_weak = max(sides.values()) < SIDE_MIN_VOTES    # o lado aparece, mas não decide
+    for ev in rounds:
+        ev.side_weak = side_weak
+    (first_half, count), total = sides.most_common(1)[0], sum(sides.values())
+    if count * 2 <= total:
+        return
+    # a troca de lado é a do placar lido: 6 colunas por metade (``scoreboard._HALF``), seja qual
+    # for o máximo de rounds escolhido na janela; da prorrogação (round 13 em diante) os rótulos
+    # não dizem nada, e ela fica sem lado
+    half = 6
+    for idx, ev in enumerate(rounds[:2 * half]):
+        ev.side = first_half if idx < half else other_side(first_half)
+
+
 def _rebase_recreated(rounds: list[RoundEvent], obs: list[ScoreObs], all_scores: list[ScoreObs],
                       replayed_from: tuple[int, float], lobbies: list[float] | None) -> list[ScoreObs]:
     """Remake em que o round N recomeçou com o placar recriado: se o placar
@@ -1029,12 +1114,19 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
         if restart is not None and replayed_from is None:
             us, them = _screen_score(restart[1])
             replayed_from = (us + them + 1, restart[1][0].t)
+        with_causes = obs                              # as leituras deste jogo, na numeração dele
         if replayed_from:
             obs = _rebase_recreated(rounds, obs, all_scores, replayed_from, lobbies)
             apply_timeline(rounds, obs, max_rounds, replayed_from)
             obs = [o for o in obs if not o.timeline]   # já usadas, com o cuidado do remake
         obs, recreated = _rebase_relabeled(rounds, obs)
         reconcile_with_scores(rounds, obs, i, max_rounds)
+        if recreated:
+            # jogo recriado sem lobby no vídeo: as leituras do jogo novo (trocadas acima)
+            # numeram as células de outro jeito; valem só as do jogo antigo
+            same = {id(o) for o in obs}
+            with_causes = [o for o in with_causes if id(o) in same]
+        apply_causes(rounds, with_causes, max_rounds, replayed_from)
         _recorded_by_the_score(rounds, obs)
         _ended_in_the_vod(rounds, obs, start)
         names = Counter(o.map_name for o in obs if o.map_name)

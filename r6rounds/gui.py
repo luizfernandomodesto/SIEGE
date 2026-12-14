@@ -1194,12 +1194,15 @@ class App:
         checks = {c.map_number: c for c in (getattr(result, "checks", None) or [])}
         # Conferência com os gabaritos (feita depois da análise): tabelinha à direita,
         # uma coluna para o W/L, uma para os bans e, com a planilha de kills, uma para os
-        # kills e outra para o primeiro duelo (OPK/OPD), com ✔ (acertou) ou ✘ (errou).
-        checked = any(c.status is not None or c.ban_status is not None or c.kill_status is not None
-                      or c.op_status is not None for c in checks.values())
-        with_kills = any(c.kill_status is not None or c.op_status is not None for c in checks.values())
+        # kills e outra para o primeiro duelo (OPK/OPD), com ✔ (acertou) ou ✘ (errou); e, nos
+        # vídeos com algum mapa de Objetivo marcado no gabarito, a do Objetivo (quem plantou ou
+        # desativou; "?" = o programa não sabe de quem foi em nenhum round conferido).
+        with_obj = any(c.obj_status is not None for c in checks.values())
+        with_kills = with_obj or any(c.kill_status is not None or c.op_status is not None for c in checks.values())
+        checked = with_kills or any(c.status is not None or c.ban_status is not None for c in checks.values())
         first = 1 if checked and result.maps else 0
-        columns = [(2, "W/L"), (4, "Bans")] + ([(6, "Kills"), (8, "OP")] if with_kills else [])
+        columns = ([(2, "W/L"), (4, "Bans")] + ([(6, "Kills"), (8, "OP")] if with_kills else [])
+                   + ([(10, "Obj")] if with_obj else []))
         copy_col = columns[-1][0] + 1
         if first:
             for column, head in columns:
@@ -1220,7 +1223,8 @@ class App:
             if first:
                 check = checks.get(match.number)
                 statuses = {2: check and check.status, 4: check and check.ban_status,
-                            6: check and check.kill_status, 8: check and check.op_status}
+                            6: check and check.kill_status, 8: check and check.op_status,
+                            10: check and check.obj_status}
                 for column, _ in columns:
                     self._check_mark(box, statuses[column], check).grid(row=r, column=column,
                                                                        padx=(16, 0) if column == 2 else 0)
@@ -1281,15 +1285,21 @@ class App:
         self.log(f"Arquivos salvos em: {result.out_dir}")
 
     def _check_mark(self, box, status: str | None, check):
-        """✔ verde (ACERTOU), ✘ vermelho (ERROU) ou — (sem gabarito desse tipo para o mapa).
+        """✔ verde (ACERTOU), ✘ vermelho (ERROU) ou — (sem gabarito desse tipo para o mapa); "?" no
+        Objetivo em que o programa não sabe de quem foi (nem acerto nem erro).
         Clicar mostra o que foi conferido."""
         if status is None:
             return ttk.Label(box, text="—", style="Muted.TLabel")
-        hit = status == "ACERTOU"
-        mark = ttk.Label(box, text="✔" if hit else "✘", style="HitMark.TLabel" if hit else "MissMark.TLabel",
-                         cursor="hand2")
+        if status == "?":
+            mark = ttk.Label(box, text="?", style="Muted.TLabel", cursor="hand2")
+            tip = "O programa viu o plant ou a desativação e não sabe de quem foi"
+        else:
+            hit = status == "ACERTOU"
+            mark = ttk.Label(box, text="✔" if hit else "✘", style="HitMark.TLabel" if hit else "MissMark.TLabel",
+                             cursor="hand2")
+            tip = status
         mark.bind("<Button-1>", lambda _e, c=check: messagebox.showinfo("Gabarito", c.text()))
-        Tooltip(mark, f"{status} (clique para ver o gabarito)", self)
+        Tooltip(mark, f"{tip} (clique para ver o gabarito)", self)
         return mark
 
 

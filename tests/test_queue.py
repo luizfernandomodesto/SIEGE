@@ -211,7 +211,8 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         assert not settings.options.kills and job.download_height(settings) == 720
         maps = build_rounds(_video("WLWLWLWLWLWL"))
         maps[0].name = "Bank"
-        maps[0].rounds[0].kills = RoundKills(kills={"Atom": 2}, died={"GMZ"})
+        # (com um plant nosso visto no round, sem saber de quem: "?" no Objetivo)
+        maps[0].rounds[0].kills = RoundKills(kills={"Atom": 2}, died={"GMZ"}, objective=(None, "plant"))
         out = write_outputs(fetched.source, maps, settings.output_dir / "sr")
         return JobResult(fetched.source, maps, out, kills_note="kills não lidos no mapa 2 (teste)")
 
@@ -279,6 +280,19 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         assert {"W/L", "Bans", "Kills", "OP", "✔", "✘"} <= set(texts)
         assert "Mapa 1, kills: ACERTOU, 1 de 1 round(s)" in (row.result.out_dir / "gabarito.txt").read_text(
             encoding="utf-8")
+        assert "Obj" not in texts                 # nenhum Objetivo marcado no gabarito: sem a coluna
+        # a mesma planilha com o Objetivo do Atom marcado no round 1: coluna Obj, com "?" (o
+        # programa viu o plant e não sabe de quem foi: nem ✔ nem ✘)
+        kills = ["Team Name;Round Number;Nome;Map;Date;OPK OR OPD;" + ";".join(
+            f"{who} Kills;{who} Died;{who} Objetivo" for who in ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason"))]
+        kills.append("Shopify;1;Atom;Bank;08/31/26;OPK;2;FALSE;TRUE;;TRUE;FALSE;;FALSE;FALSE;;FALSE;FALSE;;FALSE;FALSE")
+        (tmp_path / "kills.csv").write_text("\n".join(kills) + "\n", encoding="utf-8")
+        assert app.pick_answers()
+        texts = labels(row.result_frame)
+        assert {"W/L", "Bans", "Kills", "OP", "Obj", "?", "✔", "✘"} <= set(texts)
+        text = (row.result.out_dir / "gabarito.txt").read_text(encoding="utf-8")
+        assert "Mapa 1, kills: ACERTOU, 1 de 1 round(s)" in text          # os kills, como antes
+        assert "Mapa 1, objetivo: ?, 0 de 0 round(s), mais 1 sem saber de quem (?)" in text
         assert gui._load_config()["kills"] is False        # a escolha fica guardada para a próxima vez
     finally:
         root.destroy()

@@ -286,7 +286,8 @@ def test_sheet_has_kills_and_died_per_player(tmp_path):
 
     # do lado do Died de cada um, o Objetivo (plantou ou desativou no round)
     assert KILL_HEADER[:6] == ("Atom Kills", "Atom Died", "Atom Objetivo", "GMZ Kills", "GMZ Died", "GMZ Objetivo")
-    assert SHEET_HEADER[-19:] == KILL_HEADER + ("Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP")
+    assert SHEET_HEADER[-20:] == KILL_HEADER + ("Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP",
+                                                "Gabarito objetivo")
     match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0), _round(3, 900.0)], name="Lair")
     match.rounds[0].kills = KF.RoundKills({"Atom": 2}, {"GMZ", "Kason"},
                                           [KF.FeedEvent(250.0, "morte", "GMZ", 1, 4),
@@ -591,6 +592,35 @@ def test_player_without_kills_or_deaths_in_a_map_is_flagged():
     empty = KF.silent_players([_fake_map(4, "Villa", [KF.RoundKills() for _ in range(12)])])
     assert [ws for _, ws in empty] == [list(KF.NAMES)]
     assert "mapa 4 (Villa): os 5" in KF.silent_text(empty) and "trocou de tag" in KF.silent_text(empty)
+
+
+def test_deaths_completed_by_the_eliminated_team_do_not_hide_the_silent_player():
+    """As mortes completadas pelo time eliminado (o banner, a mira do ícone do placar) vêm para os 5
+    em todo round perdido assim: não são mortes lidas no feed e não escondem o aviso. Liquid 11/3
+    Lair com os ícones lidos (4 rounds perdidos com a mira): sem nenhuma linha do Kason no feed,
+    ele saía com 4 "mortes" e sem o aviso."""
+    from r6rounds.banner import Reading
+    from r6rounds.rounds import Detection, MatchMap, RoundEvent
+
+    def death(who, t):
+        return KF.Line(0, t, 4, [KF.Obs(t + 0.5 * i, 0, [(1.0, True, 0.0, False) if w == who else (0.0, False, 0.0, False)
+                                                         for w in KF.NAMES], (0, False, 0, False)) for i in range(4)])
+
+    rounds, lines = [], []
+    for n in range(1, 13):
+        t = 300.0 * n
+        ev = RoundEvent(t_start=t, t_end=t + 3, round_no=n, result="L" if n % 2 else "W", how="", confidence=1.0,
+                        readings=[Detection(t, Reading(n, "L" if n % 2 else "W", 0.9, f"ROUND {n}", "", "", None, ""))])
+        ev.cause = "kills"                       # a mira: nos 6 perdidos, os 5 morreram
+        rounds.append(ev)
+        lines += [death(who, t - 60.0 + 5 * i) for i, who in enumerate(("Atom", "GMZ", "Hotancold", "Spiritz"))]
+    match = MatchMap(1, rounds, "Lair")
+    KF.decide([match], lines)
+    assert all(ev.kills.wiped == ["Kason"] and "Kason" in ev.kills.died for ev in rounds if ev.result == "L")
+    assert [(m.number, ws) for m, ws in KF.silent_players([match])] == [(1, ["Kason"])]
+    # com as mortes dele lidas no feed, sem aviso
+    KF.decide([match], lines + [death("Kason", 300.0 * n - 30.0) for n in range(1, 13)])
+    assert KF.silent_players([match]) == []
 
 
 def test_conferred_kills_lives_have_no_silent_player():

@@ -1250,7 +1250,8 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
             for row in root.iter(f"{ns}row")]
     # depois dos bans, as colunas dos kills e do primeiro duelo (vazias: kills não lidos)
     assert rows[0] == ["Adversário", "Round", "Mapa", "Resultado", "Data", "Placar final", "Observação", "Gabarito",
-                       *BAN_TITLES, "Gabarito bans", *KILL_HEADER, "Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP"]
+                       *BAN_TITLES, "Gabarito bans", *KILL_HEADER, "Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP",
+                       "Gabarito objetivo"]
     assert len(rows) == 1 + 12 + 3
     # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899;
     # "NOT IN THE VOD" na coluna Observação, a letra sozinha no Resultado

@@ -481,7 +481,8 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
             stats.t_scan_ocr += time.perf_counter() - t_ocr
             if score is not None:
                 scores.append(ScoreObs(t, score.us, score.them, score.map_name, tile.id,
-                                       timeline=tuple(score.timeline) if score.timeline else None))
+                                       timeline=tuple(score.timeline) if score.timeline else None,
+                                       causes=score.causes, cause_results=score.cause_results, side=score.side))
                 window.add_score(score.us, score.them)
     ocr.drop()       # leitura adiantada que não foi usada
     return window, windows_without_score, last_intro_t
@@ -603,13 +604,14 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["nota"] = stats.kills_note
             log(f"Kill feed: {stats.kills_note}")
         else:
-            from .feedocr import feed_lines, read as read_texts
+            from .feedocr import feed_lines, read as read_texts, read_neighbors
 
             log(f"Kill feed: live de uma tela só: lendo {len(crops['recortes'])} recortes das linhas pelo OCR...")
             t0 = time.time()
             data["ocr"] = read_texts(reader, crops)
+            data["ocr_vizinhas"] = read_neighbors(reader, crops)
             stats.t_kills += time.time() - t0
-            decide(maps, feed_lines(lines, data["ocr"]))
+            decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"]), single=True)
             for match in maps:
                 read = sum(ev.kills is not None for ev in match.rounds)
                 log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
@@ -835,6 +837,8 @@ def rescan(
                     score = read_scoreboard(reader, img)
                     if score is not None:
                         scores.append(ScoreObs(t, score.us, score.them, score.map_name, RESCAN_TILE_OFFSET + tile.id,
-                                               timeline=tuple(score.timeline) if score.timeline else None))
+                                               timeline=tuple(score.timeline) if score.timeline else None,
+                                               causes=score.causes, cause_results=score.cause_results,
+                                               side=score.side))
             progress.update(t, len(found))
     return found, scores

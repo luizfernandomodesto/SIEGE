@@ -116,3 +116,34 @@ def test_reads_real_round_timeline(reader, name, size, expected):
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
     score = read_scoreboard(reader, img)
     assert "".join(score.timeline) == expected
+
+
+def test_molde_da_causa_estragado_nao_derruba_a_leitura_do_placar(reader, tmp_path, monkeypatch):
+    """A causa do round é informação a mais: com o arquivo dos moldes cortado (instalação ou
+    atualização interrompida), o placar continua sendo lido e só a causa fica de fora."""
+    from r6rounds import scoreboard
+    broken = tmp_path / "placar_causa.npz"
+    data = scoreboard._CAUSE_FILE.read_bytes()
+    broken.write_bytes(data[: len(data) // 2])
+    monkeypatch.setattr(scoreboard, "_CAUSE_FILE", broken)
+    monkeypatch.setattr(scoreboard, "_templates", None)
+    score = read_scoreboard(reader, cv2.imread(os.path.join(DATA, "scoreboard_pov1.jpg")))
+    assert (score.us, score.them, "".join(score.timeline)) == (6, 5, "WLWLWLWLWWL")
+    assert score.causes is None and score.side is None
+
+
+def test_molde_da_causa_estragado_no_meio_nao_derruba_a_leitura_do_placar(reader, tmp_path, monkeypatch):
+    """O arquivo dos moldes com o tamanho certo e um pedaço do meio estragado (disco ou cópia com
+    defeito): o zip abre, mas o molde não descomprime (``zlib.error``). Também só a causa fica de fora."""
+    from r6rounds import scoreboard
+    broken = tmp_path / "placar_causa.npz"
+    data = bytearray(scoreboard._CAUSE_FILE.read_bytes())
+    data[60:124] = b"\xff" * 64
+    broken.write_bytes(bytes(data))
+    monkeypatch.setattr(scoreboard, "_CAUSE_FILE", broken)
+    monkeypatch.setattr(scoreboard, "_templates", None)
+    with pytest.raises(OSError):
+        scoreboard.cause_templates()
+    score = read_scoreboard(reader, cv2.imread(os.path.join(DATA, "scoreboard_pov1.jpg")))
+    assert (score.us, score.them, "".join(score.timeline)) == (6, 5, "WLWLWLWLWWL")
+    assert score.causes is None and score.side is None

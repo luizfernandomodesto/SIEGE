@@ -11,6 +11,7 @@ from typing import NamedTuple
 import cv2
 
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
+from .cause import describe as describe_cause
 from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import VideoSource, fixed_date, format_time
@@ -92,6 +93,7 @@ class SheetRow(NamedTuple):
     op_kind: str = ""     # OPK (a 1ª kill do round foi dele) / OPD (ele foi a 1ª morte)
     op_check: str = ""    # ACERTOU / ERROU (gabarito do primeiro duelo) do round
     obj: tuple = ()       # Objetivo (plantou/desativou) de cada jogador: TRUE/FALSE, "?" sem dono; () = não lido
+    obj_check: str = ""   # ACERTOU / "ERROU: Kason Objetivo" / "?: Hotancold" (gabarito do Objetivo) do round
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -120,7 +122,10 @@ KILL_COLUMNS = tuple(col for i, who in enumerate(KILL_NAMES)
 KILL_HEADER = tuple(title for title, _, _ in KILL_COLUMNS)
 # Primeiro duelo do round, como nas colunas Nome e "OPK OR OPD" da planilha do analista.
 OP_COLUMNS = (("Nome", "op_name", 12), ("OPK OR OPD", "op_kind", 11), ("Gabarito OP", "op_check", 12))
-SHEET_COLUMNS = WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
+# Por último (as colunas de antes não mudam de lugar), o gabarito do Objetivo do round.
+OBJ_CHECK_COLUMNS = (("Gabarito objetivo", "obj_check", 30),)
+SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
+                 + OBJ_CHECK_COLUMNS)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
@@ -274,18 +279,20 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     keys = {c.map_number: c.key for c in checks or []}
     ban_checks = {c.map_number: c.ban_mark for c in checks or []}
     kill_checks = {c.map_number: (c.kill_marks, c.op_marks) for c in checks or []}
+    obj_checks = {c.map_number: c.obj_marks for c in checks or []}
     rows = []
     for m in in_answer_key_order(list(maps), [keys.get(m.number) for m in maps]):
         results = [ev.result for ev in m.rounds]
         marks = round_marks(keys.get(m.number), results)
         kill_marks, op_marks = kill_checks.get(m.number, ({}, {}))
+        obj_marks = obj_checks.get(m.number, {})
         last = len(m.rounds) - 1
         bans = tuple(m.bans.sheet_values()) if m.bans is not None else ()
         rows += [SheetRow(ev.round_no, m.name or f"Mapa {m.number}", ev.result, opponent, date, sheet_note(ev), mark,
                           final_score(results) if i == last else "", bans if i == last else (),
                           ban_checks.get(m.number, "") if i == last else "", kill_values(ev),
                           kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""),
-                          objective_values(ev))
+                          objective_values(ev), obj_marks.get(i + 1, ""))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -349,7 +356,7 @@ COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "mapa": "map", "resultado": "result",
                    "data": "date", "placarfinal": "score", "observacao": "note", "gabarito": "mark",
                    "gabaritobans": "ban_check", "gabaritokills": "kill_check", "nome": "op_name",
-                   "opkoropd": "op_kind", "gabaritoop": "op_check"}
+                   "opkoropd": "op_kind", "gabaritoop": "op_check", "gabaritoobjetivo": "obj_check"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
 
@@ -425,7 +432,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             values["mark"], bans=tuple(bans) if any(bans) else (), ban_check=values["ban_check"],
                             kills=tuple(kills) if any(v != "" for v in kills) else (),
                             kill_check=values["kill_check"], op_name=values["op_name"], op_kind=values["op_kind"],
-                            op_check=values["op_check"], obj=tuple(obj) if any(obj) else ()))
+                            op_check=values["op_check"], obj=tuple(obj) if any(obj) else (),
+                            obj_check=values["obj_check"]))
     return with_scores(out)
 
 
@@ -460,9 +468,10 @@ def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
 
 
 def with_kill_marks(rows: list[SheetRow], kill_keys: list) -> list[SheetRow]:
-    """Refaz as colunas "Gabarito kills" e "Gabarito OP" das linhas de UM vídeo com a planilha
-    de gabarito dos kills (cada partida procura o gabarito pelo mapa + adversário + data)."""
-    from .answers import find_key, kill_marks
+    """Refaz as colunas "Gabarito kills", "Gabarito OP" e "Gabarito objetivo" das linhas de UM
+    vídeo com a planilha de gabarito dos kills (cada partida procura o gabarito pelo mapa +
+    adversário + data)."""
+    from .answers import find_key, kill_marks, objective_check
 
     out: list[SheetRow] = []
     for group in _map_groups(rows):
@@ -476,9 +485,24 @@ def with_kill_marks(rows: list[SheetRow], kill_keys: list) -> list[SheetRow]:
             died = {who for i, who in enumerate(KILL_NAMES) if str(r.kills[2 * i + 1]).upper() == "TRUE"}
             ours[n] = (kills, died, (r.op_name, r.op_kind) if r.op_kind else None)
         kill_col, op_col, _ = kill_marks(key, ours)
-        out += [r._replace(kill_check=kill_col.get(n, ""), op_check=op_col.get(n, ""))
+        # (como na conferência depois da análise: sem os kills lidos no mapa, nada de Objetivo)
+        obj_col = {} if all(v is None for v in ours.values()) else objective_check(
+            key, {n: row_objective(r) for n, r in enumerate(group, start=1)})[0]
+        out += [r._replace(kill_check=kill_col.get(n, ""), op_check=op_col.get(n, ""), obj_check=obj_col.get(n, ""))
                 for n, r in enumerate(group, start=1)]
     return out
+
+
+def row_objective(row: SheetRow) -> tuple | None:
+    """O Objetivo de uma linha da planilha, como em ``killfeed.RoundKills.objective``: () ninguém,
+    (jogador, "") o da coluna com TRUE, (None, "") o "?" (sem dono), None se não foi lido. A
+    planilha não guarda se foi plant ou desativação."""
+    if not row.obj:
+        return None
+    if "?" in row.obj:
+        return (None, "")
+    who = [name for name, value in zip(KILL_NAMES, row.obj) if str(value).upper() == "TRUE"]
+    return (who[0], "") if who else ()
 
 
 def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
@@ -584,7 +608,7 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
         return cell(ref, serial, 2 + edge)
 
-    from .answers import ban_wrong_columns, kill_wrong_columns
+    from .answers import ban_wrong_columns, kill_wrong_columns, objective_wrong_columns
 
     mark_style = {"ACERTOU": 3, "ERROU": 4}
     letters = [_column_letter(n) for n in range(len(SHEET_COLUMNS))]
@@ -595,20 +619,23 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         edge = BORDERED if i - 2 in ends else 0
         wrong = ban_wrong_columns(row.ban_check)
         kills_wrong = kill_wrong_columns(row.kill_check)
+        objs_wrong = objective_wrong_columns(row.obj_check)
         cells = []
         for c, (_, field, _) in zip(letters, SHEET_COLUMNS):
             value = _value(row, field)
             ref = f"{c}{i}"
             if field == "date":
                 text = date_cell(ref, value, edge)
-            elif field in ("mark", "ban_check", "kill_check", "op_check"):
+            elif field in ("mark", "ban_check", "kill_check", "op_check", "obj_check"):
                 text = cell(ref, value, mark_style.get(str(value).split(":")[0], 0) + edge)
             elif field.startswith("ban:"):
                 text = cell(ref, value, (6 if int(field[4:]) in wrong else 5) + edge)
             elif field.startswith("kill:"):
                 text = cell(ref, value, (6 if KILL_TITLES[int(field[5:])] in kills_wrong else 5) + edge)
             elif field.startswith("obj:"):
-                text = cell(ref, value, 5 + edge)
+                # errado: a coluna de quem o gabarito diz outra coisa; ou o "?" que o gabarito não tem
+                bad = OBJ_TITLES[int(field[4:])] in objs_wrong or (value == "?" and "?" in objs_wrong)
+                text = cell(ref, value, (6 if bad else 5) + edge)
             elif field in ("op_name", "op_kind"):
                 text = cell(ref, value, (6 if row.op_check == "ERROU" else 5) + edge)
             elif field == "score":
@@ -687,6 +714,25 @@ def needs_review(ev: RoundEvent) -> bool:
     return bool(notes) and not ev.score_checked
 
 
+def cause_text(ev: RoundEvent) -> str:
+    """Como o round acabou e o nosso lado nele, pelo placar (TAB): "ATK  objetivo: plantamos e
+    eles desativaram  (9 de 9 placares)"."""
+    votes = f"  ({ev.cause_votes[0]} de {ev.cause_votes[1]} placares)" if ev.cause else ""
+    # o voto fraco (``cause.for_decision``) aparece, mas não entra nas mortes nem no Objetivo
+    weak = [what for what, flag in (("ícone", ev.cause and ev.cause_weak), ("lado", ev.side and ev.side_weak)) if flag]
+    if weak:
+        votes += f"  [{' e '.join(weak)} com voto fraco: {'não decidem' if len(weak) > 1 else 'não decide'}]"
+    return f"{ev.side or '?':<3}  {describe_cause(ev.result, ev.cause, ev.side)}{votes}"
+
+
+def cause_lines(match: MatchMap) -> list[str]:
+    """Bloco do resultado.txt com a causa e o lado de cada round; vazio se o placar não deu nenhum dos dois."""
+    if not any(ev.cause or ev.side for ev in match.rounds):
+        return []
+    return (["Como cada round acabou (ícone da linha do tempo do placar/TAB; ATK/DEF = nosso lado no round):"]
+            + [f"  round {ev.round_no}: {ev.result}  {cause_text(ev)}" for ev in match.rounds])
+
+
 def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
     lines = [f"Vídeo: {source.title}"]
     if not maps:
@@ -698,8 +744,10 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
         lines.extend(sheet_value(ev) for ev in match.rounds)
         if match.bans is not None:
             lines.append(match.bans.text())
+        lines.extend(cause_lines(match))
         if any(ev.kills is not None for ev in match.rounds):
-            lines.append("Kills e mortes (kill feed; X = morreu; plant/desativação pela barra de cima):")
+            lines.append("Kills e mortes (kill feed; X = morreu; plant/desativação pela barra de cima e pelo ícone "
+                         "do placar):")
             lines.extend(f"  round {ev.round_no}: " + (ev.kills.text() if ev.kills is not None else "não lido")
                          for ev in match.rounds)
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
@@ -751,7 +799,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
         writer.writerow([
             "mapa", "nome_mapa", "round", "resultado", "placar_apos", "placar_confirmou", "momento",
             "segundos", "link", "como_decidiu", "telas_concordam", "confianca", "linha_principal_lida",
-            "motivo_lido", "observacoes",
+            "motivo_lido", "observacoes", "causa", "lado",
         ])
         for match in maps:
             for ev in match.rounds + match.discarded:
@@ -765,6 +813,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                     "" if ev.placeholder else (source.link_at(ev.t_start - 3) or ""),
                     ev.how, tiles_text(ev), f"{ev.confidence:.2f}".replace(".", ","),
                     ev.main_text, ev.reason_text, "; ".join(ev.notes),
+                    "" if discarded else (ev.cause or ""), "" if discarded else (ev.side or ""),
                 ])
 
     try:
@@ -874,7 +923,9 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
         if match.bans is not None:
             parts.append(_bans_html(match.bans))
         parts.append("<div class='wrap'><table><tr><th>Round</th><th>Resultado</th><th>Placar depois</th>"
-                     "<th>Momento</th><th>Banner</th><th>Telas</th><th>Como</th><th>Observações</th></tr>")
+                     "<th>Momento</th><th>Banner</th><th>Telas</th><th>Como</th>"
+                     "<th title='Como o round acabou e o nosso lado, pelo ícone da linha do tempo do placar (TAB)'>"
+                     "Causa</th><th>Observações</th></tr>")
         for ev in match.rounds:
             if ev.placeholder:
                 when = "&mdash;"
@@ -893,7 +944,8 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
                 f"<td><span class='chip {esc(ev.result)}'>{esc(ev.result)}</span>"
                 f"{' <span class=muted>' + NOT_IN_VOD + '</span>' if ev.before_recording else ''}</td>"
                 f"<td>{score}</td><td>{when}</td><td>{img_tag}</td><td>{esc(tiles_text(ev))}</td>"
-                f"<td>{esc(ev.how)}</td><td>{esc('; '.join(ev.notes))}</td></tr>"
+                f"<td>{esc(ev.how)}</td><td>{esc(cause_text(ev)) if ev.cause or ev.side else ''}</td>"
+                f"<td>{esc('; '.join(ev.notes))}</td></tr>"
             )
         parts.append("</table></div>")
         for t, _ in match.lobby_shots:

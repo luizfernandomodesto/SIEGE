@@ -56,9 +56,13 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         return f"round {r.round_no} = {r.result}"
 
     def scoreboard():
+        from .scoreboard import cause_templates
+
         s = read_scoreboard(reader, cv2.imread(str(ASSETS / "selftest_scoreboard.jpg")))
         assert s is not None and (s.us, s.them) == (6, 5), s
-        return f"{s.us}-{s.them} {s.map_name}"
+        # moldes dos ícones da linha do tempo (a causa de cada round): têm que vir no pacote
+        assert set(cause_templates()) >= {"K", "O", "T", "ATK", "DEF"}, sorted(cause_templates())
+        return f"{s.us}-{s.them} {s.map_name}; causas {s.causes or 'não lidas'}, lado {s.side or '?'}"
 
     def lobby():
         from .lobby import read_lobby

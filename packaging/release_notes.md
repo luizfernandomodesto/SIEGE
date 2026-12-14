@@ -1,5 +1,127 @@
 ## Novidades nesta versão
 
+- **Para ver tudo isto, analise de novo** as lives de uma tela só de dezembro e o JJ 12/11 (a
+  live em grade): os bans, as linhas vizinhas do kill feed e o ícone do placar só são lidos na
+  hora da análise do vídeo. Pasta analisada em versão antiga continua abrindo, com o resultado
+  de antes.
+- **Ícone do placar (TAB): como cada round acabou.** Na linha do tempo do placar, cada round
+  jogado tem um ícone: **mira** = acabou na eliminação, sem plant; **losango** = o desativador
+  foi plantado no round (mesmo que o round acabe na eliminação depois); **ampulheta** = o tempo
+  acabou. O programa agora lê esse ícone e os rótulos "ATK"/"DEF" (o nosso lado) em todo placar
+  que ele já lia, e mostra no `resultado.txt`, round a round, com quantos placares leram aquilo:
+
+      round 3: L  ATK  tempo (ninguém plantou)  (12 de 12 placares)
+      round 5: W  ATK  objetivo: plantamos e ganhamos o round  (8 de 8 placares)
+
+  O `rounds.csv` ganhou as colunas `causa` e `lado` no fim, e o `relatorio.html` a coluna Causa.
+  Nenhum W/L, mapa ou ban muda por causa dele. Com "Ler kills e mortes", ele entra em duas contas:
+  - **Mortes.** Round perdido com a mira = os 5 morreram, mesmo quem o kill feed não mostrou.
+    Round perdido com a ampulheta = alguém estava vivo: o programa não completa as mortes.
+    Round ganho com a mira não diz nada sobre as kills (o adversário pode ter matado um dos
+    dele). Nos rounds perdidos com o ícone conhecido (JJ 12/11 Labs e Lair, Liquid 11/3 Lair,
+    DZ 12/10 Kafe): os 13 com a mira tinham os 5 mortos, e os 5 com a ampulheta tinham 3 ou 4
+    (pelo gabarito de kills; no Lair do JJ 12/11, que não tem gabarito de kills, pelas mortes
+    que o programa leu no kill feed).
+  - **Objetivo.** Mira ou ampulheta = ninguém plantou nem desativou. Losango no ataque = o
+    plant foi nosso; losango na defesa com o round ganho = desativação nossa; losango na defesa
+    com o round perdido = plant deles. O ícone diz o que aconteceu; o nome de quem plantou
+    continua vindo da barra de cima das telas (sem ela, sai "?" nas 5 colunas).
+  - **O que está escrito no banner vale mais que o ícone.** Quando o programa lê no banner do
+    round "DEFUSER DISABLED", "FAILED TO PROTECT THE DEFUSER" ou "BOMB DISARMED", ele fica com
+    isso nessas duas contas e não usa o ícone daquele round (a célula do ícone é pequena e pode
+    sair trocada). O round perdido com "YOUR TEAM HAS BEEN ELIMINATED" lido no banner continua
+    sendo os 5 mortos, com qualquer ícone. E com "FAILED TO DISARM A BOMB" ou "FAILED TO
+    DISABLE THE DEFUSER" lido, a mira não completa as mortes (alguém estava vivo).
+  - **O ícone só decide com voto firme.** Num placar em que todos os rounds têm o mesmo
+    resultado (1-0, 3-0, 0-2...) o programa não consegue conferir se achou as colunas no lugar
+    certo, e o ícone saiu trocado em 2,7% das leituras (10% no placar de depois do round 1),
+    contra menos de 0,1% nos outros placares. Por isso o ícone só entra nas mortes e no
+    Objetivo quando pelo menos um placar com round ganho e round perdido leu a mesma coisa; e
+    o lado, quando 2 placares ou mais leram. Fora disso o ícone e o lado aparecem no
+    `resultado.txt` com a marca "[ícone com voto fraco: não decide]" (ou "lado"), e as duas
+    contas ficam como eram sem ele. Custo: um mapa que termina 7-0 ou 0-7 não tem nenhuma
+    decisão pelo ícone. Nas 3 análises de mapa inteiro que eu tenho, nada muda.
+  - O resumo do round diz de onde vieram as mortes que o kill feed não mostrou ("mortes só
+    pelo banner" ou "mortes só pelo ícone do placar"), e essas mortes não contam mais para o
+    aviso de jogador quase sem kill nem morte lida (nick com outra tag). Até a 0.17.9, 3
+    rounds perdidos com o time eliminado lido no banner já faziam o aviso sumir.
+  - **Limite:** a célula de um round só aparece nos placares abertos depois dele. Round sem
+    placar lido depois (muitas vezes o último do mapa) fica como antes. O lado troca depois do
+    round 6, como no placar; a prorrogação fica sem lado.
+  - Medido em 53 rounds de 9 vídeos: o voto dos placares deu o ícone certo nos 53 (em 47
+    deles com voto firme, que é o que decide; nos outros 6 o ícone só aparece), no tamanho
+    da grade em 1080p, reduzido para 720p e ampliado para o de uma tela só. Nas duas fotos do
+    placar que você mandou (Labs 6-5 e Lair 9-3) leu os ícones e o lado como você descreveu.
+    Ainda não foi testado num vídeo de verdade de uma tela só com o TAB aberto.
+- **Objetivo (quem plantou ou desativou) nas lives em grade.** Na 0.17.9 o programa não achava
+  nenhum plant nosso no JJ 12/11. O motivo: o relógio também fica vermelho no último segundo da
+  fase de bans e da escolha de operador, e o programa pegava esse primeiro vermelho no lugar do
+  plant de verdade. Agora o plant do round é o primeiro plant nosso depois da escolha de
+  operador e da preparação. No JJ 12/11 (os 3 mapas, 36 rounds que você conferiu): os 5 plants
+  nossos saem com o nome certo (Border round 3 Hotancold, Labs round 10 GMZ e round 12 Atom,
+  Lair round 8 GMZ e round 9 Hotancold) e os outros 31 rounds sem Objetivo nenhum. Regras novas
+  para o nome:
+  - **Quem já morreu não plantou.** Jogador com a morte no kill feed 3 s ou mais antes do plant
+    fica de fora (Labs round 12: o Hotancold tinha morrido 39 s antes; o plant foi do Atom).
+  - **O lugar do ícone do dono de cada tela é aprendido** nos outros plants nossos da mesma
+    live; quadradinho mais longe que isso está no ícone de outro jogador.
+  - **Por eliminação:** 4 telas com o quadradinho no ícone de outro jogador e a quinta sem
+    nenhum = plant do dono da quinta (Border round 3, Hotancold). E, com só um jogador nosso
+    vivo, o plant é dele.
+  - Quando as regras não fecham, o round sai com o Objetivo sem dono ("?" nas 5 colunas),
+    nunca com um nome no chute. Isso inclui o caso de as telas de dois jogadores vivos
+    apontarem para quem plantou: uma delas é a do vizinho, e não dá para saber qual.
+  - **Desativação com o motivo do banner não lido:** round ganho depois do plant deles, com o
+    aparelho de desativar visto em alguma tela, conta como desativação nossa (SSG 6/16 Labs
+    round 6).
+  - Ainda sem conferência do Objetivo (não há gabarito): o SSG 6/16 (5 plants com nome e 1
+    desativação sem nome) e o M80 6/15 (Consulate round 8 Kason, Labs round 5 Spiritz). Se
+    algum estiver errado, avise.
+- **Gabarito do Objetivo.** A planilha de kills já tem a caixinha de Objetivo de cada jogador;
+  agora o programa confere, à parte dos kills e do primeiro duelo: coluna nova **Gabarito
+  objetivo** no fim da planilha do vídeo e da planilha geral, linha "Mapa N, objetivo: ACERTOU,
+  12 de 12 round(s)" no `gabarito.txt` e no `resultado.txt`, e coluna **Obj** (✔/✘) na
+  tabelinha da janela.
+  - Só são conferidos os mapas em que você marcou algum Objetivo (nos outros a caixinha
+    desmarcada é só "não preenchido": sai "sem conferência"). Num mapa conferido, round com
+    kills marcados e sem Objetivo = ninguém plantou nem desativou.
+  - Quando o programa viu o plant e não sabe de quem foi ("?"), não é acerto nem erro: sai
+    "?: Hotancold", com o nome do gabarito.
+  - Round em que o programa não leu o Objetivo (numa tela só, o último round do mapa costuma
+    ficar sem o ícone) só conta como erro se o gabarito tem um nome nele.
+- **Lives de uma tela só: bans.** Nessas lives o jogo ocupa a tela inteira e a lista de bans
+  fica num pedaço menor da tela do que na grade; o programa procurava no lugar errado e não
+  lia nenhum ícone de ban. Só saíam os bans mostrados na tela de revelação, e os outros ficavam
+  "?" (58 dos 252 bans, em 13 dos 21 mapas, em 8 dos 9 vídeos de dezembro). Agora, quando não
+  acha no lugar de sempre, procura também no lugar da tela cheia. Nas fotos guardadas desses 9
+  vídeos: 20 de 21 mapas com os 12 bans certos (251 de 252 bans; antes, 8 mapas e 188 bans).
+  As lives em grade não mudam.
+- **Lives de uma tela só: kills e mortes.** Nas 3 lives de dezembro com gabarito de kills (DZ
+  12/10, JJ 12/11 e M80 12/10, 66 rounds), os rounds com kills e mortes iguais ao gabarito
+  foram de 49 para 57 (54 só com as regras novas, e mais 3 com as linhas vizinhas, que pedem
+  analisar a live de novo). No M80 12/10: 65 de 66 mortes (eram 62) e 61 de 62 kills (62 com
+  as linhas vizinhas). O que mudou:
+  - **Linhas vizinhas.** No recorte de cada linha do kill feed aparece um pedaço da linha de
+    cima e da de baixo; agora esses pedaços também são lidos. Eles recuperam a linha que entrou
+    junto com outra ou ficou atrás do placar do fim do round (só em live analisada a partir
+    desta versão).
+  - **Time eliminado pela última morte.** Round perdido em que a última morte nossa aparece no
+    feed junto com o banner = os 5 morreram (nos 24 rounds perdidos assim, com gabarito, os 5
+    estavam mortos, e em 3 faltava uma morte no feed). Vale só na tela cheia, e o ícone do
+    placar manda quando foi lido.
+  - **Mensagens do jogo** ("has found the bomb", "Friendly fire is now active") lidas tortas
+    pelo OCR não viram mais kill.
+  - **Objetivo.** A barra de cima não é lida nessas lives: o Objetivo sai do ícone do placar ou
+    do motivo lido no banner do round ("DEFUSER DISABLED", "FAILED TO PROTECT THE DEFUSER",
+    "BOMB DISARMED"), vazio (ninguém) ou sem dono ("?"). Sem um nem outro, fica como antes
+    (não lido).
+- Nos mapas com kills conferidos que viraram teste (`tests/kills_reais`): kills e primeiro
+  duelo iguais, mortes de 206 para 209 certas (as 3 a mais são do M80 12/10, de uma tela só: as
+  mesmas da conta acima). Nos mapas em grade nada muda. Primeiro duelo de junho igual (468 de
+  528).
+
+### Versão 0.17.9
+
 - **Primeiro duelo mais certo.** Nas lives de junho com gabarito do primeiro duelo, os acertos
   foram de 441 para 468 em 528 rounds (27 a mais, nenhum a menos). No M80 6/15, de 28 para 30
   em 36. Três regras novas:

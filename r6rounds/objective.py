@@ -37,6 +37,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .cause import NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective
+
 # Retângulo vermelho no lugar do tempo: procurado nesta região da tela (frações de x0, x1, y0, y1)
 BOX_REGION = (0.40, 0.60, 0.0, 0.16)
 BOX_CX = (0.46, 0.54)          # centro do retângulo (fração da largura da tela): o tempo fica no meio
@@ -69,6 +71,23 @@ BUFFER_S = 7.0                 # faixas guardadas por tela (a tela pode mostrar 
 REARM_S = 15.0                 # retângulo sumido por mais que isso: o próximo é outro plant
 MIN_SUPPORT = 4                # (tela, quadro) com o retângulo nos 3 s depois do plant (~7 por tela)
 AFTER_MAX_SHARE = 0.2          # depois do plant nosso, quadros (de todas as telas) ainda com quadradinho
+# Quem plantou (``planter``), além do quadradinho no ícone do dono da tela:
+# - o ícone do dono de cada tela fica sempre no mesmo lugar (``owner_positions``: aprendido nos
+#   plants nossos da live); o 2º ícone fica 0,78 a 0,95 mais longe e o placar de 2 dígitos
+#   empurra ~0,5: mais longe que o lugar aprendido + OWN_TOL, é o ícone do vizinho
+OWN_TOL = 0.55
+SAME_BOX = (6, 3)              # mesma barra: o retângulo até 6 px mais alto/baixo e 3 px maior/menor
+# - quem morreu no kill feed pelo menos DEAD_BEFORE_S antes do plant não plantou (plantar leva
+#   7 s; a folga cobre o atraso entre as transmissões)
+DEAD_BEFORE_S = 3.0
+# - por eliminação: a tela sem nenhum quadradinho em BLANK_MIN_FRAMES quadros antes do plant,
+#   quando as outras 4 mostram o quadradinho no ícone de outro jogador
+BLANK_MIN_FRAMES = 4
+# Desativação nossa sem o motivo lido no banner (``decide``): o plant deles é o retângulo em
+# todas as telas (nos plants vistos, 25 a 35 (tela, quadro) nos 3 s; os vermelhos que não são
+# plant, 4 a 17), pelo menos o tempo de desativar (7 s) antes do fim do round
+PLANT_MIN_SUPPORT = 20
+DEFUSE_S = 7.0
 DEFUSED_RE = re.compile(r"DEFUS")   # "DEFUSER DISABLED" (lido também "DEFUSER DISARLED", "DEFUSESSANEE")
 PLANTED_RE = re.compile(r"PROTECT")  # "FAILED TO PROTECT THE DEFUSER": plantamos e eles desativaram
 # "BOMB DISARMED" com WON: plantamos e o desativador terminou (eles não desativaram). Lido com
@@ -354,32 +373,157 @@ class ObjectiveTracker:
         self.attacking = False
 
 
-def planter_tile(rec: dict) -> int | None:
-    """A tela de quem plantou: o quadradinho no ícone do dono dela antes do plant (na maioria
-    dos quadros com quadradinho) e não depois. None se nenhuma tela (ou mais de uma) tem."""
+def _tile_view(rec: dict, seen: dict) -> tuple[int, float | None, int, int, int]:
+    """O que uma tela mostra de quem carrega o desativador nos quadros antes do plant: (quadros com
+    o quadradinho no ícone do dono, a distância dele (a do meio), quadros com quadradinho, quadros
+    com o quadradinho em outro ícone, quadros olhados). Os quadros no ícone do dono só contam se
+    são a maioria dos com quadradinho e se ele some depois do plant (0 se não)."""
+    frames = [dxs for tf, dxs in seen["quadros"] if tf < rec["t"]]
+    before = [dxs for dxs in frames if dxs]
+    after = [dxs for tf, dxs in seen["quadros"] if tf >= rec["t"] + AFTER_GAP_S]
+    own = sorted(dx for dxs in before for dx in dxs if OWNER_DX[0] <= dx <= OWNER_DX[1])
+    hits = sum(owner_badge(dxs) for dxs in before)
+    if not hits or 2 * hits < len(before) or any(owner_badge(dxs) for dxs in after):
+        hits = 0
+    other = sum(any(OWNER_DX[1] < dx <= BADGE_DX_MAX for dx in dxs) for dxs in before)
+    return hits, (own[len(own) // 2] if own else None), len(before), other, len(frames)
+
+
+def _same_box(a: list, b: list) -> bool:
+    return abs(a[1] - b[1]) <= SAME_BOX[0] and abs(a[3] - b[3]) <= SAME_BOX[1]
+
+
+def owner_positions(records: list[dict]) -> dict[int, list[tuple[list, float]]]:
+    """Tela -> [(retângulo, distância)]: onde o quadradinho ficou no ícone do dono de cada tela
+    nos plants nossos da live (a mais perto do tempo, para cada lugar do retângulo na tela). O
+    lugar do ícone do dono é de cada jogador (o tamanho da barra muda de um para outro): na tela
+    do Hotancold o dele fica a 2,57 e o do vizinho a 3,35, ainda dentro de ``OWNER_DX`` (JJ 12/11,
+    SSG 6/16)."""
+    out: dict[int, list[tuple[list, float]]] = {}
+    for rec in records:
+        if not ours(rec):
+            continue
+        for tile, seen in rec["telas"].items():
+            hits, dx, _, _, _ = _tile_view(rec, seen)
+            if not hits:
+                continue
+            known = out.setdefault(int(tile), [])
+            for i, (box, best) in enumerate(known):
+                if _same_box(box, seen["caixa"]):
+                    known[i] = (box, min(best, dx))
+                    break
+            else:
+                known.append((seen["caixa"], dx))
+    return out
+
+
+def _pointing(rec: dict, skip: set[int] | frozenset = frozenset(),
+              own: dict[int, list[tuple[list, float]]] | None = None) -> list[tuple[int, int]]:
+    """(quadros, tela) das telas com o quadradinho no ícone do dono antes do plant e não depois,
+    da com mais quadros para a com menos. Não contam as telas de ``skip`` (o dono já tinha
+    morrido) nem as com o quadradinho mais longe que o lugar do ícone do dono aprendido na live
+    (``own``, de ``owner_positions``): ali é o ícone do vizinho."""
     found = []
     for tile, seen in rec["telas"].items():
-        before = [dxs for tf, dxs in seen["quadros"] if tf < rec["t"] and dxs]
-        after = [dxs for tf, dxs in seen["quadros"] if tf >= rec["t"] + AFTER_GAP_S]
-        hits = sum(owner_badge(dxs) for dxs in before)
-        if hits and 2 * hits >= len(before) and not any(owner_badge(dxs) for dxs in after):
-            found.append((hits, int(tile)))
-    found.sort(reverse=True)
+        hits, dx, _, _, _ = _tile_view(rec, seen)
+        if not hits or int(tile) in skip:
+            continue
+        near = [best for box, best in (own or {}).get(int(tile), []) if _same_box(box, seen["caixa"])]
+        if near and dx > min(near) + OWN_TOL:
+            continue
+        found.append((hits, int(tile)))
+    return sorted(found, reverse=True)
+
+
+def planter_tile(rec: dict, skip: set[int] | frozenset = frozenset(),
+                 own: dict[int, list[tuple[list, float]]] | None = None) -> int | None:
+    """A tela de quem plantou: o quadradinho no ícone do dono dela antes do plant (na maioria
+    dos quadros com quadradinho) e não depois. None se nenhuma tela (ou mais de uma) tem.
+    ``skip`` e ``own``: as telas que não contam (``_pointing``)."""
+    found = _pointing(rec, skip, own)
     if not found or (len(found) > 1 and found[0][0] == found[1][0]):
         return None
     return found[0][1]
 
 
+def _stays(rec: dict, seen: dict) -> bool:
+    """O quadradinho de antes do plant continua no mesmo lugar depois dele (não sumiu)?"""
+    before = {dx for tf, dxs in seen["quadros"] if tf < rec["t"] for dx in dxs}
+    after = [dxs for tf, dxs in seen["quadros"] if tf >= rec["t"] + AFTER_GAP_S]
+    kept = sum(any(abs(dx - b) <= 0.15 for dx in dxs for b in before) for dxs in after)
+    return kept > AFTER_MAX_SHARE * len(after)
+
+
+def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = frozenset(),
+            names: tuple[str, ...] = (), own: dict[int, list[tuple[list, float]]] | None = None) -> str | None:
+    """Quem plantou (None se não deu para saber). ``gone``: quem já tinha morrido no kill feed
+    na hora do plant (não plantou); ``names``: o time; ``own``: ``owner_positions`` da live.
+
+    1. O dono da tela com o quadradinho no ícone do dono (``_pointing``), fora as telas de quem já
+       tinha morrido. No JJ 12/11 Labs round 12 a tela do Atom (2,95) e a do Hotancold (3,35: o
+       ícone do vizinho dele) empatavam; o Hotancold tinha morrido 39 s antes: foi o Atom. Se só
+       a tela de um morto aponta para o dono, não dá para saber. Se sobram duas telas (de
+       jogadores diferentes) apontando, também não: uma delas mostra o ícone do vizinho, e qual
+       tem um quadro a mais não diz quem plantou.
+    2. Nenhuma tela com o quadradinho no ícone do dono:
+       - por eliminação: as outras 4 telas do time com o quadradinho no ícone de outro jogador
+         (sumindo no plant) e uma só sem nenhum: plantou o dono dessa, se estava vivo. No JJ 12/11
+         Border round 3 a tela do Hotancold só mostrou o retângulo depois das outras (o
+         quadradinho dela foi procurado no lugar do relógio da escolha de operador) e as do GMZ,
+         Kason, Atom e Spiritz tinham o quadradinho do 2º ao 4º ícone;
+       - um só jogador vivo na hora do plant: foi ele, se a tela dele não mostra o quadradinho
+         no ícone de outro (M80 6/15 Consulate round 8: só o Kason).
+       Se as duas dão nomes diferentes, None."""
+    dead_tiles = {tile for tile, who in owners.items() if who in gone}
+    pointing = _pointing(rec, frozenset(), own)
+    found = [(hits, tile) for hits, tile in pointing if tile not in dead_tiles]
+    if found:
+        if len({owners.get(tile) for _, tile in found}) > 1:
+            return None
+        return owners.get(found[0][1])
+    if pointing:
+        return None
+    views = {int(t): (_tile_view(rec, seen), seen) for t, seen in rec["telas"].items() if int(t) in owners}
+    blank = [t for t, ((_, _, badge, _, n), _) in views.items() if not badge and n >= BLANK_MIN_FRAMES]
+    elsewhere = [t for t, ((_, _, _, other, _), seen) in views.items()
+                 if other >= CARRIER_MIN_FRAMES and not _stays(rec, seen)]
+    by_tiles = None
+    if (len(views) == TEAM_SIZE and len({owners[t] for t in views}) == TEAM_SIZE and len(blank) == 1
+            and len(elsewhere) == TEAM_SIZE - 1 and owners[blank[0]] not in gone):
+        by_tiles = owners[blank[0]]
+    alive = [w for w in names if w not in gone]
+    last = alive[0] if len(alive) == 1 and len(names) == TEAM_SIZE else None
+    if last is not None and any(owners[t] == last for t in elsewhere):
+        last = None                 # a tela dele mostra o quadradinho no ícone de outro
+    if by_tiles and last and by_tiles != last:
+        return None
+    return by_tiles or last
+
+
+def carried(rec: dict) -> bool:
+    """Alguma tela mostra o quadradinho de quem carrega o desativador antes do plant (o nosso
+    time está atacando)."""
+    return any(sum(any(OWNER_DX[0] <= dx <= CARRIER_DX_MAX for dx in dxs) for tf, dxs in seen["quadros"]
+                   if tf < rec["t"]) >= CARRIER_MIN_FRAMES for seen in rec["telas"].values())
+
+
 def ours(rec: dict) -> bool:
     """O plant foi nosso: alguma tela nossa mostra o quadradinho antes dele, e depois dele quase
     nenhuma (ninguém carrega mais o desativador). Um vermelho no lugar do tempo no meio de um
-    ataque nosso, sem plant, deixa o quadradinho onde estava: não conta."""
+    ataque nosso, sem plant, deixa o quadradinho onde estava: não conta. O "depois" é contado só
+    nas telas que mostraram o quadradinho antes (nas outras não há o que sumir): no M80 6/15
+    Consulate round 2 (WON com "DEFUSER DISABLED", lido "UEPUSER CISAELED": plant deles), só a
+    tela do Kason tinha uns amarelos soltos, antes e depois do plant, e as 4 telas sem nenhum
+    diluíam o "depois"."""
     def carrier(dxs: list[float]) -> bool:
         return any(OWNER_DX[0] <= dx <= CARRIER_DX_MAX for dx in dxs)
 
-    before = [sum(carrier(dxs) for tf, dxs in seen["quadros"] if tf < rec["t"]) for seen in rec["telas"].values()]
-    after = [carrier(dxs) for seen in rec["telas"].values() for tf, dxs in seen["quadros"]
-             if tf >= rec["t"] + AFTER_GAP_S]
+    before, after = [], []
+    for seen in rec["telas"].values():
+        n = sum(carrier(dxs) for tf, dxs in seen["quadros"] if tf < rec["t"])
+        before.append(n)
+        if n:
+            after += [carrier(dxs) for tf, dxs in seen["quadros"] if tf >= rec["t"] + AFTER_GAP_S]
     return max(before, default=0) >= CARRIER_MIN_FRAMES and sum(after) <= AFTER_MAX_SHARE * len(after)
 
 
@@ -488,6 +632,16 @@ def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: 
     return owners.get(ranked[0][1])
 
 
+def device_seen(devices: list | None, lo: float, hi: float) -> bool:
+    """O aparelho de desativar apareceu em alguma tela (``DEVICE_MIN_FRAMES`` quadros dela) entre
+    ``lo`` e ``hi``?"""
+    frames: dict[int, set] = {}
+    for t, tile, score in devices or []:
+        if lo <= t <= hi and score >= DEVICE_MIN:
+            frames.setdefault(int(tile), set()).add(t)
+    return any(len(ts) >= DEVICE_MIN_FRAMES for ts in frames.values())
+
+
 def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, ...],
            devices: list | None = None, slots: list | None = None) -> dict[int, str]:
     """Põe ``ev.kills.objective`` = (jogador ou None, PLANT/DEFUSE) nos rounds com os kills lidos:
@@ -496,21 +650,56 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
     leituras de antes da 0.17.1). ``slots``: o brilho do ícone do dono de cada tela
     (``ObjectiveTracker.slots``, da 0.17.1): dá o dono de cada tela pelas mortes
     (``owners_by_death``, no lugar de ``owners``) e quem já morreu sem a morte lida no feed.
-    Devolve o dono de cada tela usado."""
-    from .killfeed import round_windows
+    Devolve o dono de cada tela usado.
 
-    windows = round_windows(maps)
+    O plant do round é o primeiro plant nosso (``ours``) da janela depois da escolha de operador e
+    da preparação (os mesmos segundos sem kills do kill feed, ``killfeed._windows``): nas lives da
+    grade, o relógio fica vermelho no último segundo da fase de bans e da escolha de operador
+    (uns 25 e 45 s depois do fim do round anterior; no JJ 12/11 a foto da escolha do round 4 de
+    Border mostra o "0:01" vermelho nas 5 telas), fraco (4 a 17 (tela, quadro)) e sem o
+    quadradinho sumir; e no meio da ação também aparecem vermelhos fracos. Pegar o primeiro da
+    janela escondia o plant de verdade (no SSG 6/16, os 5 plants nossos; no JJ 12/11, os 5).
+
+    Desativação nossa: "DEFUSER DISABLED" no banner de um round ganho; ou, com o motivo não lido,
+    um round ganho depois do plant deles (o retângulo em todas as telas, sem quadradinho nosso,
+    ``DEFUSE_S`` antes do fim) com o aparelho de desativar em alguma tela: depois do plant a
+    defesa só ganha desativando (SSG 6/16 Labs round 6; nos trechos CAG 28/06 round 5 e M80 23/06
+    round 3, conferidos, o motivo também não foi lido)."""
+    from .killfeed import _windows
+
+    full = _windows(maps)
+    windows = [(ev, lo, hi) for ev, lo, hi, _ in full]
     series = slot_series(slots)
     if series:
         found = owners_by_death(windows, series)
         owners = {**{t: w for t, w in owners.items() if t not in found and w not in found.values()}, **found}
-    for ev, lo, hi in windows:
+    own = owner_positions(records)
+    for ev, lo, hi, quiet in full:
         rk = getattr(ev, "kills", None)
         if rk is None:
             continue
         rk.objective = ()
+        # o ícone do round na linha do tempo do placar (``cause.our_objective``) manda no que
+        # aconteceu; a barra de cima diz quem foi
+        # (o motivo lido no banner do próprio round vale mais que o ícone: ``banner_objective``)
+        icon = None if banner_objective(ev) else our_objective(ev.result, *for_decision(ev))
+        if icon == NOTHING_OURS:
+            continue
         reason = (getattr(ev, "reason_text", "") or "").upper()
-        if ev.result == "W" and DEFUSED_RE.search(reason) and "FAIL" not in reason:
+        action = [r for r in records if lo + quiet <= r["t"] < hi]
+        rec = next((r for r in action if ours(r)), None)
+        if icon == OUR_PLANT and rec is None:
+            # o plant é nosso e nenhum registro mostrou o quadradinho sumindo: o mais forte da ação
+            rec = max((r for r in action if r["apoio"] >= PLANT_MIN_SUPPORT), key=lambda r: r["apoio"],
+                      default=None)
+        defused = ev.result == "W" and bool(DEFUSED_RE.search(reason)) and "FAIL" not in reason
+        if not defused and ev.result == "W" and rec is None and not re.sub(r"[^A-Z]", "", reason):
+            theirs = next((r for r in action if r["apoio"] >= PLANT_MIN_SUPPORT and not carried(r)
+                           and r["t"] <= ev.t_start - DEFUSE_S), None)
+            defused = theirs is not None and device_seen(devices, theirs["t"], hi)
+        if icon is not None:
+            defused = icon == OUR_DEFUSE
+        if defused:
             # telas com o dono morto no fim do round (pelo ícone): as de quem só assiste
             dead_tiles = {tile for tile, (ts, vs, found) in series.items()
                           if alive_at(ts, vs, found, lo, ev.t_start) is False
@@ -519,10 +708,11 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
             alive = [w for w in names if w not in dead]
             rk.objective = (defuser(alive, devices, owners, lo, hi, dead_tiles), DEFUSE)
             continue
-        rec = next((r for r in records if lo <= r["t"] < hi), None)
-        if rec is not None and ours(rec):
-            tile = planter_tile(rec)
-            rk.objective = (owners.get(tile) if tile is not None else None, PLANT)
+        if rec is not None:
+            gone = {fe.who for fe in rk.events if fe.kind == "morte" and fe.t <= rec["t"] - DEAD_BEFORE_S}
+            rk.objective = (planter(rec, owners, gone, names, own), PLANT)
+        elif icon == OUR_PLANT:
+            rk.objective = (None, PLANT)
         elif ev.result == "L" and PLANTED_RE.search(reason) and "FAIL" in reason:
             rk.objective = (None, PLANT)
         elif ev.result == "W" and any(bomb_disarmed(d.reading.reason_text) for d in getattr(ev, "readings", ())):
@@ -530,6 +720,23 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
             # com o "BOMBDISARMED" de outra tela)
             rk.objective = (None, PLANT)
     return owners
+
+
+def banner_objective(ev) -> str | None:
+    """O que o motivo lido no banner do próprio round diz do objetivo: "desativação nossa"
+    (ganho com "DEFUSER DISABLED"), "plant nosso" (perdido com "FAILED TO PROTECT THE DEFUSER", ou
+    ganho com "BOMB DISARMED"), ou None (motivo não lido, ou eliminação/tempo, que não dizem se
+    houve plant). É o texto do round, lido no banner dele: vale mais que o ícone do placar (uma
+    célula de uns 15x10 px) quando os dois discordam."""
+    reason = (getattr(ev, "reason_text", "") or "").upper()
+    result = getattr(ev, "result", None)
+    if result == "W" and DEFUSED_RE.search(reason) and "FAIL" not in reason:
+        return OUR_DEFUSE
+    if result == "L" and PLANTED_RE.search(reason) and "FAIL" in reason:
+        return OUR_PLANT
+    if result == "W" and any(bomb_disarmed(d.reading.reason_text) for d in getattr(ev, "readings", ())):
+        return OUR_PLANT
+    return None
 
 
 def bomb_disarmed(reason: str) -> bool:
