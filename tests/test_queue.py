@@ -99,6 +99,8 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
         assert isinstance(reader, FakeReader)
         # "Ler kills e mortes" vem marcada: o vídeo é baixado em 1080 mesmo com a qualidade em 720
         assert settings.options.kills and settings.max_height == 720 and job.download_height(settings) == 1080
+        # o vídeo baixado é sempre apagado no fim, mesmo com "não apagar" guardado de uma versão antiga
+        assert settings.delete_video is True
         if fetched.source.title == "v3":
             raise RuntimeError("o download ficou parado por 10 min")
         with lock:
@@ -131,11 +133,25 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
         root = tk.Tk()
     except tk.TclError:
         pytest.skip("sem tela")
+    gui._save_config({"delete_video": False})       # escolha guardada por uma versão antiga
     try:
         app = gui.build(root)
         monkeypatch.setattr(app, "show_result", lambda row, result: None)
         heads = [w.cget("text") for w in app.table.grid_slaves(row=0)]
         assert "Situação" in heads and "Japão" not in heads       # sem caixinha Japão: a data vem da lista
+
+        def texts(widget):
+            out = []
+            for child in widget.winfo_children():
+                try:
+                    out.append(str(child.cget("text")))
+                except tk.TclError:
+                    pass
+                out += texts(child)
+            return out
+        # sem caixinha "Apagar o vídeo baixado": ele é sempre apagado
+        shown = texts(root)
+        assert "Ler kills e mortes (kill feed)" in shown and not any("Apagar o vídeo" in t for t in shown)
         while len(app.rows) < 4:
             app.add_row()
         for i, row in enumerate(app.rows):

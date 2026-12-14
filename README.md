@@ -164,17 +164,26 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    time, o nome na frente muda de uma tela para outra. Em 17 lives de junho, o
    primeiro duelo foi de 421 para 441 certos em 528. No
    primeiro duelo, entre duas linhas que nascem quase juntas, vale a ordem nas telas
-   que mostram as duas (a que nasceu antes, ou a de cima no mesmo quadro).
-   Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. Cada
+   que mostram as duas (a que nasceu antes, ou a de cima no mesmo quadro). Quando
+   duas linhas entram juntas numa tela e a de cima (a mais velha) só foi lida nela,
+   com nota a partir de 0,68, ela também entra nessa ordem; se for ela o primeiro
+   duelo, a kill ou a morte dela conta.
+   Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. A mesma
+   nota como vítima e como quem matou, em 2 leituras ou mais da linha, é a mesma
+   janela, no lugar de quem matou: aí vale quem matou. Cada
    kill vai para o round em que aconteceu (do fim do round anterior até o banner
-   dele); round sem banner fica sem kills, e o seguinte também, se a tela de
+   dele), menos nos primeiros 75 s depois do banner do round anterior (escolha de
+   operador e preparação: o primeiro duelo de verdade mais cedo, em junho, veio 84 s
+   depois do banner) ou 30 s depois da tela de abertura. Com essas três regras, o
+   primeiro duelo de junho foi de 441 para 468 certos em 528 (27 a mais, nenhum a
+   menos). Round sem banner fica sem kills, e o seguinte também, se a tela de
    abertura dele não apareceu. Finalizar um derrubado aparece no feed com o nome
    de quem finalizou (o jogo dá a kill a quem derrubou): diferenças pequenas
    assim ficam. Conferido em duas lives de novembro/dezembro: Lair do Liquid
-   11/3 (60 de 60 kills e 60 de 60 mortes) e Kafe do DZ 12/10 (58/60 e 59/60);
+   11/3 (60 de 60 kills e 60 de 60 mortes) e Kafe do DZ 12/10 (58/60 e 60/60);
    as duas ficam em `tests/kills_reais` e nenhuma versão pode acertar menos. Junto
    delas, o Chalet do C9 6/29, o Consulate do SSG 6/16 parte 1 e o do M80 6/15
-   (junho, gabarito só do primeiro duelo: 10, 11 e 10 de 12).
+   (junho, gabarito só do primeiro duelo: 11, 11 e 11 de 12).
    Lives antigas (maio), com outro visual do feed e tags diferentes nos nomes
    (Kason.SSG, Hotancold.M80), ainda não saem certas. Não muda nenhum W/L nem ban.
    **Nick com outra tag:** os moldes dos nomes têm a tag (Atom.100T, GMZ.100T...).
@@ -576,7 +585,7 @@ Esse token só consegue *ler* este repositório; fica guardado em
 |---|---|---|
 | `%LOCALAPPDATA%\Programs\R6 Rounds` | o programa | ao desinstalar (cada atualização substitui os arquivos, sem restos) |
 | `Documentos\R6 Rounds\resultados` | os resultados (`mapaN.txt`, relatório, imagens dos banners) | só se você apagar: são seus |
-| `%LOCALAPPDATA%\R6 Rounds\videos` | o vídeo baixado, durante a análise | ao terminar (com "Apagar o vídeo baixado" marcado), também se der erro; sobras de análises interrompidas são apagadas na próxima abertura |
+| `%LOCALAPPDATA%\R6 Rounds\videos` | o vídeo baixado, durante a análise | sempre, ao terminar, também se der erro; sobras de análises interrompidas são apagadas na próxima abertura, se tiverem mais de 6 horas |
 | pasta temporária do Windows | o instalador de uma atualização | na abertura seguinte do programa |
 | `%APPDATA%\R6 Rounds\config.json` | suas opções e o token do GitHub | ao desinstalar |
 
@@ -690,7 +699,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 | `bans_icones.npz` | O recorte do bloco de bans de cada leitura dos ícones (em cinza, só as 6 vagas; uns 1,5 KB por leitura, 2 a 4 MB por live). Com ele dá para testar moldes novos dos ícones na live inteira sem o vídeo: um molde só entra numa versão se não piorar nenhuma live gravada. Mande junto com a pasta quando conferir os bans |
 | `registro.txt` (na pasta `resultados`, ou na do conjunto) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto |
 
-O programa apaga o vídeo baixado no fim (dá para desmarcar na janela). Pelo
+O programa sempre apaga o vídeo baixado no fim. Pelo
 código-fonte os vídeos ficam em `videos/` e são reaproveitados numa segunda
 rodada; use `--apagar-video` para não guardar.
 

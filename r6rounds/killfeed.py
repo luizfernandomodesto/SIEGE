@@ -146,6 +146,16 @@ SINGLE_KILLER = (0.75, 0.15)
 # de junho com gabarito do primeiro duelo: 441 de 528 certos, contra 421 (21 a mais, 1 a menos).
 CONSENSUS_TILES = 3
 CONSENSUS_VICTIM, CONSENSUS_KILLER = 0.60, 0.58
+# A mesma nota como vítima e como quem matou (até essa diferença) é a mesma janela da linha:
+# as duas buscas dividem as colunas VICTIM_X-KILLER_X, onde fica quem matou (a vítima fica
+# encostada na borda direita). Em 2 observações ou mais da linha, essa leitura não vale como
+# vítima (``_scores``).
+SAME_WINDOW = 0.0015
+# Duas linhas que entram juntas na mesma tela (``_order_only``): a mais velha (em cima), lida
+# numa tela só com nota abaixo de SINGLE_*, só serve para ordenar o primeiro duelo, se nasceu a
+# menos de ORDER_ONLY_GAP_S de uma linha aceita, com pelo menos ORDER_ONLY_MIN.
+ORDER_ONLY_MIN = 0.68
+ORDER_ONLY_GAP_S = 0.5
 # 'YOU': o dono da tela aparece com o próprio nome em menos que isso nela...
 YOU_MAX_SELF = 5
 # ... e nas outras telas o nome dele aparece pelo menos isso (mediana).
@@ -155,7 +165,11 @@ FULL_MIN = 0.80               # nome achado com essa nota: conta para o 'YOU'
 # Janela de cada round: do fim do round anterior até logo depois do banner dele.
 END_PAD_S = 1.0
 ROUND1_MAX_S = 420.0          # o round 1 começa no máximo isso antes do banner dele
-QUIET_S = 30.0                # depois do fim do round anterior: escolha de operador e preparação, sem kills
+# Depois do fim do round anterior (banner, fim do mapa anterior ou de um round descartado):
+# escolha de operador e preparação, sem kills. Nas lives de junho, o 1º duelo de verdade mais
+# cedo veio 84 s depois do banner (1% antes de 92 s), e as linhas falsas até 70 s depois.
+QUIET_S = 75.0
+QUIET_INTRO_S = 30.0          # depois da tela de abertura do round (a ação começa uns 65 s depois dela)
 INTRO_PAD_S = 5.0             # a tela de abertura do round vem antes da escolha de operador
 START = "início"
 
@@ -806,6 +820,16 @@ def _scores(ln: Line, you: str | None) -> list[list[tuple]]:
             if kw and k > names[i][2]:
                 names[i][2], names[i][3] = k, True
         out.append(names)
+    for i in range(len(NAMES)):
+        # a mesma janela lida como vítima e como quem matou (SAME_WINDOW) em 2 observações ou mais
+        # da linha: é quem matou. Nas lives de junho, a kill virava morte (ARIAL 6/15 Lair round 2:
+        # "Gomez OPD" no lugar de "Atom OPK"; 9 primeiros duelos a mais certos, nenhum a menos).
+        # Numa observação só não vale: no SSG 6/16 parte 1 Consulate round 5, um empate num quadro
+        # apagava a morte do Spiritz
+        tied = [o[i] for o in out if o[i][0] > 0.30 and abs(o[i][0] - o[i][2]) <= SAME_WINDOW]
+        if len(tied) >= 2:
+            for x in tied:
+                x[0], x[1] = 0.0, False
     return out
 
 
@@ -839,6 +863,8 @@ class FeedEvent:
     tiles: int
     # tela -> (nascimento, -posição) da 1ª linha dela: a ordem entre duas linhas quase juntas
     order: dict[int, tuple[float, int]] = field(default_factory=dict, compare=False)
+    # só para ordenar o primeiro duelo (``_order_only``): não conta como kill nem como morte
+    order_only: bool = field(default=False, compare=False)
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -949,6 +975,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[Fee
         if key is not None:
             by.setdefault(key, []).append((ln, q))
     out = []
+    accepted: list[Line] = []
+    pending: list[tuple[str, str, list]] = []
     for (kind, who), items in by.items():
         items.sort(key=lambda x: x[0].birth)
         groups: list[list] = []
@@ -963,6 +991,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[Fee
             for ln, _ in g:
                 per[ln.tile] = per.get(ln.tile, 0) + 1
             if len(per) < 2 and not any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in g):
+                pending.append((kind, who, g))
                 continue
             cnt = sorted(per.values(), reverse=True)
             order: dict[int, tuple[float, int]] = {}
@@ -970,7 +999,30 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[Fee
                 key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
                 order[ln.tile] = min(order.get(ln.tile, key), key)
             out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per), order))
+            accepted += [ln for ln, _ in g]
+    out += _order_only(pending, accepted)
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
+
+
+def _order_only(pending: list[tuple[str, str, list]], accepted: list[Line]) -> list[FeedEvent]:
+    """Duas linhas que entram juntas na mesma tela (uma kill dupla, uma troca): a mais velha (em
+    cima) às vezes só é lida nessa tela, com nota abaixo de SINGLE_*. Ela vale para ordenar o
+    primeiro duelo (``order_only``), sem contar como kill nem como morte, se nasceu a menos de
+    ``ORDER_ONLY_GAP_S`` de uma linha aceita da mesma tela, acima dela, com nota de pelo menos
+    ``ORDER_ONLY_MIN``. M80 6/15 Fortress round 5: a morte do Kason (0,74 numa tela) entrou junto
+    com a do Spiritz, que estava embaixo; o primeiro duelo saía "Spiritz OPD" no lugar de "Kason
+    OPD". Nas lives de junho, 10 primeiros duelos a mais certos, nenhum a menos."""
+    out = []
+    for kind, who, g in pending:
+        for ln, q in g:
+            if not ln.obs or q[0] < ORDER_ONLY_MIN:
+                continue
+            if any(m.tile == ln.tile and m is not ln and m.obs and abs(m.birth - ln.birth) <= ORDER_ONLY_GAP_S
+                   and m.obs[0].pos < ln.obs[0].pos for m in accepted):
+                out.append(FeedEvent(ln.birth, kind, who, 1, 1, {ln.tile: (ln.birth, -ln.obs[0].pos)},
+                                     order_only=True))
+                break
+    return out
 
 
 # Nome do jogador na coluna "Nome" do primeiro duelo (a planilha do analista usa "Gomez", não "GMZ").
@@ -990,6 +1042,9 @@ class RoundKills:
     # round perdido com "YOUR TEAM HAS BEEN ELIMINATED" no banner: as mortes que só o banner deu
     # (o feed não mostrou), já em ``died``
     wiped: list[str] = field(default_factory=list)
+    # linhas que só ordenam o primeiro duelo (``_order_only``), fora de ``events``; a que vira o
+    # primeiro duelo conta em ``kills`` ou ``died`` (``decide``)
+    order_only: list[FeedEvent] = field(default_factory=list)
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -1003,15 +1058,22 @@ class RoundKills:
         Duas linhas que nascem quase juntas (a menos de ``GROUP_GAP_S``): vale a ordem nas
         telas que mostram as duas (``_came_first``). No C9 29/06 Chalet round 9, a morte do
         Kason e a do Spiritz nasciam no mesmo segundo em telas diferentes; nas telas com as
-        duas, a do Spiritz estava em cima (a mais velha), como no gabarito."""
-        if not self.events:
+        duas, a do Spiritz estava em cima (a mais velha), como no gabarito.
+        As linhas de ``order_only`` também entram nessa ordem."""
+        first = self.first_event()
+        if first is None:
             return None
-        evs = sorted(self.events, key=lambda e: (e.t, e.kind, e.who))
-        near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
-        first = next((a for i, a in enumerate(near)
-                      if all(_came_first(a, b) is not False if j > i else _came_first(a, b) is True
-                             for j, b in enumerate(near) if j != i)), evs[0])
         return OPENING_NAMES.get(first.who, first.who), (OPK if first.kind == "kill" else OPD)
+
+    def first_event(self) -> FeedEvent | None:
+        """A linha do feed que dá o primeiro duelo (``opening``)."""
+        evs = sorted(self.events + self.order_only, key=lambda e: (e.t, e.kind, e.who))
+        if not evs:
+            return None
+        near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
+        return next((a for i, a in enumerate(near)
+                     if all(_came_first(a, b) is not False if j > i else _came_first(a, b) is True
+                            for j, b in enumerate(near) if j != i)), evs[0])
 
     def text(self) -> str:
         parts = []
@@ -1034,10 +1096,11 @@ def round_windows(maps) -> list[tuple[object, float, float]]:
     return [(ev, lo, hi) for ev, lo, hi, _ in _windows(maps)]
 
 
-def _windows(maps) -> list[tuple[object, float, float, bool]]:
-    """``round_windows`` e, para cada janela, se ela começa num fim de verdade (o banner
-    do round anterior, a tela de abertura, o fim do mapa anterior ou de um round
-    descartado) ou só ``ROUND1_MAX_S`` antes do banner (o começo do round não é conhecido)."""
+def _windows(maps) -> list[tuple[object, float, float, float]]:
+    """``round_windows`` e, para cada janela, os segundos sem kills no começo dela: ``QUIET_S``
+    se ela começa num fim de verdade (o banner do round anterior, o fim do mapa anterior ou de um
+    round descartado), ``QUIET_INTRO_S`` se começa na tela de abertura, e 0 se começa só
+    ``ROUND1_MAX_S`` antes do banner (o começo do round não é conhecido)."""
     out = []
     prev_map_end: float | None = None
     for match in maps:
@@ -1053,22 +1116,26 @@ def _windows(maps) -> list[tuple[object, float, float, bool]]:
             if intro is not None and intro >= ev.t_start:
                 intro = None
             if last == START:
-                lo = ev.t_start - ROUND1_MAX_S
-                if prev_map_end is not None:
-                    lo = max(lo, prev_map_end)
-                if intro is not None:
-                    lo = max(lo, intro - INTRO_PAD_S)
+                lo, quiet = ev.t_start - ROUND1_MAX_S, 0.0
+                if prev_map_end is not None and prev_map_end > lo:
+                    lo, quiet = prev_map_end, QUIET_S
+                if intro is not None and intro - INTRO_PAD_S > lo:
+                    lo, quiet = intro - INTRO_PAD_S, QUIET_INTRO_S
             elif last is None:
                 if intro is None:           # não dá para separar este round do anterior
                     last = ev.t_end
                     continue
-                lo = intro - INTRO_PAD_S
+                lo, quiet = intro - INTRO_PAD_S, QUIET_INTRO_S
             else:
-                lo = last
+                lo, quiet = last, QUIET_S
             # round descartado (remake, replay...) no meio: este começa depois dele
-            lo = max([lo] + [t for t in discarded if t < ev.t_start])
+            gone = [t for t in discarded if lo < t < ev.t_start]
+            if gone:
+                lo, quiet = max(gone), QUIET_S
+            if lo <= ev.t_start - ROUND1_MAX_S:
+                quiet = 0.0
             hi = ev.t_start + END_PAD_S
-            out.append((ev, max(0.0, lo), hi, lo > ev.t_start - ROUND1_MAX_S))
+            out.append((ev, max(0.0, lo), hi, quiet))
             last = max(ev.t_end, hi)
         ends = [max(ev.t_end, ev.t_start + END_PAD_S) for ev in match.rounds if not ev.placeholder]
         if ends:
@@ -1096,23 +1163,38 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     é cada tela), também quem plantou ou desativou (``RoundKills.objective``).
 
     Nos primeiros ``QUIET_S`` segundos depois do fim do round anterior ninguém morre
-    (escolha de operador e preparação): uma linha que "nasce" ali é a do round anterior
-    voltando à tela (no Liquid 03/11, a morte do GMZ e do Hotancold no fim do round 9
-    reapareceu 3 s depois do banner e virava o primeiro duelo do round 10).
+    (escolha de operador e preparação; ``QUIET_INTRO_S`` depois da tela de abertura): uma linha
+    que "nasce" ali é a do round anterior voltando à tela (no Liquid 03/11, a morte do GMZ e do
+    Hotancold no fim do round 9 reapareceu 3 s depois do banner e virava o primeiro duelo do
+    round 10) ou uma leitura falsa (M80 6/15 Consulate round 9: uma "kill do Atom" 45 s depois
+    do banner do round 8; o primeiro duelo era a morte do GMZ, 2 minutos depois).
 
     Round perdido com o motivo "YOUR TEAM HAS BEEN ELIMINATED" no banner: os 5 morreram, mesmo
     os que o feed não mostrou (``RoundKills.wiped``)."""
     evs = events(lines_)
-    for ev, lo, hi, after_end in _windows(maps):
+    for ev, lo, hi, quiet in _windows(maps):
         rk = RoundKills()
-        start = lo + QUIET_S if after_end else lo
+        start = lo + quiet
         for fe in evs:
             if start <= fe.t < hi:
+                if fe.order_only:
+                    rk.order_only.append(fe)
+                    continue
                 rk.events.append(fe)
                 if fe.kind == "kill":
                     rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
                 else:
                     rk.died.add(fe.who)
+        first = rk.first_event()
+        if first is not None and first.order_only:
+            # a linha que só ordenava virou o primeiro duelo: a kill ou a morte dela aconteceu
+            # (nas lives de junho, nos 8 rounds em que ela faltava na contagem, esse primeiro duelo
+            # é o do gabarito)
+            if first.kind == "kill":
+                # é a 1ª linha do round: as outras kills dele são linhas depois dela
+                rk.kills[first.who] = rk.kills.get(first.who, 0) + 1
+            else:
+                rk.died.add(first.who)
         if getattr(ev, "result", None) == LOSS and reason_side(getattr(ev, "reason_text", "") or "") == LOSS:
             rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
             rk.died.update(NAMES)

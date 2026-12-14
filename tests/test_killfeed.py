@@ -129,6 +129,81 @@ def test_opening_goes_by_the_order_inside_the_tiles_that_show_both_lines():
     assert rk.opening == ("Atom", "OPK")
 
 
+def _at(tile, t, pos, **kw):
+    ln = _line(tile, t, **kw)
+    ln.obs = [KF.Obs(o.t, pos, o.names, o.you) for o in ln.obs]
+    return ln
+
+
+def test_the_same_window_read_as_victim_and_killer_is_the_killer():
+    """ARIAL 6/15 Lair round 2: a kill do GMZ saía com a mesma nota como vítima e como quem matou
+    (0,84 e 0,84: a mesma janela, nas colunas que as duas buscas dividem, onde fica quem matou), e
+    a regra "vítima ganha" a transformava em morte. A mesma nota não vale como vítima."""
+    def same(tile, t, who, s):
+        ln = _line(tile, t)
+        for o in ln.obs:
+            o.names[KF.NAMES.index(who)] = (s, True, s, True)
+        return ln
+    lines = [same(tile, 396.0, "GMZ", 0.84) for tile in range(3)]
+    assert [(e.kind, e.who) for e in KF.events(lines, owners={})] == [("kill", "GMZ")]
+    # o empate num quadro só não vale (SSG 6/16 parte 1 Consulate round 5: apagava a morte do Spiritz)
+    lines = [_line(tile, 1297.0, victim="Spiritz", v=0.76, n=2) for tile in range(3)]
+    for ln in lines:
+        ln.obs[1].names[KF.NAMES.index("Spiritz")] = (0.76, True, 0.76, True)
+    assert [(e.kind, e.who) for e in KF.events(lines, owners={})] == [("morte", "Spiritz")]
+    # notas diferentes: a vítima continua ganhando (teamkill ou leitura dos dois lados)
+    lines = [_line(tile, 50.0, victim="GMZ", killer="GMZ", v=0.84, k=0.80) for tile in range(3)]
+    assert [(e.kind, e.who) for e in KF.events(lines, owners={})] == [("morte", "GMZ")]
+
+
+def test_no_kill_in_the_first_75_seconds_after_a_banner_30_after_the_intro():
+    """M80 6/15 Consulate round 9: uma "kill do Atom" lida 45 s depois do banner do round 8 virava
+    o primeiro duelo (o de verdade era a morte do GMZ, 2 minutos depois). Nas lives de junho, o
+    primeiro duelo mais cedo veio 84 s depois do banner. Depois da tela de abertura, 30 s."""
+    rounds = [_round(1, 300.0), _round(2, 600.0), KF_placeholder(3, 900.0), _round(4, 1200.0)]
+    match = MatchMap(1, rounds, name="Consulate", intro_times={4: 1000.0})
+    quiet = {ev.round_no: (lo, q) for ev, lo, _, q in KF._windows([match])}
+    assert quiet[1] == (0.0, 0.0)                              # começo do round 1 não conhecido
+    assert quiet[2] == (303.0, KF.QUIET_S) and KF.QUIET_S == 75.0
+    assert quiet[4] == (995.0, KF.QUIET_INTRO_S) and KF.QUIET_INTRO_S == 30.0
+    lines = [_line(tile, 348.0, killer="Atom") for tile in range(3)]          # 45 s depois do banner
+    lines += [_line(tile, 470.0, victim="GMZ") for tile in range(3)]
+    lines += [_line(tile, 1035.0, killer="Kason") for tile in range(3)]       # 40 s depois da abertura
+    KF.decide([match], lines)
+    r2, r4 = match.rounds[1].kills, match.rounds[3].kills
+    assert r2.opening == ("Gomez", "OPD") and r2.kills == {}
+    assert r4.opening == ("Kason", "OPK")
+
+
+def test_an_older_line_entering_with_another_one_orders_the_opening():
+    """M80 6/15 Fortress round 5: na tela 4, duas linhas entram no mesmo quadro: a morte do Kason
+    em cima (a mais velha, 0,74, lida só nessa tela) e a do Spiritz embaixo (aceita em 2 telas, na
+    tela 2 meio segundo antes). Sozinha, a do Kason não vale; junto com a do Spiritz, ela ordena o
+    primeiro duelo: "Kason OPD" (o do gabarito), e a morte dele conta."""
+    lines = [_at(2, 4143.5, 0, victim="Spiritz", v=0.81), _at(4, 4144.0, 0, victim="Spiritz", v=0.76),
+             _at(4, 4144.0, 1, victim="Kason", v=0.74)]
+    evs = KF.events(lines, owners={})
+    assert [(e.who, e.order_only) for e in evs] == [("Spiritz", False), ("Kason", True)]
+    match = MatchMap(1, [_round(1, 4200.0, result="L")], name="Fortress")
+    KF.decide([match], lines)
+    rk = match.rounds[0].kills
+    assert rk.opening == ("Kason", "OPD") and rk.died == {"Spiritz", "Kason"}
+    assert [e.who for e in rk.events] == ["Spiritz"] and [e.who for e in rk.order_only] == ["Kason"]
+    # a linha aceita nasceu na mesma tela mais de ORDER_ONLY_GAP_S depois: não vale
+    far = [lines[0], _at(4, 4145.0, 0, victim="Spiritz", v=0.76), lines[2]]
+    assert [e.who for e in KF.events(far, owners={})] == ["Spiritz"]
+    # nota abaixo de ORDER_ONLY_MIN: não vale
+    for k, who in ((0.64, ["Spiritz"]), (0.70, ["Spiritz", "Kason"])):
+        two = lines[:2] + [_at(4, 4144.0, 1, killer="Kason", k=k)]
+        assert [e.who for e in KF.events(two, owners={})] == who
+    # a linha que só ordena e não é o primeiro duelo não conta
+    first = [_line(tile, 4100.0, killer="Atom") for tile in range(3)]
+    match = MatchMap(1, [_round(1, 4200.0, result="L")], name="Fortress")
+    KF.decide([match], first + lines)
+    rk = match.rounds[0].kills
+    assert rk.opening == ("Atom", "OPK") and rk.died == {"Spiritz"}
+
+
 def test_one_tile_only_needs_a_sharp_reading():
     weak = [_line(0, 10.0, killer="Spiritz", k=0.70)]
     sharp = [_line(0, 10.0, killer="Spiritz", k=0.95)]
@@ -249,8 +324,8 @@ def test_opening_duel_is_the_first_line_of_the_round():
 
 def test_a_line_coming_back_right_after_the_banner_is_not_the_next_round():
     """Liquid 03/11, round 10: a morte do GMZ e do Hotancold no fim do round 9 reapareceu
-    3 s depois do banner. Nos 30 s depois do fim de um round ninguém morre (escolha de
-    operador e preparação): o primeiro duelo do round 10 é a kill do Atom, como no gabarito."""
+    3 s depois do banner. Nos QUIET_S segundos depois do fim de um round ninguém morre (escolha
+    de operador e preparação): o primeiro duelo do round 10 é a kill do Atom, como no gabarito."""
     import gzip
     import json
     from pathlib import Path

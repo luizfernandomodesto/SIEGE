@@ -210,9 +210,7 @@ class App:
         ttk.Label(extra, text="Máx. rounds por partida").pack(side="left")
         self.max_rounds = tk.StringVar(value=str(cfg.get("max_rounds", 12)))
         ttk.Spinbox(extra, textvariable=self.max_rounds, from_=1, to=30, width=4).pack(side="left", padx=(4, 16))
-        self.delete_video = tk.BooleanVar(value=cfg.get("delete_video", True))
-        ttk.Checkbutton(extra, text="Apagar o vídeo baixado no final (economiza espaço)",
-                        variable=self.delete_video).pack(side="left")
+        # o vídeo baixado é sempre apagado no fim (pelo analista: não há caixinha para guardar)
         # Kills e mortes pelo kill feed: o texto do feed só dá para ler em 1080p.
         kills = ttk.Frame(form)
         kills.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -305,7 +303,7 @@ class App:
             root.bind_all(sequence, self._on_wheel, add="+")
         root.after(100, self.poll)
         if FROZEN:
-            threading.Thread(target=self._cleanup, args=(cfg.get("delete_video", True),), daemon=True).start()
+            threading.Thread(target=self._cleanup, daemon=True).start()
             if cfg.get("auto_update", True):
                 root.after(1500, lambda: self.check_updates(manual=False))
 
@@ -333,14 +331,12 @@ class App:
         self.theme_button.configure(image=self.theme_icon)
         self.root.after(10, lambda: theme.set_title_bar(self.root, dark))
 
-    def _cleanup(self, delete_videos: bool) -> None:
+    def _cleanup(self) -> None:
         """Na abertura: apaga o instalador da última atualização e vídeos que sobraram."""
         from . import updater
         from .job import cleanup_videos
 
-        freed = updater.cleanup_downloads()
-        if delete_videos:
-            freed += cleanup_videos()
+        freed = updater.cleanup_downloads() + cleanup_videos()
         if freed > 50e6:
             self.log(f"Limpeza: {freed / 1e6:.0f} MB de arquivos temporários apagados.")
 
@@ -750,7 +746,7 @@ class App:
             return
         self.effort_mode = effort.mode_from_label(self.effort.get())
         _save_config({"last_link": pending[0].link.get().strip(), "browser": self.browser.get(),
-                      "quality": self.quality.get(), "delete_video": self.delete_video.get(),
+                      "quality": self.quality.get(),
                       "max_rounds": self._max_rounds(), "effort": self.effort_mode, "kills": self.kills.get()})
         for row in pending:
             if row.state == DUPLICATE:
@@ -853,7 +849,7 @@ class App:
                 "row": row.id, "link": row.link.get().strip().strip('"'), "start": start, "end": end,
                 "browser": None if browser == COOKIES_FILE else browser,
                 "cookies": self.cookies_path if browser == COOKIES_FILE else None,
-                "quality": int(self.quality.get()), "delete_video": self.delete_video.get(),
+                "quality": int(self.quality.get()), "delete_video": True,
                 "max_rounds": self._max_rounds() or 12, "kills": self.kills.get(),
                 "answers_files": list(self.answers_files),
                 "output_dir": str(self.results_folder()),

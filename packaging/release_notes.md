@@ -1,5 +1,31 @@
 ## Novidades nesta versão
 
+- **Primeiro duelo mais certo.** Nas lives de junho com gabarito do primeiro duelo, os acertos
+  foram de 441 para 468 em 528 rounds (27 a mais, nenhum a menos). No M80 6/15, de 28 para 30
+  em 36. Três regras novas:
+  - **Nada nos primeiros 75 s depois do banner** (antes eram 30 s): é a escolha de operador e a
+    preparação. No M80 6/15 Consulate round 9, uma "kill do Atom" lida 45 s depois do banner
+    virava o primeiro duelo; o de verdade era a morte do GMZ, 2 minutos depois. Em junho, o
+    primeiro duelo de verdade mais cedo veio 84 s depois do banner. Depois da tela de abertura
+    do round continuam valendo 30 s.
+  - **A mesma nota como vítima e como quem matou é quem matou.** Quando o nome sai com a mesma
+    nota dos dois lados em 2 leituras ou mais da linha, é a mesma janela, no lugar de quem
+    matou, e a kill virava morte. Exemplo: Arial 6/15 Lair round 2, que saía "Gomez OPD" no lugar de "Atom OPK".
+  - **Duas linhas que entram juntas numa tela.** A de cima (a mais velha), mesmo lida só nessa
+    tela, agora conta para saber qual veio primeiro. No M80 6/15 Fortress round 5, a morte do
+    Kason entrou junto com a do Spiritz e o programa dava "Spiritz OPD"; agora dá "Kason OPD",
+    como no gabarito. Quando essa linha é o primeiro duelo, a kill ou a morte dela também conta.
+- Nos mapas de kills conferidos (`tests/kills_reais`): kills iguais, mortes de 205 para 206
+  certas (DZ 12/10 Kafe), primeiro duelo de 72 para 74. Nenhum W/L ou ban muda.
+- Nas 9 lives de uma tela só de dezembro, muda 1 round em 252: no CAG 12/4 Kafe round 9 some
+  uma "morte do Atom" lida na preparação (53 s depois do banner, antes do "Friendly fire is
+  now active").
+- **Sem a caixinha "Apagar o vídeo baixado".** O vídeo baixado agora é sempre apagado no fim
+  da análise, também se der erro. O que sobrar de uma análise interrompida (programa fechado no
+  meio) é apagado quando o programa abrir de novo, depois de 6 horas.
+
+### Versão 0.17.8
+
 - **ADAK é o Weibo.** A live do Japão de 31/10 tem "ADAK" no título, e a planilha chama o time de
   Weibo. Agora os 4 mapas dela (Fortress, Lair, Clubhouse e Border) são conferidos com o gabarito
   do Weibo: W/L igual nos 4.
