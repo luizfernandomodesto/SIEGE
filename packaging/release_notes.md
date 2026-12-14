@@ -75,8 +75,8 @@
     aparelho de desativar visto em alguma tela, conta como desativação nossa (SSG 6/16 Labs
     round 6).
   - Ainda sem conferência do Objetivo (não há gabarito): o SSG 6/16 (5 plants com nome e 1
-    desativação sem nome) e o M80 6/15 (Consulate round 8 Kason, Labs round 5 Spiritz). Se
-    algum estiver errado, avise.
+    desativação sem nome) e o M80 6/15 (Consulate round 8, plant do Kason; Labs round 5,
+    desativação sem nome). Se algum estiver errado, avise.
 - **Gabarito do Objetivo.** A planilha de kills já tem a caixinha de Objetivo de cada jogador;
   agora o programa confere, à parte dos kills e do primeiro duelo: coluna nova **Gabarito
   objetivo** no fim da planilha do vídeo e da planilha geral, linha "Mapa N, objetivo: ACERTOU,
