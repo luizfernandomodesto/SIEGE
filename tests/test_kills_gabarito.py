@@ -9,8 +9,8 @@ from test_answers import _maps
 from test_links import _xlsx
 
 from r6rounds import killfeed as KF
-from r6rounds.answers import (HIT, MISS, OBJ_NOT_IN_KEY, OBJ_NOT_READ, UNSURE, compare, load_kill_keys,
-                              read_answer_file)
+from r6rounds.answers import (HIT, MISS, OBJ_NOT_IN_KEY, OBJ_NOT_READ, UNSURE, WARN, compare, load_kill_keys,
+                              objective_check, read_answer_file)
 from r6rounds.video import VideoSource
 
 PLAYERS = (("Atom", "Atom", "Atom"), ("GMZ", "GMZ", "Gomez"), ("Hotancold", "Hot", "Hot"),
@@ -117,10 +117,10 @@ def test_kills_and_opening_duel_checked_round_by_round(tmp_path):
     assert "Mapa 1, primeiro duelo (OPK/OPD): ERROU, 1 de 2 round(s)" in text
     assert "round 2: Kason morreu, gabarito vivo" in text
     assert "round 2, primeiro duelo: programa Atom OPK, gabarito Gomez OPD" in text
-    # (kills lidos sem o Objetivo, e nenhum marcado no gabarito: o Objetivo fica sem conferência)
+    # (kills lidos sem o Objetivo: só assim o Objetivo fica sem conferência)
     assert chalet.text() == ("Mapa 2, primeiro duelo (OPK/OPD): ACERTOU, 2 de 2 round(s) "
                              "(gabarito: FaZe, 2026-05-03, Chalet)\n"
-                             "Mapa 2, objetivo: sem conferência (nenhum Objetivo marcado no gabarito deste mapa)")
+                             "Mapa 2, objetivo: sem conferência (o Objetivo não foi lido nesta análise)")
     assert bank.obj_marks == {} and chalet.obj_marks == {}
 
 
@@ -162,25 +162,46 @@ def test_sheet_and_combined_sheet_get_the_kills_check(tmp_path):
 # Objetivo (a caixinha de quem plantou ou desativou), na mesma aba
 # --------------------------------------------------------------------------
 
-def test_objective_boxes_only_count_in_maps_where_the_analyst_marked_one(tmp_path):
-    # nenhuma caixinha marcada (a maioria dos mapas da planilha): não quer dizer "ninguém plantou"
+def test_objective_boxes_count_in_every_round_the_analyst_filled(tmp_path):
+    # nenhuma caixinha marcada (a maioria dos mapas da planilha): no round preenchido (kills,
+    # mortes ou o primeiro duelo) é "ninguém plantou nem desativou"; o round sem nada ("Not in
+    # the VOD") fica de fora. Até a 0.17.11 o mapa inteiro ficava sem conferência, e a coluna
+    # do Objetivo vazia: o analista pediu a conferência sempre
     _kill_sheet(tmp_path / "sem.xlsx")
-    assert all(r.objective is None for key in load_kill_keys(tmp_path / "sem.xlsx") for r in key.rounds.values())
-    # Bank com o Objetivo do Spiritz no round 1: o round 2, com kills, é "ninguém"; o 3 ("Not in
-    # the VOD", nada marcado) não entra; o Chalet continua sem conferência
+    assert [{n: r.objective for n, r in key.rounds.items()} for key in load_kill_keys(tmp_path / "sem.xlsx")] == [
+        {1: frozenset(), 2: frozenset(), 3: None}, {1: frozenset(), 2: frozenset()}]
+    # Bank com o Objetivo do Spiritz no round 1: o round 2, com kills, é "ninguém"; o 3 continua
+    # de fora; o Chalet (só o primeiro duelo) também é "ninguém" nos dois rounds
     _kill_sheet(tmp_path / "kills.xlsx", objective={1: {"Spiritz"}})
     bank, chalet = load_kill_keys(tmp_path / "kills.xlsx")
     assert bank.rounds[1].objective == {"Spiritz"} and bank.rounds[2].objective == frozenset()
     assert bank.rounds[3].objective is None
-    assert all(r.objective is None for r in chalet.rounds.values())
+    assert all(r.objective == frozenset() for r in chalet.rounds.values())
     # os kills e o primeiro duelo são lidos do mesmo jeito, com ou sem o Objetivo
     plain = load_kill_keys(tmp_path / "sem.xlsx")
     assert [(k.label, {n: (r.kills, r.died, r.opening) for n, r in k.rounds.items()}) for k in (bank, chalet)] == [
         (k.label, {n: (r.kills, r.died, r.opening) for n, r in k.rounds.items()}) for k in plain]
-    # mapa só com o Objetivo (sem kills marcados): entra só o round da caixinha
+    # planilha sem as colunas do Objetivo (o formato antigo): nada a conferir, não é "ninguém"
+    old = ["Team Name;Round Number;Nome;Map;Date;OPK OR OPD;" + ";".join(
+        f"{who} Kills;{who} Died" for who in ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason"))]
+    old.append("FaZe;1;Atom;Bank;05/03/26;OPK;2;FALSE;;TRUE;;FALSE;;FALSE;;FALSE")
+    (tmp_path / "antiga.csv").write_text("\n".join(old) + "\n", encoding="utf-8")
+    [only] = load_kill_keys(tmp_path / "antiga.csv")
+    assert only.rounds[1].kills["Atom"] == 2 and only.rounds[1].objective is None
+    assert objective_check(only, {1: (None, "plant")}) == ({}, [], OBJ_NOT_IN_KEY)
+    # o total do mapa digitado num round (o formato de maio): esses kills não dizem que o round
+    # foi assistido, e só o round com o primeiro duelo entra como "ninguém plantou"
+    total = ["Team Name;Round Number;Nome;Map;Date;OPK OR OPD;" + ";".join(
+        f"{who} Kills;{who} Died;{who} Objetivo" for who in ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason"))]
+    total.append("FaZe;1;;Bank;05/03/26;;9;FALSE;FALSE" + ";7;FALSE;FALSE" * 4)
+    total.append("FaZe;2;Atom;Bank;05/03/26;OPK" + ";;FALSE;FALSE" * 5)
+    (tmp_path / "total.csv").write_text("\n".join(total) + "\n", encoding="utf-8")
+    [only] = load_kill_keys(tmp_path / "total.csv")
+    assert {n: (r.kills, r.objective) for n, r in only.rounds.items()} == {1: (None, None), 2: (None, frozenset())}
+    # mapa com o Objetivo e sem kills marcados: o round da caixinha, e "ninguém" no outro
     _kill_sheet(tmp_path / "chalet.xlsx", chalet_objective={2: {"Kason"}})
     _, chalet = load_kill_keys(tmp_path / "chalet.xlsx")
-    assert chalet.rounds[1].objective is None and chalet.rounds[2].objective == {"Kason"}
+    assert chalet.rounds[1].objective == frozenset() and chalet.rounds[2].objective == {"Kason"}
     assert chalet.rounds[2].kills is None
 
 
@@ -200,23 +221,32 @@ def test_objective_checked_round_by_round(tmp_path):
     bank, chalet = _checked(tmp_path, [("Spiritz", "plant"), (), (), (), ()], **sheet)
     assert bank.obj_marks == {1: HIT, 2: HIT} and bank.obj_status == HIT and bank.obj_differences == []
     assert "Mapa 1, objetivo: ACERTOU, 2 de 2 round(s) (gabarito: FaZe, 2026-05-03, Bank)" in bank.text()
-    # mapa sem nenhum Objetivo marcado no gabarito: o analista não preencheu, nada a conferir
-    assert chalet.obj_marks == {} and chalet.obj_status is None and chalet.obj_note == OBJ_NOT_IN_KEY
+    # mapa sem nenhum Objetivo marcado no gabarito, e nenhum no programa: acerto nos dois rounds
+    assert chalet.obj_marks == {1: HIT, 2: HIT} and chalet.obj_status == HIT and chalet.obj_note == ""
     assert chalet.text() == ("Mapa 2, primeiro duelo (OPK/OPD): ACERTOU, 2 de 2 round(s) "
                              "(gabarito: FaZe, 2026-05-03, Chalet)\n"
-                             "Mapa 2, objetivo: sem conferência (nenhum Objetivo marcado no gabarito deste mapa)")
+                             "Mapa 2, objetivo: ACERTOU, 2 de 2 round(s) (gabarito: FaZe, 2026-05-03, Chalet)")
     # os kills e o primeiro duelo não mudam com o Objetivo
     assert bank.kill_marks == {1: HIT, 2: f"{MISS}: Kason Died"} and bank.op_marks == {1: HIT, 2: MISS}
     assert "Mapa 1, kills: ERROU, 1 de 2 round(s) (gabarito: FaZe, 2026-05-03, Bank)" in bank.text()
 
-    # nome errado; e plant que o gabarito não tem (o programa inventou)
+    # nome errado é erro; a desativação que o gabarito não tem é "conferir" (a caixinha pode só
+    # não ter sido marcada): fora da conta dos acertos, e o erro do outro round manda no mapa
     bank, _ = _checked(tmp_path, [("Kason", "plant"), ("Atom", "defuse"), (), (), ()], **sheet)
-    assert bank.obj_marks == {1: f"{MISS}: Spiritz Objetivo, Kason Objetivo", 2: f"{MISS}: Atom Objetivo"}
+    assert bank.obj_marks == {1: f"{MISS}: Spiritz Objetivo, Kason Objetivo", 2: f"{WARN}: Atom Objetivo"}
     assert bank.obj_status == MISS
     text = bank.text()
-    assert "Mapa 1, objetivo: ERROU, 0 de 2 round(s) (gabarito: FaZe, 2026-05-03, Bank)" in text
+    assert ("Mapa 1, objetivo: ERROU, 0 de 1 round(s), mais 1 com plant ou desativação que o gabarito "
+            "não tem (gabarito: FaZe, 2026-05-03, Bank)") in text
     assert "round 1, objetivo: programa Kason (plantou), gabarito Spiritz" in text
     assert "round 2, objetivo: programa Atom (desativou), gabarito ninguém" in text
+    # sem erro no mapa, o "conferir" é o que aparece (a bola amarela da janela)
+    bank, chalet = _checked(tmp_path, [("Spiritz", "plant"), ("Atom", "defuse"), (), ("Kason", "plant"), ()], **sheet)
+    assert bank.obj_marks == {1: HIT, 2: f"{WARN}: Atom Objetivo"} and bank.obj_status == WARN
+    assert ("Mapa 1, objetivo: CONFERIR, 1 de 1 round(s), mais 1 com plant ou desativação que o gabarito "
+            "não tem (gabarito: FaZe, 2026-05-03, Bank)") in bank.text()
+    assert chalet.obj_marks == {1: f"{WARN}: Kason Objetivo", 2: HIT} and chalet.obj_status == WARN
+    assert "round 1, objetivo: programa Kason (plantou), gabarito ninguém" in chalet.text()
     # plant não visto
     bank, _ = _checked(tmp_path, [(), (), (), (), ()], **sheet)
     assert bank.obj_marks == {1: f"{MISS}: Spiritz Objetivo", 2: HIT} and bank.obj_status == MISS
@@ -232,12 +262,12 @@ def test_objective_seen_without_knowing_who_is_neither_right_nor_wrong(tmp_path)
     assert ("Mapa 1, objetivo: ACERTOU, 1 de 1 round(s), mais 1 sem saber de quem (?) "
             "(gabarito: FaZe, 2026-05-03, Bank)") in text
     assert "round 1, objetivo: alguém do time plantou e o programa não sabe quem (?), gabarito Spiritz" in text
-    # "?" onde o gabarito diz que ninguém plantou nem desativou: aí é erro (o plant não existiu)
+    # "?" onde o gabarito não tem ninguém: é para conferir (a bola amarela), não erro
     bank, _ = _checked(tmp_path, [("Spiritz", "plant"), (None, "defuse"), (), (), ()], **sheet)
-    assert bank.obj_marks == {1: HIT, 2: f"{MISS}: {UNSURE}"} and bank.obj_status == MISS
+    assert bank.obj_marks == {1: HIT, 2: f"{WARN}: {UNSURE}"} and bank.obj_status == WARN
     assert "round 2, objetivo: programa diz que alguém do time desativou (?), gabarito ninguém" in bank.text()
-    # mapa em que só o round do "?" é conferido (gabarito sem kills): nem ✔ nem ✘
-    _, chalet = _checked(tmp_path, [(), (), (), (), (None, "plant")], chalet_objective={2: {"Kason"}})
+    # mapa em que só o round do "?" é conferido (o outro, o programa não leu): nem ✔ nem ✘
+    _, chalet = _checked(tmp_path, [(), (), (), None, (None, "plant")], chalet_objective={2: {"Kason"}})
     assert chalet.obj_marks == {2: f"{UNSURE}: Kason"} and chalet.obj_status == UNSURE
     assert ("Mapa 2, objetivo: ?, 0 de 0 round(s), mais 1 sem saber de quem (?) "
             "(gabarito: FaZe, 2026-05-03, Chalet)") in chalet.text()
@@ -249,7 +279,11 @@ def test_objective_not_read_in_the_analysis_is_not_checked(tmp_path):
     assert bank.obj_marks == {} and bank.obj_status is None and bank.obj_note == OBJ_NOT_READ
     assert "Mapa 1, objetivo: sem conferência (o Objetivo não foi lido nesta análise)" in bank.text()
     assert bank.kill_marks == {1: HIT, 2: f"{MISS}: Kason Died"}      # os kills, como sempre
-    assert chalet.obj_note == OBJ_NOT_IN_KEY
+    assert chalet.obj_marks == {} and chalet.obj_note == OBJ_NOT_READ
+    # (o outro motivo, o mapa sem nenhum round preenchido no gabarito, só com o gabarito vazio)
+    for r in chalet.kill_key.rounds.values():
+        r.objective = None
+    assert objective_check(chalet.kill_key, {1: (), 2: ()}) == ({}, [], OBJ_NOT_IN_KEY)
     # lido só em parte (uma tela: o último round sem o ícone): o round não lido em que o gabarito
     # diz "ninguém" fica sem conferência; com nome no gabarito, é plant que o programa não leu
     bank, _ = _checked(tmp_path, [("Spiritz", "plant"), None, (), (), ()], objective={1: {"Spiritz"}})
@@ -266,7 +300,8 @@ def test_sheet_and_combined_sheet_get_the_objective_check(tmp_path):
     from r6rounds.job import JobResult, check_answers
     from r6rounds.report import SHEET_HEADER, combined_rows, killfeed_tsv, read_sheet, write_outputs, write_sheet
 
-    assert SHEET_HEADER[-2:] == ("Gabarito OP", "Gabarito objetivo")     # por último: as outras não mudam de lugar
+    # por último (e depois só o "Conferir kills" da 0.17.12): as outras não mudam de lugar
+    assert SHEET_HEADER[-3:] == ("Gabarito OP", "Gabarito objetivo", "Conferir kills")
     _kill_sheet(tmp_path / "kills.xlsx", objective={1: {"Spiritz"}, 2: {"Atom"}}, chalet_objective={2: {"Kason"}})
     maps = _bank_and_chalet()
     for ev, objective in zip([ev for m in maps for ev in m.rounds],
@@ -279,12 +314,13 @@ def test_sheet_and_combined_sheet_get_the_objective_check(tmp_path):
     _, _, kill_keys = check_answers(result, str(tmp_path / "kills.xlsx"), log=lambda *_: None)
     text = (out / "gabarito.txt").read_text(encoding="utf-8")
     assert "Mapa 1, objetivo: ERROU, 1 de 2 round(s) (gabarito: FaZe, 2026-05-03, Bank)" in text
-    assert "Mapa 2, objetivo: ?, 0 de 0 round(s), mais 1 sem saber de quem (?)" in text
+    assert "Mapa 2, objetivo: ACERTOU, 1 de 1 round(s), mais 1 sem saber de quem (?)" in text
     assert "Mapa 1, objetivo: ERROU" in (out / "resultado.txt").read_text(encoding="utf-8")
     write_sheet(maps, out / "planilha.xlsx", source, result.checks)
     rows = read_sheet(out / "planilha.xlsx")
     wrong = f"{MISS}: Atom Objetivo, Kason Objetivo"
-    assert [r.obj_check for r in rows] == [HIT, wrong, "", "", f"{UNSURE}: Kason"]
+    # (Bank 3, "Not in the VOD": fora; Chalet 1: ninguém plantou nos dois, acerto)
+    assert [r.obj_check for r in rows] == [HIT, wrong, "", HIT, f"{UNSURE}: Kason"]
     # as colunas de antes continuam iguais, e o "Copiar Killfeed / objetivos" não muda com a conferência
     assert [(r.kill_check, r.op_check) for r in rows] == [
         (HIT, HIT), (f"{MISS}: Kason Died", MISS), ("", ""), ("", HIT), ("", HIT)]
@@ -300,3 +336,43 @@ def test_sheet_and_combined_sheet_get_the_objective_check(tmp_path):
     again = combined_rows(tmp_path / "res", kill_keys=kill_keys)
     assert [r.obj_check for r in again] == [r.obj_check for r in rows]
     assert [(r.kill_check, r.op_check) for r in again] == [(r.kill_check, r.op_check) for r in rows]
+
+
+def test_the_objective_only_the_program_has_is_amber_in_the_sheet(tmp_path):
+    """O plant (ou a desativação) que o programa tem e o gabarito não: "CONFERIR" em amarelo na
+    coluna "Gabarito objetivo" e na caixinha do jogador (as 5, com "?", se o programa não sabe de
+    quem foi). Não é o vermelho do erro: a caixinha do gabarito pode só não ter sido marcada."""
+    import re
+    import zipfile
+
+    from r6rounds.job import JobResult, check_answers
+    from r6rounds.report import BORDERED, SHEET_HEADER, combined_rows, read_sheet, write_outputs, write_sheet
+
+    _kill_sheet(tmp_path / "kills.xlsx")
+    maps = _bank_and_chalet()
+    for ev, objective in zip([ev for m in maps for ev in m.rounds],
+                             [(), ("Kason", "defuse"), (), (None, "plant"), ()]):
+        ev.kills.objective = objective
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    out = write_outputs(source, maps, tmp_path / "res" / "faze")
+    result = JobResult(source, maps, out)
+    _, _, kill_keys = check_answers(result, str(tmp_path / "kills.xlsx"), log=lambda *_: None)
+    assert [c.obj_status for c in result.checks] == [WARN, WARN]
+    text = (out / "gabarito.txt").read_text(encoding="utf-8")
+    assert ("Mapa 1, objetivo: CONFERIR, 1 de 1 round(s), mais 1 com plant ou desativação que o gabarito "
+            "não tem (gabarito: FaZe, 2026-05-03, Bank)") in text
+    write_sheet(maps, out / "planilha.xlsx", source, result.checks)
+    rows = read_sheet(out / "planilha.xlsx")
+    assert [r.obj_check for r in rows] == [HIT, f"{WARN}: Kason Objetivo", "", f"{WARN}: {UNSURE}", HIT]
+    sheet = zipfile.ZipFile(out / "planilha.xlsx").read("xl/worksheets/sheet1.xml").decode()
+    styles = {ref: int(style) for ref, style in re.findall(r'<c r="([A-Z]+\d+)"[^>]*? s="(\d+)"', sheet)}
+    column = {title: _col(i) for i, title in enumerate(SHEET_HEADER)}
+    # ACERTOU em verde (3); CONFERIR em amarelo (7), e a caixinha dele também (8); as outras, sem cor (5)
+    # (a última linha de cada mapa tem a borda embaixo: os mesmos formatos, ``BORDERED`` adiante)
+    assert [styles[f"{column['Gabarito objetivo']}{r}"] % BORDERED for r in (2, 3, 5, 6)] == [3, 7, 7, 3]
+    assert styles[f"{column['Kason Objetivo']}3"] == 8 and styles[f"{column['Atom Objetivo']}3"] == 5
+    assert all(styles[f"{column[f'{p} Objetivo']}5"] == 8 for p in ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason"))
+    assert styles[f"{column['Kason Objetivo']}2"] == 5
+    # planilha geral: a mesma coluna, refeita com a planilha escolhida
+    again = combined_rows(tmp_path / "res", kill_keys=kill_keys)
+    assert [r.obj_check for r in again] == [r.obj_check for r in rows]

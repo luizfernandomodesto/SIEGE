@@ -1,5 +1,58 @@
 ## Novidades nesta versão
 
+- **Para ver as correções do kill feed, analise de novo** as lives de uma tela só de dezembro:
+  elas entram na hora da análise do vídeo. Pasta analisada em versão antiga continua valendo,
+  com o resultado de antes: na planilha geral, a conferência do Objetivo dela já sai pela
+  regra nova; o "Conferir kills" só aparece nas lives analisadas a partir desta versão.
+- **Nenhum round piorou.** Refiz as 10 lives de dezembro que você rodou na 0.17.11 com esta
+  versão e comparei round a round, célula por célula, com o gabarito (228 rounds com kills):
+  os rounds com kills e mortes iguais ao gabarito foram de **190 para 200**, e o primeiro
+  duelo de **216 para 224**. Nenhuma célula saiu de certa para errada; W/L, placar, bans e
+  Objetivo saem idênticos. Nas 29 lives de junho, também nada piorou. Esta passa a
+  ser regra de toda versão: nunca errar o que a anterior acertava.
+- **O placar (TAB) tampando o kill feed** (CAG 12/4 Villa round 12, o trecho que você mandou):
+  a última kill do round aparecia inteira antes de o placar abrir e depois de fechar, mas o
+  programa lia a linha só em dois instantes, e nos dois o placar estava na frente (ele ficou
+  aberto uns 3 s). Agora, quando as duas primeiras leituras não dão texto, a linha é lida de
+  novo 2,5 s, 3,5 s e 4,5 s depois de aparecer. No seu trecho o Atom passou de 1 para 2
+  kills, como no gabarito.
+- **Round com 6 kills** (CAG 12/4 Villa round 1, o outro trecho): a mesma kill do Spiritz era
+  contada duas vezes, porque a linha subiu no feed e o nick do inimigo foi lido de outro jeito
+  ("REC.SCARZ" e "EDREC.SCARZ"). Agora cada inimigo morre uma vez por round: o mesmo jogador
+  nosso matando o mesmo nick duas vezes em 30 s é uma kill só. Nicks parecidos de inimigos
+  diferentes continuam contando separado ("Kyno.DZ" e "J9O.DZ"): só a sigla do time lida de
+  outro jeito conta como o mesmo nick.
+- **Primeiro duelo inventado pelo marcador do jogador** (CAG 12/4 Villa round 6): o nick de
+  um jogador nosso que aparece sozinho na tela, sem ninguém antes, era lido como morte dele,
+  e dois nicks nossos lado a lado como uma kill. Agora isso não conta quando o mesmo jogador
+  mata ou morre de verdade mais tarde no round.
+- **A última kill do round** entra no feed até meio segundo depois do "WON ROUND" (DZ 12/10
+  Fortress round 4): nas lives de uma tela só o round agora vai até 4 s depois do banner, e
+  no último round do mapa o feed continua sendo acompanhado por mais 5 s.
+- **"Desconfiômetros" dos kills**, como você sugeriu: o programa avisa quando a conta dos kills
+  de um round não fecha. São três avisos: mais de 5 kills do time no round; round ganho por
+  eliminação com menos de 5 kills; round perdido por eliminação com 5 kills. Eles aparecem na
+  coluna nova **Conferir kills** (a última da planilha, em vermelho), na linha do round no
+  `resultado.txt` e numa lista no fim dele, com a hora do vídeo. Em dezembro, dos 26 rounds
+  ainda errados o aviso pega 14, e não marca nenhum dos rounds certos. Por enquanto ele só
+  avisa onde olhar: não muda nenhum número.
+- **Coluna Obj (Objetivo) sempre aparece**, como você pediu:
+  - ✔ quando ninguém plantou nem desativou no programa e no gabarito, e quando o jogador é o
+    mesmo nos dois;
+  - **● bola amarela** quando o programa tem um plant ou uma desativação e o gabarito não tem
+    nenhum no round (na planilha: "CONFERIR: Kason Objetivo", em amarelo);
+  - ✘ quando o jogador é outro, ou quando o gabarito tem um plant que o programa não viu;
+  - "?" quando o programa viu o plant e não sabe de quem foi (as lives de uma tela só), e —
+    só quando o Objetivo não foi lido no mapa.
+  Antes a coluna só era conferida nos mapas com alguma caixinha de Objetivo marcada no
+  gabarito, e sumia nos outros.
+- **Ainda errado, para você saber** (precisam do vídeo ou do próximo passo, a leitura dos
+  números do placar): JJ 12/11 Labs (a live em grade, 4 de 12 rounds de kills), e 16 rounds
+  das lives de uma tela só, a maior parte o último round do mapa ou uma kill que o feed não
+  mostrou inteira.
+
+### Versão 0.17.11
+
 - **Para ver tudo isto, analise de novo** as lives de uma tela só de dezembro, o JJ 12/11 (a
   live em grade) e o SSG 6/16 parte 1: as regras novas entram na hora da análise do vídeo.
   Pasta analisada em versão antiga continua abrindo, com o resultado de antes.

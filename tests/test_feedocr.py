@@ -30,6 +30,9 @@ DATA = Path(__file__).parent / "data"
     ("35MHotancold.npoTGMz.100TSavage.M80?", "GMZ", None),
     # dois nossos encostados: um matou o outro
     ("Atom.100T Kason.100T", "Atom", "Kason"),
+    # M80 10/12 Villa round 10: o ícone do fim da linha lido como letras depois da tag do nosso
+    # ("Hli"), com o adversário de tag antes: é a morte do GMZ, não "GMZ matou hli"
+    ("dfuzr.M80GMz.100THli", None, "GMZ"),
 ])
 def test_who_killed_and_who_died_come_from_the_line_text(text, killer, victim):
     got = FO.parse(text)
@@ -159,6 +162,188 @@ def test_ocr_reads_the_neighbor_rows_of_real_crops():
     assert (0, 1) not in got
     assert (got[(0, -1)].killer, got[(0, -1)].victim) == ("Atom", None)
     assert (got[(1, 1)].killer, got[(1, 1)].victim) == (None, "Kason")
+
+
+def _won_round(t: float = 300.0) -> MatchMap:
+    return MatchMap(1, [RoundEvent(t_start=t, t_end=t + 3, round_no=1, result="W", how="", confidence=1.0)])
+
+
+def _long_line(t, n=12):
+    """Linha vista por bastante tempo: 6 observações guardadas (a última é a do recorte tardio)."""
+    return KF.Line(0, t, n, [KF.Obs(t + 0.5 * i, 0, [(0.3, False, 0.3, False)] * len(KF.NAMES), (0, False, 0, False))
+                             for i in range(KF.KEEP_OBS)])
+
+
+def test_a_death_with_nobody_before_the_nick_is_bare():
+    """A morte tem o nick de quem matou antes do nosso. Sem ele (``bare``) o texto pode ser o
+    marcador do jogador no mapa ou o cartão do jogador assistido; dois nossos encostados também
+    (dois marcadores lado a lado: CAG 12/4 Villa round 6, "Kason.100T" e "Atom.100T")."""
+    assert FO.parse("Hotancod.ogr").bare and FO.parse("Hotancold.iocr").bare and FO.parse("Kason.100T").bare
+    assert FO.parse("eKesOn1OOTEFAtom10OT") == FO.FeedText("Kason", "Atom", bare=True)
+    assert not FO.parse("7Gunnar.M80GMz.100T").bare and not FO.parse("dfuzr.M80GMz.100THli").bare
+    assert not FO.parse("SpiriTz.1OOTREC.SCARZ").bare
+
+
+def test_a_bare_death_does_not_count_when_the_player_plays_on():
+    """DZ 10/12 Fortress round 2: "Hotancod.ogr" (o marcador do Hotancold no mapa) virava o
+    primeiro duelo, 12 s antes da morte do Atom, a do gabarito. Ninguém morre duas vezes: a
+    "morte" sem quem matou de quem, mais de REBORN_S depois no round, mata ou morre numa linha
+    com o nick de quem matou não era linha do feed. CAG 12/4 Villa round 6: os marcadores do
+    Kason e do Atom lado a lado viravam a morte do Atom 2 min antes do primeiro kill (do Kason).
+    Sem nada depois, a morte fica (o jogador que morreu sozinho: JJ 9/12 Clubhouse round 1)."""
+    lines = [_line(100.0), _line(112.0), _line(130.0), _line(150.0)]
+    texts = [[0, 1, "Hotancod.ogr", 0.6], [0, 3, "Hotancold.iocr", 0.6],
+             [1, 1, "Nuers.DzEAtom.1ooT", 0.7], [1, 3, "Nues.DzAtom.IOoT", 0.7],
+             [2, 1, "Hotancold.1ooT Fultz.DZ", 0.7], [2, 3, "Hotancold.1ooTFultz.DZ", 0.7],
+             [3, 1, "Kason.100T", 0.7], [3, 3, "Kason.100T", 0.7]]
+    match = _won_round()
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    rk = match.rounds[0].kills
+    assert rk.died == {"Atom", "Kason"} and rk.kills == {"Hotancold": 1} and rk.opening == ("Atom", "OPD")
+    # sem o resto do round, a morte sem quem matou é o que há
+    KF.decide([match], FO.feed_lines(lines[:1], texts[:2]), single=True)
+    assert match.rounds[0].kills.died == {"Hotancold"} and match.rounds[0].kills.opening == ("Hotancold", "OPD")
+    # os dois marcadores lado a lado, e os dois jogando depois
+    lines = [_line(100.0), _line(220.0), _line(240.0)]
+    texts = [[0, 1, "eKesOn1OOTEFAtom10OT", 0.6],
+             [1, 1, "Kason.1ooTNina.SCARZ", 0.7], [1, 3, "Kason.1ooTNina.SCARZ", 0.7],
+             [2, 1, "Atom.1ooTchibisiuuu", 0.7], [2, 3, "Atom.1ooTchibisiuuu", 0.7]]
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    rk = match.rounds[0].kills
+    assert rk.died == set() and rk.kills == {"Kason": 1, "Atom": 1} and rk.opening == ("Kason", "OPK")
+
+
+def test_single_screen_round_goes_on_a_little_after_the_banner():
+    """Na live de uma tela só a linha do último kill nasce junto com o banner ou logo depois dele
+    (DZ 7/12 Bank round 3: três linhas 1,0 s depois; DZ 10/12 Fortress round 4: "Kason.100T
+    njr.DZ" 1,0 s depois): a janela do round vai até END_PAD_SINGLE_S depois do banner. Na grade
+    continua em END_PAD_S (as telas têm atraso entre elas, e a linha pode ser de depois)."""
+    lines = [_line(280.0), _line(301.5)]
+    texts = [[0, 1, "GMZ.1OOTFultz.DZ", 0.7], [0, 3, "GMZ.1OOTFultz.DZ", 0.7],
+             [1, 1, "Kason.1ooTnjr.DZ", 0.7], [1, 3, "Kason.1ooTnjr.DZ", 0.7]]
+    got = FO.feed_lines(lines, texts)
+    match = _won_round()
+    KF.decide([match], got, single=True)
+    assert match.rounds[0].kills.kills == {"GMZ": 1, "Kason": 1}
+    KF.decide([match], got)
+    assert match.rounds[0].kills.kills == {"GMZ": 1}
+    assert KF.END_PAD_SINGLE_S > KF.END_PAD_S and KF.SINGLE_TAIL_S >= KF.END_PAD_SINGLE_S - KF.END_PAD_S
+
+
+def _roster_lines():
+    """Três kills no "REC.SCARZ" espalhadas pela live: o nick entra no elenco (ROSTER_MIN leituras)."""
+    lines = [_line(1000.0), _line(2000.0), _line(3000.0)]
+    texts = [[j, k, "Atom.1ooTREC.SCARZ", 0.7] for j in range(3) for k in (1, 3)]
+    return lines, texts
+
+
+def test_the_same_enemy_dies_only_once():
+    """CAG 12/4 Villa round 1: "SpiriTz.100T REC.SCARZ" nasce, o jogador abre o TAB (o painel
+    tapa o nick de quem matou) e, 1,5 s depois, a linha renasce lida "SpIrITz.1OOTED REC.SCARZ":
+    "edrec.scarz" tem 3 diferenças do "rec.scarz" nas 5 primeiras letras, o filtro de linha
+    repetida não pegava e o Spiritz saía com 2 kills (6 no round). O adversário é o mesmo nick do
+    elenco: é uma kill só. Outro jogador nosso, ou o mesmo nick mais de ROSTER_S depois (outro
+    round), é outra kill."""
+    lines, texts = _roster_lines()
+    lines += [_line(270.5), _line(272.0)]
+    texts += [[3, 1, "SpiriTz.1OOTREC.SCARZ", 0.7],
+              [4, 1, "ATKDEFFEDREC.SCARZ", 0.6], [4, 3, "SpIrITz.1OOTED REC.SCARZ", 0.6]]
+    assert not FO._same_read(FO.parse("SpiriTz.1OOTREC.SCARZ"), FO.parse("SpIrITz.1OOTED REC.SCARZ"))
+    got = FO.feed_lines(lines, texts)
+    assert sorted(ln.birth for ln in got) == [270.5, 1000.0, 2000.0, 3000.0]
+    match = _won_round(273.0)
+    KF.decide([match], got, single=True)
+    assert match.rounds[0].kills.kills == {"Spiritz": 1}
+    # a mesma leitura mais de ROSTER_S depois é outra kill (outro round)
+    lines[4] = _line(270.5 + FO.ROSTER_S + 1.0)
+    assert len(FO.feed_lines(lines, texts)) == 5
+    # sem o nick no elenco (lido menos de ROSTER_MIN vezes), fica como antes
+    assert len(FO.feed_lines(lines[3:], [[j - 3, k, t, n] for j, k, t, n in texts[6:]])) == 2
+
+
+def test_two_enemies_with_alike_nicks_are_two_kills():
+    """DZ 12/10: "Kyno.DZ" e "J9O.DZ". Só pelas letras, "jodz" cabe em "kynodz" com uma troca, e
+    com isso 5 rounds perdiam uma kill (o Spiritz matando os dois em 7,5 s). O elenco guarda os
+    algarismos, e nick curto só vale escrito igual."""
+    lines = [_line(1000.0 * i) for i in range(1, 7)] + [_line(100.0), _line(107.5)]
+    texts = [[j, k, "Atom.1ooTKyno.DZ" if j < 3 else "Atom.1ooTJ9O.DZ", 0.7] for j in range(6) for k in (1, 3)]
+    texts += [[6, 1, "SpiriTz.100T Kyno.DZ", 0.7], [6, 3, "SpiriTz.100TKyno.DZ", 0.7],
+              [7, 1, "SpiriTz.100TJ9O.DZ", 0.7], [7, 3, "SpiriTz.100T rJ9O.DZ", 0.7]]
+    match = _won_round(110.0)
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    assert match.rounds[0].kills.kills == {"Spiritz": 2}
+    assert FO.roster(["kyno.dz"] * 5 + ["j9o.dz"] * 4 + ["tj9o.dz"] * 3 + ["kyno.oz"] * 3 + ["nuers.dz"] * 2) == [
+        "kynodz", "j9odz"]
+    # a sigla do time lida de outro jeito é o mesmo nick (com lixo antes, também); letra diferente
+    # no meio do nick pode ser outro jogador, e os dois ficam no elenco
+    assert FO.roster(["panbazou.cg"] * 5 + ["panbazou.c9"] * 4 + ["tpanbazou.c9"] * 3) == ["panbazoucg"]
+    assert FO.roster(["nlna.scarz"] * 5 + ["nlno.scarz"] * 4) == ["nlnascarz", "nlnoscarz"]
+    assert FO.roster_nick("nlno.scarz7", ["nlnascarz", "nlnoscarz"]) == "nlnoscarz"
+    # o pedaço que cabe em dois nicks aceitos não toma o lugar de nenhum
+    assert FO.roster(["kyno.dz"] * 5 + ["j9o.dz"] * 4 + ["o.dz"] * 3) == ["kynodz", "j9odz"]
+    nicks = ["kynodz", "j9odz", "recscarz"]
+    assert FO.roster_nick("kymo.dz", nicks) == "kynodz" and FO.roster_nick("rj9o.dz", nicks) == "j9odz"
+    assert FO.roster_nick("jo.dz", nicks) is None and FO.roster_nick("edrec.scarz", nicks) == "recscarz"
+    # o nick aceito com lixo dá lugar à leitura mais curta dele
+    assert FO.roster(["trec.scarz"] * 4 + ["rec.scarz"] * 3) == ["recscarz"]
+
+
+def test_the_late_crop_reads_the_line_the_scoreboard_covered():
+    """CAG 12/4 Villa round 12: o último kill ("Atom.100T REC.SCARZ") nasce junto com o banner, o
+    jogador abre o TAB e o painel cobre o nick de quem matou nos dois primeiros recortes da linha
+    ("ATKDEFLREC.SCARZ"); 2,5 s depois de nascer a linha está inteira de novo, e é o recorte
+    tardio (CROP_OBS_LATE) que dá a kill. Só vale quando os dois primeiros não deram nada."""
+    late = KF.CROP_OBS_LATE[0]
+    lines = [_long_line(280.0), _long_line(301.0)]
+    texts = [[0, 1, "Atom.1ooTchibisiuuu", 0.7], [0, 3, "Atom.1ooTchibisiuuu", 0.7],
+             [1, 1, "ATKDEFLREC.SCARZ", 0.6], [1, 3, "ATKDEFLREC.SCARZ", 0.6], [1, late, "AtOm.1OOTREC.SCARZ", 0.7]]
+    match = _won_round()
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    assert match.rounds[0].kills.kills == {"Atom": 2}
+    # sem o recorte tardio (leituras de antes da 0.17.12), como antes
+    KF.decide([match], FO.feed_lines(lines, texts[:4]), single=True)
+    assert match.rounds[0].kills.kills == {"Atom": 1}
+    # a linha que os primeiros recortes já leram não muda com o tardio (outra linha no lugar dela)
+    texts = texts[:2] + [[0, late, "GMZ.1OOTFultz.DZ", 0.7]]
+    KF.decide([match], FO.feed_lines(lines[:1], texts), single=True)
+    assert match.rounds[0].kills.kills == {"Atom": 1}
+    # a kill do recorte tardio que outra linha já deu não conta de novo
+    lines = [_long_line(301.0), _long_line(302.5)]
+    texts = [[0, 1, "ATKDEFLREC.SCARZ", 0.6], [0, late, "AtOm.1OOTREC.SCARZ", 0.7],
+             [1, 1, "Atom.1OOTREC.SCARZ", 0.7], [1, 3, "Atom.1OOTREC.SCARZ", 0.7]]
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    assert match.rounds[0].kills.kills == {"Atom": 1}
+
+
+class _FakeReader:
+    def __init__(self, texts):
+        self.texts, self.calls = list(texts), 0
+
+    def recognize(self, image):
+        self.calls += 1
+        return self.texts.pop(0), 0.9
+
+
+def test_the_late_crop_is_only_read_when_the_first_ones_gave_nothing():
+    """O OCR do recorte tardio só roda na linha cujos primeiros recortes não deram kill nem morte
+    (a leitura não fica mais lenta), e os tardios não lidos saem do kills_linhas.npz."""
+    late = KF.CROP_OBS_LATE[0]
+    crops = {"recortes": np.full((6, 58, 875), 30, np.uint8), "linha": np.array([0, 0, 0, 1, 1, 1]),
+             "obs": np.array([1, 3, late, 1, 3, late]), "t": np.arange(6.0), "tela": np.zeros(6, int),
+             "pos": np.zeros(6, int), "barras": np.zeros((2, 4, 4, 3), np.uint8), "barra_linha": np.array([0, 1])}
+    reader = _FakeReader(["Atom.1ooTchibisiuuu", "Atom.1ooTchibisiuuu", "ATKDEFLREC.SCARZ", "ATKDEFLREC.SCARZ",
+                          "AtOm.1OOTREC.SCARZ"])
+    texts = FO.read(reader, crops)
+    assert reader.calls == 5 and [(j, k) for j, k, _, _ in texts] == [(0, 1), (0, 3), (1, 1), (1, 3), (1, late)]
+    assert texts[-1][2] == "AtOm.1OOTREC.SCARZ"
+    kept = FO.keep_read(crops, texts)
+    assert kept["obs"].tolist() == [1, 3, 1, 3, late] and kept["linha"].tolist() == [0, 0, 1, 1, 1]
+    assert len(kept["recortes"]) == len(kept["t"]) == 5 and len(kept["barras"]) == 2
+    assert FO.keep_read(kept, texts) is kept
+    # as faixas vizinhas do recorte tardio não são lidas
+    reader = _FakeReader(["x"] * 20)
+    bright = dict(crops, recortes=np.full((6, 58, 875), 255, np.uint8))
+    assert all(k != late for _, k, _, _, _ in FO.read_neighbors(reader, bright)) and reader.calls == 8
 
 
 def _lost_round(reason: str, t: float = 300.0) -> RoundEvent:

@@ -1194,18 +1194,21 @@ class App:
         checks = {c.map_number: c for c in (getattr(result, "checks", None) or [])}
         # Conferência com os gabaritos (feita depois da análise): tabelinha à direita,
         # uma coluna para o W/L, uma para os bans e, com a planilha de kills, uma para os
-        # kills e outra para o primeiro duelo (OPK/OPD), com ✔ (acertou) ou ✘ (errou); e, nos
-        # vídeos com algum mapa de Objetivo marcado no gabarito, a do Objetivo (quem plantou ou
-        # desativou; "?" = o programa não sabe de quem foi em nenhum round conferido). Com o
+        # kills, outra para o primeiro duelo (OPK/OPD) e outra para o Objetivo (quem plantou ou
+        # desativou), com ✔ (acertou) ou ✘ (errou). A do Objetivo aparece sempre junto das outras
+        # duas (até a 0.17.11 só com algum Objetivo marcado no gabarito, e o analista estranhava
+        # ela sumir): ✔ também quando ninguém plantou nem desativou nos dois, ● amarela = o
+        # programa tem um plant ou uma desativação que o gabarito não tem, "?" = o programa não
+        # sabe de quem foi em nenhum round conferido, — = o Objetivo não foi lido no mapa. Com o
         # placar final de algum mapa no gabarito (a coluna RESULT da planilha), a do Placar.
-        with_obj = any(c.obj_status is not None for c in checks.values())
-        with_kills = with_obj or any(c.kill_status is not None or c.op_status is not None for c in checks.values())
+        with_kills = any(c.kill_status is not None or c.op_status is not None or c.obj_status is not None
+                         for c in checks.values())
         with_score = any(c.score_status is not None for c in checks.values())
         checked = with_kills or with_score or any(c.status is not None or c.ban_status is not None
                                                   for c in checks.values())
         first = 1 if checked and result.maps else 0
         columns = ([(2, "W/L")] + ([(4, "Placar")] if with_score else []) + [(6, "Bans")]
-                   + ([(8, "Kills"), (10, "OP")] if with_kills else []) + ([(12, "Obj")] if with_obj else []))
+                   + ([(8, "Kills"), (10, "OP"), (12, "Obj")] if with_kills else []))
         copy_col = columns[-1][0] + 1
         box.columnconfigure(copy_col + 1, weight=1)       # a sobra fica à direita de tudo
         # Cada mapa ocupa duas linhas da grade: a dele e, embaixo, a dos botões de copiar quando a
@@ -1364,14 +1367,18 @@ class App:
         return frame
 
     def _check_mark(self, box, status: str | None, check):
-        """✔ verde (ACERTOU), ✘ vermelho (ERROU) ou — (sem gabarito desse tipo para o mapa); "?" no
-        Objetivo em que o programa não sabe de quem foi (nem acerto nem erro).
+        """✔ verde (ACERTOU), ✘ vermelho (ERROU) ou — (sem gabarito desse tipo para o mapa); no
+        Objetivo, também "?" (o programa não sabe de quem foi: nem acerto nem erro) e ● amarela
+        (CONFERIR: o programa tem um plant ou uma desativação que o gabarito não tem).
         Clicar mostra o que foi conferido."""
         if status is None:
             return ttk.Label(box, text="—", style="Muted.TLabel")
         if status == "?":
             mark = ttk.Label(box, text="?", style="Muted.TLabel", cursor="hand2")
             tip = "O programa viu o plant ou a desativação e não sabe de quem foi"
+        elif status == "CONFERIR":
+            mark = ttk.Label(box, text="●", style="WarnMark.TLabel", cursor="hand2")
+            tip = "O programa tem um plant ou uma desativação que o gabarito não tem"
         else:
             hit = status == "ACERTOU"
             mark = ttk.Label(box, text="✔" if hit else "✘", style="HitMark.TLabel" if hit else "MissMark.TLabel",

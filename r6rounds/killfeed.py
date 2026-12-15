@@ -36,8 +36,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .banner import LOSS, normalize, reason_side
-from .cause import NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective, wiped_out
+from .banner import LOSS, WIN, normalize, reason_side
+from .cause import KILLS, NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective, wiped_out
 from .objective import ObjectiveTracker
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -69,6 +69,14 @@ CROP_PAD = 3                  # px (na escala da grade) a mais em volta da linha
 # direita) mesmo com dois nomes compridos.
 CROP_LEFT, CROP_RIGHT = 260, 20
 CROP_OBS = (1, 3)             # observações da linha recortadas em resolução cheia (a 1ª ainda pode estar entrando)
+# Na tela cheia (live de uma tela só), mais três recortes, tirados mais tarde (2,5 s, 3,5 s e 4,5 s
+# depois de a linha nascer; ela fica uns 5 s no feed): no fim do round o jogador abre o TAB, e o
+# painel dele cobre o nick de quem matou por 1 a 3 s, justamente nos dois primeiros recortes da
+# linha do último kill (CAG 12/4 Villa round 12: "Atom.100T -> REC.SCARZ" nasce junto com o banner,
+# fica atrás do painel de 0,5 s a 3 s depois e só aparece inteira de novo aos 3,5 s). Cada um só é
+# lido se os anteriores não deram kill nem morte (``feedocr.read``). O número é em qual vez que a
+# linha foi vista (0 = a 1ª): os tardios passam das KEEP_OBS observações guardadas.
+CROP_OBS_LATE = (5, 7, 9)
 # Barra de cima (ícones dos operadores dos dois times, quem já morreu, o placar): o dono da tela é
 # o ícone mais à direita do time dele. Vai junto com cada linha (na última observação de CROP_OBS,
 # com a morte já marcada nela), em cores e na metade da resolução (fração da tela: x0, x1, y0, y1),
@@ -165,6 +173,13 @@ FULL_MIN = 0.80               # nome achado com essa nota: conta para o 'YOU'
 
 # Janela de cada round: do fim do round anterior até logo depois do banner dele.
 END_PAD_S = 1.0
+# Na live de uma tela só não há atraso entre telas, e a linha do último kill do round nasce junto
+# com o banner ou logo depois dele (o banner aparece antes de a linha entrar no feed): a janela vai
+# até isso depois do banner (DZ 7/12 Bank round 3: três linhas nascem 1,0 s depois do banner).
+END_PAD_SINGLE_S = 4.0
+# ... e a passada do feed lê isso a mais no fim de cada trecho (depois do último round do mapa):
+# o que falta da janela e mais 2 s para os recortes da linha (``CROP_OBS``).
+SINGLE_TAIL_S = END_PAD_SINGLE_S - END_PAD_S + 2.0
 ROUND1_MAX_S = 420.0          # o round 1 começa no máximo isso antes do banner dele
 # Depois do fim do round anterior (banner, fim do mapa anterior ou de um round descartado):
 # escolha de operador e preparação, sem kills. Nas lives de junho, o 1º duelo de verdade mais
@@ -422,6 +437,11 @@ class Line:
     # recortes da linha em resolução cheia (CROP_OBS), só nas telas reduzidas a menos de NATIVE_MAX_F
     crops: list[np.ndarray] = field(default_factory=list, repr=False, compare=False)
     bar: np.ndarray | None = field(default=None, repr=False, compare=False)    # barra de cima (BAR)
+    # live de uma tela só: morte lida sem ninguém antes do nick (``feedocr.FeedText.bare``)
+    bare: bool = field(default=False, repr=False, compare=False)
+    # de cada recorte: (em qual vez que a linha foi vista, 0 = a 1ª; a hora; a posição). Os
+    # tardios (CROP_OBS_LATE) passam das KEEP_OBS observações guardadas: a hora só está aqui
+    crop_at: list[tuple[int, float, int]] = field(default_factory=list, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -641,17 +661,20 @@ class _TileFeed:
             j, r, core, big = rows[a]
             e = self.active[i]
             e.update(core=core, big=big, pos=j, last=t)
+            n = e["seen"]                # a linha já foi vista n vezes: esta é a de índice n
             e["seen"] += 1
+            # (os recortes tardios só na tela cheia: na grade o recorte é a própria tela reduzida)
+            if native is not None and (n in CROP_OBS or (n in CROP_OBS_LATE and native[1] < NATIVE_MAX_F)):
+                e["crops"].append(self._crop(native, j, x0, y0))
+                e["at"].append((n, t, j))
+                if n == CROP_OBS[-1] and native[2] is not None:
+                    e["bar"] = native[2]
             if len(e["obs"]) < KEEP_OBS:
-                if native is not None and len(e["obs"]) in CROP_OBS:
-                    e["crops"].append(self._crop(native, j, x0, y0))
-                    if len(e["obs"]) == CROP_OBS[-1] and native[2] is not None:
-                        e["bar"] = native[2]
                 e["obs"].append((t, j, r.copy()))
         for a, (j, r, core, big) in enumerate(rows):
             if a not in used_r and j <= 1:
                 self.active.append({"birth": t, "pos": j, "core": core, "big": big, "last": t, "seen": 1,
-                                    "obs": [(t, j, r.copy())], "crops": []})
+                                    "obs": [(t, j, r.copy())], "crops": [], "at": []})
         keep = []
         for e in self.active:
             if t - e["last"] <= MAX_GAP_S:
@@ -672,7 +695,7 @@ class _TileFeed:
         for t, j, r in e["obs"]:
             names, you = obs_scores(r, self.prof)
             obs.append(Obs(t, j, names, you))
-        self.out.append(Line(self.index, e["birth"], e["seen"], obs, e["crops"], e.get("bar")))
+        self.out.append(Line(self.index, e["birth"], e["seen"], obs, e["crops"], e.get("bar"), crop_at=e["at"]))
 
     def info(self) -> dict:
         x, y, w, h = self.first
@@ -719,10 +742,13 @@ def _iou(a, b) -> float:
 class KillFeedSearch:
     """Lê o kill feed dentro dos mapas, a 2 quadros por segundo."""
 
-    def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None):
+    def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
+                 tail_s: float = 0.0, tail_end: float | None = None):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
+        # numa live de uma tela só, cada trecho continua por ``tail_s`` depois do fim (``_frames``)
+        self.tail_s, self.tail_end = tail_s, tail_end
         self.feeds: list[_TileFeed] = []
         self.lines: list[Line] = []
         self.seconds = 0.0
@@ -746,16 +772,41 @@ class KillFeedSearch:
         self.feeds.append(feed)
         return feed
 
-    def run(self, segments: list[tuple[float, float]]) -> list[Line]:
+    def _frames(self, segments: list[tuple[float, float]], n: int):
+        """Os quadros do trecho ``n``; numa live de uma tela só (pelo que já foi lido), mais os
+        ``tail_s`` segundos seguintes: a linha do último kill do round nasce junto com o banner ou
+        logo depois (``END_PAD_SINGLE_S``), e no fim do trecho (o último round do mapa) esse pedaço
+        ficava sem ler. O rastreio CONTINUA nesses quadros, com as linhas que já estavam na tela:
+        ler o pedaço numa passada à parte fazia cada uma delas "nascer" de novo, com a hora do
+        nascimento errada e o risco de a mesma kill contar duas vezes. Na grade nada muda."""
         from .video import iter_frames
 
+        lo, hi = segments[n]
+        last = None
+        for t, frame in iter_frames(self.path, FPS, start=lo, end=hi, max_height=self.max_height):
+            last = t
+            yield t, frame
+        if self.tail_s <= 0 or not single_screen([f.info() for f in self.feeds], self.frame_w):
+            return
+        stop = hi + self.tail_s
+        if self.tail_end is not None:
+            stop = min(stop, self.tail_end)
+        if n + 1 < len(segments):
+            stop = min(stop, segments[n + 1][0])
+        if stop <= hi:
+            return
+        for t, frame in iter_frames(self.path, FPS, start=hi, end=stop, max_height=self.max_height):
+            if last is None or t > last + 1e-3:        # (o quadro do fim do trecho não entra duas vezes)
+                yield t, frame
+
+    def run(self, segments: list[tuple[float, float]]) -> list[Line]:
         t0 = time.time()
         total = sum(hi - lo for lo, hi in segments) or 1.0
         done = 0.0
         try:
-            for lo, hi in segments:
+            for n, (lo, hi) in enumerate(segments):
                 tracker = None
-                for t, frame in iter_frames(self.path, FPS, start=lo, end=hi, max_height=self.max_height):
+                for t, frame in self._frames(segments, n):
                     if tracker is None:
                         tracker = self.make_tracker(frame)
                         self.frame_w = frame.shape[1]
@@ -777,7 +828,7 @@ class KillFeedSearch:
                         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
                     self.objective.end_frame(t)
                     if self.on_progress is not None:
-                        self.on_progress(min(100.0, 100 * (done + t - lo) / total), "kills")
+                        self.on_progress(min(100.0, 100 * (done + min(t, hi) - lo) / total), "kills")
                 for feed in self.feeds:
                     feed.end_segment()
                 self.objective.end_segment()
@@ -879,6 +930,8 @@ class FeedEvent:
     order: dict[int, tuple[float, int]] = field(default_factory=dict, compare=False)
     # só para ordenar o primeiro duelo (``_order_only``): não conta como kill nem como morte
     order_only: bool = field(default=False, compare=False)
+    # live de uma tela só: morte lida sem o nick de quem matou (``feedocr.FeedText.bare``)
+    bare: bool = field(default=False, compare=False)
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -1012,7 +1065,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[Fee
             for ln, _ in g:
                 key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
                 order[ln.tile] = min(order.get(ln.tile, key), key)
-            out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per), order))
+            out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per), order,
+                                 bare=kind == "morte" and all(ln.bare for ln, _ in g)))
             accepted += [ln for ln, _ in g]
     out += _order_only(pending, accepted)
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
@@ -1106,6 +1160,52 @@ class RoundKills:
         return text
 
 
+# Adversários por round: a soma das kills do nosso time num round não passa disso.
+ROUND_KILLS = 5
+
+
+def round_doubts(ev) -> list[str]:
+    """Os "desconfiômetros" do round: contas que não fecham entre os kills lidos (``ev.kills``)
+    e o jeito que o round acabou, para o analista conferir. [] se fecham, ou sem kills lidos.
+
+      - mais de 5 kills do time no round: impossível, são 5 adversários (CAG 12/4 Villa round 1:
+        a mesma linha lida duas vezes dava 6);
+      - round ganho por eliminação ("ENEMIES ELIMINATED" no banner, ou a mira na linha do tempo
+        do placar) com menos de 5 kills: falta kill. Não é impossível (o adversário pode morrer
+        sem kill nossa), mas é raro: nas 10 lives de dezembro, nenhum dos 202 rounds com os
+        kills certos caía aqui, e 14 dos 26 errados sim;
+      - round perdido por eliminação com 5 kills nossas: sobrou kill.
+
+    Vale a causa firme do placar (``cause.for_decision``) e o resultado que o vídeo mostrou (no
+    round de resultado fixado pelo analista, ``fixed_from``). Como em ``decide``, o motivo lido
+    no banner do próprio round vale mais que o ícone: com outro motivo lido (do objetivo, ou
+    "FAILED TO ..."), a mira não conta. As mortes não entram: no round perdido por eliminação,
+    ``decide`` já completa as 5 (``RoundKills.wiped``)."""
+    from .objective import banner_objective
+
+    rk = getattr(ev, "kills", None)
+    if rk is None:
+        return []
+    total = sum(rk.kills.values())
+    out = []
+    if total > ROUND_KILLS:
+        out.append(f"{total} kills do time no round (o máximo é {ROUND_KILLS})")
+    result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
+    reason = getattr(ev, "reason_text", "") or ""
+    by_reason = reason_side(reason)
+    if by_reason is not None:
+        eliminated = by_reason == result
+    else:
+        other = banner_objective(ev) is not None or "FAIL" in normalize(reason)
+        eliminated = not other and for_decision(ev)[0] == KILLS
+    if eliminated and result == WIN and total < ROUND_KILLS:
+        out.append(f"round ganho por eliminação com {total} kill{'s' if total != 1 else ''} "
+                   f"(falta{'m' if ROUND_KILLS - total != 1 else ''} {ROUND_KILLS - total})")
+    if eliminated and result == LOSS and total >= ROUND_KILLS:
+        out.append(f"round perdido por eliminação com {total} kills do time")
+    return out
+
+
 def round_windows(maps) -> list[tuple[object, float, float]]:
     """(round, início, fim) de cada round com o banner achado: do fim do round
     anterior (ou da tela de abertura dele) até logo depois do banner. Round sem
@@ -1172,6 +1272,16 @@ def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -
     return [(lo, hi) for lo, hi in out]
 
 
+def _marker(fe: FeedEvent, round_events: list[FeedEvent]) -> bool:
+    """Live de uma tela só: a "morte" sem o nick de quem matou (``FeedEvent.bare``) de um jogador
+    que, mais de ``REBORN_S`` depois no mesmo round, mata alguém ou morre numa linha com o nick de
+    quem matou: ninguém morre duas vezes, e a primeira era o marcador do jogador no mapa ou o
+    cartão do jogador assistido, não uma linha do feed. (A morte sem quem matou que fica é a do
+    jogador que morreu sozinho.)"""
+    return fe.bare and any(o.who == fe.who and o.t - fe.t > REBORN_S and (o.kind == "kill" or not o.bare)
+                           for o in round_events)
+
+
 def _eliminated_at_banner(rk: RoundKills, t_banner: float, reason: str) -> bool:
     """Round perdido numa live de uma tela só: a última morte nossa no feed nasceu no banner
     (até ``LAST_DEATH_S`` antes), então foi o time eliminado. Não vale com outro motivo lido no
@@ -1217,18 +1327,22 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     (``_objective_by_icon``): ninguém, ou plant/desativação nossa sem saber de quem ("?")."""
     evs = events(lines_)
     for ev, lo, hi, quiet in _windows(maps):
+        if single:
+            hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
         rk = RoundKills()
         start = lo + quiet
-        for fe in evs:
-            if start <= fe.t < hi:
-                if fe.order_only:
-                    rk.order_only.append(fe)
-                    continue
-                rk.events.append(fe)
-                if fe.kind == "kill":
-                    rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
-                else:
-                    rk.died.add(fe.who)
+        inside = [fe for fe in evs if start <= fe.t < hi]
+        if single:
+            inside = [fe for fe in inside if not _marker(fe, inside)]
+        for fe in inside:
+            if fe.order_only:
+                rk.order_only.append(fe)
+                continue
+            rk.events.append(fe)
+            if fe.kind == "kill":
+                rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
+            else:
+                rk.died.add(fe.who)
         first = rk.first_event()
         if first is not None and first.order_only:
             # a linha que só ordenava virou o primeiro duelo: a kill ou a morte dela aconteceu
@@ -1358,9 +1472,9 @@ def line_crops(search: KillFeedSearch) -> dict | None:
     recortes. None se não há recorte."""
     items = []
     for i, ln in enumerate(search.lines):
-        for k, crop in zip(CROP_OBS, ln.crops):
-            o = ln.obs[k]
-            items.append((crop, i, k, o.t, ln.tile, o.pos))
+        at = ln.crop_at or [(k, ln.obs[k].t, ln.obs[k].pos) for k in (CROP_OBS + CROP_OBS_LATE)[:len(ln.crops)]]
+        for (k, t, pos), crop in zip(at, ln.crops):
+            items.append((crop, i, k, t, ln.tile, pos))
     if not items:
         return None
     shapes: dict[tuple, int] = {}

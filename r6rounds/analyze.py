@@ -626,8 +626,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
-    from .killfeed import (KillFeedSearch, decide, line_crops, round_windows, segments, silent_players, silent_text,
-                           single_screen, to_readings)
+    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, decide, line_crops, round_windows, segments, silent_players,
+                           silent_text, single_screen, to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -644,9 +644,10 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         return
     total = sum(hi - lo for lo, hi in todo)
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
+    # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``)
     search = KillFeedSearch(source.path, max_height=max(opts.max_height, 1080),
                             make_tracker=lambda frame: _make_tracker(source, opts, frame),
-                            log=log, on_progress=on_progress)
+                            log=log, on_progress=on_progress, tail_s=SINGLE_TAIL_S, tail_end=end)
     lines = search.run(todo)
     stats.t_kills += search.seconds
     data = to_readings(search)
@@ -660,11 +661,12 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["nota"] = stats.kills_note
             log(f"Kill feed: {stats.kills_note}")
         else:
-            from .feedocr import feed_lines, read as read_texts, read_neighbors
+            from .feedocr import feed_lines, keep_read, read as read_texts, read_neighbors
 
             log(f"Kill feed: live de uma tela só: lendo {len(crops['recortes'])} recortes das linhas pelo OCR...")
             t0 = time.time()
             data["ocr"] = read_texts(reader, crops)
+            crops = keep_read(crops, data["ocr"])
             data["ocr_vizinhas"] = read_neighbors(reader, crops)
             stats.t_kills += time.time() - t0
             decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"]), single=True)

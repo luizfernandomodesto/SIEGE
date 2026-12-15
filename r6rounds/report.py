@@ -202,6 +202,7 @@ class SheetRow(NamedTuple):
     obj_check: str = ""   # ACERTOU / "ERROU: Kason Objetivo" / "?: Hotancold" (gabarito do Objetivo) do round
     side: str = ""        # o nosso lado no round: Ataque / Defesa ("" = o placar não deu)
     score_check: str = "" # ACERTOU / "ERROU: gabarito 7x5" (gabarito do placar final), só na última linha
+    kill_doubt: str = ""  # "6 kills do time no round (o máximo é 5)": a conta dos kills do round não fecha
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -235,8 +236,11 @@ KILL_HEADER = tuple(title for title, _, _ in KILL_COLUMNS)
 OP_COLUMNS = (("OPK OR OPD", "op_kind", 11), ("Nome", "op_name", 12), ("Gabarito OP", "op_check", 12))
 # Por último (as colunas de antes não mudam de lugar), o gabarito do Objetivo do round.
 OBJ_CHECK_COLUMNS = (("Gabarito objetivo", "obj_check", 30),)
+# ... e, depois dele (0.17.12), o aviso do round em que a conta dos kills não fecha
+# (``killfeed.round_doubts``): vazio quando fecha.
+KILL_DOUBT_COLUMNS = (("Conferir kills", "kill_doubt", 44),)
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
-                 + OBJ_CHECK_COLUMNS)
+                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
@@ -261,6 +265,13 @@ def objective_values(ev: RoundEvent) -> tuple:
     if obj and obj[0] is None:
         return ("?",) * len(KILL_NAMES)
     return tuple("TRUE" if obj and who == obj[0] else "FALSE" for who in KILL_NAMES)
+
+
+def kill_doubt(ev: RoundEvent) -> str:
+    """O aviso da coluna "Conferir kills": o que não fecha na conta dos kills do round; "" se fecha."""
+    from .killfeed import round_doubts
+
+    return "; ".join(round_doubts(ev))
 
 
 def opening_values(ev: RoundEvent) -> tuple[str, str]:
@@ -408,7 +419,8 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
                           ban_checks.get(m.number, "") if i == last else "", kill_values(ev),
                           kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""),
                           objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
-                          score_check=score_checks.get(m.number, "") if i == last else "")
+                          score_check=score_checks.get(m.number, "") if i == last else "",
+                          kill_doubt=kill_doubt(ev))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -443,7 +455,8 @@ _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "side": "side", "
                    "resultado": "result", "data": "date", "placarfinal": "score", "observacao": "note",
                    "gabarito": "mark", "gabaritoplacar": "score_check",
                    "gabaritobans": "ban_check", "gabaritokills": "kill_check", "nome": "op_name",
-                   "opkoropd": "op_kind", "gabaritoop": "op_check", "gabaritoobjetivo": "obj_check"}
+                   "opkoropd": "op_kind", "gabaritoop": "op_check", "gabaritoobjetivo": "obj_check",
+                   "conferirkills": "kill_doubt"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
 
@@ -516,7 +529,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             kill_check=values["kill_check"], op_name=values["op_name"], op_kind=values["op_kind"],
                             op_check=values["op_check"], obj=tuple(obj) if any(obj) else (),
                             obj_check=values["obj_check"], side=values["side"],
-                            score_check=values["score_check"]))
+                            score_check=values["score_check"], kill_doubt=values["kill_doubt"]))
     return with_scores(out)
 
 
@@ -681,9 +694,11 @@ def map_ends(rows: list[SheetRow]) -> set[int]:
 # os mesmos com a borda grossa embaixo: + BORDERED.
 _FORMATS = (('0', '0', ''), ('0', '1', ' applyFont="1"'), ('164', '0', ' applyNumberFormat="1"'),
             ('0', '2', ' applyFont="1"'), ('0', '3', ' applyFont="1"'), ('0', '1', ' applyFont="1"'),
-            ('0', '3', ' applyFont="1"'))
+            ('0', '3', ' applyFont="1"'),
+            # 7 e 8 (0.17.12): o "CONFERIR" do Objetivo em amarelo (``answers.WARN``), e a célula dele
+            ('0', '4', ' applyFont="1"'), ('0', '4', ' applyFont="1"'))
 BORDERED = len(_FORMATS)
-_CENTERED = (5, 6)
+_CENTERED = (5, 6, 8)
 
 
 def _cell_formats(border: int) -> str:
@@ -719,9 +734,9 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
         return cell(ref, serial, 2 + edge)
 
-    from .answers import ban_wrong_columns, kill_wrong_columns, objective_wrong_columns
+    from .answers import WARN, ban_wrong_columns, kill_wrong_columns, objective_wrong_columns
 
-    mark_style = {"ACERTOU": 3, "ERROU": 4}
+    mark_style = {"ACERTOU": 3, "ERROU": 4, WARN: 7}
     letters = [_column_letter(n) for n in range(len(SHEET_COLUMNS))]
     ends = map_ends(data)
     rows = [f'<row r="1">{"".join(cell(c + "1", title, 1) for c, (title, _, _) in zip(letters, SHEET_COLUMNS))}</row>']
@@ -731,6 +746,7 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         wrong = ban_wrong_columns(row.ban_check)
         kills_wrong = kill_wrong_columns(row.kill_check)
         objs_wrong = objective_wrong_columns(row.obj_check)
+        objs_warn = objective_wrong_columns(row.obj_check, WARN)
         cells = []
         for c, (_, field, _) in zip(letters, SHEET_COLUMNS):
             value = _value(row, field)
@@ -746,9 +762,13 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             elif field.startswith("obj:"):
                 # errado: a coluna de quem o gabarito diz outra coisa; ou o "?" que o gabarito não tem
                 bad = OBJ_TITLES[int(field[4:])] in objs_wrong or (value == "?" and "?" in objs_wrong)
-                text = cell(ref, value, (6 if bad else 5) + edge)
+                # para conferir (amarelo): o plant ou a desativação que o gabarito não tem no round
+                warn = OBJ_TITLES[int(field[4:])] in objs_warn or (value == "?" and "?" in objs_warn)
+                text = cell(ref, value, (6 if bad else 8 if warn else 5) + edge)
             elif field in ("op_name", "op_kind"):
                 text = cell(ref, value, (6 if row.op_check == "ERROU" else 5) + edge)
+            elif field == "kill_doubt":
+                text = cell(ref, value, 4 + edge)       # o aviso em vermelho, como o ERROU
             elif field == "score":
                 # (placar que não bate com o do gabarito: vermelho, como o ban errado)
                 text = cell(ref, value, (6 if row.score_check.split(":")[0] == "ERROU" else 5) + edge)
@@ -791,10 +811,11 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
         "xl/styles.xml": (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="{main}">'
             '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts>'
-            '<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font>'
+            '<fonts count="5"><font><sz val="11"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><color rgb="FF1F9D55"/><name val="Calibri"/></font>'
-            '<font><b/><sz val="11"/><color rgb="FFD64545"/><name val="Calibri"/></font></fonts>'
+            '<font><b/><sz val="11"/><color rgb="FFD64545"/><name val="Calibri"/></font>'
+            '<font><b/><sz val="11"/><color rgb="FFC98A00"/><name val="Calibri"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill>'
             '<fill><patternFill patternType="gray125"/></fill></fills>'
             '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
@@ -888,6 +909,7 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
             lines.append("Kills e mortes (kill feed; X = morreu; plant/desativação pela barra de cima e pelo ícone "
                          "do placar):")
             lines.extend(f"  round {ev.round_no}: " + (ev.kills.text() if ev.kills is not None else "não lido")
+                         + (f"  [CONFERIR: {kill_doubt(ev)}]" if kill_doubt(ev) else "")
                          for ev in match.rounds)
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
     doubtful += [(m, ev) for m in maps for ev in m.discarded]
@@ -899,6 +921,13 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
             label = f"round {ev.round_no}" if ev not in m.discarded else "round DESCARTADO"
             lines.append(f"  Mapa {m.number} {label}{when}: {ev.result}  "
                          f"({'; '.join(ev.notes) or 'resultado não lido'})")
+    counts = [(m, ev) for m in maps for ev in m.rounds if kill_doubt(ev)]
+    if counts:
+        lines.append("")
+        lines.append("Conferir os kills (a conta do round não fecha):")
+        for m, ev in counts:
+            when = "" if ev.placeholder else f" (o round acaba em {format_time(ev.t_start)})"
+            lines.append(f"  Mapa {m.number} round {ev.round_no}{when}: {kill_doubt(ev)}")
     return "\n".join(lines)
 
 

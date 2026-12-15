@@ -23,7 +23,9 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .killfeed import CROP_PAD, FPS, NAMES, ROW_H, Line, Obs
+from .killfeed import CROP_OBS, CROP_OBS_LATE, CROP_PAD, FPS, MIN_OBS, NAMES, ROW_H, Line, Obs
+
+CROP_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos")    # um valor por recorte (``killfeed.line_crops``)
 
 # Faixa do texto da linha dentro do recorte, em linhas de pixels na escala da grade (o recorte
 # tem ROW_H + 2 * CROP_PAD = 19): o recorte inteiro pega um pedaço das linhas de cima e de baixo,
@@ -42,6 +44,10 @@ NEIGHBOR_MIN_BRIGHT = 0.005
 # A linha só achada nas vizinhas vale lida em pelo menos 2 recortes, e só se nenhuma linha
 # rastreada tem a mesma leitura a menos de DUP_S.
 NEIGHBOR_MIN_READS = 2
+NEIGHBOR_MIN_READS_DEATH = 1
+# O 1º recorte da linha já mostrava a linha do feed se as últimas BORN_TAIL letras do texto dele
+# aparecem (com até BORN_TAIL_DIST diferenças) no texto do recorte que deu a kill (``_born_below``).
+BORN_TAIL, BORN_TAIL_DIST = 6, 2
 # O adversário lido na faixa vizinha sai pior (as letras cortadas): com quem matou igual, até 3
 # diferenças nas 5 primeiras letras ainda é o mesmo adversário de uma linha rastreada (JJ 11/12
 # Border round 9: "SPM.EVX" na vizinha é o "Spiff.EVX" da linha de baixo).
@@ -72,11 +78,56 @@ TAG_DOT = re.compile(r"^[.,:;'`]+[a-z0-9]{0,4}")
 TAG_BARE = re.compile(r"^[a-z]?[lot]{1,4}[ty]*")
 # Depois da tag, isso de letras = vem outro nick (o da vítima).
 NICK_LETTERS = 3
+# Uma morte tem o nick de quem matou antes do nosso. Sem isso de letras antes (``FeedText.bare``),
+# o texto pode ser o marcador do jogador no mapa ou o cartão do jogador assistido ("SpiriTz.100T"
+# sozinho), que não são linhas do feed: JJ 9/12 Villa round 8 ("Hotaneold.oor" virava o primeiro
+# duelo), Bank rounds 1 e 11, DZ 10/12 Fortress round 2. Mas também pode ser o nosso que morreu
+# sozinho (JJ 9/12 Clubhouse round 1: "[ícones] Kason.100T", o primeiro duelo do gabarito): quem
+# decide é ``killfeed.decide``.
+KILLER_LETTERS = 3
+# Antes do nosso nick um adversário com tag ("dfuzr.M80") e depois da tag do nosso só um resto
+# curto, sem ponto: é a morte do nosso, e o resto é o ícone do fim da linha lido como letras
+# (M80 10/12 Villa round 10: "dfuzr.M80GMz.100THli" virava "GMZ matou hli").
+ENEMY_BEFORE = re.compile(r"[a-z0-9]{3,}[.,][a-z0-9]{2,3}$")
+JUNK_AFTER = 4
 # A mesma kill (o mesmo nosso matando o mesmo adversário) em duas linhas a menos disso: uma
 # linha só que o rastreio perdeu e achou de novo (no M80 10/12 mapa 2 round 4, "GMZ.100T Ashn.M80"
 # nasceu duas vezes com 1,5 s de diferença). No mesmo round, ninguém morre duas vezes.
 DUP_S = 10.0
 DUP_KEY, DUP_DIST = 5, 2      # o adversário: as 5 primeiras letras, com até 2 diferenças
+# ... ou, com uma letra a mais ou a menos no começo, até 1 diferença: a tag do nosso lida curta
+# (".1OT") leva junto a 1ª letra do adversário, e o ícone da arma às vezes vira uma letra antes do
+# nick. JJ 9/12 Clubhouse round 5: "SpiriTz.1OTSpiff.EVX" dava "piff.evx" e a mesma linha lida de
+# novo, "spiftevx": 3 diferenças, e o kill do Spiritz contava duas vezes.
+DUP_SHIFT_DIST = 1
+# ... ou só o nick (sem a tag), com isso de letras ou mais e até DUP_DIST diferenças: com letras
+# do nick trocadas, as 5 primeiras letras passam a pegar a tag e contam diferença a mais (DZ 10/12
+# Fortress round 4: "Fultz.DZ" renascida depois do banner, lida "FuHz.DZ", contava de novo).
+DUP_NICK_MIN = 4
+# O elenco adversário do vídeo: o texto do adversário (só as letras) lido igual isso de vezes ou
+# mais é um nick do elenco (``roster``). Cada adversário só morre uma vez por round: o mesmo nosso
+# matando o mesmo nick do elenco em duas linhas a menos de ROSTER_S é uma kill só, mesmo com letras
+# de lixo coladas no começo do nick (o ícone da arma, o painel do fim do round). CAG 12/4 Villa
+# round 1: "SpiriTz.100T REC.SCARZ" lida antes de o TAB abrir e, 1,5 s depois, "...ED REC.SCARZ"
+# ("edrec.scarz": 3 diferenças nas 5 primeiras letras), e o Spiritz saía com 2 kills (6 no round).
+# Entre a última morte de um round e a primeira do seguinte passam bem mais que ROSTER_S (a
+# escolha de operador e a preparação).
+ROSTER_MIN = 3
+ROSTER_S = 30.0
+# Nick do elenco: com menos de ROSTER_FUZZY caracteres só vale escrito igual; daí até ROSTER_FUZZY2,
+# com 1 diferença; maior, com 2. A sigla do time é a mesma em todos, então sobra pouco para
+# separar dois nicks curtos (DZ 12/10: "Kyno.DZ" e "J9O.DZ" viravam o mesmo adversário e 5 rounds
+# perdiam uma kill). ROSTER_JUNK: quantos caracteres de lixo um nick aceito pode ter a mais que
+# outra leitura dele para a mais curta ficar no lugar.
+ROSTER_FUZZY = 6
+ROSTER_FUZZY2 = 9
+ROSTER_JUNK = 2
+# Duas chaves lidas ROSTER_MIN vezes cada só são o mesmo nick, por diferença de letras, se a
+# diferença está nos ROSTER_TAG últimos caracteres: a sigla do time lida de outro jeito
+# ("centlr.c9" e "centlr.cg", "savage.m8o" e "savage.mbo": todas as junções das lives de dezembro).
+# Diferença no meio do nick pode ser outro jogador ("Nina.SCARZ" e "Nino.SCARZ"), e juntar os dois
+# tirava uma kill de quem matou um e outro em menos de ROSTER_S.
+ROSTER_TAG = 2
 
 
 def canon(text: str) -> str:
@@ -95,12 +146,39 @@ def band(crop: np.ndarray) -> np.ndarray:
 
 
 def read(reader, crops: dict) -> list[list]:
-    """OCR de cada recorte de ``killfeed.line_crops``: [linha, observação, texto, nota]."""
+    """OCR de cada recorte de ``killfeed.line_crops``: [linha, observação, texto, nota]. Os recortes
+    tardios (``killfeed.CROP_OBS_LATE``) só são lidos na linha cujos recortes anteriores não deram
+    kill nem morte (um depois do outro, até o primeiro que der): é o único caso em que
+    ``feed_lines`` os usa, e assim a leitura quase não fica mais lenta."""
     out = []
+    late, done = [], set()
     for i, crop in enumerate(crops["recortes"]):
+        j, k = int(crops["linha"][i]), int(crops["obs"][i])
+        if k in CROP_OBS_LATE:
+            late.append(i)
+            continue
         text, score = reader.recognize(cv2.cvtColor(band(crop), cv2.COLOR_GRAY2BGR))
-        out.append([int(crops["linha"][i]), int(crops["obs"][i]), text, round(float(score), 3)])
+        out.append([j, k, text, round(float(score), 3)])
+        if parse(text) is not None:
+            done.add(j)
+    for i in sorted(late, key=lambda i_: int(crops["obs"][i_])):
+        j = int(crops["linha"][i])
+        if j not in done:
+            text, score = reader.recognize(cv2.cvtColor(band(crops["recortes"][i]), cv2.COLOR_GRAY2BGR))
+            out.append([j, int(crops["obs"][i]), text, round(float(score), 3)])
+            if parse(text) is not None:
+                done.add(j)
     return out
+
+
+def keep_read(crops: dict, texts: list[list]) -> dict:
+    """Os recortes sem os tardios que ``read`` não leu (não servem para nada no kills_linhas.npz)."""
+    was = {(j, k) for j, k, _, _ in texts}
+    keep = np.array([int(k) not in CROP_OBS_LATE or (int(j), int(k)) in was
+                     for j, k in zip(crops["linha"], crops["obs"])], bool)
+    if keep.all():
+        return crops
+    return {name: (v[keep] if name in CROP_FIELDS else v) for name, v in crops.items()}
 
 
 def neighbor_band(crop: np.ndarray, side: int) -> np.ndarray | None:
@@ -115,9 +193,12 @@ def neighbor_band(crop: np.ndarray, side: int) -> np.ndarray | None:
 
 
 def read_neighbors(reader, crops: dict) -> list[list]:
-    """OCR das linhas vizinhas de cada recorte: [linha, observação, lado, texto, nota]."""
+    """OCR das linhas vizinhas de cada recorte: [linha, observação, lado, texto, nota]. As do
+    recorte tardio não são lidas (``feed_lines`` não as usa)."""
     out = []
     for i, crop in enumerate(crops["recortes"]):
+        if int(crops["obs"][i]) in CROP_OBS_LATE:
+            continue
         for side in NEIGHBOR_BANDS:
             strip = neighbor_band(crop, side)
             if strip is None:
@@ -186,6 +267,10 @@ class FeedText:
     killer: str | None
     victim: str | None
     enemy: str = ""            # o texto do adversário que morreu, quando quem matou é nosso
+    # morte sem ninguém antes do nick (KILLER_LETTERS): ou o nosso morreu sozinho (a linha do feed
+    # só tem ícones antes do nick), ou é o marcador do jogador no mapa ou o cartão do jogador
+    # assistido, que não são linhas do feed (``killfeed.decide`` separa)
+    bare: bool = False
 
 
 def parse(text: str) -> FeedText | None:
@@ -207,15 +292,88 @@ def parse(text: str) -> FeedText | None:
         return None
     s, e, w = keep[-1]
     after = _strip_tag(t[e:])
-    if len(_letters(after)) >= NICK_LETTERS:
+    junk = (len(_letters(after)) < JUNK_AFTER and not re.search(r"[.,]", after)
+            and ENEMY_BEFORE.search(t[:s]) is not None)
+    if len(_letters(after)) >= NICK_LETTERS and not junk:
         return FeedText(w, None, after)            # depois do nosso vem a vítima: o nosso matou
     if len(keep) >= 2 and len(_letters(_strip_tag(t[keep[-2][1]:s]))) < NICK_LETTERS:
-        return FeedText(keep[-2][2], w)            # dois nossos encostados: um matou o outro
-    return FeedText(None, w)
+        # dois nossos encostados: um matou o outro... ou são os marcadores de dois jogadores no
+        # mapa, lado a lado (CAG 12/4 Villa round 6: "Kason.100T" e "Atom.100T" flutuando viravam a
+        # morte do Atom, 2 min antes do primeiro kill): ``bare``, como a morte sem ninguém antes
+        return FeedText(keep[-2][2], w, bare=True)
+    return FeedText(None, w, bare=len(_letters(t[:s])) < KILLER_LETTERS)
 
 
 def _same_enemy(a: str, b: str) -> bool:
     return _lev(_letters(a)[:DUP_KEY], _letters(b)[:DUP_KEY]) <= DUP_DIST
+
+
+def _key(enemy: str) -> str:
+    """O texto do adversário só com letras e algarismos: a chave do nick no elenco (o "9" de
+    "J9O.DZ" é o que separa esse nick de "Kyno.DZ": só pelas letras, "jodz" cabe em "kynodz" com
+    uma troca)."""
+    return re.sub(r"[^a-z0-9]", "", enemy)
+
+
+def _roster_tol(nick: str) -> int:
+    """Diferenças aceitas entre um texto e um nick do elenco: nenhuma nos nicks curtos (menos de
+    ROSTER_FUZZY caracteres), 1 nos médios, 2 nos de ROSTER_FUZZY2 ou mais."""
+    return 0 if len(nick) < ROSTER_FUZZY else 1 if len(nick) < ROSTER_FUZZY2 else 2
+
+
+def _tag_only(k: str, r: str) -> bool:
+    """As duas chaves só diferem no fim (a sigla do time), com até ROSTER_JUNK caracteres de lixo
+    antes de uma delas: iguais até sobrarem ROSTER_TAG caracteres, ou menos, de cada uma."""
+    for a, b in ((k, r), (r, k)):
+        for junk in range(ROSTER_JUNK + 1):
+            x = a[junk:]
+            same = next((i for i, (c, d) in enumerate(zip(x, b)) if c != d), min(len(x), len(b)))
+            if same >= NICK_LETTERS and max(len(x), len(b)) - same <= ROSTER_TAG:
+                return True
+    return False
+
+
+def roster(enemies: list[str]) -> list[str]:
+    """O elenco adversário, pelos textos de adversário das kills nossas (``FeedText.enemy``): cada
+    chave (``_key``) lida ROSTER_MIN vezes ou mais, da mais lida para a menos. A chave que é um
+    nick já aceito com lixo em volta (ou o contrário: o aceito é que tinha o lixo, e fica a mais
+    curta, se ela não couber também em outro nick aceito), ou com ``_roster_tol`` trocas no fim
+    (``_tag_only``), é o mesmo nick."""
+    count: dict[str, int] = {}
+    for e in enemies:
+        k = _key(e)
+        if len(k) >= NICK_LETTERS:
+            count[k] = count.get(k, 0) + 1
+    out: list[str] = []
+    for k, n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0])):
+        if n < ROSTER_MIN:
+            break
+        for i, r in enumerate(out):
+            if k in r and len(r) - len(k) <= ROSTER_JUNK:
+                # (pedaço que cabe em dois nicks aceitos, "odz" de "j9odz" e de "kynodz", não é de nenhum)
+                if not any(k in o for o in out if o is not r):
+                    out[i] = k
+                break
+            if r in k or (_lev(k, r) <= _roster_tol(min(k, r, key=len)) and _tag_only(k, r)):
+                break
+        else:
+            out.append(k)
+    return out
+
+
+def roster_nick(enemy: str, nicks: list[str]) -> str | None:
+    """O nick do elenco que aparece no texto do adversário: inteiro lá dentro (com lixo em volta;
+    o mais comprido, se houver mais de um) ou, se nenhum, com até ``_roster_tol`` diferenças.
+    None se nenhum, ou se dois servem igualmente bem."""
+    k = _key(enemy)
+    whole = sorted((r for r in nicks if r in k), key=len, reverse=True)
+    if whole:
+        return whole[0] if len(whole) == 1 or len(whole[1]) < len(whole[0]) else None
+    best = sorted((_near(k, r), r) for r in nicks)
+    best = [(d, r) for d, r in best if d <= _roster_tol(r)]
+    if not best or (len(best) > 1 and best[1][0] == best[0][0]):
+        return None
+    return best[0][1]
 
 
 def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | None = None) -> list[Line]:
@@ -225,10 +383,28 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
     (``read_neighbors``), a leitura da vizinha vale como observação da linha rastreada que está
     naquele lugar no mesmo quadro; sem nenhuma, vai para ``_neighbor_lines``."""
     by: dict[int, list[tuple[int, FeedText, bool]]] = {}      # (observação, leitura, lida na faixa vizinha)
+    unread: dict[tuple[int, int], str] = {}                   # (linha, observação) -> texto sem kill nossa
+    first: dict[int, tuple[int, str]] = {}                    # linha -> (observação, texto) da 1ª leitura com kill
+    spare: dict[int, list[tuple[int, FeedText, str]]] = {}    # linha -> leituras do recorte tardio
     for j, k, text, _ in texts:
         p = parse(text)
+        if k in CROP_OBS_LATE:
+            # (o tardio pode passar das observações guardadas da linha: vale a última delas)
+            if p is not None and 0 <= j < len(lines) and lines[j].obs:
+                spare.setdefault(j, []).append((min(k, len(lines[j].obs) - 1), p, text))
+            continue
         if p is not None and 0 <= j < len(lines) and 0 <= k < len(lines[j].obs):
             by.setdefault(j, []).append((k, p, False))
+            first[j] = min(first.get(j, (k, text)), (k, text))
+        elif p is None:
+            unread[(j, k)] = text
+    # os recortes tardios (CROP_OBS_LATE) só valem para a linha cujos primeiros recortes não deram
+    # kill nem morte (o painel do TAB por cima do nick de quem matou)
+    only_late = {j for j in spare if j not in by}
+    for j in only_late:
+        for k, p, text in spare[j]:
+            by.setdefault(j, []).append((k, p, False))
+            first[j] = min(first.get(j, (k, text)), (k, text))
     center = [(lines[j].birth, p) for j, ps in by.items() for _, p, _ in ps]
     loose = []
     if neighbors:
@@ -237,36 +413,99 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
         # linha rastreada com duas leituras diferentes no próprio texto (duas linhas do feed misturadas):
         # a vizinha não desempata
         mixed = {j for j, ps in by.items() if len({(p.killer, p.victim) for _, p, _ in ps}) > 1}
+        own = {j: {(p.killer, p.victim) for _, p, _ in ps} for j, ps in by.items()}     # as leituras do próprio texto
         for j, k, side, text, _ in neighbors:
             p = parse(text)
-            if p is None or not (0 <= j < len(lines) and 0 <= k < len(lines[j].obs)):
+            if p is None or k in CROP_OBS_LATE or not (0 <= j < len(lines) and 0 <= k < len(lines[j].obs)):
                 continue
             ln, o = lines[j], lines[j].obs[k]
             owner = slot.get((ln.tile, round(o.t * FPS), o.pos + side))
-            if owner is not None:
-                if owner[0] not in mixed:
-                    by.setdefault(owner[0], []).append((owner[1], p, True))
+            if owner is not None and owner[0] in mixed:
+                continue
+            if owner is not None and own.get(owner[0], set()) == {(None, p.killer)} and p.victim is None and all(
+                    lines[owner[0]].obs[k_].t < o.t for k_, _, nb in by[owner[0]] if not nb):
+                # o texto da linha dizia "morreu X" e, depois, a vizinha lê no mesmo lugar "X matou":
+                # era a linha entrando, cortada antes do nick da vítima (DZ 10/12 Kafe round 9)
+                by[owner[0]] = [x for x in by[owner[0]] if x[2]]
+                own[owner[0]] = set()
+            if owner is not None and (not own.get(owner[0]) or (p.killer, p.victim) in own[owner[0]]):
+                by.setdefault(owner[0], []).append((owner[1], p, True))
+                first[owner[0]] = min(first.get(owner[0], (owner[1], text)), (owner[1], text))
             else:
+                # sem linha rastreada naquele lugar, ou a linha rastreada dali tem outra leitura no
+                # próprio texto (o rastreio ficou preso a um aviso grande do meio da tela e outra
+                # linha do feed passou pelo lugar dela: DZ 10/12 Fortress round 2)
                 loose.append((o.t, min(o.t, ln.birth - 1.0 / FPS) if side > 0 else o.t, (j, k), ln.tile,
                               o.pos + side, p))
     out = []
+    late: list[tuple[int, Line]] = []
     # (nascimento, leitura) das kills nossas já contadas: linha com todos os recortes concordando
     # (com dois textos diferentes, a linha é de duas linhas do feed misturadas e não conta)
     kills: list[tuple[float, FeedText]] = []
-    for j in sorted(by, key=lambda j_: (lines[j_].birth, j_)):
+    nicks = roster([p.enemy for ps in by.values() for _, p, _ in ps if p.victim is None])
+    known: dict[str, str | None] = {}
+
+    def same(q: FeedText, p: FeedText, neighbor: bool, dt: float) -> bool:
+        """A kill ``p`` é a ``q`` já contada, nascida ``dt`` antes (ou depois)?"""
+        if dt <= DUP_S and _same_read(q, p, neighbor):
+            return True
+        if dt > ROSTER_S or q.killer != p.killer or q.victim is not None or p.victim is not None:
+            return False
+        for e in (q.enemy, p.enemy):
+            if e not in known:
+                known[e] = roster_nick(e, nicks)
+        return known[q.enemy] is not None and known[q.enemy] == known[p.enemy]
+
+    # as linhas só lidas no recorte tardio ficam para o fim: se outra linha já deu a mesma kill, vale a outra
+    for j in sorted(by, key=lambda j_: (j_ in only_late, lines[j_].birth, j_)):
         ln = lines[j]
         obs = []
-        for k, p, neighbor in sorted(by[j], key=lambda x: x[0]):
-            if p.victim is None and any(ln.birth - b <= DUP_S and _same_read(q, p, neighbor) for b, q in kills):
+        reads = {(p.killer, p.victim) for _, p, _ in by[j]}
+        again = [p.victim is None and any(same(q, p, neighbor, abs(ln.birth - b)) for b, q in kills)
+                 for _, p, neighbor in by[j]]
+        if len(reads) == 1 and any(a and not x[2] for a, x in zip(again, by[j])):
+            # um recorte da própria linha é a kill de uma linha já contada: a linha inteira é ela,
+            # mesmo que o outro recorte tenha saído com mais letras trocadas (DZ 10/12 Fortress
+            # round 11: "GMZ ... Tnjr.DZ" renascida depois do banner, lida "tnjr" e "ttnjr")
+            continue
+        for (k, p, neighbor), a in sorted(zip(by[j], again), key=lambda x: x[0][0]):
+            if a:
                 continue
             o = ln.obs[k]
             obs.append(Obs(o.t, o.pos, _names(p), (0.0, False, 0.0, False)))
-        reads = {(p.killer, p.victim) for _, p, _ in by[j]}
         if obs and len(reads) == 1 and by[j][0][1].victim is None:
             kills.append((ln.birth, by[j][0][1]))
         if obs:
-            out.append(Line(ln.tile, ln.birth, ln.seen, obs))
+            line = Line(ln.tile, ln.birth, ln.seen, obs)
+            line.bare = all(p.bare for _, p, _ in by[j])
+            out.append(line)
+            late.append((j, line))
+    _born_below(lines, late, unread, first)
     return out + _neighbor_lines(center, loose)
+
+
+def _born_below(lines: list[Line], out: list[tuple[int, Line]], unread: dict[tuple[int, int], str],
+                first: dict[int, tuple[int, str]]) -> None:
+    """No mesmo quadro, a linha de cima é a mais velha. Uma linha rastreada cujo 1º recorte ainda
+    não mostrava a linha do feed (texto sem kill nossa e com outro fim: ``BORN_TAIL``) e que
+    aparece embaixo de outra que "nasceu" depois dela nasceu em outra coisa (um aviso grande do
+    meio da tela), e a linha do feed entrou depois no lugar: passa a nascer junto com a de cima (a
+    ordem das duas fica a da posição). JJ 9/12 Villa round 7: a morte do Kason ganhava o nascimento
+    do aviso "DROPPED THE DEFUSER" e passava na frente da do Hotancold, que estava em cima dela.
+    Com o mesmo fim no 1º recorte, a linha já estava lá (o painel do fim do round por cima do nick
+    de quem matou: "DEFATKSololicious.DZ") e o nascimento dela vale."""
+    where = {j: {round(o.t * FPS): o.pos for o in lines[j].obs} for j, _ in out}
+    for j, low in out:
+        early = unread.get((j, CROP_OBS[0]))
+        if early is None or j not in first or first[j][0] <= CROP_OBS[0]:
+            continue
+        tail = _letters(canon(early))[-BORN_TAIL:]
+        if len(tail) == BORN_TAIL and _near(_letters(canon(first[j][1])), tail) <= BORN_TAIL_DIST:
+            continue
+        for i, up in out:
+            if i != j and up.tile == low.tile and up.birth > low.birth and any(
+                    f in where[j] and pos > where[j][f] for f, pos in where[i].items()):
+                low.birth = max(low.birth, up.birth)
 
 
 def _nick(enemy: str) -> str:
@@ -283,7 +522,13 @@ def _same_read(a: FeedText, b: FeedText, neighbor: bool = False) -> bool:
     if a.victim is not None:
         return True
     dist = NEIGHBOR_DUP_DIST if neighbor else DUP_DIST
-    if _lev(_letters(a.enemy)[:DUP_KEY], _letters(b.enemy)[:DUP_KEY]) <= dist:
+    la, lb = _letters(a.enemy), _letters(b.enemy)
+    if _lev(la[:DUP_KEY], lb[:DUP_KEY]) <= dist:
+        return True
+    if min(_lev(la[1:DUP_KEY + 1], lb[:DUP_KEY]), _lev(la[:DUP_KEY], lb[1:DUP_KEY + 1])) <= DUP_SHIFT_DIST:
+        return True
+    na, nb = _nick(a.enemy), _nick(b.enemy)
+    if min(len(na), len(nb)) >= DUP_NICK_MIN and _lev(na, nb) <= DUP_DIST:
         return True
     short, long_ = sorted((_nick(a.enemy), _nick(b.enemy)), key=len)
     return neighbor and len(short) >= NEIGHBOR_CLIP_MIN and long_.endswith(short)
@@ -309,10 +554,16 @@ def _neighbor_lines(center: list[tuple[float, FeedText]], loose: list[tuple]) ->
     out = []
     for g in groups:
         p = g[0][5]
-        if len({r[2] for r in g}) < NEIGHBOR_MIN_READS:
+        if len({r[2] for r in g}) < (NEIGHBOR_MIN_READS_DEATH if p.victim is not None and not p.bare else NEIGHBOR_MIN_READS):
             continue
         if any(abs(b - g[0][0]) <= DUP_S and _same_read(q, p, True) for b, q in center):
             continue
+        if p.bare and any(abs(b - g[0][0]) <= DUP_S and q.killer == p.victim for b, q in center):
+            # "morreu X" sem ninguém antes do nick, junto de uma linha rastreada "X matou": é essa
+            # linha lida cortada na faixa vizinha ("Atom.or.z" por "Atom.100T Tnjr.DZ": DZ 7/12
+            # Bank round 3)
+            continue
         obs = [Obs(t, pos, _names(p), (0.0, False, 0.0, False)) for t, _, _, _, pos, _ in g]
-        out.append(Line(g[0][3], min(r[1] for r in g), len(obs), obs))
+        out.append(Line(g[0][3], min(r[1] for r in g), max(len(obs), MIN_OBS), obs))
+        out[-1].bare = all(r[5].bare for r in g)
     return out
