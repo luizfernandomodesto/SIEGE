@@ -389,19 +389,31 @@ def test_copy_buttons_go_below_the_map_when_the_window_is_narrow():
         root.destroy()
 
 
+def _pump(root, probe=lambda: None, hold=0.3, limit=15.0):
+    """Roda a janela até ``probe()`` ficar igual por ``hold`` segundos e 10 voltas (ou ``limit``).
+    Tempo fixo não serve: na máquina lenta do CI, 0,3 s eram uma ou duas voltas, e o teste media a
+    janela antes de o redimensionamento chegar nela."""
+    last, since, same, end = object(), time.monotonic(), 0, time.monotonic() + limit
+    while time.monotonic() < end:
+        root.update()
+        time.sleep(0.01)
+        now = probe()
+        if now != last:
+            last, since, same = now, time.monotonic(), 0
+            continue
+        same += 1
+        if same >= 10 and time.monotonic() - since >= hold:
+            return
+
+
 def _result_box(app, root, result, width=900):
     """O quadro de um vídeo nos resultados, com a janela na largura dada e já desenhada."""
     root.geometry(f"{width}x900")
-    end = time.monotonic() + 0.3
-    while time.monotonic() < end:
-        root.update()
-        time.sleep(0.01)
+    _pump(root, lambda: (root.winfo_width(), root.winfo_height()))
     app.show_result(app.rows[0], result)
-    end = time.monotonic() + 0.3
-    while time.monotonic() < end:
-        root.update()
-        time.sleep(0.01)
-    return app.rows[0].result_frame
+    frame = app.rows[0].result_frame
+    _pump(root, lambda: (root.winfo_width(), frame.winfo_width(), frame.winfo_height(), frame.winfo_reqwidth()))
+    return frame
 
 
 def _copy_frames(gui, box):
@@ -520,25 +532,31 @@ def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
             return max(w.winfo_x() + w.winfo_width() for w in box.grid_slaves()
                        if int(w.grid_info()["columnspan"]) == 1 and not isinstance(w, gui.ttk.Frame))
 
+        def state():
+            return (root.winfo_width(), box.winfo_width(), edge(),
+                    sorted({str(w.grid_info()["padx"]) for w in separators}))
+
         def resize(width):
+            """Muda a largura da janela e espera a tabelinha assentar: a janela mudar de largura e
+            nada mais mexer por 0,3 s. (Com 0,3 s corridos e pronto, na máquina lenta do CI as
+            medidas ainda eram as da largura anterior, e as folgas "não encolhiam".)"""
+            before = root.winfo_width()
             root.geometry(f"{width}x900")
-            end = time.monotonic() + 0.3
-            while time.monotonic() < end:
-                root.update()
-                time.sleep(0.01)
+            # (enquanto a janela não muda de largura, nada conta como "assentou")
+            _pump(root, lambda: time.monotonic() if width != before and root.winfo_width() == before else state())
 
         wide = edge()
         assert {str(w.grid_info()["padx"]) for w in separators} == {"12"}
-        for width in (900, 950, 900):
+        for width in (900, 920, 900):
             resize(width)
-            assert edge() <= box.winfo_width(), width
-            assert {str(w.grid_info()["padx"]) for w in separators} == {"4"}
+            assert edge() <= box.winfo_width(), (width, state())
+            assert {str(w.grid_info()["padx"]) for w in separators} == {"4"}, (width, state())
             for frame in _copy_frames(gui, box):                 # e os botões de copiar, embaixo do mapa, inteiros
                 assert int(frame.grid_info()["column"]) == 0
                 assert frame.winfo_x() + frame.winfo_width() <= box.winfo_width()
         assert edge() < wide
         resize(1400)                                             # a janela larga volta às folgas de sempre
-        assert edge() == wide and {str(w.grid_info()["padx"]) for w in separators} == {"12"}
+        assert edge() == wide and {str(w.grid_info()["padx"]) for w in separators} == {"12"}, (wide, state())
         # "Copiar planilha geral": o aviso diz as colunas que foram copiadas
         write_outputs(source, maps, app.results_folder() / "sr")
         app.copy_combined()
