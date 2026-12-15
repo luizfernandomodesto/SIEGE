@@ -6,6 +6,9 @@ não está ali = ninguém do nosso time plantou nem desativou) e quantos nomes a
 caso acertou (``"acertos"``). A conta é refeita só com as leituras (sem o vídeo). O que nenhuma
 versão pode fazer: marcar TRUE no jogador errado, marcar Objetivo num round sem plant nem
 desativação nossa, deixar de ver um plant ou uma desativação nossa, ou acertar menos nomes.
+
+Com ``"outros_rounds": "não conferidos"`` o analista conferiu só os rounds do gabarito (os que o
+programa tinha marcado): os outros rounds do caso não são cobrados.
 """
 
 from __future__ import annotations
@@ -36,6 +39,8 @@ def check(data: dict) -> tuple[int, list[str], list[str]]:
             assert len(cells) == len(NAMES), f"{where}: Objetivo não lido"
             marked = [who for who, cell in zip(NAMES, cells) if cell == "TRUE"]
             if key is None:
+                if data.get("outros_rounds") == "não conferidos":
+                    continue
                 if set(cells) != {"FALSE"}:
                     wrong.append(f"{where}: {ev.kills.objective} num round sem plant nem desativação nossa")
                 continue
@@ -70,6 +75,41 @@ def test_the_case_holds_what_the_analyst_said_and_nothing_from_the_answer_sheet(
     assert "gabarito_kills" not in data and data["acertos"] == {"objetivo": 5}
     maps = readings.replay(data)
     assert [(m.name, len(m.rounds)) for m in maps] == [("Border", 12), ("Nighthaven Labs", 12), ("Lair", 12)]
+
+
+def test_os_rounds_que_o_analista_conferiu_no_ssg_6_16_e_no_m80_6_15():
+    """Os 8 rounds com Objetivo dessas duas lives, conferidos pelo analista um a um (com print das
+    duas desativações): todos com o nome. O Labs round 6 do SSG 6/16 saía "desativação sem nome"
+    até a 0.17.10: 2 vivos (Spiritz e GMZ) e a tela do Spiritz com o aparelho abaixo do limite; o
+    nome vem das telas dos mortos, que assistiam o Spiritz (``objective._watched_defuser``)."""
+    ssg, m80 = readings.load(CASES / "ssg_6_16.json.gz"), readings.load(CASES / "m80_6_15.json.gz")
+    assert ssg["gabarito_objetivo"] == {"Consulate": {"4": ["Spiritz", "plant"], "5": ["Hotancold", "plant"]},
+                                        "Fortress": {"2": ["Hotancold", "plant"], "3": ["Hotancold", "plant"]},
+                                        "Nighthaven Labs": {"6": ["Spiritz", "defuse"], "8": ["GMZ", "plant"]}}
+    assert m80["gabarito_objetivo"] == {"Consulate": {"8": ["Kason", "plant"]},
+                                        "Nighthaven Labs": {"5": ["Spiritz", "defuse"]}}
+    for data, names in ((ssg, 6), (m80, 2)):
+        assert data["outros_rounds"] == "não conferidos" and "gabarito_kills" not in data
+        assert data["acertos"] == {"objetivo": names}
+        right, wrong, unknown = check(data)
+        assert (right, wrong, unknown) == (names, [], [])
+
+
+def test_a_shifted_scoreboard_does_not_invent_a_plant():
+    """JJ 12/11 na leitura da 0.17.10 (a primeira com o ícone do placar): o placar 6-5 do Labs saiu
+    deslocado uma coluna e, sozinho no round 11, dava "plantou: ?" num round que acabou na
+    eliminação (a 0.17.10 errou esse round). O placar com célula de outro resultado não vota: o
+    round 11 fica sem ícone e sem Objetivo, e os 5 plants de verdade continuam com o nome."""
+    data = readings.load(CASES / "jj_12_11_tab.json.gz")
+    shifted = [p for p in data["placares"] if p.get("causas_wl") == "WLWWLLWLLWW"]
+    assert [(p["us"], p["them"], p["causas"], p.get("lado")) for p in shifted] == [(6, 5, "TOKKKKK?KKO", "ATK")]
+    labs = next(m for m in readings.replay(data) if m.name == "Nighthaven Labs")
+    assert labs.letters == "LWWLLWLLWWWW"
+    r10, r11 = labs.rounds[9], labs.rounds[10]
+    assert (r10.cause, r10.cause_votes, r10.kills.objective) == ("objetivo", (3, 3), ("GMZ", "plant"))
+    assert (r11.cause, r11.kills.objective) == (None, ())
+    assert [ev.side for ev in labs.rounds] == ["DEF"] * 6 + ["ATK"] * 6
+    assert check(data) == (5, [], [])
 
 
 def test_the_scoreboard_icons_of_the_analyst_agree_with_the_top_bar():

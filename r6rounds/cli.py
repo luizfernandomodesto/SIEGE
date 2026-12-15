@@ -60,7 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--gabarito", metavar="PLANILHA", action="append",
                    help="planilha de gabarito (pode repetir, uma por vez): de W/L (Team Name | Round Number | Mapa | "
                         "W OR L | Date) ou de bans (DAY | TEAM | MAP | 12 bans: nossos DEF, deles ATK, nossos ATK, "
-                        "deles DEF) ou de kills; o tipo é reconhecido pelos títulos. Pode ser o link de uma "
+                        "deles DEF; com a coluna RESULT, confere também o placar final do mapa) ou de kills; o tipo "
+                        "é reconhecido pelos títulos. Pode ser o link de uma "
                         "planilha do Google Sheets compartilhada por link (\"Qualquer pessoa com o link\"): é "
                         "baixada a cada vídeo. Depois de cada vídeo, confere e mostra ACERTOU/ERROU (não é usada "
                         "na análise)")

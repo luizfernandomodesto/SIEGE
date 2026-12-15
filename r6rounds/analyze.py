@@ -46,6 +46,18 @@ MAX_ATTEMPTS_PER_TILE = 4
 # vem logo depois (SSG 8/30, SR 9/3 e SSG 9/20: o aviso gastava as 4 tentativas
 # de todas as telas e o banner do round 1 ficava sem OCR).
 LONG_TEXT_GLYPHS = 15
+# Enquanto o round ainda não tem banner lido, texto que volta à mesma tela depois
+# de um vão sem texto (pelo menos tanto tempo e pelo menos um quadro lido sem texto,
+# ``_new_text_gap``) é outro texto: outro aviso, ou o banner que veio depois do
+# aviso. As tentativas de texto do tamanho do banner dessa tela recomeçam (as do
+# aviso comprido não: ele nunca é o banner). No DZ 12/10 Fortress, atacando,
+# "DEFUSER PICKED UP" (11 a 15 letras alinhadas) e "YOUR TEAM DROPPED THE
+# DEFUSER" gastavam as tentativas, e o "WON ROUND 1", 1,5 s depois, ficava sem
+# OCR (rounds 1 a 3 sem banner, sem placar e sem kills).
+NEW_TEXT_GAP_S = 1.0
+# ... no máximo tantas vezes por tela no round: texto que pisca (ou que o
+# pré-filtro pega um quadro sim, outro não) não ganha um OCR a cada quadro.
+MAX_NEW_TEXT_RESTARTS = 3
 # Tentativas de ler o placar pós-round por round. A tela entre rounds já traz o
 # placar; o pós-round serve mais para o nome do mapa e como reserva.
 SCORE_BUDGET = 4
@@ -54,6 +66,14 @@ SCORE_INTERVAL_S = 3.0
 SCORE_AFTER_BANNER_S = 12.0
 # Mesma imagem (diferença média menor que isso, em 0-255) na mesma tela: não lê de novo.
 SAME_IMAGE_DIFF = 3.0
+# ...por tantos segundos depois de lida; passado isso, lê outra vez. A varredura compara com
+# todas as imagens lidas na tela nesse tempo (até a 0.17.10, só com a última). Com a tela
+# parada e dois avisos se alternando, cada volta do primeiro era lida de novo e gastava uma
+# tentativa do round. E as tentativas que recomeçam (``NEW_TEXT_GAP_S``) fazem leituras a
+# mais antes do banner: elas tiravam da memória a imagem lida antes, que era relida na
+# janela seguinte, e a varredura com os recomeços perdia um banner que a 0.17.10 lia
+# (roteiros da revisão da 0.17.11, em ``tests/test_scan_real.py``).
+SAME_IMAGE_S = 60.0
 # Decodifica só quadros-chave se eles vierem pelo menos a cada tantos segundos.
 MAX_KEYFRAME_INTERVAL_S = 2.1
 # Procura do lobby: um quadro a cada tantos segundos, uma tela por quadro
@@ -165,6 +185,7 @@ class RoundWindow:
         self.scores: Counter = Counter()
         self.score_done = False
         self.tile_seen: dict[int, float] = {}   # último quadro com banner em cada tela
+        self.restarts: Counter = Counter()      # recomeços das tentativas de cada tela (texto novo)
 
     def is_new_round(self, tile: int, t: float) -> bool:
         if t - self.last_banner > NEW_ROUND_AFTER_S:
@@ -191,9 +212,27 @@ class RoundWindow:
         top, count = Counter(self.confident.values()).most_common(1)[0]
         return count >= min(3, max(1, n_tiles))
 
-    def wants_banner(self, tile: int, n_tiles: int, glyphs: int = 0) -> bool:
-        return (not self.banner_done(n_tiles) and self.reads_per_tile[tile] < 2
-                and self.attempts[self.slot(tile, glyphs)] < MAX_ATTEMPTS_PER_TILE)
+    def text_is_new(self, tile: int, t: float, gap: float) -> bool:
+        """Texto que voltou à tela depois de ``gap`` segundos sem texto, com o round ainda sem
+        banner lido, tentativas de texto do tamanho do banner já usadas nessa tela e recomeços
+        sobrando (``MAX_NEW_TEXT_RESTARTS``). Só consulta: a leitura adiantada usa para prever."""
+        seen = self.tile_seen.get(tile)
+        return (self.count == 0 and seen is not None and t - seen >= gap - 1e-6
+                and self.attempts[self.slot(tile, 0)] > 0 and self.restarts[tile] < MAX_NEW_TEXT_RESTARTS)
+
+    def new_text(self, tile: int, t: float, gap: float) -> None:
+        """Texto novo (``text_is_new``): as tentativas de texto do tamanho do banner dessa tela
+        recomeçam."""
+        if self.text_is_new(tile, t, gap):
+            self.restarts[tile] += 1
+            del self.attempts[self.slot(tile, 0)]
+
+    def wants_banner(self, tile: int, n_tiles: int, glyphs: int = 0, fresh: bool = False) -> bool:
+        """``fresh``: as tentativas de texto do tamanho do banner vão recomeçar neste quadro (só
+        a leitura adiantada passa, para prever sem mudar o estado)."""
+        slot = self.slot(tile, glyphs)
+        used = 0 if fresh and slot == self.slot(tile, 0) else self.attempts[slot]
+        return not self.banner_done(n_tiles) and self.reads_per_tile[tile] < 2 and used < MAX_ATTEMPTS_PER_TILE
 
     @staticmethod
     def slot(tile: int, glyphs: int) -> tuple[int, bool]:
@@ -225,10 +264,13 @@ def _make_tracker(source: VideoSource, opts: Options, frame: np.ndarray) -> Layo
 
 
 class _SameImage:
-    """Lembra a última imagem lida em cada tela para não repetir o OCR da mesma coisa."""
+    """Lembra o que já foi lido em cada tela, para não repetir o OCR da mesma imagem: a
+    varredura, tudo o que leu nos últimos ``SAME_IMAGE_S`` segundos; a reanálise
+    (``only_last``), só a última imagem, como as duas faziam até a 0.17.10."""
 
-    def __init__(self):
-        self.last: dict[int, tuple[float, np.ndarray]] = {}
+    def __init__(self, only_last: bool = False):
+        self.only_last = only_last
+        self.read: dict[int, list[tuple[float, np.ndarray]]] = {}
 
     @staticmethod
     def signature(tile: np.ndarray) -> np.ndarray:
@@ -236,11 +278,12 @@ class _SameImage:
         return cv2.resize(band, (48, 16), interpolation=cv2.INTER_AREA).astype(np.int16)
 
     def seen(self, tile_id: int, t: float, sig: np.ndarray) -> bool:
-        prev = self.last.get(tile_id)
-        return prev is not None and t - prev[0] <= 60 and float(np.abs(sig - prev[1]).mean()) < SAME_IMAGE_DIFF
+        return any(t - t0 <= SAME_IMAGE_S and float(np.abs(sig - prev).mean()) < SAME_IMAGE_DIFF
+                   for t0, prev in self.read.get(tile_id, ()))
 
     def remember(self, tile_id: int, t: float, sig: np.ndarray) -> None:
-        self.last[tile_id] = (t, sig)
+        recent = () if self.only_last else self.read.get(tile_id, ())
+        self.read[tile_id] = [(t0, prev) for t0, prev in recent if t - t0 <= SAME_IMAGE_S] + [(t, sig)]
 
 
 def ocr_helpers(cpus: int | None = None) -> int:
@@ -397,6 +440,13 @@ def _reveal_watch(reader):
     return RevealWatch(reader, codes)
 
 
+def _new_text_gap(fps: float) -> float:
+    """O vão sem texto que faz o texto ser novo (``RoundWindow.text_is_new``): ``NEW_TEXT_GAP_S``
+    e pelo menos um quadro lido sem texto no meio. A 2 quadros por segundo, 1 s; lendo só os
+    quadros-chave, a cada 2 s, dois seguidos já ficam 2 s afastados sem ser vão: são 4 s."""
+    return max(NEW_TEXT_GAP_S, 1.5 / fps)
+
+
 def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_t, intro_seen, same, continuous,
                 ocr, reader, opts, stats, detections, scores, watch=None):
     """Um quadro da varredura: decide tela por tela o que ler (banner, tela entre
@@ -420,12 +470,17 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
     # Telas que, pelo estado no começo do quadro, vão precisar de OCR: começam a
     # ser lidas juntas (ParallelOcr). As decisões abaixo continuam as de sempre.
     prepared: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    gap = _new_text_gap(fps)
     if ocr.pool is not None:
         for tile, img, small, banner_like, glyphs in crops:
             if not banner_like or (tile.id in intro_seen and t - intro_seen[tile.id] <= continuous):
                 continue
+            # Só prevê o texto novo: quem recomeça as tentativas é o laço de baixo (uma
+            # tela anterior pode ler o banner neste quadro, e aí não recomeçam). Com ou
+            # sem leitores auxiliares, as decisões são as mesmas.
             if (window is not None and not window.is_new_round(tile.id, t)
-                    and not window.wants_banner(tile.id, len(tiles), glyphs)):
+                    and not window.wants_banner(tile.id, len(tiles), glyphs,
+                                                fresh=window.text_is_new(tile.id, t, gap))):
                 continue
             sig = same.signature(img)
             if not same.seen(tile.id, t, sig):
@@ -446,6 +501,7 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
                 window = None
             if window is None:
                 window = RoundWindow(t, budget)
+            window.new_text(tile.id, t, gap)
             window.tile_seen[tile.id] = t
             if window.wants_banner(tile.id, len(tiles), glyphs):
                 sig, norm = prepared.get(tile.id) or (same.signature(img), None)
@@ -795,7 +851,7 @@ def rescan(
         last_score: dict[int, float] = {}
         last_read: dict[int, float] = {}
         not_banner: dict[int, tuple[float, int]] = {}   # tela -> (quando, letras alinhadas) do último OCR vazio
-        same = _SameImage()
+        same = _SameImage(only_last=True)
         for t, frame in iter_frames(source.path, fps, start=lo, end=hi, max_height=opts.max_height):
             if tracker is None:
                 tracker = _make_tracker(source, opts, frame)

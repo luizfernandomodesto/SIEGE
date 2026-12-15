@@ -282,11 +282,13 @@ def test_replay_reads_the_kills(tmp_path):
 
 
 def test_sheet_has_kills_and_died_per_player(tmp_path):
-    from r6rounds.report import KILL_HEADER, SHEET_HEADER, kills_tsv, names_tsv, read_sheet, sheet_rows, write_sheet
+    from r6rounds.report import (KILL_COLUMNS, KILL_HEADER, SHEET_COLUMNS, SHEET_HEADER, _column_letter, killfeed_tsv,
+                                 opening_tsv, read_sheet, sheet_rows, write_sheet)
 
     # do lado do Died de cada um, o Objetivo (plantou ou desativou no round)
     assert KILL_HEADER[:6] == ("Atom Kills", "Atom Died", "Atom Objetivo", "GMZ Kills", "GMZ Died", "GMZ Objetivo")
-    assert SHEET_HEADER[-20:] == KILL_HEADER + ("Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP",
+    # (OPK OR OPD antes do Nome, como na planilha do analista)
+    assert SHEET_HEADER[-20:] == KILL_HEADER + ("Gabarito kills", "OPK OR OPD", "Nome", "Gabarito OP",
                                                 "Gabarito objetivo")
     match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0), _round(3, 900.0)], name="Lair")
     match.rounds[0].kills = KF.RoundKills({"Atom": 2}, {"GMZ", "Kason"},
@@ -299,15 +301,18 @@ def test_sheet_has_kills_and_died_per_player(tmp_path):
     assert (rows[0].op_name, rows[0].op_kind) == ("Gomez", "OPD")     # como na coluna Nome do analista
     assert rows[1].kills == () and rows[1].obj == () and rows[1].op_name == ""   # não lido: células vazias
     assert rows[2].obj == ("?",) * 5                                     # desativou, sem saber quem
-    # colunas I a AF da planilha do analista: Kills | 1vX | OP | Died | Objetivo de cada um
-    # (o Objetivo do Kason já é a AG); Kills vazio quando é 0, como lá; Objetivo sem dono vazio
-    first, second, third = kills_tsv([match]).split("\n")
-    assert first.split("\t") == ["2", "", "", "FALSE", "FALSE", "", "", "", "TRUE", "FALSE", "", "", "", "FALSE",
-                                  "TRUE", "", "", "", "FALSE", "FALSE", "", "", "", "TRUE"]
-    assert second.split("\t") == [""] * 24
-    assert third.split("\t") == ["", "", "", "FALSE", ""] * 4 + ["", "", "", "FALSE"]
-    # coluna D (Nome) da planilha do analista, nas mesmas linhas
-    assert names_tsv([match]).split("\n") == ["Gomez", "", ""]
+    # "Copiar Killfeed / objetivos": as colunas X a AL da planilha (Kills, Died e Objetivo de cada
+    # um), com os mesmos valores dela, uma linha por round
+    start = SHEET_COLUMNS.index(KILL_COLUMNS[0])
+    assert (_column_letter(start), _column_letter(start + len(KILL_COLUMNS) - 1)) == ("X", "AL")
+    first, second, third = killfeed_tsv(match).split("\n")
+    assert first.split("\t") == ["2", "FALSE", "FALSE", "0", "TRUE", "FALSE", "0", "FALSE", "TRUE", "0", "FALSE",
+                                  "FALSE", "0", "TRUE", "FALSE"]
+    assert second.split("\t") == [""] * 15                        # não lido: vazias, como na planilha
+    assert third.split("\t") == ["0", "FALSE", "?"] * 5           # desativou, sem saber quem
+    # "Copiar OPK/OPD": OPK OR OPD e Nome, nessa ordem (a da planilha do analista), nas mesmas
+    # linhas (vazias onde não foi lido)
+    assert opening_tsv(match).split("\n") == ["OPD\tGomez", "\t", "\t"]
     path = tmp_path / "planilha.xlsx"
     write_sheet([match], path)
     again = read_sheet(path)

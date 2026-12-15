@@ -10,11 +10,12 @@ from typing import NamedTuple
 
 import cv2
 
+from .banner import LOSS, WIN
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
-from .cause import describe as describe_cause
+from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
 from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
-from .video import VideoSource, fixed_date, format_time
+from .video import VideoSource, fixed_date, format_time, round_fixes
 
 
 def safe_name(text: str, limit: int = 60) -> str:
@@ -46,11 +47,45 @@ def tiles_text(ev: RoundEvent) -> str:
     return f"{ev.tiles_agree}/{ev.tiles_total}"
 
 
-_INFO_NOTES = ("depois do remake",)
+# Round de resultado fixado pelo analista para a live (``video.ROUND_FIXES``): a observação dele
+# no relatório, no rounds.csv e no resultado.txt. É informação, não dúvida: não vai para o
+# "Conferir manualmente".
+FIXED_NOTE = "resultado fixado pelo analista para esta live"
+_INFO_NOTES = ("depois do remake", FIXED_NOTE)
+
+
+def fixed_note(letter: str, shown: str) -> str:
+    return f"{FIXED_NOTE}: {letter} (o vídeo mostra {shown})"
+
+
+def apply_round_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[tuple[MatchMap, RoundEvent]]:
+    """Troca a letra dos rounds de resultado fixado pelo analista para esta live
+    (``video.ROUND_FIXES``, pelo id do vídeo ou pelo nome da pasta de resultados) e devolve os
+    rounds trocados, com o mapa de cada um.
+
+    É feita com a análise pronta, e só nos mapas dela: nenhuma decisão vê a troca. Mudam a
+    letra (``fixed_from`` guarda a que o vídeo mostrou) e o placar depois do round, desse round
+    em diante; kills, mortes, Objetivo, causa e lado continuam os do vídeo. Round que o vídeo já
+    deu com a letra da lista fica como está."""
+    fixes = round_fixes(folder_or_id)
+    changed = []
+    for match in maps if fixes else ():
+        for i, ev in enumerate(match.rounds):
+            letter = fixes.get((sheet_map_name(match.name), ev.round_no))
+            if not letter or ev.result == letter or ev.fixed_from is not None:
+                continue
+            shift = {(WIN, LOSS): (-1, 1), (LOSS, WIN): (1, -1)}.get((ev.result, letter))
+            for later in match.rounds[i:] if shift else ():
+                if later.score_after is not None:
+                    later.score_after = (later.score_after[0] + shift[0], later.score_after[1] + shift[1])
+            ev.notes.append(fixed_note(letter, ev.result))
+            ev.fixed_from, ev.result = ev.result, letter
+            changed.append((match, ev))
+    return changed
 
 # Round jogado antes de a gravação começar: o resultado vem do placar, mas o
 # round não está no vídeo. Nas planilhas vai na coluna Observação; na coluna
-# de um mapa só (botão "Copiar", mapaN.txt), junto da letra.
+# de um mapa só (botão "Copiar W/L", mapaN.txt), junto da letra.
 NOT_IN_VOD = "NOT IN THE VOD"
 # Round em que a partida recriada começou (remake).
 REMAKE_NOTE = "REMAKE"
@@ -73,6 +108,77 @@ def sheet_note(ev: RoundEvent) -> str:
 
 SHEET_FILE = "planilha.xlsx"
 
+# Nome do mapa nas planilhas (a do vídeo e a geral), como o analista escreve: "Labs", e não
+# "Nighthaven Labs". O resto (janela, relatório, rounds.csv, leituras, conferência com o
+# gabarito, que já aceita os dois nomes) continua com o nome do jogo.
+SHEET_MAP_NAMES = {"Nighthaven Labs": "Labs"}
+
+
+def sheet_map_name(name: str | None) -> str:
+    """O nome do mapa na coluna Mapa das planilhas ("Nighthaven Labs" -> "Labs")."""
+    return SHEET_MAP_NAMES.get(name or "", name or "")
+
+
+# Coluna Side das planilhas: o nosso lado no round, como na planilha do analista.
+SIDE_NAMES = {ATK: "Ataque", DEF: "Defesa"}
+# A troca de lado é depois do round 6 (as duas metades do placar); a prorrogação fica sem lado.
+SIDE_HALF = 6
+# Sem o lado do placar, vale o da fase de bans se pelo menos tantos bans dizem o lado (e nenhum
+# diz o contrário). De junho a dezembro esse lado bateu com a coluna Side do analista em todos
+# os mapas em que ela está preenchida, sempre com 6 bans ou mais.
+SIDE_MIN_BANS = 4
+
+
+def side_value(ev: RoundEvent) -> str:
+    """O nosso lado no round pelos rótulos do placar (TAB): "Ataque" ou "Defesa"; a troca é
+    depois do round 6. Vazio quando nenhum placar deu o lado, quando só um deu (voto fraco, que
+    também não entra nas outras decisões: ``cause.for_decision``) e na prorrogação."""
+    return SIDE_NAMES.get(for_decision(ev)[1] or "", "")
+
+
+def _ban_side_votes(values) -> tuple[int, int]:
+    """Quantos bans (na ordem dos tempos, ``MapBans.values``) dizem que começamos defendendo e
+    quantos que começamos atacando: no tempo em que defendemos, os nossos bans são atacantes e
+    os deles, defensores. "-", "?" e sigla dos dois lados não dizem nada."""
+    from .bans import ATK as ATTACKER, operator_sides
+
+    sides = operator_sides()
+    votes = [0, 0]
+    for i, value in enumerate(values):
+        side = sides.get(value, set())
+        if len(side) == 1:
+            attackers_here = i // 3 in (0, 3)     # nossos do 1º tempo e deles do 2º, se defendemos primeiro
+            votes[(ATTACKER in side) != attackers_here] += 1
+    return votes[0], votes[1]
+
+
+def _side_by_bans(bans) -> str | None:
+    """O lado em que começamos o mapa (ATK/DEF) pela fase de bans (``MapBans.we_defended_first``,
+    o mesmo que põe os bans nas colunas da planilha); None se ela não foi lida, não decidiu, se
+    menos de ``SIDE_MIN_BANS`` bans dizem esse lado ou se algum diz o contrário."""
+    if bans is None or bans.we_defended_first is None:
+        return None
+    defended, attacked = _ban_side_votes(bans.values)
+    agree, against = (defended, attacked) if bans.we_defended_first else (attacked, defended)
+    if agree < SIDE_MIN_BANS or against:
+        return None
+    return DEF if bans.we_defended_first else ATK
+
+
+def side_values(match: MatchMap) -> list[str]:
+    """Coluna Side de cada round do mapa: "Ataque" ou "Defesa", o nosso lado no round. Vem dos
+    rótulos do placar (``side_value``); no mapa em que o placar não deu o lado (nenhum placar,
+    ou um só: voto fraco), vem da fase de bans (``_side_by_bans``), com a mesma troca depois do
+    round 6. O placar, quando deu, é o que vale. A prorrogação fica vazia. Vale para o round que
+    não está no vídeo também: o lado é o da metade do mapa. Só a coluna muda: as outras decisões
+    (mortes, Objetivo) continuam só com o lado do placar."""
+    sides = [side_value(ev) for ev in match.rounds]
+    first = None if any(sides) else _side_by_bans(match.bans)
+    if first is None:
+        return sides
+    return [SIDE_NAMES[first if i < SIDE_HALF else other_side(first)] if i < 2 * SIDE_HALF else ""
+            for i in range(len(match.rounds))]
+
 
 class SheetRow(NamedTuple):
     """Uma linha das planilhas (um round)."""
@@ -94,6 +200,8 @@ class SheetRow(NamedTuple):
     op_check: str = ""    # ACERTOU / ERROU (gabarito do primeiro duelo) do round
     obj: tuple = ()       # Objetivo (plantou/desativou) de cada jogador: TRUE/FALSE, "?" sem dono; () = não lido
     obj_check: str = ""   # ACERTOU / "ERROU: Kason Objetivo" / "?: Hotancold" (gabarito do Objetivo) do round
+    side: str = ""        # o nosso lado no round: Ataque / Defesa ("" = o placar não deu)
+    score_check: str = "" # ACERTOU / "ERROU: gabarito 7x5" (gabarito do placar final), só na última linha
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -103,12 +211,14 @@ BAN_TITLES = SHEET_BAN_TITLES
 _HALF_ORDER_TITLES = tuple(f"Ban {n} {who}" for half in (0, 3) for who in ("nosso", "deles")
                            for n in range(half + 1, half + 4))
 
-# Ordem das colunas: as 5 primeiras na mesma ordem da planilha de gabaritos do
-# analista (Team Name | Round Number | Mapa | W OR L | Date), para colar junto.
+# Ordem das colunas: Adversário, Round, Side, Mapa, Resultado e Data, como o analista pediu (a
+# Side entre o Round e o Mapa entrou na 0.17.11); "Gabarito" confere o Resultado com o W OR L da
+# planilha de gabaritos, e "Gabarito placar" o Placar final com o RESULT da linha do mapa.
 # (título, campo, largura); "ban:N" é o N-ésimo valor de ``bans``.
-WL_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Mapa", "map", 20),
+WL_COLUMNS = (("Adversário", "opponent", 18), ("Round", "round", 8), ("Side", "side", 9), ("Mapa", "map", 20),
               ("Resultado", "result", 11), ("Data", "date", 12), ("Placar final", "score", 13),
-              ("Observação", "note", 24), ("Gabarito", "mark", 11)) + tuple(
+              ("Observação", "note", 24), ("Gabarito", "mark", 11),
+              ("Gabarito placar", "score_check", 22)) + tuple(
                   (title, f"ban:{i}", 12) for i, title in enumerate(BAN_TITLES)) + (
                   ("Gabarito bans", "ban_check", 30),)
 # Kills (kill feed), depois dos bans: Kills e Died de cada jogador, na ordem da
@@ -120,8 +230,9 @@ KILL_COLUMNS = tuple(col for i, who in enumerate(KILL_NAMES)
                      for col in ((KILL_TITLES[2 * i], f"kill:{2 * i}", 11), (KILL_TITLES[2 * i + 1], f"kill:{2 * i + 1}", 11),
                                  (OBJ_TITLES[i], f"obj:{i}", 11)))
 KILL_HEADER = tuple(title for title, _, _ in KILL_COLUMNS)
-# Primeiro duelo do round, como nas colunas Nome e "OPK OR OPD" da planilha do analista.
-OP_COLUMNS = (("Nome", "op_name", 12), ("OPK OR OPD", "op_kind", 11), ("Gabarito OP", "op_check", 12))
+# Primeiro duelo do round, como nas colunas "OPK OR OPD" e Nome da planilha do analista, na ordem
+# de lá (até a 0.17.10 o Nome vinha antes): o que o "Copiar OPK/OPD" copia cai certo nas duas.
+OP_COLUMNS = (("OPK OR OPD", "op_kind", 11), ("Nome", "op_name", 12), ("Gabarito OP", "op_check", 12))
 # Por último (as colunas de antes não mudam de lugar), o gabarito do Objetivo do round.
 OBJ_CHECK_COLUMNS = (("Gabarito objetivo", "obj_check", 30),)
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
@@ -270,7 +381,8 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
 
     Resultado é só a letra (W, L ou ?). Gabarito: ACERTOU/ERROU do round, se
     houve conferência (``checks``, feita depois da análise) e o gabarito tem o round.
-    Placar final: na última linha de cada partida. Com a conferência, os mapas
+    Placar final: na última linha de cada partida, e na mesma linha o "Gabarito
+    placar" (o placar final da planilha do analista). Com a conferência, os mapas
     vêm na ordem da planilha de gabaritos (cada um com os seus rounds)."""
     from .answers import in_answer_key_order, round_marks
 
@@ -278,6 +390,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     date = date_text(source.date if source else None) or None
     keys = {c.map_number: c.key for c in checks or []}
     ban_checks = {c.map_number: c.ban_mark for c in checks or []}
+    score_checks = {c.map_number: c.score_mark for c in checks or []}
     kill_checks = {c.map_number: (c.kill_marks, c.op_marks) for c in checks or []}
     obj_checks = {c.map_number: c.obj_marks for c in checks or []}
     rows = []
@@ -288,11 +401,14 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
         obj_marks = obj_checks.get(m.number, {})
         last = len(m.rounds) - 1
         bans = tuple(m.bans.sheet_values()) if m.bans is not None else ()
-        rows += [SheetRow(ev.round_no, m.name or f"Mapa {m.number}", ev.result, opponent, date, sheet_note(ev), mark,
+        sides = side_values(m)
+        rows += [SheetRow(ev.round_no, sheet_map_name(m.name) or f"Mapa {m.number}", ev.result, opponent, date,
+                          sheet_note(ev), mark,
                           final_score(results) if i == last else "", bans if i == last else (),
                           ban_checks.get(m.number, "") if i == last else "", kill_values(ev),
                           kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""),
-                          objective_values(ev), obj_marks.get(i + 1, ""))
+                          objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
+                          score_check=score_checks.get(m.number, "") if i == last else "")
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -307,39 +423,9 @@ def _tsv(rows: list[SheetRow], columns=WL_COLUMNS) -> str:
 
 
 def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None) -> str:
-    """As colunas de W/L e bans (WL_COLUMNS) separadas por tabulação: colando no
-    Excel/Google Sheets cada uma vai para sua coluna."""
+    """As colunas de W/L (com a Side e os gabaritos) e bans (WL_COLUMNS) separadas por
+    tabulação: colando no Excel/Google Sheets cada uma vai para sua coluna."""
     return _tsv(sheet_rows(maps, source, checks))
-
-
-# A parte dos kills da planilha do analista (aba "Dados das Taticas"), colunas I a AF:
-# para cada jogador, Kills | 1vX | OP | Died | Objetivo (o Objetivo do Kason já é a AG).
-# 1vX e OP o programa não lê: vão vazias; o Objetivo vai vazio sem dono achado ("?").
-PASTE_KILL_FIELDS = ("Kills", "1vX", "OP", "Died", "Objetivo")
-
-
-def kills_paste_values(row: SheetRow) -> list[str]:
-    """As 24 células das colunas I a AF de um round; Kills vazio quando é 0, como na planilha."""
-    out: list[str] = []
-    for n, _who in enumerate(KILL_NAMES):
-        kills, died = (row.kills[2 * n], row.kills[2 * n + 1]) if row.kills else ("", "")
-        obj = row.obj[n] if n < len(row.obj) and row.obj[n] in ("TRUE", "FALSE") else ""
-        cells = {"Kills": "" if kills in (0, "0", "") else str(kills), "Died": str(died), "Objetivo": obj}
-        fields = PASTE_KILL_FIELDS if n < len(KILL_NAMES) - 1 else PASTE_KILL_FIELDS[:4]
-        out += [cells.get(f, "") for f in fields]
-    return out
-
-
-def kills_tsv(maps: list[MatchMap]) -> str:
-    """Os kills e mortes de cada round, para colar nas colunas I a AF da planilha do analista."""
-    return "\n".join("\t".join(kills_paste_values(row)) for row in sheet_rows(maps))
-
-
-def names_tsv(maps: list[MatchMap]) -> str:
-    """O jogador do primeiro duelo de cada round ("Gomez" para o GMZ; vazio se não foi lido),
-    um por linha, na mesma ordem do ``kills_tsv``: para colar na coluna D (Nome) da planilha do
-    analista."""
-    return "\n".join(row.op_name for row in sheet_rows(maps))
 
 
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None) -> None:
@@ -353,8 +439,9 @@ COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 # Títulos de coluna (sem acento, minúsculos) -> campo. As planilhas de vídeo das
 # versões antigas tinham outra ordem (Round | Mapa | Resultado | Adversário | Data
 # | Observação | Gabarito): a leitura vai pelo título, não pela posição.
-_FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "mapa": "map", "resultado": "result",
-                   "data": "date", "placarfinal": "score", "observacao": "note", "gabarito": "mark",
+_FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "side": "side", "mapa": "map",
+                   "resultado": "result", "data": "date", "placarfinal": "score", "observacao": "note",
+                   "gabarito": "mark", "gabaritoplacar": "score_check",
                    "gabaritobans": "ban_check", "gabaritokills": "kill_check", "nome": "op_name",
                    "opkoropd": "op_kind", "gabaritoop": "op_check", "gabaritoobjetivo": "obj_check"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
@@ -365,23 +452,18 @@ def _from_half_order(values: list[str]) -> list[str]:
 
     O lado em que começamos sai das próprias siglas: no tempo em que defendemos,
     os nossos bans são atacantes e os deles, defensores."""
-    from .bans import ATK, MapBans, operator_sides
+    from .bans import MapBans
 
-    sides = operator_sides()
-    vote = 0                                  # > 0: começamos defendendo
-    for i, value in enumerate(values):
-        side = sides.get(value, set())
-        if len(side) == 1:                    # "-", "?" e sigla dos dois lados não dizem nada
-            attackers_here = i // 3 in (0, 3)     # nossos do 1º tempo e deles do 2º, se defendemos primeiro
-            vote += 1 if (ATK in side) == attackers_here else -1
-    return MapBans(list(values), None if vote == 0 else vote > 0).sheet_values()
+    defended, attacked = _ban_side_votes(values)
+    return MapBans(list(values), None if defended == attacked else defended > attacked).sheet_values()
 
 
 def read_sheet(sheet: Path) -> list[SheetRow]:
     """Linhas de uma planilha de vídeo (planilha.xlsx), de qualquer versão do programa.
 
-    As antigas: outra ordem de colunas, sem placar final (é calculado) e, nas
-    de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a Observação)."""
+    As antigas: outra ordem de colunas, sem placar final (é calculado), sem a Side (fica
+    vazia) e, nas de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a
+    Observação)."""
     import datetime
 
     from .answers import _plain, read_tables, title_team
@@ -433,7 +515,27 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             kills=tuple(kills) if any(v != "" for v in kills) else (),
                             kill_check=values["kill_check"], op_name=values["op_name"], op_kind=values["op_kind"],
                             op_check=values["op_check"], obj=tuple(obj) if any(obj) else (),
-                            obj_check=values["obj_check"]))
+                            obj_check=values["obj_check"], side=values["side"],
+                            score_check=values["score_check"]))
+    return with_scores(out)
+
+
+def with_round_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
+    """As linhas de UM vídeo com os rounds de resultado fixado pelo analista para a live
+    (``video.ROUND_FIXES``): para a planilha geral ficar certa também com a análise feita antes
+    de a live entrar na lista. A letra é trocada e o placar final do mapa, refeito; o Gabarito
+    desse round e o Gabarito placar desse mapa, que conferiam a letra antiga, ficam em branco
+    (a conferência com a planilha de gabaritos, quando há, preenche de novo)."""
+    fixes = round_fixes(folder_or_id)
+    if not any(fixes.get((r.map, r.round), r.result) != r.result for r in rows):
+        return rows
+    out: list[SheetRow] = []
+    for group in _map_groups(rows):
+        hits = [fixes.get((r.map, r.round), r.result) != r.result for r in group]
+        group = [r._replace(result=fixes[(r.map, r.round)], mark="") if hit else r for r, hit in zip(group, hits)]
+        if any(hits):
+            group[-1] = group[-1]._replace(score_check="")
+        out += group
     return with_scores(out)
 
 
@@ -455,15 +557,19 @@ def with_marks(rows: list[SheetRow], keys: list) -> list[SheetRow]:
 
 
 def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
-    """Refaz a coluna "Gabarito bans" das linhas de UM vídeo com a planilha de gabarito dos bans
-    (cada partida procura o gabarito pelo mapa + adversário + data, como na conferência)."""
-    from .answers import ban_marks, find_key
+    """Refaz as colunas "Gabarito bans" e "Gabarito placar" das linhas de UM vídeo com a planilha
+    de gabarito dos bans e do placar final (cada partida procura o gabarito pelo mapa +
+    adversário + data, como na conferência)."""
+    from .answers import ban_marks, find_map_keys, score_mark
 
     out: list[SheetRow] = []
     for group in _map_groups(rows):
-        key, _ = find_key(ban_keys, group[0].map, group[0].date, group[0].opponent)
+        key, _, score_key, _ = find_map_keys(ban_keys, group[0].map, group[0].date, group[0].opponent)
         text = ban_marks(key, group[-1].bans)[0]
-        out += [r._replace(ban_check=text if i == len(group) - 1 else "") for i, r in enumerate(group)]
+        score = score_mark(score_key, [r.result for r in group])
+        last = len(group) - 1
+        out += [r._replace(ban_check=text if i == last else "", score_check=score if i == last else "")
+                for i, r in enumerate(group)]
     return out
 
 
@@ -512,17 +618,22 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
     Mesmo dia: um vídeo depois do outro (cada vídeo com seus mapas e rounds na ordem).
     Vídeo sem data (arquivo do computador) fica no fim. Com ``keys`` (planilha de
     gabaritos), a coluna Gabarito é refeita para todos os vídeos, até os antigos;
-    com ``ban_keys`` (planilha de gabarito dos bans), a coluna Gabarito bans."""
+    com ``ban_keys`` (planilha de gabarito dos bans e do placar final), as colunas
+    Gabarito bans e Gabarito placar."""
     found = []
     for n_video, sheet in enumerate(sorted(results_dir.glob(f"**/{SHEET_FILE}"))):
         try:
             rows = read_sheet(sheet)
         except Exception:  # noqa: BLE001 - planilha corrompida/aberta: fica de fora desta vez
             continue
+        # planilha de vídeo feita antes da 0.17.11: "Nighthaven Labs" vira "Labs" também
+        rows = [r._replace(map=sheet_map_name(r.map)) for r in rows]
         fixed = fixed_date(sheet.parent.name)
         if fixed:
             # live do Japão (ou com a data do título errada) analisada antes da lista: vale a da lista
             rows = [r._replace(date=fixed) for r in rows]
+        # round de resultado fixado pelo analista, na análise feita antes da lista
+        rows = with_round_fixes(rows, sheet.parent.name)
         if ban_keys is not None:
             rows = with_ban_marks(rows, ban_keys)
         if kill_keys is not None:
@@ -566,7 +677,7 @@ def map_ends(rows: list[SheetRow]) -> set[int]:
 
 
 # Formatos de célula (cellXfs): 0 normal, 1 título, 2 data, 3 ACERTOU, 4 ERROU,
-# 5 placar final e bans (centralizado), 6 ban errado (vermelho, centralizado);
+# 5 placar final e bans (centralizado), 6 ban ou placar final errado (vermelho, centralizado);
 # os mesmos com a borda grossa embaixo: + BORDERED.
 _FORMATS = (('0', '0', ''), ('0', '1', ' applyFont="1"'), ('164', '0', ' applyNumberFormat="1"'),
             ('0', '2', ' applyFont="1"'), ('0', '3', ' applyFont="1"'), ('0', '1', ' applyFont="1"'),
@@ -626,7 +737,7 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             ref = f"{c}{i}"
             if field == "date":
                 text = date_cell(ref, value, edge)
-            elif field in ("mark", "ban_check", "kill_check", "op_check", "obj_check"):
+            elif field in ("mark", "score_check", "ban_check", "kill_check", "op_check", "obj_check"):
                 text = cell(ref, value, mark_style.get(str(value).split(":")[0], 0) + edge)
             elif field.startswith("ban:"):
                 text = cell(ref, value, (6 if int(field[4:]) in wrong else 5) + edge)
@@ -639,7 +750,8 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             elif field in ("op_name", "op_kind"):
                 text = cell(ref, value, (6 if row.op_check == "ERROU" else 5) + edge)
             elif field == "score":
-                text = cell(ref, value, 5 + edge)
+                # (placar que não bate com o do gabarito: vermelho, como o ban errado)
+                text = cell(ref, value, (6 if row.score_check.split(":")[0] == "ERROU" else 5) + edge)
             else:
                 text = cell(ref, value, edge)
             cells.append(text or (f'<c r="{ref}" s="{edge}"/>' if edge else ""))
@@ -702,8 +814,31 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
 
 
 def sheet_text(match: MatchMap) -> str:
-    """Coluna do mapa para colar na planilha (uma linha por round)."""
+    """Coluna do mapa para colar na planilha (uma linha por round): o botão "Copiar W/L"."""
     return "\n".join(sheet_value(ev) for ev in match.rounds)
+
+
+# Botões de copiar de cada mapa, na janela: as colunas da planilha.xlsx desse mapa, uma linha
+# por round (como na planilha), para colar a partir da linha do round 1.
+def date_tsv(match: MatchMap, source: VideoSource | None) -> str:
+    """"Copiar data": a coluna Data (AAAA-MM-DD) em cada round do mapa; vazio sem data."""
+    date = date_text(source.date if source else None)
+    return "\n".join(date for _ in match.rounds) if date else ""
+
+
+def opening_tsv(match: MatchMap) -> str:
+    """"Copiar OPK/OPD": as colunas OPK OR OPD e Nome (o primeiro duelo) de cada round do mapa,
+    nessa ordem, como na planilha (e na do analista); vazias onde o kill feed não foi lido."""
+    return "\n".join("\t".join("" if v is None else str(v) for v in ordered(row, OP_COLUMNS[:2]))
+                     for row in sheet_rows([match]))
+
+
+def killfeed_tsv(match: MatchMap) -> str:
+    """"Copiar Killfeed / objetivos": as colunas de kills da planilha (``KILL_COLUMNS``: Kills, Died
+    e Objetivo de cada jogador, de X a AL) de cada round do mapa, com os mesmos valores (vazias
+    onde não lido)."""
+    return "\n".join("\t".join("" if v is None else str(v) for v in ordered(row, KILL_COLUMNS))
+                     for row in sheet_rows([match]))
 
 
 def needs_review(ev: RoundEvent) -> bool:
@@ -722,7 +857,8 @@ def cause_text(ev: RoundEvent) -> str:
     weak = [what for what, flag in (("ícone", ev.cause and ev.cause_weak), ("lado", ev.side and ev.side_weak)) if flag]
     if weak:
         votes += f"  [{' e '.join(weak)} com voto fraco: {'não decidem' if len(weak) > 1 else 'não decide'}]"
-    return f"{ev.side or '?':<3}  {describe_cause(ev.result, ev.cause, ev.side)}{votes}"
+    # (no round de resultado fixado pelo analista, a causa é a do que o vídeo mostrou)
+    return f"{ev.side or '?':<3}  {describe_cause(ev.fixed_from or ev.result, ev.cause, ev.side)}{votes}"
 
 
 def cause_lines(match: MatchMap) -> list[str]:
@@ -730,7 +866,8 @@ def cause_lines(match: MatchMap) -> list[str]:
     if not any(ev.cause or ev.side for ev in match.rounds):
         return []
     return (["Como cada round acabou (ícone da linha do tempo do placar/TAB; ATK/DEF = nosso lado no round):"]
-            + [f"  round {ev.round_no}: {ev.result}  {cause_text(ev)}" for ev in match.rounds])
+            + [f"  round {ev.round_no}: {ev.fixed_from or ev.result}  {cause_text(ev)}"
+               + (f"  [{fixed_note(ev.result, ev.fixed_from)}]" if ev.fixed_from else "") for ev in match.rounds])
 
 
 def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
@@ -742,6 +879,8 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
         lines.append("")
         lines.append(f"{map_title(match)}: {len(match.rounds)} rounds  ({score_line(match)})")
         lines.extend(sheet_value(ev) for ev in match.rounds)
+        lines.extend(f"Round {ev.round_no}: {fixed_note(ev.result, ev.fixed_from)}"
+                     for ev in match.rounds if ev.fixed_from)
         if match.bans is not None:
             lines.append(match.bans.text())
         lines.extend(cause_lines(match))
@@ -807,7 +946,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                 writer.writerow([
                     match.number, match.name or "", "" if discarded else ev.round_no,
                     f"descartado ({ev.result})" if discarded else ev.result, "" if discarded else score_text(ev),
-                    "sim" if ev.score_checked else "",
+                    "sim" if ev.score_checked and not ev.fixed_from else "",
                     "" if ev.placeholder else format_time(ev.t_start),
                     "" if ev.placeholder else int(ev.t_start),
                     "" if ev.placeholder else (source.link_at(ev.t_start - 3) or ""),
@@ -936,7 +1075,7 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
             img_tag = (f"<a href='{img}'><img src='{img}' alt='Banner do round {ev.round_no}'></a>"
                        if ev.thumb is not None else "")
             score = esc(score_text(ev))
-            if score and ev.score_checked:
+            if score and ev.score_checked and not ev.fixed_from:
                 score += " <span class='ok' title='placar confirma o resultado'>&#10003;</span>"
             row_class = " class='review'" if needs_review(ev) else ""
             parts.append(

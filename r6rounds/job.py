@@ -7,7 +7,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .analyze import Options, ScanStats, scan, timing_text
-from .report import COMBINED_SHEET_FILE, SHEET_FILE, safe_name, write_combined_sheet, write_outputs, write_sheet
+from .report import (
+    COMBINED_SHEET_FILE, SHEET_FILE, apply_round_fixes, map_title, safe_name, write_combined_sheet, write_outputs,
+    write_sheet,
+)
 from .rounds import MatchMap
 from .tools import FROZEN
 from .video import VideoSource, download, is_url
@@ -158,7 +161,8 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
 def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=print) -> None:
     """Depois da análise: confere com os gabaritos (se houver) e atualiza as planilhas.
 
-    A planilha do vídeo ganha as colunas Gabarito (ACERTOU/ERROU por round) e
+    A planilha do vídeo ganha as colunas Gabarito (ACERTOU/ERROU por round),
+    Gabarito placar (o placar final do mapa contra o RESULT da planilha) e
     Gabarito bans (ACERTOU/ERROU do mapa, bans errados em vermelho); as outras
     colunas ficam como a análise deixou. A planilha geral é refeita."""
     keys, ban_keys, kill_keys = check_answers(result, answers, log=log)
@@ -307,6 +311,10 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
                     pass
             raise
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
+        # round de resultado fixado pelo analista para esta live (video.ROUND_FIXES): com a
+        # análise pronta, antes de gravar os arquivos e de conferir com os gabaritos
+        for match, ev in apply_round_fixes(maps, folder):
+            log(f"{map_title(match)}, round {ev.round_no}: {ev.notes[-1]}")
         out = write_outputs(source, maps, settings.output_dir / folder,
                             timing=timing_text(stats, fetched.download_s), readings=stats.readings)
         # (planilha geral: em finish_video, depois da conferência com o gabarito)

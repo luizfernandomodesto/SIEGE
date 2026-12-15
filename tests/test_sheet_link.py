@@ -219,13 +219,14 @@ def _google_layout(path, rounds=None):
 
 
 def test_reads_the_single_google_sheet_layout(tmp_path):
-    """Bans pelas colunas ocultas da Homepage (as "Ban 1 Nosso" da Dados das Taticas não contam);
+    """Bans pelas colunas ocultas da Homepage (as "Ban 1 Nosso" da Dados das Taticas não contam) e,
+    da mesma linha, o placar final (a coluna RESULT; os "4x2" e "5x1" de cada lado não são ele);
     W/L e kills pela Dados das Taticas, com o OP entre Kills e Died e o 1vX no fim."""
     _google_layout(tmp_path / "google.xlsx")
     found = read_answer_file(tmp_path / "google.xlsx")
-    assert found.kind == "W/L, 1 mapa(s) + bans, 1 mapa(s) + kills e OPK/OPD, 1 mapa(s)"
+    assert found.kind == "W/L, 1 mapa(s) + bans e placar final, 1 mapa(s) + kills e OPK/OPD, 1 mapa(s)"
     [ban] = found.ban_keys
-    assert (ban.opponent, ban.date, ban.map_name) == ("JJ", dt.date(2026, 12, 11), "Lair")
+    assert (ban.opponent, ban.date, ban.map_name, ban.score) == ("JJ", dt.date(2026, 12, 11), "Lair", "9x3")
     # nossos DEF (no ataque), deles ATK, nossos ATK (na defesa), deles DEF
     assert ban.values == ["TAC", "WAM", "AZA", "GLA", "MON", "GRIM", "SNA", "YIN", "GLA", "AZA", "MIR", "-"]
     [wl] = found.keys
@@ -363,6 +364,17 @@ def test_same_map_in_two_sheets_is_checked_with_the_google_one(tmp_path):
     assert find_key(keys, "Bank", day.isoformat(), "C9")[0].results == {1: "W"}   # só a antiga tem
     assert [k.values for k in ban_keys] == [TWELVE]       # na do Google os bans estão em branco: vale a antiga
     assert [k.position for k in keys] == list(range(len(keys)))
+    # o placar final só numa das duas (os bans na antiga, o RESULT na do Google): o mapa fica com os dois
+    scored = AnswerFile(LINK, google.keys, [BanKey("Cloud9", day, "Lair", ["?"] * 12, score="9x3"),
+                                            BanKey("Shopify", day, "Lair", ["?"] * 12, score="2x7")])
+    _, ban_keys, _ = combine([old, scored])
+    assert [(k.opponent, k.values, k.score, k.position) for k in ban_keys] == [
+        ("C9", TWELVE, "9x3", 0), ("Shopify", ["?"] * 12, "2x7", 1)]      # (o de outro time não se mistura)
+    # as duas com o placar: cada mapa fica com o da planilha que vale para os bans
+    both = AnswerFile("/gabaritos/antigo.xlsx", old.keys, [BanKey("C9", day, "Lair", TWELVE, score="7x5")])
+    _, ban_keys, _ = combine([both, scored])
+    assert [(k.opponent, k.score) for k in ban_keys] == [("C9", "7x5"), ("Shopify", "2x7")]
+    assert (old.ban_keys[0].score, both.ban_keys[0].score) == ("", "7x5")             # nada muda nas lidas
     # entre dois arquivos, vale o escolhido por último
     newer = AnswerFile("/gabaritos/novo.xlsx", [AnswerKey("C9", day, "Lair", {1: "W", 2: "W"}, rows=2)], None)
     keys, _, _ = combine([old, newer])

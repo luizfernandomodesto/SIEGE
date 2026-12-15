@@ -503,6 +503,44 @@ def test_defuse_with_two_alive_goes_to_the_one_holding_the_device():
     assert defused([], died=("GMZ", "Hotancold", "Spiritz", "Kason")) == ("Atom", "defuse")  # um vivo só
 
 
+def test_defuse_with_two_alive_goes_to_the_one_the_dead_are_watching():
+    """SSG 6/16 Labs round 6 (conferido pelo analista: o Spiritz desativou, com o GMZ vivo): a tela
+    do Spiritz mostrou o aparelho abaixo do limite (0,55 a 0,63) nos 12 quadros do fim, e as do
+    Hotancold e do Kason, mortos e assistindo o Spiritz, acima dele nos mesmos segundos. Vale só
+    com esses quadros fortes dos mortos junto, um só vivo com o aparelho e a tela de todos os
+    vivos conhecida."""
+    owners = {0: "Atom", 1: "GMZ", 2: "Hotancold", 3: "Kason", 4: "Spiritz"}
+
+    def defused(devices, owners=owners, died=("Atom", "Hotancold", "Kason")):
+        ev = _round(6, 600.0, "W", "DEFUSER DISABLED")
+        ev.kills = KF.RoundKills(died=set(died))
+        OBJ.decide([MatchMap(1, [ev])], [], owners, KF.NAMES, devices)
+        return ev.kills.objective
+
+    spiritz = [[592.0 + 0.5 * i, 4, 0.60] for i in range(12)]
+    dead = [[595.5, 2, 0.66], [596.0, 2, 0.65], [593.0, 3, 0.66], [596.0, 3, 0.67], [596.5, 3, 0.69]]
+    assert defused(spiritz + dead) == ("Spiritz", "defuse")
+    assert defused(spiritz) == (None, "defuse")                        # ninguém assistindo: nota baixa não basta
+    assert defused(spiritz + [[t, k, 0.60] for t, k, _ in dead]) == (None, "defuse")   # os mortos também fracos
+    assert defused(spiritz + dead[:1]) == (None, "defuse")             # um quadro forte só
+    assert defused(spiritz[:5] + dead[2:3] + [[593.5, 3, 0.7]]) == (None, "defuse")    # 5 quadros dele: pouco
+    gmz = [[595.0, 1, 0.55], [595.5, 1, 0.58]]
+    assert defused(spiritz + dead + gmz) == (None, "defuse")           # dois vivos com o aparelho
+    assert defused(spiritz + dead + [[595.0, 7, 0.6], [595.5, 7, 0.6]]) == (None, "defuse")   # tela sem dono
+    unknown = {k: w for k, w in owners.items() if w != "GMZ"}
+    assert defused(spiritz + dead, owners=unknown) == (None, "defuse")  # a tela do GMZ (vivo) não é conhecida
+    late = [[t - 20.0, k, s] for t, k, s in spiritz]
+    assert defused(late + dead) == (None, "defuse")                    # o aparelho dele noutra hora
+    # tentativa largada antes da desativação de verdade (no round real o Atom ficou com o aparelho de
+    # 19 a 14 s antes do fim): o Spiritz tenta com os mortos assistindo, larga, e o GMZ desativa no
+    # fim, com a tela dele sem o aparelho gravado, ou com ele fraco e sem morto de tela forte assistindo
+    early = [[t - 10.0, k, s] for t, k, s in spiritz + dead]
+    assert defused(early + dead) == (None, "defuse")
+    assert defused(early + [[t, 1, s] for t, _, s in spiritz]) == (None, "defuse")
+    # a tela de um vivo com o aparelho forte continua mandando (CAG 28/06 round 5)
+    assert defused([[t, 1, 0.9] for t, _, _ in spiritz] + dead) == ("GMZ", "defuse")
+
+
 OWNER_STRIPS = Path(__file__).parent / "data" / "objetivo_dono_barras.npz"
 # Meio da barra de cima (``OBJ.top_strip``) de telas dos trechos que o analista baixou, com o
 # dono da tela vivo (ícone claro) e morto (ícone escuro, com um X embaixo); a do SR é no ataque.

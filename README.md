@@ -272,12 +272,34 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    completa as mortes (alguém estava vivo). **Voto firme:** o ícone só decide
    quando pelo menos um dos placares que o leram tinha round ganho e round
    perdido nas células. Num placar com as células todas do mesmo resultado (1-0,
-   3-0, 0-2...) o programa não tem como conferir se achou as colunas no lugar
-   certo, e o ícone saiu trocado em 2,7% das leituras (10% no placar de depois
-   do round 1), contra menos de 0,1% nos outros; e o lado só decide lido em 2
-   placares ou mais (um sozinho erra 3 a 4%). Nesses casos o ícone e o lado continuam
+   3-0, 0-2...) o W/L das células não confere as colunas. Até a 0.17.10 o ícone
+   saía trocado em 2,7% dessas leituras (10% no placar de depois do round 1),
+   contra menos de 0,1% nos outros. Desde a 0.17.11 o espaçamento é conferido
+   pelas marcas claras das 14 colunas e a coluna do round 1 pelo lugar (a umas
+   5,4 colunas da borda esquerda do nome do mapa); no estudo, 0 de 432 células
+   erradas no tamanho da grade. O voto deles continua fraco mesmo assim; e o
+   lado só decide lido em 2 placares ou mais (um sozinho erra 3 a 4%). Nesses casos o ícone e o lado continuam
    aparecendo no `resultado.txt`, com a marca "[ícone com voto fraco: não
-   decide]" (ou "lado"), e as mortes e o Objetivo ficam como sem o ícone. As mortes completadas assim aparecem no resumo do round ("mortes só
+   decide]" (ou "lado"), e as mortes e o Objetivo ficam como sem o ícone.
+   **Placar torto não vota.** O placar em que alguma célula lida tem o W/L
+   diferente do round que o programa decidiu não vota em ícone nem em lado de
+   nenhum round: ou a grade saiu deslocada uma coluna (cada célula mostra o
+   ícone do round vizinho), ou é o placar do jogo de antes do remake. No JJ
+   12/11 Labs, um placar 6-5 lido deslocado deu o losango do round 10 ao round
+   11 e a 0.17.10 inventou um plant nosso ali. A exceção é o jogo recriado num
+   remake que o programa não viu (sem lobby no vídeo): quando as células erradas
+   são rounds refeitos às pressas que dão o mesmo placar dos jogados (no Shopify
+   6/4 Bank, LLW no lugar de WLL) e pelo menos 3 células depois delas batem com
+   os rounds, com W e L, votam só as células de depois. E quando um round tem placares
+   conferidos (com round ganho e perdido nas células) e placares de células
+   todas iguais, só os conferidos votam no ícone dele. **Placar pequeno não
+   decide sozinho:** nos placares de 1 a 3 células (os de depois dos rounds 1,
+   2 e 3) o ícone sai trocado muito mais, conferida a grade ou não (nas 15
+   análises de dezembro com ícone: 33 de 90 células com outro ícone que o dos
+   placares maiores, quase sempre o losango no lugar da mira; nos de 4 a 12
+   células, nenhuma de 1.292). Com um placar de 4 células ou mais votando no
+   round, só esses votam; e o ícone lido só em placares de até 3 células é
+   voto fraco (aparece, não decide). As mortes completadas assim aparecem no resumo do round ("mortes só
    pelo ícone do placar") e não contam para o aviso de jogador quase sem kill
    nem morte lida. Conferido nos rounds perdidos com o ícone
    conhecido (JJ 12/11 Labs e Lair, Liquid 11/3 Lair, DZ 12/10 Kafe): os 13 com
@@ -327,7 +349,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    (no M80 6/15, round 4 do Labs e round 2 do Consulate ficam sem objetivo). Se só um
    jogador nosso estava vivo, é dele. Com 2 ou mais vivos, é de quem estava com o
    aparelho de desativar (o "rádio" com as linhas enchendo) na própria tela; as
-   telas de quem já morreu e está assistindo outro não contam.
+   telas de quem já morreu e está assistindo outro não contam. Quando a tela de
+   quem desativa mostra o aparelho fraco demais para contar sozinha, o nome sai
+   com a ajuda das telas dos mortos: eles assistem quem desativa e mostram o
+   aparelho forte nos mesmos segundos. Vale só nos últimos 9 segundos do round
+   (o aparelho de antes disso é de tentativa largada), se um único jogador vivo
+   tem o aparelho na tela nesses segundos (6 quadros ou mais) e a tela de todos
+   os vivos é conhecida; senão fica sem dono (SSG 6/16, round 6 do Labs: o
+   Spiritz desativou com o GMZ vivo).
    **De quem é cada tela:** pela barra de cima. O ícone do dono da tela é o mais
    à direita do nosso time, do lado do placar; enquanto ele está vivo o ícone fica
    aceso, e escurece no momento em que ele morre. Cada morte nossa no kill feed
@@ -341,8 +370,13 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    certo (Border round 3 Hotancold, Labs round 10 GMZ e round 12 Atom, Lair
    round 8 GMZ e round 9 Hotancold) e nenhum Objetivo nos outros 31 rounds; a
    leitura dos três mapas está em `tests/objetivo_reais` e nenhuma versão pode acertar menos
-   (`tests/test_objetivo_reais.py`). O SSG 6/16 e o M80 6/15 ainda não têm o
-   Objetivo conferido.
+   (`tests/test_objetivo_reais.py`). No SSG 6/16 e no M80 6/15 o analista
+   conferiu os 8 rounds com Objetivo, um a um, e os 8 saem com o nome certo
+   (SSG 6/16: Consulate round 4 Spiritz e round 5 Hotancold, Fortress rounds 2 e
+   3 Hotancold, Labs round 8 GMZ, todos plant, e Labs round 6 desativação do
+   Spiritz; M80 6/15: Consulate round 8 plant do Kason e Labs round 5
+   desativação do Spiritz); também estão em `tests/objetivo_reais` (os outros
+   rounds dessas duas lives não foram conferidos um a um e não são cobrados).
    **O ícone do placar (TAB) diz o que aconteceu, a barra de cima diz quem.**
    Na linha do tempo do placar, o **losango** aparece em todo round em que o
    desativador foi plantado (mesmo que o round acabe na eliminação depois); a
@@ -389,7 +423,8 @@ remake no lobby, e o "ROUND 12" era o vídeo da partida).
 planilhas...** e escolha quantas planilhas de gabarito quiser (dá para escolher
 várias de uma vez). O programa reconhece sozinho o tipo de cada aba pelos títulos
 e mostra na lista ("W/L, 120 mapa(s)", "bans, 369 mapa(s)", "kills e OPK/OPD,
-241 mapa(s)"); uma mesma planilha pode ter abas de vários tipos. Planilha que não é gabarito não entra (aviso na
+241 mapa(s)"; "bans e placar final" quando a tabela de mapas tem a coluna RESULT);
+uma mesma planilha pode ter abas de vários tipos. Planilha que não é gabarito não entra (aviso na
 hora); **Tirar** tira uma, **Tirar todas** limpa a lista.
 
 **Gabarito direto do Google Sheets.** Em vez de um arquivo, clique em **Link do
@@ -406,22 +441,29 @@ Com a planilha do Google, as planilhas antigas podem sair da lista (**Tirar**).
 Se ficarem, não atrapalham: o mesmo mapa (dia, mapa e adversário) em duas
 planilhas é conferido com o da planilha do Google (entre dois arquivos, com o do
 escolhido por último), e os mapas que só estão nas antigas continuam valendo. O
+mapa com os bans numa planilha e o placar final em outra fica com os dois. Times
+de nome parecido no mesmo dia e mapa ("LOS" e "LOS Academy") ficam cada um com o
+seu quando uma das planilhas tem a linha dos dois; se uma só tem o "LOS" e a
+outra só o "LOS Academy", o programa os toma pelo mesmo time escrito de dois
+jeitos. O
 mesmo link com outra aba aberta é a mesma planilha (não entra duas vezes).
 
 Se a planilha oficial não pode ficar aberta para quem tem o link, faça uma cópia
 que se atualiza sozinha: numa planilha nova, uma aba para cada gabarito, com
 `=IMPORTRANGE("link da planilha oficial"; "Nome da aba!A1:AZ")` na célula A1
 (com os títulos; o intervalo tem que ir até a última coluna usada: na planilha
-única, os bans vão até a coluna AH da Homepage e o 1vX até AR da "Dados das
-Taticas"), clique em "Permitir acesso" e compartilhe por link só essa cópia. Ela acompanha a oficial com alguns minutos de atraso; a oficial continua
+única, a Homepage vai até o RESULT, o placar final, que fica depois dos bans, e a
+"Dados das Taticas" até as colunas de cada jogador; A1:AZ cobre as duas), clique
+em "Permitir acesso" e compartilhe por link só essa cópia. Ela acompanha a oficial com alguns minutos de atraso; a oficial continua
 fechada.
 
 **A planilha única (abas "(Scrim) Homepage" e "Dados das Taticas").** Um link só
-traz os três gabaritos: W/L, kills e primeiro duelo da "Dados das Taticas" (um
-round por linha) e os bans da tabela de mapas da "(Scrim) Homepage" (título
+traz os gabaritos todos: W/L, kills e primeiro duelo da "Dados das Taticas" (um
+round por linha) e, da tabela de mapas da "(Scrim) Homepage", os bans (título
 DAY | TEAM | MAP | ... | 100T BANS | ENEMY BANS ..., com as siglas nas colunas
 ocultas: do ataque, nossos bans de defensores e os deles de atacantes; da defesa,
-nossos de atacantes e os deles de defensores). As colunas "Ban 1 Nosso"... da
+nossos de atacantes e os deles de defensores) e o placar final do mapa (a coluna
+RESULT da mesma linha). As colunas "Ban 1 Nosso"... da
 "Dados das Taticas" não são usadas, nem os links de VOD da planilha: os vídeos da
 fila continuam vindo do que você cola ou importa. Conferido com as planilhas
 antigas: bans iguais em 364 de 369 mapas (os outros 5 foram corrigidos na
@@ -442,10 +484,26 @@ tinham.
   ban ainda em branco em todos os mapas ou uma cópia cortada antes do último ban
   não desalinham os outros). Tabela com número do round (um round por linha) nunca
   é lida como gabarito de bans.
+- **Placar final**: na mesma tabela dos bans (um mapa por linha), a coluna
+  **RESULT** (ou Resultado, Placar, Score), com o placar do mapa e o seu time
+  primeiro: "7x5" = ganhou de 7 a 5 ("7 X 5" também vale; "7-5" e "7:5" só em
+  célula de texto, porque digitados numa célula comum a planilha os transforma em
+  data e hora). Célula preenchida com outra coisa ("8x7 OT", uma data) deixa o mapa
+  "sem conferência" e o aviso diz o que ela tem; "0x0", "0", "-", "?" e "x" contam
+  como em branco. É conferido com o **Placar final** do programa (os W contra os L do mapa), no
+  mesmo dia, mapa e adversário dos bans: o programa acha a linha do mapa e tira
+  dela os bans e o placar. Linha só com o placar (bans ainda em branco) já é
+  conferida; o que a linha do mapa não tem fica "sem conferência" (nunca vem da
+  linha de outro time ou de outro dia). O mesmo mapa duas vezes no dia contra o
+  mesmo time (duas linhas com bans diferentes) fica sem a conferência do placar
+  quando só uma das linhas tem o RESULT. Round que o
+  programa deixou com "?" ou não achou faz o placar sair ERROU. Planilha de bans
+  sem essa coluna continua valendo só para os bans.
 - **Kills** (a aba "Dados das Taticas"): um round por linha, Team Name | Round
-  Number | Nome | Map | Date | OPK OR OPD e, para cada jogador, Kills | 1vX | OP |
-  Died | Objetivo (Atom, GMZ, Hotancold, Spiritz, Kason; colunas I a AF). Nome e
-  OPK OR OPD são o primeiro duelo do round: o jogador nosso que fez a primeira
+  Number | Map | W OR L | Date | OPK OR OPD | Nome e, para cada jogador, Kills |
+  Died | Objetivo (Atom, GMZ, Hotancold, Spiritz, Kason), com o OP e o 1vX de
+  cada um no fim. OPK OR OPD e
+  Nome são o primeiro duelo do round: o jogador nosso que fez a primeira
   kill (OPK) ou que foi a primeira morte (OPD). Os kills só são conferidos nos
   mapas que têm algum kill ou morte marcado (as linhas ainda não assistidas vêm
   com as caixinhas desmarcadas), e o primeiro duelo, nos rounds com OPK ou OPD
@@ -477,13 +535,14 @@ adversário (o do título do vídeo; por nome, abreviação ou iniciais: "C9" ac
 Japão; 1 dia de diferença é aceito); gabarito de
 outro time nunca é usado. Ele
 mostra **ACERTOU** (verde) ou **ERROU** (vermelho) antes de cada mapa, e
-**bans ACERTOU / bans ERROU** quando há gabarito de bans, e o mesmo para os
+**bans ACERTOU / bans ERROU** quando há gabarito de bans, o **Placar** (o placar
+final) quando a planilha tem a coluna RESULT, e o mesmo para os
 **kills** e o **OP** (primeiro duelo) com a planilha de kills, e para o **Obj**
 (Objetivo: quem plantou ou desativou) nos vídeos com algum mapa de Objetivo
 marcado nela ("?" = em todos os rounds conferidos o programa viu o plant e não
 sabe de quem foi); clique para ver o que
-ficou diferente (rounds, ou quais bans: "Nosso DEF 2: programa WAM, gabarito
-MAV"), o que também fica no `gabarito.txt`. Rounds em branco no gabarito não são
+ficou diferente (rounds, o placar: "programa 6x6, gabarito 7x5", ou quais bans:
+"Nosso DEF 2: programa WAM, gabarito MAV"), o que também fica no `gabarito.txt`. Rounds em branco no gabarito não são
 conferidos. Ban que o programa não viu (`?`) e o gabarito tem conta como erro,
 como o round que o programa não achou. As planilhas de gabarito nunca entram
 na análise: elas só são lidas depois, para comparar.
@@ -625,6 +684,15 @@ quando bate com os números do placar, e para cada round valem as leituras feita
 logo depois dele. Assim ela confere cada round e resolve os que ficaram em
 dúvida, inclusive os de antes do começo da gravação.
 
+**TAB aberto na fase de bans, na escolha de operador ou na preparação.** Nessas
+telas a barra de cima também diz "YOUR TEAM a | b ENEMY TEAM", e havia dois
+"YOUR TEAM" na tela: o placar ficava sem leitura (M80 10/12, Fortress, 3-3).
+Agora, se o par de rótulos de sempre não der placar, o programa tenta os pares
+com a cara do placar (um rótulo logo em cima do outro, na mesma coluna e da
+mesma largura). Por um desses pares ele lê o placar, o nome do mapa e o ícone,
+mas não a linha do tempo de W e L (no fundo claro dessas telas ela sai com
+células a mais ou na fileira errada), e o 0-0 continua sem leitura.
+
 **Remake com o placar recriado.** Às vezes a partida é recriada já com o placar
 (ex.: 2-1) e segue do round em que parou. A saída dos jogadores pode gerar um
 "WON/LOST ROUND N" falso e um placar falso por alguns segundos; quando o mesmo
@@ -638,7 +706,7 @@ em outra ordem, a linha do tempo dele só vale para os rounds jogados depois.
 2-1), a ordem vem da linha do tempo do placar; se ela não for lida, esses
 rounds saem como `?`. Nas planilhas esses rounds ficam com "NOT IN THE VOD" na
 coluna Observação (o Resultado continua só com a letra), para ficar claro que
-não estão no vídeo; no botão "Copiar" de um mapa (uma coluna só) vai do lado da
+não estão no vídeo; no botão "Copiar W/L" de um mapa (uma coluna só) vai do lado da
 letra (`L NOT IN THE VOD`); na janela aparecem com `*`.
 
 Round sem banner no começo do mapa só é "NOT IN THE VOD" se nada no vídeo mostrar
@@ -751,11 +819,28 @@ Esse token só consegue *ler* este repositório; fica guardado em
    Falcons 05/11), pelo link: não há nada para marcar. Nenhum outro vídeo é do
    Japão. A live do Arial com "07/10" no título foi no dia 12/07 (a data do
    gabarito): ela também já está no programa com a data certa.
+   **Round com o resultado fixado** (uma live só, pelo link): no Shopify 6/4,
+   Bank, o vídeo mostra "WON ROUND 12" (8x4) e o resultado que vale é derrota
+   (7x5). Nessa live o programa lê o vídeo, e depois troca a letra desse round
+   para L: o mapa sai 7x5 e a conferência com os gabaritos acerta. O
+   `resultado.txt`, o relatório e o `rounds.csv` avisam "resultado fixado pelo
+   analista para esta live: L (o vídeo mostra W)"; kills, mortes e Objetivo do
+   round continuam os do vídeo. Na planilha geral (refeita ao clicar em "Abrir
+   planilha geral" e ao fim de cada análise) vale também para a pasta dessa live
+   analisada em versão antiga; a planilha e o relatório da própria pasta só mudam
+   analisando o vídeo de novo.
 2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
    YouTube (de preferência Firefox). Não listado não precisa.
 3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em
-   "Resultados" cada partida com o placar e um botão **Copiar**: clique e cole
-   na coluna da planilha (Ctrl+V).
+   "Resultados" cada partida com o placar e, na frente dela, os botões de copiar
+   as colunas daquele mapa, uma linha por round: **Copiar OPK/OPD** (OPK OR OPD e
+   Nome do primeiro duelo, 2 colunas, nessa ordem), **Copiar W/L**, **Copiar data**
+   e **Copiar Killfeed / objetivos** (as colunas X a AL da `planilha.xlsx`: Kills,
+   Died e Objetivo de cada jogador). Clique na célula do round 1 na planilha e cole
+   (Ctrl+V). Os dois dos kills só aparecem com "Ler kills e mortes"; botão apagado =
+   nada para copiar naquele mapa (passe o mouse para ver o porquê). Se a janela for
+   estreita para eles caberem na frente do mapa, descem para a linha de baixo dele.
+   Embaixo dos mapas: **Abrir planilha**, **Abrir relatório** e **Abrir pasta**.
 4. **Abrir relatório** mostra a imagem do banner de cada round, o placar e o
    link para aquele momento do vídeo.
 
@@ -815,8 +900,8 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 21 colunas: **Adversário**, **Round**, **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data** (as 5 primeiras na mesma ordem da planilha de gabaritos: Team Name, Round Number, Mapa, W OR L, Date), **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round) os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 20 colunas: **Atom Kills**, **Atom Died**, **Atom Objetivo**, **GMZ Kills**, **GMZ Died**, **GMZ Objetivo**, ... (Hotancold, Spiritz, Kason): o número de kills, TRUE/FALSE se morreu e TRUE/FALSE se plantou ou desativou o desativador no round ("?" nos 5 quando houve plant ou desativação nossa sem saber quem), em todo round lido (vazio = não lido); **Gabarito kills** (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas, que ficam em vermelho); **Nome** e **OPK OR OPD** (o primeiro duelo do round, pela primeira linha do kill feed: o jogador nosso que matou primeiro, OPK, ou que morreu primeiro, OPD; o GMZ sai "Gomez", como na planilha de kills), **Gabarito OP** e, por último, **Gabarito objetivo** (ACERTOU; "ERROU: Kason Objetivo" com as colunas erradas, que ficam em vermelho; ou "?: Hotancold" quando o programa não sabe de quem foi o plant e o gabarito tem o nome; vazio nos mapas sem Objetivo marcado no gabarito). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. Na janela: **Abrir planilha**, ou **Copiar tudo (21 colunas)** para colar direto noutra planilha (W/L e bans), e **Copiar kills (colunas I a AF)** para colar na planilha de kills: clique na coluna I do round 1 e cole; para cada jogador vão Kills (vazio quando é 0, como lá) \| 1vX \| OP \| Died \| Objetivo, com 1vX e OP vazias (o programa não lê) e o Objetivo TRUE/FALSE (vazio quando não deu para saber quem plantou ou desativou); e **Copiar Nome (coluna D)**: clique na coluna D (Nome) do round 1 da planilha de kills e cole: o jogador do primeiro duelo de cada round, nas mesmas linhas (vazio onde não foi lido) |
-| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas 21 colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito, Gabarito bans, Gabarito kills, Gabarito OP e Gabarito objetivo são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
+| `planilha.xlsx` | Planilha com 23 colunas (A a W): **Adversário**, **Round**, **Side** (o seu lado no round: "Ataque" ou "Defesa", pelos rótulos ATK/DEF do placar do TAB, que troca depois do round 6; no mapa em que nenhum placar deu o lado, ou em que só um deu, vem da fase de bans: no tempo em que você defende, os seus bans são atacantes; vazio na prorrogação e no mapa sem o lado do placar e sem pelo menos 4 bans lidos, e, no mapa recriado (remake) em que o placar só deu o lado num dos dois jogos, nos rounds do outro jogo; vale também para o round que não está no vídeo), **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data**, **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round: é o Resultado contra o W OR L da planilha de gabaritos), **Gabarito placar** (na linha do Placar final: ACERTOU, ou "ERROU: gabarito 7x5" com o placar da planilha de gabaritos, a coluna RESULT da linha do mapa; o Placar final errado fica em vermelho), os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 20 colunas: **Atom Kills**, **Atom Died**, **Atom Objetivo**, **GMZ Kills**, **GMZ Died**, **GMZ Objetivo**, ... (Hotancold, Spiritz, Kason): o número de kills, TRUE/FALSE se morreu e TRUE/FALSE se plantou ou desativou o desativador no round ("?" nos 5 quando houve plant ou desativação nossa sem saber quem), em todo round lido (vazio = não lido); **Gabarito kills** (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas, que ficam em vermelho); **OPK OR OPD** e **Nome**, nessa ordem, como na planilha de gabaritos (o primeiro duelo do round, pela primeira linha do kill feed: o jogador nosso que matou primeiro, OPK, ou que morreu primeiro, OPD; o GMZ sai "Gomez", como na planilha de kills), **Gabarito OP** e, por último, **Gabarito objetivo** (ACERTOU; "ERROU: Kason Objetivo" com as colunas erradas, que ficam em vermelho; ou "?: Hotancold" quando o programa não sabe de quem foi o plant e o gabarito tem o nome; vazio nos mapas sem Objetivo marcado no gabarito). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. O Mapa sai como na planilha do analista: **Labs** (e não "Nighthaven Labs", que continua na janela, no relatório e no `rounds.csv`). Na janela, na frente de cada mapa, os botões de copiar colunas desta planilha (só daquele mapa, uma linha por round, com os mesmos valores): **Copiar OPK/OPD** (OPK OR OPD e Nome, as colunas AN e AO), **Copiar W/L** (a letra, com "NOT IN THE VOD" do lado quando for o caso), **Copiar data** e **Copiar Killfeed / objetivos** (as 15 colunas de X a AL: Kills, Died e Objetivo de cada jogador; vazias nos rounds não lidos); e embaixo **Abrir planilha** |
+| `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito, Gabarito placar, Gabarito bans, Gabarito kills, Gabarito OP e Gabarito objetivo são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir. Quando o placar (TAB) aparece no vídeo, traz também **como cada round acabou**, pelo ícone da linha do tempo do placar (mira = kills, losango = objetivo, ampulheta = tempo), e o **nosso lado** no round (ATK/DEF, pelos rótulos ao lado das fileiras), com quantos placares leram aquilo: "round 5: W  ATK  objetivo: plantamos e ganhamos o round  (9 de 9 placares)". Objetivo + DEF + W = desativamos; objetivo + ATK = o plant foi nosso (ganhamos depois do plant se W, eles desativaram se L); objetivo + DEF + L = o plant foi deles; kills ou tempo = ninguém plantou (o losango aparece sempre que houve plant, mesmo quando o round acaba na última kill). Não muda W/L, mapa nem ban; com "Ler kills e mortes", entra na conta das mortes e do Objetivo (ver "Pelo ícone do placar") |
 | `relatorio.html` | Os bans de cada mapa (por tempo, nosso e deles) e a tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |
@@ -852,7 +937,23 @@ rodada; use `--apagar-video` para não guardar.
   tela (15 letras ou mais: "YOUR TEAM DROPPED THE DEFUSER", "ACTIVATED DEFUSER
   FOUND") tem as tentativas dele e não gasta as do banner, que muitas vezes vem
   logo depois: antes o aviso gastava tudo e o banner ficava sem leitura (SSG
-  8/30, SR 9/3, SSG 9/20; há um teste com o trecho real da SSG 8/30).
+  8/30, SR 9/3, SSG 9/20; há um teste com o trecho real da SSG 8/30). E,
+  enquanto o round não tem banner lido, texto que volta à mesma tela depois de
+  um vão sem texto (1 segundo ou mais, com pelo menos um quadro lido sem texto
+  no meio: lendo só os quadros-chave, a cada 2 s, são 4 s) é outro texto, e as
+  tentativas de texto do tamanho do banner recomeçam (as do aviso comprido não;
+  no máximo 3 vezes por tela no round): no DZ 12/10 Fortress, atacando,
+  "DEFUSER PICKED UP" e "YOUR TEAM DROPPED THE DEFUSER", um depois do outro,
+  gastavam as tentativas, e o "WON ROUND 1", 1,5 s depois, ficava sem OCR
+  (rounds 1 a 3 sem banner, sem placar e sem kills; há um teste com o trecho
+  real). Nos 15 minutos do trecho são 127 OCRs de banner em vez de 112; nos
+  trechos da SSG 9/20 e da SR 9/3, nenhum a mais. E a imagem igual a uma já
+  lida na mesma tela no último minuto não é lida de novo nem gasta tentativa
+  (até a 0.17.10, só a igual à última lida: com dois avisos se alternando na
+  tela parada, cada volta de um aviso já lido gastava uma tentativa do banner).
+  Limite conhecido, que não é desta versão: depois de um banner lido, se
+  continuar aparecendo texto do tamanho do banner na tela, sem pausa de mais de
+  8 s, até o banner seguinte, o seguinte fica sem leitura.
   Quando várias telas do mesmo quadro precisam de OCR (o banner, ou o aviso
   "ENEMIES PLANTED THE DEFUSER" que aparece no mesmo lugar, em 2 ou 3 telas),
   elas são lidas ao mesmo tempo por leitores auxiliares (2 por análise num PC de

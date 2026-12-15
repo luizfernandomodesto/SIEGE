@@ -262,6 +262,31 @@ def test_result_sheets_follow_the_answer_key_order(tmp_path):
     assert (out / "rounds.csv").read_bytes() == analysis
 
 
+def test_result_sheets_say_labs_like_the_analyst(tmp_path):
+    """O analista escreve "Labs": a planilha do vídeo e a geral também (até a de um vídeo
+    analisado antes, que tinha "Nighthaven Labs"), e a conferência continua achando o
+    gabarito. O rounds.csv (e com ele as lives que viram teste) fica com o nome do jogo."""
+    from r6rounds.job import JobResult, JobSettings, finish_video
+    from r6rounds.report import COMBINED_SHEET_FILE, SheetRow, _write_xlsx, read_sheet, write_outputs
+
+    _sheet(tmp_path / "gabaritos.xlsx")
+    results = tmp_path / "resultados"
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    maps = _maps(("LWLWLWLWLWLW", "Nighthaven Labs"))
+    out = write_outputs(source, maps, results / "a")
+    assert {r.map for r in read_sheet(out / "planilha.xlsx")} == {"Labs"}
+    assert "Nighthaven Labs" in (out / "rounds.csv").read_text(encoding="utf-8-sig")
+    old = [SheetRow(n, "Nighthaven Labs", r, "FaZe", "2026-05-03") for n, r in enumerate("LWLWLWLWLWLW", start=1)]
+    (results / "b").mkdir(parents=True)
+    _write_xlsx(old, results / "b" / "planilha.xlsx")
+    finish_video(JobResult(source, maps, out), JobSettings(output_dir=results), str(tmp_path / "gabaritos.xlsx"),
+                 log=lambda _: None)
+    rows = read_sheet(out / "planilha.xlsx")
+    assert {r.map for r in rows} == {"Labs"} and {r.mark for r in rows} == {HIT}
+    combined = read_sheet(results / COMBINED_SHEET_FILE)
+    assert len(combined) == 24 and {r.map for r in combined} == {"Labs"} and {r.mark for r in combined} == {HIT}
+
+
 def test_thick_line_under_the_last_round_of_each_map(tmp_path):
     """Borda grossa embaixo da linha do último round de cada partida (separa os mapas)."""
     import re
@@ -466,13 +491,18 @@ def _serial(day: dt.date) -> str:
 
 
 def _ban_sheet(path, rows, tabs=()):
-    """DAY | TEAM | MAP | 100T BANS | | | ENEMY BANS | | | 100T BANS | | | ENEMY BANS | |"""
+    """DAY | TEAM | MAP | 100T BANS | | | ENEMY BANS | | | 100T BANS | | | ENEMY BANS | |
+
+    Linha com um 5º item (o placar final do mapa): a tabela ganha a coluna RESULT depois dos bans,
+    como na Homepage do analista."""
     from r6rounds.report import _column_letter
 
     head = ["DAY", "TEAM", " MAP", "100T BANS", "", "", "ENEMY BANS", "", "", "100T BANS", "", "", "ENEMY BANS"]
+    if any(len(row) > 4 for row in rows):
+        head += ["", "", "RESULT"]
     cells = [(f"{_column_letter(i)}1", t, "s", None) for i, t in enumerate(head) if t]
-    for r, (day, team, mapa, values) in enumerate(rows, start=2):
-        line = [_serial(day), team, mapa, *values]
+    for r, (day, team, mapa, values, *score) in enumerate(rows, start=2):
+        line = [_serial(day), team, mapa, *values, *score]
         cells += [(f"{_column_letter(i)}{r}", v, "n" if i == 0 else "s", None) for i, v in enumerate(line) if v]
     _xlsx(path, [("(Scrim) Homepage", cells), *tabs])
 
@@ -586,8 +616,8 @@ def test_both_answer_files_after_the_analysis(tmp_path):
     # célula do ban errado em vermelho (estilo 6), as outras centralizadas (5); última linha: + BORDERED
     sheet = zipfile.ZipFile(out / "planilha.xlsx").read("xl/worksheets/sheet1.xml").decode()
     styles = dict(re.findall(r'<c r="([A-Z]+)13"[^>]*? s="(\d+)"', sheet))
-    assert styles["L"] == str(6 + BORDERED) and styles["I"] == styles["M"] == str(5 + BORDERED)   # L = Deles ATK 1
-    assert styles["U"] == str(4 + BORDERED)                                                       # Gabarito bans
+    assert styles["N"] == str(6 + BORDERED) and styles["K"] == styles["O"] == str(5 + BORDERED)   # N = Deles ATK 1
+    assert styles["W"] == str(4 + BORDERED)                                                       # Gabarito bans
     text = (out / "gabarito.txt").read_text(encoding="utf-8")
     assert "wl.xlsx (W/L, 4 mapa(s))" in text and "bans.xlsx (bans, 1 mapa(s))" in text
     assert "Mapa 1: ACERTOU" in text and "Mapa 1, bans: ERROU" in text and "Deles ATK 1: programa MON" in text
@@ -629,6 +659,421 @@ def test_sheet_from_0_14_0_is_read_in_the_new_ban_order(tmp_path):
     _xlsx(tmp_path / "v" / "planilha.xlsx", [("Rounds", cells)])
     [row] = read_sheet(tmp_path / "v" / "planilha.xlsx")
     assert row.bans == ("MIR", "KAI", "AZA", "SNA", "ACE", "-", "ASH", "THE", "BB", "WAM", "VAL", "?")
+
+
+# --------------------------------------------------------------------------
+# Gabarito do placar final: a coluna RESULT da linha do mapa (a mesma planilha dos bans)
+# --------------------------------------------------------------------------
+
+def test_score_value_reads_the_ways_a_final_score_is_typed():
+    from r6rounds.answers import score_value
+
+    assert [score_value(t) for t in ("7x5", "7 X 5", " 07x05 ", "7×5", "7-5", "7:5", "8 – 7")] == ["7x5"] * 6 + ["8x7"]
+    assert [score_value(t) for t in ("", "W", "7", "7x", "x5", "7x5 W", "7x5x3", "123x4", "sete a cinco", None)] == [
+        ""] * 10
+
+
+def test_result_column_is_the_final_score_answer_key(tmp_path):
+    """A coluna RESULT da linha do mapa (a Homepage do analista) é o gabarito do placar final. O mapa
+    só com o placar (bans ainda em branco) entra, e a planilha diz o que tem."""
+    from r6rounds.answers import load_ban_keys, read_answer_file
+
+    day = dt.date(2026, 11, 1)
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, "7 X 5"),
+                                        (day, "LOS", "Bank", [""] * 12, "5x7"),         # só o placar
+                                        (day, "LOS", "Chalet", [""] * 12, ""),          # nada preenchido: fora
+                                        (day, "LOS", "Labs", LOS_SHEET, "W")])          # RESULT sem placar
+    keys = load_ban_keys(tmp_path / "home.xlsx")
+    assert [(k.map_name, k.score, k.has_bans) for k in keys] == [
+        ("Fortress", "7x5", True), ("Bank", "5x7", False), ("Nighthaven Labs", "", True)]
+    assert [k.position for k in keys] == [0, 1, 2]
+    assert read_answer_file(tmp_path / "home.xlsx").kind == "bans e placar final, 3 mapa(s)"
+
+
+def _los_score(tmp_path, score, values=LOS_SHEET):
+    """LOS 11/1, Fortress (o programa: 7x5) com ``score`` no RESULT; o Bank da mesma planilha tem placar."""
+    from r6rounds.answers import load_ban_keys
+
+    day = dt.date(2026, 11, 1)
+    _ban_sheet(tmp_path / "bans.xlsx", [(day, "LOS", "Fortress", values, score), (day, "LOS", "Bank", LOS_SHEET, "7x3")])
+    maps = _maps(("WLWLWLWLWLWW", "Fortress"))
+    maps[0].bans = _bans()
+    return maps, VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01"), \
+        load_ban_keys(tmp_path / "bans.xlsx")
+
+
+def test_final_score_right_and_wrong(tmp_path):
+    maps, source, ban_keys = _los_score(tmp_path, "7x5")
+    [check] = compare(maps, source, None, ban_keys)
+    assert (check.score_status, check.score_mark, check.score_ours) == (HIT, HIT, "7x5")
+    assert check.text().split("\n") == ["Mapa 1, placar final: ACERTOU, 7x5 (gabarito: LOS, 2026-11-01, Fortress)",
+                                        "Mapa 1, bans: ACERTOU (gabarito: LOS, 2026-11-01, Fortress)"]
+    # o nosso time vem primeiro: 5x7 no gabarito é perder de 7 a 5, não é o 7x5 do programa
+    maps, source, ban_keys = _los_score(tmp_path, "5x7")
+    [check] = compare(maps, source, None, ban_keys)
+    assert (check.score_status, check.score_mark, check.score_ours) == (MISS, "ERROU: gabarito 5x7", "7x5")
+    assert check.text().split("\n")[0] == ("Mapa 1, placar final: ERROU, programa 7x5, gabarito 5x7 "
+                                           "(gabarito: LOS, 2026-11-01, Fortress)")
+    assert check.ban_status == HIT                          # os bans são conferidos à parte
+
+
+def test_final_score_with_a_round_the_program_did_not_decide_is_wrong(tmp_path):
+    """Round com "?" não fecha com placar nenhum: é erro, como o round que o programa não achou no W/L."""
+    maps, source, ban_keys = _los_score(tmp_path, "7x5")
+    maps[0].rounds[3].result = "?"
+    [check] = compare(maps, source, None, ban_keys)
+    assert (check.score_mark, check.score_ours) == ("ERROU: gabarito 7x5", "7x4 (1 ?)")
+    assert "Mapa 1, placar final: ERROU, programa 7x4 (1 ?), gabarito 7x5 (gabarito: LOS" in check.text()
+    # e o mapa em que o programa perdeu o último round
+    maps, source, ban_keys = _los_score(tmp_path, "7x5")
+    del maps[0].rounds[-1]
+    [check] = compare(maps, source, None, ban_keys)
+    assert (check.score_mark, check.score_ours) == ("ERROU: gabarito 7x5", "6x5")
+
+
+def test_final_score_without_an_answer(tmp_path):
+    # o mapa está na planilha com o RESULT em branco (outro mapa tem): os bans continuam conferidos
+    maps, source, ban_keys = _los_score(tmp_path, "")
+    [check] = compare(maps, source, None, ban_keys)
+    assert check.score_checked and check.score_status is None and check.score_mark == "" and check.ban_status == HIT
+    assert check.text().split("\n")[0] == ("Mapa 1, placar final: sem conferência (o placar final deste mapa "
+                                           "está em branco no gabarito)")
+    # só o placar (os bans do mapa ainda em branco): o placar é conferido, os bans não
+    maps, source, ban_keys = _los_score(tmp_path, "7x5", values=[""] * 12)
+    [check] = compare(maps, source, None, ban_keys)
+    assert (check.score_status, check.ban_status) == (HIT, None)
+    assert check.text().split("\n")[1] == ("Mapa 1, bans: sem conferência (os bans deste mapa estão em branco no "
+                                           "gabarito)")
+    # o mapa não está na planilha: nem placar nem bans, e os dois dizem por quê
+    chalet = _maps(("WLWLWLWLWLWW", "Chalet"))
+    [check] = compare(chalet, source, None, ban_keys)
+    first, second = check.text().split("\n")
+    assert check.score_status is None and check.ban_status is None
+    assert first.startswith("Mapa 1, placar final: sem conferência (nenhum gabarito de Chalet contra ")
+    assert second.startswith("Mapa 1, bans: sem conferência (nenhum gabarito de Chalet contra ")
+    # o placar de outro time no mesmo dia e mapa não serve
+    other = VideoSource(path=tmp_path / "v.mp4", title="FaZe 11/1", date="2026-11-01")
+    [check] = compare(maps, other, None, ban_keys)
+    assert check.score_status is None and "placar final: sem conferência (o gabarito de Fortress" in check.text()
+    # planilha só de bans (sem a coluna RESULT): nada sobre o placar
+    maps, source, ban_keys = _los(tmp_path, LOS_SHEET)
+    [check] = compare(maps, source, None, ban_keys)
+    assert not check.score_checked and check.score_status is None and "placar" not in check.text()
+
+
+def _checked_keys(path):
+    """Os gabaritos de bans/placar como a análise e a janela usam: sempre passam pelo ``combine``."""
+    from r6rounds.answers import combine, read_answer_file
+
+    return combine([read_answer_file(path)])[1]
+
+
+def test_row_with_only_the_score_never_takes_the_bans_of_the_same_map_away(tmp_path):
+    """O mesmo mapa em duas linhas (dia, mapa e adversário iguais), uma com os bans e outra só com
+    o placar: os bans são conferidos com a linha que tem bans, como antes de o placar entrar
+    (linha sem bans nunca foi gabarito de bans), e o placar com a linha que tem placar. Vale no
+    caminho de verdade (``combine``, por onde a análise e a janela passam): na primeira versão
+    desta regra o ``combine`` copiava o 7x5 para a linha dos bans, o mapa ficava com dois
+    placares e o placar final saía "sem conferência (mais de um gabarito)"."""
+    from r6rounds.answers import find_key, find_map_keys, load_ban_keys
+    from r6rounds.report import combined_rows, write_outputs
+
+    day = dt.date(2026, 11, 1)
+    wrong = list(LOS_SHEET)
+    wrong[1] = "mav"
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", wrong, ""), (day, "LOS", "Fortress", [""] * 12, "7x5")])
+    maps = _maps(("WLWLWLWLWLWW", "Fortress"))
+    maps[0].bans = _bans()
+    source = VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01")
+    write_outputs(source, maps, tmp_path / "resultados" / "a")
+    for ban_keys in (load_ban_keys(tmp_path / "home.xlsx"), _checked_keys(tmp_path / "home.xlsx")):
+        assert [(k.has_bans, k.score) for k in ban_keys] == [(True, ""), (False, "7x5")]
+        assert find_key(ban_keys, "Fortress", "2026-11-01", "LOS")[0] is None            # as duas linhas juntas: empate
+        [check] = compare(maps, source, None, ban_keys)
+        assert (check.ban_mark, check.score_mark) == ("ERROU: Nosso DEF 2", HIT)
+        assert (check.ban_key, check.score_key) == (ban_keys[0], ban_keys[1])
+        assert check.text().split("\n")[:2] == ["Mapa 1, placar final: ACERTOU, 7x5 (gabarito: LOS, 2026-11-01, Fortress)",
+                                                "Mapa 1, bans: ERROU (gabarito: LOS, 2026-11-01, Fortress)"]
+        # a planilha geral confere do mesmo jeito
+        last = combined_rows(tmp_path / "resultados", None, ban_keys)[-1]
+        assert (last.ban_check, last.score_check) == ("ERROU: Nosso DEF 2", HIT)
+    # sem adversário no título, as duas linhas do mesmo time ainda são o mesmo mapa
+    untitled = VideoSource(path=tmp_path / "v.mp4", title="11/1", date="2026-11-01")
+    [check] = compare(maps, untitled, None, _checked_keys(tmp_path / "home.xlsx"))
+    assert (check.ban_mark, check.score_mark) == ("ERROU: Nosso DEF 2", HIT)
+    # dois placares para o mesmo mapa (jogado duas vezes no dia): o placar fica sem conferência
+    # e diz por quê; os bans, que só uma linha tem, continuam conferidos
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", wrong, "7x5"), (day, "LOS", "Fortress", [""] * 12, "5x7")])
+    for ban_keys in (load_ban_keys(tmp_path / "home.xlsx"), _checked_keys(tmp_path / "home.xlsx")):
+        [check] = compare(maps, source, None, ban_keys)
+        assert (check.ban_mark, check.score_status, check.score_key) == ("ERROU: Nosso DEF 2", None, None)
+        assert check.text().split("\n")[0].startswith("Mapa 1, placar final: sem conferência (mais de um gabarito de "
+                                                      "Fortress contra ")
+    # os motivos de quando a linha existe e falta só aquilo
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", [""] * 12, "7x5"), (day, "LOS", "Bank", LOS_SHEET, "")])
+    for ban_keys in (load_ban_keys(tmp_path / "home.xlsx"), _checked_keys(tmp_path / "home.xlsx")):
+        assert find_map_keys(ban_keys, "Fortress", "2026-11-01", "LOS") == (
+            None, "os bans deste mapa estão em branco no gabarito", ban_keys[0], "")
+        assert find_map_keys(ban_keys, "Bank", "2026-11-01", "LOS") == (
+            ban_keys[1], "", None, "o placar final deste mapa está em branco no gabarito")
+
+
+def test_blank_cell_of_the_map_row_is_never_filled_from_another_row(tmp_path):
+    """O que a linha do mapa não tem fica sem conferência ("em branco no gabarito"): não vem da
+    linha de outro time de nome parecido no mesmo dia e mapa (o RESULT em branco do "LOS Academy"
+    virava o 2x7 do "LOS", e o placar certo saía "ERROU: gabarito 2x7"), nem da linha do dia
+    vizinho contra o mesmo time (o mesmo mapa jogado dois dias seguidos)."""
+    from r6rounds.answers import BLANK_BANS, BLANK_SCORE, find_map_keys, load_ban_keys
+
+    day, next_day = dt.date(2026, 11, 1), dt.date(2026, 11, 2)
+    maps = _maps(("WLWLWLWLWLWW", "Fortress"))
+    maps[0].bans = _bans()
+    academy = VideoSource(path=tmp_path / "v.mp4", title="LOS Academy 11/1", date="2026-11-01")
+    los = VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01")
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS Academy", "Fortress", LOS_SHEET, ""),
+                                        (day, "LOS", "Fortress", LOS_SHEET, "2x7")])
+    for ban_keys in (load_ban_keys(tmp_path / "home.xlsx"), _checked_keys(tmp_path / "home.xlsx")):
+        assert [(k.opponent, k.score) for k in ban_keys] == [("LOS Academy", ""), ("LOS", "2x7")]
+        [check] = compare(maps, academy, None, ban_keys)
+        assert (check.ban_mark, check.ban_key) == (HIT, ban_keys[0])
+        assert (check.score_mark, check.score_status, check.score_note) == ("", None, BLANK_SCORE)
+        assert check.text().split("\n")[0] == f"Mapa 1, placar final: sem conferência ({BLANK_SCORE})"
+        # o vídeo contra o LOS continua com a linha do LOS
+        [check] = compare(maps, los, None, ban_keys)
+        assert (check.ban_key, check.score_mark) == (ban_keys[1], "ERROU: gabarito 2x7")
+    # o dia vizinho: a linha do dia do vídeo é a do mapa, com o que ela tem
+    wrong = list(LOS_SHEET)
+    wrong[1] = "mav"
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, ""), (next_day, "LOS", "Fortress", wrong, "2x7"),
+                                        (day, "LOS", "Bank", [""] * 12, "7x5"), (next_day, "LOS", "Bank", wrong, "2x7")])
+    for ban_keys in (load_ban_keys(tmp_path / "home.xlsx"), _checked_keys(tmp_path / "home.xlsx")):
+        assert find_map_keys(ban_keys, "Fortress", "2026-11-01", "LOS") == (ban_keys[0], "", None, BLANK_SCORE)
+        assert find_map_keys(ban_keys, "Bank", "2026-11-01", "LOS") == (None, BLANK_BANS, ban_keys[2], "")
+        # sem linha no dia do vídeo, vale a do dia vizinho inteira (live depois da meia-noite)
+        assert find_map_keys(ban_keys, "Fortress", "2026-11-03", "LOS") == (ban_keys[1], "", ban_keys[1], "")
+    # empate entre times diferentes (o título serve para os dois): nada é conferido, nem o que só um tem
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS Academy", "Fortress", LOS_SHEET, ""),
+                                        (day, "LOS Gaming", "Fortress", [""] * 12, "7x5")])
+    for ban_keys in (load_ban_keys(tmp_path / "home.xlsx"), _checked_keys(tmp_path / "home.xlsx")):
+        bans, why_bans, score, why_score = find_map_keys(ban_keys, "Fortress", "2026-11-01", "LOS")
+        assert (bans, score) == (None, None) and why_bans == why_score
+        assert why_bans.startswith("mais de um gabarito de Fortress contra LOS")
+    bans, why_bans, score, why_score = find_map_keys(ban_keys, "Chalet", "2026-11-01", "LOS")
+    assert bans is None and score is None and why_bans == why_score and why_bans.startswith("nenhum gabarito de Chalet")
+
+
+def test_result_cell_that_is_not_a_score_says_what_it_has(tmp_path):
+    """RESULT preenchido que não é um placar ("8x7 OT", ou a data em que a planilha transforma um
+    "7-5" digitado): o mapa fica sem a conferência do placar e o motivo diz o que a célula tem
+    (dizia "em branco no gabarito", com a célula preenchida). "0x0" é a linha do mapa ainda sem
+    os pontos: em branco de verdade, e não um placar que nenhum mapa tem."""
+    from r6rounds.answers import BLANK_SCORE, find_map_keys, load_ban_keys, odd_score, score_value
+
+    assert [score_value(t) for t in ("0x0", "00 X 0", "0-0")] == ["", "", ""]
+    assert [score_value(t) for t in ("0x1", "7x0", "0x7")] == ["0x1", "7x0", "0x7"]
+    day = dt.date(2026, 11, 1)
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, "8x7 OT"),
+                                        (day, "LOS", "Bank", LOS_SHEET, "46208"),          # "7-5" digitado: virou data
+                                        (day, "LOS", "Chalet", LOS_SHEET, "0x0"),
+                                        (day, "LOS", "Border", LOS_SHEET, "7x5"),
+                                        (day, "LOS", "Kafe", [""] * 12, "7 a 5")])         # sem bans e sem placar: fora
+    source = VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01")
+    for ban_keys in (load_ban_keys(tmp_path / "home.xlsx"), _checked_keys(tmp_path / "home.xlsx")):
+        assert [(k.map_name, k.score, k.score_text) for k in ban_keys] == [
+            ("Fortress", "", "8x7 OT"), ("Bank", "", "46208"), ("Chalet", "", ""), ("Border", "7x5", "")]
+        assert find_map_keys(ban_keys, "Fortress", "2026-11-01", "LOS") == (ban_keys[0], "", None, odd_score("8x7 OT"))
+        assert find_map_keys(ban_keys, "Bank", "2026-11-01", "LOS") == (ban_keys[1], "", None, odd_score("46208"))
+        assert find_map_keys(ban_keys, "Chalet", "2026-11-01", "LOS") == (ban_keys[2], "", None, BLANK_SCORE)
+        assert find_map_keys(ban_keys, "Border", "2026-11-01", "LOS") == (ban_keys[3], "", ban_keys[3], "")
+        maps = _maps(("WLWLWLWLWLWW", "Fortress"))
+        maps[0].bans = _bans()
+        [check] = compare(maps, source, None, ban_keys)
+        assert (check.score_status, check.score_mark, check.ban_status) == (None, "", HIT)
+        assert check.text().split("\n")[0] == (
+            'Mapa 1, placar final: sem conferência (o placar final deste mapa no gabarito não foi entendido '
+            '("8x7 OT"): escreva só o placar, como em "7x5")')
+        assert odd_score("46208") == odd_score("8x7 OT").replace("8x7 OT", "46208").replace(
+            'escreva só o placar, como em "7x5"',
+            'a planilha transforma "7-5" em data e "7:5" em hora; escreva o placar como "7x5"')
+        assert "em data" in odd_score("05/07/2026") and "em data" in odd_score("0.2951388888888889")
+        assert "em data" not in odd_score("7 a 5") and "em data" not in odd_score("W")
+    # o mesmo mapa em duas linhas, uma com o placar e a outra com a anotação: vale a que tem o placar
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, "ver VOD"),
+                                        (day, "LOS", "Fortress", [""] * 12, "7x5")])
+    ban_keys = _checked_keys(tmp_path / "home.xlsx")
+    assert find_map_keys(ban_keys, "Fortress", "2026-11-01", "LOS") == (ban_keys[0], "", ban_keys[1], "")
+
+
+def test_result_cell_with_only_a_mark_is_blank_and_a_column_of_unreadable_scores_still_says_so(tmp_path):
+    """Dois achados da revisão da 0.17.11. O traço, a interrogação ou o "x" de quem marcou que o
+    mapa não tem placar (e o "0" que uma fórmula deixa na célula vazia) são "em branco no
+    gabarito": ganhavam o motivo do "7-5" que virou data. E a planilha em que NENHUM placar foi
+    entendido (a coluna RESULT inteira digitada como "7-5") não mostrava nada do placar, nem o
+    motivo: era justamente o caso em que o aviso mais ajuda."""
+    from r6rounds.answers import BLANK_SCORE, blank_score, find_map_keys, odd_score, read_answer_file
+
+    assert all(blank_score(t) for t in ("", " ", "-", "–", "?", "x", "X", "0", "0x0", "00 X 0", "0:00", "- x -", None))
+    assert not any(blank_score(t) for t in ("7x5", "46208", "8x7 OT", "W", "ver VOD", "0x1", "10"))
+    day = dt.date(2026, 11, 1)
+    maps = ["Fortress", "Bank", "Chalet", "Border", "Kafe"]
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", m, LOS_SHEET, cell) for m, cell in zip(maps, ("-", "?", "x", "0", "7x5"))])
+    ban_keys = _checked_keys(tmp_path / "home.xlsx")
+    assert [(k.score, k.score_text) for k in ban_keys] == [("", "")] * 4 + [("7x5", "")]
+    for n, name in enumerate(maps[:4]):
+        assert find_map_keys(ban_keys, name, "2026-11-01", "LOS") == (ban_keys[n], "", None, BLANK_SCORE)
+    source = VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01")
+    played = _maps(("WLWLWLWLWLWW", "Fortress"))
+    played[0].bans = _bans()
+    # nenhum placar entendido na planilha inteira: o motivo aparece assim mesmo
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, "46208"), (day, "LOS", "Bank", LOS_SHEET, "")])
+    assert read_answer_file(tmp_path / "home.xlsx").kind == "bans e placar final, 2 mapa(s)"
+    [check] = compare(played, source, None, _checked_keys(tmp_path / "home.xlsx"))
+    assert check.text().split("\n")[0] == f"Mapa 1, placar final: sem conferência ({odd_score('46208')})"
+    # planilha só de bans, ou com a coluna do placar só com marcas de "não tem": nada do placar, como sempre
+    for cells in (("-", "0x0"), ()):
+        _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, *cells[:1]), (day, "LOS", "Bank", LOS_SHEET, *cells[1:])])
+        assert read_answer_file(tmp_path / "home.xlsx").kind == "bans, 2 mapa(s)"
+        [check] = compare(played, source, None, _checked_keys(tmp_path / "home.xlsx"))
+        assert not check.score_checked and "placar final" not in check.text()
+
+
+def test_two_sheets_never_move_the_score_to_a_team_with_a_similar_name(tmp_path):
+    """Duas planilhas juntas: o mapa com os bans numa e o placar final na outra fica com os dois,
+    mas só do MESMO time. Com "LOS" e "LOS Academy" no mesmo dia e mapa, o placar de um ia para
+    a linha do outro: o 9x3 certo do vídeo contra o LOS Academy saía "ERROU: gabarito 2x10", o LOS
+    sem placar em planilha nenhuma ganhava o 9x3 do outro, e o placar que o LOS Academy tinha numa
+    planilha saía "em branco no gabarito"."""
+    from r6rounds.answers import BLANK_SCORE, combine, read_answer_file
+
+    day = dt.date(2026, 11, 1)
+    blank = [""] * 12
+    other = ["TAC", "WAM", "AZA", "GLA", "MON", "GRIM", "SNA", "YIN", "GLA", "AZA", "MIR", "-"]
+    los = VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01")
+    academy = VideoSource(path=tmp_path / "v.mp4", title="LOS Academy 11/1", date="2026-11-01")
+    won, lost = _maps(("WWWWWWWWWLLL", "Fortress")), _maps(("WWLLLLLLLLLL", "Fortress"))     # 9x3 e 2x10
+
+    def joined(first, second, reverse):
+        _ban_sheet(tmp_path / "a.xlsx", first + [(day, "Outro", "Bank", LOS_SHEET, "7x5")])
+        _ban_sheet(tmp_path / "b.xlsx", second + [(day, "Outro", "Bank", LOS_SHEET, "7x5")])
+        files = [read_answer_file(tmp_path / name) for name in ("a.xlsx", "b.xlsx")]
+        return combine(files[::-1] if reverse else files)[1]
+
+    def score(maps, source, ban_keys):
+        [check] = compare(maps, source, None, ban_keys)
+        return check.score_mark or check.score_note, check.score_key.opponent if check.score_key else None
+
+    for reverse in (False, True):
+        # (a) os bans dos dois times numa planilha, o RESULT dos dois na outra
+        ban_keys = joined([(day, "LOS", "Fortress", LOS_SHEET, ""), (day, "LOS Academy", "Fortress", other, "")],
+                          [(day, "LOS", "Fortress", blank, "2x10"), (day, "LOS Academy", "Fortress", blank, "9x3")],
+                          reverse)
+        assert sorted((k.opponent, k.has_bans, k.score) for k in ban_keys if k.map_name == "Fortress") == [
+            ("LOS", True, "2x10"), ("LOS Academy", True, "9x3")]
+        assert score(won, academy, ban_keys) == (HIT, "LOS Academy") and score(lost, los, ban_keys) == (HIT, "LOS")
+        # (b) o LOS não tem placar em planilha nenhuma: fica em branco, não ganha o do LOS Academy
+        ban_keys = joined([(day, "LOS", "Fortress", LOS_SHEET, ""), (day, "LOS Academy", "Fortress", blank, "9x3")],
+                          [(day, "LOS", "Fortress", LOS_SHEET, ""), (day, "LOS Academy", "Fortress", other, "")],
+                          reverse)
+        assert score(lost, los, ban_keys) == (BLANK_SCORE, None)
+        assert score(won, academy, ban_keys) == (HIT, "LOS Academy")
+        # (c) o placar do LOS Academy está numa planilha (a linha do LOS tem o dele): é conferido
+        ban_keys = joined([(day, "LOS", "Fortress", LOS_SHEET, ""), (day, "LOS Academy", "Fortress", blank, "9x3")],
+                          [(day, "LOS", "Fortress", blank, "2x10"), (day, "LOS Academy", "Fortress", other, "")],
+                          reverse)
+        assert score(won, academy, ban_keys) == (HIT, "LOS Academy") and score(lost, los, ban_keys) == (HIT, "LOS")
+        # o mesmo time escrito de dois jeitos (só ele no dia e mapa) continua juntando os bans e o placar
+        ban_keys = joined([(day, "LOS", "Fortress", LOS_SHEET, "")], [(day, "LOS Gaming", "Fortress", blank, "9x3")],
+                          reverse)
+        assert [(k.has_bans, k.score) for k in ban_keys if k.map_name == "Fortress"] == [(True, "9x3")]
+        assert score(won, los, ban_keys)[0] == HIT
+
+
+def test_map_played_twice_in_the_day_never_takes_the_score_of_the_other_game(tmp_path):
+    """O mesmo mapa duas vezes no dia contra o mesmo time: duas linhas com bans diferentes, e o
+    RESULT só de um dos jogos digitado. Os bans já saíam "mais de um gabarito" (não se sabe qual
+    linha é a do vídeo); o placar era conferido com a linha que tinha RESULT, a do outro jogo, e o
+    placar certo do vídeo saía ERROU. Agora fica sem conferência também."""
+    from r6rounds.answers import find_map_keys
+
+    day = dt.date(2026, 11, 1)
+    other = ["TAC", "WAM", "AZA", "GLA", "MON", "GRIM", "SNA", "YIN", "GLA", "AZA", "MIR", "-"]
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, "7x5"), (day, "LOS", "Fortress", other, "")])
+    ban_keys = _checked_keys(tmp_path / "home.xlsx")
+    bans, why_bans, score, why_score = find_map_keys(ban_keys, "Fortress", "2026-11-01", "LOS")
+    assert (bans, score) == (None, None) and why_bans == why_score
+    assert why_score.startswith("mais de um gabarito de Fortress contra LOS")
+    maps = _maps(("WWWLLLLLLLLL", "Fortress"))                                             # o segundo jogo: 3x9
+    [check] = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01"), None, ban_keys)
+    assert (check.score_status, check.score_mark, check.ban_status) == (None, "", None)
+    assert check.text().split("\n")[0].startswith("Mapa 1, placar final: sem conferência (mais de um gabarito de ")
+    # a mesma linha repetida (bans iguais) não são dois jogos: o placar que uma delas tem é conferido
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "LOS", "Fortress", LOS_SHEET, "3x9"), (day, "LOS", "Fortress", LOS_SHEET, "")])
+    ban_keys = _checked_keys(tmp_path / "home.xlsx")
+    [check] = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="LOS 11/1", date="2026-11-01"), None, ban_keys)
+    assert (check.score_status, check.ban_status) == (HIT, None)
+
+
+def test_final_score_answer_in_the_result_sheets(tmp_path):
+    """A planilha do vídeo e a geral ganham "Gabarito placar" na linha do último round do mapa (a
+    mesma do Placar final); o placar que não bate fica em vermelho, como o ban errado."""
+    import re
+    import zipfile
+
+    from r6rounds.job import JobResult, JobSettings, finish_video
+    from r6rounds.report import BORDERED, SHEET_COLUMNS, _column_letter, read_sheet, write_outputs
+
+    day = dt.date(2026, 5, 3)
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "FaZe", "Bank", LOS_SHEET, "4x8"),        # o programa: 4x8
+                                        (day, "FaZe", "Chalet", LOS_SHEET, "7x5")])     # o programa: 8x4
+    maps = _maps((BANK.upper(), "Bank"), (CHALET.upper(), "Chalet"))
+    for m in maps:
+        m.bans = _bans()
+    source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
+    results = tmp_path / "resultados"
+    out = write_outputs(source, maps, results / "a")
+    assert all(r.score_check == "" for r in read_sheet(out / "planilha.xlsx"))          # antes da conferência
+    result = JobResult(source, maps, out)
+    finish_video(result, JobSettings(output_dir=results), [str(tmp_path / "home.xlsx")], log=lambda *_: None)
+    assert [(c.score_status, c.ban_status) for c in result.checks] == [(HIT, HIT), (MISS, HIT)]
+    rows = read_sheet(out / "planilha.xlsx")
+    assert [(r.round, r.map, r.score, r.score_check) for r in rows if r.score or r.score_check] == [
+        (12, "Bank", "4x8", "ACERTOU"), (12, "Chalet", "8x4", "ERROU: gabarito 7x5")]
+    # Placar final na coluna G e Gabarito placar na J; certo em verde (3), errado em vermelho (4, e
+    # o placar do programa em vermelho também: 6); última linha do mapa: + BORDERED
+    letter = {title: _column_letter(i) for i, (title, _, _) in enumerate(SHEET_COLUMNS)}
+    assert (letter["Placar final"], letter["Gabarito"], letter["Gabarito placar"]) == ("G", "I", "J")
+    sheet = zipfile.ZipFile(out / "planilha.xlsx").read("xl/worksheets/sheet1.xml").decode()
+
+    def styles(line):
+        return dict(re.findall(rf'<c r="([A-Z]+){line}"[^>]*? s="(\d+)"', sheet))
+    assert (styles(13)["G"], styles(13)["J"]) == (str(5 + BORDERED), str(3 + BORDERED))
+    assert (styles(25)["G"], styles(25)["J"]) == (str(6 + BORDERED), str(4 + BORDERED))
+    text = (out / "gabarito.txt").read_text(encoding="utf-8")
+    assert "home.xlsx (bans e placar final, 2 mapa(s))" in text
+    assert "Mapa 1, placar final: ACERTOU, 4x8 (gabarito: FaZe, 2026-05-03, Bank)" in text
+    assert "Mapa 2, placar final: ERROU, programa 8x4, gabarito 7x5 (gabarito: FaZe, 2026-05-03, Chalet)" in text
+    general = read_sheet(results / "planilha_geral.xlsx")
+    assert [r.score_check for r in general if r.score] == ["ACERTOU", "ERROU: gabarito 7x5"]
+    assert all(r.score_check == "" for r in general if not r.score)
+
+
+def test_combined_sheet_checks_the_final_score_of_videos_analyzed_before(tmp_path):
+    """Vídeo analisado antes de a planilha ter o placar: a planilha geral confere agora (pelo W/L
+    que está na planilha do vídeo), também o mapa que nas planilhas se chama "Labs"."""
+    from r6rounds.answers import load_ban_keys
+    from r6rounds.report import combined_rows, write_outputs
+
+    day = dt.date(2026, 5, 3)
+    _ban_sheet(tmp_path / "home.xlsx", [(day, "FaZe", "Bank", [""] * 12, "4x8"), (day, "FaZe", "Labs", [""] * 12, "5x7")])
+    maps = _maps((BANK.upper(), "Bank"), ("LWLW" * 3, "Nighthaven Labs"))
+    results = tmp_path / "resultados"
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03"), maps, results / "a")
+    assert all(r.score_check == "" for r in combined_rows(results))                     # analisado sem conferir
+    rows = combined_rows(results, None, load_ban_keys(tmp_path / "home.xlsx"))
+    assert [(r.map, r.score, r.score_check) for r in rows if r.score] == [
+        ("Bank", "4x8", HIT), ("Labs", "6x6", "ERROU: gabarito 5x7")]
+    assert all(r.score_check == "" and r.ban_check == "" for r in rows if not r.score)
+    assert rows[11].ban_check == rows[23].ban_check == ""            # bans em branco no gabarito: nada
 
 
 def test_file_that_is_not_an_answer_key(tmp_path):

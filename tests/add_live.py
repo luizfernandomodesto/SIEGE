@@ -5,7 +5,8 @@
 
 O resultado esperado é o que a execução deu (``rounds.csv``): use quando o
 analista disser que a live ficou perfeita. Se algum mapa saiu errado, passe o
-certo com ``--certo Lair=WWWLWWWWLWLL`` (o teste falha até o programa acertar);
+certo com ``--certo Lair=WWWLWWWWLWLL`` (o teste falha até o programa acertar; o nome do mapa
+pode ser o da planilha: ``Labs``, ``Club``...);
 round marcado NOT IN THE VOD sem estar (ou o contrário): ``--fora-do-vod Bank=`` (lista
 dos rounds certos, vazia = nenhum). Mapa que não existiu (o número dele no
 ``rounds.csv``): ``--mapa-falso 3``. Round que a análise não leu e que nenhuma
@@ -19,6 +20,10 @@ montagem das leituras consegue dar (o banner não está nas leituras):
 
 O que vale é o resultado (mapa e W/L de cada round): a forma de detectar pode
 mudar, o resultado das lives conferidas não.
+
+Round de resultado fixado pelo analista para a live (``video.ROUND_FIXES``, ex.: Shopify 6/4,
+Bank, round 12): o caso guarda a letra que o vídeo mostra, a que a análise das leituras dá; a
+troca pela letra fixada é feita depois da análise e tem os seus próprios testes.
 """
 
 from __future__ import annotations
@@ -28,9 +33,14 @@ import csv
 import gzip
 import io
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))     # "python tests/add_live.py" acha o r6rounds
+from r6rounds.answers import canonical_map  # noqa: E402
+from r6rounds.report import FIXED_NOTE  # noqa: E402
 
 CASES = Path(__file__).parent / "lives_reais"
 CSV_COLUMNS = ["mapa", "nome_mapa", "round", "resultado", "placar_apos", "placar_confirmou", "segundos",
@@ -63,7 +73,8 @@ def _maps(rows: list[dict], fake: set[str] = frozenset()) -> list[dict]:
         if r["resultado"].startswith("descartado") or r["mapa"] in fake:
             continue
         m = out.setdefault(r["mapa"], {"nome": r["nome_mapa"], "resultado": "", "fora_do_vod": []})
-        m["resultado"] += r["resultado"]
+        shown = re.search(re.escape(FIXED_NOTE) + r": . \(o vídeo mostra (.)\)", r["observacoes"])
+        m["resultado"] += shown.group(1) if shown else r["resultado"]
         if "início da partida" in r["observacoes"]:
             m["fora_do_vod"].append(len(m["resultado"]))
     return list(out.values())
@@ -91,7 +102,9 @@ def main(argv: list[str] | None = None) -> Path:
             sys.exit(f"mapa {n!r} não está no rounds.csv (mapas: {', '.join(sorted(known))})")
     maps = _maps(rows, {n.strip() for n in args.mapa_falso})
     def find(name: str) -> dict:
-        target = [m for m in maps if m["nome"].lower() == name.strip().lower()]
+        # o mapa como o analista escreve ("Labs", "Club", "Covil") é o do jogo ("Nighthaven Labs"...)
+        wanted = canonical_map(name).lower()
+        target = [m for m in maps if canonical_map(m["nome"]).lower() == wanted]
         if len(target) != 1:
             sys.exit(f"mapa {name!r} não encontrado (mapas: {', '.join(m['nome'] for m in maps)})")
         return target[0]

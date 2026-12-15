@@ -252,6 +252,14 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
                 out += labels(w)
             return out
 
+        def buttons(widget):
+            out = []
+            for w in widget.winfo_children():
+                if isinstance(w, gui.ttk.Button):
+                    out.append(w)
+                out += buttons(w)
+            return out
+
         assert any(t.startswith("Gabarito NÃO conferido: a planilha de gabaritos não está mais em")
                    for t in labels(row.result_frame))
         # a planilha foi achada: escolhida de novo, o vídeo já analisado é conferido
@@ -263,11 +271,28 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         texts = labels(row.result_frame)
         # tabelinha W/L | Bans: ✔ no W/L (acertou) e — nos bans (sem gabarito de bans)
         assert {"W/L", "Bans", "✔", "—"} <= set(texts) and "ACERTOU" not in texts
+        assert "Placar" not in texts             # sem gabarito do placar final: sem a coluna
         assert not any("NÃO conferido" in t for t in texts)
         assert (row.result.out_dir / "gabarito.txt").exists()
-        # round com kills lidos: botão para copiar as colunas I a AF; e o aviso de por que faltou algum
-        assert "Copiar kills (colunas I a AF)" in texts and "Kills: kills não lidos no mapa 2 (teste)" in texts
-        assert "Copiar Nome (coluna D)" in texts         # o jogador do primeiro duelo, para a coluna D
+        # na frente do mapa, os 4 botões de copiar (com kills lidos); e o aviso de por que faltou algum
+        assert {"Copiar OPK/OPD", "Copiar W/L", "Copiar data", "Copiar Killfeed / objetivos"} <= set(texts)
+        assert "Kills: kills não lidos no mapa 2 (teste)" in texts
+        assert {"Abrir planilha", "Abrir relatório (imagens e placar)", "Abrir pasta"} <= set(texts)
+        assert not any(t.startswith(("Copiar tudo", "Copiar kills", "Copiar Nome")) or t == "Copiar" for t in texts)
+        from r6rounds.report import killfeed_tsv
+
+        def clicked(text):
+            [button] = [w for w in buttons(row.result_frame) if w.cget("text") == text]
+            button.invoke()
+            return root.clipboard_get()
+
+        # cada botão copia as colunas do mapa, uma linha por round, como na planilha
+        assert clicked("Copiar W/L") == "\n".join("WLWLWLWLWLWL")
+        assert clicked("Copiar data") == "\n".join(["2026-08-31"] * 12)
+        assert clicked("Copiar OPK/OPD") == "\n".join(["\t"] * 12)        # sem linha do feed
+        killfeed = clicked("Copiar Killfeed / objetivos")
+        assert killfeed == killfeed_tsv(row.result.maps[0])
+        assert killfeed.split("\n")[0].split("\t") == ["2", "FALSE", "?", "0", "TRUE", "?"] + ["0", "FALSE", "?"] * 3
         # com a planilha de kills também: colunas Kills (✔ no round 1, o único do gabarito) e OP
         # (✘: o gabarito diz Atom OPK, e o round de teste não tem linha do feed)
         kills = ["Team Name;Round Number;Nome;Map;Date;OPK OR OPD;" + ";".join(
@@ -293,7 +318,260 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         text = (row.result.out_dir / "gabarito.txt").read_text(encoding="utf-8")
         assert "Mapa 1, kills: ACERTOU, 1 de 1 round(s)" in text          # os kills, como antes
         assert "Mapa 1, objetivo: ?, 0 de 0 round(s), mais 1 sem saber de quem (?)" in text
+        # e a planilha de um mapa por linha com a coluna RESULT (a Homepage): coluna Placar, entre o
+        # W/L e os Bans; o 6x6 do programa não é o 7x5 do gabarito (✘), e o clique diz os dois
+        home = [["DAY", "TEAM", "MAP", "100T BANS", "", "", "ENEMY BANS", "", "", "100T BANS", "", "", "ENEMY BANS",
+                 "", "", "RESULT"], ["08/31/26", "Shopify", "Bank", *[""] * 12, "7x5"]]
+        (tmp_path / "home.csv").write_text("\n".join(";".join(line) for line in home) + "\n", encoding="utf-8")
+        monkeypatch.setattr(gui.filedialog, "askopenfilenames", lambda **kw: (str(tmp_path / "home.csv"),))
+        assert app.pick_answers()
+        texts = labels(row.result_frame)
+        heads = [t for t in texts if t in ("W/L", "Placar", "Bans", "Kills", "OP", "Obj")]
+        assert heads == ["W/L", "Placar", "Bans", "Kills", "OP", "Obj"]
+        text = (row.result.out_dir / "gabarito.txt").read_text(encoding="utf-8")
+        assert "home.csv (bans e placar final, 1 mapa(s))" in text
+        assert "Mapa 1, placar final: ERROU, programa 6x6, gabarito 7x5 (gabarito: Shopify, 2026-08-31, Bank)" in text
+        assert "Mapa 1, bans: sem conferência (os bans deste mapa estão em branco no gabarito)" in text
+        shown = []
+        monkeypatch.setattr(gui.messagebox, "showinfo", lambda title, message: shown.append(message))
+
+        def marks(widget):
+            found = []
+            for w in widget.winfo_children():
+                if isinstance(w, gui.ttk.Label) and str(w.cget("text")) in ("✔", "✘"):
+                    found.append(w)
+                found += marks(w)
+            return found
+
+        by_column = {int(w.grid_info()["column"]): w for w in marks(row.result_frame)}
+        assert by_column[2].cget("text") == "✔" and by_column[4].cget("text") == "✘"     # W/L certo, placar errado
+        by_column[4].event_generate("<Button-1>")
+        root.update()
+        assert shown and "placar final: ERROU, programa 6x6, gabarito 7x5" in shown[-1]
+        from r6rounds.report import read_sheet
+        last = read_sheet(row.result.out_dir / "planilha.xlsx")[-1]
+        assert (last.score, last.score_check) == ("6x6", "ERROU: gabarito 7x5")
         assert gui._load_config()["kills"] is False        # a escolha fica guardada para a próxima vez
+    finally:
+        root.destroy()
+
+
+def test_copy_buttons_go_below_the_map_when_the_window_is_narrow():
+    """Os botões de copiar ficam na frente do mapa; se não couberem (janela estreita, letra
+    grande), descem para a linha de baixo do mapa em vez de cortar os botões e o W/L."""
+    tk = pytest.importorskip("tkinter")
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        holder = tk.Frame(root, width=2000, height=200)
+        holder.pack()
+        box = gui.ttk.Frame(holder)
+        box.place(x=0, y=0, width=700)
+        tk.Frame(box, width=500, height=10).grid(row=0, column=0)        # o mapa e o W/L dele
+        copy = tk.Frame(box, width=300, height=10)                          # os botões
+        gui.App._place_copy_buttons(box, [(copy, 0)], copy_col=1)
+        root.update()
+        assert (int(copy.grid_info()["row"]), int(copy.grid_info()["column"])) == (1, 0)    # 500 + 300 > 700
+        box.place_configure(width=1200)
+        root.update()
+        assert (int(copy.grid_info()["row"]), int(copy.grid_info()["column"])) == (0, 1)
+        box.place_configure(width=700)
+        root.update()
+        assert int(copy.grid_info()["row"]) == 1
+    finally:
+        root.destroy()
+
+
+def _result_box(app, root, result, width=900):
+    """O quadro de um vídeo nos resultados, com a janela na largura dada e já desenhada."""
+    root.geometry(f"{width}x900")
+    end = time.monotonic() + 0.3
+    while time.monotonic() < end:
+        root.update()
+        time.sleep(0.01)
+    app.show_result(app.rows[0], result)
+    end = time.monotonic() + 0.3
+    while time.monotonic() < end:
+        root.update()
+        time.sleep(0.01)
+    return app.rows[0].result_frame
+
+
+def _copy_frames(gui, box):
+    return [f for f in box.winfo_children() if isinstance(f, gui.ttk.Frame) and any(
+        isinstance(b, gui.ttk.Button) and b.cget("text") == "Copiar W/L" for b in f.winfo_children())]
+
+
+def test_wide_line_below_the_maps_does_not_push_the_copy_buttons(tmp_path, monkeypatch):
+    """O que fica embaixo dos mapas (os botões de abrir com os avisos do "*" e do "?", o aviso dos
+    kills, o da planilha de gabarito não lida) pode ser mais largo que as linhas dos mapas. Os
+    botões de copiar continuam colados no mapa (antes, a largura a mais era repartida entre as
+    colunas, e os botões iam para a direita até sair do quadro)."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    import types
+
+    from test_rounds import _video
+
+    from r6rounds import gui
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        long_note = "kills não lidos nos mapas 1 e 2: " + "a tela do jogador não foi achada no vídeo; " * 4
+        for kills_note, answers_error in ((None, None), (long_note, None), (long_note, long_note)):
+            maps = build_rounds(_video("WLWLWLWLWLWL", "LLWWLLWWLLWW"))
+            maps[0].name, maps[1].name = "Nighthaven Labs", "Bank"
+            maps[0].rounds[0].before_recording = True          # o aviso do "*" na linha dos botões de abrir
+            maps[1].rounds[3].result = "?"                     # e o do "?"
+            result = types.SimpleNamespace(
+                source=VideoSource(path=tmp_path / "x.mp4", title="vs SR - 8/31", date="2026-08-31"), maps=maps,
+                out_dir=tmp_path / "out", checks=[], kills_note=kills_note, answers_error=answers_error)
+            box = _result_box(app, root, result)
+            frames = _copy_frames(gui, box)
+            assert len(frames) == 2
+            copy_col = int(frames[0].grid_info()["column"])
+            assert copy_col > 1 and all(int(f.grid_info()["row"]) in (0, 2) for f in frames)   # na frente do mapa
+            # o fim da última coluna dos mapas: o widget que mais avança antes da coluna dos botões
+            edge = max(w.winfo_x() + w.winfo_width() for w in box.grid_slaves()
+                       if int(w.grid_info()["column"]) < copy_col and int(w.grid_info()["columnspan"]) == 1)
+            for frame in frames:
+                assert frame.winfo_x() == edge + 16, (kills_note, answers_error)
+                assert frame.winfo_x() + frame.winfo_width() <= box.winfo_width()
+            # (e o que fica embaixo é mesmo mais largo que as linhas dos mapas: o caso do defeito)
+            wide = [w for w in box.grid_slaves() if int(w.grid_info()["columnspan"]) > copy_col]
+            assert wide and max(w.winfo_reqwidth() for w in wide) > frames[0].winfo_x() + frames[0].winfo_width()
+    finally:
+        root.destroy()
+
+
+def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
+    """Com as 6 colunas de conferência (W/L, Placar, Bans, Kills, OP, Obj) e um título comprido
+    ("Mapa 1 (Nighthaven Labs) - remake"), a janela na largura mínima (900) cortava a coluna do OP
+    e a do Obj: a do Placar, nova na 0.17.11, empurrava as duas para fora do quadro. As folgas
+    entre as colunas encolhem quando a tabelinha não cabe, e voltam quando a janela alarga. O
+    aviso do "Copiar planilha geral" diz quantas colunas a planilha tem agora (23, não 21)."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    import datetime as dt
+    import types
+
+    from test_rounds import _video
+
+    from r6rounds import answers as A
+    from r6rounds import gui
+    from r6rounds.killfeed import RoundKills
+    from r6rounds.report import WL_COLUMNS, write_outputs
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+
+    def check(number, name):
+        day = dt.date(2026, 8, 31)
+        c = A.MapCheck(number, A.HIT, wl_checked=True)
+        c.key, c.compared = A.AnswerKey("Shopify", day, name, {1: "W"}, rows=12), 1
+        c.bans_checked, c.ban_key, c.ban_mark = True, A.BanKey("Shopify", day, name, ["AZA"] * 12), f"{A.MISS}: Nosso DEF 2"
+        c.score_checked, c.score_key = True, A.BanKey("Shopify", day, name, [""] * 12, score="7x5")
+        c.score_mark, c.score_ours = A.HIT, "7x5"
+        c.kills_checked, c.kill_key = True, A.KillKey("Shopify", day, name)
+        c.kill_marks, c.op_marks, c.obj_marks = {1: A.HIT}, {1: A.MISS}, {1: A.HIT}
+        return c
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        maps = build_rounds(_video("WLWLWLWLWLWL", "LLWWLLWWLLWW"))
+        maps[0].name, maps[1].name, maps[0].remake = "Nighthaven Labs", "Bank", True
+        maps[0].rounds[0].before_recording = True
+        for m in maps:
+            m.rounds[1].kills = RoundKills(kills={"Atom": 1}, died={"GMZ"})
+        source = VideoSource(path=tmp_path / "x.mp4", title="vs SR - 8/31", date="2026-08-31")
+        result = types.SimpleNamespace(source=source, maps=maps, out_dir=tmp_path / "out", kills_note=None,
+                                       answers_error=None, checks=[check(m.number, m.name) for m in maps])
+        box = _result_box(app, root, result, width=1400)
+        heads = [w.cget("text") for w in box.grid_slaves(row=0) if isinstance(w, gui.ttk.Label)]
+        assert sorted(heads) == sorted(["W/L", "Placar", "Bans", "Kills", "OP", "Obj"])
+        separators = [w for w in box.grid_slaves() if isinstance(w, gui.ttk.Separator)]
+
+        def edge():
+            """O fim da última coluna da tabelinha (tudo que ocupa uma coluna só, fora os botões)."""
+            return max(w.winfo_x() + w.winfo_width() for w in box.grid_slaves()
+                       if int(w.grid_info()["columnspan"]) == 1 and not isinstance(w, gui.ttk.Frame))
+
+        def resize(width):
+            root.geometry(f"{width}x900")
+            end = time.monotonic() + 0.3
+            while time.monotonic() < end:
+                root.update()
+                time.sleep(0.01)
+
+        wide = edge()
+        assert {str(w.grid_info()["padx"]) for w in separators} == {"12"}
+        for width in (900, 950, 900):
+            resize(width)
+            assert edge() <= box.winfo_width(), width
+            assert {str(w.grid_info()["padx"]) for w in separators} == {"4"}
+            for frame in _copy_frames(gui, box):                 # e os botões de copiar, embaixo do mapa, inteiros
+                assert int(frame.grid_info()["column"]) == 0
+                assert frame.winfo_x() + frame.winfo_width() <= box.winfo_width()
+        assert edge() < wide
+        resize(1400)                                             # a janela larga volta às folgas de sempre
+        assert edge() == wide and {str(w.grid_info()["padx"]) for w in separators} == {"12"}
+        # "Copiar planilha geral": o aviso diz as colunas que foram copiadas
+        write_outputs(source, maps, app.results_folder() / "sr")
+        app.copy_combined()
+        root.update()
+        copied = root.clipboard_get().split("\n")
+        assert {len(line.split("\t")) for line in copied} == {len(WL_COLUMNS)} == {23}
+        assert f"preenche {len(WL_COLUMNS)} colunas" in app.status.get()
+    finally:
+        root.destroy()
+
+
+def test_tooltip_takes_plain_text_or_a_function():
+    """A dica de um botão de copiar apagado ("Kills não lidos neste mapa") e a do ✔/✘ são um
+    texto; a do botão de tema, uma função. Com o texto, a dica dava erro ao aparecer e ficava
+    um quadrado vazio na tela."""
+    tk = pytest.importorskip("tkinter")
+    import types
+
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        errors = []
+        root.report_callback_exception = lambda *exc: errors.append(exc)
+        app = types.SimpleNamespace(palette=types.SimpleNamespace(dark=False, surface="#222222", fg="#ffffff"))
+        for text, shown in (("Kills não lidos neste mapa", "Kills não lidos neste mapa"),
+                            (lambda: "Modo escuro", "Modo escuro")):
+            button = gui.ttk.Button(root, text="Copiar OPK/OPD")
+            button.pack()
+            button.state(["disabled"])
+            tip = gui.Tooltip(button, text, app)
+            root.update()
+            tip._show()
+            root.update()
+            [label] = tip.tip.winfo_children()
+            assert label.cget("text") == shown
+            tip._hide()
+            assert tip.tip is None
+        assert not errors
     finally:
         root.destroy()
 

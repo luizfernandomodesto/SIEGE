@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 import synth
+from r6rounds.banner import OcrLine
 from r6rounds.layout import LayoutTracker, find_tiles
 from r6rounds.scoreboard import match_map, read_scoreboard
 
@@ -116,6 +117,88 @@ def test_reads_real_round_timeline(reader, name, size, expected):
         img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
     score = read_scoreboard(reader, img)
     assert "".join(score.timeline) == expected
+
+
+# ---------------------------------------------------------------- TAB aberto na fase de bans
+
+def test_tab_aberto_na_fase_de_bans(reader):
+    """M80 10/12, Fortress, live de uma tela só (960x539; o recorte vai da barra de cima ao fim
+    do placar): TAB aberto no "BAN A DEFENDER" do round 7. A barra de cima da fase de bans também
+    diz "YOUR TEAM 3 | 3 ENEMY TEAM", e o OCR lê os dois "YOUR TEAM" com a mesma nota: ficava o
+    primeiro, que não é o do placar, e a tela saía sem leitura."""
+    crop = cv2.imread(os.path.join(DATA, "m80_10_12_tab_na_fase_de_bans_3-3.jpg"))
+    screen = np.zeros((539, 960, 3), np.uint8)
+    screen[78:78 + crop.shape[0], 55:55 + crop.shape[1]] = crop      # de volta no lugar dele na tela
+    score = read_scoreboard(reader, screen)
+    assert (score.us, score.them, score.map_name) == (3, 3, "Fortress")
+    assert (score.cause_results, score.causes, score.side) == ("LLLWWW", "OKKKKK", "DEF")
+
+
+class _Lines:
+    """Leitor de mentira: devolve como linhas do OCR as (texto, x0, y0, x1, y1) dadas."""
+
+    def __init__(self, *lines):
+        self.lines = [OcrLine(np.float32([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]), text, 0.9)
+                      for text, x0, y0, x1, y1 in lines]
+
+    def ocr(self, image):
+        return self.lines
+
+    def recognize(self, image):
+        return "", 0.0
+
+
+def test_dois_your_team_na_tela_vale_o_que_esta_em_cima_do_enemy_team():
+    screen = np.zeros((480, 854, 3), np.uint8)
+    bar = ("YOUR TEAM", 241, 33, 306, 46)                     # barra de cima da fase de bans: sem número embaixo
+    theirs = [("ENEMY TEAM", 94, 250, 180, 264), ("4", 150, 270, 175, 298)]
+    score = read_scoreboard(_Lines(bar, ("YOUR TEAM", 97, 157, 181, 174), ("3", 150, 180, 175, 210), *theirs), screen)
+    assert (score.us, score.them) == (3, 4)
+    # um "YOUR TEAM" com número, mas fora da coluna do "ENEMY TEAM", não é o do placar
+    assert read_scoreboard(_Lines(bar, ("YOUR TEAM", 300, 157, 384, 174), ("3", 353, 180, 378, 210), *theirs),
+                           screen) is None
+    # por esse caminho o 0-0 (fase de bans do round 1) continua sem leitura
+    zeros = [("YOUR TEAM", 97, 157, 181, 174), ("0", 150, 180, 175, 210),
+             ("ENEMY TEAM", 94, 250, 180, 264), ("0", 150, 270, 175, 298)]
+    assert read_scoreboard(_Lines(bar, *zeros), screen) is None
+    assert read_scoreboard(_Lines(*zeros), screen).rounds_played == 0      # sem a barra de cima, lido como sempre
+
+
+def test_par_alternativo_nao_cruza_rotulos():
+    """Pelo caminho novo cada rótulo só forma par com o vizinho dele: um "YOUR TEAM" solto mais acima
+    (vídeo assistido, outro placar na mesma imagem) ou a frase da fase de bans, que o OCR às vezes dá
+    como rótulo, não emprestam um número ao "ENEMY TEAM" do placar. Sem leitura, como sempre foi."""
+    screen = np.zeros((480, 854, 3), np.uint8)
+    bar = ("YOUR TEAM", 241, 33, 306, 46)
+    ours, theirs = ("YOUR TEAM", 97, 157, 181, 174), [("ENEMY TEAM", 94, 250, 180, 264), ("4", 150, 270, 175, 298)]
+    # o número do nosso lado não foi lido; mais acima, na mesma coluna, um rótulo solto com um 7 embaixo
+    loose = [("YOUR TEAM", 100, 33, 176, 46), ("7", 150, 50, 172, 76)]
+    assert read_scoreboard(_Lines(ours, *theirs, *loose), screen) is None
+    # o mesmo com o rótulo do placar nem achado pelo OCR: o solto fica longe demais do "ENEMY TEAM"
+    assert read_scoreboard(_Lines(bar, *loose, *theirs), screen) is None
+    # fase de bans do round 1 (0-0) com a frase lida como rótulo e um número perto dela
+    phrase = [("Selected Operator can't be used until role swap", 20, 100, 250, 112), ("5", 150, 116, 170, 140)]
+    zeros = [ours, ("0", 150, 180, 175, 210), ("ENEMY TEAM", 94, 250, 180, 264), ("0", 150, 270, 175, 298)]
+    assert read_scoreboard(_Lines(bar, *phrase, *zeros), screen) is None
+    # dois placares na mesma imagem, cada um com um número sem ler: não junta o de cima com o de baixo
+    below = [("YOUR TEAM", 97, 317, 181, 334), ("ENEMY TEAM", 94, 380, 180, 394), ("6", 150, 400, 175, 426)]
+    above = [ours, ("3", 150, 180, 175, 210), ("ENEMY TEAM", 94, 220, 180, 234)]
+    assert read_scoreboard(_Lines(*above, *below), screen) is None
+
+
+def test_par_alternativo_nao_leva_a_linha_do_tempo():
+    """Com o TAB por cima da fase de bans a linha do tempo antiga sai errada na maior parte das telas
+    (fundo claro: células a mais, célula na fileira errada) e só a contagem de W e L a seguraria. É ela
+    que passa por cima do banner na montagem dos rounds, então a leitura nova não a leva; a de sempre, sim."""
+    screen = np.zeros((480, 854, 3), np.uint8)
+    screen[132:144, 220:242] = (200, 120, 40)                 # célula do round 1, fileira de cima (nós)
+    screen[150:162, 250:272] = (40, 120, 230)                 # célula do round 2, fileira de baixo (eles)
+    board = [("FORTRESS", 60, 100, 150, 114), ("YOUR TEAM", 97, 157, 181, 174), ("1", 150, 180, 175, 210),
+             ("ENEMY TEAM", 94, 250, 180, 264), ("1", 150, 270, 175, 298)]
+    score = read_scoreboard(_Lines(*board), screen)
+    assert (score.us, score.them, score.map_name, score.timeline) == (1, 1, "Fortress", ["W", "L"])
+    score = read_scoreboard(_Lines(("YOUR TEAM", 241, 33, 306, 46), *board), screen)
+    assert (score.us, score.them, score.map_name, score.timeline) == (1, 1, "Fortress", None)
 
 
 def test_molde_da_causa_estragado_nao_derruba_a_leitura_do_placar(reader, tmp_path, monkeypatch):

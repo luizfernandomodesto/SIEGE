@@ -56,12 +56,26 @@ TITLE_DATE_FIXES = {
 }
 
 
-def _listed_date(table: dict[str, str], folder_or_id: str | None) -> str | None:
+# Rounds com o resultado fixado pelo analista: nesta live, o que vale neste round é esta letra,
+# e não a que o vídeo mostra (e que o programa lê certo). Shopify 6/4, Bank: o vídeo mostra
+# "WON ROUND 12" (8x4) e o resultado que vale, o da planilha do time, é derrota (7x5). Caso
+# isolado: só estas lives e só estes rounds; o mapa é o nome das planilhas ("Labs"). A troca é
+# feita com a análise pronta (``report.apply_round_fixes``): nenhuma decisão dela muda.
+ROUND_FIXES = {
+    "Isws61l1emk": {("Bank", 12): "L"},   # Shopify 6/4
+}
+
+
+def _listed(table: dict, folder_or_id: str | None):
     name = folder_or_id or ""
-    for video_id, date in table.items():
+    for video_id, value in table.items():
         if name == video_id or name.endswith("_" + video_id):
-            return date
+            return value
     return None
+
+
+def _listed_date(table: dict[str, str], folder_or_id: str | None) -> str | None:
+    return _listed(table, folder_or_id)
 
 
 def japan_date(folder_or_id: str | None) -> str | None:
@@ -74,6 +88,12 @@ def fixed_date(folder_or_id: str | None) -> str | None:
     """Data certa de uma live das listas (Japão, ou título com a data errada), pelo id do vídeo
     ou pelo nome da pasta de resultados; None para qualquer outro vídeo."""
     return japan_date(folder_or_id) or _listed_date(TITLE_DATE_FIXES, folder_or_id)
+
+
+def round_fixes(folder_or_id: str | None) -> dict[tuple[str, int], str]:
+    """Os rounds de resultado fixado pelo analista numa live (``ROUND_FIXES``), pelo id do vídeo
+    ou pelo nome da pasta de resultados: {(mapa, round): letra}; vazio para qualquer outro vídeo."""
+    return _listed(ROUND_FIXES, folder_or_id) or {}
 
 
 @dataclass

@@ -264,7 +264,7 @@ def test_sheet_and_combined_sheet_get_the_objective_check(tmp_path):
     import zipfile
 
     from r6rounds.job import JobResult, check_answers
-    from r6rounds.report import SHEET_HEADER, combined_rows, kills_tsv, read_sheet, write_outputs, write_sheet
+    from r6rounds.report import SHEET_HEADER, combined_rows, killfeed_tsv, read_sheet, write_outputs, write_sheet
 
     assert SHEET_HEADER[-2:] == ("Gabarito OP", "Gabarito objetivo")     # por último: as outras não mudam de lugar
     _kill_sheet(tmp_path / "kills.xlsx", objective={1: {"Spiritz"}, 2: {"Atom"}}, chalet_objective={2: {"Kason"}})
@@ -274,7 +274,7 @@ def test_sheet_and_combined_sheet_get_the_objective_check(tmp_path):
         ev.kills.objective = objective
     source = VideoSource(path=tmp_path / "v.mp4", title="faze 5/3", date="2026-05-03")
     out = write_outputs(source, maps, tmp_path / "res" / "faze")
-    paste = kills_tsv(maps)
+    paste = [killfeed_tsv(m) for m in maps]
     result = JobResult(source, maps, out)
     _, _, kill_keys = check_answers(result, str(tmp_path / "kills.xlsx"), log=lambda *_: None)
     text = (out / "gabarito.txt").read_text(encoding="utf-8")
@@ -285,10 +285,10 @@ def test_sheet_and_combined_sheet_get_the_objective_check(tmp_path):
     rows = read_sheet(out / "planilha.xlsx")
     wrong = f"{MISS}: Atom Objetivo, Kason Objetivo"
     assert [r.obj_check for r in rows] == [HIT, wrong, "", "", f"{UNSURE}: Kason"]
-    # as colunas de antes continuam iguais, e o "Copiar kills" não muda com a conferência
+    # as colunas de antes continuam iguais, e o "Copiar Killfeed / objetivos" não muda com a conferência
     assert [(r.kill_check, r.op_check) for r in rows] == [
         (HIT, HIT), (f"{MISS}: Kason Died", MISS), ("", ""), ("", HIT), ("", HIT)]
-    assert kills_tsv(maps) == paste
+    assert [killfeed_tsv(m) for m in maps] == paste
     # no Excel: ACERTOU em verde (3), ERROU em vermelho (4) e as caixinhas erradas em vermelho (6)
     sheet = zipfile.ZipFile(out / "planilha.xlsx").read("xl/worksheets/sheet1.xml").decode()
     styles = {ref: int(style) for ref, style in re.findall(r'<c r="([A-Z]+\d+)"[^>]*? s="(\d+)"', sheet)}

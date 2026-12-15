@@ -25,6 +25,10 @@ de defensores, seja qual for o lado em que começamos (a mesma ordem das colunas
 de bans das planilhas do programa). "-" = não baniu; "?" ou em branco = não
 conferido.
 
+Na mesma tabela (um mapa por linha), a coluna RESULT, se houver, é o gabarito do
+placar final do mapa: "7x5", o nosso time primeiro (a Homepage da planilha do
+analista). O "Placar final" do programa é conferido com ela.
+
 O analista escolhe quantas planilhas quiser; cada aba é reconhecida pelos
 títulos (W/L ou bans), e uma planilha pode ter abas dos dois tipos.
 """
@@ -397,27 +401,62 @@ _BAN_COLUMNS = {
     "date": ("day", "dia", "date", "data", "matchdate"),
     "opponent": ("team", "teamname", "time", "adversario", "oponente", "opponent", "equipe", "vs", "contra"),
     "map": ("map", "mapa", "mapname", "nomedomapa"),
+    # o placar final do mapa ("7x5", o nosso time primeiro): a coluna RESULT da Homepage
+    "score": ("result", "resultado", "resultadofinal", "placar", "placarfinal", "score", "finalscore"),
 }
 _NO_BAN = {"-", "–", "—", "NOBAN", "SEMBAN", "NONE"}
+_SCORE_RE = re.compile(r"(\d{1,2})\s*[xX×:–-]\s*(\d{1,2})")
+
+
+def score_value(text: str) -> str:
+    """Placar final como nas planilhas do programa ("7 X 5" -> "7x5"); "" se não é um placar.
+    "0x0" também dá "": nenhum mapa acaba assim (é a linha do mapa ainda sem os pontos)."""
+    m = _SCORE_RE.fullmatch(str(text or "").strip())
+    if not m or not (int(m.group(1)) or int(m.group(2))):
+        return ""
+    return f"{int(m.group(1))}x{int(m.group(2))}"
+
+
+def blank_score(text: str) -> bool:
+    """Célula do placar final em branco: vazia, ou só com sinais, zeros e o "x" ("0x0", "-", "?",
+    "x": a linha do mapa ainda sem os pontos, ou a marca de quem não tem o placar)."""
+    return not re.sub(r"[\W_]|[xX×0]", "", str(text or ""))
+
+
+def has_scores(ban_keys: list[BanKey]) -> bool:
+    """A tabela tem a coluna do placar final com alguma coisa (um placar, ou o que não foi
+    entendido como placar)? A planilha só de bans não mostra nada do placar."""
+    return any(k.score or k.score_text for k in ban_keys)
 
 
 @dataclass
 class BanKey:
-    """Gabarito dos bans de um mapa (uma linha da planilha de gabarito dos bans)."""
+    """Gabarito de um mapa pela tabela de um mapa por linha (a Homepage do analista): os bans e,
+    se a tabela tem a coluna, o placar final."""
 
     opponent: str
     date: dt.date
     map_name: str
     values: list[str]          # 12 siglas, na ordem das colunas de bans das planilhas; "" ou "?" = não conferido
     position: int = 0
+    score: str = ""            # placar final do mapa, "7x5" (o nosso time primeiro); "" = sem gabarito
+    # o que a célula do placar tem quando está preenchida e não é um placar ("8x7 OT", ou a data em
+    # que a planilha transforma um "7-5" digitado): o mapa fica sem a conferência e diz o que leu
+    score_text: str = ""
 
     @property
     def label(self) -> str:
         return f"{self.opponent or '?'}, {self.date.isoformat()}, {self.map_name}"
 
+    @property
+    def has_bans(self) -> bool:
+        """Algum ban preenchido? (mapa só com o placar final não tem conferência de bans)"""
+        return any(v not in ("", "?") for v in self.values)
+
 
 def _ban_header(row: list[str]) -> dict | None:
-    """Títulos de uma tabela de bans: dia, time, mapa e os títulos com "ban" (``groups``).
+    """Títulos de uma tabela de bans: dia, time, mapa, o placar final (se houver) e os títulos
+    com "ban" (``groups``).
     Tabela com número do round é de um round por linha: as colunas "Ban 1 Nosso"... de lá
     não são o gabarito dos bans (na planilha do analista, ficam com #REF!)."""
     found: dict = {}
@@ -506,8 +545,12 @@ def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
         columns = _ban_columns(header, cols["groups"], [row for row, _, _ in maps])
         for row, date, map_name in maps:
             values = [ban_value(row[j]) if j < len(row) else "" for j in columns]
-            if any(v not in ("", "?") for v in values):
-                keys.append(BanKey(get(row, "opponent"), date, map_name, values, position=len(keys)))
+            cell = get(row, "score")
+            score = score_value(cell)
+            key = BanKey(get(row, "opponent"), date, map_name, values, position=len(keys), score=score,
+                         score_text="" if score or blank_score(cell) else cell)
+            if key.has_bans or key.score:
+                keys.append(key)
     return keys if found else None
 
 
@@ -840,7 +883,8 @@ class AnswerFile:
         if self.keys is not None:
             parts.append(f"W/L, {len(self.keys)} mapa(s)")
         if self.ban_keys is not None:
-            parts.append(f"bans, {len(self.ban_keys)} mapa(s)")
+            scores = " e placar final" if has_scores(self.ban_keys) else ""
+            parts.append(f"bans{scores}, {len(self.ban_keys)} mapa(s)")
         if self.kill_keys is not None:
             parts.append(f"kills e OPK/OPD, {len(self.kill_keys)} mapa(s)")
         return " + ".join(parts)
@@ -1042,35 +1086,71 @@ def combine(files: list[AnswerFile]) -> tuple[list[AnswerKey] | None, list[BanKe
     junto das planilhas antigas deixaria todo mapa com "mais de um gabarito" e nada seria conferido."""
     rank = sorted(range(len(files)), key=lambda i: (not is_sheet_link(files[i].path), -i))
 
-    def merged(get, filled):
+    def merged(get, filled, carry=None):
         lists = [get(f) for f in files]
         if all(x is None for x in lists):
             return None
+
+        def twin(i: int, k, j: int, o) -> bool:
+            """O mesmo mapa da mesma partida em duas planilhas: dia, mapa e time batem, e nenhum
+            dos dois bate melhor com outra linha da planilha do outro (o "LOS" de uma não é o
+            par do "LOS Academy" da outra, se ela também tem o "LOS")."""
+            match = _map_match(k, o)
+            return match >= 2.0 and (match >= 3.0 or not (
+                any(_map_match(k, x) > match for x in lists[j] or [])
+                or any(_map_match(x, o) > match for x in lists[i] or [])))
+
         chosen: list[tuple] = []                       # (planilha, gabarito) que já entraram
+        dropped: list[tuple] = []                      # os que saíram: o mapa veio de outra planilha
         for i in rank:
             for k in lists[i] or []:
-                twins = [(j, o) for j, o in chosen if j != i and _same_map(k, o)]
+                twins = [(j, o) for j, o in chosen if j != i and twin(i, k, j, o)]
                 if any(filled(o) for _, o in twins) or (twins and not filled(k)):
+                    dropped.append((i, k))
                     continue                           # o mapa já veio de uma planilha que vale mais
                 gone = {id(o) for _, o in twins}               # (o das outras estava em branco)
+                dropped += [c for c in chosen if id(c[1]) in gone]
                 chosen = [c for c in chosen if id(c[1]) not in gone]
                 chosen.append((i, k))
         keep = {(i, id(k)) for i, k in chosen}       # (a mesma planilha lida duas vezes traz os mesmos objetos)
-        out = [k for i, x in enumerate(lists) for k in x or [] if (i, id(k)) in keep]
-        return [replace(k, position=n) for n, k in enumerate(out)]
+        out = [(i, k) for i, x in enumerate(lists) for k in x or [] if (i, id(k)) in keep]
+        if carry is not None:
+            dropped.sort(key=lambda c: rank.index(c[0]))
+            out = carry(out, dropped, twin)
+        return [replace(k, position=n) for n, (_, k) in enumerate(out)]
+
+    def with_dropped_scores(out: list[tuple], dropped: list[tuple], twin) -> list[tuple]:
+        """O mapa com os bans numa planilha e o placar final em outra (a linha que saiu acima, em
+        branco nos bans) fica com os dois: o placar de quem saiu vai para a linha que ficou no
+        lugar dela, quando é uma só e está sem placar. Nunca para a linha de um time de nome
+        parecido que tem a sua própria linha, nem para o mapa que já tem o placar em outra linha
+        (ele ficaria com dois)."""
+        for j, o in dropped:
+            if o.score:
+                mates = [n for n, (i, k) in enumerate(out) if i != j and twin(i, k, j, o)]
+                if len(mates) == 1 and not out[mates[0]][1].score:
+                    i, k = out[mates[0]]
+                    out[mates[0]] = (i, replace(k, score=o.score))
+        return out
 
     return (merged(lambda f: f.keys, lambda k: bool(k.results)),
-            merged(lambda f: f.ban_keys, lambda k: any(v and v != "?" for v in k.values)),
+            merged(lambda f: f.ban_keys, lambda k: k.has_bans, with_dropped_scores),
             merged(lambda f: f.kill_keys, lambda k: True))
 
 
-def _same_map(a, b) -> bool:
-    """Dois gabaritos do mesmo mapa da mesma partida (de planilhas diferentes)?"""
+def _map_match(a, b) -> float:
+    """Quanto dois gabaritos são do mesmo mapa da mesma partida: 0 = não são (outro dia, outro
+    mapa ou outro time); 3 = dia, mapa e time iguais; entre os dois, time de nome parecido."""
     if a.date != b.date or a.map_name != b.map_name:
-        return False
+        return 0.0
     if not _plain(a.opponent) or not _plain(b.opponent):
-        return not _plain(a.opponent) and not _plain(b.opponent)
-    return opponent_score(a.opponent, b.opponent) >= 2.0
+        return 3.0 if not _plain(a.opponent) and not _plain(b.opponent) else 0.0
+    return opponent_score(a.opponent, b.opponent)
+
+
+def _same_map(a, b) -> bool:
+    """Dois gabaritos do mesmo mapa da mesma partida?"""
+    return _map_match(a, b) >= 2.0
 
 
 def ban_marks(key: BanKey | None, values) -> tuple[str, list[int], list[str]]:
@@ -1110,6 +1190,20 @@ def ban_wrong_columns(text: str) -> set[int]:
     return {index[_plain(n)] for n in names.split(",") if _plain(n) in index}
 
 
+def score_mark(key: BanKey | None, results: list[str]) -> str:
+    """Confere o placar final de um mapa (``results``: o W, L ou ? de cada round do programa)
+    com o do gabarito (a coluna RESULT da linha do mapa: mesmo dia, mapa e adversário).
+
+    Devolve o texto da coluna "Gabarito placar": "ACERTOU", ou "ERROU: gabarito 7x5"; vazio
+    sem gabarito (mapa não achado ou placar em branco). Round que o programa deixou sem
+    decisão ("7x4 (1 ?)") não fecha com placar nenhum: é erro, como no W/L."""
+    from .report import final_score
+
+    if key is None or not key.score:
+        return ""
+    return HIT if final_score(list(results)) == key.score else f"{MISS}: gabarito {key.score}"
+
+
 # --------------------------------------------------------------------------
 # Comparação (depois da análise)
 # --------------------------------------------------------------------------
@@ -1129,6 +1223,12 @@ class MapCheck:
     ban_mark: str = ""              # coluna "Gabarito bans": ACERTOU / "ERROU: Nosso DEF 2, ..." / ""
     ban_differences: list[str] = field(default_factory=list)
     ban_note: str = ""
+    # Placar final (a coluna RESULT da mesma planilha dos bans), se a planilha tem a coluna
+    score_checked: bool = False
+    score_key: BanKey | None = None  # a linha do mapa com o placar (quase sempre a mesma dos bans)
+    score_mark: str = ""            # coluna "Gabarito placar": ACERTOU / "ERROU: gabarito 7x5" / ""
+    score_ours: str = ""            # o placar final do programa ("7x5"; "7x4 (1 ?)")
+    score_note: str = ""            # por que o placar ficou sem conferência
     # Kills e primeiro duelo (planilha de gabarito dos kills), se ela foi escolhida
     kills_checked: bool = False
     kill_key: KillKey | None = None
@@ -1144,6 +1244,11 @@ class MapCheck:
     @property
     def ban_status(self) -> str | None:
         return self.ban_mark.split(":")[0] if self.ban_mark else None
+
+    @property
+    def score_status(self) -> str | None:
+        """ACERTOU ou ERROU do placar final; None sem gabarito do placar para o mapa."""
+        return self.score_mark.split(":")[0] if self.score_mark else None
 
     @property
     def kill_status(self) -> str | None:
@@ -1179,6 +1284,15 @@ class MapCheck:
                            if self.key and self.key.partial else "")
                 lines.append(f"Mapa {self.map_number}: {self.status} (gabarito: {self.key.label}{partial})")
                 lines += [f"    {d}" for d in self.differences]
+        if self.score_checked:
+            if self.score_status is None:
+                why = self.score_note or "mapa não encontrado na planilha do placar final"
+                lines.append(f"Mapa {self.map_number}, placar final: sem conferência ({why})")
+            else:
+                found = (self.score_ours if self.score_status == HIT
+                         else f"programa {self.score_ours}, gabarito {self.score_key.score}")
+                lines.append(f"Mapa {self.map_number}, placar final: {self.score_status}, {found} "
+                             f"(gabarito: {self.score_key.label})")
         if self.bans_checked:
             if self.ban_status is None:
                 why = self.ban_note or "mapa não encontrado na planilha de bans"
@@ -1223,33 +1337,41 @@ def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, 
     dia de diferença (live depois da meia-noite). Sem adversário no título, vale
     só data + mapa, e só se houver um gabarito possível.
     """
+    rows, note = _find_rows(keys, map_name, date_iso, opponent)
+    return (rows[0], "") if len(rows) == 1 else (None, note)
+
+
+def _find_rows(keys: list, map_name: str | None, date_iso: str | None, opponent: str | None) -> tuple[list, str]:
+    """A procura do ``find_key``: as linhas que valem para o mapa e, sem uma linha só, o motivo.
+    Uma linha: é o gabarito. Mais de uma: empataram (o motivo é "mais de um gabarito"). Nenhuma:
+    o motivo diz o que a planilha tem."""
     if not map_name:
-        return None, "nome do mapa não foi lido"
+        return [], "nome do mapa não foi lido"
     if not date_iso:
-        return None, "data do vídeo desconhecida"
+        return [], "data do vídeo desconhecida"
     date = dt.date.fromisoformat(date_iso)
     target = canonical_map(map_name)
     same_map = [k for k in keys if k.map_name == target]
     on_day = [k for k in same_map if k.date == date]
     if not _plain(opponent):
         if len(on_day) == 1:
-            return on_day[0], ""
+            return on_day, ""
         if not on_day:
-            return None, f"nenhum gabarito de {target} em {date_iso}"
-        return None, f"mais de um gabarito de {target} em {date_iso} e o título não diz o adversário"
+            return [], f"nenhum gabarito de {target} em {date_iso}"
+        return on_day, f"mais de um gabarito de {target} em {date_iso} e o título não diz o adversário"
     for pool, minimum in ((on_day, 0.0), ([k for k in same_map if abs((k.date - date).days) == 1], 2.0)):
         scored = sorted(((opponent_score(opponent, k.opponent), i, k) for i, k in enumerate(pool)),
                         key=lambda x: (-x[0], x[1]))
         scored = [x for x in scored if x[0] > minimum]
         if scored:
-            if len(scored) > 1 and scored[0][0] == scored[1][0]:
-                return None, f"mais de um gabarito de {target} contra {opponent} perto de {date_iso}"
-            return scored[0][2], ""
+            best = [k for score, _, k in scored if score == scored[0][0]]
+            return best, (f"mais de um gabarito de {target} contra {opponent} perto de {date_iso}"
+                          if len(best) > 1 else "")
     others = sorted({k.opponent for k in on_day if k.opponent})
     if others:
-        return None, (f"o gabarito de {target} em {date_iso} é contra {', '.join(others)}, "
-                      f"não contra {opponent} (do título do vídeo)")
-    return None, f"nenhum gabarito de {target} contra {opponent} em {date_iso}" + _maps_nearby(keys, date, opponent)
+        return [], (f"o gabarito de {target} em {date_iso} é contra {', '.join(others)}, "
+                    f"não contra {opponent} (do título do vídeo)")
+    return [], f"nenhum gabarito de {target} contra {opponent} em {date_iso}" + _maps_nearby(keys, date, opponent)
 
 
 def _maps_nearby(keys: list[AnswerKey], date: dt.date, opponent: str) -> str:
@@ -1289,6 +1411,51 @@ def round_objectives(match) -> dict[int, tuple | None]:
     return {n: getattr(getattr(ev, "kills", None), "objective", None) for n, ev in enumerate(match.rounds, start=1)}
 
 
+# Mapa achado na planilha (a linha dele tem os bans, ou o placar final) sem o que conferir
+BLANK_SCORE = "o placar final deste mapa está em branco no gabarito"
+BLANK_BANS = "os bans deste mapa estão em branco no gabarito"
+
+
+def odd_score(text: str) -> str:
+    """O motivo do placar sem conferência quando a célula tem alguma coisa que não é um placar.
+    Só números e sinais ("46208", "05/07/2026", "7:05:00") é o que sobra de um "7-5" ou "7:5"
+    digitado numa célula comum: a planilha guarda uma data ou uma hora."""
+    if re.search(r"[^\W\d_]", text):
+        how = 'escreva só o placar, como em "7x5"'
+    else:
+        how = 'a planilha transforma "7-5" em data e "7:5" em hora; escreva o placar como "7x5"'
+    return f'o placar final deste mapa no gabarito não foi entendido ("{text}"): {how}'
+
+
+def find_map_keys(ban_keys: list[BanKey], map_name: str | None, date_iso: str | None, opponent: str | None
+                  ) -> tuple[BanKey | None, str, BanKey | None, str]:
+    """Os gabaritos de um mapa na tabela de um mapa por linha: (o dos bans, por que não achou, o
+    do placar final, por que não achou).
+
+    Primeiro a linha do mapa na tabela inteira, com a procura do ``find_key`` (dia, mapa e
+    adversário); os bans e o placar final saem DELA. O que ela não tem fica "em branco no
+    gabarito": nunca vem da linha de outro time de nome parecido (o RESULT em branco do "LOS
+    Academy" não é o do "LOS" do mesmo dia e mapa) nem da linha do dia vizinho. O mesmo mapa
+    em duas linhas (dia, mapa e adversário iguais: os bans numa, o placar final na outra): cada
+    um sai da linha que o tem, e a linha só com o placar, que desde a 0.17.11 entra na lista,
+    não deixa os bans da outra com "mais de um gabarito". Duas linhas com a mesma coisa, ou de
+    times diferentes, continuam sendo "mais de um gabarito"; e duas linhas com bans diferentes
+    são dois jogos do mesmo mapa no dia: o placar que só uma delas tem não se sabe de qual
+    jogo é, e também não é conferido."""
+    rows, note = _find_rows(ban_keys, map_name, date_iso, opponent)
+    if any(not _same_map(rows[0], k) for k in rows[1:]):
+        rows = []                                  # empate entre times diferentes: não se sabe qual é o do vídeo
+    with_bans = [k for k in rows if k.has_bans]
+    with_score = [k for k in rows if k.score]
+    two_games = any(k.values != with_bans[0].values for k in with_bans[1:])
+    ban = with_bans[0] if len(with_bans) == 1 else None
+    score = with_score[0] if len(with_score) == 1 and not two_games else None
+    odd = next((k.score_text for k in rows if k.score_text), "")
+    why_ban = "" if ban else BLANK_BANS if rows and not with_bans else note
+    why_score = "" if score else (odd_score(odd) if odd else BLANK_SCORE) if rows and not with_score else note
+    return ban, why_ban, score, why_score
+
+
 # Objetivo sem conferência num mapa com os kills lidos: os dois motivos
 OBJ_NOT_IN_KEY = "nenhum Objetivo marcado no gabarito deste mapa"
 OBJ_NOT_READ = "o Objetivo não foi lido nesta análise"
@@ -1310,9 +1477,10 @@ def objective_check(key: KillKey | None, rounds: dict[int, object]) -> tuple[dic
 def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] | None = None,
             kill_keys: list[KillKey] | None = None, kills_note: str | None = None) -> list[MapCheck]:
     """Confere cada mapa do vídeo com o gabarito da mesma partida (data + mapa; adversário desempata):
-    o W/L com ``keys``, os bans com ``ban_keys`` e os kills, o primeiro duelo e o Objetivo com
-    ``kill_keys`` (None = planilha não escolhida). ``kills_note``: por que a análise não leu os kills."""
-    from .report import opponent_name
+    o W/L com ``keys``, os bans e o placar final com ``ban_keys`` e os kills, o primeiro duelo e o
+    Objetivo com ``kill_keys`` (None = planilha não escolhida). ``kills_note``: por que a análise
+    não leu os kills."""
+    from .report import final_score, opponent_name
 
     opponent = opponent_name(source.title) if source is not None else ""
     date_iso = source.date if source is not None else None
@@ -1333,12 +1501,18 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
                 check = MapCheck(match.number, MISS if diffs else HIT, key, len(key.results), diffs)
         if ban_keys is not None:
             check.bans_checked = True
-            check.ban_key, check.ban_note = find_key(ban_keys, match.name, date_iso, opponent)
+            # (a planilha só de bans, sem a coluna do placar final, não mostra nada do placar)
+            check.score_checked = has_scores(ban_keys)
+            check.ban_key, check.ban_note, check.score_key, check.score_note = find_map_keys(
+                ban_keys, match.name, date_iso, opponent)
             if check.ban_key is not None:
                 if match.bans is None:
                     check.ban_note = "os bans não foram lidos nesta análise"
                 else:
                     check.ban_mark, _, check.ban_differences = ban_marks(check.ban_key, match.bans.sheet_values())
+            if check.score_key is not None:
+                results = [ev.result for ev in match.rounds]
+                check.score_mark, check.score_ours = score_mark(check.score_key, results), final_score(results)
         if kill_keys is not None:
             check.kills_checked = True
             check.kill_key, check.kill_note = find_key(kill_keys, match.name, date_iso, opponent)

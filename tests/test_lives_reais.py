@@ -165,6 +165,15 @@ def test_add_live_from_the_zip_the_analyst_sends(tmp_path, monkeypatch):
     wrong = add_live.main([str(tmp_path / "5F_6_8.zip"), "errado", "--certo", "Lair=LLLLLLLLLLLL"])
     with pytest.raises(AssertionError):
         test_confirmed_live_from_its_readings(wrong)
+    # o mapa pode vir como o analista escreve na planilha ("Labs" é o "Nighthaven Labs" do jogo,
+    # "Covil" o Lair): o caso gravado é o mesmo
+    alias = add_live.main([str(tmp_path / "5F_6_8.zip"), "apelido", "--certo", "covil=LLLLLLLLLLLL",
+                           "--fora-do-vod", "Café=1"])
+    assert readings.load(alias)["conferido"] == [
+        {"nome": "Kafe", "resultado": truth[0], "fora_do_vod": [1]},
+        {"nome": "Lair", "resultado": "LLLLLLLLLLLL", "fora_do_vod": []}]
+    with pytest.raises(SystemExit, match="mapa 'Labs' não encontrado"):
+        add_live.main([str(tmp_path / "5F_6_8.zip"), "nao_tem", "--certo", "Labs=LLLLLLLLLLLL"])
     # mapa que não existiu sai do conferido (e o teste cobra que ele não apareça);
     # round sem leitura fica só anotado
     fake = add_live.main([str(tmp_path / "5F_6_8.zip"), "falso", "--mapa-falso", "1",

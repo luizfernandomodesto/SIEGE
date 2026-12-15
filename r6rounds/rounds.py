@@ -421,6 +421,9 @@ class RoundEvent:
     # ``side_weak`` = menos de ``SIDE_MIN_VOTES`` placares leram esse lado.
     cause_weak: bool = False
     side_weak: bool = False
+    # Round de resultado fixado pelo analista para a live (``video.ROUND_FIXES``): a letra que o
+    # vídeo mostrou; ``result`` passa a ser a que vale. None = round normal (quase todos).
+    fixed_from: str | None = None
 
     @property
     def main_text(self) -> str:
@@ -819,14 +822,93 @@ def apply_timeline(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds:
 # vezes na grade em 1080p, 10% no placar de depois do round 1; dois iguais, 0,1 a 0,2%).
 SIDE_MIN_VOTES = 2
 
+# Placar com até este número de células (o de depois dos rounds 1, 2 e 3): o ícone sai
+# trocado muito mais que nos outros, conferida a grade ou não. Nas 15 análises de dezembro
+# com ícone, das células em que o round teve decisão firme, 33 de 90 nos placares de 1 a 3
+# células tinham outro ícone (32 vezes o losango onde os placares maiores leram a mira; 10
+# de 28 nos de grade conferida, 1-1, 2-1...), e nenhuma de 1292 nos de 4 a 12 células.
+SMALL_GRID = 3
+
+
+# Placar de jogo recriado sem o remake visto (``_recreated_from``): quantas células, no mínimo,
+# têm que bater com os rounds depois dos rounds refeitos (no Shopify 6/4 Bank, 4 a 8 células
+# depois de 3 refeitos; um placar de outro jogo bate por acaso em 2).
+RECREATED_MIN_TAIL = 3
+# ... de quantos momentos do jogo (placares com números de células diferentes) tem que sair a
+# mesma primeira célula que vale (no Shopify 6/4 Bank, 3: os placares de 7, 10 e 11 células). Um
+# placar sozinho que bate por acaso (o de outro jogo, uma grade com o espaçamento errado) não
+# vota, nem o mesmo placar lido várias vezes.
+RECREATED_MIN_BOARDS = 2
+# ... e até quantas colunas de deslocamento são conferidas (``_shifted``).
+RECREATED_MAX_SHIFT = 3
+
+
+def _shifted(cells: str, results: list[str | None], lo: int) -> bool:
+    """As células conferidas (de ``lo`` em diante) são os próprios rounds, lidos 1 a
+    ``RECREATED_MAX_SHIFT`` colunas antes ou depois? Onde o round da comparação não tem
+    decisão, a célula não desmente o deslocamento (um "?" esconde a troca de resultado)."""
+    n = len(cells)
+    for k in range(1, RECREATED_MAX_SHIFT + 1):
+        early = [(cells[j], results[j - k]) for j in range(lo + k, n)]
+        late = [(cells[j], results[j + k]) for j in range(lo, n - k)]
+        for pairs in (early, late):
+            decided = [(c, r) for c, r in pairs if r in (WIN, LOSS)]
+            if decided and all(c == r for c, r in decided):
+                return True
+    return False
+
+
+def _recreated_from(cells: str, results: list[str | None], lo: int, end: int) -> int | None:
+    """Placar de um jogo recriado sem o remake ter sido visto: as células ``lo`` a
+    ``end - 1`` (até a última que não bate com o round dela) são rounds refeitos às
+    pressas e as de ``end`` em diante, os rounds jogados. Devolve ``end`` (a primeira
+    célula que vale) quando: os rounds refeitos dão o mesmo placar dos jogados (o placar
+    foi recriado; todos decididos), e as células de ``end`` em diante batem todas com os
+    rounds (todos decididos: um "?" não confere nada), têm W e L e são pelo menos
+    ``RECREATED_MIN_TAIL`` e pelo menos tantas quanto as refeitas; e as células não são os
+    próprios rounds deslocados (``_shifted``).
+
+    Um placar deslocado uma coluna só bate com os rounds onde o resultado se repete de um
+    round para o outro: as células que batem depois da última errada são todas W ou todas
+    L, e ele continua torto (None), como o do JJ 12/11 Labs. Deslocado duas colunas num fim
+    de mapa que alterna W e L (rounds LLLWLWLWLW, células LWLLLWLWLW), ou uma coluna com um
+    round sem decisão escondendo a troca de resultado, as células de depois da última
+    errada batem todas e têm W e L: quem barra é o ``_shifted``, e o placar continua torto.
+    O de outro jogo do mesmo mapa pode bater por acaso no fim (um 3-3 LLWWLW contra rounds
+    WLWLLW: 2-2 nas 4 primeiras e as 2 últimas iguais); com poucas células assim, continua
+    torto, e com mais só vota se um placar de outro momento do jogo der a mesma primeira
+    célula (``RECREATED_MIN_BOARDS``, conferido no ``apply_causes``).
+
+    Limite conhecido: os rounds refeitos só aparecem onde o W/L deles difere do dos jogados.
+    Refeitos na mesma ordem (WLL -> WLL, ou qualquer 1-0, 2-0, 0-3), o placar não mostra o
+    remake; com o fim igual (WLL -> LWL), ``end`` para na última célula diferente e a
+    refeita que bate depois dela vota com o ícone do round refeito."""
+    prefix = results[lo:end]
+    if any(r not in (WIN, LOSS) for r in prefix):
+        return None
+    if Counter(cells[lo:end]) != Counter(prefix):
+        return None
+    played = results[end:len(cells)]
+    if any(r not in (WIN, LOSS) for r in played):
+        return None
+    tail = cells[end:]
+    if len(tail) < max(RECREATED_MIN_TAIL, len(prefix)) or not {WIN, LOSS} <= set(tail):
+        return None
+    if _shifted(cells, results, lo):
+        return None
+    return end
+
 
 def _grid_checked(obs: ScoreObs) -> bool:
     """A grade dessa leitura foi conferida pelo W/L das células? Só quando há round ganho
     E round perdido: com as células todas iguais (todo placar de depois do round 1, um
     2-0, um 0-3...) qualquer coluna dentro da faixa colorida fecha com o placar, e a grade
     sai com o espaçamento errado sem ser descartada. Medido nas 699 leituras do estudo
-    (moldes sem o vídeo testado): ícone errado em 10 de 370 células lidas (2,7%) nos
-    placares de células iguais e em 3 de 3309 (0,09%) nos outros; em 720p, 4,9% e 0,13%."""
+    (moldes sem o vídeo testado), até a 0.17.10: ícone errado em 10 de 370 células lidas
+    (2,7%) nos placares de células iguais e em 3 de 3309 (0,09%) nos outros; em 720p, 4,9% e
+    0,13%. Na 0.17.11 ``scoreboard.timeline_grid`` passou a conferir o espaçamento desses
+    placares pelas marcas das colunas (0 de 432 células erradas no estudo, no tamanho da
+    grade); o voto deles continua fraco."""
     return WIN in (obs.cause_results or "") and LOSS in (obs.cause_results or "")
 
 
@@ -842,13 +924,62 @@ def apply_causes(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds: i
     ``cause.for_decision``): a causa precisa de pelo menos um placar com a grade conferida
     (``_grid_checked``) entre os que votaram nela; o lado, de ``SIDE_MIN_VOTES`` placares.
 
-    Um placar só vota num round se a célula dele tem o resultado do round (uma
-    grade lida torta não vota). Depois de um remake com o placar recriado as
-    células dos rounds antigos são de rounds refeitos às pressas: como em
-    ``apply_timeline``, ``replayed_from=(N, t)`` faz as leituras a partir de ``t``
-    valerem só para os rounds N em diante.
+    Um placar só vota se TODAS as células dele têm o resultado do round delas (uma
+    grade lida torta não vota em round nenhum, nem no lado): no JJ 12/11 Labs um
+    placar 6-5 saiu deslocado uma coluna (células WLWWLLWLLWW onde os rounds foram
+    LWWLLWLLWWW); a célula do round 11 mostrava o ícone do round 10, o losango do
+    plant do GMZ, e o W dela batia com o do round 11: sozinho, esse placar dava um
+    plant nosso num round que acabou na eliminação. Deslocada uma coluna, a grade
+    com W e L erra o resultado de alguma célula (onde o resultado muda de um round
+    para o outro), desde que os rounds em volta estejam decididos; o placar de outro
+    jogo do mesmo mapa (antes de um remake) também, se os resultados dele não forem
+    os mesmos. Deslocada duas colunas num mapa que alterna W e L, passa.
+    Depois de um remake com o placar recriado as células dos rounds antigos são de
+    rounds refeitos às pressas: como em ``apply_timeline``, ``replayed_from=(N, t)``
+    faz as leituras a partir de ``t`` valerem só para os rounds N em diante (e só
+    essas células são conferidas); nas de antes de ``t`` conferem-se os rounds até
+    o N-1. O remake recriado que passou sem ser visto (sem lobby no vídeo) aparece no
+    próprio placar (``_recreated_from``): no Shopify 6/4 Bank, depois de W e WL, os
+    placares passaram a mostrar LLWWWWLWWWL onde os rounds foram WLLWWWLWWWL: os
+    rounds 1 a 3 refeitos às pressas (LLW, o mesmo 1-2 de WLL) e, do 4 em diante,
+    célula a célula os rounds jogados. Nesses placares votam só as células do round 4
+    em diante; antes da 0.17.11 as células refeitas que batiam votavam (o round 2
+    ganhava o ícone de um round refeito), e na primeira versão da regra acima o placar
+    inteiro saía, e com ele a causa e o lado do mapa todo. Um placar sozinho não basta
+    para dizer que o jogo foi recriado: a mesma primeira célula, com o mesmo começo refeito
+    antes dela (num jogo recriado ele não muda de um placar para o outro), tem que sair de
+    placares de ``RECREATED_MIN_BOARDS`` momentos do jogo (números de células diferentes).
     O lado vem dos rótulos de cada metade (a troca é depois do round 6, como no placar)."""
-    readings = [o for o in scores if o.causes and o.cause_results and len(o.causes) == len(o.cause_results)]
+    def first_cell(o: ScoreObs) -> tuple[int | None, str | None]:
+        """A primeira célula de ``o`` que vale para os rounds (índice a partir de 0; None se
+        o placar está torto e não vota em nada) e, quando ela saiu do ``_recreated_from``, o
+        começo refeito que o placar mostra (as células de antes dela; None nos outros placares)."""
+        lo, hi = 0, min(len(o.cause_results), len(rounds))
+        if replayed_from:
+            if o.t >= replayed_from[1]:
+                lo = replayed_from[0] - 1
+            else:
+                hi = min(hi, replayed_from[0] - 1)
+        wrong = [k for k in range(lo, hi)
+                 if rounds[k].result in (WIN, LOSS) and o.cause_results[k] != rounds[k].result]
+        if not wrong:
+            return lo, None
+        cell = _recreated_from(o.cause_results[:hi], [ev.result for ev in rounds[:hi]], lo, wrong[-1] + 1)
+        return cell, o.cause_results[lo:cell] if cell is not None else ""
+
+    found = {id(o): (*first_cell(o), len(o.cause_results)) for o in scores if o.cause_results}
+    # jogo recriado: só com placares de momentos diferentes do jogo dando a mesma primeira célula
+    # e mostrando o mesmo começo refeito (dois placares com começos diferentes se desmentem)
+    moments: dict[tuple[int, str], set[int]] = defaultdict(set)
+    for cell, begin, size in found.values():
+        if cell is not None and begin is not None:
+            moments[cell, begin].add(size)
+    start = {key: None if cell is not None and begin is not None
+             and len(moments[cell, begin]) < RECREATED_MIN_BOARDS else cell
+             for key, (cell, begin, _) in found.items()}
+    crooked = {key for key, cell in start.items() if cell is None}
+    readings = [o for o in scores if o.causes and o.cause_results and len(o.causes) == len(o.cause_results)
+                and id(o) not in crooked]
     for idx, ev in enumerate(rounds[:max_rounds]):
         n = idx + 1
         if ev.result not in (WIN, LOSS):
@@ -856,15 +987,25 @@ def apply_causes(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds: i
         voters = [
             o for o in readings
             if len(o.causes) >= n and o.cause_results[n - 1] == ev.result and o.causes[n - 1] in CAUSE_LETTERS
+            and n - 1 >= start[id(o)]
             and not (replayed_from and o.t >= replayed_from[1] and n < replayed_from[0])]
+        # com algum placar de grade conferida votando no round, só eles votam: o de células
+        # todas iguais erra o ícone muito mais (no DZ 7/12 Bank os placares 1-0, 2-0 e 3-0
+        # leram losango nos rounds 1 e 2, e o 6-1, conferido, mira)
+        voters = [o for o in voters if _grid_checked(o)] or voters
+        # e, com algum placar de mais de SMALL_GRID células votando, só eles votam (no JJ 9/12
+        # Bank três placares conferidos, 1-1, 1-1 e 1-2, leram losango no round 2 e os quatro
+        # de 5 células ou mais, mira: 4 a 3)
+        voters = [o for o in voters if len(o.causes) > SMALL_GRID] or voters
         votes = Counter(o.causes[n - 1] for o in voters)
         if not votes:
             continue
         (letter, count), total = votes.most_common(1)[0], sum(votes.values())
         if count * 2 > total:          # empate não decide
             ev.cause, ev.cause_votes = CAUSE_LETTERS[letter], (count, total)
-            ev.cause_weak = not any(o.causes[n - 1] == letter and _grid_checked(o) for o in voters)
-    sides = Counter(o.side for o in scores if o.side)
+            ev.cause_weak = not any(o.causes[n - 1] == letter and _grid_checked(o)
+                                    and len(o.causes) > SMALL_GRID for o in voters)
+    sides = Counter(o.side for o in scores if o.side and id(o) not in crooked)
     if not sides:
         return
     side_weak = max(sides.values()) < SIDE_MIN_VOTES    # o lado aparece, mas não decide

@@ -111,6 +111,17 @@ DEVICE_KEEP = 0.50                     # gravado a partir disso (para refazer a 
 DEVICE_MIN = 0.65
 DEVICE_LOOK_S = 25.0                   # quadros olhados antes do fim do round (desativar leva ~7 s)
 DEVICE_MIN_FRAMES = 2
+# Quem desativa visto por quem já morreu: a nota do aparelho muda de tela para tela (não se sabe
+# por quê), não com quem o segura. No SSG 6/16 Labs round 6 e no M80 6/15 Labs round 5 a tela do
+# Spiritz, que desativava, ficou em 0,55 a 0,63, abaixo de ``DEVICE_MIN``, e as de dois mortos que
+# o assistiam em 0,65 a 0,69. Vale se os quadros da tela do vivo (a partir de ``DEVICE_KEEP``) caem
+# junto dos quadros fortes das telas dos mortos
+WATCHED_NEAR_S = 1.0                   # ... a até 1 s de um deles
+WATCHED_MIN_FRAMES = 6                 # ... em 6 quadros ou mais (3 s dos 7 s de desativar)
+# ... e só nos últimos segundos do round: a desativação que ganha o round acaba nele. O aparelho de
+# antes disso é de uma tentativa largada (no mesmo Labs round 6 o Atom ficou com ele de 19 a 14 s
+# antes do fim, e morreu): se quem tentou e largou continua vivo e outro desativa, o nome não é dele
+WATCHED_LOOK_S = DEFUSE_S + 2.0
 # Dono de cada tela (``owners_by_death``): na barra de cima, o ícone do dono da tela (o mais à
 # direita do nosso time, ao lado do placar) fica claro enquanto ele está vivo e escurece no
 # quadro em que ele morre, até o fim do round (e a barra some da tela dele por 1 a 3 s). A tela
@@ -610,7 +621,9 @@ def owners_by_death(windows, series: dict[int, tuple[np.ndarray, ...]]) -> dict[
 def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: float, hi: float,
             dead_tiles: set[int] | frozenset = frozenset()) -> str | None:
     """Quem desativou, entre os vivos: o único vivo, ou o dono da tela que mostrou o aparelho em
-    mais quadros (pelo menos ``DEVICE_MIN_FRAMES``) nos ``DEVICE_LOOK_S`` antes do fim do round.
+    mais quadros (pelo menos ``DEVICE_MIN_FRAMES``) nos ``DEVICE_LOOK_S`` antes do fim do round;
+    se nenhuma tela de vivo mostrou o aparelho forte, o jogador que os mortos assistem
+    (``_watched_defuser``).
     Não contam as telas de ``dead_tiles`` (dono morto, assistindo outro) nem as de dono morto no
     kill feed; a tela sem dono conhecido conta, e se for a de mais quadros não dá para saber
     (senão quem só assiste levaria o desarme). None se não deu para saber (empate, tela do
@@ -627,9 +640,48 @@ def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: 
         if start <= t <= hi and score >= DEVICE_MIN and tile not in dead_tiles and (who is None or who in alive):
             frames.setdefault(tile, set()).add(t)
     ranked = sorted(((len(ts), tile) for tile, ts in frames.items()), reverse=True)
-    if not ranked or ranked[0][0] < DEVICE_MIN_FRAMES or (len(ranked) > 1 and ranked[1][0] == ranked[0][0]):
+    if ranked and ranked[0][0] >= DEVICE_MIN_FRAMES:
+        if len(ranked) > 1 and ranked[1][0] == ranked[0][0]:
+            return None
+        return owners.get(ranked[0][1])
+    return _watched_defuser(alive, devices, owners, start, hi, dead_tiles)
+
+
+def _watched_defuser(alive: list[str], devices: list, owners: dict[int, str], start: float, hi: float,
+                     dead_tiles: set[int] | frozenset) -> str | None:
+    """Quem desativou, quando nenhuma tela de jogador vivo mostra o aparelho forte: quem já morreu
+    assiste quem desativa, e a tela dele mostra o aparelho forte (``DEVICE_MIN``) nos mesmos
+    segundos em que a tela do próprio jogador o mostra mais fraco (de ``DEVICE_KEEP`` para cima).
+    No SSG 6/16 Labs round 6 (2 vivos: Spiritz e GMZ) a tela do Spiritz ficou em 0,55 a 0,63 nos 12
+    quadros do fim, as do Hotancold e do Kason (mortos) passaram de 0,65 e a do GMZ não mostrou
+    nada: foi o Spiritz (o analista conferiu). Só vale com a tela de todos os vivos conhecida, com
+    um só deles com o aparelho ali (``WATCHED_MIN_FRAMES`` quadros) e nenhuma tela sem dono com
+    ele; senão None. Só contam os ``WATCHED_LOOK_S`` antes do fim do round (os quadros fortes e os
+    fracos): o que vem antes é tentativa largada, de quem pode nem ter sido quem desativou."""
+    def watching(tile: int) -> bool:
+        return tile in dead_tiles or (tile in owners and owners[tile] not in alive)
+
+    start = max(start, hi - WATCHED_LOOK_S)
+    strong = sorted({t for t, tile, score in devices
+                     if start <= t <= hi and score >= DEVICE_MIN and watching(int(tile))})
+    if len(strong) < DEVICE_MIN_FRAMES:
         return None
-    return owners.get(ranked[0][1])
+    seen: dict[int, set] = {}
+    for t, tile, _ in devices:
+        tile = int(tile)
+        if start <= t <= hi and not watching(tile) and any(abs(t - s) <= WATCHED_NEAR_S + 1e-6 for s in strong):
+            seen.setdefault(tile, set()).add(t)
+    count: dict[str | None, int] = {}
+    for tile, ts in seen.items():
+        who = owners.get(tile)
+        count[who] = count.get(who, 0) + len(ts)
+    tiles_of = {who for tile, who in owners.items() if tile not in dead_tiles}
+    if count.get(None, 0) >= DEVICE_MIN_FRAMES or any(w not in tiles_of for w in alive):
+        return None
+    shown = [w for w in alive if count.get(w, 0) >= DEVICE_MIN_FRAMES]
+    if len(shown) != 1 or count[shown[0]] < WATCHED_MIN_FRAMES:
+        return None
+    return shown[0]
 
 
 def device_seen(devices: list | None, lo: float, hi: float) -> bool:

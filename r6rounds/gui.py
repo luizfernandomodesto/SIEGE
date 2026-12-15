@@ -501,15 +501,15 @@ class App:
         open_path(path)
 
     def copy_combined(self) -> None:
-        from .report import combined_tsv
+        from .report import WL_COLUMNS, combined_tsv
 
         text = combined_tsv(self.results_folder(), *self._keys())
         if not text:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
             return
         self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
-                        "planilha (Ctrl+V), preenche 21 colunas (as 8 de sempre, os 12 bans e o "
-                        "Gabarito bans).")
+                        f"planilha (Ctrl+V), preenche {len(WL_COLUMNS)} colunas (de Adversário a Gabarito bans, "
+                        "como na planilha geral).")
 
     def _answers_ready(self) -> bool:
         """Antes de começar a fila: as planilhas de gabarito escolhidas ainda estão lá?
@@ -587,7 +587,8 @@ class App:
                                  "precisam ser de um gabarito de W/L (Team Name, Round Number, Mapa, W OR L, Date) "
                                  "ou de bans (DAY, TEAM, MAP e, a partir da primeira coluna com \"BANS\" no "
                                  "título, os 12 bans: nossos de defesa, deles de ataque, nossos de ataque, deles "
-                                 "de defesa) ou de kills (Map, Date e Kills e Died de cada jogador: Atom Kills, "
+                                 "de defesa; com a coluna RESULT, o placar final do mapa também é conferido) "
+                                 "ou de kills (Map, Date e Kills e Died de cada jogador: Atom Kills, "
                                  "Atom Died, GMZ Kills...; Nome e OPK OR OPD para o primeiro duelo).")
                 continue
             if found.note:
@@ -1176,7 +1177,7 @@ class App:
                                                                                 pady=(2, 0))
 
     def show_result(self, row: QueueRow, result) -> None:
-        from .report import SHEET_FILE, kills_tsv, names_tsv, score_line, sheet_text, sheet_tsv
+        from .report import SHEET_FILE, score_line
 
         if self.results_hint is not None:
             self.results_hint.destroy()
@@ -1186,7 +1187,6 @@ class App:
         position = self.rows.index(row) + 1
         box = ttk.LabelFrame(self.results, text=f"Vídeo {position}: {result.source.title}", padding=(10, 6))
         box.grid(row=row.id, column=0, sticky="ew", pady=(0, 8))
-        box.columnconfigure(1, weight=1)
         row.result_frame = box
         if not result.maps:
             ttk.Label(box, text="Nenhum round encontrado. Confira o link/trecho do vídeo.", style="Miss.TLabel").grid(
@@ -1196,80 +1196,85 @@ class App:
         # uma coluna para o W/L, uma para os bans e, com a planilha de kills, uma para os
         # kills e outra para o primeiro duelo (OPK/OPD), com ✔ (acertou) ou ✘ (errou); e, nos
         # vídeos com algum mapa de Objetivo marcado no gabarito, a do Objetivo (quem plantou ou
-        # desativou; "?" = o programa não sabe de quem foi em nenhum round conferido).
+        # desativou; "?" = o programa não sabe de quem foi em nenhum round conferido). Com o
+        # placar final de algum mapa no gabarito (a coluna RESULT da planilha), a do Placar.
         with_obj = any(c.obj_status is not None for c in checks.values())
         with_kills = with_obj or any(c.kill_status is not None or c.op_status is not None for c in checks.values())
-        checked = with_kills or any(c.status is not None or c.ban_status is not None for c in checks.values())
+        with_score = any(c.score_status is not None for c in checks.values())
+        checked = with_kills or with_score or any(c.status is not None or c.ban_status is not None
+                                                  for c in checks.values())
         first = 1 if checked and result.maps else 0
-        columns = ([(2, "W/L"), (4, "Bans")] + ([(6, "Kills"), (8, "OP")] if with_kills else [])
-                   + ([(10, "Obj")] if with_obj else []))
+        columns = ([(2, "W/L")] + ([(4, "Placar")] if with_score else []) + [(6, "Bans")]
+                   + ([(8, "Kills"), (10, "OP")] if with_kills else []) + ([(12, "Obj")] if with_obj else []))
         copy_col = columns[-1][0] + 1
+        box.columnconfigure(copy_col + 1, weight=1)       # a sobra fica à direita de tudo
+        # Cada mapa ocupa duas linhas da grade: a dele e, embaixo, a dos botões de copiar quando a
+        # janela é estreita demais para eles caberem na frente do mapa (``_place_copy_buttons``).
+        map_rows = [first + 2 * i for i in range(len(result.maps))]
+        # (widget, folga normal, folga apertada): as folgas entre as colunas, que encolhem quando nem
+        # com os botões embaixo a tabelinha cabe no quadro (``_place_copy_buttons``)
+        spacing: list[tuple] = []
+
+        def spaced(widget, normal, tight, **grid):
+            widget.grid(padx=normal, **grid)
+            spacing.append((widget, normal, tight))
+
         if first:
             for column, head in columns:
-                ttk.Label(box, text=head, style="Head.TLabel").grid(row=0, column=column,
-                                                                    padx=(16, 0) if column == 2 else 0)
-                if column > 2:
-                    ttk.Separator(box, orient="vertical").grid(row=0, column=column - 1, rowspan=len(result.maps) + 1,
-                                                               sticky="ns", padx=12)
-        for r, match in enumerate(result.maps, start=first):
+                label = ttk.Label(box, text=head, style="Head.TLabel")
+                if column == 2:
+                    spaced(label, (16, 0), (6, 0), row=0, column=column)
+                else:
+                    label.grid(row=0, column=column)
+                    # um pedaço por linha (o título e cada mapa): os botões que descem não cruzam a linha
+                    for r in [0] + map_rows:
+                        spaced(ttk.Separator(box, orient="vertical"), 12, 4, row=r, column=column - 1, sticky="ns")
+        video_kills = any(ev.kills is not None for m in result.maps for ev in m.rounds)
+        copy_frames = []
+        for r, match in zip(map_rows, result.maps):
             title = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
             if match.remake:
                 title += " - remake"
-            ttk.Label(box, text=title, style="Map.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 16), pady=2)
-            # "*" = round antes do começo da gravação (vai como "NOT IN THE VOD" ao copiar)
+            spaced(ttk.Label(box, text=title, style="Map.TLabel"), (0, 16), (0, 8), row=r, column=0, sticky="w", pady=2)
+            # "*" = round antes do começo da gravação (vai como "NOT IN THE VOD" no Copiar W/L)
             letters = " ".join(ev.result + ("*" if ev.before_recording else "") for ev in match.rounds)
             ttk.Label(box, text=f"{score_line(match)}    {letters}", font=("Consolas", 10)).grid(
                 row=r, column=1, sticky="w")
             if first:
                 check = checks.get(match.number)
-                statuses = {2: check and check.status, 4: check and check.ban_status,
-                            6: check and check.kill_status, 8: check and check.op_status,
-                            10: check and check.obj_status}
+                statuses = {2: check and check.status, 4: check and check.score_status,
+                            6: check and check.ban_status, 8: check and check.kill_status,
+                            10: check and check.op_status, 12: check and check.obj_status}
                 for column, _ in columns:
-                    self._check_mark(box, statuses[column], check).grid(row=r, column=column,
-                                                                       padx=(16, 0) if column == 2 else 0)
-            ttk.Button(box, text="Copiar", command=lambda m=match: self.copy(sheet_text(m))
-                       ).grid(row=r, column=copy_col, padx=(16, 0), pady=2)
+                    mark = self._check_mark(box, statuses[column], check)
+                    if column == 2:
+                        spaced(mark, (16, 0), (6, 0), row=r, column=column)
+                    else:
+                        mark.grid(row=r, column=column)
+            # na frente do mapa, os botões de copiar as colunas dele
+            copy_frames.append((self._copy_buttons(box, match, result.source, video_kills), r))
+        if copy_frames:
+            self._place_copy_buttons(box, copy_frames, copy_col, spacing)
         # linha logo abaixo dos mapas (sem mapa, abaixo do aviso de nenhum round: na mesma linha, os
         # botões cobriam o aviso e sobrava só "do vídeo.")
-        below = len(result.maps) + first if result.maps else 1
+        below = map_rows[-1] + 2 if result.maps else 1
+        # (o que fica embaixo ocupa a linha toda, até a coluna da sobra: se for mais largo que as
+        # linhas dos mapas, a largura a mais vai para a sobra, sem empurrar os botões de copiar)
+        whole_row = copy_col + 2
         buttons = ttk.Frame(box)
-        buttons.grid(row=below, column=0, columnspan=copy_col + 1, sticky="w", pady=(6, 0))
+        buttons.grid(row=below, column=0, columnspan=whole_row, sticky="w", pady=(6, 0))
+        if result.maps:
+            ttk.Button(buttons, text="Abrir planilha",
+                       command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(0, 8))
         ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
-        if result.maps:
-            ttk.Button(buttons, text="Abrir planilha",
-                       command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(8, 0))
-            ttk.Button(buttons, text="Copiar tudo (21 colunas)",
-                       command=lambda: self.copy(sheet_tsv(result.maps, result.source, result.checks),
-                                                 "Copiado! Clique numa célula da planilha e cole (Ctrl+V): preenche "
-                                                 "21 colunas (adversário, round, mapa, resultado, data, placar final, "
-                                                 "observação, gabarito, os 12 bans e o gabarito dos bans).")
-                       ).pack(side="left", padx=(8, 0))
-        if any(ev.kills is not None for m in result.maps for ev in m.rounds):
-            # numa fileira própria: na largura mínima da janela não cabem todos numa só
-            kill_buttons = ttk.Frame(box)
-            kill_buttons.grid(row=below + 1, column=0, columnspan=copy_col + 1, sticky="w",
-                              pady=(6, 0))
-            ttk.Button(kill_buttons, text="Copiar kills (colunas I a AF)",
-                       command=lambda: self.copy(kills_tsv(result.maps),
-                                                 "Copiado! Na planilha de kills, clique na coluna I do round 1 e cole "
-                                                 "(Ctrl+V): preenche de I a AF, uma linha por round (Kills e Died de "
-                                                 "cada jogador; 1vX, OP e Objetivo vão vazias).")
-                       ).pack(side="left")
-            ttk.Button(kill_buttons, text="Copiar Nome (coluna D)",
-                       command=lambda: self.copy(names_tsv(result.maps),
-                                                 "Copiado! Na planilha de kills, clique na coluna D (Nome) do round 1 e "
-                                                 "cole (Ctrl+V): o jogador do primeiro duelo de cada round, uma linha "
-                                                 "por round (vazio onde não foi lido).")
-                       ).pack(side="left", padx=(8, 0))
         kills_note = getattr(result, "kills_note", None)
         if kills_note:
             ttk.Label(box, text=f"Kills: {kills_note}", style="Muted.TLabel", wraplength=760, justify="left").grid(
-                row=below + 3, column=0, columnspan=copy_col + 1, sticky="w", pady=(4, 0))
+                row=below + 3, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
         if any(ev.before_recording for m in result.maps for ev in m.rounds):
-            ttk.Label(buttons, text="* = antes do começo do vídeo (copia como \"NOT IN THE VOD\")",
+            ttk.Label(buttons, text="* = antes do começo do vídeo (o Copiar W/L leva \"NOT IN THE VOD\")",
                       style="Muted.TLabel").pack(side="left", padx=(12, 0))
         review = sum(ev.result == "?" for m in result.maps for ev in m.rounds)
         if review:
@@ -1280,9 +1285,83 @@ class App:
             # outra planilha foi conferida: só esta ficou de fora
             head = "Uma planilha de gabarito não foi lida" if result.checks else "Gabarito NÃO conferido"
             ttk.Label(box, text=f"{head}: {problem}", style="Miss.TLabel", wraplength=760,
-                      justify="left").grid(row=below + 2, column=0, columnspan=copy_col + 1, sticky="w",
+                      justify="left").grid(row=below + 2, column=0, columnspan=whole_row, sticky="w",
                                            pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
+
+    @staticmethod
+    def _place_copy_buttons(box, frames: list, copy_col: int, spacing: list | None = None) -> None:
+        """Os botões de copiar de cada mapa na frente dele ou, se a janela for estreita demais para
+        caberem (a largura mínima, ou a tela com letra grande), na linha de baixo do mapa: nunca
+        cortados, e o W/L do mapa nunca some.
+
+        E se nem assim a tabelinha cabe (a janela na largura mínima com as 6 colunas de conferência e
+        um título comprido, "Mapa 1 (Nighthaven Labs) - remake": a coluna do Placar, nova na
+        0.17.11, empurrava a do OP e a do Obj para fora do quadro), as folgas entre as colunas
+        encolhem (``spacing``: widget, folga normal, folga apertada). É o último recurso: com a
+        letra bem maior que a normal (escala do Tk de 1,25 para cima) a tabelinha com todas as
+        colunas não cabe na largura mínima nem com as folgas apertadas, só alargando a janela."""
+        for frame, r in frames:
+            frame.grid(row=r, column=copy_col, columnspan=1, sticky="w", padx=(16, 0), pady=2)
+        box.update_idletasks()
+        needed = box.winfo_reqwidth()          # a largura com os botões na frente dos mapas
+        # ... e só a dos mapas, sem a coluna dos botões (o mais largo deles e a folga de 16)
+        columns_needed = needed - max(frame.winfo_reqwidth() for frame, _ in frames) - 16
+        state = {"below": False, "tight": False}
+
+        def fit(width: int) -> None:
+            below, tight = width < needed, width < columns_needed
+            if tight != state["tight"]:
+                state["tight"] = tight
+                for widget, normal, small in spacing or []:
+                    widget.grid_configure(padx=small if tight else normal)
+            if below == state["below"]:
+                return
+            state["below"] = below
+            for frame, r in frames:
+                if below:
+                    # (até a coluna da sobra, como o que fica embaixo dos mapas: não alarga as colunas)
+                    frame.grid(row=r + 1, column=0, columnspan=copy_col + 2, sticky="w", padx=(16, 0), pady=(0, 6))
+                else:
+                    frame.grid(row=r, column=copy_col, columnspan=1, sticky="w", padx=(16, 0), pady=2)
+
+        box.bind("<Configure>", lambda e: fit(e.width), add="+")
+        if box.winfo_width() > 1:
+            fit(box.winfo_width())        # já tem largura (a medida acima a assentou): sem esperar mudar
+
+    def _copy_buttons(self, box, match, source, video_kills: bool):
+        """Os botões de copiar de um mapa, cada um com colunas da planilha.xlsx (uma linha por round,
+        para colar a partir da linha do round 1): Copiar OPK/OPD (OPK OR OPD e Nome), Copiar W/L,
+        Copiar data e Copiar Killfeed / objetivos (X a AL: Kills, Died e Objetivo de cada jogador).
+        Os dois dos kills só aparecem com os kills lidos no vídeo; mapa sem nenhum round lido, ou
+        vídeo sem data, deixa o botão apagado (com a dica do porquê)."""
+        from .report import date_text, date_tsv, killfeed_tsv, opening_tsv, sheet_text
+
+        frame = ttk.Frame(box)
+        name = f"Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+        rounds = f"{len(match.rounds)} round(s), uma linha por round: clique na linha do round 1 e cole (Ctrl+V)"
+        kills = any(ev.kills is not None for ev in match.rounds)
+        date = date_text(source.date if source else None)
+        specs = []
+        if video_kills:
+            specs.append(("Copiar OPK/OPD", lambda: opening_tsv(match), kills,
+                          f"{name}: OPK OR OPD e Nome do primeiro duelo (2 colunas, nessa ordem; vazias onde "
+                          f"não foi lido), "
+                          f"{rounds}.", "Kills não lidos neste mapa"))
+        specs.append(("Copiar W/L", lambda: sheet_text(match), True, f"{name}: W/L, {rounds}.", ""))
+        specs.append(("Copiar data", lambda: date_tsv(match, source), bool(date), f"{name}: a data ({date}), {rounds}.",
+                      "O vídeo não tem data"))
+        if video_kills:
+            specs.append(("Copiar Killfeed / objetivos", lambda: killfeed_tsv(match), kills,
+                          f"{name}: Kills, Died e Objetivo de cada jogador (as 15 colunas de X a AL da planilha), "
+                          f"{rounds}.", "Kills não lidos neste mapa"))
+        for i, (text, values, enabled, message, why_not) in enumerate(specs):
+            button = ttk.Button(frame, text=text, command=lambda v=values, m=message: self.copy(v(), f"Copiado! {m}"))
+            button.pack(side="left", padx=(0 if i == 0 else 6, 0))
+            if not enabled:
+                button.state(["disabled"])
+                Tooltip(button, why_not, self)
+        return frame
 
     def _check_mark(self, box, status: str | None, check):
         """✔ verde (ACERTOU), ✘ vermelho (ERROU) ou — (sem gabarito desse tipo para o mapa); "?" no
@@ -1319,7 +1398,8 @@ def download_label(text: str) -> str | None:
 
 
 class Tooltip:
-    """Dica que aparece com o mouse parado em cima de um botão."""
+    """Dica que aparece com o mouse parado em cima de um botão. ``text``: o texto, ou uma função
+    que o devolve na hora de mostrar (o do botão de tema muda com o tema)."""
 
     def __init__(self, widget, text, app: App):
         self.widget, self.text, self.app = widget, text, app
@@ -1340,7 +1420,8 @@ class Tooltip:
         x = self.widget.winfo_rootx()
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
         self.tip.wm_geometry(f"+{x}+{y}")
-        tk.Label(self.tip, text=self.text(), padx=6, pady=2, relief="solid", borderwidth=1,
+        text = self.text() if callable(self.text) else self.text
+        tk.Label(self.tip, text=text, padx=6, pady=2, relief="solid", borderwidth=1,
                  background=pal.surface if pal.dark else "#ffffe1",
                  foreground=pal.fg if pal.dark else "#1c1c1e").pack()
 

@@ -1225,8 +1225,9 @@ def test_real_live_m80_6_21_right_first_time():
 
 
 def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
-    """planilha.xlsx: Adversário | Round | Mapa | Resultado | Data | Placar final | Observação | Gabarito,
-    uma linha por round (as 5 primeiras na ordem da planilha de gabaritos do analista)."""
+    """planilha.xlsx: Adversário | Round | Side | Mapa | Resultado | Data | Placar final | Observação |
+    Gabarito | Gabarito placar, uma linha por round (a Side entre o Round e o Mapa, como o analista
+    pediu; vazia aqui, sem placar com o lado)."""
     import zipfile
     from xml.etree import ElementTree
 
@@ -1243,15 +1244,15 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
         assert "[Content_Types].xml" in zf.namelist()
         root = ElementTree.fromstring(zf.read("xl/worksheets/sheet1.xml"))
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-    # só as células com valor (a última linha de cada mapa tem as 21 células, as vazias
+    # só as células com valor (a última linha de cada mapa tem as células todas, as vazias
     # só com a linha grossa embaixo)
     rows = [[v for v in ((c.findtext(f"{ns}v") or "".join(t.text or "" for t in c.iter(f"{ns}t")))
                          for c in row.iter(f"{ns}c")) if v]
             for row in root.iter(f"{ns}row")]
     # depois dos bans, as colunas dos kills e do primeiro duelo (vazias: kills não lidos)
-    assert rows[0] == ["Adversário", "Round", "Mapa", "Resultado", "Data", "Placar final", "Observação", "Gabarito",
-                       *BAN_TITLES, "Gabarito bans", *KILL_HEADER, "Gabarito kills", "Nome", "OPK OR OPD", "Gabarito OP",
-                       "Gabarito objetivo"]
+    assert rows[0] == ["Adversário", "Round", "Side", "Mapa", "Resultado", "Data", "Placar final", "Observação",
+                       "Gabarito", "Gabarito placar", *BAN_TITLES, "Gabarito bans", *KILL_HEADER, "Gabarito kills",
+                       "OPK OR OPD", "Nome", "Gabarito OP", "Gabarito objetivo"]
     assert len(rows) == 1 + 12 + 3
     # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899;
     # "NOT IN THE VOD" na coluna Observação, a letra sozinha no Resultado
@@ -1260,10 +1261,11 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     assert rows[12] == ["SHOPIFY", "12", "Villa", "L", "45830", "7x5"] and rows[15] == ["SHOPIFY", "3", "Mapa 2", "W", "45830", "2x1"]
     assert rows[13][1:4] == ["1", "Mapa 2", "L"]
     tsv = sheet_tsv(maps, source).splitlines()
+    # (a Side vazia depois do Round; Gabarito e Gabarito placar vazios, sem conferência)
     no_bans = "\t" * 13                      # as 12 colunas de bans e o Gabarito bans (sem bans lidos)
-    assert tsv[0] == "SHOPIFY\t1\tVilla\tW\t2025-06-22\t\tNOT IN THE VOD\t" + no_bans
-    assert tsv[11] == "SHOPIFY\t12\tVilla\tL\t2025-06-22\t7x5\t\t" + no_bans
-    assert tsv[12] == "SHOPIFY\t1\tMapa 2\tL\t2025-06-22\t\t\t" + no_bans
+    assert tsv[0] == "SHOPIFY\t1\t\tVilla\tW\t2025-06-22\t\tNOT IN THE VOD\t\t" + no_bans
+    assert tsv[11] == "SHOPIFY\t12\t\tVilla\tL\t2025-06-22\t7x5\t\t\t" + no_bans
+    assert tsv[12] == "SHOPIFY\t1\t\tMapa 2\tL\t2025-06-22\t\t\t\t" + no_bans
 
 
 @pytest.mark.parametrize("title, opponent", [
@@ -1337,7 +1339,7 @@ def test_combined_spreadsheet_sorted_from_oldest_to_newest(tmp_path):
         (None, "Bank", 1)]                                   # sem data (arquivo do computador): no fim
     assert rows[0][2:4] == ("L", "CLOUD9")
     assert [r.score for r in rows] == ["", "1x1", "", "", "2x1", "", "", "2x1", "1x0"]   # fim de cada partida
-    assert combined_tsv(results).splitlines()[0] == "CLOUD9\t1\tBorder\tL\t2026-06-16\t\t\t" + "\t" * 13
+    assert combined_tsv(results).splitlines()[0] == "CLOUD9\t1\t\tBorder\tL\t2026-06-16\t\t\t\t" + "\t" * 13
 
 
 def test_remake_goes_to_the_observation_column(tmp_path):

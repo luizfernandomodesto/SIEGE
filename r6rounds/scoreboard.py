@@ -176,23 +176,42 @@ def read_scoreboard(reader: BannerReader, tile: np.ndarray) -> Score | None:
     crop = crop_fraction(frame, SCORE_REGION)
     lines = reader.ocr(crop)
     labels: dict[str, tuple[float, OcrLine]] = {}
+    found: dict[str, list[OcrLine]] = {WIN: [], LOSS: []}
     for ln in lines:
         side, score = team_side(ln.text)
+        if side:
+            found[side].append(ln)
         if side and score > labels.get(side, (0.0, None))[0]:
             labels[side] = (score, ln)
     if WIN not in labels or LOSS not in labels:
         return None
-    ours, theirs = labels[WIN][1], labels[LOSS][1]
-    if not ours.bottom < theirs.top:  # YOUR TEAM fica acima de ENEMY TEAM
-        return None
-    us = _number_for(ours, lines, crop, reader)
-    them = _number_for(theirs, lines, crop, reader)
-    if us is None or them is None or us > 20 or them > 20:
+    # O par de sempre primeiro (o rótulo mais parecido de cada lado). Só se ele não der
+    # placar e houver mais de um rótulo de algum lado é que os outros pares são tentados.
+    pairs = [(labels[WIN][1], labels[LOSS][1])]
+    if len(found[WIN]) > 1 or len(found[LOSS]) > 1:
+        pairs += [p for p in _stacked_labels(found[WIN], found[LOSS])
+                  if p[0] is not pairs[0][0] or p[1] is not pairs[0][1]]
+    for attempt, (ours, theirs) in enumerate(pairs):
+        if not ours.bottom < theirs.top:  # YOUR TEAM fica acima de ENEMY TEAM
+            continue
+        us = _number_for(ours, lines, crop, reader)
+        them = _number_for(theirs, lines, crop, reader) if us is not None else None
+        if us is None or them is None or us > 20 or them > 20:
+            continue
+        # Por um par alternativo o 0-0 fica sem leitura, como sempre ficou: não tem round
+        # nem ícone para dar, e antes do 1º banner do mapa só traria o nome dele, que sem
+        # o lobby achado a montagem dos rounds entrega ao mapa anterior.
+        if attempt == 0 or us + them > 0:
+            break
+    else:
         return None
     map_lines = [ln for ln in lines if ln.bottom <= ours.top and match_map(ln.text)]
     name = match_map(map_lines[0].text) if map_lines else None
     timeline = None
-    if map_lines:
+    # Por um par alternativo (TAB por cima da fase de bans) a linha do tempo fica de fora:
+    # com o fundo claro dessa tela ela sai com células a mais ou na fileira errada, só a
+    # contagem de W e L a seguraria, e é ela que passa por cima do banner na montagem.
+    if map_lines and attempt == 0:
         # A linha do tempo passa da metade da tela: lê no quadro inteiro.
         ox, oy = int(frame.shape[1] * SCORE_REGION[0]), int(frame.shape[0] * SCORE_REGION[1])
         line = map_lines[0]
@@ -217,6 +236,33 @@ def read_scoreboard(reader: BannerReader, tile: np.ndarray) -> Score | None:
             pass      # imagem estranha, ou o arquivo dos moldes estragado: fica sem a causa;
                       # o placar lido continua valendo
     return score
+
+
+def _stacked_labels(ours: list[OcrLine], theirs: list[OcrLine]) -> list[tuple[OcrLine, OcrLine]]:
+    """Pares ("YOUR TEAM", "ENEMY TEAM") com a cara do placar: um logo em cima do outro, na
+    mesma coluna e da mesma largura; os mais próximos primeiro. Com o TAB aberto na fase
+    de bans, na escolha de operador ou na preparação, a barra de cima da tela também diz
+    "YOUR TEAM a | b ENEMY TEAM", e o rótulo dela pode ser o mais parecido (M80 10/12,
+    Fortress, 3-3). Nos placares lidos de tests/data os centros dos dois rótulos diferem em
+    até 8% da largura do rótulo, as larguras em até 17% e o vão entre eles vai de 0,75 a
+    1,04 largura; o rótulo da barra de cima fica a mais de uma largura e meia para o lado.
+    Cada rótulo só entra no par mais próximo dele: um "YOUR TEAM" solto mais acima (ou a
+    frase da fase de bans, que o OCR às vezes dá como rótulo) não forma par com o "ENEMY
+    TEAM" de um placar que já tem o seu."""
+    def width(ln: OcrLine) -> float:
+        return ln.right - ln.left
+
+    pairs = sorted((b.top - a.bottom, i, j) for i, a in enumerate(ours) for j, b in enumerate(theirs)
+                   if 0 < b.top - a.bottom <= 2.0 * max(width(a), width(b))
+                   and max(width(a), width(b)) <= 1.5 * min(width(a), width(b))
+                   and abs(a.cx - b.cx) <= 0.25 * max(width(a), width(b)))
+    out, used_ours, used_theirs = [], set(), set()
+    for _, i, j in pairs:
+        if i not in used_ours and j not in used_theirs:
+            used_ours.add(i)
+            used_theirs.add(j)
+            out.append((ours[i], theirs[j]))
+    return out
 
 
 def _map_like_line(lines: list[OcrLine], ours: OcrLine) -> OcrLine | None:
@@ -326,6 +372,13 @@ _HALF = 6                      # colunas por metade
 # Diferença mínima de cor entre as duas fileiras, na coluna mais fraca, para a
 # leitura da grade valer (abaixo disso o W/L das células não é confiável).
 GRID_MIN_STRENGTH = 25.0
+# Placar com as células todas do mesmo resultado (1-0, 0-3...): o W/L não confere a grade. O
+# espaçamento é conferido pelas marcas das 14 colunas (diferença máxima entre os dois) e a coluna
+# do round 1 pelo lugar: fica a 5,4 colunas da borda esquerda do nome do mapa (entre 4,0 e 6,5
+# em 1495 das 1496 grades conferidas pelo W/L no estudo, nas 3 escalas de vídeo e nas 4 de
+# interface; aqui, o máximo aceito: a coluna do round 2 ainda passa, a do round 3 não).
+GRID_PITCH_TOLERANCE = 0.08
+GRID_FIRST_COLUMN_MAX = 6.9
 # Correlação mínima com o molde, e vantagem mínima sobre o segundo, para o ícone valer.
 ICON_MIN_SCORE = 0.45
 ICON_MIN_MARGIN = 0.06
@@ -449,6 +502,22 @@ def timeline_grid(tile: np.ndarray, map_box: np.ndarray, us: int, them: int) -> 
     if found is None:
         return None
     pitch, phase = _refine_comb(profile, *found)
+    checked = us > 0 and them > 0     # com round ganho e perdido, o W/L do passo 3 confere a grade
+    if not checked:
+        # Só os ícones dos rounds jogados e os losangos mais claros passam no branco: com 1 a 3
+        # rounds o pente casa com outra coisa (as linhas entre as metades, a 6 colunas uma da
+        # outra, e um losango a cada 3 colunas: 1,5x o espaçamento). As marcas claras das 14
+        # colunas (toda coluna tem uma em cada fileira, jogada ou não) dão o espaçamento em
+        # qualquer placar: se for outro, vale o delas.
+        k = max(3, int(round(0.7 * h)) | 1)
+        marks = cv2.morphologyEx(value, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        marks = marks[ya:yb].astype(np.float64).sum(axis=0)
+        marks = np.minimum(marks, np.percentile(marks, 90))   # a linha fina não pesa mais que uma coluna
+        other = _comb(marks, 0.75 * h, 2.2 * h, h / 10.8)
+        if other is not None:
+            by_marks = _refine_comb(marks, *other)
+            if abs(pitch / by_marks[0] - 1) > GRID_PITCH_TOLERANCE:
+                pitch, phase = by_marks
     centers = np.arange(phase, len(profile) - 0.5 * pitch, pitch)
     if len(centers) < played:
         return None
@@ -489,6 +558,9 @@ def timeline_grid(tile: np.ndarray, map_box: np.ndarray, us: int, them: int) -> 
     diff = np.array([colour(c, top) - colour(c, bottom) for c in centers])
     best = None
     for start in range(0, len(centers) - played + 1):
+        if not checked and bx0 + centers[start] > mx0 + GRID_FIRST_COLUMN_MAX * pitch:
+            break      # células todas iguais: mais à direita só há os losangos amarelos (match point)
+                       # e o jogo atrás do painel, que também "fecham" com o placar
         d = diff[start:start + played]
         results = "".join(WIN if x > 0 else LOSS for x in d)
         if (results.count(WIN), results.count(LOSS)) != (us, them):
