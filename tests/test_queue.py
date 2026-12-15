@@ -385,6 +385,24 @@ def test_copy_buttons_go_below_the_map_when_the_window_is_narrow():
         box.place_configure(width=700)
         root.update()
         assert int(copy.grid_info()["row"]) == 1
+
+        # e as folgas entre as colunas (``spacing``) encolhem quando nem com os botões embaixo o
+        # mapa cabe: 500 do mapa + 16 de folga = 516 (com medidas fixas, igual em qualquer letra)
+        def pad(widget):
+            return tuple(int(str(v)) for v in root.tk.splitlist(widget.grid_info()["padx"]))
+
+        tight_box = gui.ttk.Frame(holder)
+        tight_box.place(x=0, y=50, width=900)
+        wl = tk.Frame(tight_box, width=500, height=10)
+        wl.grid(row=0, column=0, padx=(0, 16))
+        buttons = tk.Frame(tight_box, width=300, height=10)
+        gui.App._place_copy_buttons(tight_box, [(buttons, 0)], copy_col=1, spacing=[(wl, (0, 16), (0, 4))])
+        root.update()
+        assert pad(wl) == (0, 16) and int(buttons.grid_info()["row"]) == 0       # 900: tudo na frente
+        for width, row, padx in ((600, 1, (0, 16)), (510, 1, (0, 4)), (600, 1, (0, 16)), (900, 0, (0, 16))):
+            tight_box.place_configure(width=width)
+            root.update()
+            assert (int(buttons.grid_info()["row"]), pad(wl)) == (row, padx), width
     finally:
         root.destroy()
 
@@ -547,14 +565,18 @@ def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
 
         wide = edge()
         assert {str(w.grid_info()["padx"]) for w in separators} == {"12"}
-        for width in (900, 920, 900):
+        for width in (900, 950, 900):
             resize(width)
+            # a tabelinha inteira dentro do quadro, com a letra que for (a do Windows é mais estreita
+            # que a do Linux: lá, a 950 de largura as folgas normais já cabem)
             assert edge() <= box.winfo_width(), (width, state())
-            assert {str(w.grid_info()["padx"]) for w in separators} == {"4"}, (width, state())
+            pads = {str(w.grid_info()["padx"]) for w in separators}
+            assert pads in ({"4"}, {"12"}), (width, state())
+            if box.winfo_width() < wide:                         # com as folgas normais não cabia: encolheram
+                assert pads == {"4"} and edge() < wide, (width, wide, state())
             for frame in _copy_frames(gui, box):                 # e os botões de copiar, embaixo do mapa, inteiros
-                assert int(frame.grid_info()["column"]) == 0
-                assert frame.winfo_x() + frame.winfo_width() <= box.winfo_width()
-        assert edge() < wide
+                assert int(frame.grid_info()["column"]) == 0, (width, state())
+                assert frame.winfo_x() + frame.winfo_width() <= box.winfo_width(), (width, state())
         resize(1400)                                             # a janela larga volta às folgas de sempre
         assert edge() == wide and {str(w.grid_info()["padx"]) for w in separators} == {"12"}, (wide, state())
         # "Copiar planilha geral": o aviso diz as colunas que foram copiadas
