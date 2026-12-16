@@ -35,7 +35,7 @@ import cv2
 import numpy as np
 
 from . import feedocr
-from .banner import LOSS, WIN, crop_fraction, normalize_frame, team_side
+from .banner import LOSS, WIN, channel_min, crop_fraction, normalize_frame, team_side
 from .killfeed import NAMES, QUIET_S, ROUND_KILLS, round_doubts
 
 DIGITS_FILE = Path(__file__).resolve().parent / "assets" / "placar_digitos.npz"
@@ -136,7 +136,7 @@ def nominal(height: int, width: int, anchor: tuple = ANCHOR) -> Geometry | None:
 
 def _white(bgr: np.ndarray) -> np.ndarray:
     """Texto branco: o menor dos três canais (o fundo vermelho/azul da linha destacada some)."""
-    return bgr.min(axis=2).astype(np.float32)
+    return channel_min(bgr).astype(np.float32)
 
 
 def _comb_shift(profile: np.ndarray, centres: list, half: list, search: float) -> tuple[float, float]:
@@ -163,7 +163,7 @@ def quick(tile: np.ndarray, g: Geometry) -> bool:
     sem linha destacada), numa cópia subamostrada das 10 linhas."""
     x0, x1 = int(g.col_x("score") - g.cp), int(g.col_x("ping") + g.cp)
     parts = [tile[int(g.row_y(bk, 0) - 0.6 * g.rp):int(g.row_y(bk, ROWS - 1) + 0.6 * g.rp):2, x0:x1:2] for bk in (0, 1)]
-    band = np.vstack(parts).min(axis=2).astype(np.float32)
+    band = channel_min(np.vstack(parts)).astype(np.float32)
     band = np.clip(band - np.percentile(band, 80), 0, None)
     centres = [(g.col_x(c) - x0) / 2 for c in COLS]
     half = [0.36 * g.cp / 2] + [0.22 * g.cp / 2] * 4
@@ -171,7 +171,7 @@ def quick(tile: np.ndarray, g: Geometry) -> bool:
     if strength < QUICK_MIN:
         return False
     edge = int(0.5 * g.cp / 2)
-    rows = parts[1].min(axis=2).astype(np.float32)[:, edge:-edge]
+    rows = channel_min(parts[1]).astype(np.float32)[:, edge:-edge]
     rows = np.clip(rows - np.percentile(rows, 80), 0, None)
     y0 = int(g.row_y(1, 0) - 0.6 * g.rp)
     centres = [(g.row_y(1, i) - y0) / 2 for i in range(ROWS)]
@@ -479,7 +479,7 @@ class TabWatcher:
         if min(g.strength) < MIN_STRENGTH:
             return None
         x0, y0, x1, y1 = strip_box(g0)
-        strip = np.ascontiguousarray(tile[max(0, y0):y1, max(0, x0):x1].min(axis=2))
+        strip = np.ascontiguousarray(channel_min(tile[max(0, y0):y1, max(0, x0):x1]))
         origin = (max(0, x0), max(0, y0))
         rows = read_numbers(strip, origin, g, self.bank)
         ok = accepted(rows)

@@ -9,14 +9,18 @@ on:
 permissions:
   contents: write
 
+# Um envio novo espera a rodada em andamento terminar (e publicar a versão dela), em vez de
+# cancelá-la. Se chegarem 2 envios durante uma rodada, só o último roda.
 concurrency:
   group: windows-installer-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
-# Os testes (em várias máquinas: cada vídeo de ponta a ponta numa, o resto
-# noutra) e o instalador rodam ao mesmo tempo. A versão só é publicada se tudo
-# passar (job "publicar"). Dividir os testes entre os núcleos de UMA máquina
-# deixou mais lento: os testes de vídeo já usam vários núcleos cada.
+# Os testes (em várias máquinas: cada vídeo de ponta a ponta numa, o OCR de telas
+# reais noutra, o resto noutra) e o instalador rodam ao mesmo tempo. A versão só é
+# publicada se tudo passar (job "publicar"). Dividir os testes entre os núcleos de
+# UMA máquina deixou mais lento: os testes de vídeo já usam vários núcleos cada.
+# tests/test_ci.py confere que todo teste de vídeo está num grupo e que os arquivos
+# do grupo "OCR de telas reais" ficam fora do "demais testes" (nada roda duas vezes).
 jobs:
   testes:
     name: testes (${{ matrix.grupo.nome }})
@@ -28,12 +32,14 @@ jobs:
         grupo:
           - nome: vídeo POV única
             args: tests/test_end_to_end.py::test_single_pov_vod tests/test_end_to_end.py::test_two_analyses_at_once_give_the_same_result
-          - nome: vídeo grade
-            args: tests/test_end_to_end.py::test_discord_grid_live_with_three_matches
+          - nome: vídeo grade e modo leve
+            args: tests/test_end_to_end.py::test_discord_grid_live_with_three_matches tests/test_end_to_end.py::test_light_mode_gives_the_same_result tests/test_end_to_end.py::test_ocr_helpers_by_cpu_count
           - nome: vídeo quadro-chave 5 s
             args: tests/test_end_to_end.py::test_grid_live_with_keyframes_every_5_s
+          - nome: OCR de telas reais
+            args: tests/test_scan_real.py tests/test_lobby.py tests/test_layout_scoreboard.py tests/test_real_run.py tests/test_tabkd.py tests/test_banner.py
           - nome: demais testes
-            args: tests --ignore=tests/test_end_to_end.py
+            args: tests --ignore=tests/test_end_to_end.py --ignore=tests/test_scan_real.py --ignore=tests/test_lobby.py --ignore=tests/test_layout_scoreboard.py --ignore=tests/test_real_run.py --ignore=tests/test_tabkd.py --ignore=tests/test_banner.py
     defaults:
       run:
         shell: pwsh
@@ -48,7 +54,6 @@ jobs:
 
       - name: Instalar dependências
         run: |
-          python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
       - name: Testes
@@ -75,7 +80,6 @@ jobs:
 
       - name: Instalar dependências
         run: |
-          python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt pyinstaller
 
       - name: Versão
@@ -153,7 +157,7 @@ jobs:
           $tag = "v$env:APP_VERSION"
           $name = "R6Rounds-Setup-$env:APP_VERSION.exe"
           $setup = "build/installer/$name"
-          $json = gh release view $tag --json isDraft,assets 2>$null
+          $json = gh release view $tag --json isDraft,assets,targetCommitish 2>$null
           if ($LASTEXITCODE -ne 0 -or -not $json) {
             gh release create $tag $setup --draft --target $env:GITHUB_SHA --title "R6 Rounds $env:APP_VERSION" --notes-file packaging/release_notes.md
           } else {
@@ -163,6 +167,10 @@ jobs:
               if ($LASTEXITCODE -eq 0) { gh release edit $tag --target $env:GITHUB_SHA --notes-file packaging/release_notes.md }
             } elseif (@($rel.assets.name) -contains $name) {
               Write-Output "Versão $env:APP_VERSION já publicada: o instalador publicado não é trocado."
+              if ($rel.targetCommitish -ne $env:GITHUB_SHA) {
+                # ex.: um envio com a mesma versão enquanto a rodada anterior ainda ia publicar
+                Write-Output "::warning title=Versão já publicada::v$env:APP_VERSION foi publicada pelo commit $($rel.targetCommitish); este ($env:GITHUB_SHA) não chega a quem usa o programa. Se ele muda o programa, suba a versão."
+              }
             } else {
               gh release upload $tag $setup
             }

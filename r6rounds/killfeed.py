@@ -36,7 +36,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .banner import LOSS, WIN, normalize, reason_side
+from .banner import LOSS, WIN, channel_min, normalize, reason_side
 from .cause import KILLS, NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective, wiped_out
 from .objective import ObjectiveTracker
 
@@ -286,7 +286,7 @@ def _roi(tile: np.ndarray) -> tuple[np.ndarray, int, int, float, np.ndarray] | N
         return None
     x0, x1 = int(ROI[0] * w), int(ROI[1] * w)
     y0, y1 = int(ROI[2] * h), int(ROI[3] * h)
-    full = tile[y0:y1, x0:x1].min(axis=2)
+    full = channel_min(tile[y0:y1, x0:x1])
     if abs(w - REF_W) <= SAME_SIZE:
         return full, x0, y0, 1.0, full
     f = REF_W / w
@@ -985,11 +985,13 @@ def _scores(ln: Line, you: str | None) -> list[list[tuple]]:
 def _line_scores(ln: Line, you: str | None) -> tuple[list[float], list[float], list[float], list[float]]:
     """Por nome de NAMES: nota como vítima, fração de palavra inteira, nota como quem matou, idem."""
     obs = _scores(ln, you)
-    v = [_quantile([o[i][0] for o in obs]) for i in range(len(NAMES))]
-    vok = [float(np.mean([o[i][1] for o in obs])) for i in range(len(NAMES))]
-    k = [_quantile([o[i][2] for o in obs]) for i in range(len(NAMES))]
-    kok = [float(np.mean([o[i][3] for o in obs])) for i in range(len(NAMES))]
-    return v, vok, k, kok
+    # um np.quantile/np.mean por coluna (nome x campo) de uma vez: as mesmas contas, elemento a
+    # elemento, que uma chamada por nome
+    a = np.array([[[x[0], x[2]] for x in o] for o in obs], dtype=np.float64)       # (obs, nome, 2)
+    q = np.quantile(a, RULE_HOW_Q, axis=0)
+    w = np.array([[[x[1], x[3]] for x in o] for o in obs], dtype=np.float64).mean(axis=0)
+    return ([float(x) for x in q[:, 0]], [float(x) for x in w[:, 0]],
+            [float(x) for x in q[:, 1]], [float(x) for x in w[:, 1]])
 
 
 def label(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tuple, tuple]:

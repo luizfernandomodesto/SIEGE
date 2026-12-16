@@ -431,9 +431,11 @@ def test_a_stuck_reveal_screen_does_not_count():
     from r6rounds import readings
 
     data = readings.load(DATA / "bans_reais" / "cag_7_5.json.gz")
-    border = readings.replay(data)[2]
+    maps = readings.replay(data)
+    border = maps[2]
     reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
-    round1 = [r for r in reveals if bans.reveal_phase(border, r.t, bans._map_starts(readings.replay(data))[2]) == 1]
+    start = bans._map_starts(maps)[2]          # uma montagem só (antes: uma por revelação, 326 montagens)
+    round1 = [r for r in reveals if bans.reveal_phase(border, r.t, start) == 1]
     assert bans.stuck_reveals(round1) == {("KAI", "SNA")}
     assert border.name == "Border" and border.bans.we_defended_first is True
     assert border.bans.by_side()["nosso_atk"] == ["YIN", "MON", "BLI"]

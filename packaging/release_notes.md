@@ -1,5 +1,12 @@
 ## Novidades nesta versão
 
+- **Leitura do kill feed mais leve, com o mesmo resultado:** duas contas do programa trocadas por outras exatas e mais rápidas (o menor/maior canal de cor de cada pixel e a comparação dos nicks na live de uma tela só). Nenhuma decisão muda: conferido round a round em todas as lives com gabarito.
+- **Registro com o tempo de cada etapa:** o `registro.txt` ganha a linha "etapas (leitura do vídeo)": quanto cada etapa levou, se o vídeo foi lido pela placa de vídeo (GPU) ou pelo processador, a espera por quadro e a CPU. Continue mandando o `registro.txt` com as subpastas: é com ele que dá para ver onde o tempo vai no seu PC.
+- **Versões novas saem mais rápido:** os testes do GitHub rodam em mais máquinas ao mesmo tempo (a publicação deve levar perto de metade do tempo de antes), e 2 testes que não rodavam lá passaram a rodar.
+- O resto da análise é igual ao da 0.17.16.
+
+### Versão 0.17.16
+
 - **Nome do conjunto obrigatório:** sem ele a fila não começa (o campo fica em cima da fila de vídeos).
 - **Conjunto em subpastas de 4 em 4 vídeos** (`junho_parte_1`, `junho_parte_2`...): cada vídeo entra na subpasta da vez quando a análise dele termina, na ordem em que os vídeos ficam prontos (não na ordem da fila). Vídeo que dá erro antes de gravar os arquivos não ocupa lugar: a vaga fica para o próximo que terminar.
 - **Parte pronta:** quando os 4 vídeos de uma subpasta terminam, o log avisa "Parte 1 do conjunto pronta (4 vídeos): ... Pode mandar essa pasta." e a subpasta ganha uma cópia do `registro.txt` (com o log e os erros dos vídeos dela). É só zipar e mandar a subpasta.

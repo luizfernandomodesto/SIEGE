@@ -52,6 +52,7 @@ import cv2
 import numpy as np
 
 from . import plantprompt
+from .banner import channel_max
 from .cause import NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective
 
 # Retângulo vermelho no lugar do tempo: procurado nesta região da tela (frações de x0, x1, y0, y1)
@@ -317,7 +318,7 @@ def slot_brightness(top: np.ndarray, digits: tuple[float, float, float]) -> floa
     reg = top[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
     if reg.size == 0:
         return None
-    return float(reg.max(axis=2).mean())
+    return float(channel_max(reg).mean())
 
 
 class ObjectiveTracker:

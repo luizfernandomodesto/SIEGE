@@ -341,6 +341,51 @@ def test_reading_that_stops_before_the_end_is_retried_without_gpu_and_then_fails
     assert len(list(video.iter_frames(clip, 1.0, start=5.0, end=15.0))) == 10
 
 
+def test_the_registro_says_how_the_video_was_read(tmp_path, monkeypatch):
+    """O registro diz, por etapa, quantas passadas do ffmpeg, qual decodificador (GPU ou CPU),
+    quanto a análise esperou por quadro e a CPU: para medir no PC do analista. Os quadros são os
+    mesmos de sempre."""
+    clip = _clip(tmp_path / "v.mp4", 6)
+    mark = video.stage_mark()
+    frames = [(t, f.tobytes()) for t, f in video.iter_frames(clip, 1.0)]
+    stages: dict = {}
+    video.add_stage(stages, "varredura", mark)
+    a = stages["varredura"]
+    assert (a["passes"], a["frames"]) == (1, 6) and len(frames) == 6
+    (decoder,) = a["dec"]
+    assert decoder.startswith(("GPU ", "CPU")), decoder
+    text = video.stages_text(stages)
+    assert text.startswith("varredura 0:") and "1 passada(s) do ffmpeg" in text and "6 quadros" in text
+    assert "esperando quadro" in text and "CPU do Python" in text
+    # leitura que para no meio (ex.: achou o lobby): conta os quadros entregues
+    mark = video.stage_mark()
+    for i, _ in enumerate(video.iter_frames(clip, 1.0)):
+        if i == 3:
+            break
+    stages = {}
+    video.add_stage(stages, "lobby", mark)
+    assert (stages["lobby"]["passes"], stages["lobby"]["frames"]) == (1, 4)
+    # sem o arquivo do que o ffmpeg diz (ex.: disco cheio), os quadros são os mesmos
+    monkeypatch.setattr(video, "_stderr_file", lambda: None)
+    assert [(t, f.tobytes()) for t, f in video.iter_frames(clip, 1.0)] == frames
+    assert video.decode_meter().decoders["?"] == 1
+
+    def said(text: str | None, hwaccel: bool = True) -> str:
+        if text is None:
+            return video._decoder_used(None, hwaccel)
+        f = tmp_path / "err.txt"
+        f.write_text(text)
+        return video._decoder_used(open(f, "rb"), hwaccel)
+
+    assert said("Using auto hwaccel type d3d11va with new default device.\n") == "GPU d3d11va"
+    assert said("Using auto hwaccel type d3d11va with new default device.\n"
+                "[h264 @ 0x1] Failed setup for format d3d11: hwaccel initialisation returned error.\n"
+                ) == "CPU (GPU d3d11va recusou)"
+    assert said("Device creation failed: -1.\nAuto hwaccel disabled: no device found.\n") == "CPU (sem GPU)"
+    assert said("", hwaccel=False) == "CPU (de novo, sem GPU)"
+    assert said("Stream mapping:\n") == "?" and said(None) == "?"
+
+
 def test_download_shorter_than_the_video_is_deleted_and_fails(tmp_path, monkeypatch):
     clip = _clip(tmp_path / "src" / "partida.mp4", 2)
     out = tmp_path / "videos" / "x_1080p.mp4"

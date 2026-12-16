@@ -41,6 +41,7 @@ import cv2
 import numpy as np
 
 from . import feedocr
+from .banner import channel_min
 
 MARK_FILE = Path(__file__).resolve().parent / "assets" / "replay_marca.png"
 
@@ -184,7 +185,7 @@ def mark_score(tile: np.ndarray, place: tuple | None = None) -> tuple[float, tup
     region = _crop1080(tile, box, MARK_K)
     if region.size == 0:
         return 0.0, None
-    e = _edges((region.min(axis=2) if region.ndim == 3 else region).astype(np.float32))
+    e = _edges((channel_min(region) if region.ndim == 3 else region).astype(np.float32))
     sums = cv2.integral2(e, sdepth=cv2.CV_64F)
     best: tuple[float, tuple | None] = (0.0, None)
     for s in scales:

@@ -17,6 +17,7 @@ duelo certo em 17 de 18 rounds.
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass
 
@@ -250,22 +251,41 @@ def _lev(a: str, b: str) -> int:
     return prev[-1]
 
 
+@functools.lru_cache(maxsize=1 << 16)
 def _find(text: str, base: str) -> tuple[int, int, int] | None:
     """(início, fim, diferenças) do pedaço de ``text`` mais parecido com o nick ``base``
-    (até 0 diferença em nick de 3 letras, 1 até 5, 2 nos maiores); None se não há."""
+    (até 0 diferença em nick de 3 letras, 1 até 5, 2 nos maiores); None se não há.
+
+    Mesmo resultado que comparar cada pedaço text[i:i + n] com ``base`` (``_lev``): uma tabela só
+    por começo i dá a distância de todos os tamanhos n (a linha n da tabela), e a tabela para
+    quando nenhuma célula da linha pode mais dar <= k (o mínimo da linha nunca diminui)."""
     m = len(base)
     k = 0 if m <= 3 else 1 if m <= 5 else 2
+    lo_n = max(1, m - k)
+    size = len(text)
     best = None
-    for i in range(len(text)):
-        for n in range(max(1, m - k), m + k + 1):
-            if i + n > len(text):
+    for i in range(size):
+        limit = k if best is None else best[2] - 1     # depois de achar d, só d menor ganha
+        if limit < 0:
+            break
+        prev = list(range(m + 1))
+        for r in range(1, min(m + k, size - i) + 1):
+            ca = text[i + r - 1]
+            cur = [r]
+            for j, cb in enumerate(base, 1):
+                cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+            prev = cur
+            if r >= lo_n:
+                d = cur[m]
+                if d <= limit:
+                    best = (i, i + r, d)
+                    limit = d - 1
+            if min(cur) > limit:
                 break
-            d = _lev(text[i:i + n], base)
-            if d <= k and (best is None or (d, i) < (best[2], best[0])):
-                best = (i, i + n, d)
     return best
 
 
+@functools.lru_cache(maxsize=1 << 16)
 def _near(text: str, phrase: str) -> int:
     """Menor número de diferenças entre ``phrase`` e um pedaço qualquer de ``text``."""
     prev = [0] * (len(text) + 1)          # o pedaço pode começar em qualquer lugar do texto

@@ -65,6 +65,21 @@ def normalize(text: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", text.upper())
 
 
+def channel_min(px: np.ndarray) -> np.ndarray:
+    """O menor dos 3 canais de cada pixel: os mesmos valores, tipo e forma que ``px.min(axis=2)``,
+    ~20x mais rápido (o numpy reduz um eixo de 3 elementos devagar)."""
+    if px.ndim != 3 or px.shape[2] != 3:
+        return px.min(axis=2)
+    return np.minimum(np.minimum(px[..., 0], px[..., 1]), px[..., 2])
+
+
+def channel_max(px: np.ndarray) -> np.ndarray:
+    """O maior dos 3 canais de cada pixel: o mesmo que ``px.max(axis=2)``, ~20x mais rápido."""
+    if px.ndim != 3 or px.shape[2] != 3:
+        return px.max(axis=2)
+    return np.maximum(np.maximum(px[..., 0], px[..., 1]), px[..., 2])
+
+
 def crop_fraction(frame: np.ndarray, band: tuple[float, float, float, float]) -> np.ndarray:
     h, w = frame.shape[:2]
     x0, y0, x1, y1 = band

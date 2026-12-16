@@ -47,5 +47,8 @@
   acertou o Clubhouse round 5 dele foi feito e conferido em lives de treino.)
 - **Pergunta sobre um round específico vai com o link** (pedido do analista): o link do
   vídeo no YouTube no ponto do round, `https://www.youtube.com/watch?v=<id>&t=<segundos>s`.
-- Antes de enviar ao GitHub, espere a rodada anterior do CI terminar (enviar no
-  meio cancela a rodada, e a publicação junto).
+- Enviar ao GitHub com uma rodada do CI em andamento não a cancela (desde a 0.17.17): a
+  nova espera ela terminar. Mas não envie de novo enquanto uma já espera: das que esperam,
+  só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
+  trocada: envio que muda o programa sobe a versão (senão não chega ao analista; o CI só
+  avisa).

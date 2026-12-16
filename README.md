@@ -1192,7 +1192,12 @@ rodada; use `--apagar-video` para não guardar.
   vídeo fica com ERRO dizendo onde a leitura parou, e o arquivo é apagado. No M80
   6/15 (0.17.2), só os primeiros minutos da live foram lidos e o resultado saiu
   "Nenhum round encontrado", sem erro nenhum. No fim do `resultado.txt` (e do log) aparece quanto tempo levou
-  cada etapa e quantas leituras de texto foram feitas.
+  cada etapa e quantas leituras de texto foram feitas. Desde a 0.17.17, o log (`registro.txt`) tem
+  também a linha "etapas (leitura do vídeo)": por etapa (varredura, lobby, reanálise, bans, kills),
+  quantas passadas do ffmpeg, se ele decodificou pela placa de vídeo ("GPU d3d11va", por exemplo)
+  ou pelo processador ("CPU (sem GPU)"), quanto tempo a análise ficou esperando o próximo quadro e
+  a CPU do ffmpeg e do Python. Serve para ver onde o tempo vai no PC do analista; nenhuma decisão
+  usa isso (o ffmpeg só passa a escrever o que fez num arquivo temporário).
   Para forçar a decodificação de todos os quadros: `--decodificar-tudo`.
 - Enquanto a fila roda, o Windows não entra em suspensão automática (a tela
   ainda pode apagar). Suspender de propósito ou fechar a tampa do notebook

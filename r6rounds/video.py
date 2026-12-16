@@ -6,8 +6,10 @@ import os
 import queue
 import re
 import subprocess
+import tempfile
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -484,7 +486,11 @@ def iter_frames(
         filters.append(f"scale={out_w}:{out_h}:flags=area")
 
     start = start or 0.0
-    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", str(decode_threads())]
+    # o que o ffmpeg diz (nível info, sem a linha de progresso) vai para um arquivo temporário, só
+    # para o registro saber qual decodificador ele usou (GPU ou CPU); sem o arquivo, nada muda
+    errlog = _stderr_file()
+    level = ["-loglevel", "info", "-nostats"] if errlog is not None else ["-loglevel", "error"]
+    cmd = [ffmpeg_exe(), "-hide_banner", *level, "-nostdin", "-threads", str(decode_threads())]
     if hwaccel:
         cmd += ["-hwaccel", "auto"]  # usa a GPU para decodificar, se houver
     if keyframes_only:
@@ -497,8 +503,15 @@ def iter_frames(
     cmd += ["-an", "-sn", "-dn", "-vf", ",".join(filters), "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
 
     frame_bytes = out_w * out_h * 3
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes * 2,
-                            **hidden())
+    meter = decode_meter()
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL if errlog is None else errlog,
+                                bufsize=frame_bytes * 2, **hidden())
+    except BaseException:
+        if errlog is not None:
+            errlog.close()
+        raise
     # Uma thread lê os quadros do ffmpeg para uma fila: assim ele decodifica os
     # próximos enquanto a análise trabalha no atual (antes um esperava o outro).
     frames: queue.Queue = queue.Queue(maxsize=max(8, min(512, PREFETCH_BYTES // frame_bytes)))
@@ -529,19 +542,25 @@ def iter_frames(
     thread = threading.Thread(target=reader, name="r6rounds-frames", daemon=True)
     thread.start()
     index = 0
+    delivered = 0       # quadros entregues (para o registro: conta também o último, se a leitura para no meio)
     try:
         while True:
+            t_wait = time.perf_counter()
             buf = frames.get()
+            meter.wait_s += time.perf_counter() - t_wait
             if buf is None:
                 break
+            delivered += 1
             yield start + index / fps, np.frombuffer(buf, np.uint8).reshape(out_h, out_w, 3)
             index += 1
     finally:
         stop.set()
+        cpu_before = _children_cpu_s()
         if proc.poll() is None:
             proc.kill()
         proc.wait()
         thread.join(timeout=5)
+        meter.count_pass(delivered, _process_cpu_s(proc, cpu_before), _decoder_used(errlog, hwaccel))
     if index == 0 and hwaccel:
         # Decodificação por GPU falhou nesta máquina: tenta de novo só com CPU.
         yield from iter_frames(path, fps, start=start, end=end, max_height=max_height, hwaccel=False,
@@ -555,3 +574,148 @@ def iter_frames(
             raise VideoReadError(reached, stop_at)
         yield from iter_frames(path, fps, start=reached, end=end, max_height=max_height, hwaccel=False,
                                keyframes_only=keyframes_only)
+
+
+# ------------------------------------------------------ custo da leitura do vídeo (só para o registro)
+
+class DecodeMeter:
+    """O que a leitura do vídeo custou nesta thread: passadas do ffmpeg, quadros, tempo esperando
+    o próximo quadro, CPU dos ffmpeg e qual decodificador cada passada usou. Só vai para o
+    registro (``stage_mark``/``add_stage``/``stages_text``): nenhuma decisão usa isso."""
+
+    def __init__(self) -> None:
+        self.passes = 0
+        self.frames = 0
+        self.wait_s = 0.0
+        self.ffmpeg_cpu_s = 0.0
+        self.ffmpeg_cpu_n = 0        # passadas com a CPU do ffmpeg medida
+        self.decoders: Counter = Counter()
+
+    def count_pass(self, frames: int, cpu_s: float | None, decoder: str) -> None:
+        self.passes += 1
+        self.frames += frames
+        if cpu_s is not None:
+            self.ffmpeg_cpu_s += cpu_s
+            self.ffmpeg_cpu_n += 1
+        self.decoders[decoder] += 1
+
+
+_meters = threading.local()
+
+
+def decode_meter() -> DecodeMeter:
+    """O medidor desta thread (cada análise roda na sua)."""
+    meter = getattr(_meters, "meter", None)
+    if meter is None:
+        meter = _meters.meter = DecodeMeter()
+    return meter
+
+
+def _stderr_file():
+    try:
+        return tempfile.TemporaryFile()
+    except OSError:
+        return None
+
+
+def _decoder_used(errlog, hwaccel: bool) -> str:
+    """Qual decodificador a passada usou, pelo que o ffmpeg escreveu (e fecha o arquivo)."""
+    if errlog is None:
+        return "?"
+    try:
+        errlog.seek(0)
+        text = errlog.read(256 * 1024).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        text = ""
+    finally:
+        try:
+            errlog.close()
+        except OSError:
+            pass
+    if not hwaccel:
+        return "CPU (de novo, sem GPU)"
+    used = re.search(r"Using auto hwaccel type (\w+)", text)
+    if used is None:
+        return "CPU (sem GPU)" if "Auto hwaccel disabled" in text else "?"
+    if re.search(r"hwaccel initiali[sz]ation returned error|Failed setup for format", text):
+        return f"CPU (GPU {used.group(1)} recusou)"
+    return f"GPU {used.group(1)}"
+
+
+def _children_cpu_s() -> float | None:
+    """CPU (s) dos processos filhos já encerrados (fora do Windows), para a conta do ffmpeg."""
+    if os.name == "nt":
+        return None
+    try:
+        import resource
+
+        ru = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return ru.ru_utime + ru.ru_stime
+    except (ImportError, OSError, ValueError):
+        return None
+
+
+def _process_cpu_s(proc: subprocess.Popen, children_before: float | None) -> float | None:
+    """CPU (s) que o ffmpeg ``proc`` gastou: no Windows pelo próprio processo (GetProcessTimes);
+    nos outros, pelos filhos encerrados desde ``children_before``."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            times = [wintypes.FILETIME() for _ in range(4)]   # criação, fim, núcleo, usuário
+            ok = ctypes.windll.kernel32.GetProcessTimes(wintypes.HANDLE(int(proc._handle)),
+                                                        *(ctypes.byref(t) for t in times))
+            if not ok:
+                return None
+            return sum((t.dwHighDateTime << 32) | t.dwLowDateTime for t in times[2:]) / 1e7
+        after = _children_cpu_s()
+        return None if after is None or children_before is None else max(0.0, after - children_before)
+    except Exception:          # medir nunca pode atrapalhar a leitura
+        return None
+
+
+def stage_mark() -> tuple:
+    """Marca o começo de uma etapa nesta thread (ver ``add_stage``)."""
+    m = decode_meter()
+    return (time.perf_counter(), time.thread_time(), m.passes, m.frames, m.wait_s, m.ffmpeg_cpu_s,
+            m.ffmpeg_cpu_n, Counter(m.decoders))
+
+
+def add_stage(into: dict, name: str, mark: tuple) -> None:
+    """Soma em ``into[name]`` o custo desta thread desde ``mark``: tempo, CPU do Python (desta
+    thread; o OCR auxiliar e os núcleos do ONNX ficam de fora), passadas, quadros, espera por
+    quadro, CPU dos ffmpeg e os decodificadores usados."""
+    m = decode_meter()
+    wall0, cpu0, passes0, frames0, wait0, ff0, ffn0, dec0 = mark
+    acc = into.setdefault(name, {"wall": 0.0, "py": 0.0, "passes": 0, "frames": 0, "wait": 0.0, "ff": 0.0,
+                                 "ffn": 0, "dec": Counter()})
+    acc["wall"] += time.perf_counter() - wall0
+    acc["py"] += time.thread_time() - cpu0
+    acc["passes"] += m.passes - passes0
+    acc["frames"] += m.frames - frames0
+    acc["wait"] += m.wait_s - wait0
+    acc["ff"] += m.ffmpeg_cpu_s - ff0
+    acc["ffn"] += m.ffmpeg_cpu_n - ffn0
+    acc["dec"].update(Counter(m.decoders) - dec0)
+
+
+def _mmss(seconds: float) -> str:
+    seconds = int(round(seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def stages_text(stages: dict) -> str:
+    """Uma linha por etapa: onde o tempo foi (para o analista mandar o registro e a gente medir)."""
+    out = []
+    for name, a in stages.items():
+        parts = [f"{name} {_mmss(a['wall'])}"]
+        if a["passes"]:
+            dec = ", ".join(f"{k} x{v}" if v > 1 else k for k, v in sorted(a["dec"].items(), key=lambda kv: -kv[1]))
+            parts.append(f"{a['passes']} passada(s) do ffmpeg ({dec}), {a['frames']} quadros")
+            parts.append(f"esperando quadro {_mmss(a['wait'])} ({100 * a['wait'] / max(a['wall'], 1e-6):.0f}%)")
+            if a["ffn"]:
+                parts.append(f"CPU do ffmpeg {_mmss(a['ff'])}")
+        parts.append(f"CPU do Python {_mmss(a['py'])}")
+        out.append(", ".join(parts))
+    return "; ".join(out)

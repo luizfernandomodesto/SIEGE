@@ -23,7 +23,8 @@ from .rounds import (
     lobby_suspects,
 )
 from .scoreboard import read_scoreboard
-from .video import VideoSource, format_time, iter_frames, keyframe_interval, parse_area, probe
+from .video import (VideoSource, add_stage, format_time, iter_frames, keyframe_interval, parse_area, probe,
+                    stage_mark, stages_text)
 
 # Depois do primeiro banner de um round, procura o placar por este tempo.
 SCORE_WATCH_S = 40.0
@@ -137,6 +138,9 @@ class ScanStats:
     reveal_photos: list = field(default_factory=list)
     reveal_ocr: int = 0
     t_total: float = 0.0
+    # Custo de cada etapa nesta thread (video.add_stage): passadas do ffmpeg, decodificador (GPU
+    # ou CPU), espera por quadro, CPU. Só para o registro: nenhuma decisão usa isso.
+    stages: dict = field(default_factory=dict)
     # Entradas da montagem dos rounds (para leituras.json.gz; ver readings.py).
     readings: dict | None = None
 
@@ -390,6 +394,7 @@ def scan(
     end = opts.end if opts.end is not None else (duration or 0.0)
     log(f"Analisando '{source.title}' ({format_time(start)} até {format_time(end)})...")
     t_begin = time.time()
+    scan_mark = stage_mark()
     keyframes_only, fps = _decode_plan(source, opts, start, log)
 
     detections: list[Detection] = []
@@ -426,6 +431,7 @@ def scan(
     if tracker is not None:
         stats.layout_changes = tracker.changes
     stats.t_scan = time.time() - t_begin
+    add_stage(stats.stages, "varredura", scan_mark)
     return _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, detections, scores, stats, log,
                         on_progress)
 
@@ -563,9 +569,11 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
             log(f"Rounds em dúvida; reanalisando {len(windows)} trecho(s) "
                 f"({format_time(total)} de vídeo) com mais cuidado...")
             t_rescan = time.time()
+            mark = stage_mark()
             extra_dets, extra_scores = rescan(source, reader, windows, opts, log=log, on_progress=on_progress,
                                               stats=stats, dense=dense)
             stats.t_rescan += time.time() - t_rescan
+            add_stage(stats.stages, "reanálise", mark)
             if extra_dets or extra_scores:
                 lobbies.search(detections + extra_dets, scores + extra_scores, start, end)
                 stats.readings = dump_readings(detections + extra_dets, scores + extra_scores,
@@ -583,6 +591,8 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
         f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas")
     log(f"  tempo: {timing_text(stats)}")
+    if stats.stages:
+        log(f"  etapas (leitura do vídeo): {stages_text(stats.stages)}")
     return maps
 
 
@@ -597,7 +607,9 @@ def read_bans(source: VideoSource, opts: Options, keyframes_only: bool, maps: li
     search = BanSearch(source.path, fps=min(opts.fps, 2.0), max_height=opts.max_height,
                        keyframes_only=keyframes_only, make_tracker=lambda frame: _make_tracker(source, opts, frame),
                        log=log, on_progress=on_progress)
+    mark = stage_mark()
     observations = search.run(maps)
+    add_stage(stats.stages, "bans", mark)
     decide_all(maps, observations, stats.reveals)
     attach_reveal_photos(maps, stats.reveals, stats.reveal_photos)
     stats.t_bans += search.seconds
@@ -659,7 +671,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             replay=replaycard.ReplayWatcher(reader, banners),
                             # na grade: o nick do card da direita na escolha de operador (o dono da tela)
                             cards=donocard.CardWatcher(reader, donocard.select_spans(_windows(maps))))
+    mark = stage_mark()
     lines = search.run(todo)
+    add_stage(stats.stages, "kills", mark)
     stats.t_kills += search.seconds
     data = to_readings(search)
     crops = None
@@ -676,10 +690,12 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
 
             log(f"Kill feed: live de uma tela só: lendo {len(crops['recortes'])} recortes das linhas pelo OCR...")
             t0 = time.time()
+            mark = stage_mark()
             data["ocr"] = read_texts(reader, crops)
             crops = keep_read(crops, data["ocr"])
             data["ocr_vizinhas"] = read_neighbors(reader, crops)
             stats.t_kills += time.time() - t0
+            add_stage(stats.stages, "kills (OCR das linhas)", mark)
             decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"]), single=True,
                    their_tk=their_teamkills(lines, data["ocr"]))
             # o TAB (placar aberto pelo jogador) conserta o round em que a conta do feed não fecha
@@ -767,10 +783,12 @@ class LobbySearch:
 
     def search(self, detections: list[Detection], scores: list[ScoreObs], start: float, end: float) -> None:
         t0 = time.time()
+        mark = stage_mark()
         try:
             self._search(detections, scores, start, end)
         finally:
             self.stats.t_lobby += time.time() - t0
+            add_stage(self.stats.stages, "lobby", mark)
 
     def _search(self, detections: list[Detection], scores: list[ScoreObs], start: float, end: float) -> None:
         if self.times is None:
