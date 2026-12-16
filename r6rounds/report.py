@@ -640,8 +640,13 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
     gabaritos), a coluna Gabarito é refeita para todos os vídeos, até os antigos;
     com ``ban_keys`` (planilha de gabarito dos bans e do placar final), as colunas
     Gabarito bans e Gabarito placar."""
+    from .parts import without_part_folders
+
     found = []
-    for n_video, sheet in enumerate(sorted(results_dir.glob(f"**/{SHEET_FILE}"))):
+    # vídeos do mesmo dia na ordem do caminho sem as subpastas do conjunto (<conjunto>_parte_N,
+    # 0.17.16): pelo nome do vídeo, como antes, e não pela ordem em que ficaram prontos
+    sheets = sorted(results_dir.glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
+    for n_video, sheet in enumerate(sheets):
         try:
             rows = read_sheet(sheet)
         except Exception:  # noqa: BLE001 - planilha corrompida/aberta: fica de fora desta vez

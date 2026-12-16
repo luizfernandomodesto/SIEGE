@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .analyze import Options, ScanStats, scan, timing_text
+from .parts import PART_SIZE, PartReady, SetParts, part_folder_name  # noqa: F401 - subpastas do conjunto
 from .report import (
     COMBINED_SHEET_FILE, SHEET_FILE, apply_round_fixes, map_title, safe_name, write_combined_sheet, write_outputs,
     write_sheet,
@@ -63,6 +64,8 @@ class JobSettings:
     output_dir: Path = field(default_factory=default_output_dir)
     # Pasta de resultados de cima (a do conjunto fica dentro dela); None = a própria output_dir.
     results_root: Path | None = None
+    # Subpastas do conjunto de 4 em 4 vídeos (a janela); None = o vídeo vai direto em output_dir.
+    parts: SetParts | None = None
     videos_dir: Path = field(default_factory=default_videos_dir)
     delete_video: bool = False
     update_ytdlp: bool = True
@@ -315,8 +318,15 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         # análise pronta, antes de gravar os arquivos e de conferir com os gabaritos
         for match, ev in apply_round_fixes(maps, folder):
             log(f"{map_title(match)}, round {ev.round_no}: {ev.notes[-1]}")
-        out = write_outputs(source, maps, settings.output_dir / folder,
-                            timing=timing_text(stats, fetched.download_s), readings=stats.readings)
+        # no conjunto, a subpasta da vez (de 4 em 4 vídeos, na ordem em que ficam prontos)
+        out_dir = settings.parts.place(folder) if settings.parts is not None else settings.output_dir / folder
+        try:
+            out = write_outputs(source, maps, out_dir,
+                                timing=timing_text(stats, fetched.download_s), readings=stats.readings)
+        except BaseException:
+            if settings.parts is not None:
+                settings.parts.forget(out_dir)
+            raise
         # (planilha geral: em finish_video, depois da conferência com o gabarito)
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).

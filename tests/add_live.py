@@ -2,6 +2,9 @@
 
     python tests/add_live.py <zip ou pasta do vídeo> <nome do caso> [--certo Mapa=WLWL...]
                              [--fora-do-vod Mapa=1,2] [--mapa-falso 3] [--sem-leitura Mapa=12:W]
+                             [--video <id do YouTube>]
+
+Zip de uma subpasta do conjunto (``junho_parte_1``, até 4 vídeos): ``--video`` diz qual vídeo.
 
 O resultado esperado é o que a execução deu (``rounds.csv``): use quando o
 analista disser que a live ficou perfeita. Se algum mapa saiu errado, passe o
@@ -47,24 +50,47 @@ CSV_COLUMNS = ["mapa", "nome_mapa", "round", "resultado", "placar_apos", "placar
                "como_decidiu", "telas_concordam", "confianca", "linha_principal_lida", "observacoes"]
 
 
-def _files(source: Path) -> dict[str, bytes]:
-    """rounds.csv e leituras.json.gz da pasta do vídeo (ou do zip dela), sem extrair nada."""
+def _files(source: Path, video: str | None = None) -> dict[str, bytes]:
+    """rounds.csv e leituras.json.gz da pasta do vídeo (ou do zip dela), sem extrair nada.
+
+    Zip ou pasta com mais de um vídeo (a subpasta de um conjunto, ``junho_parte_1``, desde a
+    0.17.16): ``video`` (um pedaço do nome da pasta do vídeo, ex.: o id do YouTube) diz qual."""
     wanted = ("rounds.csv", "leituras.json.gz")
-    found: dict[str, bytes] = {}
+    by_folder: dict[str, dict[str, object]] = {}      # pasta do vídeo -> arquivo -> como ler
+    zf = None
     if source.is_dir():
         for name in wanted:
-            hits = sorted(source.rglob(name))
-            if hits:
-                found[name] = hits[0].read_bytes()
+            for hit in sorted(source.rglob(name)):
+                folder = hit.parent.relative_to(source).as_posix()
+                by_folder.setdefault(folder, {}).setdefault(name, hit.read_bytes)
     else:
-        with zipfile.ZipFile(source) as zf:
-            for info in zf.infolist():
-                base = info.filename.rsplit("/", 1)[-1]
-                if base in wanted and base not in found:
-                    found[base] = zf.read(info)
-    if "rounds.csv" not in found:
-        sys.exit(f"rounds.csv não encontrado em {source}")
-    return found
+        zf = zipfile.ZipFile(source)
+        for info in zf.infolist():
+            folder, _, base = info.filename.rpartition("/")
+            if base in wanted:
+                by_folder.setdefault(folder, {}).setdefault(base, lambda info=info: zf.read(info))
+
+    def label(folder: str) -> str:
+        # o nome da pasta do vídeo, também quando a fonte é a própria pasta (".") ou o zip dela ("")
+        return (source.resolve() / folder).as_posix() if zf is None else f"{source.stem}/{folder}"
+
+    try:
+        found = sorted(folder for folder, files in by_folder.items() if "rounds.csv" in files)
+        if not found:
+            sys.exit(f"rounds.csv não encontrado em {source}")
+        videos = [folder for folder in found if not video or video.casefold() in label(folder).casefold()]
+        listed = "\n  " + "\n  ".join(label(folder) for folder in (videos or found))
+        if not videos:
+            sys.exit(f"nenhum dos {len(found)} vídeos em {source} bate com --video {video!r}:" + listed)
+        if len(videos) > 1:
+            sys.exit((f"--video {video!r} bate com {len(videos)} dos {len(found)} vídeos em {source}: diga qual "
+                      "com um pedaço maior (o id do YouTube):" if video else
+                      f"{len(videos)} vídeos em {source}: diga qual com --video <pedaço do nome da pasta, ex.: o "
+                      "id do YouTube>:") + listed)
+        return {name: read() for name, read in by_folder[videos[0]].items()}
+    finally:
+        if zf is not None:
+            zf.close()
 
 
 def _maps(rows: list[dict], fake: set[str] = frozenset()) -> list[dict]:
@@ -92,9 +118,17 @@ def main(argv: list[str] | None = None) -> Path:
                     help="mapa N do rounds.csv não existiu (highlight, live aberta na tela...)")
     ap.add_argument("--sem-leitura", action="append", default=[], metavar="MAPA=12:W",
                     help="round certo cujo banner não está nas leituras (fica anotado)")
+    ap.add_argument("--video", metavar="TEXTO",
+                    help="zip com mais de um vídeo (subpasta do conjunto): pedaço do nome da pasta do vídeo, "
+                         "ex.: o id do YouTube")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    for i, arg in enumerate(argv[:-1]):
+        if arg == "--video" and argv[i + 1].startswith("-"):     # id do YouTube que começa com "-"
+            argv[i:i + 2] = [f"--video={argv[i + 1]}"]
+            break
     args = ap.parse_args(argv)
 
-    files = _files(args.fonte)
+    files = _files(args.fonte, args.video)
     rows = list(csv.DictReader(io.StringIO(files["rounds.csv"].decode("utf-8-sig")), delimiter=";"))
     known = {r["mapa"] for r in rows}
     for n in args.mapa_falso:

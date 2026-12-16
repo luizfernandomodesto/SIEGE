@@ -182,3 +182,50 @@ def test_add_live_from_the_zip_the_analyst_sends(tmp_path, monkeypatch):
     assert [m["nome"] for m in saved] == names[1:] and saved[0]["sem_leitura"] == {"12": "W"}
     with pytest.raises(AssertionError):
         test_confirmed_live_from_its_readings(fake)
+
+
+
+def test_add_live_from_the_zip_of_a_set_part(tmp_path, monkeypatch):
+    """Zip de uma subpasta do conjunto (0.17.16, até 4 vídeos): sem --video, add_live não escolhe
+    sozinho (lista os vídeos); com --video (pedaço do nome da pasta), usa os arquivos daquele."""
+    import zipfile
+
+    import add_live
+    from test_rounds import _five_fears_6_8
+
+    from r6rounds.report import write_outputs
+    from r6rounds.video import VideoSource
+
+    truth, names, dets, highlight, scores = _five_fears_6_8()
+    data = readings.dump(dets + highlight, scores, max_rounds=12, lobbies=[3068.0], in_lobby=[3122.0])
+    part = tmp_path / "junho_parte_1"
+    for video in ("5F_6_8_aaaaaaaaaaa", "SR_6_9_bbbbbbbbbbb"):
+        write_outputs(VideoSource(path=tmp_path / "v.mp4", title=video), readings.replay(data), part / video,
+                      readings=dict(data, marca=video))
+    with zipfile.ZipFile(tmp_path / "parte.zip", "w") as zf:
+        for f in part.rglob("*"):
+            zf.write(f, f.relative_to(tmp_path))
+    monkeypatch.setattr(add_live, "CASES", tmp_path / "casos")
+    for source in (tmp_path / "parte.zip", part):
+        with pytest.raises(SystemExit, match="2 vídeos"):
+            add_live.main([str(source), "qual"])
+        case = add_live.main([str(source), "sr_6_9", "--video", "bbbbbbbbbbb"])
+        assert readings.load(case)["marca"] == "SR_6_9_bbbbbbbbbbb"
+        with pytest.raises(SystemExit, match="nenhum dos 2 vídeos"):
+            add_live.main([str(source), "nenhum", "--video", "ccccccccccc"])
+        with pytest.raises(SystemExit, match="'_6_' bate com 2 dos 2 vídeos"):
+            add_live.main([str(source), "os_dois", "--video", "_6_"])
+    # a própria pasta do vídeo (ou o zip dela) com --video, e o id do YouTube que começa com "-"
+    one = tmp_path / "SR_6_22_-cccccccccc"
+    write_outputs(VideoSource(path=tmp_path / "v.mp4", title=one.name), readings.replay(data), one,
+                  readings=dict(data, marca=one.name))
+    with zipfile.ZipFile(tmp_path / "SR_6_22_-cccccccccc.zip", "w") as zf:
+        for f in one.iterdir():
+            zf.write(f, f.name)
+    for source in (one, tmp_path / "SR_6_22_-cccccccccc.zip"):
+        case = add_live.main([str(source), "sr_6_22", "--video", "-cccccccccc"])
+        assert readings.load(case)["marca"] == "SR_6_22_-cccccccccc"
+        with pytest.raises(SystemExit, match="nenhum dos 1 vídeos"):
+            add_live.main([str(source), "outro", "--video", "bbbbbbbbbbb"])
+    with pytest.raises(SystemExit, match="rounds.csv não encontrado"):
+        add_live.main([str(tmp_path / "casos"), "vazio"])

@@ -262,6 +262,32 @@ def test_result_sheets_follow_the_answer_key_order(tmp_path):
     assert (out / "rounds.csv").read_bytes() == analysis
 
 
+def test_combined_sheet_keeps_the_video_order_with_set_parts(tmp_path):
+    """Subpastas do conjunto (0.17.16): na planilha geral, vídeos do mesmo dia continuam na ordem
+    do nome do vídeo, como sem as subpastas, e não na da parte (a ordem em que ficaram prontos;
+    e 'parte_10' vem antes de 'parte_2' no texto)."""
+    from pathlib import Path
+
+    from r6rounds.parts import without_part_folders
+    from r6rounds.report import combined_rows, write_outputs
+
+    for title, folder, played, part in [("5F 7/15 pt 1", "5F_7_15_pt_1", ("WWWWWWWLLLLL", "Bank"), "junho_parte_2"),
+                                        ("5F 7/15 pt 2", "5F_7_15_pt_2", ("WLWLWLWLWLWL", "Lair"), "junho_parte_1"),
+                                        ("5F 7/15 pt 3", "5F_7_15_pt_3", ("LLLLLLLWWWWW", "Border"), "junho_parte_10")]:
+        source = VideoSource(path=tmp_path / "v.mp4", title=title, date="2026-07-15")
+        write_outputs(source, _maps(played), tmp_path / "solto" / "junho" / folder)
+        write_outputs(source, _maps(played), tmp_path / "partes" / "junho" / part / folder)
+
+    def maps(rows):
+        return [r.map for r in rows if r.round == 1]
+
+    assert maps(combined_rows(tmp_path / "solto")) == maps(combined_rows(tmp_path / "partes")) == ["Bank", "Lair", "Border"]
+    assert without_part_folders(Path("resultados", "junho", "junho_parte_2", "v", "planilha.xlsx")) == \
+        Path("resultados", "junho", "v", "planilha.xlsx")
+    assert without_part_folders(Path("resultados", "julho", "junho_parte_2")) == \
+        Path("resultados", "julho", "junho_parte_2")         # só a subpasta do próprio conjunto
+
+
 def test_result_sheets_say_labs_like_the_analyst(tmp_path):
     """O analista escreve "Labs": a planilha do vídeo e a geral também (até a de um vídeo
     analisado antes, que tinha "Nighthaven Labs"), e a conferência continua achando o

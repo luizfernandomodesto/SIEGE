@@ -26,6 +26,11 @@ e M80 06/09 round 2 (plant deles):
    setinhas azuis (``plantprompt``), uns 6 a 7 s antes do plant (5F 6/3 Lair round 12, DZ 6/8
    Border round 10 e vs CAG 6/28 Lair round 9: o Hotancold). Só preenche o "?" do plant nosso,
    e nunca com quem já tinha morrido no kill feed até o plant.
+6. Plant junto com o fim do round (``end_prompt_planter``): o ícone do round diz plant nosso, mas
+   o retângulo vermelho não chegou a aparecer (WC 6/14 Consulate round 9: o Spiritz plantou
+   praticamente na hora da última kill nossa, e o banner veio no mesmo segundo). Quem plantou é
+   quem tinha o aviso "(F) DEFUSE" na tela até o fim do round (``END_PROMPT_GAP_S``), só no round
+   ganho, só uma tela com o aviso e nunca quem morreu no round.
 
 O que foi visto vai para ``leituras.json.gz`` (``"kills"``): em ``"objetivo"``, para cada
 plant, as posições dos quadradinhos em cada tela, 3 s antes e 3 s depois; em ``"desarme"``,
@@ -172,6 +177,7 @@ ALIVE_REF_Q = 90                       # ... comparado com o mais claro dele no 
 PROMPT_BEFORE_S = 9.0                  # quadros olhados antes do plant...
 PROMPT_AFTER_S = 0.5                   # ... e depois (a tela de quem plantou pode estar atrasada)
 PROMPT_MIN_FRAMES = 2                  # quadros com o aviso numa tela (nos trechos: 5, 9 e 15)
+END_PROMPT_GAP_S = 2.0                 # plant junto com o fim do round: o aviso vai até perto do banner
 # - quem morreu no kill feed até o retângulo vermelho não plantou (não só DEAD_BEFORE_S antes, como
 #   na barra: o aviso de quem começou a plantar e morreu continua nos quadros de antes). Nos 57
 #   plants do treino em que a barra deu o nome, quem plantou nunca morreu nos 3 s antes do
@@ -625,12 +631,9 @@ def _by_elimination(rec: dict, owners: dict[int, str], gone, names) -> str | Non
     return who
 
 
-def prompt_planter(t: float, prompts: list | None, owners: dict[int, str], gone: set[str] | frozenset = frozenset(),
-                   names: tuple[str, ...] = ()) -> str | None:
-    """Quem plantou pelo aviso "(F) DEFUSE" (``plantprompt``) no plant da hora ``t``: o dono da
-    única tela com o aviso em ``PROMPT_MIN_FRAMES`` quadros ou mais, de ``PROMPT_BEFORE_S`` antes
-    a ``PROMPT_AFTER_S`` depois do plant. None se nenhuma ou mais de uma tela mostra o aviso, se
-    o dono da tela não é conhecido (ou não é do time) ou se ele já tinha morrido (``gone``)."""
+def _prompt_tile(t: float, prompts: list | None) -> tuple[int, list[float]] | None:
+    """A única tela com o aviso "(F) DEFUSE" em ``PROMPT_MIN_FRAMES`` quadros ou mais, de
+    ``PROMPT_BEFORE_S`` antes a ``PROMPT_AFTER_S`` depois da hora ``t`` (tela, quadros em ordem)."""
     frames: dict[int, set] = {}
     for tf, tile, nota, corners, *_ in prompts or []:
         if t - PROMPT_BEFORE_S <= tf <= t + PROMPT_AFTER_S and plantprompt.is_prompt(nota, corners):
@@ -638,10 +641,37 @@ def prompt_planter(t: float, prompts: list | None, owners: dict[int, str], gone:
     tiles = [tile for tile, ts in frames.items() if len(ts) >= PROMPT_MIN_FRAMES]
     if len(tiles) != 1:
         return None
-    who = owners.get(tiles[0])
+    return tiles[0], sorted(frames[tiles[0]])
+
+
+def _prompt_owner(tile: int, owners: dict[int, str], gone, names: tuple[str, ...]) -> str | None:
+    who = owners.get(tile)
     if who is None or (names and who not in names) or who in gone:
         return None
     return who
+
+
+def prompt_planter(t: float, prompts: list | None, owners: dict[int, str], gone: set[str] | frozenset = frozenset(),
+                   names: tuple[str, ...] = ()) -> str | None:
+    """Quem plantou pelo aviso "(F) DEFUSE" (``plantprompt``) no plant da hora ``t``: o dono da
+    única tela com o aviso em ``PROMPT_MIN_FRAMES`` quadros ou mais, de ``PROMPT_BEFORE_S`` antes
+    a ``PROMPT_AFTER_S`` depois do plant. None se nenhuma ou mais de uma tela mostra o aviso, se
+    o dono da tela não é conhecido (ou não é do time) ou se ele já tinha morrido (``gone``)."""
+    found = _prompt_tile(t, prompts)
+    return None if found is None else _prompt_owner(found[0], owners, gone, names)
+
+
+def end_prompt_planter(t_end: float, prompts: list | None, owners: dict[int, str],
+                       gone: set[str] | frozenset = frozenset(), names: tuple[str, ...] = ()) -> str | None:
+    """Quem plantou no plant nosso que a barra de cima não viu (plantado junto com o fim do round,
+    o banner na hora ``t_end``): o dono da única tela com o aviso "(F) DEFUSE" nos
+    ``PROMPT_BEFORE_S`` antes do banner, com o aviso até ``END_PROMPT_GAP_S`` antes dele (estava
+    plantando quando o round acabou). Um aviso que parou antes (o plant de 99% que não saiu) não
+    conta. None como em ``prompt_planter``."""
+    found = _prompt_tile(t_end, prompts)
+    if found is None or found[1][-1] < t_end - END_PROMPT_GAP_S:
+        return None
+    return _prompt_owner(found[0], owners, gone, names)
 
 
 def carried(rec: dict) -> bool:
@@ -1002,6 +1032,15 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
                          rec["t"] - max(LOOK_S, PROMPT_BEFORE_S), rec["t"] + max(LOOK_S, PROMPT_AFTER_S))
         elif icon == OUR_PLANT:
             rk.objective = (None, PLANT)
+            if ev.result == "W" and prompts:
+                # o plant junto com o fim do round (o retângulo vermelho não chegou a aparecer):
+                # quem estava com o aviso "(F) DEFUSE" na tela até o banner
+                end = ev.t_start
+                died = {fe.who for fe in rk.events if fe.kind == "morte" and fe.t <= end + PROMPT_AFTER_S}
+                rk.objective = (end_prompt_planter(end, prompts, owners, died, names), PLANT)
+                if table is not None:
+                    _checked(rk, end, owners, table, lambda now: end_prompt_planter(end, prompts, now, died, names),
+                             end - PROMPT_BEFORE_S, end + PROMPT_AFTER_S)
         elif ev.result == "L" and PLANTED_RE.search(reason) and "FAIL" in reason:
             rk.objective = (None, PLANT)
         elif ev.result == "W" and any(bomb_disarmed(d.reading.reason_text) for d in getattr(ev, "readings", ())):

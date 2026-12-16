@@ -132,3 +132,24 @@ def test_the_scoreboard_icons_of_the_analyst_agree_with_the_top_bar():
     labs = next(m for m in maps if m.name == "Nighthaven Labs")
     assert all(len(labs.rounds[n - 1].kills.died) == 5 for n in (4, 5, 7, 8)) and len(lair.rounds[10].kills.died) == 5
     assert lair.rounds[6].cause == "tempo" and len(lair.rounds[6].kills.died) == 4
+
+
+def test_a_plant_at_the_same_time_as_the_last_kill_gets_the_name_from_the_defuse_prompt():
+    """WC 6/14 Consulate, conferido pelo analista: no round 9 o Spiritz plantou praticamente na
+    hora da última kill nossa (5654,5 s): o round acabou antes do retângulo vermelho do plant e só
+    o ícone do placar diz plant nosso. O nome vem do aviso "(F) DEFUSE" na tela dele até 0,5 s
+    antes do banner (``objective.end_prompt_planter``); sem o aviso fica "?". No round 8 o plant
+    ficou em 99%: o aviso também vai até o banner, mas o round foi perdido sem o ícone de plant e
+    fica sem Objetivo."""
+    data = readings.load(CASES / "wc_6_14.json.gz")
+    assert data["gabarito_objetivo"] == {"Consulate": {"9": ["Spiritz", "plant"]}}
+    assert data["outros_rounds"] == "não conferidos" and "gabarito_kills" not in data
+    assert data["acertos"] == {"objetivo": 1} and check(data) == (1, [], [])
+    consulate = next(m for m in readings.replay(data) if m.name == "Consulate")
+    r8, r9 = consulate.rounds[7], consulate.rounds[8]
+    assert (r8.result, r8.cause, r8.kills.objective) == ("L", "kills", ())
+    assert (r9.result, r9.cause, r9.side, r9.kills.objective) == ("W", "objetivo", "ATK", ("Spiritz", "plant"))
+    assert not [o for o in data["kills"]["objetivo"] if r9.t_start - 60 <= o["t"] <= r9.t_start]
+    without = dict(data, kills=dict(data["kills"], plant_aviso=[]))
+    consulate = next(m for m in readings.replay(without) if m.name == "Consulate")
+    assert consulate.rounds[8].kills.objective == (None, "plant")

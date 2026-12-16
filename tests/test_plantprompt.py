@@ -206,6 +206,25 @@ def test_prompt_changes_nothing_but_our_plant():
     assert _decided([], prompts) == (None, "plant")                             # sem a hora do plant
 
 
+def test_prompt_up_to_the_end_of_the_round_names_a_plant_the_top_bar_missed():
+    """WC 6/14 Consulate round 9: o Spiritz plantou praticamente junto com a última kill nossa, e o
+    round acabou antes de o retângulo vermelho aparecer (nenhum registro do plant). O ícone do round
+    diz plant nosso; quem plantou é quem tinha o aviso "(F) DEFUSE" na tela até o banner."""
+    assert _decided([], _prompts(1, [593.0, 595.5, 597.0, 599.5]), result="W") == ("Hotancold", "plant")
+    assert _decided([], None, result="W") == (None, "plant")                    # leitura antiga
+    # o aviso parou antes do fim (o plant de 99% que não saiu): não diz quem plantou depois
+    assert _decided([], _prompts(1, [592.0, 593.0, 595.0]), result="W") == (None, "plant")
+    # duas telas com o aviso, tela sem dono conhecido, dono morto no round: não dá para saber
+    assert _decided([], _prompts(1, [598.0, 599.0]) + _prompts(2, [598.5, 599.5]), result="W") == (None, "plant")
+    assert _decided([], _prompts(7, [598.0, 599.0]), result="W") == (None, "plant")
+    assert _decided([], _prompts(1, [598.0, 599.0]), result="W", died=["Hotancold"]) == (None, "plant")
+    # derrota (eles desativaram: o plant foi pelo menos 7 s antes do fim) e round sem plant: nada muda
+    assert _decided([], _prompts(1, [598.0, 599.0])) == (None, "plant")
+    assert _decided([], _prompts(1, [598.0, 599.0]), cause="kills", result="W") == ()
+    # com o registro do plant na barra de cima, vale a regra de sempre (a hora do plant)
+    assert _decided([_plant(550.0)], _prompts(1, [598.0, 599.0]), result="W") == (None, "plant")
+
+
 def test_killfeed_decide_passes_the_prompts(monkeypatch):
     """O caminho do ``readings.replay`` (e da análise): ``KF.decide(..., prompts=...)``."""
     monkeypatch.setattr(KF, "you_owners", lambda lines: dict(OWNERS))

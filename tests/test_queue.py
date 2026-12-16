@@ -2,6 +2,7 @@
 
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -72,6 +73,294 @@ def test_errors_do_not_stop_the_queue():
 @pytest.mark.parametrize("cpus, workers", [(2, 1), (4, 1), (6, 2), (16, 2)])
 def test_how_many_videos_at_once(cpus, workers):
     assert job.analysis_workers(cpus) == workers
+
+
+def test_set_parts_four_videos_each_in_the_order_they_finish(tmp_path):
+    """Conjunto em subpastas de 4 em 4 vídeos (pedido do analista, 0.17.16): ele manda cada uma
+    assim que fica pronta. A parte fica pronta quando os 4 vídeos dela terminam (em qualquer
+    ordem), uma vez só; no fim da fila a última, com menos, também; a fila seguinte começa outra."""
+    parts = job.SetParts(tmp_path / "junho")
+    one, two = tmp_path / "junho" / "junho_parte_1", tmp_path / "junho" / "junho_parte_2"
+    placed = [parts.place(f"v{i}") for i in range(6)]
+    assert [p.parent for p in placed] == [one] * 4 + [two] * 2 and all(p.is_dir() for p in placed)
+    assert [parts.finished(placed[i]) for i in (2, 0, 4, 3)] == [None] * 4
+    assert parts.finished(placed[1]) == job.PartReady(1, one, 4)
+    assert parts.finished(placed[1]) is None                 # não avisa de novo
+    assert parts.finished(placed[5]) is None                 # a parte 2 tem só 2: espera o fim da fila
+    assert parts.close() == [job.PartReady(2, two, 2)]
+    assert parts.close() == []
+    # o mesmo vídeo analisado de novo volta para a pasta dele (sem diferença de maiúsculas, como no Windows)
+    assert parts.place("V0") == placed[0] and parts.finished(placed[0]) is None
+    # fila nova no mesmo conjunto: parte nova (a 2 já foi avisada e mandada)
+    assert parts.place("v6").parent.name == "junho_parte_3" and parts.finished(placed[0].parent.parent
+                                                                                 / "junho_parte_3" / "v6") is None
+    # no fim da fila, a parte 1 (com o vídeo refeito) é avisada de novo
+    three = tmp_path / "junho" / "junho_parte_3"
+    assert parts.close() == [job.PartReady(1, one, 4, again=True), job.PartReady(3, three, 1)]
+
+
+def test_set_parts_video_that_fails_to_save_frees_its_place(tmp_path):
+    parts = job.SetParts(tmp_path / "julho")
+    a, b = parts.place("a"), parts.place("b")
+    (b / "leituras.json.gz").write_bytes(b"parte do que foi gravado")
+    parts.forget(b)                                          # deu erro ao gravar: a pasta sai
+    assert not b.exists() and a.exists()
+    four = [a] + [parts.place(n) for n in ("c", "d", "e")]
+    assert {p.parent.name for p in four} == {"julho_parte_1"}
+    assert [parts.finished(p) for p in four[:3]] == [None] * 3 and parts.finished(four[3]).videos == 4
+    alone = job.SetParts(tmp_path / "agosto")
+    v = alone.place("v")
+    alone.forget(v)
+    assert not (tmp_path / "agosto" / "agosto_parte_1").exists() and alone.close() == []
+    assert alone.place("w").parent.name == "agosto_parte_1"     # o número não é pulado
+
+
+def test_set_parts_place_freed_in_an_earlier_part_goes_to_the_next_video(tmp_path):
+    """Com duas análises: a parte 1 encheu (d gravando), a outra análise abriu a parte 2, e o d
+    deu erro. A vaga dele vai para o próximo vídeo que ficar pronto, e a parte 1 é avisada com 4
+    assim que ele termina (sem esperar o fim da fila)."""
+    parts = job.SetParts(tmp_path / "set")
+    a, b, c, d = (parts.place(n) for n in "abcd")
+    assert [parts.finished(p) for p in (a, b, c)] == [None] * 3
+    e = parts.place("e")
+    assert e.parent.name == "set_parte_2"
+    parts.forget(d)
+    f = parts.place("f")
+    assert f.parent == a.parent
+    assert parts.finished(f) == job.PartReady(1, a.parent, 4)
+    assert parts.finished(e) is None and parts.close() == [job.PartReady(2, e.parent, 1)]
+
+
+def test_set_parts_folder_that_cannot_be_created_takes_no_place(tmp_path):
+    parts = job.SetParts(tmp_path / "set")
+    a = parts.place("a")
+    (a.parent / "b").write_text("um arquivo com o nome da pasta do vídeo")
+    with pytest.raises(OSError):
+        parts.place("b")
+    others = [parts.place(n) for n in "cde"]
+    assert {p.parent for p in others} == {a.parent}
+    assert [parts.finished(p) for p in [a] + others][-1] == job.PartReady(1, a.parent, 4)
+    # a parte nova que não pôde ser criada também não gasta o número
+    alone = job.SetParts(tmp_path / "um", size=1)
+    first = alone.place("a")
+    (tmp_path / "um" / "um_parte_2").write_text("arquivo")
+    with pytest.raises(OSError):
+        alone.place("b")
+    (tmp_path / "um" / "um_parte_2").unlink()
+    assert alone.place("b").parent.name == "um_parte_2" and first.parent.name == "um_parte_1"
+
+
+def test_set_parts_video_analyzed_again(tmp_path):
+    """Analisado de novo: volta para a pasta dele, e a parte (já avisada) é avisada de novo no fim
+    da fila. Se a gravação nova der erro, a pasta fica como está e a parte espera ele terminar."""
+    parts = job.SetParts(tmp_path / "set", size=2)
+    a, b = parts.place("a"), parts.place("b")
+    assert parts.finished(a) is None and parts.finished(b) == job.PartReady(1, a.parent, 2)
+    assert parts.close() == []
+    assert parts.place("A") == a
+    (a / "planilha.xlsx").write_text("análise antiga")
+    parts.forget(a)
+    assert (a / "planilha.xlsx").exists() and parts.close() == []
+    assert parts.place("a") == a and parts.finished(a) is None
+    assert parts.close() == [job.PartReady(1, a.parent, 2, again=True)] and parts.close() == []
+
+
+def test_set_parts_continue_after_the_parts_already_on_disk(tmp_path):
+    (tmp_path / "junho" / "junho_parte_2").mkdir(parents=True)
+    (tmp_path / "junho" / "outro_parte_9").mkdir()
+    assert job.SetParts(tmp_path / "junho").place("v").parent.name == "junho_parte_3"
+
+
+def test_set_parts_with_two_analyses_at_the_same_time(tmp_path):
+    parts = job.SetParts(tmp_path / "set")
+    ready, lock = [], threading.Lock()
+
+    def worker(names):
+        for name in names:
+            out = parts.place(name)
+            time.sleep(0.002)
+            done = parts.finished(out)
+            if done is not None:
+                with lock:
+                    ready.append(done)
+
+    threads = [threading.Thread(target=worker, args=([f"{k}{i}" for i in range(6)],)) for k in "ab"]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    ready += parts.close()
+    assert sorted((r.number, r.videos) for r in ready) == [(1, 4), (2, 4), (3, 4)]
+    assert sorted(len(list(r.folder.iterdir())) for r in ready) == [4, 4, 4]
+
+
+def _fetched(tmp_path, i):
+    from r6rounds.video import VideoSource
+
+    return job.Fetched(f"https://youtu.be/abcdefghij{i}",
+                       VideoSource(path=tmp_path / f"{i}.mp4", title=f"SR 6/2{i}", video_id=f"abcdefghij{i}"))
+
+
+def test_analysis_goes_to_the_part_folder_and_a_failed_save_frees_the_place(tmp_path, monkeypatch):
+    monkeypatch.setattr(job, "scan", lambda source, reader, options, **kw: [])
+    root = tmp_path / "resultados"
+    parts = job.SetParts(root / "junho")
+    settings = job.JobSettings(output_dir=root / "junho", results_root=root, parts=parts, videos_dir=tmp_path)
+
+    def fetched(i):
+        return _fetched(tmp_path, i)
+
+    first = job.analyze_video(fetched(0), None, settings, log=lambda *_: None)
+    assert first.out_dir == root / "junho" / "junho_parte_1" / "SR_6_20_abcdefghij0"
+    assert (first.out_dir / "resultado.txt").is_file()
+    write_outputs = job.write_outputs
+
+    def broken(source, maps, out_dir, **kwargs):
+        (out_dir / "leituras.json.gz").write_bytes(b"gravou isto e parou")
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(job, "write_outputs", broken)
+    with pytest.raises(OSError):
+        job.analyze_video(fetched(1), None, settings, log=lambda *_: None)
+    assert not (first.out_dir.parent / "SR_6_21_abcdefghij1").exists()
+    monkeypatch.setattr(job, "write_outputs", write_outputs)
+    assert [job.analyze_video(fetched(i), None, settings, log=lambda *_: None).out_dir.parent.name
+            for i in (2, 3, 4, 5)] == ["junho_parte_1"] * 3 + ["junho_parte_2"]
+    # sem conjunto (linha de comando), direto na pasta de resultados, como antes
+    plain = job.analyze_video(fetched(6), None, job.JobSettings(output_dir=root, videos_dir=tmp_path),
+                              log=lambda *_: None)
+    assert plain.out_dir == root / "SR_6_26_abcdefghij6"
+
+
+def test_analysis_takes_its_place_when_it_finishes(tmp_path, monkeypatch):
+    """O lugar na subpasta é dado quando a análise termina, não quando começa: o vídeo 0 começa
+    antes e termina depois do 1 (partes de 1 vídeo, para a ordem aparecer)."""
+    one_done = threading.Event()
+
+    def scan(source, reader, options, **kw):
+        if source.title.endswith("0"):
+            assert one_done.wait(10)
+        return []
+
+    monkeypatch.setattr(job, "scan", scan)
+    root = tmp_path / "resultados"
+    settings = job.JobSettings(output_dir=root / "junho", results_root=root, videos_dir=tmp_path,
+                               parts=job.SetParts(root / "junho", size=1))
+    out = {}
+
+    def run(i):
+        out[i] = job.analyze_video(_fetched(tmp_path, i), None, settings, log=lambda *_: None).out_dir
+        if i == 1:
+            one_done.set()
+
+    first = threading.Thread(target=run, args=(0,))
+    first.start()
+    time.sleep(0.05)
+    run(1)
+    first.join(10)
+    assert (out[1].parent.name, out[0].parent.name) == ("junho_parte_1", "junho_parte_2")
+
+
+def test_window_needs_a_set_name_and_sends_videos_to_parts_of_four(tmp_path, monkeypatch):
+    """Sem nome de conjunto a fila não começa; com ele, os vídeos saem em subpastas de 4 em 4
+    (na ordem em que ficam prontos), cada uma avisada no log e com uma cópia do registro.txt."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import banner, gui
+    from r6rounds.video import VideoSource
+
+    class FakeReader:
+        pass
+
+    def fetch_video(item, settings, *, log=print):
+        i = item[-1]
+        return job.Fetched(item, VideoSource(path=tmp_path / f"{i}.mp4", title=f"SR 6/2{i}",
+                                             video_id=f"abcdefghij{i}"), 1.0)
+
+    def scan(source, reader, options, **kw):
+        time.sleep(0.05 if source.title[-1] in "13" else 0.01)
+        return []
+
+    real_finish = job.finish_video
+    broken = ["SR_6_22"]
+
+    def finish_video(result, settings, answers=None, *, log=print):
+        # a conferência do vídeo 2 dá erro depois de gravar os arquivos (na 1ª fila)
+        if broken and result.out_dir.name.startswith(broken[0]):
+            raise RuntimeError("gabarito quebrado")
+        return real_finish(result, settings, answers, log=log)
+
+    monkeypatch.setattr(banner, "BannerReader", FakeReader)
+    monkeypatch.setattr(job, "analysis_workers", lambda cpus=None: 2)
+    monkeypatch.setattr(job, "fetch_video", fetch_video)
+    monkeypatch.setattr(job, "scan", scan)
+    monkeypatch.setattr(job, "finish_video", finish_video)
+    errors = []
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda title, text: errors.append(text))
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        while len(app.rows) < 5:
+            app.add_row()
+        for i, row in enumerate(app.rows):
+            row.link.set(f"https://youtu.be/abcdefghij{i}")
+        app.set_name.set("   ")
+        app.start_queue()
+        assert not app.busy() and len(errors) == 1 and "Dê um nome para o conjunto" in errors[0]
+        assert all(r.state == gui.NEW for r in app.rows)
+        app.set_name.set("junho")
+
+        def run_queue():
+            app.start_queue()
+            deadline = time.monotonic() + 30
+            while (app.busy() or not app.queue.empty()) and time.monotonic() < deadline:
+                root.update()
+                time.sleep(0.01)
+            root.update()
+
+        run_queue()
+        assert len(errors) == 1 and [r.state for r in app.rows] == [gui.DONE] * 2 + [gui.FAILED] + [gui.DONE] * 2
+        folder = tmp_path / "resultados" / "junho"
+        one, two = folder / "junho_parte_1", folder / "junho_parte_2"
+        videos = {p.name: sorted(x.name for x in p.iterdir() if x.is_dir()) for p in (one, two)}
+        assert [len(videos[one.name]), len(videos[two.name])] == [4, 1]
+        assert sorted(videos[one.name] + videos[two.name]) == [f"SR_6_2{i}_abcdefghij{i}" for i in range(5)]
+        assert {r.result.out_dir.parent.resolve() for r in app.rows if r.result} == {one, two}
+        text = app.log_box.get("1.0", "end")
+        assert f"Parte 1 do conjunto pronta (4 vídeos): {Path('resultados', 'junho', one.name)}. " \
+               "Pode mandar essa pasta." in text
+        assert f"Parte 2 do conjunto pronta (1 vídeo): {Path('resultados', 'junho', two.name)}." in text
+        assert text.index("Parte 1 do conjunto pronta") < text.index("Parte 2 do conjunto pronta")
+        # o registro vai junto com cada parte, até o aviso dela
+        copy1 = (one / gui.LOG_FILE).read_text(encoding="utf-8")
+        assert "Parte 1 do conjunto pronta" in copy1 and "Parte 2 do conjunto pronta" not in copy1
+        assert "Parte 2 do conjunto pronta" in (two / gui.LOG_FILE).read_text(encoding="utf-8")
+        assert "Parte 2 do conjunto pronta" in (folder / gui.LOG_FILE).read_text(encoding="utf-8")
+        # a cópia de cada parte tem o log de todos os vídeos dela: onde foram salvos e o erro do
+        # vídeo cuja conferência falhou (ele fica na parte: os arquivos dele estão lá)
+        for part in (one, two):
+            copy = (part / gui.LOG_FILE).read_text(encoding="utf-8")
+            for name in videos[part.name]:
+                if name.startswith("SR_6_22"):
+                    assert "gabarito quebrado" in copy
+                else:
+                    assert f"Arquivos salvos em: {Path('resultados', 'junho', part.name, name)}" in copy
+        # a linha com erro, rodada de novo: volta para a pasta dela, e a parte é avisada de novo
+        broken.clear()
+        failed_part = next(p for p in (one, two) if any(n.startswith("SR_6_22") for n in videos[p.name]))
+        run_queue()
+        assert [r.state for r in app.rows] == [gui.DONE] * 5 and len(errors) == 1
+        assert app.rows[2].result.out_dir.parent.resolve() == failed_part
+        assert sorted(x.name for x in folder.iterdir() if x.is_dir()) == [one.name, two.name]
+        text = app.log_box.get("1.0", "end")
+        assert f"Parte {failed_part.name[-1]} do conjunto pronta de novo" in text
+        assert "Pode mandar essa pasta de novo." in (failed_part / gui.LOG_FILE).read_text(encoding="utf-8")
+    finally:
+        root.destroy()
 
 
 def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
@@ -156,6 +445,7 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
             app.add_row()
         for i, row in enumerate(app.rows):
             row.link.set(f"https://youtu.be/video{i}")
+        app.set_name.set("teste")                  # nome do conjunto: obrigatório desde a 0.17.16
         app.start_queue()
         statuses = set()
         deadline = time.monotonic() + 30
@@ -177,7 +467,7 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
         labels = [w.cget("text") for w in failed.winfo_children()]
         assert "ERRO: este vídeo não foi analisado" in labels
         assert any("o download ficou parado" in t for t in labels)
-        saved = (tmp_path / "resultados" / gui.LOG_FILE).read_text(encoding="utf-8")
+        saved = (tmp_path / "resultados" / "teste" / gui.LOG_FILE).read_text(encoding="utf-8")
         assert "===== fila iniciada em" in saved and "[1] === https://youtu.be/video0 ===" in saved
         assert "o download ficou parado por 10 min" in saved
     finally:
@@ -232,6 +522,7 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         app.kills.set(False)
         app.set_answers(str(tmp_path / "Desktop" / "gabarito w l.xlsx"))     # não existe mais
         app.rows[0].link.set("https://youtu.be/video0")
+        app.set_name.set("agosto")
         app.start_queue()
         deadline = time.monotonic() + 30
         while (app.busy() or not app.queue.empty()) and time.monotonic() < deadline:

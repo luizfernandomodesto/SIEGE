@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Nome do conjunto obrigatório:** sem ele a fila não começa (o campo fica em cima da fila de vídeos).
+- **Conjunto em subpastas de 4 em 4 vídeos** (`junho_parte_1`, `junho_parte_2`...): cada vídeo entra na subpasta da vez quando a análise dele termina, na ordem em que os vídeos ficam prontos (não na ordem da fila). Vídeo que dá erro antes de gravar os arquivos não ocupa lugar: a vaga fica para o próximo que terminar.
+- **Parte pronta:** quando os 4 vídeos de uma subpasta terminam, o log avisa "Parte 1 do conjunto pronta (4 vídeos): ... Pode mandar essa pasta." e a subpasta ganha uma cópia do `registro.txt` (com o log e os erros dos vídeos dela). É só zipar e mandar a subpasta.
+- No fim da fila, a última subpasta fica pronta mesmo com menos de 4 vídeos. Rodando a fila de novo no mesmo conjunto, os vídeos novos vão para uma subpasta nova; um vídeo analisado de novo volta para a subpasta dele, que no fim da fila é avisada "pronta de novo".
+- A planilha geral do conjunto continua na pasta do conjunto, com os vídeos de todas as subpastas, na mesma ordem de antes.
+- **Plant junto com a última kill (grade):** quando o round acaba no mesmo instante do plant, o nome sai do aviso "(F) DEFUSE" que ficou na tela de quem plantou até o fim do round (WC 6/14 Consulate round 9: Spiritz, antes "?"). O resto da análise é igual ao da 0.17.15.
+
+### Versão 0.17.15
+
 - **Quem desativou sai pelo replay (live de uma tela só):** na defesa ganha pela desativação, o programa lê o card "WATCHING Atom.100T" do replay que passa logo depois do banner e põe o nome na coluna Objetivo (antes ficava "?").
 - **Quem plantou ou desativou na grade de 5 telas:** regras novas (o quadradinho mais perto quando duas telas apontam para o dono, eliminação entre os vivos, o aparelho de desativar fraco, o kill feed com 1 só vivo e o aviso "(F) DEFUSE" na tela de quem planta). Nas lives de treino, 12 rounds que saíam "?" agora saem com o nome certo.
 - **Dono de cada tela pelo card da escolha de operador** (o card mais à direita do nosso time é o do dono da tela). Quando a grade se rearruma (alguém cai e 5 telas viram 4, e voltam), o dono é conferido de novo; na dúvida a tela fica sem dono, nunca com outro nome.
@@ -10,7 +19,7 @@
 - **Outras lives (88):** kills 189 → 191 de 212 rounds de dezembro e 12 objetivos com o nome certo no lugar do "?".
 - O replay, o aviso "(F) DEFUSE" e o dono pelo card só valem nas lives analisadas nesta versão.
 
-### Detalhes da 0.17.15
+#### Detalhes da 0.17.15
 
 - **Replay da desativação (live de uma tela só).** Na defesa ganha com o losango ou "DEFUSER
   DISABLED", o jogo passa o replay de quem desativou (a marca "REPLAY" em cima à direita e o card

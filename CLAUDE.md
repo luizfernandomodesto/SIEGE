@@ -8,6 +8,8 @@
   python tests/add_live.py <zip> <nome_do_caso>
   ```
 
+  Zip de uma subpasta do conjunto (`junho_parte_1`, até 4 vídeos, desde a 0.17.16): diga qual
+  vídeo com `--video <id do YouTube>`.
   Se ele apontar um mapa errado, grave o certo com `--certo Mapa=WLWL...`: o
   teste fica cobrando o certo até a correção. O que tem que ficar igual entre
   versões é o **resultado** (mapa e W/L de cada round); a forma de detectar

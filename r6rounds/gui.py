@@ -154,14 +154,20 @@ class App:
         table_box.grid(row=2, column=0, sticky="nsew")
         table_box.columnconfigure(0, weight=1)
         table_box.rowconfigure(1, weight=1)       # janela baixa: a lista de vídeos encolhe e rola
-        # Nome do conjunto: os resultados de todos os vídeos da fila vão para resultados\<nome>.
+        # Nome do conjunto (obrigatório desde a 0.17.16): os resultados de todos os vídeos da fila
+        # vão para resultados\<nome>, em subpastas de 4 em 4 vídeos (<nome>_parte_1, _parte_2...).
         set_row = ttk.Frame(table_box)
         set_row.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         ttk.Label(set_row, text="Nome do conjunto").pack(side="left")
         self.set_name = tk.StringVar()
         self.claimed_set: str | None = None       # conjunto reservado por esta sessão do programa
+        self.set_parts = None                     # job.SetParts do conjunto reservado
         self.set_entry = ttk.Entry(set_row, textvariable=self.set_name, width=28)
         self.set_entry.pack(side="left", padx=(6, 8))
+        from .parts import PART_SIZE
+
+        ttk.Label(set_row, text=f"(obrigatório; os resultados saem em subpastas de {PART_SIZE} em {PART_SIZE} "
+                                "vídeos)", style="Muted.TLabel").pack(side="left")
         # A tabela fica dentro de uma área com rolagem: com muitos vídeos (planilha
         # importada) ela não empurra o resto da janela para fora da tela.
         self.table_canvas = tk.Canvas(table_box, highlightthickness=0, height=60)
@@ -794,15 +800,18 @@ class App:
             self.log_path = None      # pasta sumiu, disco cheio: segue sem o arquivo
 
     def _claim_set(self) -> bool:
-        """Confere e reserva o nome do conjunto (a pasta é criada já, para o nome não ser reusado)."""
+        """Confere e reserva o nome do conjunto (a pasta é criada já, para o nome não ser reusado).
+
+        O nome é obrigatório: sem ele a fila não começa."""
         from .job import default_output_dir, set_name_problem
+        from .parts import PART_SIZE, SetParts
 
         name = self.set_name.get().strip()
-        if not name:
-            self.claimed_set = None
-            return True
         root = default_output_dir()
         problem = set_name_problem(name, root, self.claimed_set)
+        if problem and not name:
+            problem = (f"Dê um nome para o conjunto (em cima da fila): os resultados vão para resultados\\<nome>, "
+                       f"em subpastas de {PART_SIZE} em {PART_SIZE} vídeos.")
         if problem:
             messagebox.showerror("R6 Rounds", problem)
             self.set_entry.focus_set()
@@ -810,7 +819,10 @@ class App:
         if not (self.claimed_set and self.claimed_set.casefold() == name.casefold()):
             (root / name).mkdir(parents=True, exist_ok=True)
             self.claimed_set = name
-            self.log(f"Conjunto \"{name}\": resultados em {root / name}")
+            self.set_parts = SetParts(root / name)
+            self.log(f"Conjunto \"{name}\": resultados em {root / name}, em subpastas de {PART_SIZE} em "
+                     f"{PART_SIZE} vídeos ({name}_parte_1, {name}_parte_2...), na ordem em que os vídeos ficam "
+                     "prontos")
         self.set_name.set(self.claimed_set)
         return True
 
@@ -854,6 +866,7 @@ class App:
                 "max_rounds": self._max_rounds() or 12, "kills": self.kills.get(),
                 "answers_files": list(self.answers_files),
                 "output_dir": str(self.results_folder()),
+                "parts": self.set_parts,
             }
             row.error = None
             self.set_row_state(row, RUNNING)
@@ -912,6 +925,7 @@ class App:
                 update_ytdlp=job is first[0],
                 output_dir=Path(job["output_dir"]),
                 results_root=default_output_dir(),
+                parts=job.get("parts"),
                 options=Options(start=job["start"], end=job["end"], max_rounds=job["max_rounds"],
                                 kills=job.get("kills", False)),
             )
@@ -934,6 +948,9 @@ class App:
 
             result = analyze_video(fetched, self.readers[worker], settings_for(job), log=self.row_log(job["row"]),
                                    on_progress=on_progress)
+            # os arquivos do vídeo já estão gravados (na subpasta do conjunto): mesmo se a
+            # conferência abaixo der erro, ele conta na subpasta dele
+            job["out_dir"] = result.out_dir
             # Só agora, com a análise pronta, a planilha de gabaritos é lida e comparada
             # (e as planilhas ganham a coluna Gabarito).
             with sheets:
@@ -942,7 +959,7 @@ class App:
 
         def on_error(job: dict, exc: BaseException) -> None:
             self.log(traceback.format_exc() if exc.__traceback__ else str(exc))
-            self.queue.put(("row_error", (job["row"], explain_error(exc))))
+            self.queue.put(("row_error", (job["row"], explain_error(exc), job.get("out_dir"))))
 
         # O download do vídeo seguinte acontece enquanto os outros são analisados
         # (um baixa pela internet, os outros usam o processador).
@@ -974,6 +991,42 @@ class App:
             self.status.set(f"Analisando {len(running)} vídeos de {len(self.rows)}: " + ", ".join(parts))
         self.progress.configure(value=sum(pct for _, pct, _ in running) / len(running))
 
+    def _append_log(self, text: str) -> None:
+        """Escreve no log da janela e no registro.txt (já, não pela fila de mensagens)."""
+        self.log_box.configure(state="normal")
+        self.log_box.insert("end", text.rstrip() + "\n")
+        self.log_box.see("end")
+        self.log_box.configure(state="disabled")
+        self._save_log(text)
+
+    def _video_finished(self, out_dir) -> None:
+        """O vídeo terminou (ou deu erro depois de gravar os arquivos): se a subpasta dele ficou
+        completa, o aviso vai pela fila de mensagens, depois do que já está nela sobre o vídeo
+        ("Arquivos salvos em", o erro): a cópia do registro.txt na subpasta sai com isso."""
+        if out_dir is None or self.set_parts is None:
+            return
+        ready = self.set_parts.finished(Path(out_dir))
+        if ready is not None:
+            self.queue.put(("part_done", ready))
+
+    def _part_ready(self, ready) -> None:
+        """Uma subpasta do conjunto ficou pronta: avisa no log e põe nela uma cópia do registro.txt
+        (para mandar só a subpasta, com o log junto)."""
+        import shutil
+
+        videos = f"{ready.videos} vídeo{'s' if ready.videos != 1 else ''}"
+        if ready.again:
+            self._append_log(f"Parte {ready.number} do conjunto pronta de novo ({videos}, com vídeo analisado "
+                             f"de novo): {ready.folder}. Pode mandar essa pasta de novo.")
+        else:
+            self._append_log(f"Parte {ready.number} do conjunto pronta ({videos}): {ready.folder}. "
+                             "Pode mandar essa pasta.")
+        if self.log_path is not None:
+            try:
+                shutil.copyfile(self.log_path, ready.folder / LOG_FILE)
+            except OSError:
+                pass
+
     def poll(self) -> None:
         try:
             while True:
@@ -986,11 +1039,7 @@ class App:
                         row = self._row(row_id)
                         tag = f"[{self.rows.index(row) + 1}] " if row is not None else ""
                         data = "\n".join(tag + line if line.strip() else line for line in data.rstrip().split("\n"))
-                    self.log_box.configure(state="normal")
-                    self.log_box.insert("end", data.rstrip() + "\n")
-                    self.log_box.see("end")
-                    self.log_box.configure(state="disabled")
-                    self._save_log(data)
+                    self._append_log(data)
                 elif kind == "row_status":
                     row_id, text = data
                     row = self._row(row_id)
@@ -1016,16 +1065,25 @@ class App:
                         row.result = result
                         self.set_row_state(row, DONE)
                         self.show_result(row, result)
+                    self._video_finished(result.out_dir)
                 elif kind == "row_error":
-                    row_id, message = data
+                    row_id, message, out_dir = data
                     self.analyzing.pop(row_id, None)
                     row = self._row(row_id)
                     if row is not None:
                         row.error = message
                         self.set_row_state(row, FAILED)
                         self.show_error(row, message)
+                    self._video_finished(out_dir)
+                elif kind == "part_done":
+                    self._part_ready(data)
                 elif kind == "queue_done":
                     self.analyzing.clear()
+                    if self.set_parts is not None:
+                        # a última subpasta, mesmo com menos de 4 vídeos, fica pronta no fim da fila
+                        # (o aviso vai pela fila de mensagens, depois do log do último vídeo)
+                        for ready in self.set_parts.close():
+                            self.queue.put(("part_done", ready))
                     self.run_button.configure(state="normal")
                     self.set_entry.configure(state="normal")
                     self.progress.configure(value=100)
