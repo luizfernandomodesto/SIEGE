@@ -1401,9 +1401,18 @@ def _score_states(rounds: list[RoundEvent]) -> None:
 def _recorded_by_the_score(rounds: list[RoundEvent], obs: list[ScoreObs]) -> None:
     """Round marcado como anterior à gravação, mas o placar dele ainda por jogar
     apareceu no vídeo (TAB 0-0 durante o round 1, tela "ROUND 1"): ele terminou
-    no vídeo, só o banner é que não foi lido (SR 6/30, Bank)."""
+    no vídeo, só o banner é que não foi lido (SR 6/30, Bank).
+
+    Só vale o placar visto antes do banner do round seguinte que está no vídeo: o 0-0 do mapa
+    seguinte, lido depois do último round deste, não diz nada do começo deste (CAG 12/4, 2º
+    vídeo: a gravação começa no round 5 do Kafe, e o TAB 0-0 do Clubhouse, 35 minutos depois,
+    tirava o "NOT IN THE VOD" dos rounds 1 a 4; sem ele, o round 5 ficava sem os kills lidos,
+    porque não se sabia onde ele começava)."""
     for n, ev in enumerate(rounds, start=1):
-        if ev.before_recording and any(o.us + o.them < n for o in obs):
+        if not ev.before_recording:
+            continue
+        following = next((e.t_start for e in rounds[n:] if not e.placeholder), None)
+        if any(o.us + o.them < n and (following is None or o.t < following) for o in obs):
             ev.before_recording = False
             ev.notes = ["banner não encontrado no vídeo"] + [
                 note for note in ev.notes if not note.startswith("início da partida")]

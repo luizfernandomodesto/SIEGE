@@ -959,6 +959,38 @@ def test_round_1_with_its_score_seen_in_the_video_is_in_the_vod():
     assert bank.letters == pattern and bank.rounds[0].before_recording
 
 
+def test_the_0_0_of_the_next_map_does_not_put_the_start_of_this_one_in_the_vod():
+    """CAG 12/4, 2º vídeo (conferido pelo analista): a gravação começa no round 5 do Kafe, e os
+    rounds 1 a 4 são NOT IN THE VOD. O TAB 0-0 do Clubhouse, 35 minutos depois do Kafe, entrava
+    no Kafe e tirava o NOT IN THE VOD deles; sem eles antes da gravação, o round 5 ficava sem
+    janela no kill feed (não se sabia onde ele começava). Só vale o placar visto antes do banner
+    do primeiro round que está no vídeo."""
+    from r6rounds import killfeed as KF
+
+    first, second = "WLWLWWLLWWLW", "LWWLWLWWW"
+    dets = [d for d in _video(first, second) if not (d.t < 30 + 12 * ROUND_S and d.reading.round_no < 5)]
+    t2 = 30 + 12 * ROUND_S + 400
+    scores = [o for o in _scores(first) if o.us + o.them >= 5] + [ScoreObs(t2 - 40, 0, 0)]
+    kafe = build_rounds(dets, scores)[0]
+    assert [ev.before_recording for ev in kafe.rounds[:5]] == [True] * 4 + [False]
+    assert kafe.rounds[0].notes[0].startswith("início da partida não está no vídeo")
+    (ev, lo, hi, _), *_ = KF._windows([kafe])
+    assert ev is kafe.rounds[4] and lo < hi == ev.t_start + KF.END_PAD_S
+    # sem a tela "ROUND 5" nem o placar 4-0... antes do banner: o vídeo começou no meio do round 5
+    # (no CAG, o feed mostrou só as 2 últimas kills), e o resultado diz isso; com o placar dos 4
+    # rounds de antes lido antes do banner (SSG 6/3 Chalet), o round inteiro está no vídeo
+    KF.decide([kafe], [])
+    assert kafe.rounds[4].kills.start_missing and KF.START_MISSING in kafe.rounds[4].kills.text()
+    assert not any(ev.kills.start_missing for ev in kafe.rounds[5:])
+    from r6rounds.report import kill_doubt
+
+    assert kill_doubt(kafe.rounds[4]) == KF.START_MISSING and kill_doubt(kafe.rounds[5]) == ""
+    seen = scores + [ScoreObs(kafe.rounds[4].t_start - 150, 3, 1)]
+    kafe = build_rounds(dets, seen)[0]
+    KF.decide([kafe], [])
+    assert not kafe.rounds[4].kills.start_missing
+
+
 def test_banner_missing_but_decided_by_the_score_is_searched_before_the_next_round_screen():
     pattern, dets, scores = _sr_6_30_bank_start()
     maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])

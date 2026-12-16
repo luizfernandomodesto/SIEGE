@@ -644,10 +644,15 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         return
     total = sum(hi - lo for lo, hi in todo)
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
-    # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``)
+    # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``;
+    # o TAB, até tabkd.TAIL_S depois)
+    from . import tabkd
+
+    hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     search = KillFeedSearch(source.path, max_height=max(opts.max_height, 1080),
                             make_tracker=lambda frame: _make_tracker(source, opts, frame),
-                            log=log, on_progress=on_progress, tail_s=SINGLE_TAIL_S, tail_end=end)
+                            log=log, on_progress=on_progress, tail_s=SINGLE_TAIL_S, tail_end=end,
+                            tab=tabkd.TabWatcher(reader, hints), tab_tail_s=tabkd.TAIL_S)
     lines = search.run(todo)
     stats.t_kills += search.seconds
     data = to_readings(search)
@@ -670,9 +675,13 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["ocr_vizinhas"] = read_neighbors(reader, crops)
             stats.t_kills += time.time() - t0
             decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"]), single=True)
+            # o TAB (placar aberto pelo jogador) conserta o round em que a conta do feed não fecha
+            tabkd.apply(maps, data.get("tab"))
             for match in maps:
                 read = sum(ev.kills is not None for ev in match.rounds)
                 log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
+            if search.tab.frames:
+                log(f"  TAB: {tabkd.summary(maps, data.get('tab'))}")
     elif not any(f["perfil"] is not None for f in data["telas"]):
         stats.kills_note = "kills não lidos: o kill feed não foi achado em nenhuma tela (grade diferente da de 5 telas?)"
         data["nota"] = stats.kills_note
@@ -695,6 +704,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             from .readings import KILL_CROPS_KEY
 
             stats.readings[KILL_CROPS_KEY] = crops
+        strips = search.tab.strip_arrays() if "tab" in data else None
+        if strips is not None:
+            from .readings import TAB_STRIPS_KEY
+
+            stats.readings[TAB_STRIPS_KEY] = strips
 
 
 def timing_text(stats: ScanStats, download_s: float | None = None) -> str:

@@ -268,10 +268,14 @@ def objective_values(ev: RoundEvent) -> tuple:
 
 
 def kill_doubt(ev: RoundEvent) -> str:
-    """O aviso da coluna "Conferir kills": o que não fecha na conta dos kills do round; "" se fecha."""
-    from .killfeed import round_doubts
+    """O aviso da coluna "Conferir kills": o que não fecha na conta dos kills do round, e o que o
+    TAB consertou nele ou mostra dele (``tabkd.note``); "" se fecha e o TAB não mexeu."""
+    from .killfeed import START_MISSING, round_doubts
+    from .tabkd import note
 
-    return "; ".join(round_doubts(ev))
+    rk = getattr(ev, "kills", None)
+    start = [START_MISSING] if getattr(rk, "start_missing", False) else []
+    return "; ".join(round_doubts(ev) + start + [t for t in (note(ev),) if t])
 
 
 def opening_values(ev: RoundEvent) -> tuple[str, str]:
@@ -911,6 +915,9 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
             lines.extend(f"  round {ev.round_no}: " + (ev.kills.text() if ev.kills is not None else "não lido")
                          + (f"  [CONFERIR: {kill_doubt(ev)}]" if kill_doubt(ev) else "")
                          for ev in match.rounds)
+            from .tabkd import map_lines
+
+            lines.extend(map_lines(match))
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
     doubtful += [(m, ev) for m in maps for ev in m.discarded]
     if doubtful:
@@ -924,7 +931,10 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
     counts = [(m, ev) for m in maps for ev in m.rounds if kill_doubt(ev)]
     if counts:
         lines.append("")
-        lines.append("Conferir os kills (a conta do round não fecha):")
+        tab = any(getattr(getattr(ev, "kills", None), "feed_kills", None) is not None for _, ev in counts)
+        start = any(getattr(getattr(ev, "kills", None), "start_missing", False) for _, ev in counts)
+        why = ["o TAB consertou os kills do round"] * tab + ["o começo do round não está no vídeo"] * start
+        lines.append("Conferir os kills (a conta do round não fecha" + "".join(f", ou {w}" for w in why) + "):")
         for m, ev in counts:
             when = "" if ev.placeholder else f" (o round acaba em {format_time(ev.t_start)})"
             lines.append(f"  Mapa {m.number} round {ev.round_no}{when}: {kill_doubt(ev)}")

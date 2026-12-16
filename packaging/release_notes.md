@@ -1,5 +1,47 @@
 ## Novidades nesta versão
 
+- **O programa agora lê os números do placar (TAB)** nas lives de uma tela só. Toda vez que
+  o jogador abre o TAB, o programa lê as eliminações e as mortes de cada um dos 5 jogadores e
+  dos 5 adversários. Uma leitura só vale se os 20 números saem com nota boa. Os kills e mortes
+  de cada round saem da diferença entre o TAB do fim do round e o do fim do round anterior.
+  - **Só os rounds em que a conta do kill feed não fecha mudam** (os "desconfiômetros": mais
+    de 5 kills, round ganho por eliminação com menos de 5, perdido por eliminação com 5). E só
+    quando a conta do TAB fecha e o TAB só completa ou só tira kills do feed.
+  - **No resto vale o kill feed**, como você pediu: o TAB dá a kill a quem derrubou e o feed a
+    quem finalizou, então os dois podem divergir. As mortes ficam sempre as do feed.
+  - **Limite conhecido:** se a kill que faltou no feed foi uma finalização, o TAB a põe em
+    quem derrubou. É o caso que você disse para abstrair. Quando você analisar de novo, eu
+    comparo com o gabarito, round a round, o resultado com e sem o TAB. Se algum round piorar,
+    eu restrinjo o conserto.
+  - **Exemplo:** no CAG 12/4 Villa round 1 o feed leu 6 kills (o Spiritz com 2), e o TAB
+    mostra 1 do Spiritz: o round fica com 5 kills, igual ao gabarito.
+  - **Onde aparece:** a coluna **Conferir kills** traz "kills pelo TAB: Spiritz 1 (o feed
+    leu 2)". O `resultado.txt` ganha, em cada mapa, a "Conferência pelo TAB", round a round:
+    "igual ao kill feed", "TAB diferente: ..." ou o que ele consertou.
+  - **Quando dá para conferir:** só quando o jogador abriu o TAB depois do round e depois do
+    round anterior. No trecho da DZ 12/10 Fortress que você mandou, os 4 rounds foram
+    conferidos e deram iguais ao feed.
+  - **TAB fora do lugar de sempre** (HUD de outro tamanho ou a tela deslocada): o programa
+    acha o TAB pelos rótulos YOUR TEAM / ENEMY TEAM e passa a ler os números no lugar novo.
+    Leitura de lugar errado (a coluna ao lado, os nicks cortados) não entra na conta.
+  - **Tempo:** a análise fica em torno de 1 s mais longa por minuto de vídeo, uns 3 minutos
+    numa live de 3 horas.
+- **Para usar o TAB, analise de novo** as lives de uma tela só (as de dezembro com gabarito
+  primeiro). As pastas analisadas antes não têm as leituras do TAB e continuam como estavam.
+- **CAG 12/4, 2º vídeo, Kafe:** os rounds 1 a 4 voltam a sair "NOT IN THE VOD" (a gravação
+  começa no round 5, como você confirmou). A 0.17.12 errava por causa do TAB 0-0 do Clubhouse,
+  35 minutos depois, que entrava como se fosse do começo do Kafe.
+  - O round 5 agora é lido. Como a gravação começa no meio dele, a coluna Conferir kills avisa:
+    "o começo do round não está no vídeo: kills e primeiro duelo só do que aparece".
+  - Em todos os lotes que você rodou, só esse round recebe o aviso. No SSG 6/3 Chalet a
+    gravação também começa no meio do mapa, mas o placar aparece antes do round, e ele fica
+    sem aviso.
+- **Nenhum round piorou.** Refiz com esta versão todos os lotes que você rodou (dezembro na
+  0.17.10, 0.17.11 e 0.17.12, junho na 0.17.10 e 0.17.11) e comparei round a round, célula
+  por célula: nas leituras antigas (sem TAB), a única mudança é o Kafe acima.
+
+### Versão 0.17.12
+
 - **Para ver as correções do kill feed, analise de novo** as lives de uma tela só de dezembro:
   elas entram na hora da análise do vídeo. Pasta analisada em versão antiga continua valendo,
   com o resultado de antes: na planilha geral, a conferência do Objetivo dela já sai pela

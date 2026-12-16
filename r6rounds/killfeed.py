@@ -743,12 +743,15 @@ class KillFeedSearch:
     """Lê o kill feed dentro dos mapas, a 2 quadros por segundo."""
 
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
-                 tail_s: float = 0.0, tail_end: float | None = None):
+                 tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
         # numa live de uma tela só, cada trecho continua por ``tail_s`` depois do fim (``_frames``)
         self.tail_s, self.tail_end = tail_s, tail_end
+        # quem olha o TAB em cada quadro de tela cheia (``tabkd.TabWatcher``; None = ninguém), e por
+        # quanto tempo depois do fim de cada trecho só ele olha (``_tab_frames``)
+        self.tab, self.tab_tail_s = tab, tab_tail_s
         self.feeds: list[_TileFeed] = []
         self.lines: list[Line] = []
         self.seconds = 0.0
@@ -799,14 +802,52 @@ class KillFeedSearch:
             if last is None or t > last + 1e-3:        # (o quadro do fim do trecho não entra duas vezes)
                 yield t, frame
 
+    def _full_screen(self) -> _TileFeed | None:
+        """A tela cheia (da largura do quadro) com mais quadros lidos; None se não há."""
+        full = [f for f in self.feeds if self.frame_w and f.rect[2] >= FULL_SCREEN_W * self.frame_w]
+        return max(full, key=lambda f: f.frames, default=None)
+
+    def _tab_frames(self, segments: list[tuple[float, float]], n: int, last: float | None):
+        """Live de uma tela só com alguém olhando o TAB (``tab``): os quadros dos ``tab_tail_s``
+        segundos depois do último quadro lido do trecho ``n`` (``last``), só para o TAB. O TAB do
+        último round do mapa abre depois do banner, quando o trecho já acabou; esses quadros não
+        vão para o kill feed (as linhas dele depois do fim do round não contam)."""
+        from .video import iter_frames
+
+        if self.tab is None or self.tab_tail_s <= 0 or last is None:
+            return
+        if not single_screen([f.info() for f in self.feeds], self.frame_w):
+            return
+        stop = segments[n][1] + self.tab_tail_s
+        if self.tail_end is not None:
+            stop = min(stop, self.tail_end)
+        if n + 1 < len(segments):
+            stop = min(stop, segments[n + 1][0])
+        if stop <= last:
+            return
+        for t, frame in iter_frames(self.path, FPS, start=last, end=stop, max_height=self.max_height):
+            if t > last + 1e-3:
+                yield t, frame
+
+    def _look_tab(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
+        """O quadro da tela cheia vai para o TAB, só na live de uma tela só (pelo que já foi lido):
+        na grade, a tela maximizada de passagem não é olhada."""
+        if self.tab is None or not self.frame_w or feed.rect[2] < FULL_SCREEN_W * self.frame_w:
+            return
+        if not single_screen([f.info() for f in self.feeds], self.frame_w):
+            return
+        x, y, w, h = feed.rect
+        self.tab.look(t, frame[y:y + h, x:x + w], feed.index)
+
     def run(self, segments: list[tuple[float, float]]) -> list[Line]:
         t0 = time.time()
         total = sum(hi - lo for lo, hi in segments) or 1.0
         done = 0.0
         try:
             for n, (lo, hi) in enumerate(segments):
-                tracker = None
+                tracker, last = None, None
                 for t, frame in self._frames(segments, n):
+                    last = t
                     if tracker is None:
                         tracker = self.make_tracker(frame)
                         self.frame_w = frame.shape[1]
@@ -815,6 +856,7 @@ class KillFeedSearch:
                         if feed is None:
                             continue
                         x, y, w, h = feed.rect
+                        self._look_tab(feed, t, frame)
                         self.objective.tile(feed.index, t, frame[y:y + h, x:x + w])
                         got = _roi(frame[y:y + h, x:x + w])
                         if got is None:
@@ -829,6 +871,14 @@ class KillFeedSearch:
                     self.objective.end_frame(t)
                     if self.on_progress is not None:
                         self.on_progress(min(100.0, 100 * (done + min(t, hi) - lo) / total), "kills")
+                full = self._full_screen()
+                if full is not None:
+                    try:
+                        for t, frame in self._tab_frames(segments, n, last):
+                            self._look_tab(full, t, frame)
+                    except Exception as exc:      # noqa: BLE001 (o TAB é só conferência: o kill feed segue)
+                        self.tab.errors += 1
+                        self.tab.error = f"{type(exc).__name__}: {exc}"
                 for feed in self.feeds:
                     feed.end_segment()
                 self.objective.end_segment()
@@ -1116,6 +1166,16 @@ class RoundKills:
     # linhas que só ordenam o primeiro duelo (``_order_only``), fora de ``events``; a que vira o
     # primeiro duelo conta em ``kills`` ou ``died`` (``decide``)
     order_only: list[FeedEvent] = field(default_factory=list)
+    # o que o TAB (o placar aberto pelo jogador, live de uma tela só) diz do round, quando há o
+    # retrato do fim dele e o do round anterior (``tabkd.apply``): {"kills": {jogador: n}, "died":
+    # [jogadores], "t": hora do retrato, "motivo": por que não consertou}; None sem TAB
+    tab: dict | None = None
+    # round em que a conta do feed não fechava e o TAB consertou: os kills como o feed leu
+    # (``kills`` passa a ser o do TAB)
+    feed_kills: dict | None = None
+    # o começo do round não está no vídeo (``_start_missing``): kills e primeiro duelo só do que
+    # aparece nele
+    start_missing: bool = False
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -1157,6 +1217,12 @@ class RoundKills:
             text += f"; {'plantou' if kind == 'plant' else 'desativou'}: {who or '? (não deu para saber quem)'}"
         if self.wiped:
             text += f"; mortes só pelo {self.wiped_by} (time eliminado): {', '.join(self.wiped)}"
+        if self.feed_kills is not None:
+            from .tabkd import fix_text
+
+            text += f"; pelo TAB: {fix_text(self)}"
+        if self.start_missing:
+            text += f"; {START_MISSING}"
         return text
 
 
@@ -1164,7 +1230,7 @@ class RoundKills:
 ROUND_KILLS = 5
 
 
-def round_doubts(ev) -> list[str]:
+def round_doubts(ev, total: int | None = None) -> list[str]:
     """Os "desconfiômetros" do round: contas que não fecham entre os kills lidos (``ev.kills``)
     e o jeito que o round acabou, para o analista conferir. [] se fecham, ou sem kills lidos.
 
@@ -1180,13 +1246,16 @@ def round_doubts(ev) -> list[str]:
     round de resultado fixado pelo analista, ``fixed_from``). Como em ``decide``, o motivo lido
     no banner do próprio round vale mais que o ícone: com outro motivo lido (do objetivo, ou
     "FAILED TO ..."), a mira não conta. As mortes não entram: no round perdido por eliminação,
-    ``decide`` já completa as 5 (``RoundKills.wiped``)."""
+    ``decide`` já completa as 5 (``RoundKills.wiped``).
+
+    ``total``: a soma de kills a conferir no lugar da lida (a do TAB, ``tabkd``)."""
     from .objective import banner_objective
 
     rk = getattr(ev, "kills", None)
     if rk is None:
         return []
-    total = sum(rk.kills.values())
+    if total is None:
+        total = sum(rk.kills.values())
     out = []
     if total > ROUND_KILLS:
         out.append(f"{total} kills do time no round (o máximo é {ROUND_KILLS})")
@@ -1260,6 +1329,31 @@ def _windows(maps) -> list[tuple[object, float, float, float]]:
     return out
 
 
+START_MISSING = "o começo do round não está no vídeo (a gravação começou no meio dele): kills e primeiro duelo só do que aparece"
+
+
+def _start_missing(maps) -> set[int]:
+    """Os rounds (``id``) cujo começo não está no vídeo: o primeiro round gravado de um mapa que
+    já tinha rounds antes da gravação (NOT IN THE VOD), sem a tela de abertura dele e sem um
+    placar com os rounds de antes lido antes do banner. CAG 12/4, 2º vídeo: a gravação começa no
+    meio do round 5 do Kafe, e o feed mostrou só as 2 últimas kills (o gabarito tem 5). No SSG
+    6/3 Chalet a gravação também começa no round 7, mas o placar 3-3 aparece 2 s depois do começo
+    do vídeo: o round inteiro está nele."""
+    out = set()
+    for match in maps:
+        for i, ev in enumerate(match.rounds):
+            if ev.placeholder:
+                continue
+            if i and match.rounds[i - 1].before_recording:
+                intro = match.intro_times.get(ev.round_no) if ev.round_no is not None else None
+                seen = (intro is not None and intro < ev.t_start) or any(
+                    o.t < ev.t_start and o.us + o.them == i for o in getattr(match, "scores", []))
+                if not seen:
+                    out.add(id(ev))
+            break
+    return out
+
+
 def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -> list[tuple[float, float]]:
     """Trechos de vídeo a decodificar: as janelas dos rounds, juntando as vizinhas."""
     spans = sorted((lo, hi) for _, lo, hi in windows)
@@ -1326,10 +1420,11 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     Sem a barra de cima (``objective`` None: a live de uma tela só), o Objetivo vem só do placar
     (``_objective_by_icon``): ninguém, ou plant/desativação nossa sem saber de quem ("?")."""
     evs = events(lines_)
+    missing = _start_missing(maps)
     for ev, lo, hi, quiet in _windows(maps):
         if single:
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
-        rk = RoundKills()
+        rk = RoundKills(start_missing=id(ev) in missing)
         start = lo + quiet
         inside = [fe for fe in evs if start <= fe.t < hi]
         if single:
@@ -1448,10 +1543,15 @@ def silent_text(silent: list[tuple[object, list[str]]]) -> str:
 
 def to_readings(search: KillFeedSearch) -> dict:
     # telas pequenas demais (outra grade) não têm quadro lido: não entram
-    return {"telas": [f.info() for f in search.feeds if f.frames],
-            "linhas": [ln.to_dict() for ln in search.lines],
-            "objetivo": search.objective.records, "desarme": search.objective.devices,
-            "dono": search.objective.slots}
+    out = {"telas": [f.info() for f in search.feeds if f.frames],
+           "linhas": [ln.to_dict() for ln in search.lines],
+           "objetivo": search.objective.records, "desarme": search.objective.devices,
+           "dono": search.objective.slots}
+    # o TAB (``tabkd``), só na live de uma tela só em que ele olhou algum quadro: a live em grade
+    # fica como era
+    if search.tab is not None and search.tab.frames and single_screen(out["telas"], search.frame_w):
+        out["tab"] = search.tab.to_dict()
+    return out
 
 
 def single_screen(telas: list[dict], frame_w: int) -> bool:

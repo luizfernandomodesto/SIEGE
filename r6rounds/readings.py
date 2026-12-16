@@ -27,6 +27,11 @@ KILL_CROPS_FILE = "kills_linhas.npz"
 KILL_CROPS_KEY = "kills_linhas"
 KILL_CROPS_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos")
 KILL_BAR_FIELDS = ("barras", "barra_linha", "barra_t")     # a partir da 0.16.5
+# Faixa dos números do TAB (eliminações e mortes) de cada abertura dele, nas lives de uma tela
+# só (tabkd.TabWatcher.strip_arrays): para refazer a leitura dos números sem o vídeo (tabkd.reread).
+TAB_STRIPS_FILE = "tab_faixas.npz"
+TAB_STRIPS_KEY = "tab_faixas"
+TAB_STRIPS_FIELDS = ("faixas", "leitura", "origem")
 FORMAT = 1
 
 
@@ -68,6 +73,7 @@ def save(out_dir: Path, data: dict) -> Path:
     data = dict(data)
     icons = data.pop(ICONS_KEY, None)
     crops = data.pop(KILL_CROPS_KEY, None)
+    strips = data.pop(TAB_STRIPS_KEY, None)
     path = Path(out_dir) / FILE
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
@@ -88,7 +94,29 @@ def save(out_dir: Path, data: dict) -> Path:
                                            if key in crops})
     elif crops_path.exists():
         crops_path.unlink()
+    strips_path = Path(out_dir) / TAB_STRIPS_FILE
+    if strips and len(strips["faixas"]):
+        import numpy as np
+
+        np.savez_compressed(strips_path, **{key: strips[key] for key in TAB_STRIPS_FIELDS})
+    elif strips_path.exists():
+        strips_path.unlink()
     return path
+
+
+def load_tab_strips(path: Path) -> dict | None:
+    """O tab_faixas.npz (o arquivo ou a pasta dele): ``faixas`` (n, h, w), a ``leitura`` de cada
+    uma (índice em ``kills.tab.leituras`` do leituras.json.gz) e a ``origem`` (x, y) dela na tela;
+    None se não há. Os números de novo: ``tabkd.reread(faixas[i], origem[i], leitura["geo"])``."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / TAB_STRIPS_FILE
+    if not path.exists():
+        return None
+    import numpy as np
+
+    with np.load(path) as z:
+        return {key: z[key] for key in TAB_STRIPS_FIELDS if key in z.files}
 
 
 def load_icons(path: Path) -> dict | None:
@@ -166,6 +194,11 @@ def replay(data: dict) -> list[MatchMap]:
             from .feedocr import feed_lines
 
             decide(maps, feed_lines(from_readings(kills), kills["ocr"], kills.get("ocr_vizinhas")), single=True)
+            # "tab" (o TAB aberto pelo jogador, tabkd), a partir da 0.17.13
+            if kills.get("tab"):
+                from .tabkd import apply
+
+                apply(maps, kills["tab"])
         else:
             # "objetivo" (plants vistos na barra de cima) só existe a partir da 0.17.0; "desarme"
             # (quadros com o aparelho de desativar na tela) e "dono" (brilho do ícone do dono de
