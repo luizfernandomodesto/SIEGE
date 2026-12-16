@@ -49,6 +49,9 @@ def test_who_killed_and_who_died_come_from_the_line_text(text, killer, victim):
     "Hotannold.tooT has tound thebambs",
     "TolnuseriendyFirelsnovaactiveLioo,GMz.1",
     "PlayerKason.100T has left the game",
+    # o aviso "UBISOFT CONNECT" do fim da partida por cima de "GMZ.100T has left the game" (JJ 9/12
+    # Villa round 12: virava kill do GMZ)
+    "GMZ.1OOThRISOFTCONNECT",
     "Kason.100T was kicked",           # "kicked"/"joined"/"invite"/"friendly" têm "i" (no texto, "l")
     "2FAviatorRoom",                   # "ator" parece "Atom", mas não vem a tag depois
     "TonsoCvcn",
@@ -313,6 +316,50 @@ def test_the_late_crop_reads_the_line_the_scoreboard_covered():
              [1, 1, "Atom.1OOTREC.SCARZ", 0.7], [1, 3, "Atom.1OOTREC.SCARZ", 0.7]]
     KF.decide([match], FO.feed_lines(lines, texts), single=True)
     assert match.rounds[0].kills.kills == {"Atom": 1}
+
+
+def test_a_message_line_read_with_swapped_letters_is_still_the_message():
+    """DZ 10/12 Kafe round 12: "GMZ.100T has left the game" (o GMZ saindo, depois do 5º kill do
+    time) lido certo nos dois primeiros recortes e apagando no tardio, "GMztooThaseteame": a
+    leitura do tardio virava a 6ª kill do time, do GMZ. A linha que já foi lida como a mensagem de
+    um nick nosso não dá kill nem morte desse nick."""
+    late = KF.CROP_OBS_LATE[0]
+    lines = [_long_line(280.0), _long_line(301.0)]
+    texts = [[0, 1, "Atom.1ooTchibisiuuu", 0.7], [0, 3, "Atom.1ooTchibisiuuu", 0.7],
+             [1, 1, "GMz.1ooThasleftthegame", 0.7], [1, 3, "GMz.1ooThasleftthegame", 0.7],
+             [1, late, "GMztooThaseteame", 0.6]]
+    assert FO.parse(texts[-1][2]) == FO.FeedText("GMZ", None, "haseteame")      # sozinho, passa por kill
+    match = _won_round()
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    assert match.rounds[0].kills.kills == {"Atom": 1}
+    # a mensagem de outro nick na linha não esconde a kill lida nela (só a do mesmo nick)
+    texts = texts[:2] + [[1, 1, "Kyno.Dz has left thegame", 0.7], [1, 3, "GMz.1ooTKyno.Dz", 0.7]]
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    assert match.rounds[0].kills.kills == {"Atom": 1, "GMZ": 1}
+
+
+def test_a_death_only_in_the_late_crop_is_not_read():
+    """O recorte tardio é para a linha cujo nick de quem matou ficou atrás do painel do TAB: só a
+    kill do nosso vale nele (a vítima, na direita, já aparece nos primeiros recortes). M80 10/12
+    Villa round 3: o aviso "DROPPED THE DEFUSER" no lugar da linha nos primeiros recortes e, no
+    tardio, a linha seguinte entrando com "Atom.100T" na ponta: virava a morte do Atom, que fez as
+    5 kills do round e não morreu."""
+    late, later = KF.CROP_OBS_LATE[:2]
+    lines = [_long_line(280.0)]
+    texts = [[0, 1, "DDODDEnTUEnECUSED", 0.5], [0, 3, "DDOnnEntuEnEcsED", 0.5],
+             [0, late, "DDonnEnTuEnEcusEDA", 0.5], [0, later, "DnonncnTuEnEcuecnOAtom.looT", 0.5]]
+    assert FO.parse(texts[-1][2]) == FO.FeedText(None, "Atom", "")
+    match = _won_round()
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    assert match.rounds[0].kills is None or "Atom" not in match.rounds[0].kills.died
+    # na leitura do vídeo, a "morte" do tardio não encerra os tardios da linha: o seguinte é lido
+    crops = {"recortes": np.full((5, 58, 875), 30, np.uint8), "linha": np.zeros(5, int),
+             "obs": np.array([1, 3, late, later, KF.CROP_OBS_LATE[2]]), "t": np.arange(5.0),
+             "tela": np.zeros(5, int), "pos": np.zeros(5, int)}
+    reader = _FakeReader(["ATKDEFLREC.SCARZ", "ATKDEFLREC.SCARZ", "DnonncnTuEnEcuecnOAtom.looT",
+                          "AtOm.1OOTREC.SCARZ", "nada"])
+    texts = FO.read(reader, crops)
+    assert reader.calls == 4 and texts[-1][2] == "AtOm.1OOTREC.SCARZ"
 
 
 class _FakeReader:

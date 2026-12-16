@@ -199,7 +199,7 @@ class SheetRow(NamedTuple):
     op_kind: str = ""     # OPK (a 1ª kill do round foi dele) / OPD (ele foi a 1ª morte)
     op_check: str = ""    # ACERTOU / ERROU (gabarito do primeiro duelo) do round
     obj: tuple = ()       # Objetivo (plantou/desativou) de cada jogador: TRUE/FALSE, "?" sem dono; () = não lido
-    obj_check: str = ""   # ACERTOU / "ERROU: Kason Objetivo" / "?: Hotancold" (gabarito do Objetivo) do round
+    obj_check: str = ""   # ACERTOU / "ERROU: Kason Objetivo" / "CONFERIR: Kason Objetivo" (gabarito do Objetivo) do round
     side: str = ""        # o nosso lado no round: Ataque / Defesa ("" = o placar não deu)
     score_check: str = "" # ACERTOU / "ERROU: gabarito 7x5" (gabarito do placar final), só na última linha
     kill_doubt: str = ""  # "6 kills do time no round (o máximo é 5)": a conta dos kills do round não fecha
@@ -594,7 +594,7 @@ def with_kill_marks(rows: list[SheetRow], kill_keys: list) -> list[SheetRow]:
     """Refaz as colunas "Gabarito kills", "Gabarito OP" e "Gabarito objetivo" das linhas de UM
     vídeo com a planilha de gabarito dos kills (cada partida procura o gabarito pelo mapa +
     adversário + data)."""
-    from .answers import find_key, kill_marks, objective_check
+    from .answers import find_key, kill_marks, objective_marks
 
     out: list[SheetRow] = []
     for group in _map_groups(rows):
@@ -607,10 +607,11 @@ def with_kill_marks(rows: list[SheetRow], kill_keys: list) -> list[SheetRow]:
             kills = {who: int(r.kills[2 * i] or 0) for i, who in enumerate(KILL_NAMES)}
             died = {who for i, who in enumerate(KILL_NAMES) if str(r.kills[2 * i + 1]).upper() == "TRUE"}
             ours[n] = (kills, died, (r.op_name, r.op_kind) if r.op_kind else None)
-        kill_col, op_col, _ = kill_marks(key, ours)
-        # (como na conferência depois da análise: sem os kills lidos no mapa, nada de Objetivo)
-        obj_col = {} if all(v is None for v in ours.values()) else objective_check(
-            key, {n: row_objective(r) for n, r in enumerate(group, start=1)})[0]
+        # (como na conferência depois da análise: os rounds fora do vídeo ficam de fora, e o
+        # Objetivo é sempre conferido, sem a partida na planilha = ninguém)
+        skip = {n for n, r in enumerate(group, start=1) if NOT_IN_VOD in (r.note or "")}
+        kill_col, op_col, _ = kill_marks(key, ours, skip)
+        obj_col = objective_marks(key, {n: row_objective(r) for n, r in enumerate(group, start=1)}, skip)[0]
         out += [r._replace(kill_check=kill_col.get(n, ""), op_check=op_col.get(n, ""), obj_check=obj_col.get(n, ""))
                 for n, r in enumerate(group, start=1)]
     return out
@@ -819,7 +820,7 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             '<font><b/><sz val="11"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><color rgb="FF1F9D55"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><color rgb="FFD64545"/><name val="Calibri"/></font>'
-            '<font><b/><sz val="11"/><color rgb="FFC98A00"/><name val="Calibri"/></font></fonts>'
+            '<font><b/><sz val="11"/><color rgb="FFE07000"/><name val="Calibri"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill>'
             '<fill><patternFill patternType="gray125"/></fill></fills>'
             '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'

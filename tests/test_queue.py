@@ -269,9 +269,8 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         monkeypatch.setattr(gui.filedialog, "askopenfilenames", lambda **kw: (str(tmp_path / "gabarito.csv"),))
         assert app.pick_answers()
         texts = labels(row.result_frame)
-        # tabelinha W/L | Bans: ✔ no W/L (acertou) e — nos bans (sem gabarito de bans)
-        assert {"W/L", "Bans", "✔", "—"} <= set(texts) and "ACERTOU" not in texts
-        assert "Placar" not in texts             # sem gabarito do placar final: sem a coluna
+        # tabelinha: ✔ no W/L (acertou) e — nas outras (só a planilha de W/L); as 6 colunas sempre
+        assert {"W/L", "Placar", "Bans", "Kills", "OP", "Obj", "✔", "—"} <= set(texts) and "ACERTOU" not in texts
         assert not any("NÃO conferido" in t for t in texts)
         assert (row.result.out_dir / "gabarito.txt").exists()
         # na frente do mapa, os 4 botões de copiar (com kills lidos); e o aviso de por que faltou algum
@@ -305,22 +304,23 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         assert {"W/L", "Bans", "Kills", "OP", "✔", "✘"} <= set(texts)
         text = (row.result.out_dir / "gabarito.txt").read_text(encoding="utf-8")
         assert "Mapa 1, kills: ACERTOU, 1 de 1 round(s)" in text
-        # a coluna Obj aparece sempre junto das de kills; esta planilha não tem as colunas do
-        # Objetivo, então nada a conferir nela (—), e não "ninguém plantou"
-        assert "Obj" in texts and "objetivo: sem conferência" in text
-        assert "●" not in texts and "?" not in texts
-        # a mesma planilha com o Objetivo do Atom marcado no round 1: coluna Obj, com "?" (o
-        # programa viu o plant e não sabe de quem foi: nem ✔ nem ✘)
+        # a coluna Obj sempre conferida (16/12): a planilha sem as colunas do Objetivo é "ninguém
+        # plantou", e o plant que o programa viu no round 1 (sem saber de quem) é a bola laranja
+        assert "Obj" in texts and "●" in texts and "?" not in texts
+        assert ("Mapa 1, objetivo: CONFERIR, 11 de 11 round(s), mais 1 com plant ou desativação que o "
+                "gabarito não tem") in text
+        # a mesma planilha com o Objetivo do Atom marcado no round 1: o plant visto sem saber de quem
+        # foi, num round com o nome no gabarito, é acerto (pedido do analista em 16/12)
         kills = ["Team Name;Round Number;Nome;Map;Date;OPK OR OPD;" + ";".join(
             f"{who} Kills;{who} Died;{who} Objetivo" for who in ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason"))]
         kills.append("Shopify;1;Atom;Bank;08/31/26;OPK;2;FALSE;TRUE;;TRUE;FALSE;;FALSE;FALSE;;FALSE;FALSE;;FALSE;FALSE")
         (tmp_path / "kills.csv").write_text("\n".join(kills) + "\n", encoding="utf-8")
         assert app.pick_answers()
         texts = labels(row.result_frame)
-        assert {"W/L", "Bans", "Kills", "OP", "Obj", "?", "✔", "✘"} <= set(texts)
+        assert {"W/L", "Bans", "Kills", "OP", "Obj", "✔", "✘"} <= set(texts) and "●" not in texts
         text = (row.result.out_dir / "gabarito.txt").read_text(encoding="utf-8")
         assert "Mapa 1, kills: ACERTOU, 1 de 1 round(s)" in text          # os kills, como antes
-        assert "Mapa 1, objetivo: ?, 0 de 0 round(s), mais 1 sem saber de quem (?)" in text
+        assert "Mapa 1, objetivo: ACERTOU, 12 de 12 round(s)" in text
         # e a planilha de um mapa por linha com a coluna RESULT (a Homepage): coluna Placar, entre o
         # W/L e os Bans; o 6x6 do programa não é o 7x5 do gabarito (✘), e o clique diz os dois
         home = [["DAY", "TEAM", "MAP", "100T BANS", "", "", "ENEMY BANS", "", "", "100T BANS", "", "", "ENEMY BANS",
@@ -488,6 +488,53 @@ def test_wide_line_below_the_maps_does_not_push_the_copy_buttons(tmp_path, monke
         root.destroy()
 
 
+def test_the_check_table_always_has_the_six_columns(tmp_path, monkeypatch):
+    """Pedido do analista (16/12): as 6 colunas de conferência em todos os vídeos. O 5F 3/12 (W/L,
+    placar e bans no gabarito, sem os kills da partida) mostrava só W/L, Placar e Bans. Sem gabarito
+    daquilo, "—"; o Objetivo nunca: sem a partida na planilha de kills é "ninguém" (✔ se o programa
+    também não tem plant)."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    import datetime as dt
+    import types
+
+    from test_rounds import _video
+
+    from r6rounds import answers as A
+    from r6rounds import gui
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+
+    maps = build_rounds(_video("WLWLWLWLWLWL"))
+    day = dt.date(2026, 12, 3)
+    c = A.MapCheck(1, A.HIT, A.AnswerKey("5F", day, "Lair", {1: "W"}, rows=12), 1, wl_checked=True)
+    c.bans_checked, c.ban_key, c.ban_mark = True, A.BanKey("5F", day, "Lair", ["AZA"] * 12), A.HIT
+    c.score_checked, c.score_key = True, A.BanKey("5F", day, "Lair", [""] * 12, score="9x3")
+    c.score_mark, c.score_ours = A.HIT, "9x3"
+    c.kills_checked, c.kill_note = True, "mapa não encontrado na planilha de kills"
+    c.obj_marks, c.obj_differences = A.objective_marks(None, {n: () for n in range(1, 13)})
+    assert (c.kill_status, c.op_status, c.obj_status) == (None, None, A.HIT)
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        source = VideoSource(path=tmp_path / "x.mp4", title="5F 3/12 STATS", date="2026-12-03")
+        result = types.SimpleNamespace(source=source, maps=maps, out_dir=tmp_path / "out", kills_note=None,
+                                       answers_error=None, checks=[c])
+        box = _result_box(app, root, result, width=1400)
+        heads = {w.grid_info()["column"]: w.cget("text") for w in box.grid_slaves(row=0)
+                 if isinstance(w, gui.ttk.Label)}
+        assert [heads[col] for col in sorted(heads)] == ["W/L", "Placar", "Bans", "Kills", "OP", "Obj"]
+        marks = {w.grid_info()["column"]: w.cget("text") for w in box.grid_slaves(row=1)
+                 if isinstance(w, gui.ttk.Label) and w.grid_info()["column"] >= 2}
+        assert [marks[col] for col in sorted(marks)] == ["✔", "✔", "✔", "—", "—", "✔"]
+    finally:
+        root.destroy()
+
+
 def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
     """Com as 6 colunas de conferência (W/L, Placar, Bans, Kills, OP, Obj) e um título comprido
     ("Mapa 1 (Nighthaven Labs) - remake"), a janela na largura mínima (900) cortava a coluna do OP
@@ -518,7 +565,7 @@ def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
         c.score_mark, c.score_ours = A.HIT, "7x5"
         c.kills_checked, c.kill_key = True, A.KillKey("Shopify", day, name)
         c.kill_marks, c.op_marks, c.obj_marks = {1: A.HIT}, {1: A.MISS}, {1: A.HIT}
-        if number == 2:           # um plant que só o programa tem: a bola amarela
+        if number == 2:           # um plant que só o programa tem: a bola laranja
             c.obj_marks = {1: A.HIT, 2: f"{A.WARN}: {A.UNSURE}"}
         return c
 
@@ -539,7 +586,7 @@ def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
         box = _result_box(app, root, result, width=1400)
         heads = [w.cget("text") for w in box.grid_slaves(row=0) if isinstance(w, gui.ttk.Label)]
         assert sorted(heads) == sorted(["W/L", "Placar", "Bans", "Kills", "OP", "Obj"])
-        # a coluna do Objetivo (a última da tabelinha): ✔ no mapa 1 e a bola amarela no mapa 2
+        # a coluna do Objetivo (a última da tabelinha): ✔ no mapa 1 e a bola laranja no mapa 2
         obj = [box.grid_slaves(row=r, column=12)[0] for r in (1, 3)]
         assert [(w.cget("text"), str(w.cget("style"))) for w in obj] == [("✔", "HitMark.TLabel"),
                                                                           ("●", "WarnMark.TLabel")]

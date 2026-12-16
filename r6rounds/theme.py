@@ -31,7 +31,7 @@ class Palette:
     ok: str             # "Pronto ✓", ACERTOU
     err: str            # "Erro", ERROU
     icon: str           # cor do ícone do botão de tema
-    warn: str = "#d99a00"        # "conferir" (a bola amarela do Objetivo)
+    warn: str = "#e07000"        # "conferir" (a bola laranja do Objetivo)
     bg: str | None = None        # None = cores originais do tema claro
     surface: str | None = None   # campos de texto, log
     raised: str | None = None    # botões
@@ -45,7 +45,7 @@ class Palette:
 
 LIGHT = Palette(dark=False, muted="#6e6e73", ok="#1f9d55", err="#d64545", icon="#4a4f5c")
 DARK = Palette(
-    dark=True, muted="#a0a3aa", ok="#4cc27a", err="#ff6b6b", icon="#f6c343", warn="#f6c343",
+    dark=True, muted="#a0a3aa", ok="#4cc27a", err="#ff6b6b", icon="#f6c343", warn="#ff9f43",
     bg="#1f2023", surface="#2a2c30", raised="#33363b", hover="#3d4046", pressed="#474a51",
     border="#45484e", fg="#e8e8ea", disabled="#6c6f76", accent="#4c8df6",
 )

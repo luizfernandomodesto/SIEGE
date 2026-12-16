@@ -669,8 +669,9 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
     marcado eram conferidos (nos outros, a caixinha desmarcada era "não preenchido") e a coluna do
     Objetivo ficava vazia na maioria dos mapas; o analista pediu a conferência sempre: sem plant
     dos dois lados é acerto, e o plant ou a desativação que só o programa tem é "conferir"
-    (``WARN``, a bola amarela), não erro (``objective_marks``). O round sem nada preenchido
-    ("Not in the VOD", ou a linha que o analista ainda não assistiu) continua de fora."""
+    (``WARN``, a bola laranja), não erro (``objective_marks``). O round sem nada preenchido
+    ("Not in the VOD", ou a linha que o analista ainda não assistiu) fica com o Objetivo None
+    aqui; desde a 0.17.14 a conferência conta ele como "ninguém" (``objective_marks``)."""
     from .killfeed import OPENING_NAMES
 
     player_of = {v: k for k, v in OPENING_NAMES.items()}     # "Gomez" (primeiro duelo) -> "GMZ"
@@ -760,17 +761,21 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
     return [replace(k, position=i) for i, k in enumerate(useful)]
 
 
-def kill_marks(key: KillKey | None, rounds: dict[int, object]) -> tuple[dict[int, str], dict[int, str], list[str]]:
+def kill_marks(key: KillKey | None, rounds: dict[int, object], skip=()
+               ) -> tuple[dict[int, str], dict[int, str], list[str]]:
     """Confere os kills e o primeiro duelo de cada round com o gabarito.
 
     ``rounds``: round -> (kills {jogador: n}, died {jogadores}, opening (Nome, OPK/OPD) ou None),
-    ou None se o kill feed não foi lido no round. Devolve as colunas "Gabarito kills"
+    ou None se o kill feed não foi lido no round; ``skip``: os rounds que não estão no vídeo
+    (``not_in_vod``), fora da conferência. Devolve as colunas "Gabarito kills"
     (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas) e "Gabarito OP"
     (ACERTOU/ERROU) de cada round, e as diferenças em palavras."""
     if key is None:
         return {}, {}, []
     kill_col, op_col, diffs = {}, {}, []
     for n in sorted(key.rounds):
+        if n in skip:
+            continue
         truth = key.rounds[n]
         ours = rounds.get(n)
         if truth.kills is not None:
@@ -802,60 +807,61 @@ def kill_marks(key: KillKey | None, rounds: dict[int, object]) -> tuple[dict[int
 
 
 # Objetivo: o programa viu o plant (ou a desativação) nosso e não sabe de quem ("?" nas 5 colunas).
-# Nem acerto nem erro: a coluna "Gabarito objetivo" sai "?: Hotancold", com o nome do gabarito.
+# Num round em que o gabarito tem o nome de alguém, é acerto (pedido do analista em 16/12: o plant
+# ou a desativação foi visto, só o dono ficou em aberto). Até a 0.17.13 saía "?: Hotancold".
 UNSURE = "?"
-# Objetivo: o programa tem um plant ou uma desativação num round em que o gabarito não tem nenhum.
-# Também não é erro (a caixinha pode só não ter sido marcada): é para conferir. Na janela, a bola
-# amarela; na coluna "Gabarito objetivo", "CONFERIR: Kason Objetivo" (ou "CONFERIR: ?").
+# Objetivo: o programa tem um plant ou uma desativação num round em que o gabarito não tem nenhum
+# (ou que o gabarito não preencheu). Não é erro (a caixinha pode só não ter sido marcada): é para
+# conferir. Na janela, a bola laranja; na coluna "Gabarito objetivo", "CONFERIR: Kason Objetivo"
+# (ou "CONFERIR: ?").
 WARN = "CONFERIR"
 _OBJ_KINDS = {"plant": "plantou", "defuse": "desativou"}
 
 
-def objective_marks(key: KillKey | None, rounds: dict[int, object]) -> tuple[dict[int, str], list[str]]:
-    """Confere o Objetivo (quem plantou ou desativou) de cada round com o gabarito.
+def objective_marks(key: KillKey | None, rounds: dict[int, object], skip=()) -> tuple[dict[int, str], list[str]]:
+    """Confere o Objetivo (quem plantou ou desativou) de cada round do mapa com o gabarito.
 
     ``rounds``: round -> o Objetivo do programa (``killfeed.RoundKills.objective``): () ninguém,
     (jogador, "plant"/"defuse"), (None, ...) plant ou desativação nossa sem saber de quem, ou None
-    se não foi lido no round. Devolve a coluna "Gabarito objetivo" de cada round que o gabarito
-    confere (ACERTOU, também quando ninguém plantou nem desativou nos dois; "ERROU: Kason
-    Objetivo, ..." com as colunas erradas; "?: Hotancold" quando o programa não sabe de quem foi e
-    o gabarito tem o nome; "CONFERIR: Kason Objetivo" ou "CONFERIR: ?" quando o programa tem um
-    plant ou uma desativação e o gabarito não tem nenhum no round) e as diferenças em palavras.
-    Plant e desativação valem igual: a planilha só tem a caixinha. O round não lido só entra
-    (ERROU) se o gabarito tem nome nele: numa tela só, o último round do mapa costuma ficar sem o
-    ícone."""
-    if key is None:
-        return {}, []
+    se não foi lido no round. ``skip``: os rounds que não estão no vídeo (NOT IN THE VOD), que
+    ficam de fora. Devolve a coluna "Gabarito objetivo" de cada round e as diferenças em palavras.
+
+    Regra do analista (16/12): só três marcas, nunca "sem conferência". O round que o gabarito não
+    preencheu (ou o mapa sem gabarito de kills) conta como "ninguém plantou nem desativou".
+    - ACERTOU: o mesmo dos dois lados (ninguém nos dois, ou o mesmo nome), ou o programa viu o
+      plant ou a desativação sem saber de quem e o gabarito tem o nome de alguém;
+    - ERROU: o gabarito tem um nome e o programa outro, ninguém, ou nada lido no round
+      ("ERROU: não lido");
+    - CONFERIR (a bola laranja): o programa tem um plant ou uma desativação e o gabarito ninguém.
+    Plant e desativação valem igual: a planilha só tem a caixinha. O round que o programa não leu e
+    em que o gabarito não tem nome não tem o que discordar: ACERTOU (numa tela só, o último round do
+    mapa costuma ficar sem o ícone)."""
     col, diffs = {}, []
-    for n in sorted(key.rounds):
-        truth = key.rounds[n].objective
-        if truth is None:
+    truths = key.rounds if key is not None else {}
+    for n in sorted(set(rounds) | {m for m, r in truths.items() if r.objective}):
+        if n in skip:
             continue
-        ours = rounds.get(n)
-        names = [who for who in KILL_PLAYERS if who in truth]
+        truth = truths[n].objective if n in truths else None
+        names = [who for who in KILL_PLAYERS if truth and who in truth]
         expected = ", ".join(names) or "ninguém"
+        ours = rounds.get(n)
         if ours is None:
-            if names:               # sem nome no gabarito, o round não lido fica sem conferência
-                col[n] = f"{MISS}: não lido"
+            col[n] = f"{MISS}: não lido" if names else HIT
+            if names:
                 diffs.append(f"round {n}, objetivo: não lido no round, gabarito {expected}")
             continue
         who, kind = ours if ours else (None, "")
         did = _OBJ_KINDS.get(kind, "plantou ou desativou")
-        if ours and who is None:
-            if names:
-                col[n] = f"{UNSURE}: {expected}"
-                diffs.append(f"round {n}, objetivo: alguém do time {did} e o programa não sabe quem (?), "
-                             f"gabarito {expected}")
-            else:
-                col[n] = f"{WARN}: {UNSURE}"
-                diffs.append(f"round {n}, objetivo: programa diz que alguém do time {did} (?), gabarito ninguém")
-            continue
         if ours and not names:
-            col[n] = f"{WARN}: {who} Objetivo"
-            diffs.append(f"round {n}, objetivo: programa {who} ({did}), gabarito ninguém")
+            col[n] = f"{WARN}: {who or UNSURE}" + (" Objetivo" if who else "")
+            diffs.append(f"round {n}, objetivo: programa {f'{who} ({did})' if who else f'diz que alguém do time {did} (?)'}"
+                         f", gabarito ninguém")
+            continue
+        if ours and who is None:
+            col[n] = HIT                # visto, sem o dono: vale o nome do gabarito
             continue
         got = {who} if ours else set()
-        wrong = [f"{p} Objetivo" for p in KILL_PLAYERS if (p in got) != (p in truth)]
+        wrong = [f"{p} Objetivo" for p in KILL_PLAYERS if (p in got) != (p in names)]
         col[n] = HIT if not wrong else f"{MISS}: " + ", ".join(wrong)
         if wrong:
             diffs.append(f"round {n}, objetivo: programa {f'{who} ({did})' if ours else 'ninguém'}, "
@@ -1261,7 +1267,6 @@ class MapCheck:
     # Objetivo (as caixinhas de quem plantou ou desativou, na mesma planilha dos kills)
     obj_marks: dict[int, str] = field(default_factory=dict)     # round -> coluna "Gabarito objetivo"
     obj_differences: list[str] = field(default_factory=list)
-    obj_note: str = ""              # por que o Objetivo do mapa ficou sem conferência
 
     @property
     def ban_status(self) -> str | None:
@@ -1287,16 +1292,16 @@ class MapCheck:
 
     @property
     def obj_status(self) -> str | None:
-        """ERROU se algum round conferido errou o Objetivo; senão CONFERIR (``WARN``) se em algum o
-        programa tem um plant ou uma desativação que o gabarito não tem; senão ACERTOU; "?" se em
-        todos os conferidos o programa não sabe de quem foi; None sem conferência."""
+        """ERROU se algum round errou o Objetivo; senão CONFERIR (``WARN``) se em algum o programa
+        tem um plant ou uma desativação que o gabarito não tem; senão ACERTOU. None só sem nenhum
+        round conferido (nenhuma planilha de kills escolhida, ou o mapa sem rounds no vídeo)."""
         marks = list(self.obj_marks.values())
         if not marks:
             return None
         for status in (MISS, WARN):
             if any(m.startswith(status) for m in marks):
                 return status
-        return HIT if HIT in marks else UNSURE
+        return HIT
 
     def text(self) -> str:
         lines = []
@@ -1326,9 +1331,9 @@ class MapCheck:
                 lines += [f"    {d}" for d in self.ban_differences]
         if self.kills_checked:
             if self.kill_status is None and self.op_status is None:
-                if self.obj_status is None:
-                    why = self.kill_note or "mapa não encontrado na planilha de kills"
-                    lines.append(f"Mapa {self.map_number}, kills: sem conferência ({why})")
+                why = self.kill_note or ("o gabarito deste mapa não tem kills nem primeiro duelo"
+                                         if self.kill_key is not None else "mapa não encontrado na planilha de kills")
+                lines.append(f"Mapa {self.map_number}, kills: sem conferência ({why})")
             else:
                 for name, status, marks in (("kills", self.kill_status, self.kill_marks),
                                             ("primeiro duelo (OPK/OPD)", self.op_status, self.op_marks)):
@@ -1339,18 +1344,14 @@ class MapCheck:
                 lines += [f"    {d}" for d in self.kill_differences]
             if self.obj_status is not None:
                 marks = list(self.obj_marks.values())
-                unsure = sum(m.startswith(UNSURE) for m in marks)
                 extra = sum(m.startswith(WARN) for m in marks)
                 line = (f"Mapa {self.map_number}, objetivo: {self.obj_status}, {marks.count(HIT)} de "
-                        f"{len(marks) - unsure - extra} round(s)")
-                if unsure:
-                    line += f", mais {unsure} sem saber de quem (?)"
+                        f"{len(marks) - extra} round(s)")
                 if extra:
                     line += f", mais {extra} com plant ou desativação que o gabarito não tem"
-                lines.append(f"{line} (gabarito: {self.kill_key.label})")
+                label = self.kill_key.label if self.kill_key is not None else "sem a partida na planilha: ninguém"
+                lines.append(f"{line} (gabarito: {label})")
                 lines += [f"    {d}" for d in self.obj_differences]
-            elif self.obj_note:
-                lines.append(f"Mapa {self.map_number}, objetivo: sem conferência ({self.obj_note})")
         return "\n".join(lines)
 
 
@@ -1483,22 +1484,12 @@ def find_map_keys(ban_keys: list[BanKey], map_name: str | None, date_iso: str | 
     return ban, why_ban, score, why_score
 
 
-# Objetivo sem conferência num mapa com os kills lidos: os dois motivos
-OBJ_NOT_IN_KEY = "o gabarito deste mapa não tem o Objetivo: planilha sem as colunas dele, ou nenhum round preenchido"
-OBJ_NOT_READ = "o Objetivo não foi lido nesta análise"
-
-
-def objective_check(key: KillKey | None, rounds: dict[int, object]) -> tuple[dict[int, str], list[str], str]:
-    """A conferência do Objetivo de um mapa: a coluna "Gabarito objetivo" de cada round, as
-    diferenças em palavras e, sem conferência, o motivo (o mapa sem nenhum round preenchido no
-    gabarito, ou a análise que não leu o Objetivo em nenhum round)."""
-    if key is None:
-        return {}, [], ""
-    if all(r.objective is None for r in key.rounds.values()):
-        return {}, [], OBJ_NOT_IN_KEY
-    if all(v is None for v in rounds.values()):
-        return {}, [], OBJ_NOT_READ
-    return *objective_marks(key, rounds), ""
+def not_in_vod(match) -> set[int]:
+    """Os rounds (na ordem do mapa) que não estão no vídeo (NOT IN THE VOD: jogados antes de a
+    gravação começar): ficam fora da conferência dos kills, do primeiro duelo e do Objetivo (o
+    resultado deles vem do placar e o W/L continua conferido). CAG 12/4, 2º vídeo: os rounds 1 a 4
+    do Kafe saíam "ERROU: kill feed não lido"."""
+    return {n for n, ev in enumerate(match.rounds, start=1) if getattr(ev, "before_recording", False)}
 
 
 def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] | None = None,
@@ -1543,14 +1534,15 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
         if kill_keys is not None:
             check.kills_checked = True
             check.kill_key, check.kill_note = find_key(kill_keys, match.name, date_iso, opponent)
+            skip = not_in_vod(match)
             if check.kill_key is not None:
                 ours = round_kills(match)
                 if all(v is None for v in ours.values()):
                     check.kill_note = kills_note or "os kills não foram lidos nesta análise (caixinha \"Ler kills e mortes\")"
                 else:
-                    check.kill_marks, check.op_marks, check.kill_differences = kill_marks(check.kill_key, ours)
-                    check.obj_marks, check.obj_differences, check.obj_note = objective_check(
-                        check.kill_key, round_objectives(match))
+                    check.kill_marks, check.op_marks, check.kill_differences = kill_marks(check.kill_key, ours, skip)
+            # (o Objetivo sempre: sem a partida na planilha, ou sem o round preenchido, é "ninguém")
+            check.obj_marks, check.obj_differences = objective_marks(check.kill_key, round_objectives(match), skip)
         checks.append(check)
     return checks
 

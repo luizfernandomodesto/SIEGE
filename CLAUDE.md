@@ -24,5 +24,22 @@
 - Mudança só de velocidade não pode alterar nenhuma decisão: os vídeos
   sintéticos têm o "gabarito congelado" (`tests/golden.py`).
 - A planilha de gabaritos nunca entra na análise: só é lida depois, para comparar.
+  Ela é a planilha online que o analista vai atualizando: para conferir, baixe a versão
+  do dia pelo link que ele passou no chat e guarde fora do repositório (o link e o id
+  dela nunca entram no repositório nem nos testes).
+- **Prova cega** (pedida pelo analista em 16/12): 1 de cada 4 lives com gabarito fica
+  separada só para medir. Nenhuma regra, limiar ou molde é ajustado olhando os rounds
+  dela; ela entra na nota de cada versão (dada ao analista separada da nota das outras)
+  e na conferência "nunca piorar". Se uma live cega piorar, desfaça a causa ou mude a
+  regra geral conferida nas outras lives; nunca ajuste para ela.
+  Sorteio: dentro de cada mês, as lives na ordem do sha256 do id do vídeo (os 11
+  últimos caracteres do nome da pasta), posições 0, 4, 8... Live que chegar depois é
+  cega se o sha256 do id, lido como número, deixa resto 0 na divisão por 4.
+  Cegas: junho: SESH 6/16, 5F `x_5f_dbnhdbhcbhb`, CAG 6/14, SR 6/30, M80 6/15,
+  SR 6/22, OL 6/23. Julho: DEEN 7/8, WC 7/6, Packer 7/6, 5F 7/15 pt 1 (Bank) e
+  pt 3 (Border). Agosto: SSG 8/22, Packer 8/28, 5F 8/20, Packer 8/18. Setembro:
+  DZ 9/15, 4FUN 9/8, 5F 9/4 pt 2, M80 9/2, SR 9/3, SSG 9/22 pt 1, CAG 9/1. Outubro:
+  DZ Acad 10/14, ALX 10/5, Maxouou 10/26, SSG 10/27. Novembro: LOS 11/1,
+  Falcons 11/5, VP 11/2. Dezembro: 5F 3/12, DZ 7/12, CAG 4/12 (2º vídeo, "STATS 2").
 - Antes de enviar ao GitHub, espere a rodada anterior do CI terminar (enviar no
   meio cancela a rodada, e a publicação junto).

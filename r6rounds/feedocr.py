@@ -64,7 +64,10 @@ CONFUSIONS = str.maketrans({"0": "o", "1": "l", "i": "l", "|": "l", "!": "l"})
 # Mensagens do feed que não são kill ("has found the bombs", "Friendly Fire turned off...").
 # Comparadas depois de ``canon`` (no texto, "i" vira "l": "friendly" só bate escrito "frlendly").
 NOT_KILL = ("found", "bomb", "defuser", "dropped", "picked", "plant", "squad", "invite", "friendly",
-            "phase", "joined", "left", "disconn", "reconn", "kicked", "spotted", "active")
+            "phase", "joined", "left", "disconn", "reconn", "kicked", "spotted", "active",
+            # o aviso "UBISOFT CONNECT" do fim da partida, por cima da linha "GMZ.100T has left the
+            # game" (JJ 9/12 Villa round 12: "GMZ.1OOThRISOFTCONNECT" virava kill do GMZ)
+            "connect")
 # As mesmas mensagens com letras trocadas pelo OCR (a mensagem aparece e some apagando): parecidas
 # com a frase inteira, com até 1/4 das letras diferentes. DZ 10/12 Border round 7: "SpinTz.1ooThas
 # taundthebambs" virava kill do Spiritz (e o primeiro duelo); JJ 11/12 Border round 5: "riendyFire
@@ -166,9 +169,27 @@ def read(reader, crops: dict) -> list[list]:
         if j not in done:
             text, score = reader.recognize(cv2.cvtColor(band(crops["recortes"][i]), cv2.COLOR_GRAY2BGR))
             out.append([j, int(crops["obs"][i]), text, round(float(score), 3)])
-            if parse(text) is not None:
+            if _late_kill(parse(text)):
                 done.add(j)
     return out
+
+
+def _late_kill(p: FeedText | None) -> bool:
+    """A leitura de um recorte tardio vale: só kill do nosso. O painel do TAB cobre a ponta
+    esquerda da linha (quem matou); a vítima, na direita, já aparece nos primeiros recortes. Uma
+    "morte" só no tardio é outra coisa entrando no lugar (M80 10/12 Villa round 3: o aviso "DROPPED
+    THE DEFUSER" e, aos 3,5 s, a linha seguinte entrando com "Atom.100T" na ponta virava morte do
+    Atom, que fez as 5 kills do round)."""
+    return p is not None and p.victim is None
+
+
+def _system_nicks(text: str) -> set[str]:
+    """Os nicks nossos de uma mensagem do feed que não é kill ("GMZ.100T has left the game",
+    "Kason.100T has found the bombs"); vazio se o texto não é uma delas."""
+    t = canon(text)
+    if not t or not not_kill(t):
+        return set()
+    return {w for w, b in BASES.items() if (h := _find(t, b)) is not None and AFTER_NICK.match(t[h[1]:h[1] + 6])}
 
 
 def keep_read(crops: dict, texts: list[list]) -> dict:
@@ -386,11 +407,24 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
     unread: dict[tuple[int, int], str] = {}                   # (linha, observação) -> texto sem kill nossa
     first: dict[int, tuple[int, str]] = {}                    # linha -> (observação, texto) da 1ª leitura com kill
     spare: dict[int, list[tuple[int, FeedText, str]]] = {}    # linha -> leituras do recorte tardio
+    # linha -> nicks nossos de uma mensagem que não é kill lida nela: a mensagem apagando sai com
+    # letras trocadas e passa por kill do mesmo nick (DZ 10/12 Kafe round 12: "GMZ.100T has left the
+    # game" lida certa em dois recortes e "GMztooThaseteame" no terceiro, kill do GMZ)
+    system: dict[int, set[str]] = {}
+    for j, _, text, _ in texts:
+        if names := _system_nicks(text):
+            system.setdefault(j, set()).update(names)
+
+    def message(j_: int, p_: FeedText) -> bool:
+        return bool(system.get(j_)) and bool({p_.killer, p_.victim} & system[j_])
+
     for j, k, text, _ in texts:
         p = parse(text)
+        if p is not None and message(j, p):
+            p = None                    # (é a mensagem: conta como recorte sem kill nossa)
         if k in CROP_OBS_LATE:
             # (o tardio pode passar das observações guardadas da linha: vale a última delas)
-            if p is not None and 0 <= j < len(lines) and lines[j].obs:
+            if _late_kill(p) and 0 <= j < len(lines) and lines[j].obs:
                 spare.setdefault(j, []).append((min(k, len(lines[j].obs) - 1), p, text))
             continue
         if p is not None and 0 <= j < len(lines) and 0 <= k < len(lines[j].obs):
@@ -420,7 +454,7 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
                 continue
             ln, o = lines[j], lines[j].obs[k]
             owner = slot.get((ln.tile, round(o.t * FPS), o.pos + side))
-            if owner is not None and owner[0] in mixed:
+            if owner is not None and (owner[0] in mixed or message(owner[0], p)):
                 continue
             if owner is not None and own.get(owner[0], set()) == {(None, p.killer)} and p.victim is None and all(
                     lines[owner[0]].obs[k_].t < o.t for k_, _, nb in by[owner[0]] if not nb):

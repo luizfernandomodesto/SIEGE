@@ -1,5 +1,56 @@
 ## Novidades nesta versão
 
+- **A tabelinha da janela tem sempre as 6 colunas** (W/L, Placar, Bans, Kills, OP e Obj), em
+  todas as lives, como você pediu (o 5F 12/3 mostrava só 3). ✔ = de acordo com o gabarito,
+  ✘ = diferente, — = sem gabarito daquilo para o mapa.
+- **Coluna Obj com as suas regras: só ✔, ✘ ou ● laranja, nunca —.**
+  - ✔: o programa e o gabarito batem no round (ninguém plantou nem desativou nos dois, ou o
+    mesmo jogador). **Plant ou desativação que o programa viu sem saber de quem foi, num round
+    em que o gabarito tem alguém, agora conta como certo** (antes ficava "?").
+  - ● laranja: o programa marca um plant ou uma desativação num round que o gabarito não tem.
+    A bola agora é laranja (antes era amarelo escuro), na janela e na planilha (CONFERIR).
+  - ✘: o gabarito tem alguém e o programa diz outro jogador, ninguém, ou não leu o round.
+  - Round sem nada no gabarito, ou mapa que não está na planilha de kills, conta como
+    "ninguém plantou nem desativou".
+- **Rounds fora do vídeo (NOT IN THE VOD) não são conferidos** nos kills, no primeiro duelo
+  nem no objetivo. No CAG 12/4 (2º vídeo) Kafe, os rounds 1 a 4 saíam como erro ("kill feed
+  não lido").
+- **3 rounds de kills que a 0.17.12 passou a errar estão consertados** (achei refazendo os
+  lotes de dezembro). São regras gerais, que valem para qualquer live, não exceções desses
+  vídeos:
+  - **DZ 12/10 Kafe round 12:** a mensagem "GMZ.100T has left the game", apagando, foi lida
+    "GMztooThaseteame" e virou kill do GMZ. Agora, se algum recorte da linha lê uma mensagem
+    que não é kill com o nick de um jogador nosso, a linha não dá kill nem morte dele.
+  - **JJ 12/9 Villa round 12:** a mesma mensagem com o aviso "UBISOFT CONNECT" do fim da
+    partida por cima ("GMZ.1OOThRISOFTCONNECT") virava kill do GMZ. Esse aviso entrou na lista
+    das mensagens que não são kill.
+  - **M80 12/10 Villa round 3:** a leitura de 3,5 s depois pegou a linha seguinte entrando no
+    lugar, com "Atom.100T" na ponta, e dava uma morte ao Atom (ele fez as 5 kills do round).
+    As leituras de 2,5 s, 3,5 s e 4,5 s existem porque o placar tampa a ponta esquerda da
+    linha, que é quem matou. Agora elas só valem para kill de um jogador nosso.
+  - Para usar os consertos, analise de novo as lives de uma tela só.
+- **Prova cega**, que você aprovou: 33 das lives com gabarito ficam separadas só para medir
+  (1 de cada 4, sorteadas pelo id do vídeo dentro de cada mês; a lista está no `CLAUDE.md` do
+  projeto). Nenhuma regra é ajustada olhando os rounds delas. A nota desta versão, separada:
+  - **Prova cega (33 lives):** W/L 78 de 79 mapas; bans 48 de 49 mapas (587 de 588
+    escolhas); kills 48 de 56 rounds (dezembro); primeiro duelo 247 de 278 rounds; objetivo
+    245 de 275 rounds (os que a 0.17.13 já conferia).
+  - **Outras lives (86):** W/L 208 de 210 mapas; bans 123 de 135 mapas (1.602 de 1.620
+    escolhas); kills 172 de 192 rounds (dezembro); primeiro duelo 682 de 762 rounds; objetivo
+    670 de 749 rounds.
+  - Na 0.17.13 (contando também sem os rounds fora do vídeo) a nota era a mesma, menos os kills
+    das outras lives (169 de 192) e o objetivo (240 de 275 e 662 de 749): a diferença são os 3
+    consertos acima e os 13 "?" que agora contam como certos.
+- **Nenhum round piorou.** Refiz com esta versão todas as lives com gabarito e os lotes de
+  dezembro (0.17.11 e 0.17.12) e comparei com a 0.17.13 round a round, célula por célula: nos
+  números da planilha só mudaram os 3 rounds acima, os três para o certo, e nenhuma
+  conferência saiu de certa para errada (W/L, placar, bans, kills, primeiro duelo e
+  objetivo). Os rounds de objetivo que antes ficavam sem conferência agora são conferidos:
+  2.878 ✔, 31 ● laranja e 1 ✘ (SSG 8/30 Border round 1: o gabarito tem um plant e o programa
+  não leu o objetivo no round).
+
+### Versão 0.17.13
+
 - **O programa agora lê os números do placar (TAB)** nas lives de uma tela só. Toda vez que
   o jogador abre o TAB, o programa lê as eliminações e as mortes de cada um dos 5 jogadores e
   dos 5 adversários. Uma leitura só vale se os 20 números saem com nota boa. Os kills e mortes
