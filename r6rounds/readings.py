@@ -32,6 +32,12 @@ KILL_BAR_FIELDS = ("barras", "barra_linha", "barra_t")     # a partir da 0.16.5
 TAB_STRIPS_FILE = "tab_faixas.npz"
 TAB_STRIPS_KEY = "tab_faixas"
 TAB_STRIPS_FIELDS = ("faixas", "leitura", "origem")
+# Recorte das duas linhas do card "WATCHING" ("WATCHING" e o nick) de cada leitura do replay do fim
+# do round, nas lives de uma tela só (replaycard.ReplayWatcher.crop_arrays): para ler o nick de
+# novo sem o vídeo.
+REPLAY_CROPS_FILE = "replay_cartoes.npz"
+REPLAY_CROPS_KEY = "replay_cartoes"
+REPLAY_CROPS_FIELDS = ("cartoes", "leitura", "origem")
 FORMAT = 1
 
 
@@ -74,6 +80,7 @@ def save(out_dir: Path, data: dict) -> Path:
     icons = data.pop(ICONS_KEY, None)
     crops = data.pop(KILL_CROPS_KEY, None)
     strips = data.pop(TAB_STRIPS_KEY, None)
+    cards = data.pop(REPLAY_CROPS_KEY, None)
     path = Path(out_dir) / FILE
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
@@ -101,6 +108,13 @@ def save(out_dir: Path, data: dict) -> Path:
         np.savez_compressed(strips_path, **{key: strips[key] for key in TAB_STRIPS_FIELDS})
     elif strips_path.exists():
         strips_path.unlink()
+    cards_path = Path(out_dir) / REPLAY_CROPS_FILE
+    if cards and len(cards["cartoes"]):
+        import numpy as np
+
+        np.savez_compressed(cards_path, **{key: cards[key] for key in REPLAY_CROPS_FIELDS})
+    elif cards_path.exists():
+        cards_path.unlink()
     return path
 
 
@@ -117,6 +131,21 @@ def load_tab_strips(path: Path) -> dict | None:
 
     with np.load(path) as z:
         return {key: z[key] for key in TAB_STRIPS_FIELDS if key in z.files}
+
+
+def load_replay_cards(path: Path) -> dict | None:
+    """O replay_cartoes.npz (o arquivo ou a pasta dele): ``cartoes`` (n, h, w), a ``leitura`` de
+    cada um (índice em ``kills.replay.leituras`` do leituras.json.gz) e a ``origem`` (x, y) dele na
+    tela 1080p; None se não há."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / REPLAY_CROPS_FILE
+    if not path.exists():
+        return None
+    import numpy as np
+
+    with np.load(path) as z:
+        return {key: z[key] for key in REPLAY_CROPS_FIELDS if key in z.files}
 
 
 def load_icons(path: Path) -> dict | None:
@@ -191,17 +220,28 @@ def replay(data: dict) -> list[MatchMap]:
         if "ocr" in kills:
             # live de uma tela só (a partir da 0.17.3): as linhas lidas pelo OCR; "ocr_vizinhas" (as
             # linhas vizinhas de cada recorte), a partir da 0.17.10
-            from .feedocr import feed_lines
+            from .feedocr import feed_lines, their_teamkills
 
-            decide(maps, feed_lines(from_readings(kills), kills["ocr"], kills.get("ocr_vizinhas")), single=True)
+            raw = from_readings(kills)
+            decide(maps, feed_lines(raw, kills["ocr"], kills.get("ocr_vizinhas")), single=True,
+                   their_tk=their_teamkills(raw, kills["ocr"]))
             # "tab" (o TAB aberto pelo jogador, tabkd), a partir da 0.17.13
             if kills.get("tab"):
                 from .tabkd import apply
 
                 apply(maps, kills["tab"])
+            # "replay" (o card WATCHING do replay do fim do round, replaycard), a partir da 0.17.15:
+            # o nome de quem desativou
+            if kills.get("replay"):
+                from .replaycard import apply as replay_apply
+
+                replay_apply(maps, kills["replay"])
         else:
             # "objetivo" (plants vistos na barra de cima) só existe a partir da 0.17.0; "desarme"
             # (quadros com o aparelho de desativar na tela) e "dono" (brilho do ícone do dono de
-            # cada tela), da 0.17.1
-            decide(maps, from_readings(kills), kills.get("objetivo"), kills.get("desarme"), kills.get("dono"))
+            # cada tela), da 0.17.1; "plant_aviso" (quadros com o aviso "(F) DEFUSE" do plant), da 0.17.15;
+            # "dono_card" (o nick do card da direita na escolha de operador de cada tela) e "presenca"
+            # (os quadros em que cada tela foi lida), da 0.17.15: sem eles, o dono de cada tela é o da live
+            decide(maps, from_readings(kills), kills.get("objetivo"), kills.get("desarme"), kills.get("dono"),
+                   prompts=kills.get("plant_aviso"), cards=kills.get("dono_card"), presence=kills.get("presenca"))
     return maps

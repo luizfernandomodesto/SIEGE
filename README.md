@@ -179,7 +179,21 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    duelo, a kill ou a morte dela conta.
    Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. A mesma
    nota como vítima e como quem matou, em 2 leituras ou mais da linha, é a mesma
-   janela, no lugar de quem matou: aí vale quem matou. Cada
+   janela, no lugar de quem matou: aí vale quem matou. **Fogo amigo nosso
+   (desde a 0.17.15):** a regra do analista é que o TK do nosso time como 1ª kill
+   do round é o OPD de quem morreu pelo TK, e nunca kill de quem matou. Quando a
+   linha "nosso [arma] nosso" é firme (os dois nomes com 0,75 ou mais em 2 telas,
+   ou nítidos numa tela só), a mesma linha lida em outra tela como kill de quem
+   matou (a vítima abaixo do mínimo, mas ainda na frente como vítima; ou qualquer
+   kill dele, se nenhuma tela tem duas linhas juntas) também vira a morte da
+   vítima: antes, a maioria entre as telas podia dar a kill e o OPK a quem matou.
+   Abaixo disso não muda nada: na morte de um dos nossos, o nick do adversário que
+   matou às vezes parece o molde de outro dos nossos (0,60 a 0,75; nas lives de
+   treino em grade, 891 linhas assim, nenhuma firme). Com a sigla antiga de um dos
+   dois (janela de transferências), o molde ".100T" não passa e a grade continua
+   sem ver o fogo amigo (o aviso de jogador quase sem kill nem morte, abaixo). O
+   fogo amigo deles não aparece nos moldes (não tem nome nosso): na grade ele não
+   é visto. Cada
    kill vai para o round em que aconteceu (do fim do round anterior até o banner
    dele), menos nos primeiros 75 s depois do banner do round anterior (escolha de
    operador e preparação: o primeiro duelo de verdade mais cedo, em junho, veio 84 s
@@ -288,13 +302,44 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    completa ou só tira kills do feed. TAB que tira de um jogador e põe em outro
    pode ser finalização (o TAB dá a kill a quem derrubou, o feed a quem
    finalizou): fica o feed, com o aviso do que o TAB mostra. As mortes ficam
-   sempre as do feed (a diferença só aparece na conferência). As leituras vão para
+   sempre as do feed (a diferença só aparece na conferência). **Fogo amigo e
+   suicídio deles:** o round ganho por eliminação pode ter menos de 5 kills nossas
+   (o adversário morto pelo próprio time ou sozinho: queda, o próprio explosivo).
+   Quando o TAB do round mostra as 5 mortes deles e só N eliminações nossas, as
+   5 - N mortes sem kill nossa entram na conta (`killfeed.unkilled_deaths`): o
+   aviso deixa de ser "falta" e passa a ser "round ganho por eliminação com 4
+   kills: o TAB mostra 1 morte deles sem kill nossa (fogo amigo, suicídio ou kill
+   não lida?)". Só o aviso muda: a conta de um conserto pelo TAB e a do retrato de
+   antes do banner continuam sem essas mortes (o TAB pode ter dado a quem derrubou
+   a kill de um adversário finalizado pelo próprio time), e ninguém ganha nem perde
+   kill por causa delas. A sigla do time no
+   nick não decide nada (na janela de transferências o jogador só muda a sigla
+   quando é anunciado). No feed, nosso matando nosso é a morte da vítima e nenhuma
+   kill, e adversário matando adversário não conta. **Fogo amigo como 1ª linha do
+   round (desde a 0.17.15), pela regra do analista:** (1) TK do nosso time = OPD de
+   quem morreu pelo TK (DZ 12/10 Kafe round 6: "Kason.100T [arma]
+   Hotancold.100T", no gabarito "Hotancold OPD"); os nossos são achados pelo nome,
+   sem a sigla ("Atom.100T [arma] Kason.SSG" também é a morte do Kason). A linha do
+   fogo amigo lida cortada em outro recorte, antes do fim do nick da vítima
+   ("Kason.100T Hota"), é a mesma linha, não kill de quem matou. (2) TK do outro
+   time "fica meio em aberto" (ele costuma pôr o OPK do próximo dos nossos que
+   matou): o primeiro duelo continua o da 1ª linha com um dos nossos, e o round
+   ganha o aviso "a 1ª linha do feed do round é fogo amigo deles (um adversário
+   matou outro em 1:02:15): o primeiro duelo é a 1ª linha com um dos nossos;
+   conferir", no resultado.txt e na coluna "Conferir kills". A linha é de fogo
+   amigo deles quando nenhum recorte dela tem nick nosso, não é mensagem do feed e
+   o texto tem dois nicks diferentes do elenco adversário da própria live (os
+   nicks que morreram para os nossos ou mataram os nossos, lidos 3 vezes ou mais),
+   em ordem, o 2º encostado no fim da linha: a sigla não decide (sem o elenco, só
+   pela sigla, eram 21 linhas falsas em 6 lives de treino). Nas 7 lives de treino
+   de tela única (4.091 linhas do feed) o critério não achou nenhuma linha, nem
+   falsa; nenhum round dessas lives muda. As leituras vão para
    o `leituras.json.gz` ("tab": hora, nicks, números e notas de cada uma) e a
    faixa dos números de cada abertura do TAB vai para o `tab_faixas.npz`; a conta é
    refeita sem o vídeo. Depois do fim do último round do mapa, 20 s de quadros a
    mais vão só para o TAB (ele costuma abrir depois do banner). Nessas lives a barra de cima não é lida: o Objetivo
    (plant/desativação) vem do ícone do placar (TAB) ou do motivo lido no banner
-   do round, sem o nome de quem foi (abaixo). Cada linha também vai recortada no
+   do round, sem o nome de quem foi (menos na desativação nossa, pelo replay: abaixo). Cada linha também vai recortada no
    `kills_linhas.npz`, com o ícone do
    operador de quem matou (à esquerda) e o de quem morreu (à direita), e a barra
    de cima da tela (os ícones dos operadores dos dois times, com quem já morreu).
@@ -381,18 +426,42 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    (a) o lugar do ícone do dono de cada tela é aprendido nos outros plants nossos
    da mesma live (cada jogador tem a barra num lugar um pouco diferente: no JJ
    12/11, o ícone do dono fica de 2,57 a 2,95 alturas do relógio, e o segundo
-   ícone de 3,35 a 4,0), e o quadradinho mais longe que isso é do ícone de outro
-   jogador; (b) quem já estava morto no kill feed 3 s antes do plant não plantou
-   (no round 12 do Labs do JJ 12/11 o quadradinho na tela do Hotancold, morto 39 s
-   antes, estava no ícone do Atom, de quem ele assistia); (c) por eliminação: se 4
-   telas mostram o quadradinho no ícone de outro jogador e a quinta não mostra
-   nenhum, o plant foi do dono da quinta (round 3 de Border do JJ 12/11, o
-   Hotancold); e se só um jogador nosso estava vivo, foi ele (menos quando a
-   própria tela dele mostra o quadradinho em outro ícone). Quando as regras não
-   fecham, o round sai com o objetivo sem dono ("?"), nunca com um nome no chute:
-   se, depois delas, as telas de dois jogadores vivos ainda apontam para o ícone
-   do dono, não sai nome (uma delas mostra o ícone do vizinho, e a que tem um
-   quadro a mais não é a de quem plantou).
+   ícone de 3,35 a 4,0), e o quadradinho mais de 0,55 além desse lugar é do ícone
+   de outro jogador; (b) quem já estava morto no kill feed 3 s antes do plant não
+   plantou (no round 12 do Labs do JJ 12/11 o quadradinho na tela do Hotancold,
+   morto 39 s antes, estava no ícone do Atom, de quem ele assistia); se só telas de
+   mortos apontam para o ícone do dono, não sai nome; (c) se as telas de dois
+   jogadores vivos ainda apontam para o ícone do dono, uma delas mostra o ícone do
+   vizinho (que ainda cabe no lugar do dono): vale a do quadradinho mais perto do
+   tempo, se ele está mais de 0,175 mais perto que o da outra; com 0,175 ou menos
+   de diferença, não sai nome. Contar quadros erraria: no M80 6/21 Labs round 2 a
+   tela do Spiritz, que plantou, ficou a 3,00 (4 quadros) e a do Atom a 3,23 (6
+   quadros); nos 6 pares das lives de treino em grade, a de quem plantou ficou de
+   0,21 a 0,62 mais perto. (d) Nenhuma tela apontando para o ícone do dono: por
+   eliminação, se 4 telas mostram o quadradinho no ícone de outro jogador
+   (sumindo no plant) e a quinta não mostra nenhum, o plant foi do dono da quinta,
+   se estava vivo (round 3 de Border do JJ 12/11, o Hotancold); e se só um jogador
+   nosso estava vivo, foi ele (menos quando a própria tela dele mostra o
+   quadradinho em outro ícone); se as duas regras dão nomes diferentes, não sai
+   nome. (e) Nenhuma das duas deu nome: por eliminação só entre os vivos. Se a
+   tela de cada vivo menos um mostra o quadradinho no ícone de outro jogador,
+   sumindo no plant, plantou o que sobra, se a tela dele é conhecida, não mostra o
+   quadradinho em outro ícone e tem pelo menos 4 quadros antes do plant (CAG 6/28
+   Lair round 7, o Kason; as telas dos mortos assistem outro e não contam). Nessa
+   conta, quem o kill feed leu morrendo 2 vezes ou mais no round conta como vivo:
+   só se morre uma vez, e a morte mal lida (de outro, com o nome trocado) não pode
+   tirar quem plantou dos vivos. (f) **O aviso "(F) DEFUSE"** (desde a 0.17.15):
+   quando a barra de cima não deu o nome, a tela de quem está plantando mostra no
+   meio-baixo o aviso "(F) DEFUSE" com o ícone do desativador cercado de 4
+   setinhas azuis, uns 6 a 7 s antes do plant (5F 6/3 Lair round 12, DZ 6/8 Border
+   round 10 e CAG 6/28 Lair round 9: o Hotancold). O plant fica com o dono da única
+   tela com o aviso em 2 quadros ou mais, de 9 s antes a 0,5 s depois do plant, se
+   ele é do time e não tinha morrido no kill feed até o plant; com o aviso em duas
+   telas ou mais, ou na tela sem dono conhecido, não sai nome. O aviso só preenche
+   o "?": nunca troca um nome dado pela barra de cima. Os quadros com o aviso vão
+   para o `leituras.json.gz` (`plant_aviso`); nas leituras de antes da 0.17.15 nada
+   muda. Quando as regras não fecham, o round sai com o objetivo sem dono ("?"),
+   nunca com um nome no chute.
    Sem achar a tela de quem plantou, o plant nosso ainda vem do fim
    do round: perdido com "FAILED TO PROTECT THE DEFUSER" (eles desativaram) ou
    ganho com "BOMB DISARMED" (o desativador terminou; nas lives conferidas, só no
@@ -404,21 +473,39 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    do Labs; trechos CAG 6/28 e M80 6/23). Sem o aparelho visto, nada é marcado
    (no M80 6/15, round 4 do Labs e round 2 do Consulate ficam sem objetivo). Se só um
    jogador nosso estava vivo, é dele. Com 2 ou mais vivos, é de quem estava com o
-   aparelho de desativar (o "rádio" com as linhas enchendo) na própria tela; as
-   telas de quem já morreu e está assistindo outro não contam. Quando a tela de
-   quem desativa mostra o aparelho fraco demais para contar sozinha, o nome sai
-   com a ajuda das telas dos mortos: eles assistem quem desativa e mostram o
-   aparelho forte nos mesmos segundos. Vale só nos últimos 9 segundos do round
-   (o aparelho de antes disso é de tentativa largada), se um único jogador vivo
-   tem o aparelho na tela nesses segundos (6 quadros ou mais) e a tela de todos
-   os vivos é conhecida; senão fica sem dono (SSG 6/16, round 6 do Labs: o
-   Spiritz desativou com o GMZ vivo).
+   aparelho de desativar (o "rádio" com as linhas enchendo) na própria tela, em
+   mais quadros (2 ou mais nos 25 s antes do fim do round); as telas de quem já
+   morreu e está assistindo outro não contam. Quando a tela de quem desativa
+   mostra o aparelho fraco demais para contar sozinha, o nome sai com a ajuda das
+   telas dos mortos: eles assistem quem desativa e mostram o aparelho forte nos
+   mesmos segundos. Vale só nos últimos 9 segundos do round (o aparelho de antes
+   disso é de tentativa largada), se um único jogador vivo tem o aparelho na tela
+   nesses segundos (6 quadros ou mais) e a tela de todos os vivos é conhecida;
+   senão fica sem dono (SSG 6/16, round 6 do Labs: o Spiritz desativou com o GMZ
+   vivo). Desde a 0.17.15, quando nem as telas dos mortos mostram o aparelho forte,
+   o nome sai do aparelho fraco visto pelos dois lados: o único vivo com o aparelho
+   fraco na própria tela (6 quadros ou mais nos últimos 9 segundos), com os mortos
+   vendo o aparelho fraco nos mesmos segundos (2 quadros ou mais das telas deles a
+   até 1 s de um quadro dele), os outros vivos com menos de 2 quadros, nenhuma tela
+   sem dono conhecido com 2 ou mais e a tela de todos os vivos conhecida (M80 6/21
+   Labs round 10, o Atom; SSG 6/16 pt 2 Border round 9, o Spiritz). E quando, pelo
+   ícone e pelo kill feed, ninguém nosso estava vivo (ganhar desativando com todos
+   mortos é contradição: no C9 6/29 Bank round 4 o ícone do Atom, que desativou,
+   ficou um pouco escuro no fim e a tela dele parecia a de quem só assiste), vale
+   o kill feed, só se ele deixa exatamente 1 vivo: é dele. Com 2 ou mais vivos no
+   feed, fica sem dono (a tela de um morto cuja morte o feed não leu mostraria o
+   aparelho de quem ele assiste).
    **De quem é cada tela:** pela barra de cima. O ícone do dono da tela é o mais
    à direita do nosso time, do lado do placar; enquanto ele está vivo o ícone fica
    aceso, e escurece no momento em que ele morre. Cada morte nossa no kill feed
    que bate com o ícone de uma tela só escurecendo dá um voto: a tela fica com o
    jogador que tiver 2 votos ou mais (e o dobro do segundo), e a última tela que
-   sobra fica com o último nome. Sem saber de quem é a tela de quem plantou ou
+   sobra fica com o último nome. Desde a 0.17.15, não votam as mortes de quem o
+   kill feed leu morrendo 2 vezes ou mais no mesmo round (só se morre uma vez:
+   alguma delas é de outro, com o nome mal lido; no Outlast 6/4 as mortes do Kason
+   e do Hotancold saíam como "Atom"); e na tela em que mortes assim saíram da
+   conta, o feed está trocando nomes ali: o dono precisa de 2 votos a mais que o
+   segundo (ou ser o único com votos). Sem saber de quem é a tela de quem plantou ou
    desativou, o round sai com o objetivo **sem dono** ("?" nas 5 colunas). Visto
    nos trechos SR 6/22, DZ Acad 6/11 e 5F 6/3 (plant nosso), C9 6/29, M80 6/23 e
    CAG 6/28 (desativação nossa) e M80 9/6 (plant deles). No JJ 12/11 (os 3
@@ -447,7 +534,39 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    DISARMED" num ganho) vale mais que o ícone: com ele lido, o ícone não é
    usado. **Na live de uma tela só**, em que a barra de cima não é lida, o
    Objetivo sai do ícone ou desse motivo do banner: vazio (ninguém) ou sem dono
-   ("?" nas 5 colunas). Round sem placar lido depois dele (muitas vezes o último
+   ("?" nas 5 colunas). Desde a 0.17.15, a desativação nossa (defesa ganha com o
+   losango ou "DEFUSER DISABLED") ganha o nome pelo replay que o jogo passa logo
+   depois do banner (a marca "REPLAY" em cima à direita e o card "WATCHING
+   Atom.100T" embaixo à esquerda): só com 3 leituras ou mais do mesmo jogador
+   nosso (e 80% das leituras do card), vivo no kill feed; senão continua "?"
+   (no ataque o replay não mostra quem plantou; as leituras vão para o
+   `leituras.json.gz` e o recorte do card para o `replay_cartoes.npz`). **Na grade**, desde a
+   0.17.15, o dono de cada tela é verificado de novo em cada trecho dela: a grade de 4 telas
+   nunca é planejada, é alguém que caiu ou fechou a tela, e as telas novas quase não têm
+   mortes para dizer de quem são. Toda rearrumação da grade (5 telas viram 4 e voltam, a tela
+   cheia no meio, uma grade nova) começa um trecho novo de cada tela que volta, mesmo no mesmo
+   lugar e por pouco tempo (a partir de 3 quadros seguidos sem a tela, 2 s: sumiços de até 1,5 s
+   são juntados), porque os jogadores podem voltar em outra ordem; sem outra grade vista no
+   meio, só o sumiço de mais de 30 s começa trecho novo. Na escolha de
+   operador, o card mais à direita da fileira de cards do nosso time é sempre o do dono da
+   tela; o nick dele é lido (só o nome-base: Kason.SSG é o Kason; "YOU" nunca vira nome) e
+   gravado no `leituras.json.gz` (`dono_card`, mais os trechos de cada tela em `presenca`). A
+   tela sem dono ganha o do card com 2 leituras do mesmo jogador no trecho (3 na tela pequena
+   da grade de 5; na mesma escolha de operador, o recorte igual a um já lido não é lido de novo
+   nem conta outra vez, mas a tela congelada em duas escolhas seguidas conta nas duas), pelo
+   menos uma delas bem parecida com o nick (um nick de fora do time, como o de um reserva, não
+   vira um dos 5 só pelo tamanho), e o dobro do 2º nome, se as mortes do trecho não apontam
+   outro e nenhuma outra tela que esteve junto com ela por 10 s ou mais já é dele (pelo dono da
+   live ou pelo card, mesmo um card que sozinho não deu dono à outra tela); o trecho cujo card
+   ou cujas mortes contradizem o dono da live fica sem dono ("?"), nunca com outro nome. Cada
+   round usa o dono de cada tela nos trechos por onde passaram os quadros que decidem (de 9 s
+   antes do plant a 3 s depois dele; na desativação, dos 24 s antes do banner, ou de 6 s antes
+   da 1ª morte nossa do round se ela vem antes, a 1 s depois do banner): se o dono da
+   tela muda de um desses trechos para outro, ou se a hora cai no vão de uma rearrumação com
+   donos diferentes antes e depois, a tela fica sem dono naquele round. Quando isso muda o nome,
+   o resultado.txt diz por quê, só com as telas que pesaram ("tela 3: dono Spiritz pelo card
+   da escolha de operador", "tela 2: dono não conferido — o card do trecho dá Kason, não
+   Atom"). Nas leituras de antes da 0.17.15 nada muda. Round sem placar lido depois dele (muitas vezes o último
    do mapa) e sem esse motivo no banner fica como antes; o mesmo vale para o
    ícone de voto fraco (acima, "Voto firme"). O lado troca depois do round 6,
    como no placar, e a prorrogação fica sem lado.
@@ -963,7 +1082,7 @@ Em `Documentos\R6 Rounds\resultados\<nome do vídeo>\` (pelo código-fonte: `res
 
 | Arquivo | Conteúdo |
 |---|---|
-| `planilha.xlsx` | Planilha com 23 colunas (A a W): **Adversário**, **Round**, **Side** (o seu lado no round: "Ataque" ou "Defesa", pelos rótulos ATK/DEF do placar do TAB, que troca depois do round 6; no mapa em que nenhum placar deu o lado, ou em que só um deu, vem da fase de bans: no tempo em que você defende, os seus bans são atacantes; vazio na prorrogação e no mapa sem o lado do placar e sem pelo menos 4 bans lidos, e, no mapa recriado (remake) em que o placar só deu o lado num dos dois jogos, nos rounds do outro jogo; vale também para o round que não está no vídeo), **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data**, **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round: é o Resultado contra o W OR L da planilha de gabaritos), **Gabarito placar** (na linha do Placar final: ACERTOU, ou "ERROU: gabarito 7x5" com o placar da planilha de gabaritos, a coluna RESULT da linha do mapa; o Placar final errado fica em vermelho), os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 20 colunas: **Atom Kills**, **Atom Died**, **Atom Objetivo**, **GMZ Kills**, **GMZ Died**, **GMZ Objetivo**, ... (Hotancold, Spiritz, Kason): o número de kills, TRUE/FALSE se morreu e TRUE/FALSE se plantou ou desativou o desativador no round ("?" nos 5 quando houve plant ou desativação nossa sem saber quem), em todo round lido (vazio = não lido); **Gabarito kills** (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas, que ficam em vermelho); **OPK OR OPD** e **Nome**, nessa ordem, como na planilha de gabaritos (o primeiro duelo do round, pela primeira linha do kill feed: o jogador nosso que matou primeiro, OPK, ou que morreu primeiro, OPD; o GMZ sai "Gomez", como na planilha de kills), **Gabarito OP**, **Gabarito objetivo** (ACERTOU, também quando ninguém plantou nem desativou nos dois; "ERROU: Kason Objetivo" com as colunas erradas, que ficam em vermelho; "CONFERIR: Kason Objetivo" ou "CONFERIR: ?", em laranja, quando o programa tem um plant ou uma desativação que o gabarito não tem; o round que o gabarito não preencheu conta como "ninguém", e o plant sem dono ("?") num round com nome no gabarito é ACERTOU; vazio só no round que não está no vídeo) e, por último, **Conferir kills** (vazio quando a conta do round fecha; senão o aviso, em vermelho, de que os kills do round não podem estar certos: "6 kills do time no round (o máximo é 5)", "round ganho por eliminação com 4 kills (falta 1)" ou "round perdido por eliminação com 5 kills do time"; não muda nenhum número, só avisa onde olhar. Desde a 0.17.13, também "kills pelo TAB: Spiritz 1 (o feed leu 2)" no round em que o TAB consertou os kills, "TAB do round: ..." quando ele não consertou, e "o começo do round não está no vídeo" no primeiro round gravado de um mapa que começou antes da gravação, sem a tela de abertura nem o placar antes do banner). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. O Mapa sai como na planilha do analista: **Labs** (e não "Nighthaven Labs", que continua na janela, no relatório e no `rounds.csv`). Na janela, na frente de cada mapa, os botões de copiar colunas desta planilha (só daquele mapa, uma linha por round, com os mesmos valores): **Copiar OPK/OPD** (OPK OR OPD e Nome, as colunas AN e AO), **Copiar W/L** (a letra, com "NOT IN THE VOD" do lado quando for o caso), **Copiar data** e **Copiar Killfeed / objetivos** (as 15 colunas de X a AL: Kills, Died e Objetivo de cada jogador; vazias nos rounds não lidos); e embaixo **Abrir planilha** |
+| `planilha.xlsx` | Planilha com 23 colunas (A a W): **Adversário**, **Round**, **Side** (o seu lado no round: "Ataque" ou "Defesa", pelos rótulos ATK/DEF do placar do TAB, que troca depois do round 6; no mapa em que nenhum placar deu o lado, ou em que só um deu, vem da fase de bans: no tempo em que você defende, os seus bans são atacantes; vazio na prorrogação e no mapa sem o lado do placar e sem pelo menos 4 bans lidos, e, no mapa recriado (remake) em que o placar só deu o lado num dos dois jogos, nos rounds do outro jogo; vale também para o round que não está no vídeo), **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data**, **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round: é o Resultado contra o W OR L da planilha de gabaritos), **Gabarito placar** (na linha do Placar final: ACERTOU, ou "ERROU: gabarito 7x5" com o placar da planilha de gabaritos, a coluna RESULT da linha do mapa; o Placar final errado fica em vermelho), os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 20 colunas: **Atom Kills**, **Atom Died**, **Atom Objetivo**, **GMZ Kills**, **GMZ Died**, **GMZ Objetivo**, ... (Hotancold, Spiritz, Kason): o número de kills, TRUE/FALSE se morreu e TRUE/FALSE se plantou ou desativou o desativador no round ("?" nos 5 quando houve plant ou desativação nossa sem saber quem), em todo round lido (vazio = não lido); **Gabarito kills** (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas, que ficam em vermelho); **OPK OR OPD** e **Nome**, nessa ordem, como na planilha de gabaritos (o primeiro duelo do round, pela primeira linha do kill feed: o jogador nosso que matou primeiro, OPK, ou que morreu primeiro, OPD; o GMZ sai "Gomez", como na planilha de kills), **Gabarito OP**, **Gabarito objetivo** (ACERTOU, também quando ninguém plantou nem desativou nos dois; "ERROU: Kason Objetivo" com as colunas erradas, que ficam em vermelho; "CONFERIR: Kason Objetivo" ou "CONFERIR: ?", em laranja, quando o programa tem um plant ou uma desativação que o gabarito não tem; o round que o gabarito não preencheu conta como "ninguém", e o plant sem dono ("?") num round com nome no gabarito é ACERTOU; vazio só no round que não está no vídeo) e, por último, **Conferir kills** (vazio quando a conta do round fecha; senão o aviso, em vermelho, de que os kills do round não podem estar certos: "6 kills do time no round (o máximo é 5)", "round ganho por eliminação com 4 kills (falta 1)" ou "round perdido por eliminação com 5 kills do time"; não muda nenhum número, só avisa onde olhar. Na live de uma tela só, quando o TAB mostra que os 5 adversários morreram e as kills que faltam são mortes deles sem kill nossa, o aviso é "round ganho por eliminação com 4 kills: o TAB mostra 1 morte deles sem kill nossa (fogo amigo, suicídio ou kill não lida?)"; e, desde a 0.17.15, quando a 1ª linha do feed do round é um adversário matando outro, "a 1ª linha do feed do round é fogo amigo deles (...): o primeiro duelo é a 1ª linha com um dos nossos; conferir" (o OPK OR OPD e o Nome continuam os da 1ª linha com um dos nossos). Desde a 0.17.13, também "kills pelo TAB: Spiritz 1 (o feed leu 2)" no round em que o TAB consertou os kills, "TAB do round: ..." quando ele não consertou, e "o começo do round não está no vídeo" no primeiro round gravado de um mapa que começou antes da gravação, sem a tela de abertura nem o placar antes do banner). Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. O Mapa sai como na planilha do analista: **Labs** (e não "Nighthaven Labs", que continua na janela, no relatório e no `rounds.csv`). Na janela, na frente de cada mapa, os botões de copiar colunas desta planilha (só daquele mapa, uma linha por round, com os mesmos valores): **Copiar OPK/OPD** (OPK OR OPD e Nome, as colunas AN e AO), **Copiar W/L** (a letra, com "NOT IN THE VOD" do lado quando for o caso), **Copiar data** e **Copiar Killfeed / objetivos** (as 15 colunas de X a AL: Kills, Died e Objetivo de cada jogador; vazias nos rounds não lidos); e embaixo **Abrir planilha** |
 | `planilha_geral.xlsx` (na pasta `resultados`) | Todos os vídeos já analisados juntos, nas mesmas colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito, Gabarito placar, Gabarito bans, Gabarito kills, Gabarito OP e Gabarito objetivo são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** / **Copiar planilha geral** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir. Quando o placar (TAB) aparece no vídeo, traz também **como cada round acabou**, pelo ícone da linha do tempo do placar (mira = kills, losango = objetivo, ampulheta = tempo), e o **nosso lado** no round (ATK/DEF, pelos rótulos ao lado das fileiras), com quantos placares leram aquilo: "round 5: W  ATK  objetivo: plantamos e ganhamos o round  (9 de 9 placares)". Objetivo + DEF + W = desativamos; objetivo + ATK = o plant foi nosso (ganhamos depois do plant se W, eles desativaram se L); objetivo + DEF + L = o plant foi deles; kills ou tempo = ninguém plantou (o losango aparece sempre que houve plant, mesmo quando o round acaba na última kill). Não muda W/L, mapa nem ban; com "Ler kills e mortes", entra na conta das mortes e do Objetivo (ver "Pelo ícone do placar"). No fim, **"Conferir os kills (a conta do round não fecha)"**: os rounds em que os kills lidos não podem estar certos (mais de 5 kills do time, round ganho por eliminação com menos de 5, round perdido por eliminação com 5), os consertados pelo TAB e o round cujo começo não está no vídeo, com a hora do vídeo em que o round acaba. Na live de uma tela só com o TAB lido (desde a 0.17.13), cada mapa traz a **"Conferência pelo TAB"**: em cada round com o TAB do fim dele e o do round anterior, "igual ao kill feed", "TAB diferente: Spiritz 2 kills (feed 1)" (o feed vale) ou o que ele consertou |

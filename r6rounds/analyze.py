@@ -626,8 +626,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
-    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, decide, line_crops, round_windows, segments, silent_players,
-                           silent_text, single_screen, to_readings)
+    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, decide, line_crops, round_windows, segments,
+                           silent_players, silent_text, single_screen, to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -645,14 +645,20 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     total = sum(hi - lo for lo, hi in todo)
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``;
-    # o TAB, até tabkd.TAIL_S depois)
-    from . import tabkd
+    # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
+    from . import donocard, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
+    # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
+    banners = sorted(ev.t_start for match in maps for ev in list(match.rounds) + list(getattr(match, "discarded", []))
+                     if not ev.placeholder)
     search = KillFeedSearch(source.path, max_height=max(opts.max_height, 1080),
                             make_tracker=lambda frame: _make_tracker(source, opts, frame),
                             log=log, on_progress=on_progress, tail_s=SINGLE_TAIL_S, tail_end=end,
-                            tab=tabkd.TabWatcher(reader, hints), tab_tail_s=tabkd.TAIL_S)
+                            tab=tabkd.TabWatcher(reader, hints), tab_tail_s=tabkd.TAIL_S,
+                            replay=replaycard.ReplayWatcher(reader, banners),
+                            # na grade: o nick do card da direita na escolha de operador (o dono da tela)
+                            cards=donocard.CardWatcher(reader, donocard.select_spans(_windows(maps))))
     lines = search.run(todo)
     stats.t_kills += search.seconds
     data = to_readings(search)
@@ -666,7 +672,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["nota"] = stats.kills_note
             log(f"Kill feed: {stats.kills_note}")
         else:
-            from .feedocr import feed_lines, keep_read, read as read_texts, read_neighbors
+            from .feedocr import feed_lines, keep_read, read as read_texts, read_neighbors, their_teamkills
 
             log(f"Kill feed: live de uma tela só: lendo {len(crops['recortes'])} recortes das linhas pelo OCR...")
             t0 = time.time()
@@ -674,23 +680,31 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             crops = keep_read(crops, data["ocr"])
             data["ocr_vizinhas"] = read_neighbors(reader, crops)
             stats.t_kills += time.time() - t0
-            decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"]), single=True)
+            decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"]), single=True,
+                   their_tk=their_teamkills(lines, data["ocr"]))
             # o TAB (placar aberto pelo jogador) conserta o round em que a conta do feed não fecha
             tabkd.apply(maps, data.get("tab"))
+            # o card WATCHING do replay dá o nome de quem desativou (a desativação nossa sem dono)
+            replaycard.apply(maps, data.get("replay"))
             for match in maps:
                 read = sum(ev.kills is not None for ev in match.rounds)
                 log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
             if search.tab.frames:
                 log(f"  TAB: {tabkd.summary(maps, data.get('tab'))}")
+            if "replay" in data:
+                log(f"  Replay: {replaycard.summary(maps, data.get('replay'))}")
     elif not any(f["perfil"] is not None for f in data["telas"]):
         stats.kills_note = "kills não lidos: o kill feed não foi achado em nenhuma tela (grade diferente da de 5 telas?)"
         data["nota"] = stats.kills_note
         log(f"Kill feed: {stats.kills_note}")
     else:
-        decide(maps, lines, data["objetivo"], data["desarme"], data["dono"])
+        decide(maps, lines, data["objetivo"], data["desarme"], data["dono"], prompts=data.get("plant_aviso"),
+               cards=data.get("dono_card"), presence=data.get("presenca"))
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
+        if "dono_card" in data:
+            log(f"  Dono das telas pelo card da escolha de operador: {donocard.summary(search.cards)}")
         silent = silent_players(maps)
         if silent:
             # nick fora do molde (outra tag?): os recortes das linhas servem para aprender o nick novo
@@ -709,6 +723,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             from .readings import TAB_STRIPS_KEY
 
             stats.readings[TAB_STRIPS_KEY] = strips
+        cards = search.replay.crop_arrays() if "replay" in data else None
+        if cards is not None:
+            from .readings import REPLAY_CROPS_KEY
+
+            stats.readings[REPLAY_CROPS_KEY] = cards
 
 
 def timing_text(stats: ScanStats, download_s: float | None = None) -> str:

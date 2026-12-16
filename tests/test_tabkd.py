@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from r6rounds import killfeed as KF
-from r6rounds import readings, tabkd
+from r6rounds import readings, report, tabkd
 from r6rounds.banner import Reading
 from r6rounds.rounds import Detection, MatchMap, RoundEvent
 
@@ -260,12 +260,13 @@ def test_the_feed_wins_when_its_count_closes_or_the_tab_moves_a_kill():
 
 
 def test_the_tab_does_not_fix_what_it_cannot_close():
-    # o TAB também não fecha (4 no round ganho por eliminação)
+    # o TAB também não fecha (4 no round ganho por eliminação, e só 4 mortes deles)
     ev = _round(1, 300.0, "W", ELIMINATED)
     ev.kills = KF.RoundKills({"Atom": 2, "GMZ": 1}, set())
     match = MatchMap(1, [ev])
-    tabkd.apply([match], {"leituras": [_rec(301.0, _ours(Atom=(2, 0), GMZ=(2, 0)), _theirs(5))]})
+    tabkd.apply([match], {"leituras": [_rec(301.0, _ours(Atom=(2, 0), GMZ=(2, 0)), _theirs(4))]})
     assert ev.kills.feed_kills is None and ev.kills.tab["motivo"] == "a conta do TAB também não fecha"
+    assert ev.kills.tab["mortes_deles"] == 4 and KF.unkilled_deaths(ev) == 0
     # 6 no feed e 4 no TAB, num round que não foi por eliminação: tira mais do que sobra
     ev = _round(1, 300.0, "L")
     ev.kills = KF.RoundKills({"Atom": 3, "GMZ": 3}, set())
@@ -445,3 +446,110 @@ def test_the_fix_and_the_check_go_to_the_summary_and_to_the_sheet(tmp_path):
     (row,) = sheet_rows([match])
     assert row.kill_doubt == "kills pelo TAB: Spiritz 1 (o feed leu 2)"
     assert row.kills[6] == 1                     # Spiritz Kills na planilha: o do TAB
+
+
+# --- Fogo amigo e suicídio deles -----------------------------------------------------------------
+# O analista: "round ganho por eliminação com 4 kills" nem sempre é erro. Se um adversário morre
+# pelo próprio time (fogo amigo) ou sozinho (queda, o próprio explosivo), ganhamos por eliminação
+# com 4 kills nossas. O TAB mostra isso: as mortes deles (as 5) passam das nossas eliminações.
+
+def test_won_by_elimination_with_four_kills_and_an_enemy_dead_without_our_kill_closes():
+    """Feed com 4 kills, TAB com as mesmas 4 eliminações nossas e as 5 mortes deles: a conta fecha
+    (uma morte deles sem kill nossa). Não é "falta", é o aviso de fogo amigo, suicídio ou kill não lida, e
+    ninguém ganha kill."""
+    ev = _round(1, 300.0, "W", ELIMINATED)
+    ev.kills = KF.RoundKills({"Atom": 2, "GMZ": 1, "Kason": 1}, set())
+    match = MatchMap(1, [ev])
+    assert KF.round_doubts(ev) == ["round ganho por eliminação com 4 kills (falta 1)"]   # sem o TAB
+    tabkd.apply([match], {"leituras": [_rec(301.0, _ours(Atom=(2, 0), GMZ=(1, 0), Kason=(1, 0)), _theirs(5))]})
+    rk = ev.kills
+    assert rk.tab["mortes_deles"] == 5 and KF.unkilled_deaths(ev) == 1
+    assert rk.kills == {"Atom": 2, "GMZ": 1, "Kason": 1} and rk.feed_kills is None
+    assert KF.round_doubts(ev) == []
+    assert KF.round_notes(ev) == ["round ganho por eliminação com 4 kills: o TAB mostra 1 morte deles sem kill "
+                                  "nossa (fogo amigo, suicídio ou kill não lida?)"]
+    assert tabkd.note(ev) == ""
+    assert report.kill_doubt(ev) == KF.round_notes(ev)[0]
+    # as mesmas 4 kills com o TAB dando 5 eliminações nossas (a 5ª que o feed não leu): falta
+    # kill, e o TAB completa (como antes)
+    ev = _round(1, 300.0, "W", ELIMINATED)
+    ev.kills = KF.RoundKills({"Atom": 2, "GMZ": 1, "Kason": 1}, set())
+    tabkd.apply([MatchMap(1, [ev])], {"leituras": [_rec(301.0, _ours(Atom=(2, 0), GMZ=(1, 0), Kason=(1, 0),
+                                                                     Spiritz=(1, 0)), _theirs(5))]})
+    assert ev.kills.kills["Spiritz"] == 1 and KF.unkilled_deaths(ev) == 0 and KF.round_notes(ev) == []
+
+
+def test_the_tab_never_fixes_with_a_count_that_only_closes_with_a_death_without_our_kill():
+    """Feed com 3 kills, TAB com 4 eliminações nossas e as 5 mortes deles. A conta do TAB só
+    fecharia com a morte deles sem kill nossa (4 + 1), e ela é sempre 5 menos as eliminações do
+    TAB: a 4ª pode ser a kill que o feed perdeu ou a de um adversário derrubado pelo Spiritz e
+    finalizado pelo próprio time (o TAB dá a quem derrubou). Fica o feed, como na 0.17.14, com o
+    aviso de falta. Com duas mortes deles sem kill nossa e o TAB igual ao feed, a conta fecha e
+    só o aviso muda."""
+    ev = _round(1, 300.0, "W", ELIMINATED)
+    ev.kills = KF.RoundKills({"Atom": 2, "GMZ": 1}, set())
+    match = MatchMap(1, [ev])
+    tab = {"leituras": [_rec(301.0, _ours(Atom=(2, 0), GMZ=(1, 0), Spiritz=(1, 0)), _theirs(5))]}
+    ev.kills.tab = {"kills": {"Atom": 2, "GMZ": 1, "Spiritz": 1}, "died": [], "mortes_deles": 5, "t": 301.0}
+    assert KF.round_doubts(ev) == ["round ganho por eliminação com 3 kills (falta 1; o TAB mostra 1 morte deles "
+                                   "sem kill nossa)"]
+    ev.kills.tab = None
+    tabkd.apply([match], tab)
+    rk = ev.kills
+    assert rk.kills == {"Atom": 2, "GMZ": 1} and rk.feed_kills is None
+    assert rk.tab["motivo"] == "a conta do TAB só fecha com morte deles sem kill nossa"
+    assert KF.round_doubts(ev) == ["round ganho por eliminação com 3 kills (falta 1; o TAB mostra 1 morte deles "
+                                   "sem kill nossa)"]
+    assert KF.round_notes(ev) == []
+    # 3 no feed e no TAB, com as 5 mortes deles: duas sem kill nossa, a conta fecha
+    ev = _round(1, 300.0, "W", ELIMINATED)
+    ev.kills = KF.RoundKills({"Atom": 2, "GMZ": 1}, set())
+    tabkd.apply([MatchMap(1, [ev])], {"leituras": [_rec(301.0, _ours(Atom=(2, 0), GMZ=(1, 0)), _theirs(5))]})
+    assert ev.kills.feed_kills is None and KF.round_doubts(ev) == []
+    assert KF.round_notes(ev) == ["round ganho por eliminação com 3 kills: o TAB mostra 2 mortes deles sem kill "
+                                  "nossa (fogo amigo, suicídio ou kill não lida?)"]
+
+
+def test_a_death_without_our_kill_never_takes_a_kill_from_the_feed():
+    """Feed com 4 kills e o TAB com 3 eliminações nossas e as 5 mortes deles: o TAB tiraria uma
+    kill do feed para dar lugar a duas mortes sem kill nossa. Não vale (o TAB pode ter dado a
+    kill a outro): fica o feed, com o aviso de falta (4 + 2 passa de 5, as mortes sem kill nossa
+    não entram na conta)."""
+    ev = _round(1, 300.0, "W", ELIMINATED)
+    ev.kills = KF.RoundKills({"Atom": 2, "GMZ": 2}, set())
+    match = MatchMap(1, [ev])
+    tabkd.apply([match], {"leituras": [_rec(301.0, _ours(Atom=(2, 0), GMZ=(1, 0)), _theirs(5))]})
+    rk = ev.kills
+    assert rk.feed_kills is None and rk.kills == {"Atom": 2, "GMZ": 2}
+    assert rk.tab["motivo"] == "a conta do TAB só fecha com morte deles sem kill nossa"
+    assert KF.round_doubts(ev) == ["round ganho por eliminação com 4 kills (falta 1)"]
+    assert KF.round_notes(ev) == []
+
+
+def test_deaths_without_our_kill_only_matter_in_a_round_won_by_elimination():
+    """Round perdido, ou ganho de outro jeito (tempo, objetivo): as mortes deles sem kill nossa
+    não mudam nada; no perdido por eliminação com 5 kills nossas, continua sobrando kill."""
+    lost = _round(1, 300.0, "L", "YOUR TEAM HAS BEEN ELIMINATED")
+    lost.kills = KF.RoundKills({"Atom": 2, "GMZ": 1}, set(KF.NAMES))
+    other = _round(2, 600.0, "W")
+    other.kills = KF.RoundKills({"Atom": 1, "GMZ": 1, "Kason": 1}, set())
+    match = MatchMap(1, [lost, other])
+    tabkd.apply([match], {"leituras": [_rec(301.0, _ours(Atom=(2, 1), GMZ=(1, 1), Kason=(0, 1), Spiritz=(0, 1),
+                                                         Hotancold=(0, 1)), _theirs(4, 5)),
+                                       _rec(601.0, _ours(Atom=(3, 1), GMZ=(2, 1), Kason=(1, 1), Spiritz=(0, 1),
+                                                         Hotancold=(0, 1)), _theirs(9, 5))]})
+    assert lost.kills.tab["mortes_deles"] == 4 and other.kills.tab["mortes_deles"] == 5
+    assert KF.round_doubts(lost) == KF.round_notes(lost) == []
+    assert KF.unkilled_deaths(other) == 2 and KF.round_doubts(other) == KF.round_notes(other) == []
+
+
+def test_the_picture_before_the_banner_does_not_count_deaths_without_our_kill():
+    """O retrato de até EARLY_S antes do banner só vale com a conta do round fechando, e ela é
+    feita sem as mortes deles sem kill nossa (o retrato pode ser de antes da última eliminação):
+    4 eliminações nossas e as 5 mortes deles não valem; 5 e 5 valem."""
+    r1 = _round(1, 300.0, "W", ELIMINATED)
+    r1.kills = KF.RoundKills({"Atom": 4}, set())
+    match = MatchMap(1, [r1])
+    assert tabkd.round_deltas([match], {"leituras": [_rec(299.5, _ours(Atom=(4, 0)), _theirs(5))]}) == {}
+    deltas = tabkd.round_deltas([match], {"leituras": [_rec(299.5, _ours(Atom=(5, 0)), _theirs(5))]})
+    assert deltas[id(r1)]["kills"]["Atom"] == 5 and deltas[id(r1)]["mortes_deles"] == 5

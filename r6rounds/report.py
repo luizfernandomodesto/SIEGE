@@ -268,14 +268,16 @@ def objective_values(ev: RoundEvent) -> tuple:
 
 
 def kill_doubt(ev: RoundEvent) -> str:
-    """O aviso da coluna "Conferir kills": o que não fecha na conta dos kills do round, e o que o
-    TAB consertou nele ou mostra dele (``tabkd.note``); "" se fecha e o TAB não mexeu."""
-    from .killfeed import START_MISSING, round_doubts
+    """O aviso da coluna "Conferir kills": o que não fecha na conta dos kills do round, o round
+    ganho por eliminação com menos de 5 kills em que o TAB mostra as mortes deles sem kill nossa
+    e o round cuja 1ª linha do feed é fogo amigo deles (``killfeed.round_notes``), e o que o TAB
+    consertou nele ou mostra dele (``tabkd.note``); "" se fecha e o TAB não mexeu."""
+    from .killfeed import START_MISSING, round_doubts, round_notes
     from .tabkd import note
 
     rk = getattr(ev, "kills", None)
     start = [START_MISSING] if getattr(rk, "start_missing", False) else []
-    return "; ".join(round_doubts(ev) + start + [t for t in (note(ev),) if t])
+    return "; ".join(round_doubts(ev) + round_notes(ev) + start + [t for t in (note(ev),) if t])
 
 
 def opening_values(ev: RoundEvent) -> tuple[str, str]:
@@ -934,7 +936,13 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
         lines.append("")
         tab = any(getattr(getattr(ev, "kills", None), "feed_kills", None) is not None for _, ev in counts)
         start = any(getattr(getattr(ev, "kills", None), "start_missing", False) for _, ev in counts)
-        why = ["o TAB consertou os kills do round"] * tab + ["o começo do round não está no vídeo"] * start
+        from .killfeed import their_teamkill_notes, unkilled_notes
+
+        unkilled = any(unkilled_notes(ev) for _, ev in counts)
+        theirs = any(their_teamkill_notes(ev) for _, ev in counts)
+        why = (["o TAB consertou os kills do round"] * tab + ["o começo do round não está no vídeo"] * start
+               + ["o TAB mostra morte deles sem kill nossa"] * unkilled
+               + ["a 1ª linha do feed é fogo amigo deles"] * theirs)
         lines.append("Conferir os kills (a conta do round não fecha" + "".join(f", ou {w}" for w in why) + "):")
         for m, ev in counts:
             when = "" if ev.placeholder else f" (o round acaba em {format_time(ev.t_start)})"

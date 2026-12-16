@@ -165,6 +165,12 @@ SAME_WINDOW = 0.0015
 # menos de ORDER_ONLY_GAP_S de uma linha aceita, com pelo menos ORDER_ONLY_MIN.
 ORDER_ONLY_MIN = 0.68
 ORDER_ONLY_GAP_S = 0.5
+# Fogo amigo nosso na grade (``_teamkills``): a linha com um nome nosso como vítima e outro como quem
+# matou só é firme com os dois nomes com isso ou mais em 2 telas ou mais (ou nítidos numa tela só).
+# Abaixo disso, quem matou é o nick do adversário parecido com o molde: nas lives de treino em
+# grade, 773 das 891 linhas assim têm quem matou abaixo de 0,75, e nenhuma linha do feed tem os dois
+# nomes com 0,75 ou mais em 2 telas, nem nítidos numa tela só.
+TEAMKILL_MIN = 0.75
 # 'YOU': o dono da tela aparece com o próprio nome em menos que isso nela...
 YOU_MAX_SELF = 5
 # ... e nas outras telas o nome dele aparece pelo menos isso (mediana).
@@ -743,7 +749,8 @@ class KillFeedSearch:
     """Lê o kill feed dentro dos mapas, a 2 quadros por segundo."""
 
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
-                 tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0):
+                 tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0,
+                 replay=None, cards=None):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
@@ -752,6 +759,18 @@ class KillFeedSearch:
         # quem olha o TAB em cada quadro de tela cheia (``tabkd.TabWatcher``; None = ninguém), e por
         # quanto tempo depois do fim de cada trecho só ele olha (``_tab_frames``)
         self.tab, self.tab_tail_s = tab, tab_tail_s
+        # quem olha o replay do fim de cada round nos mesmos quadros (``replaycard.ReplayWatcher``;
+        # None = ninguém): o nome de quem desativou
+        self.replay = replay
+        # quem lê o nick do card da direita na escolha de operador de cada tela da grade
+        # (``donocard.CardWatcher``; None = ninguém), e os quadros em que cada tela foi lida
+        # (``donocard.Presence``): o dono de cada tela, verificado em cada trecho da grade
+        self.cards = cards
+        self.presence = None
+        if cards is not None:
+            from .donocard import Presence
+
+            self.presence = Presence()
         self.feeds: list[_TileFeed] = []
         self.lines: list[Line] = []
         self.seconds = 0.0
@@ -808,13 +827,14 @@ class KillFeedSearch:
         return max(full, key=lambda f: f.frames, default=None)
 
     def _tab_frames(self, segments: list[tuple[float, float]], n: int, last: float | None):
-        """Live de uma tela só com alguém olhando o TAB (``tab``): os quadros dos ``tab_tail_s``
-        segundos depois do último quadro lido do trecho ``n`` (``last``), só para o TAB. O TAB do
-        último round do mapa abre depois do banner, quando o trecho já acabou; esses quadros não
-        vão para o kill feed (as linhas dele depois do fim do round não contam)."""
+        """Live de uma tela só com alguém olhando o TAB (``tab``) ou o replay (``replay``): os
+        quadros dos ``tab_tail_s`` segundos depois do último quadro lido do trecho ``n``
+        (``last``), só para eles. O TAB e o replay do último round do mapa vêm depois do banner,
+        quando o trecho já acabou; esses quadros não vão para o kill feed (as linhas dele depois do
+        fim do round não contam)."""
         from .video import iter_frames
 
-        if self.tab is None or self.tab_tail_s <= 0 or last is None:
+        if (self.tab is None and self.replay is None) or self.tab_tail_s <= 0 or last is None:
             return
         if not single_screen([f.info() for f in self.feeds], self.frame_w):
             return
@@ -830,14 +850,20 @@ class KillFeedSearch:
                 yield t, frame
 
     def _look_tab(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
-        """O quadro da tela cheia vai para o TAB, só na live de uma tela só (pelo que já foi lido):
-        na grade, a tela maximizada de passagem não é olhada."""
-        if self.tab is None or not self.frame_w or feed.rect[2] < FULL_SCREEN_W * self.frame_w:
+        """O quadro da tela cheia vai para o TAB e para o replay, só na live de uma tela só (pelo
+        que já foi lido): na grade, a tela maximizada de passagem não é olhada."""
+        if self.tab is None and self.replay is None:
+            return
+        if not self.frame_w or feed.rect[2] < FULL_SCREEN_W * self.frame_w:
             return
         if not single_screen([f.info() for f in self.feeds], self.frame_w):
             return
         x, y, w, h = feed.rect
-        self.tab.look(t, frame[y:y + h, x:x + w], feed.index)
+        tile = frame[y:y + h, x:x + w]
+        if self.tab is not None:
+            self.tab.look(t, tile, feed.index)
+        if self.replay is not None:
+            self.replay.look(t, tile, feed.index)
 
     def run(self, segments: list[tuple[float, float]]) -> list[Line]:
         t0 = time.time()
@@ -851,13 +877,17 @@ class KillFeedSearch:
                     if tracker is None:
                         tracker = self.make_tracker(frame)
                         self.frame_w = frame.shape[1]
+                    seen = []
                     for tile in tracker.update(frame):
                         feed = self._feed(tile.rect, t)
                         if feed is None:
                             continue
                         x, y, w, h = feed.rect
+                        seen.append(feed.index)
                         self._look_tab(feed, t, frame)
                         self.objective.tile(feed.index, t, frame[y:y + h, x:x + w])
+                        if self.cards is not None:
+                            self.cards.look(t, frame[y:y + h, x:x + w], feed.index, self.frame_w)
                         got = _roi(frame[y:y + h, x:x + w])
                         if got is None:
                             continue
@@ -869,6 +899,8 @@ class KillFeedSearch:
                                   else (roi, 1.0, None))
                         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
                     self.objective.end_frame(t)
+                    if self.presence is not None:
+                        self.presence.frame(t, seen)
                     if self.on_progress is not None:
                         self.on_progress(min(100.0, 100 * (done + min(t, hi) - lo) / total), "kills")
                 full = self._full_screen()
@@ -876,9 +908,11 @@ class KillFeedSearch:
                     try:
                         for t, frame in self._tab_frames(segments, n, last):
                             self._look_tab(full, t, frame)
-                    except Exception as exc:      # noqa: BLE001 (o TAB é só conferência: o kill feed segue)
-                        self.tab.errors += 1
-                        self.tab.error = f"{type(exc).__name__}: {exc}"
+                    except Exception as exc:      # noqa: BLE001 (TAB e replay são só conferência: o kill feed segue)
+                        for watcher in (self.tab, self.replay):
+                            if watcher is not None:
+                                watcher.errors += 1
+                                watcher.error = f"{type(exc).__name__}: {exc}"
                 for feed in self.feeds:
                     feed.end_segment()
                 self.objective.end_segment()
@@ -1049,10 +1083,79 @@ def _weak_labels(ln: Line, you: str | None) -> list[tuple[tuple[str, str], tuple
     return out
 
 
-def _by_consensus(labeled: list[tuple], owners: dict[int, str]) -> list[tuple]:
+def _teamkills(labeled: list[tuple], pairs: dict[int, tuple[str, str, tuple, tuple]],
+               owners: dict[int, str]) -> tuple[list[tuple], set[tuple[int, tuple[str, str]]]]:
+    """Fogo amigo nosso (um dos nossos matando outro dos nossos) nunca é kill: é a morte da vítima.
+
+    ``pairs``: as linhas (índice em ``labeled``) lidas numa tela com um nome nosso como vítima e
+    outro nome nosso como quem matou, os dois passando em ``label`` (a linha já é a morte da
+    vítima): (vítima, quem matou, (nota, folga) de cada um). Nas outras telas, a mesma linha do
+    feed (nascida junto, ``_born_together``) pode sair como kill de quem matou, com a vítima abaixo
+    do mínimo, e a maioria entre as telas (``_one_label_per_line``), ou duas linhas juntas numa
+    tela, davam a kill a quem matou. Quando a linha nosso→nosso é firme (os dois nomes com
+    TEAMKILL_MIN ou mais em 2 telas ou mais, ou nítidos numa tela só: SINGLE_VICTIM e
+    SINGLE_KILLER), a kill de quem matou nas outras telas vira a morte da vítima:
+
+      - sem nenhuma tela com duas linhas no grupo (é uma linha só do feed, como em
+        ``_one_label_per_line``), todas;
+      - com duas linhas numa tela (outra linha do feed junto), só a que ainda mostra a vítima na
+        frente como vítima (a nota fraca do consenso, ``_weak_labels``): é a mesma linha
+        "K [arma] V". Na tela que já mostra a linha nosso→nosso, a kill de quem matou é outra linha.
+
+    Do mesmo jeito, nas linhas sem rótulo a nota fraca de kill de quem matou não entra no consenso
+    (``_by_consensus``).
+
+    Numa linha que é a morte de um dos nossos, o nome de outro dos nossos como quem matou com 0,60
+    a 0,75 é quase sempre o nick do adversário parecido com o molde (TEAMKILL_MIN): nas lives de
+    treino em grade, nenhuma linha firme, e a regra não muda nada nelas.
+
+    Devolve os rótulos e as notas fracas (índice, rótulo) que o consenso não usa."""
+    out = list(labeled)
+    skip: set[tuple[int, tuple[str, str]]] = set()
+    for c in _born_together(labeled):
+        seen = {(labeled[i][0].tile, pairs[i][:2]) for i in c if i in pairs}
+        strong: dict[tuple[str, str], set[int]] = {}
+        sharp = set()
+        for i in c:
+            if i not in pairs:
+                continue
+            victim, killer, vq, kq = pairs[i]
+            if vq[0] >= TEAMKILL_MIN and kq[0] >= TEAMKILL_MIN:
+                strong.setdefault((victim, killer), set()).add(labeled[i][0].tile)
+            if vq[0] >= SINGLE_VICTIM[0] and vq[1] >= SINGLE_VICTIM[1] and kq[0] >= SINGLE_KILLER[0] and kq[1] >= SINGLE_KILLER[1]:
+                sharp.add((victim, killer))
+        firm = sorted({p for p, tiles in strong.items() if len(tiles) >= 2} | sharp)
+        if not firm:
+            continue
+        tiles = [labeled[i][0].tile for i in c]
+        one_line = len(set(tiles)) == len(tiles)
+        for i in c:
+            ln, key, _ = labeled[i]
+            if i in pairs or (key is not None and key[0] != "kill"):
+                continue
+            weak = dict(_weak_labels(ln, owners.get(ln.tile)))
+            for victim, killer in firm:
+                if (ln.tile, (victim, killer)) in seen or not (one_line or ("morte", victim) in weak):
+                    continue
+                if key == ("kill", killer):
+                    q = weak.get(("morte", victim))
+                    if q is None:
+                        v = _line_scores(ln, owners.get(ln.tile))[0]
+                        w = NAMES.index(victim)
+                        q = (v[w], v[w] - max(x for j, x in enumerate(v) if j != w))
+                    out[i] = (ln, ("morte", victim), q)
+                    break
+                if key is None and ("kill", killer) in weak:
+                    skip.add((i, ("kill", killer)))
+    return out, skip
+
+
+def _by_consensus(labeled: list[tuple], owners: dict[int, str],
+                  skip: set[tuple[int, tuple[str, str]]] = frozenset()) -> list[tuple]:
     """Linhas sem rótulo que nasceram junto: o rótulo que aparece em ``CONSENSUS_TILES`` telas ou
-    mais (contando as linhas já rotuladas e as notas fracas das outras, ``_weak_labels``), sem
-    empate com outro, vale para as linhas sem rótulo que o mostram."""
+    mais (contando as linhas já rotuladas e as notas fracas das outras, ``_weak_labels``, menos as
+    de ``skip``: a kill de quem fez fogo amigo, ``_teamkills``), sem empate com outro, vale para
+    as linhas sem rótulo que o mostram."""
     out = list(labeled)
     for c in _born_together(labeled):
         support: dict[tuple[str, str], dict[int, tuple[int, tuple]]] = {}
@@ -1062,7 +1165,8 @@ def _by_consensus(labeled: list[tuple], owners: dict[int, str]) -> list[tuple]:
                 support.setdefault(key, {})[ln.tile] = (i, q)
                 continue
             for weak, wq in _weak_labels(ln, owners.get(ln.tile)):
-                support.setdefault(weak, {}).setdefault(ln.tile, (i, wq))
+                if (i, weak) not in skip:
+                    support.setdefault(weak, {}).setdefault(ln.tile, (i, wq))
         ranked = sorted(support.items(), key=lambda kv: len(kv[1]), reverse=True)
         if (not ranked or len(ranked[0][1]) < CONSENSUS_TILES
                 or (len(ranked) > 1 and len(ranked[1][1]) == len(ranked[0][1]))):
@@ -1077,18 +1181,22 @@ def _by_consensus(labeled: list[tuple], owners: dict[int, str]) -> list[tuple]:
 def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[FeedEvent]:
     owners = you_owners(lines_) if owners is None else owners
     labeled = []
+    pairs: dict[int, tuple[str, str, tuple, tuple]] = {}      # linha nosso->nosso (``_teamkills``)
     for ln in lines_:
         if ln.seen < MIN_OBS:
             continue
         victim, killer, vq, kq = label(ln, owners.get(ln.tile))
         if victim is not None:
+            if killer is not None and killer != victim:
+                pairs[len(labeled)] = (victim, killer, vq, kq)
             labeled.append((ln, ("morte", victim), vq))
         elif killer is not None:
             labeled.append((ln, ("kill", killer), kq))
         else:
             labeled.append((ln, None, None))
+    labeled, skip = _teamkills(labeled, pairs, owners)
     by: dict[tuple[str, str], list] = {}
-    for ln, key, q in _by_consensus(_one_label_per_line(labeled), owners):
+    for ln, key, q in _by_consensus(_one_label_per_line(labeled), owners, skip):
         if key is not None:
             by.setdefault(key, []).append((ln, q))
     out = []
@@ -1157,6 +1265,9 @@ class RoundKills:
     # plant ou desativação nossa no round (objective.decide): (jogador, "plant"/"defuse"), com o
     # jogador None quando não deu para saber quem; () nenhum; None = não lido (leitura antiga)
     objective: tuple | None = None
+    # de onde veio o nome de quem desativou, ou por que ficou "?" (``replaycard.apply``, na live de
+    # uma tela só com o replay lido); "" sem nada a dizer
+    objective_note: str = ""
     # round perdido com "YOUR TEAM HAS BEEN ELIMINATED" no banner: as mortes que só o banner deu
     # (o feed não mostrou), já em ``died``
     wiped: list[str] = field(default_factory=list)
@@ -1168,7 +1279,8 @@ class RoundKills:
     order_only: list[FeedEvent] = field(default_factory=list)
     # o que o TAB (o placar aberto pelo jogador, live de uma tela só) diz do round, quando há o
     # retrato do fim dele e o do round anterior (``tabkd.apply``): {"kills": {jogador: n}, "died":
-    # [jogadores], "t": hora do retrato, "motivo": por que não consertou}; None sem TAB
+    # [jogadores], "mortes_deles": n (as dos 5 adversários no round), "t": hora do retrato,
+    # "motivo": por que não consertou}; None sem TAB
     tab: dict | None = None
     # round em que a conta do feed não fechava e o TAB consertou: os kills como o feed leu
     # (``kills`` passa a ser o do TAB)
@@ -1176,6 +1288,10 @@ class RoundKills:
     # o começo do round não está no vídeo (``_start_missing``): kills e primeiro duelo só do que
     # aparece nele
     start_missing: bool = False
+    # live de uma tela só: a 1ª linha do feed no round foi fogo amigo deles (um adversário matando
+    # outro, ``feedocr.their_teamkills``), antes da 1ª linha com um dos nossos: a hora dela. O
+    # primeiro duelo continua o da 1ª linha com um dos nossos (``their_teamkill_notes``); None se não
+    their_teamkill: float | None = None
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -1215,6 +1331,8 @@ class RoundKills:
         if self.objective:
             who, kind = self.objective
             text += f"; {'plantou' if kind == 'plant' else 'desativou'}: {who or '? (não deu para saber quem)'}"
+            if self.objective_note:
+                text += f" ({self.objective_note})"
         if self.wiped:
             text += f"; mortes só pelo {self.wiped_by} (time eliminado): {', '.join(self.wiped)}"
         if self.feed_kills is not None:
@@ -1230,7 +1348,78 @@ class RoundKills:
 ROUND_KILLS = 5
 
 
-def round_doubts(ev, total: int | None = None) -> list[str]:
+def unkilled_deaths(ev, tab: dict | None = None) -> int:
+    """Quantos adversários o vídeo mostra mortos no round sem eliminação nossa (fogo amigo deles,
+    queda, o próprio explosivo): pelo TAB do round (``RoundKills.tab``, ou ``tab``, o que
+    ``tabkd.round_deltas`` acha), as mortes deles menos as nossas eliminações, quando as mortes
+    deles dão os 5 (o round acabou com eles todos mortos). 0 sem o TAB, ou com menos de 5 mortes
+    deles nele.
+
+    A sigla do time no nick NÃO entra aqui (na janela de transferências o jogador só muda a sigla
+    quando é anunciado: em maio, "Kason.SSG" e "hotancold.M80" jogavam pelo nosso time). Na grade
+    não há TAB lido (os dígitos têm ~3 px), e as mortes deles na barra de cima não são gravadas."""
+    if tab is None:
+        tab = getattr(getattr(ev, "kills", None), "tab", None)
+    if not tab or tab.get("mortes_deles") != ROUND_KILLS:
+        return 0
+    return max(0, ROUND_KILLS - sum(tab.get("kills", {}).values()))
+
+
+def _by_elimination(ev) -> bool | None:
+    """O round acabou pela eliminação de um dos times (o motivo lido no banner do lado do
+    resultado, ou a mira no placar sem outro motivo lido no banner), como ``round_doubts`` decide."""
+    from .objective import banner_objective
+
+    result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
+    reason = getattr(ev, "reason_text", "") or ""
+    by_reason = reason_side(reason)
+    if by_reason is not None:
+        return by_reason == result
+    other = banner_objective(ev) is not None or "FAIL" in normalize(reason)
+    return not other and for_decision(ev)[0] == KILLS
+
+
+def round_notes(ev, total: int | None = None) -> list[str]:
+    """Os avisos do round que não são conta errada (vão para a coluna "Conferir kills" e para o
+    resultado.txt): ``unkilled_notes`` e ``their_teamkill_notes``."""
+    return unkilled_notes(ev, total) + their_teamkill_notes(ev)
+
+
+def their_teamkill_notes(ev) -> list[str]:
+    """O aviso do round cuja 1ª linha do feed foi fogo amigo deles (``RoundKills.their_teamkill``).
+    Pela regra do analista o TK como 1ª linha "fica meio em aberto" (normalmente ele põe o OPK do
+    próximo dos nossos que matou): o primeiro duelo continua o da 1ª linha com um dos nossos, e o
+    aviso diz onde olhar. [] no resto."""
+    rk = getattr(ev, "kills", None)
+    t = getattr(rk, "their_teamkill", None)
+    if t is None:
+        return []
+    from .video import format_time
+
+    return [f"a 1ª linha do feed do round é fogo amigo deles (um adversário matou outro em {format_time(t)}): "
+            "o primeiro duelo é a 1ª linha com um dos nossos; conferir"]
+
+
+def unkilled_notes(ev, total: int | None = None) -> list[str]:
+    """O aviso do round ganho por eliminação com menos de 5 kills em que a conta fecha com as
+    mortes deles sem kill nossa (``unkilled_deaths``): o aviso vira "fogo amigo, suicídio ou kill
+    não lida?" no lugar do "falta" (o TAB pode ter lido 1 a menos). Não muda nenhum número, nem
+    deixa o TAB consertar (``tabkd._fix`` faz a conta sem essas mortes). [] no resto."""
+    rk = getattr(ev, "kills", None)
+    if rk is None:
+        return []
+    if total is None:
+        total = sum(rk.kills.values())
+    result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
+    unkilled = unkilled_deaths(ev)
+    if not (result == WIN and total < ROUND_KILLS and unkilled and total + unkilled == ROUND_KILLS
+            and _by_elimination(ev)):
+        return []
+    return [f"round ganho por eliminação com {total} kill{'s' if total != 1 else ''}: o TAB mostra "
+            f"{unkilled} morte{'s' if unkilled != 1 else ''} deles sem kill nossa (fogo amigo, suicídio ou kill não lida?)"]
+
+
+def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> list[str]:
     """Os "desconfiômetros" do round: contas que não fecham entre os kills lidos (``ev.kills``)
     e o jeito que o round acabou, para o analista conferir. [] se fecham, ou sem kills lidos.
 
@@ -1238,8 +1427,11 @@ def round_doubts(ev, total: int | None = None) -> list[str]:
         a mesma linha lida duas vezes dava 6);
       - round ganho por eliminação ("ENEMIES ELIMINATED" no banner, ou a mira na linha do tempo
         do placar) com menos de 5 kills: falta kill. Não é impossível (o adversário pode morrer
-        sem kill nossa), mas é raro: nas 10 lives de dezembro, nenhum dos 202 rounds com os
-        kills certos caía aqui, e 14 dos 26 errados sim;
+        sem kill nossa: fogo amigo deles, queda, o próprio explosivo), mas é raro: nas 10 lives
+        de dezembro, nenhum dos 202 rounds com os kills certos caía aqui, e 14 dos 26 errados
+        sim. Quando o vídeo mostra as mortes deles sem kill nossa (``unkilled_deaths``: o TAB do
+        round com os 5 adversários mortos e menos de 5 eliminações nossas) e elas completam os
+        5, a conta fecha: não é "falta", é o aviso de ``round_notes``;
       - round perdido por eliminação com 5 kills nossas: sobrou kill.
 
     Vale a causa firme do placar (``cause.for_decision``) e o resultado que o vídeo mostrou (no
@@ -1248,28 +1440,30 @@ def round_doubts(ev, total: int | None = None) -> list[str]:
     "FAILED TO ..."), a mira não conta. As mortes não entram: no round perdido por eliminação,
     ``decide`` já completa as 5 (``RoundKills.wiped``).
 
-    ``total``: a soma de kills a conferir no lugar da lida (a do TAB, ``tabkd``)."""
-    from .objective import banner_objective
-
+    ``total``: a soma de kills a conferir no lugar da lida (a do TAB, ``tabkd``). ``unkilled``:
+    as mortes deles sem kill nossa no lugar das do TAB do round (``unkilled_deaths``)."""
     rk = getattr(ev, "kills", None)
     if rk is None:
         return []
     if total is None:
         total = sum(rk.kills.values())
+    if unkilled is None:
+        unkilled = unkilled_deaths(ev)
     out = []
     if total > ROUND_KILLS:
         out.append(f"{total} kills do time no round (o máximo é {ROUND_KILLS})")
     result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
-    reason = getattr(ev, "reason_text", "") or ""
-    by_reason = reason_side(reason)
-    if by_reason is not None:
-        eliminated = by_reason == result
-    else:
-        other = banner_objective(ev) is not None or "FAIL" in normalize(reason)
-        eliminated = not other and for_decision(ev)[0] == KILLS
+    eliminated = _by_elimination(ev)
     if eliminated and result == WIN and total < ROUND_KILLS:
-        out.append(f"round ganho por eliminação com {total} kill{'s' if total != 1 else ''} "
-                   f"(falta{'m' if ROUND_KILLS - total != 1 else ''} {ROUND_KILLS - total})")
+        # as mortes deles sem kill nossa que o vídeo mostra (fogo amigo, suicídio) só entram na
+        # conta se não passam dos 5
+        unkilled = unkilled if total + unkilled <= ROUND_KILLS else 0
+        missing = ROUND_KILLS - total - unkilled
+        if missing > 0:
+            seen = (f"; o TAB mostra {unkilled} morte{'s' if unkilled != 1 else ''} deles sem kill nossa"
+                    if unkilled else "")
+            out.append(f"round ganho por eliminação com {total} kill{'s' if total != 1 else ''} "
+                       f"(falta{'m' if missing != 1 else ''} {missing}{seen})")
     if eliminated and result == LOSS and total >= ROUND_KILLS:
         out.append(f"round perdido por eliminação com {total} kills do time")
     return out
@@ -1366,6 +1560,16 @@ def segments(windows: list[tuple[object, float, float]], join_s: float = 30.0) -
     return [(lo, hi) for lo, hi in out]
 
 
+def _order_key(fe: FeedEvent) -> tuple[float, int]:
+    """(nascimento, -posição) da linha mais velha do evento nas telas (a de cima, no mesmo quadro)."""
+    return min(fe.order.values()) if fe.order else (fe.t, 0)
+
+
+def _rounded_key(key: tuple[float, int]) -> tuple[float, int]:
+    """``_order_key`` com a hora em 2 casas (como ela é gravada no ``leituras.json.gz``)."""
+    return round(key[0], 2), key[1]
+
+
 def _marker(fe: FeedEvent, round_events: list[FeedEvent]) -> bool:
     """Live de uma tela só: a "morte" sem o nick de quem matou (``FeedEvent.bare``) de um jogador
     que, mais de ``REBORN_S`` depois no mesmo round, mata alguém ou morre numa linha com o nick de
@@ -1397,11 +1601,17 @@ def _eliminated_at_banner(rk: RoundKills, t_banner: float, reason: str) -> bool:
 
 
 def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
-           slots: list | None = None, single: bool = False) -> None:
+           slots: list | None = None, single: bool = False, prompts: list | None = None,
+           their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
+           presence: list | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
-    de desativar (``devices``) e o brilho do ícone do dono de cada tela (``slots``, que dá de quem
-    é cada tela), também quem plantou ou desativou (``RoundKills.objective``).
+    de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
+    é cada tela) e os quadros com o aviso "(F) DEFUSE" (``prompts``), também quem plantou ou
+    desativou (``RoundKills.objective``). Com o nick do card da escolha de operador de cada tela
+    (``cards``, ``donocard.CardWatcher``) e os trechos de cada tela (``presence``), o dono de cada
+    tela é verificado em cada trecho da grade (``donocard.segment_owners``); sem eles (as leituras
+    de antes da 0.17.15), como sempre.
 
     Nos primeiros ``QUIET_S`` segundos depois do fim do round anterior ninguém morre
     (escolha de operador e preparação; ``QUIET_INTRO_S`` depois da tela de abertura): uma linha
@@ -1418,7 +1628,14 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     completado.
 
     Sem a barra de cima (``objective`` None: a live de uma tela só), o Objetivo vem só do placar
-    (``_objective_by_icon``): ninguém, ou plant/desativação nossa sem saber de quem ("?")."""
+    (``_objective_by_icon``): ninguém, ou plant/desativação nossa sem saber de quem ("?").
+
+    Fogo amigo: nosso matando nosso é a morte da vítima e nenhuma kill (``label``, ``_teamkills``,
+    ``feedocr.parse``), então, como 1ª linha do round, dá o OPD da vítima (a regra do analista).
+    Adversário matando adversário (``their_tk``: (nascimento, posição) das linhas de
+    ``feedocr.their_teamkills``, só na live de uma tela só) não é kill nem morte nossa: o primeiro
+    duelo continua a 1ª linha com um dos nossos, e o round em que ela veio antes de todas as nossas
+    ganha o aviso (``RoundKills.their_teamkill``)."""
     evs = events(lines_)
     missing = _start_missing(maps)
     for ev, lo, hi, quiet in _windows(maps):
@@ -1448,6 +1665,11 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 rk.kills[first.who] = rk.kills.get(first.who, 0) + 1
             else:
                 rk.died.add(first.who)
+        # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
+        # comparam igual, também no empate com a 1ª linha nossa)
+        theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
+        if theirs and (first is None or theirs[0][:2] < _rounded_key(_order_key(first))):
+            rk.their_teamkill = theirs[0][2]
         reason = getattr(ev, "reason_text", "") or ""
         if getattr(ev, "result", None) == LOSS:
             # o ícone do round na linha do tempo do placar (``cause.wiped_out``): com a mira, os 5
@@ -1476,7 +1698,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     if objective is not None:
         from .objective import decide as decide_objective
 
-        decide_objective(maps, objective, you_owners(lines_), NAMES, devices, slots)
+        decide_objective(maps, objective, you_owners(lines_), NAMES, devices, slots, prompts,
+                         cards=cards, presence=presence)
     else:
         _objective_by_icon(maps, single)
 
@@ -1546,11 +1769,20 @@ def to_readings(search: KillFeedSearch) -> dict:
     out = {"telas": [f.info() for f in search.feeds if f.frames],
            "linhas": [ln.to_dict() for ln in search.lines],
            "objetivo": search.objective.records, "desarme": search.objective.devices,
-           "dono": search.objective.slots}
+           "dono": search.objective.slots, "plant_aviso": search.objective.prompts}
     # o TAB (``tabkd``), só na live de uma tela só em que ele olhou algum quadro: a live em grade
     # fica como era
     if search.tab is not None and search.tab.frames and single_screen(out["telas"], search.frame_w):
         out["tab"] = search.tab.to_dict()
+    # o nick do card da escolha de operador e os trechos de cada tela (``donocard``), só na grade
+    cards = getattr(search, "cards", None)
+    if cards is not None and not single_screen(out["telas"], search.frame_w):
+        out["dono_card"] = cards.reads
+        out["presenca"] = search.presence.to_list()
+    # o replay do fim dos rounds (``replaycard``), com o mesmo critério
+    replay = getattr(search, "replay", None)
+    if replay is not None and replay.frames and single_screen(out["telas"], search.frame_w):
+        out["replay"] = replay.to_dict()
     return out
 
 

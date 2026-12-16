@@ -99,6 +99,32 @@ def test_a_line_mixing_two_feed_lines_does_not_hide_the_next_one():
     assert match.rounds[0].kills.kills == {"Hotancold": 1}
 
 
+def test_a_feed_line_pushed_down_by_a_new_kill_of_the_same_player_is_not_a_repeat():
+    """C9 5/12 Clubhouse round 11 (lido igual na 0.17.12 e na 0.17.14): o Spiritz mata "Centir.C9"
+    e, 1 s depois, "Rexen.C9". A linha nova entra em cima; o rastreio fica preso ao lugar de cima
+    (o recorte 1 lê Centir, o 3 lê Rexen) e a linha do Centir, que desceu, nasce de novo uma
+    posição abaixo, entre os dois recortes. Ela não é repetição da kill do Centir: são duas kills.
+    Uma linha que só desce de posição (sem outra nascendo embaixo dela) continua uma kill só."""
+    def line(t, pos, n=6):
+        return KF.Line(0, t, n, [KF.Obs(t + 0.5 * i, pos, [(0.3, False, 0.3, False)] * len(KF.NAMES),
+                                        (0, False, 0, False)) for i in range(n)])
+
+    lines = [line(2431.0, 0), line(2432.0, 1)]
+    texts = [[0, 1, "SpinTz.10oTTCentir.ce7", 0.71], [0, 3, "SpiriTz.10oTTRexen.ce7", 0.71],
+             [1, 1, "Spiritz.iooTTcentir.cg?", 0.67], [1, 3, "SpirTz10oTTCentir.C9?", 0.69]]
+    match = MatchMap(1, [RoundEvent(t_start=2494.0, t_end=2497.0, round_no=11, result="W", how="", confidence=1.0)])
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    assert match.rounds[0].kills.kills == {"Spiritz": 2}
+    # a linha de baixo nascida antes do 1º recorte com o Centir, ou na mesma posição: repetição
+    for low in (line(2431.0, 1), line(2432.0, 0)):
+        KF.decide([match], FO.feed_lines([lines[0], low], texts), single=True)
+        assert match.rounds[0].kills.kills == {"Spiritz": 1}
+    # o mesmo adversário nos dois recortes (sem troca): repetição, como antes
+    same = [texts[0], [0, 3, "SpiriTz.10oTTCentir.C9", 0.71]] + texts[2:]
+    KF.decide([match], FO.feed_lines(lines, same), single=True)
+    assert match.rounds[0].kills.kills == {"Spiritz": 1}
+
+
 def test_a_line_seen_only_in_the_neighbor_rows_counts_once():
     """Linha do feed que o rastreio não achou, lida nas faixas vizinhas de 2 recortes (M80 10/12
     Fortress round 10: "Atom.100T [arma] Gaveni.M80" embaixo de "Gaveni.M80 Hotancold.100T"): vira
@@ -214,6 +240,177 @@ def test_a_bare_death_does_not_count_when_the_player_plays_on():
     KF.decide([match], FO.feed_lines(lines, texts), single=True)
     rk = match.rounds[0].kills
     assert rk.died == set() and rk.kills == {"Kason": 1, "Atom": 1} and rk.opening == ("Kason", "OPK")
+
+
+def test_friendly_fire_and_suicide_lines_never_become_our_kills():
+    """O fogo amigo no feed: quem matou e a vítima do MESMO time. Nosso matando nosso é a morte
+    da vítima e nenhuma kill (DZ 10/12 Border round 7, "GMZ.100T -> Atom.100T"), mesmo com a sigla
+    antiga de um dos nossos (na janela de transferências o jogador só muda a sigla quando é
+    anunciado: em maio, "Kason.SSG" e "hotancold.M80"). Adversário matando adversário ("Brask.XY
+    -> Rivo.XY", nicks inventados) não tem nick nosso: não é kill nem morte nossa. O nosso sozinho na linha (morreu
+    sozinho: queda, o próprio explosivo) é a morte dele."""
+    assert FO.parse("Atom.100T Kason.SSG") == FO.FeedText("Atom", "Kason", bare=True)
+    assert FO.parse("Kason.SSG Atom.100T") == FO.FeedText("Kason", "Atom", bare=True)
+    assert FO.parse("hotancold.M80 Kason.SSG") == FO.FeedText("Hotancold", "Kason", bare=True)
+    assert FO.parse("Brask.XY Rivo.XY") is None and FO.parse("aBrask.XyRivo.Xy") is None
+    lines = [_line(100.0), _line(130.0), _line(150.0), _line(170.0)]
+    texts = [[0, 1, "GMZ.100T Atom.100T", 0.7], [0, 3, "GMZ.1ooTAtom.1ooT", 0.7],
+             [1, 1, "Kason.SSG Hotancold.M80", 0.7], [1, 3, "Kason.SSGHotancold.M80", 0.7],
+             [2, 1, "Brask.XY Rivo.XY", 0.7], [2, 3, "aBrask.XyRivo.Xy", 0.7],
+             [3, 1, "Spiritz.100T Fultz.DZ", 0.7], [3, 3, "SpiriTz.1ooTFultz.DZ", 0.7]]
+    match = _won_round()
+    KF.decide([match], FO.feed_lines(lines, texts), single=True)
+    rk = match.rounds[0].kills
+    assert rk.kills == {"Spiritz": 1} and rk.died == {"Atom", "Hotancold"}
+
+
+def _opening(lines, texts, neighbors=None):
+    match = _won_round()
+    KF.decide([match], FO.feed_lines(lines, texts, neighbors), single=True,
+              their_tk=FO.their_teamkills(lines, texts))
+    return match.rounds[0]
+
+
+def test_our_teamkill_as_the_first_line_is_the_opd_of_the_victim():
+    """Regra do analista: TK do nosso time como 1ª kill do round = OPD para quem morreu pelo TK
+    (DZ 10/12 Kafe round 6: "Kason.100T [arma] Hotancold.100T", no gabarito "Hotancold OPD").
+    Quem matou não ganha kill nem o primeiro duelo, também com a sigla antiga de um dos dois (na
+    janela de transferências: "Kason.SSG", "hotancold.M80"; os nossos são achados pelo nome, sem
+    a sigla). Depois da 1ª linha, o fogo amigo não muda o primeiro duelo."""
+    lines = [_line(100.0), _line(130.0)]
+    teamkill = [[0, 1, "Kason.1ooTT Hotancold.10oT", 0.7], [0, 3, "Kason.10oTTHotancold.10oT", 0.7]]
+    kill = [[1, 1, "Spiritz.100T Brask.XY", 0.7], [1, 3, "SpiriTz.1ooTBrask.XY", 0.7]]
+    rk = _opening(lines, teamkill + kill).kills
+    assert rk.opening == ("Hotancold", "OPD") and rk.kills == {"Spiritz": 1} and rk.died == {"Hotancold"}
+    assert rk.their_teamkill is None and KF.round_notes(_opening(lines, teamkill + kill)) == []
+    for text, victim in (("Atom.100T Kason.SSG", "Kason"), ("Kason.SSG hotancold.M80", "Hotancold"),
+                         ("hotancold.M80 GMZ.100T", "Gomez")):
+        rk = _opening(lines, [[0, k, text, 0.7] for k in (1, 3)] + kill).kills
+        assert rk.opening == (victim, "OPD") and rk.kills == {"Spiritz": 1}
+    # o fogo amigo depois da 1ª linha: o primeiro duelo é o da 1ª linha
+    later = [[1 - j, k, text, s] for j, k, text, s in teamkill + kill]
+    rk = _opening(lines, later).kills
+    assert rk.opening == ("Spiritz", "OPK") and rk.kills == {"Spiritz": 1} and rk.died == {"Hotancold"}
+
+
+def test_the_real_teamkills_of_december_give_the_victims_death_and_no_kill():
+    """Os 3 fogos amigos nossos das lives de treino de dezembro (tela única, conferidos pelo texto
+    dos recortes): DZ 10/12 Kafe round 6 (Kason -> Hotancold, a 1ª linha do round: "Hotancold OPD",
+    como no gabarito), DZ 10/12 Border round 7 (GMZ -> Atom) e JJ 9/12 Clubhouse round 11 (GMZ ->
+    Kason), os dois depois da 1ª linha (o primeiro duelo é o dela). Na hora do fogo amigo, a morte
+    da vítima e nenhuma kill de quem matou (no JJ 9/12, o GMZ morre meio segundo depois)."""
+    from r6rounds import readings
+
+    lives = Path(__file__).parent / "lives_reais"
+    cases = [("dz_12_10_stats", "Kafe", 6, 8161.5, "Hotancold", "Kason", ("Hotancold", "OPD")),
+             ("dz_12_10_stats", "Border", 7, 1660.0, "Atom", "GMZ", ("Kason", "OPK")),
+             ("jj_12_9_stats", "Clubhouse", 11, 9618.5, "Kason", "GMZ", ("Spiritz", "OPK"))]
+    replayed = {}
+    for name, map_name, n, t, victim, killer, opening in cases:
+        if name not in replayed:
+            replayed[name] = readings.replay(readings.load(lives / f"{name}.json.gz"))
+        rk = next(m for m in replayed[name] if m.name == map_name).rounds[n - 1].kills
+        assert rk.opening == opening and victim in rk.died and rk.their_teamkill is None
+        near = [(e.kind, e.who) for e in rk.events if abs(e.t - t) <= KF.GROUP_GAP_S]
+        assert ("morte", victim) in near and ("kill", killer) not in near
+
+
+def test_a_teamkill_line_read_cut_is_not_a_kill():
+    """A linha do fogo amigo nosso lida inteira num recorte e cortada no outro, antes do fim do nick
+    da vítima ("Kason.1ooTT Hota"): o pedaço não é kill do Kason, é a mesma linha. O mesmo pedaço
+    lido só na faixa vizinha de outra linha (em 2 recortes, como uma linha que o rastreio não achou)
+    também não é kill. Um adversário de verdade depois do Kason continua sendo kill dele."""
+    tk = FO.parse("Kason.10oTTHotancold.10oT")
+    assert tk == FO.FeedText("Kason", "Hotancold", bare=True)
+    assert FO.parse("Kason.1ooTT Hota") == FO.FeedText("Kason", None, "thota")
+    assert FO._cut_teamkill(FO.parse("Kason.1ooTT Hota"), tk)
+    assert not FO._cut_teamkill(FO.parse("Kason.1ooTT Brask.XY"), tk)
+    assert not FO._cut_teamkill(FO.parse("Atom.1ooTT Hota"), tk)
+    got = FO.feed_lines([_line(100.0)], [[0, 1, "Kason.10oTTHotancold.10oT", 0.7], [0, 3, "Kason.1ooTT Hota", 0.7]])
+    assert len(got) == 1 and all(o.names[KF.NAMES.index("Hotancold")][:2] == (1.0, True) for o in got[0].obs)
+
+    def at(t, pos):
+        return KF.Line(0, t, 8, [KF.Obs(t + 0.5 * i, pos, [(0.3, False, 0.3, False)] * len(KF.NAMES), (0, False, 0, False))
+                                 for i in range(4)])
+    lines = [at(100.0, 1), at(100.0, 0)]
+    texts = [[0, 1, "Kason.10oTTHotancold.10oT", 0.7], [0, 3, "Kason.1ooTTHotancold.1ooT", 0.7],
+             [1, 1, "Spiritz.100T Brask.XY", 0.7], [1, 3, "SpiriTz.1ooTBrask.XY", 0.7]]
+    rk = _opening(lines, texts, [[1, k, 1, "Kason.1ooTT Hota", 0.6] for k in (1, 3)]).kills
+    assert rk.kills == {"Spiritz": 1} and rk.died == {"Hotancold"} and rk.opening == ("Hotancold", "OPD")
+    rk = _opening(lines, texts, [[1, k, 1, "Kason.1ooTT Corvo.XY", 0.6] for k in (1, 3)]).kills
+    assert rk.kills == {"Spiritz": 1, "Kason": 1}
+
+
+def _their_roster_lines(tag="XY"):
+    """Kills nossas em "Brask", "Rivo" e "Corvo" (nicks inventados) espalhadas pela live, fora do
+    round: os três entram no elenco adversário (ROSTER_MIN leituras)."""
+    lines = [_line(1000.0 + 100 * i) for i in range(9)]
+    texts = [[3 * i + j, k, f"{w}.1ooT{nick}.{tag}", 0.7]
+             for i, nick in enumerate(("Brask", "Rivo", "Corvo")) for j, w in enumerate(("Atom", "GMZ", "Kason"))
+             for k in (1, 3)]
+    return lines, texts
+
+
+def test_their_teamkill_as_the_first_line_keeps_the_opening_and_warns(tmp_path):
+    """Regra do analista: TK do outro time como 1ª kill do round "fica meio em aberto" (ele costuma
+    pôr o OPK do próximo dos nossos que matou) e "se quiser só sinalizar ok". O primeiro duelo
+    continua o de hoje (a 1ª linha com um dos nossos), e o round ganha o aviso no resultado.txt e
+    na coluna "Conferir kills". Fogo amigo deles: nenhum nick nosso e dois nicks diferentes do
+    elenco adversário da própria live, o 2º no fim do texto (a sigla não decide nada)."""
+    from r6rounds import report
+    from r6rounds.video import VideoSource
+
+    lines, texts = _their_roster_lines()
+    nicks = FO._their_roster(texts, {t: FO.parse(t) for _, _, t, _ in texts})
+    assert sorted(nicks) == ["braskxy", "corvoxy", "rlvoxy"]
+    assert FO.their_line("Brask.XY Rivo.XY", nicks) and FO.their_line("aBrask.XyRlvo.Xy", nicks)
+    assert not FO.their_line("Brask.XY Brask.XY", nicks)            # o mesmo nick duas vezes
+    assert not FO.their_line("Rivo.XY Brask.XY has found the bombs", nicks)
+    assert not FO.their_line("Brask.XY Rivo.XY Atom.100T", nicks)   # com um nick nosso: é a morte do Atom
+    assert not FO.their_line("Brask.XY Zebedeu.XY", nicks)          # o 2º não é do elenco
+    assert not FO.their_line("Brask.XY Rivo.XYabcde", nicks)        # o 2º não está no fim
+    assert not FO.their_line("Brask.XY has left the game Rivo.XY", nicks)   # mensagem do feed
+    n = len(lines)
+    lines += [_line(100.0), _line(130.0)]
+    theirs = [[n, 1, "Brask.XY Rivo.XY", 0.7], [n, 3, "Brask.XyRivo.XY", 0.7]]
+    ours = [[n + 1, 1, "Spiritz.100T Corvo.XY", 0.7], [n + 1, 3, "SpiriTz.1ooTCorvo.XY", 0.7]]
+    assert FO.their_teamkills(lines, texts + theirs + ours) == [(100.0, 0)]
+    # a mesma linha com um nick nosso em outro recorte: é a morte dele, não fogo amigo deles
+    mixed = [[n, 1, "Brask.XY Rivo.XY", 0.7], [n, 3, "Brask.XY Kason.100T", 0.7]]
+    assert FO.their_teamkills(lines, texts + mixed + ours) == []
+    ev = _opening(lines, texts + theirs + ours)
+    rk = ev.kills
+    assert rk.opening == ("Spiritz", "OPK") and rk.kills == {"Spiritz": 1} and rk.died == set()
+    assert rk.opening == _opening(lines, texts + ours).kills.opening
+    note = ("a 1ª linha do feed do round é fogo amigo deles (um adversário matou outro em 1:40): o primeiro "
+            "duelo é a 1ª linha com um dos nossos; conferir")
+    assert rk.their_teamkill == 100.0 and KF.round_notes(ev) == [note] and report.kill_doubt(ev) == note
+    match = MatchMap(1, [ev], name="Kafe")
+    text = report.summary_text(VideoSource(path=tmp_path / "v.mp4", title="x"), [match])
+    assert f"[CONFERIR: {note}]" in text
+    assert "Conferir os kills (a conta do round não fecha, ou a 1ª linha do feed é fogo amigo deles):" in text
+    assert report.sheet_rows([match])[0].kill_doubt == note
+    # o fogo amigo deles depois da 1ª linha nossa: nada a avisar
+    later = [[j, k, t, s] for j, k, t, s in theirs + ours]
+    lines[n].birth, lines[n + 1].birth = 130.0, 100.0
+    assert _opening(lines, texts + later).kills.their_teamkill is None
+    # sem o elenco (as kills nossas nesses nicks), não dá para saber de quem é cada nick: nada
+    assert FO.their_teamkills(lines[n:], [[j - n, k, t, s] for j, k, t, s in theirs + ours]) == []
+
+
+def test_the_same_tag_on_both_sides_is_not_their_teamkill():
+    """A sigla do time no nick não decide nada: na janela de transferências o nosso jogador fica
+    com a sigla antiga, a mesma do adversário ("Brask.SSG -> Kason.SSG" é a morte do Kason, não
+    fogo amigo deles; "Kason.SSG -> Brask.SSG", a kill dele)."""
+    lines, texts = _their_roster_lines("SSG")
+    nicks = FO._their_roster(texts, {t: FO.parse(t) for _, _, t, _ in texts})
+    assert not FO.their_line("Brask.SSG Kason.SSG", nicks) and FO.their_line("Brask.SSG Rivo.SSG", nicks)
+    n = len(lines)
+    lines += [_line(100.0), _line(130.0)]
+    first = [[n, k, "Brask.SSG Kason.SSG", 0.7] for k in (1, 3)]
+    then = [[n + 1, k, "Kason.SSG Corvo.SSG", 0.7] for k in (1, 3)]
+    rk = _opening(lines, texts + first + then).kills
+    assert rk.opening == ("Kason", "OPD") and rk.died == {"Kason"} and rk.their_teamkill is None
 
 
 def test_single_screen_round_goes_on_a_little_after_the_banner():
@@ -556,3 +753,21 @@ def test_another_reason_read_on_the_banner_beats_the_crosshair_icon():
                     assert decided(reason, cause, single, last) == ({"Atom", "GMZ"}, []), (reason, cause, single, last)
         assert decided("", "kills", single)[0] == set(KF.NAMES)
         assert decided("YOUR TEAM HAS BEEN ELIMINATED", "kills", single)[0] == set(KF.NAMES)
+
+
+def test_their_teamkill_against_our_first_line_compares_the_same_in_the_replay():
+    """A refação lê a hora das linhas com 2 casas (``leituras.json.gz``) e a análise tem a hora
+    inteira: o fogo amigo deles e a 1ª linha nossa no mesmo quadro (aqui, 100,0012 e 100,0049, e a
+    mesma posição) são um empate nos dois caminhos, e o aviso sai igual na análise e na refação."""
+    lines, texts = _their_roster_lines()
+    n = len(lines)
+    theirs = [[n, 1, "Brask.XY Rivo.XY", 0.7], [n, 3, "Brask.XyRivo.XY", 0.7]]
+    ours = [[n + 1, 1, "Spiritz.100T Corvo.XY", 0.7], [n + 1, 3, "SpiriTz.1ooTCorvo.XY", 0.7]]
+    whole = _opening(lines + [_line(100.0012), _line(100.0049)], texts + theirs + ours).kills
+    replay = _opening(lines + [_line(100.0), _line(100.0)], texts + theirs + ours).kills
+    assert whole.opening == replay.opening == ("Spiritz", "OPK")
+    assert whole.their_teamkill is None and replay.their_teamkill is None
+    # um quadro antes (meio segundo), o fogo amigo deles é a 1ª linha nos dois caminhos
+    whole = _opening(lines + [_line(99.5012), _line(100.0049)], texts + theirs + ours).kills
+    replay = _opening(lines + [_line(99.5), _line(100.0)], texts + theirs + ours).kills
+    assert whole.their_teamkill == 99.5012 and replay.their_teamkill == 99.5

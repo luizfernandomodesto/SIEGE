@@ -21,10 +21,19 @@ e M80 06/09 round 2 (plant deles):
    no meio da tela, sempre no mesmo lugar e tamanho). No CAG 28/06 round 5 o Atom
    desativou com o Kason vivo dando cobertura. A tela de quem assiste quem desativa também
    mostra o aparelho: por isso só contam as telas dos vivos.
+5. Quem plantou, quando a barra de cima não diz (``prompt_planter``): a tela de quem está
+   plantando mostra no meio-baixo o aviso "(F) DEFUSE" com o ícone do desativador cercado de 4
+   setinhas azuis (``plantprompt``), uns 6 a 7 s antes do plant (5F 6/3 Lair round 12, DZ 6/8
+   Border round 10 e vs CAG 6/28 Lair round 9: o Hotancold). Só preenche o "?" do plant nosso,
+   e nunca com quem já tinha morrido no kill feed até o plant.
 
 O que foi visto vai para ``leituras.json.gz`` (``"kills"``): em ``"objetivo"``, para cada
 plant, as posições dos quadradinhos em cada tela, 3 s antes e 3 s depois; em ``"desarme"``,
-os quadros (tempo, tela, nota) com o aparelho na tela. ``decide`` refaz a conta só com isso.
+os quadros (tempo, tela, nota) com o aparelho na tela; em ``"dono"`` (da 0.17.1), o brilho do
+ícone do dono de cada tela (tempo, tela, brilho, placar achado); em ``"plant_aviso"`` (da 0.17.15),
+os quadros com o aviso "(F) DEFUSE" do plant (tempo, tela, nota, cantos com azul, x, y do ícone em
+frações da tela; só os com nota ``plantprompt.KEEP`` ou mais; "aviso" já é o texto do jogador quase
+sem kills). ``decide`` refaz a conta só com isso.
 """
 
 from __future__ import annotations
@@ -37,6 +46,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import plantprompt
 from .cause import NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective
 
 # Retângulo vermelho no lugar do tempo: procurado nesta região da tela (frações de x0, x1, y0, y1)
@@ -83,6 +93,11 @@ DEAD_BEFORE_S = 3.0
 # - por eliminação: a tela sem nenhum quadradinho em BLANK_MIN_FRAMES quadros antes do plant,
 #   quando as outras 4 mostram o quadradinho no ícone de outro jogador
 BLANK_MIN_FRAMES = 4
+# - telas de dois vivos apontando para o ícone do dono (``_closest``): vale a do quadradinho mais
+#   perto do tempo, se está mais que TIE_DX mais perto (nos 6 pares das lives de treino em grade,
+#   a de quem plantou ficou de 0,21 a 0,62 mais perto, e as telas do vizinho ficaram a até 0,14
+#   uma da outra: o meio do caminho)
+TIE_DX = 0.175
 # Desativação nossa sem o motivo lido no banner (``decide``): o plant deles é o retângulo em
 # todas as telas (nos plants vistos, 25 a 35 (tela, quadro) nos 3 s; os vermelhos que não são
 # plant, 4 a 17), pelo menos o tempo de desativar (7 s) antes do fim do round
@@ -146,9 +161,21 @@ DEATH_MIN_FRAMES = 3                   # quadros em cada lado, no mínimo
 DEATH_DROP = 0.8                       # depois, até 80% do brilho de antes...
 DEATH_SHARE = 0.8                      # ... com 80% dos quadros de cada lado do lado certo do meio-termo
 OWNER_MIN_VOTES = 2                    # mortes casadas para dar a tela a um jogador
+# Na tela em que saíram da conta mortes de quem foi lido morrendo 2+ vezes no round, o dono precisa de
+# OWNER_GAP votos a mais que o 2º (ou ser o único com votos): ali o kill feed está trocando nomes
+OWNER_GAP = 2
 TEAM_SIZE = 5
 ALIVE_LOOK_S = 4.0                     # vivo num instante: o ícone nos 4 s antes dele...
 ALIVE_REF_Q = 90                       # ... comparado com o mais claro dele no round (percentil)
+# Quem plantou pelo aviso "(F) DEFUSE" na tela dele (``prompt_planter``): nos 3 trechos, o aviso
+# vai de 6,5 s antes do retângulo vermelho até o plant (o retângulo aparece 0,5 a 1 s depois)
+PROMPT_BEFORE_S = 9.0                  # quadros olhados antes do plant...
+PROMPT_AFTER_S = 0.5                   # ... e depois (a tela de quem plantou pode estar atrasada)
+PROMPT_MIN_FRAMES = 2                  # quadros com o aviso numa tela (nos trechos: 5, 9 e 15)
+# - quem morreu no kill feed até o retângulo vermelho não plantou (não só DEAD_BEFORE_S antes, como
+#   na barra: o aviso de quem começou a plantar e morreu continua nos quadros de antes). Nos 57
+#   plants do treino em que a barra deu o nome, quem plantou nunca morreu nos 3 s antes do
+#   retângulo (o mais cedo, menos de 1 s depois)
 
 
 def _red_mask(bgr: np.ndarray) -> np.ndarray:
@@ -290,13 +317,15 @@ def slot_brightness(top: np.ndarray, digits: tuple[float, float, float]) -> floa
 class ObjectiveTracker:
     """Acompanha a barra de cima de cada tela, quadro a quadro (``tile`` para cada tela,
     ``end_frame`` no fim do quadro), e grava cada plant em ``records``, os quadros com o
-    aparelho de desativar em ``devices`` ([tempo, tela, nota]) e o brilho do ícone do dono de
-    cada tela em ``slots`` ([tempo, tela, brilho, 1 se o placar foi achado no quadro])."""
+    aparelho de desativar em ``devices`` ([tempo, tela, nota]), o brilho do ícone do dono de
+    cada tela em ``slots`` ([tempo, tela, brilho, 1 se o placar foi achado no quadro]) e os quadros
+    com o aviso "(F) DEFUSE" em ``prompts`` ([tempo, tela, nota, cantos, x, y], ``plantprompt``)."""
 
     def __init__(self):
         self.records: list[dict] = []
         self.devices: list[list] = []
         self.slots: list[list] = []
+        self.prompts: list[list] = []
         self.digits: dict[int, deque] = {}                 # tela -> números do placar achados (os últimos)
         self.attacking = False      # o plant em andamento é nosso: ninguém nosso desativa
         self.buffers: dict[int, deque] = {}               # tela -> (t, faixa) dos últimos BUFFER_S
@@ -331,6 +360,9 @@ class ObjectiveTracker:
                 v = slot_brightness(top, tuple(float(x) for x in np.median(np.array(seen), axis=0)))
                 if v is not None:
                     self.slots.append([round(float(t), 2), index, int(round(v)), int(found is not None)])
+        prompt = plantprompt.score(tile)
+        if prompt is not None and prompt[0] >= plantprompt.KEEP:
+            self.prompts.append([round(float(t), 2), index, *prompt])
 
     def _add(self, rec: dict, index: int, frames) -> None:
         box, w = self.geo[index], self.width[index]
@@ -466,16 +498,20 @@ def _stays(rec: dict, seen: dict) -> bool:
 
 
 def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = frozenset(),
-            names: tuple[str, ...] = (), own: dict[int, list[tuple[list, float]]] | None = None) -> str | None:
+            names: tuple[str, ...] = (), own: dict[int, list[tuple[list, float]]] | None = None,
+            doubtful: set[str] | frozenset = frozenset()) -> str | None:
     """Quem plantou (None se não deu para saber). ``gone``: quem já tinha morrido no kill feed
-    na hora do plant (não plantou); ``names``: o time; ``own``: ``owner_positions`` da live.
+    na hora do plant (não plantou); ``names``: o time; ``own``: ``owner_positions`` da live;
+    ``doubtful``: quem o kill feed leu morrendo 2 ou mais vezes no round (alguma dessas mortes é
+    de outro, com o nome mal lido: na eliminação entre os vivos ele continua vivo).
 
     1. O dono da tela com o quadradinho no ícone do dono (``_pointing``), fora as telas de quem já
        tinha morrido. No JJ 12/11 Labs round 12 a tela do Atom (2,95) e a do Hotancold (3,35: o
        ícone do vizinho dele) empatavam; o Hotancold tinha morrido 39 s antes: foi o Atom. Se só
        a tela de um morto aponta para o dono, não dá para saber. Se sobram duas telas (de
-       jogadores diferentes) apontando, também não: uma delas mostra o ícone do vizinho, e qual
-       tem um quadro a mais não diz quem plantou.
+       jogadores diferentes) apontando, uma delas mostra o ícone do vizinho: vale a do
+       quadradinho mais perto do tempo (``_closest``); qual tem um quadro a mais não diz quem
+       plantou.
     2. Nenhuma tela com o quadradinho no ícone do dono:
        - por eliminação: as outras 4 telas do time com o quadradinho no ícone de outro jogador
          (sumindo no plant) e uma só sem nenhum: plantou o dono dessa, se estava vivo. No JJ 12/11
@@ -484,13 +520,16 @@ def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = froz
          Kason, Atom e Spiritz tinham o quadradinho do 2º ao 4º ícone;
        - um só jogador vivo na hora do plant: foi ele, se a tela dele não mostra o quadradinho
          no ícone de outro (M80 6/15 Consulate round 8: só o Kason).
-       Se as duas dão nomes diferentes, None."""
+       Se as duas dão nomes diferentes, None.
+    3. Nenhuma das duas deu nome: por eliminação só entre os vivos (``_by_elimination``), com
+       quem foi lido morrendo 2+ vezes contado como vivo (uma morte mal lida não pode tirar quem
+       plantou dos vivos e dar o nome de um morto; nos 87 plants de treino, nenhum muda)."""
     dead_tiles = {tile for tile, who in owners.items() if who in gone}
     pointing = _pointing(rec, frozenset(), own)
     found = [(hits, tile) for hits, tile in pointing if tile not in dead_tiles]
     if found:
         if len({owners.get(tile) for _, tile in found}) > 1:
-            return None
+            return _closest(rec, found, owners)
         return owners.get(found[0][1])
     if pointing:
         return None
@@ -508,7 +547,101 @@ def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = froz
         last = None                 # a tela dele mostra o quadradinho no ícone de outro
     if by_tiles and last and by_tiles != last:
         return None
-    return by_tiles or last
+    return by_tiles or last or _by_elimination(rec, owners, gone - set(doubtful), names)
+
+
+def _closest(rec: dict, found: list[tuple[int, int]], owners: dict[int, str]) -> str | None:
+    """Telas de jogadores diferentes (vivos) apontando para o ícone do dono: a do quadradinho mais
+    perto do tempo, se está mais que ``TIE_DX`` mais perto que a seguinte (senão None). A outra
+    mostra o ícone do vizinho do dono dela, que ainda cabe em ``OWNER_DX``. Nos 6 pares dos 87
+    plants nossos das lives de treino em grade, a tela de quem plantou ficou de 2,61 a 3,00 e a
+    outra de 3,21 a 3,35 (0,21 a 0,62 mais longe). No M80 6/21 Labs round 2 a do Spiritz, que
+    plantou, ficou em 3,00 e a do Atom em 3,23 (com 6 quadros contra 4 do Spiritz: contar quadros
+    erraria); no CAG 28/06 Border round 1, Hotancold 2,61 e Atom 3,23."""
+    dxs = sorted((_tile_view(rec, rec["telas"][str(tile)])[1], tile) for _, tile in found)
+    if round(dxs[1][0] - dxs[0][0], 6) <= TIE_DX:
+        return None
+    return owners.get(dxs[0][1])
+
+
+def _vanishes(rec: dict, seen: dict) -> bool:
+    """A tela mostra o quadradinho num ícone de outro jogador (mais longe que ``OWNER_DX``), no
+    mesmo lugar em ``CARRIER_MIN_FRAMES`` quadros antes do plant, e ele some depois (fica em no
+    máximo ``AFTER_MAX_SHARE`` dos quadros de depois, no mesmo lugar)? Medido em cada lugar (o
+    ``_stays`` olha todos juntos)."""
+    before = [dxs for tf, dxs in seen["quadros"] if tf < rec["t"]]
+    after = [dxs for tf, dxs in seen["quadros"] if tf >= rec["t"] + AFTER_GAP_S]
+    for d in sorted({d for dxs in before for d in dxs if OWNER_DX[1] < d <= BADGE_DX_MAX}):
+        if sum(any(abs(x - d) <= 0.15 for x in dxs) for dxs in before) < CARRIER_MIN_FRAMES:
+            continue
+        if sum(any(abs(x - d) <= 0.15 for x in dxs) for dxs in after) <= AFTER_MAX_SHARE * len(after):
+            return True
+    return False
+
+
+def _by_elimination(rec: dict, owners: dict[int, str], gone, names) -> str | None:
+    """Quem plantou por eliminação entre os vivos (fora ``gone``): todos menos um com a tela
+    mostrando o quadradinho no ícone de outro jogador, sumindo no plant (``_vanishes``); plantou o
+    que sobra, se a tela dele não mostra quadradinho em outro ícone (em branco, ou com 1 quadro
+    solto) e tem pelo menos ``BLANK_MIN_FRAMES`` quadros antes do plant. None se algum vivo tem
+    uma tela com e outra sem, se sobram 2 ou mais, ou se a tela do que sobra não é conhecida.
+
+    Nos 87 plants nossos das lives de treino em grade, a tela de quem plantou nunca mostrou o
+    quadradinho no ícone de outro sumindo no plant (0 de 76 telas com o dono conhecido); a dos
+    vivos que não plantaram mostrou em 123 de 174. Em branco ela fica por outro motivo: a barra
+    de cima aparece em duas geometrias, e na menor (o retângulo mais baixo e mais estreito, em
+    parte dos rounds do Hotancold, do Kason e do Atom) o quadradinho quase nunca é achado (2 de
+    59 telas). Então a regra das 5 telas (uma só em branco) quase nunca fecha, e a dos mortos
+    não ajuda: a tela de quem já morreu assiste outro e mostra qualquer coisa (99 com o
+    quadradinho em outro ícone, 33 em branco, 3 apontando para o dono), por isso não conta.
+    Deu o nome certo, que saía "?", no C9 6/16 Border round 11 (Spiritz), WC 6/14 Kafe round 2
+    (Hotancold), 5F 6/3 Bank rounds 8 (Kason) e 10 (Hotancold) e CAG 28/06 Lair rounds 7 (Kason)
+    e 9 (Hotancold)."""
+    if len(names) != TEAM_SIZE:
+        return None
+    tiles_of: dict[str, list[int]] = {}
+    for tile, who in owners.items():
+        tiles_of.setdefault(who, []).append(tile)
+    alive = [w for w in names if w not in gone]
+    left = []
+    for who in alive:
+        seen = [rec["telas"][str(t)] for t in tiles_of.get(who, []) if str(t) in rec["telas"]
+                and any(tf < rec["t"] for tf, _ in rec["telas"][str(t)]["quadros"])]
+        other = [_vanishes(rec, s) and not _tile_view(rec, s)[0] for s in seen]
+        if seen and all(other):
+            continue                # a tela dele mostra o quadradinho no ícone de outro
+        if any(other):
+            return None
+        left.append((who, seen))
+    if len(left) != 1:
+        return None
+    who, seen = left[0]
+    if not seen and len(alive) > 1:
+        return None                 # a tela dele não é conhecida
+    if any(_tile_view(rec, s)[3] >= CARRIER_MIN_FRAMES for s in seen):
+        return None                 # quadradinho em outro ícone que não some
+    if seen and len(alive) > 1 and max(_tile_view(rec, s)[4] for s in seen) < BLANK_MIN_FRAMES:
+        return None                 # tela dele com poucos quadros antes do plant
+    return who
+
+
+def prompt_planter(t: float, prompts: list | None, owners: dict[int, str], gone: set[str] | frozenset = frozenset(),
+                   names: tuple[str, ...] = ()) -> str | None:
+    """Quem plantou pelo aviso "(F) DEFUSE" (``plantprompt``) no plant da hora ``t``: o dono da
+    única tela com o aviso em ``PROMPT_MIN_FRAMES`` quadros ou mais, de ``PROMPT_BEFORE_S`` antes
+    a ``PROMPT_AFTER_S`` depois do plant. None se nenhuma ou mais de uma tela mostra o aviso, se
+    o dono da tela não é conhecido (ou não é do time) ou se ele já tinha morrido (``gone``)."""
+    frames: dict[int, set] = {}
+    for tf, tile, nota, corners, *_ in prompts or []:
+        if t - PROMPT_BEFORE_S <= tf <= t + PROMPT_AFTER_S and plantprompt.is_prompt(nota, corners):
+            frames.setdefault(int(tile), set()).add(tf)
+    tiles = [tile for tile, ts in frames.items() if len(ts) >= PROMPT_MIN_FRAMES]
+    if len(tiles) != 1:
+        return None
+    who = owners.get(tiles[0])
+    if who is None or (names and who not in names) or who in gone:
+        return None
+    return who
 
 
 def carried(rec: dict) -> bool:
@@ -576,23 +709,50 @@ def alive_at(ts: np.ndarray, vs: np.ndarray, found: np.ndarray, lo: float, t: fl
     return float(np.median(now)) > DEATH_DROP * float(np.percentile(ref, ALIVE_REF_Q))
 
 
-def owners_by_death(windows, series: dict[int, tuple[np.ndarray, ...]]) -> dict[int, str]:
-    """Tela -> jogador: a tela cujo ícone do dono escurece na hora da morte dele no kill feed
-    (só uma tela; ``OWNER_MIN_VOTES`` mortes casadas e pelo menos o dobro das de outro jogador).
-    Uma morte casada só basta para o último jogador sem tela, numa tela sem voto para outro.
-    O mesmo jogador fica em duas telas só se elas não aparecem juntas (a grade mudou no meio)."""
-    votes: dict[int, dict[str, int]] = {}
+def death_votes(windows, series: dict[int, tuple[np.ndarray, ...]],
+                keep_repeated: bool = False) -> list[tuple[float, int, str]]:
+    """(tempo, tela, jogador) de cada morte do kill feed casada com o ícone do dono de uma tela só
+    (``dropped_at``), fora as de um jogador lido morrendo 2 ou mais vezes no mesmo round
+    (``owners_by_death``); com ``keep_repeated``, também essas."""
+    out = []
     for ev, _, _ in windows:
         rk = getattr(ev, "kills", None)
         if rk is None:
             continue
-        for fe in rk.events:
-            if fe.kind != "morte":
+        deaths = [fe for fe in rk.events if fe.kind == "morte"]
+        for fe in deaths:
+            if not keep_repeated and sum(other.who == fe.who for other in deaths) > 1:
                 continue
             hit = [tile for tile, (ts, vs, _) in series.items() if dropped_at(ts, vs, fe.t, ev.t_start)]
             if len(hit) == 1:
-                count = votes.setdefault(hit[0], {})
-                count[fe.who] = count.get(fe.who, 0) + 1
+                out.append((fe.t, hit[0], fe.who))
+    return out
+
+
+def owners_by_death(windows, series: dict[int, tuple[np.ndarray, ...]],
+                    votes_: list[tuple[float, int, str]] | None = None) -> dict[int, str]:
+    """Tela -> jogador: a tela cujo ícone do dono escurece na hora da morte dele no kill feed
+    (só uma tela; ``OWNER_MIN_VOTES`` mortes casadas e pelo menos o dobro das de outro jogador).
+    Uma morte casada só basta para o último jogador sem tela, numa tela sem voto para outro.
+    O mesmo jogador fica em duas telas só se elas não aparecem juntas (a grade mudou no meio).
+    Não votam as mortes de um jogador lido morrendo 2 ou mais vezes no mesmo round (só se morre
+    uma vez: alguma delas é de outro, com o nome mal lido). No Outlast 6/4 o kill feed leu as
+    mortes do Kason e do Hotancold como "Atom" (6 rounds com o "Atom" morrendo 2 vezes), e a tela
+    do Hotancold ficava sem dono (4 votos dele contra 3 do "Atom"); sem essas mortes, é dele
+    (Consulate round 1: o plant dele ganha o nome). ``votes_``: as mortes casadas já contadas
+    (``death_votes``).
+
+    Na tela em que mortes repetidas saíram da conta, o kill feed está trocando nomes ali, e o que
+    sobra pode ser pouco e de um nome trocado também: o dono precisa de ``OWNER_GAP`` votos a mais
+    que o 2º (ou ser o único com votos). Numa leitura do Outlast 6/4 com o molde do Kason quebrado
+    (o Kason lido morrendo 2+ vezes em 29 rounds, 105 mortes fora da conta), a tela do Hotancold
+    ficava com 2 votos do "Atom" contra 1 dele e ia para o Atom (2 votos e o dobro), e o plant do
+    Hotancold no Consulate round 1 saía com o nome do Atom; com a folga, a tela fica sem dono e o
+    round "?"."""
+    votes: dict[int, dict[str, int]] = {}
+    for _, tile, who in (death_votes(windows, series) if votes_ is None else votes_):
+        count = votes.setdefault(tile, {})
+        count[who] = count.get(who, 0) + 1
 
     def together(a: int, b: int) -> bool:
         ta, tb = series[a][0], series[b][0]
@@ -605,8 +765,18 @@ def owners_by_death(windows, series: dict[int, tuple[np.ndarray, ...]]) -> dict[
             owners[tile] = who
 
     ranked = {tile: sorted(count.items(), key=lambda kv: -kv[1]) for tile, count in votes.items()}
+    # mortes casadas de cada tela contando as repetidas: mais que as que votaram, saíram mortes dela
+    raw: dict[int, int] = {}
+    for _, tile, _ in death_votes(windows, series, keep_repeated=True):
+        raw[tile] = raw.get(tile, 0) + 1
+
+    def clear(tile: int, r: list[tuple[str, int]]) -> bool:
+        if len(r) == 1 or raw.get(tile, 0) <= sum(n for _, n in r):
+            return True
+        return r[0][1] - r[1][1] >= OWNER_GAP
+
     for tile, r in sorted(ranked.items(), key=lambda kv: -kv[1][0][1]):
-        if r[0][1] >= OWNER_MIN_VOTES and (len(r) == 1 or r[0][1] >= 2 * r[1][1]):
+        if r[0][1] >= OWNER_MIN_VOTES and (len(r) == 1 or r[0][1] >= 2 * r[1][1]) and clear(tile, r):
             give(tile, r[0][0])
     for tile, r in ranked.items():
         if tile in owners or len(r) > 1:
@@ -623,7 +793,8 @@ def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: 
     """Quem desativou, entre os vivos: o único vivo, ou o dono da tela que mostrou o aparelho em
     mais quadros (pelo menos ``DEVICE_MIN_FRAMES``) nos ``DEVICE_LOOK_S`` antes do fim do round;
     se nenhuma tela de vivo mostrou o aparelho forte, o jogador que os mortos assistem
-    (``_watched_defuser``).
+    (``_watched_defuser``); se nem os mortos o mostraram forte, o único vivo com o aparelho fraco
+    na tela, com os mortos vendo ele fraco nos mesmos segundos (``_weak_defuser``).
     Não contam as telas de ``dead_tiles`` (dono morto, assistindo outro) nem as de dono morto no
     kill feed; a tela sem dono conhecido conta, e se for a de mais quadros não dá para saber
     (senão quem só assiste levaria o desarme). None se não deu para saber (empate, tela do
@@ -644,7 +815,8 @@ def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: 
         if len(ranked) > 1 and ranked[1][0] == ranked[0][0]:
             return None
         return owners.get(ranked[0][1])
-    return _watched_defuser(alive, devices, owners, start, hi, dead_tiles)
+    return (_watched_defuser(alive, devices, owners, start, hi, dead_tiles)
+            or _weak_defuser(alive, devices, owners, start, hi, dead_tiles))
 
 
 def _watched_defuser(alive: list[str], devices: list, owners: dict[int, str], start: float, hi: float,
@@ -684,6 +856,45 @@ def _watched_defuser(alive: list[str], devices: list, owners: dict[int, str], st
     return shown[0]
 
 
+def _weak_defuser(alive: list[str], devices: list, owners: dict[int, str], start: float, hi: float,
+                  dead_tiles: set[int] | frozenset) -> str | None:
+    """Quem desativou, quando nenhuma tela mostra o aparelho forte, nem a dos mortos que assistem:
+    o único vivo com o aparelho fraco na tela (de ``DEVICE_KEEP`` para cima) em
+    ``WATCHED_MIN_FRAMES`` quadros nos ``WATCHED_LOOK_S`` antes do fim do round, com os mortos
+    vendo o aparelho fraco nos mesmos segundos (``DEVICE_MIN_FRAMES`` quadros das telas deles a
+    até ``WATCHED_NEAR_S`` de um quadro dele). No M80 6/21 Labs round 10 (vivos Atom e GMZ) a tela
+    do Atom, que desativou, ficou em 0,51 a 0,53 em 11 quadros, e no SSG 6/16 pt 2 Border round 9
+    (vivos Spiritz e Kason) a do Spiritz em 0,55 a 0,61 em 13; as dos mortos que assistiam também
+    fracas, e a do outro vivo sem nenhum quadro. Um quadro sem o aparelho chega a 0,59
+    (``DEVICE_MIN``): o nome não vem da nota, vem de só a tela dele mostrar e de os mortos verem
+    junto. Por isso: a tela de todos os vivos conhecida, os outros vivos com menos de
+    ``DEVICE_MIN_FRAMES`` quadros e nenhuma tela sem dono com ``DEVICE_MIN_FRAMES``; senão None.
+    Nas 7 desativações das lives de treino em grade com 2+ vivos, a tela do outro vivo não teve
+    nenhum quadro de ``DEVICE_KEEP`` para cima."""
+    start = max(start, hi - WATCHED_LOOK_S)
+    tiles_of: dict[str, set[int]] = {}
+    for tile, who in owners.items():
+        if tile not in dead_tiles:
+            tiles_of.setdefault(who, set()).add(tile)
+    if any(w not in tiles_of for w in alive):
+        return None
+    frames: dict[int, set] = {}
+    for t, tile, score in devices:
+        if start <= t <= hi and score >= DEVICE_KEEP:
+            frames.setdefault(int(tile), set()).add(t)
+    if any(len(ts) >= DEVICE_MIN_FRAMES for tile, ts in frames.items() if tile not in owners):
+        return None
+    shown = {w: set().union(*(frames.get(tile, set()) for tile in tiles_of[w])) for w in alive}
+    holding = [w for w in alive if len(shown[w]) >= DEVICE_MIN_FRAMES]
+    if len(holding) != 1 or len(shown[holding[0]]) < WATCHED_MIN_FRAMES:
+        return None
+    mine = shown[holding[0]]
+    watched = sum(any(abs(t - s) <= WATCHED_NEAR_S + 1e-6 for s in mine)
+                  for tile, ts in frames.items()
+                  if tile in dead_tiles or (tile in owners and owners[tile] not in alive) for t in ts)
+    return holding[0] if watched >= DEVICE_MIN_FRAMES else None
+
+
 def device_seen(devices: list | None, lo: float, hi: float) -> bool:
     """O aparelho de desativar apareceu em alguma tela (``DEVICE_MIN_FRAMES`` quadros dela) entre
     ``lo`` e ``hi``?"""
@@ -695,14 +906,24 @@ def device_seen(devices: list | None, lo: float, hi: float) -> bool:
 
 
 def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, ...],
-           devices: list | None = None, slots: list | None = None) -> dict[int, str]:
+           devices: list | None = None, slots: list | None = None, prompts: list | None = None,
+           cards: list | None = None, presence: list | None = None) -> dict[int, str]:
     """Põe ``ev.kills.objective`` = (jogador ou None, PLANT/DEFUSE) nos rounds com os kills lidos:
     o plant nosso (jogador None se não deu para saber quem) ou a desativação nossa; () se nenhum.
     ``devices``: os quadros com o aparelho de desativar (``ObjectiveTracker.devices``; None nas
     leituras de antes da 0.17.1). ``slots``: o brilho do ícone do dono de cada tela
     (``ObjectiveTracker.slots``, da 0.17.1): dá o dono de cada tela pelas mortes
     (``owners_by_death``, no lugar de ``owners``) e quem já morreu sem a morte lida no feed.
-    Devolve o dono de cada tela usado.
+    ``prompts``: os quadros com o aviso "(F) DEFUSE" (``ObjectiveTracker.prompts``, da 0.17.15; None
+    nas leituras de antes): só dão o nome do plant nosso que a barra de cima deixou sem nome
+    (``prompt_planter``); nunca trocam um nome dado. ``cards``: o nick do card da direita na escolha
+    de operador de cada tela (``donocard.CardWatcher.reads``, da 0.17.15; None nas leituras de
+    antes, e aí nada muda) e ``presence``: os quadros em que cada tela foi lida
+    (``donocard.Presence``): o dono de cada tela é verificado em cada trecho dela
+    (``donocard.segment_owners``): o trecho que contradiz o dono da live deixa a tela sem dono
+    nele, e a tela sem dono ganha o dos cards; cada round usa os donos da hora do plant (ou do fim
+    do round, na desativação), com o motivo em ``objective_note`` quando isso muda o nome. Devolve
+    o dono de cada tela na live.
 
     O plant do round é o primeiro plant nosso (``ours``) da janela depois da escolha de operador e
     da preparação (os mesmos segundos sem kills do kill feed, ``killfeed._windows``): nas lives da
@@ -722,9 +943,15 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
     full = _windows(maps)
     windows = [(ev, lo, hi) for ev, lo, hi, _ in full]
     series = slot_series(slots)
+    votes = death_votes(windows, series) if series else []
     if series:
-        found = owners_by_death(windows, series)
+        found = owners_by_death(windows, series, votes)
         owners = {**{t: w for t, w in owners.items() if t not in found and w not in found.values()}, **found}
+    table = None
+    if cards is not None:
+        from .donocard import segment_owners
+
+        table = segment_owners(owners, presence, cards, votes, OWNER_MIN_VOTES, names)
     own = owner_positions(records)
     for ev, lo, hi, quiet in full:
         rk = getattr(ev, "kills", None)
@@ -752,17 +979,27 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
         if icon is not None:
             defused = icon == OUR_DEFUSE
         if defused:
-            # telas com o dono morto no fim do round (pelo ícone): as de quem só assiste
-            dead_tiles = {tile for tile, (ts, vs, found) in series.items()
-                          if alive_at(ts, vs, found, lo, ev.t_start) is False
-                          or any(fe.kind == "morte" and dropped_at(ts, vs, fe.t, ev.t_start) for fe in rk.events)}
-            dead = set(rk.died) | {owners[t] for t in dead_tiles if t in owners}
-            alive = [w for w in names if w not in dead]
-            rk.objective = (defuser(alive, devices, owners, lo, hi, dead_tiles), DEFUSE)
+            rk.objective = (_defuse_by(ev, rk, lo, hi, series, owners, names, devices), DEFUSE)
+            if table is not None:
+                # (o aparelho de desativar: nos DEVICE_LOOK_S antes do fim da janela do round, ``hi``;
+                # as telas dos mortos: o ícone de cada tela desde DEATH_BEFORE antes de cada morte)
+                look = [hi - DEVICE_LOOK_S] + [fe.t - DEATH_BEFORE[0] for fe in rk.events if fe.kind == "morte"]
+                _checked(rk, ev.t_start, owners, table,
+                         lambda now: _defuse_by(ev, rk, lo, hi, series, now, names, devices),
+                         max(lo, min(look)), hi)
             continue
         if rec is not None:
             gone = {fe.who for fe in rk.events if fe.kind == "morte" and fe.t <= rec["t"] - DEAD_BEFORE_S}
-            rk.objective = (planter(rec, owners, gone, names, own), PLANT)
+            dead = {fe.who for fe in rk.events if fe.kind == "morte" and fe.t <= rec["t"]}
+            deaths = [fe.who for fe in rk.events if fe.kind == "morte"]
+            twice = {w for w in set(deaths) if deaths.count(w) > 1}
+            rk.objective = (_plant_by(rec, owners, gone, dead, names, own, prompts, twice), PLANT)
+            if table is not None:
+                # (o quadradinho: nos LOOK_S antes e depois do plant; o aviso "(F) DEFUSE", de
+                # PROMPT_BEFORE_S antes a PROMPT_AFTER_S depois)
+                _checked(rk, rec["t"], owners, table,
+                         lambda now: _plant_by(rec, now, gone, dead, names, own, prompts, twice),
+                         rec["t"] - max(LOOK_S, PROMPT_BEFORE_S), rec["t"] + max(LOOK_S, PROMPT_AFTER_S))
         elif icon == OUR_PLANT:
             rk.objective = (None, PLANT)
         elif ev.result == "L" and PLANTED_RE.search(reason) and "FAIL" in reason:
@@ -772,6 +1009,74 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
             # com o "BOMBDISARMED" de outra tela)
             rk.objective = (None, PLANT)
     return owners
+
+
+def _plant_by(rec: dict, owners: dict[int, str], gone: set[str], dead: set[str], names: tuple[str, ...],
+              own: dict, prompts: list | None, doubtful: set[str] = frozenset()) -> str | None:
+    """Quem plantou (``planter``, com ``doubtful`` os nomes lidos morrendo 2+ vezes no round; sem
+    nome, pelo aviso "(F) DEFUSE": ``prompt_planter``)."""
+    who = planter(rec, owners, gone, names, own, doubtful)
+    if who is None and prompts:
+        who = prompt_planter(rec["t"], prompts, owners, dead, names)
+    return who
+
+
+def _checked(rk, t: float, owners: dict[int, str], table: list[dict], decide_with, since: float,
+             until: float) -> None:
+    """Refaz o nome do Objetivo do round (``decide_with(donos)``) com o dono de cada tela verificado
+    no trecho da hora ``t`` (``donocard.owners_at``, com os quadros que decidem de ``since`` a ``until``);
+    se muda, fica o novo, com o motivo em ``objective_note``: só as telas que pesaram (com o dono da
+    live de volta nela, o nome não seria o novo; todas as que mudaram, se nenhuma pesa sozinha)."""
+    from .donocard import owners_at, segments_at
+
+    now = owners_at(t, owners, table, since, until)
+    if now == owners:
+        return
+    who = decide_with(now)
+    before, kind = rk.objective
+    if who == before:
+        return
+    rk.objective = (who, kind)
+    segs = segments_at(t, table, since, until)
+    changed = [tile for tile in sorted(segs) if now.get(tile) != owners.get(tile)]
+
+    def live(tile: int) -> dict[int, str]:
+        back = {k: v for k, v in now.items() if k != tile}
+        if tile in owners:
+            back[tile] = owners[tile]
+        return back
+
+    weighed = [tile for tile in changed if decide_with(live(tile)) != who] or changed
+    why = "; ".join(f"tela {tile}: " + (f"dono {segs[tile]['dono']} pelo card da escolha de operador"
+                                        if segs[tile]["dono"] else f"dono não conferido — {segs[tile]['motivo']}")
+                    for tile in weighed)
+    rk.objective_note = why or "dono das telas verificado no trecho da grade"
+
+
+def _defuse_by(ev, rk, lo: float, hi: float, series: dict, owners: dict[int, str], names: tuple[str, ...],
+               devices: list | None) -> str | None:
+    """Quem desativou (``defuser``) no round ``ev`` (janela ``lo``-``hi``), com os donos de tela
+    ``owners``."""
+    # telas com o dono morto no fim do round (pelo ícone): as de quem só assiste
+    dead_tiles = {tile for tile, (ts, vs, found) in series.items()
+                  if alive_at(ts, vs, found, lo, ev.t_start) is False
+                  or any(fe.kind == "morte" and dropped_at(ts, vs, fe.t, ev.t_start) for fe in rk.events)}
+    dead = set(rk.died) | {owners[t] for t in dead_tiles if t in owners}
+    alive = [w for w in names if w not in dead]
+    if not alive:
+        # desativamos com ninguém vivo: o ícone escuro de quem o kill feed dá como vivo
+        # errou (vs_C9 6/29 Bank round 4: o feed leu as mortes dos outros 4 e não a do
+        # Atom, que desativou; o ícone dele nos 4 s finais ficou em 0,76 do mais claro do
+        # round, abaixo de ``DEATH_DROP``, e a tela dele entrou nas de quem só assiste. Nas
+        # 15 desativações das lives de treino em grade, o ícone dos vivos ficou de 0,82 a
+        # 1,00 e o dos mortos em até 0,69): vale o kill feed, com a tela dele de volta, só
+        # se ele deixa exatamente 1 vivo (com 2+, a tela de um morto cuja morte o feed
+        # perdeu mostraria o aparelho de quem assiste)
+        feed_alive = [w for w in names if w not in rk.died]
+        if len(feed_alive) == 1:
+            alive = feed_alive
+            dead_tiles -= {t for t, w in owners.items() if w in alive}
+    return defuser(alive, devices, owners, lo, hi, dead_tiles)
 
 
 def banner_objective(ev) -> str | None:

@@ -300,26 +300,39 @@ JJ_LAIR_R9 = _record(9257.5, 33, {            # a tela do Hotancold com o quadra
     5: ([292, 14, 44, 23], [[], [], [], [5.30], [5.30], [5.30]], []), 6: ([294, 30, 40, 20], [], [])})
 
 
+# o mesmo Labs round 12 com a tela do Hotancold a 3,05: perto demais da do Atom (menos de
+# ``TIE_DX``) para o quadradinho mais perto do tempo decidir (``objective._closest``)
+JJ_LABS_R12_NEAR = {**JJ_LABS_R12, "telas": {**JJ_LABS_R12["telas"], "3": {
+    **JJ_LABS_R12["telas"]["3"],
+    "quadros": [[tf, [3.05] if dxs else []] for tf, dxs in JJ_LABS_R12["telas"]["3"]["quadros"]]}}}
+
+
 def test_a_dead_player_did_not_plant():
     """JJ 12/11 Labs round 12: a tela do Atom (2,95) e a do Hotancold (3,35, o ícone do vizinho
-    dele, ainda dentro de ``OWNER_DX``) empatam. O Hotancold tinha morrido 39 s antes do plant:
-    foi o Atom. Sem saber das mortes, o empate continua sem nome."""
+    dele, ainda dentro de ``OWNER_DX``) empatam no número de quadros. O Hotancold tinha morrido 39 s
+    antes do plant: foi o Atom. Sem saber das mortes, também: a tela do Atom é a do quadradinho
+    mais perto do tempo; com as duas perto demais uma da outra, só a morte decide."""
     assert OBJ.ours(JJ_LABS_R12) and OBJ.planter_tile(JJ_LABS_R12) is None
-    assert OBJ.planter(JJ_LABS_R12, JJ_OWNERS, set(), KF.NAMES) is None
+    assert OBJ.planter(JJ_LABS_R12, JJ_OWNERS, set(), KF.NAMES) == "Atom"
+    assert OBJ.planter(JJ_LABS_R12_NEAR, JJ_OWNERS, set(), KF.NAMES) is None
+    assert OBJ.planter(JJ_LABS_R12_NEAR, JJ_OWNERS, {"GMZ", "Hotancold", "Kason"}, KF.NAMES) == "Atom"
     assert OBJ.planter(JJ_LABS_R12, JJ_OWNERS, {"GMZ", "Hotancold", "Kason"}, KF.NAMES) == "Atom"
     # só a tela de um morto aponta para o dono: não dá para saber (não vai por eliminação)
     assert OBJ.planter(JJ_LABS_R12, JJ_OWNERS, {"Atom", "Hotancold"}, KF.NAMES) is None
 
 
-def test_two_alive_screens_pointing_to_the_owner_icon_give_no_name():
+def test_two_alive_screens_pointing_to_the_owner_icon_go_to_the_closest_to_the_timer():
     """JJ 12/11 Labs round 12 com o Atom e o Hotancold vivos e sem o lugar aprendido: as duas telas
-    apontam para o ícone do dono. Não sai nome, mesmo que uma delas perca um quadro do
-    quadradinho (a tela com um quadro a mais não é a de quem plantou)."""
-    for tile in ("5", "3"):
-        rec = json.loads(json.dumps(JJ_LABS_R12))
-        rec["telas"][tile]["quadros"][0][1] = []
-        assert OBJ.planter(rec, JJ_OWNERS, {"GMZ", "Kason"}, KF.NAMES) is None
-        assert OBJ.planter(rec, JJ_OWNERS, {"GMZ", "Hotancold", "Kason"}, KF.NAMES) == "Atom"
+    apontam para o ícone do dono. A tela com um quadro a mais não é a de quem plantou (o nome não
+    muda quando uma delas perde um quadro do quadradinho): vale a do quadradinho mais perto do
+    tempo (Atom 2,95; Hotancold 3,35, o ícone do vizinho). Perto demais uma da outra: sem nome."""
+    for case in (JJ_LABS_R12, JJ_LABS_R12_NEAR):
+        for tile in ("5", "3"):
+            rec = json.loads(json.dumps(case))
+            rec["telas"][tile]["quadros"][0][1] = []
+            assert OBJ.planter(rec, JJ_OWNERS, {"GMZ", "Kason"}, KF.NAMES) == (
+                "Atom" if case is JJ_LABS_R12 else None)
+            assert OBJ.planter(rec, JJ_OWNERS, {"GMZ", "Hotancold", "Kason"}, KF.NAMES) == "Atom"
 
 
 def test_owner_icon_place_is_learned_from_the_other_plants_of_the_live():
@@ -355,10 +368,13 @@ def test_planter_by_elimination_when_his_screen_shows_no_badge():
     # tela com poucos quadros antes do plant não é "sem quadradinho"
     few = dict(JJ_BORDER_R3["telas"]["3"], quadros=JJ_BORDER_R3["telas"]["3"]["quadros"][4:])
     assert OBJ.planter({**JJ_BORDER_R3, "telas": {**JJ_BORDER_R3["telas"], "3": few}}, JJ_OWNERS, alive, KF.NAMES) is None
-    # numa das 4 o quadradinho não some: não vale
+    # numa das 4 o quadradinho não some: não vale, se o dono dela está vivo (a tela de quem já morreu
+    # assiste outro e mostra qualquer coisa: não conta)
     stays = dict(JJ_BORDER_R3["telas"]["5"])
     stays["quadros"] = [[tf, [3.72]] for tf, _ in stays["quadros"]]
-    assert OBJ.planter({**JJ_BORDER_R3, "telas": {**JJ_BORDER_R3["telas"], "5": stays}}, JJ_OWNERS, alive, KF.NAMES) is None
+    stays = {**JJ_BORDER_R3, "telas": {**JJ_BORDER_R3["telas"], "5": stays}}
+    assert OBJ.planter(stays, JJ_OWNERS, set(), KF.NAMES) is None
+    assert OBJ.planter(stays, JJ_OWNERS, alive, KF.NAMES) == "Hotancold"
 
 
 def test_the_only_one_alive_planted():
@@ -377,20 +393,114 @@ def test_the_only_one_alive_planted():
 
 def test_decide_uses_the_deaths_of_the_kill_feed_at_the_plant():
     """Só conta a morte de pelo menos ``DEAD_BEFORE_S`` antes do plant (quem plantou pode morrer
-    logo depois, e as transmissões não chegam juntas)."""
+    logo depois, e as transmissões não chegam juntas). Com as telas do Atom e do Hotancold perto
+    demais para o lugar do quadradinho decidir (``JJ_LABS_R12_NEAR``)."""
     def decided(deaths):
         rounds = [_round(11, 6066.0), _round(12, 6323.5)]
         for ev in rounds:
             ev.kills = KF.RoundKills()
         rounds[1].kills.events = [KF.FeedEvent(t, "morte", who, 1, 2) for t, who in deaths]
         rounds[1].kills.died = {who for _, who in deaths}
-        OBJ.decide([MatchMap(2, rounds, name="Nighthaven Labs")], [JJ_LABS_R12], JJ_OWNERS, KF.NAMES)
+        OBJ.decide([MatchMap(2, rounds, name="Nighthaven Labs")], [JJ_LABS_R12_NEAR], JJ_OWNERS, KF.NAMES)
         return rounds[1].kills.objective
 
     assert decided([(6247.5, "Kason"), (6272.5, "GMZ"), (6277.5, "Hotancold")]) == ("Atom", "plant")   # as do vídeo
     assert decided([(6316.0, "Hotancold")]) == (None, "plant")       # meio segundo antes: não dá para dizer
     assert decided([(6320.0, "Hotancold")]) == (None, "plant")       # morreu depois do plant
     assert decided([(6277.5, "Atom"), (6277.5, "Hotancold")]) == (None, "plant")
+
+
+# Plants nossos das lives de treino em grade que saíam "?" e o analista preencheu (16/12): o que o
+# rastreador gravou (tela -> retângulo, quadradinhos nos 6 quadros antes e nos 6 depois do plant)
+TEAM = {"Atom", "GMZ", "Hotancold", "Kason", "Spiritz"}
+M80_LABS_R2 = _record(7195.5, 15, {           # M80 6/21 Labs round 2: o Spiritz plantou (GMZ e Kason mortos)
+    1: ([296, 14, 38, 22], [3.23], []), 2: ([294, 34, 40, 20], [5.40], []),
+    3: ([294, 0, 40, 23], [4.87], [[6.33], [], [], [], [], []]), 4: ([292, 0, 44, 23], [5.17], []),
+    5: ([294, 31, 40, 20], [[3.0], [3.0], [3.0], [3.0], [], []], [])})
+M80_OWNERS = {1: "Atom", 2: "GMZ", 3: "Hotancold", 4: "Kason", 5: "Spiritz"}
+CAG_BORDER_R1 = _record(3421.5, 34, {         # CAG 28/06 Border round 1: o Hotancold plantou (GMZ morto)
+    0: ([296, 14, 38, 22], [3.23], []), 1: ([294, 32, 40, 20], [[4.55], [4.6], [4.55], [4.55], [4.55], [4.55]], []),
+    2: ([294, 0, 40, 23], [[2.57], [2.57], [2.57], [2.61], [2.61], [2.61]], []),
+    3: ([294, 31, 44, 19], [[4.11], [4.11], [4.11], [4.16], [4.16], [4.16]], []), 5: ([296, 26, 36, 20], [], [])})
+CAG_LAIR_R7 = _record(1764.0, 12, {           # CAG 28/06 Lair round 7: o Kason plantou (Atom e Kason vivos)
+    0: ([296, 15, 38, 21], [4.90], []), 1: ([296, 32, 37, 20], [[4.62], [4.58], [4.58], [4.58], [4.58], [4.58]], []),
+    2: ([294, 0, 40, 23], [4.87], []), 3: ([294, 31, 41, 19], [], []), 5: ([296, 26, 36, 21], [], [])})
+CAG_OWNERS = {0: "Atom", 1: "GMZ", 2: "Hotancold", 3: "Spiritz", 5: "Kason"}
+WC_KAFE_R2 = _record(604.5, 31, {             # WC 6/14 Kafe round 2: o Hotancold plantou (Atom e Kason mortos)
+    3: ([296, 26, 36, 20], [], []), 4: ([298, 19, 34, 21], [], []), 5: ([294, 34, 40, 19], [5.68], []),
+    6: ([294, 30, 40, 20], [[3.85], [3.85], [3.85], [3.85], [], []], []), 7: ([296, 17, 36, 21], [], [])})
+WC_OWNERS = {3: "Kason", 4: "Atom", 5: "GMZ", 6: "Spiritz", 7: "Hotancold"}
+FIVE_F_BANK_R8 = _record(8752.0, 32, {        # 5F 6/3 Bank round 8: o Kason plantou (Atom e Kason vivos)
+    0: ([294, 14, 42, 22], [4.73], []), 1: ([294, 34, 42, 20], [5.45], []), 2: ([294, 0, 40, 23], [4.09], []),
+    3: ([294, 26, 36, 20], [[], [5.25], [], [], [], []], []), 4: ([294, 30, 43, 20], [], [])})
+FIVE_F_OWNERS = {0: "Atom", 1: "GMZ", 2: "Hotancold", 3: "Kason", 4: "Spiritz"}
+
+
+def test_two_alive_screens_pointing_the_one_closer_to_the_timer_planted():
+    """M80 6/21 Labs round 2: a tela do Spiritz (3,00, 4 quadros) e a do Atom (3,23, 6 quadros) apontam
+    para o ícone do dono; foi o Spiritz (a do Atom mostra o ícone do vizinho, e contar quadros
+    erraria). CAG 28/06 Border round 1: Hotancold 2,61 e Atom 3,23, 6 quadros cada; foi o Hotancold."""
+    assert OBJ.ours(M80_LABS_R2) and OBJ.planter_tile(M80_LABS_R2) == 1     # a do Atom tem mais quadros
+    assert OBJ.planter(M80_LABS_R2, M80_OWNERS, {"GMZ", "Kason"}, KF.NAMES) == "Spiritz"
+    assert OBJ.ours(CAG_BORDER_R1) and OBJ.planter_tile(CAG_BORDER_R1) is None
+    assert OBJ.planter(CAG_BORDER_R1, CAG_OWNERS, {"GMZ"}, KF.NAMES) == "Hotancold"
+    # o lugar aprendido na live não muda nada (o ícone do Atom na tela dele fica a 3,23)
+    own = {0: [([296, 14, 38, 22], 3.23)], 2: [([294, 0, 40, 23], 2.61)], 3: [([294, 30, 40, 21], 2.81)]}
+    assert OBJ.planter(CAG_BORDER_R1, CAG_OWNERS, {"GMZ"}, KF.NAMES, own) == "Hotancold"
+    # o Spiritz já tinha morrido: sobra a tela do Atom
+    assert OBJ.planter(M80_LABS_R2, M80_OWNERS, {"GMZ", "Kason", "Spiritz"}, KF.NAMES) == "Atom"
+
+
+def test_planter_by_elimination_among_the_alive():
+    """A tela de quem plantou nunca mostra o quadradinho no ícone de outro sumindo no plant; em
+    branco ela fica também quando a barra de cima está na geometria menor (o quadradinho quase
+    nunca é achado). Entre os vivos, todos menos um com o quadradinho em outro ícone: plantou o
+    que sobra. As telas dos mortos (assistindo outro) não contam. CAG 28/06 Lair round 7 (vivos
+    Atom e Kason: o Kason), WC 6/14 Kafe round 2 (vivos GMZ, Spiritz e Hotancold: o Hotancold) e
+    5F 6/3 Bank round 8 (vivos Atom e Kason: o Kason, com 1 quadro solto na tela dele)."""
+    for rec, owners, dead, who in ((CAG_LAIR_R7, CAG_OWNERS, {"GMZ", "Hotancold", "Spiritz"}, "Kason"),
+                                   (WC_KAFE_R2, WC_OWNERS, {"Atom", "Kason"}, "Hotancold"),
+                                   (FIVE_F_BANK_R8, FIVE_F_OWNERS, {"GMZ", "Hotancold", "Spiritz"}, "Kason")):
+        assert OBJ.ours(rec) and OBJ.planter_tile(rec) is None
+        assert OBJ.planter(rec, owners, dead, KF.NAMES) == who
+        # sem as mortes: sobram vivos demais sem o quadradinho em outro ícone
+        assert OBJ.planter(rec, owners, set(), KF.NAMES) is None
+        # sem a tela de quem plantou, não dá para saber
+        unknown = {t: w for t, w in owners.items() if w != who}
+        assert OBJ.planter(rec, unknown, dead, KF.NAMES) is None
+    # dois vivos com a tela em branco (o Kason vivo no WC Kafe round 2): não dá para saber
+    assert OBJ.planter(WC_KAFE_R2, WC_OWNERS, {"Atom"}, KF.NAMES) is None
+    # o quadradinho no ícone de outro que não some (na tela do Atom, vivo): não elimina ninguém
+    stays = {**CAG_LAIR_R7, "telas": {**CAG_LAIR_R7["telas"], "0": {
+        **CAG_LAIR_R7["telas"]["0"], "quadros": [[tf, [4.90]] for tf, _ in CAG_LAIR_R7["telas"]["0"]["quadros"]]}}}
+    assert OBJ.planter(stays, CAG_OWNERS, {"GMZ", "Hotancold", "Spiritz"}, KF.NAMES) is None
+    # a tela de quem sobra com poucos quadros antes do plant: não vale
+    few = {**CAG_LAIR_R7, "telas": {**CAG_LAIR_R7["telas"], "5": {
+        **CAG_LAIR_R7["telas"]["5"], "quadros": CAG_LAIR_R7["telas"]["5"]["quadros"][3:]}}}
+    assert OBJ.planter(few, CAG_OWNERS, {"GMZ", "Hotancold", "Spiritz"}, KF.NAMES) is None
+    # time sem os 5 nomes: não elimina
+    assert OBJ.planter(CAG_LAIR_R7, CAG_OWNERS, {"GMZ", "Hotancold", "Spiritz"}, ("Atom", "Kason")) is None
+    # o Kason lido morrendo 2 vezes antes do plant (uma das mortes era de outro, com o nome mal
+    # lido): na eliminação entre os vivos ele continua vivo, e a morte mal lida não tira quem
+    # plantou dos vivos (sem isso, sobraria só o Atom, com o quadradinho em outro ícone: nada)
+    gone = {"GMZ", "Hotancold", "Spiritz", "Kason"}
+    assert OBJ.planter(CAG_LAIR_R7, CAG_OWNERS, gone, KF.NAMES) is None
+    assert OBJ.planter(CAG_LAIR_R7, CAG_OWNERS, gone, KF.NAMES, None, {"Kason"}) == "Kason"
+
+
+def test_two_alive_screens_too_close_to_each_other_give_no_name():
+    """``TIE_DX``: as telas do vizinho ficaram a até 0,14 uma da outra e a de quem plantou a pelo
+    menos 0,21 da seguinte. JJ 12/11 Labs round 12 com a tela do Hotancold a exatamente ``TIE_DX``
+    da do Atom (2,95): sem nome (a conta com vírgula flutuante não pode decidir), nem a 0,17
+    (pouco acima do 0,14 visto entre as do vizinho); 0,18 já decide."""
+    def at(dx):
+        tile = JJ_LABS_R12["telas"]["3"]
+        return {**JJ_LABS_R12, "telas": {**JJ_LABS_R12["telas"], "3": {
+            **tile, "quadros": [[tf, [dx] if dxs else []] for tf, dxs in tile["quadros"]]}}}
+    assert OBJ.planter(at(2.95 + OBJ.TIE_DX), JJ_OWNERS, set(), KF.NAMES) is None
+    assert OBJ.planter(at(3.10), JJ_OWNERS, set(), KF.NAMES) is None       # 0,15
+    assert OBJ.planter(at(3.12), JJ_OWNERS, set(), KF.NAMES) is None       # 0,17 (com 0,15 de margem, valia)
+    assert OBJ.planter(at(3.13), JJ_OWNERS, set(), KF.NAMES) == "Atom"
 
 
 def _their_plant(t, support=33):
@@ -521,7 +631,9 @@ def test_defuse_with_two_alive_goes_to_the_one_the_dead_are_watching():
     dead = [[595.5, 2, 0.66], [596.0, 2, 0.65], [593.0, 3, 0.66], [596.0, 3, 0.67], [596.5, 3, 0.69]]
     assert defused(spiritz + dead) == ("Spiritz", "defuse")
     assert defused(spiritz) == (None, "defuse")                        # ninguém assistindo: nota baixa não basta
-    assert defused(spiritz + [[t, k, 0.60] for t, k, _ in dead]) == (None, "defuse")   # os mortos também fracos
+    # os mortos também fracos: o único vivo com o aparelho, com os mortos vendo junto (``_weak_defuser``)
+    assert defused(spiritz + [[t, k, 0.60] for t, k, _ in dead]) == ("Spiritz", "defuse")
+    assert defused(spiritz + [[595.5, 2, 0.60]]) == (None, "defuse")  # um quadro fraco só, dos mortos
     assert defused(spiritz + dead[:1]) == (None, "defuse")             # um quadro forte só
     assert defused(spiritz[:5] + dead[2:3] + [[593.5, 3, 0.7]]) == (None, "defuse")    # 5 quadros dele: pouco
     gmz = [[595.0, 1, 0.55], [595.5, 1, 0.58]]
@@ -539,6 +651,55 @@ def test_defuse_with_two_alive_goes_to_the_one_the_dead_are_watching():
     assert defused(early + [[t, 1, s] for t, _, s in spiritz]) == (None, "defuse")
     # a tela de um vivo com o aparelho forte continua mandando (CAG 28/06 round 5)
     assert defused([[t, 1, 0.9] for t, _, _ in spiritz] + dead) == ("GMZ", "defuse")
+
+
+# Os quadros com o aparelho de desativar (segundos antes do fim da janela do round, tela, nota) nos
+# 9 s finais de duas desativações das lives de treino em grade em que nenhuma tela passou de
+# ``DEVICE_MIN``, nem a dos mortos que assistiam (telas: 1 Atom, 2 GMZ, 3 Hotancold, 4 Kason, 5 Spiritz)
+M80_LABS_R10 = [(8.0, 1, 0.52), (7.5, 1, 0.51), (7.5, 5, 0.53), (7.0, 1, 0.52), (7.0, 3, 0.53), (6.5, 1, 0.53),
+                (6.5, 5, 0.52), (6.0, 1, 0.53), (5.5, 1, 0.52), (5.0, 1, 0.52), (4.0, 1, 0.53), (3.5, 1, 0.53),
+                (3.0, 1, 0.53), (2.5, 1, 0.52)]
+SSG_BORDER_R9 = [(8.0, 1, 0.53), (8.0, 3, 0.54), (8.0, 5, 0.58), (7.5, 1, 0.54), (7.5, 3, 0.55), (7.5, 5, 0.57),
+                 (7.0, 1, 0.55), (7.0, 3, 0.55), (7.0, 5, 0.6), (6.5, 1, 0.57), (6.5, 2, 0.6), (6.5, 3, 0.55),
+                 (6.5, 5, 0.59), (6.0, 1, 0.55), (6.0, 2, 0.58), (6.0, 3, 0.52), (6.0, 5, 0.55), (5.5, 1, 0.57),
+                 (5.5, 3, 0.53), (5.5, 5, 0.61), (5.0, 1, 0.56), (5.0, 3, 0.53), (5.0, 5, 0.59), (4.5, 1, 0.53),
+                 (4.5, 3, 0.52), (4.5, 5, 0.6), (4.0, 1, 0.55), (4.0, 3, 0.52), (4.0, 5, 0.57), (3.5, 1, 0.55),
+                 (3.5, 3, 0.51), (3.5, 5, 0.56), (3.0, 1, 0.56), (3.0, 3, 0.53), (3.0, 5, 0.56), (2.5, 1, 0.56),
+                 (2.5, 3, 0.56), (2.5, 5, 0.58), (2.0, 1, 0.56), (2.0, 3, 0.56), (2.0, 5, 0.57)]
+
+
+def test_defuse_seen_weak_by_the_one_alive_and_by_the_dead_watching():
+    """M80 6/21 Labs round 10 (o Atom desativou, com o GMZ vivo) e SSG 6/16 pt 2 Border round 9 (o
+    Spiritz, com o Kason vivo): nenhuma tela com o aparelho forte; a de quem desativou com ele
+    fraco (11 quadros de 0,51 a 0,53; 13 de 0,55 a 0,61), as dos mortos que assistiam também
+    fracas nos mesmos segundos, e a do outro vivo nenhuma. Vale o único vivo com o aparelho
+    (``objective._weak_defuser``)."""
+    owners = {1: "Atom", 2: "GMZ", 3: "Hotancold", 4: "Kason", 5: "Spiritz"}
+
+    def defused(frames, died, owners=owners):
+        ev = _round(10, 600.0, "W", "DEFUSER DISABLED")
+        ev.kills = KF.RoundKills(died=set(died))
+        hi = 600.0 + KF.END_PAD_S
+        OBJ.decide([MatchMap(1, [ev])], [], owners, KF.NAMES, [[hi - b, k, s] for b, k, s in frames])
+        return ev.kills.objective
+
+    m80_dead, ssg_dead = ("Hotancold", "Kason", "Spiritz"), ("Atom", "GMZ", "Hotancold")
+    assert defused(M80_LABS_R10, m80_dead) == ("Atom", "defuse")
+    assert defused(SSG_BORDER_R9, ssg_dead) == ("Spiritz", "defuse")
+    # sem os mortos vendo o aparelho junto, a nota baixa não basta
+    alone = [f for f in M80_LABS_R10 if f[1] == 1]
+    assert defused(alone, m80_dead) == (None, "defuse")
+    assert defused(alone + [(7.0, 3, 0.53)], m80_dead) == (None, "defuse")       # um quadro só dos mortos
+    # o outro vivo com o aparelho fraco também, ou uma tela sem dono com ele: não dá para saber
+    assert defused(M80_LABS_R10 + [(5.0, 2, 0.51), (4.5, 2, 0.52)], m80_dead) == (None, "defuse")
+    assert defused(M80_LABS_R10 + [(5.0, 7, 0.51), (4.5, 7, 0.52)], m80_dead) == (None, "defuse")
+    # a tela do outro vivo não é conhecida, ou a de quem desativou tem poucos quadros
+    assert defused(M80_LABS_R10, m80_dead, {k: w for k, w in owners.items() if w != "GMZ"}) == (None, "defuse")
+    assert defused([f for f in M80_LABS_R10 if f[0] >= 6.0], m80_dead) == (None, "defuse")   # 5 quadros dele
+    # o aparelho fraco antes dos 9 s finais é de tentativa largada
+    assert defused([(b + 10.0, k, s) for b, k, s in M80_LABS_R10], m80_dead) == (None, "defuse")
+    # um só vivo: é ele, com ou sem o aparelho
+    assert defused([], ("GMZ", "Hotancold", "Kason", "Spiritz")) == ("Atom", "defuse")
 
 
 OWNER_STRIPS = Path(__file__).parent / "data" / "objetivo_dono_barras.npz"
@@ -669,3 +830,122 @@ def test_old_readings_without_objective_leave_the_column_empty():
     assert ev.kills.objective is None
     KF.decide([MatchMap(1, [ev])], [], [])
     assert ev.kills.objective == (None, "defuse")             # sem kill feed lido, 5 "vivos"
+
+
+def test_defuse_with_nobody_alive_goes_to_the_one_alive_in_the_kill_feed():
+    """vs_C9 6/29 Bank round 4 (o Atom desativou): o kill feed leu as mortes dos outros 4, e o ícone
+    do Atom nos 4 s finais ficou em 0,76 do mais claro do round (abaixo de ``DEATH_DROP``): pelo
+    ícone a tela dele era de quem só assiste, e não sobrava vivo. Ganhar desativando com ninguém
+    vivo é contradição: vale o vivo do kill feed. Aqui, o trecho do C9 com o ícone do Atom 10%
+    mais escuro nos 4 s finais e a morte do Spiritz lida (no trecho ele já estava morto)."""
+    match, slots, devices = _clip_rounds(["c9", "m80d", "cag"])
+    ev = match.rounds[0]
+    ev.kills.died.add("Spiritz")
+    dim = [[t, k, 0.9 * v if k == 0 and CLIP_END - OBJ.ALIVE_LOOK_S <= t <= CLIP_END else v, f]
+           for t, k, v, f in slots]
+    series = OBJ.slot_series(dim)
+    assert OBJ.alive_at(*series[0], 0.0, CLIP_END) is False         # pelo ícone, o Atom estava morto
+    owners = OBJ.decide([match], [], {}, KF.NAMES, devices, dim)
+    assert owners[0] == "Atom" and ev.kills.objective == ("Atom", "defuse")
+    # o kill feed também com todos mortos: não dá para saber
+    ev.kills.died.add("Atom")
+    OBJ.decide([match], [], {}, KF.NAMES, devices, dim)
+    assert ev.kills.objective == (None, "defuse")
+    # o kill feed deixando 2 vivos (Atom e Hotancold, com o ícone do Hotancold escuro): também não
+    # (a tela de um morto cuja morte o feed perdeu mostraria o aparelho de quem ele assiste)
+    ev.kills.died -= {"Atom", "Hotancold"}
+    OBJ.decide([match], [], {}, KF.NAMES, devices, dim)
+    assert ev.kills.objective == (None, "defuse")
+
+
+def _icons(rounds: list[dict[int, float]], gap: float = 100.0, length: float = 60.0) -> list:
+    """Brilho do ícone do dono de cada tela (``ObjectiveTracker.slots``), a cada 0,5 s, em rounds de
+    ``length`` s a cada ``gap`` s: claro (100) e escuro (40) a partir da morte do dono no round
+    (tela -> segundos depois do começo do round)."""
+    tiles = sorted({k for r in rounds for k in r})
+    slots = []
+    for n, deaths in enumerate(rounds):
+        for i in range(int(length / 0.5)):
+            t = n * gap + 0.5 * i
+            slots += [[t, k, 40.0 if k in deaths and t >= n * gap + deaths[k] else 100.0, 1] for k in tiles]
+    return slots
+
+
+def test_a_player_read_dying_twice_in_a_round_does_not_vote():
+    """Outlast 6/4: o kill feed leu as mortes do Kason e do Hotancold como "Atom" (6 rounds com o
+    "Atom" morrendo 2 vezes). A tela do Hotancold escurecia nas mortes dele e nas do "Atom" que
+    eram dele, e ficava sem dono (4 votos dele contra 3). Só se morre uma vez no round: as mortes de
+    quem foi lido morrendo 2 vezes não votam. Telas: 6 do Kason, 9 do Hotancold."""
+    deaths = [{9: 20.0}] * 4 + [{6: 15.0, 9: 30.0}] * 3 + [{6: 25.0}] * 2
+    feed = [[(20.0, "Hotancold")]] * 4 + [[(15.0, "Atom"), (30.0, "Atom")]] * 3 + [[(25.0, "Kason")]] * 2
+    windows = []
+    for n, read in enumerate(feed):
+        ev = _round(n + 1, 100.0 * n + 60.0)
+        ev.kills = KF.RoundKills(events=[KF.FeedEvent(100.0 * n + t, "morte", who, 1, 2) for t, who in read])
+        windows.append((ev, 100.0 * n, ev.t_start + KF.END_PAD_S))
+    owners = OBJ.owners_by_death(windows, OBJ.slot_series(_icons(deaths)))
+    assert owners == {9: "Hotancold", 6: "Kason"}
+
+
+def _owners_from(deaths: list[dict[int, float]], feed: list[list[tuple[float, str]]]) -> dict[int, str]:
+    """``owners_by_death`` de rounds com o ícone de cada tela escurecendo em ``deaths`` (tela ->
+    segundos depois do começo do round) e o kill feed lendo ``feed`` ((segundos, quem morreu))."""
+    windows = []
+    for n, read in enumerate(feed):
+        ev = _round(n + 1, 100.0 * n + 60.0)
+        ev.kills = KF.RoundKills(events=[KF.FeedEvent(100.0 * n + t, "morte", who, 1, 2) for t, who in read])
+        windows.append((ev, 100.0 * n, ev.t_start + KF.END_PAD_S))
+    return OBJ.owners_by_death(windows, OBJ.slot_series(_icons(deaths)))
+
+
+def test_screen_with_repeated_deaths_left_out_needs_a_clear_lead():
+    """Leitura do Outlast 6/4 com o molde do Kason quebrado: o Kason lido morrendo 2+ vezes em quase
+    todo round. Tiradas essas mortes, a tela do Hotancold (9) ficava com 2 votos do "Atom" (mortes
+    dele com o nome trocado) contra 1 dele: 2 votos e o dobro, e a tela ia para o Atom (e o plant do
+    Hotancold no Consulate round 1 saía com o nome do Atom). Na tela em que mortes repetidas saíram
+    da conta, o dono precisa de ``OWNER_GAP`` votos a mais que o 2º, ou ser o único com votos."""
+    kason_twice = ([{6: 15.0, 9: 30.0}] * 3, [[(15.0, "Kason"), (30.0, "Kason")]] * 3)
+    base = ([{9: 20.0}] * 3 + [{6: 25.0}] * 2,
+            [[(20.0, "Hotancold")]] + [[(20.0, "Atom")]] * 2 + [[(25.0, "Kason")]] * 2)
+    # sem mortes repetidas na tela 9: a regra de sempre (2 votos e o dobro do 2º)
+    assert _owners_from(*base) == {9: "Atom", 6: "Kason"}
+    # com as mortes repetidas do "Kason" escurecendo a tela 9: 2 x 1 não basta (a tela 6, só com
+    # votos do Kason, continua dele)
+    deaths, feed = base[0] + kason_twice[0], base[1] + kason_twice[1]
+    assert _owners_from(deaths, feed) == {6: "Kason"}
+    # com OWNER_GAP votos de folga, a tela continua indo para o 1º
+    assert _owners_from(deaths + [{9: 20.0}], feed + [[(20.0, "Atom")]]) == {9: "Atom", 6: "Kason"}
+
+
+def _lair_r7_read_dying_twice(owners: dict[int, str], **kwargs) -> tuple:
+    """CAG 28/06 Lair round 7 (o Kason plantou) pelo ``OBJ.decide``, com o kill feed lendo GMZ,
+    Hotancold e Spiritz mortos e o Kason morrendo 2 vezes antes do plant (uma das mortes é de outro,
+    com o nome mal lido)."""
+    t = CAG_LAIR_R7["t"]
+    rounds = [_round(1, t - 200.0), _round(2, t + 40.0, "L", "FAILED TO PROTECT THE DEFUSER")]
+    for ev in rounds:
+        ev.kills = KF.RoundKills()
+    for who, tf in (("GMZ", t - 60), ("Hotancold", t - 50), ("Spiritz", t - 40), ("Kason", t - 30), ("Kason", t - 20)):
+        rounds[1].kills.events.append(KF.FeedEvent(tf, "morte", who, 1, 2))
+        rounds[1].kills.died.add(who)
+    OBJ.decide([MatchMap(1, rounds, name="Lair")], [CAG_LAIR_R7], dict(owners), KF.NAMES, **kwargs)
+    return rounds[1].kills.objective, rounds[1].kills.objective_note
+
+
+def test_decide_keeps_a_player_read_dying_twice_alive_for_the_planter():
+    """O reforço do ``planter`` (quem foi lido morrendo 2+ vezes conta como vivo na eliminação)
+    chega pelo ``OBJ.decide``: sem ele, o Kason saía dos vivos e o plant ficava sem nome."""
+    assert _lair_r7_read_dying_twice(CAG_OWNERS) == (("Kason", "plant"), "")
+
+
+def test_decide_keeps_a_player_read_dying_twice_alive_on_the_checked_screens():
+    """O mesmo pelo caminho da verificação por trecho (``_checked``): a tela 5 sem dono na live
+    ganha o Kason pelo card da escolha de operador, e o nome refeito com os donos do trecho também
+    conta o Kason como vivo."""
+    t = CAG_LAIR_R7["t"]
+    owners = {k: v for k, v in CAG_OWNERS.items() if v != "Kason"}
+    presence = [[k, 0.0, 3000.0] for k in (0, 1, 2, 3, 5)]
+    assert _lair_r7_read_dying_twice(owners, cards=[], presence=presence) == ((None, "plant"), "")
+    cards = [[t - 150.0 + k, 5, "Kason", 0.8, "Kason.100T", 626, 1] for k in range(3)]
+    assert _lair_r7_read_dying_twice(owners, cards=cards, presence=presence) == (
+        ("Kason", "plant"), "tela 5: dono Kason pelo card da escolha de operador")

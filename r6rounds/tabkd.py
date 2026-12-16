@@ -84,7 +84,9 @@ BEFORE_NEXT_S = 0.5
 # TAB quando o banner aparece: DZ 12/10 Fortress round 3), se a conta do round fecha com ela.
 EARLY_S = 1.0
 # Mortes de um lado menos eliminações do outro, num round: quem morre sozinho (queda, o próprio
-# explosivo) ou pelo próprio time não dá eliminação a ninguém.
+# explosivo) ou pelo próprio time não dá eliminação a ninguém. Do lado deles, essas mortes
+# (``killfeed.unkilled_deaths``) só mudam o aviso do round ganho por eliminação com menos de 5
+# kills nossas: nunca fecham a conta de um conserto nem a do retrato de antes do banner.
 SELF_DEATHS = 2
 
 
@@ -651,12 +653,13 @@ def _delta(prev: Shot | None, cur: Shot, between: list[Shot]) -> dict | None:
         if any(not (base[w][0] <= s.ours[w][0] <= cur.ours[w][0] and base[w][1] <= s.ours[w][1] <= cur.ours[w][1])
                for w in NAMES):
             return None
-    return {"kills": kills, "died": [w for w in NAMES if deaths[w]]}
+    return {"kills": kills, "died": [w for w in NAMES if deaths[w]], "mortes_deles": d_td}
 
 
 def round_deltas(maps, tab: dict | None) -> dict[int, dict]:
-    """{id(round): {"kills": {jogador: n}, "died": [jogadores], "t": hora do retrato}} dos rounds
-    com o retrato do fim dele e o do round anterior (ou que são o 1º round do mapa)."""
+    """{id(round): {"kills": {jogador: n}, "died": [jogadores], "mortes_deles": n, "t": hora do
+    retrato}} dos rounds com o retrato do fim dele e o do round anterior (ou que são o 1º round do
+    mapa)."""
     reads = shots(tab)
     if not reads:
         return {}
@@ -682,7 +685,7 @@ def round_deltas(maps, tab: dict | None) -> dict[int, dict]:
                            and (prev_ev is not None or s.t >= ev.t_start - QUIET_S)]
                 delta = _delta(None if first else prev_shot, shot, between)
             if early and (delta is None or getattr(ev, "kills", None) is None
-                          or round_doubts(ev, sum(delta["kills"].values()))):
+                          or round_doubts(ev, sum(delta["kills"].values()), 0)):
                 # o de antes do banner pode não ter o último kill: só vale se a conta do round
                 # fecha com ele (senão o kill que faltou iria para o round seguinte)
                 shot, delta = None, None
@@ -698,17 +701,24 @@ def _fix(ev, feed: dict, tab: dict) -> tuple[dict | None, str]:
     por que não). Conserta = a conta fecha com os números do TAB, que só completam o feed (nenhum
     jogador com menos kills que no feed) ou só tiram dele (nenhum com mais), e tiram só o que
     sobra. TAB que tira de um e põe em outro pode ser finalização (o feed mostra quem finalizou,
-    o TAB quem derrubou): aí não dá para saber de quem é a kill que falta."""
+    o TAB quem derrubou): aí não dá para saber de quem é a kill que falta.
+
+    A conta do TAB é feita sem as mortes deles sem kill nossa (``killfeed.unkilled_deaths``): com
+    as 5 mortes deles no TAB, elas são 5 menos as eliminações que ele dá, e a conta sempre
+    fecharia; e o TAB pode ter dado a quem derrubou a kill de um adversário finalizado pelo
+    próprio time. Essas mortes só mudam o aviso (``killfeed.round_notes``)."""
     diff = {w: tab.get(w, 0) - feed.get(w, 0) for w in NAMES}
     if not any(diff.values()):
         return None, "o TAB dá os mesmos kills"
     total = sum(tab.values())
-    if round_doubts(ev, total):
+    if round_doubts(ev, total, 0):
+        if not round_doubts(ev, total):
+            return None, "a conta do TAB só fecha com morte deles sem kill nossa"
         return None, "a conta do TAB também não fecha"
     up, down = [w for w in NAMES if diff[w] > 0], [w for w in NAMES if diff[w] < 0]
     if up and down:
         return None, "o TAB põe kill em um jogador e tira de outro (pode ser finalização)"
-    if down and round_doubts(ev, total + 1) == []:
+    if down and round_doubts(ev, total + 1, 0) == []:
         return None, "o TAB tira mais kills do que sobram no feed"
     return {w: n for w, n in tab.items() if n}, ""
 
@@ -728,7 +738,8 @@ def apply(maps, tab: dict | None) -> None:
             delta = deltas.get(id(ev))
             if rk is None or delta is None:
                 continue
-            rk.tab = {"kills": dict(delta["kills"]), "died": list(delta["died"]), "t": delta["t"]}
+            rk.tab = {"kills": dict(delta["kills"]), "died": list(delta["died"]),
+                      "mortes_deles": delta["mortes_deles"], "t": delta["t"]}
             if not round_doubts(ev):
                 continue
             fixed, why = _fix(ev, rk.kills, delta["kills"])

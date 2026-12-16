@@ -49,6 +49,71 @@ def test_victim_wins_over_killer_and_teamkill_counts_as_death():
     assert [(e.kind, e.who) for e in evs] == [("morte", "GMZ")]
 
 
+def _teamkill(tile, t, v=0.85, k=0.80, **kw):
+    """A linha "Kason [arma] Hotancold" (fogo amigo nosso) lida numa tela com os dois nomes."""
+    return _line(tile, t, victim="Hotancold", killer="Kason", v=v, k=k, **kw)
+
+
+def _teamkill_as_kill(tile, t, v=0.65, **kw):
+    """A mesma linha numa tela em que o nome da vítima não passa (0,65): sai como kill do Kason,
+    com o Hotancold ainda na frente como vítima (a nota fraca do consenso)."""
+    return _line(tile, t, victim="Hotancold", killer="Kason", v=v, k=0.85, **kw)
+
+
+def test_our_teamkill_is_the_victims_death_on_every_tile():
+    """Fogo amigo nosso (regra do analista: TK do nosso time como 1ª kill do round = OPD de quem
+    morreu pelo TK). A linha "Kason [arma] Hotancold" firme em 2 telas (os dois nomes com 0,75 ou
+    mais) e lida como kill do Kason em 3 (a vítima abaixo do mínimo): pela maioria entre as telas
+    virava kill do Kason e "Kason OPK". É a morte do Hotancold em todas, e ninguém ganha kill."""
+    lines = [_teamkill(1, 100.0), _teamkill(2, 100.0)] + [_teamkill_as_kill(t, 100.5) for t in (3, 4, 5)]
+    evs = KF.events(lines, owners={})
+    assert [(e.kind, e.who, e.tiles) for e in evs] == [("morte", "Hotancold", 5)]
+    match = MatchMap(1, [_round(1, 300.0, result="L")], name="Kafe")
+    KF.decide([match], lines + [_line(t, 130.0, killer="Spiritz") for t in (1, 2, 3)])
+    rk = match.rounds[0].kills
+    assert rk.opening == ("Hotancold", "OPD") and rk.kills == {"Spiritz": 1} and rk.died == {"Hotancold"}
+    # nítida numa tela só (SINGLE_VICTIM e SINGLE_KILLER) também é firme
+    sharp = [_teamkill(1, 100.0, v=0.92, k=0.90)] + [_teamkill_as_kill(t, 100.5) for t in (3, 4)]
+    assert [(e.kind, e.who, e.tiles) for e in KF.events(sharp, owners={})] == [("morte", "Hotancold", 3)]
+    # as outras telas lendo só o Kason fraco como quem matou (sem rótulo): o consenso não dá a kill a ele
+    weak = [_teamkill(1, 100.0), _teamkill(2, 100.0)] + [_line(t, 100.5, killer="Kason", k=0.59) for t in (3, 4, 5)]
+    assert [(e.kind, e.who) for e in KF.events(weak, owners={})] == [("morte", "Hotancold")]
+    # com outra linha do feed junto (duas linhas numa tela): a que ainda mostra o Hotancold como
+    # vítima é a linha do fogo amigo; na tela que já mostra o fogo amigo, a kill do Kason é outra linha
+    other = [_teamkill(1, 100.0), _teamkill(2, 100.0), _line(1, 100.5, victim="GMZ"), _line(3, 100.5, victim="GMZ")]
+    two = other + [_teamkill_as_kill(t, 100.5) for t in (3, 4)]
+    assert sorted((e.kind, e.who) for e in KF.events(two, owners={})) == [("morte", "GMZ"), ("morte", "Hotancold")]
+    two = other + [_line(t, 100.5, killer="Kason", k=0.90) for t in (1, 4)]
+    assert sorted((e.kind, e.who) for e in KF.events(two, owners={})) == [
+        ("kill", "Kason"), ("morte", "GMZ"), ("morte", "Hotancold")]
+    # a kill do Kason só em telas que não mostram o Hotancold como vítima (nem a nota fraca): é outra linha
+    two = other + [_line(t, 100.5, killer="Kason", k=0.90) for t in (4, 5)]
+    assert sorted((e.kind, e.who) for e in KF.events(two, owners={})) == [
+        ("kill", "Kason"), ("morte", "GMZ"), ("morte", "Hotancold")]
+
+
+def test_a_weak_teamkill_reading_does_not_change_the_majority():
+    """Na morte de um dos nossos, o nick do adversário que matou às vezes parece o molde de outro
+    dos nossos (0,60 a 0,75): nas lives de treino em grade, 891 linhas assim, nenhuma com os dois
+    nomes com 0,75 ou mais em 2 telas. Abaixo de TEAMKILL_MIN a linha não é fogo amigo firme e
+    vale a maioria entre as telas, como antes."""
+    lines = [_teamkill(1, 100.0, k=0.70), _teamkill(2, 100.0, k=0.70)] + [_teamkill_as_kill(t, 100.5) for t in (3, 4, 5)]
+    assert [(e.kind, e.who) for e in KF.events(lines, owners={})] == [("kill", "Kason")]
+    lines = [_teamkill(1, 100.0, v=0.78)] + [_teamkill_as_kill(t, 100.5) for t in (3, 4, 5)]   # numa tela só, sem ser nítida
+    assert [(e.kind, e.who) for e in KF.events(lines, owners={})] == [("kill", "Kason")]
+
+
+def test_our_teamkill_after_the_first_line_does_not_change_the_opening():
+    """O fogo amigo nosso depois da 1ª linha do round: o primeiro duelo continua o da 1ª linha, e o
+    fogo amigo é só a morte da vítima."""
+    match = MatchMap(1, [_round(1, 300.0, result="L")], name="Kafe")
+    lines = [_line(t, 90.0, killer="Atom") for t in (1, 2, 3)]
+    lines += [_teamkill(1, 100.0), _teamkill(2, 100.0)] + [_teamkill_as_kill(t, 100.5) for t in (3, 4, 5)]
+    KF.decide([match], lines)
+    rk = match.rounds[0].kills
+    assert rk.opening == ("Atom", "OPK") and rk.kills == {"Atom": 1} and rk.died == {"Hotancold"}
+
+
 def test_one_line_read_with_different_names_keeps_the_majority():
     """C9 29/06 Bank round 2: a kill do Hotancold lida "GMZ" em 2 telas e "Hotancold"
     em 3 (cada tela com uma linha só ali) é uma kill só, do Hotancold."""
@@ -624,6 +689,49 @@ def test_round_doubts_flag_the_rounds_whose_kill_count_does_not_add_up():
     ev = _round(1, 300.0)
     ev.cause = "kills"
     assert KF.round_doubts(ev) == []
+
+
+def test_round_doubts_count_the_enemy_deaths_without_our_kill():
+    """Fogo amigo deles, queda, o próprio explosivo: o adversário morre sem kill nossa, e o round
+    ganho por eliminação tem menos de 5 kills nossas. Quando o TAB do round mostra as 5 mortes
+    deles e as nossas eliminações (``unkilled_deaths``), a conta fecha com elas: o aviso deixa de
+    ser "falta" e passa a ser o de ``round_notes``. Sem as 5 mortes deles no TAB, nada muda. A
+    sigla do time no nick não entra (o nosso com a sigla antiga, na janela de transferências)."""
+    four = {"Atom": 1, "GMZ": 1, "Spiritz": 1, "Kason": 1}
+    three = {"Atom": 1, "GMZ": 1, "Spiritz": 1}
+
+    def with_tab(result, kills, ours, deaths, **kw):
+        ev = _counted(result, kills, **kw)
+        ev.kills.tab = {"kills": ours, "died": [], "mortes_deles": deaths, "t": 301.0}
+        return ev
+
+    ev = with_tab("W", four, four, 5, cause="kills")
+    assert KF.unkilled_deaths(ev) == 1 and KF.round_doubts(ev) == []
+    assert KF.round_notes(ev) == ["round ganho por eliminação com 4 kills: o TAB mostra 1 morte deles sem kill nossa "
+                                  "(fogo amigo, suicídio ou kill não lida?)"]
+    ev = with_tab("W", three, three, 5, reason="ENEMIES ELIMINATED")
+    assert KF.round_doubts(ev) == [] and KF.round_notes(ev)[0].startswith(
+        "round ganho por eliminação com 3 kills: o TAB mostra 2 mortes deles")
+    # o feed perdeu uma kill que o TAB tem: ainda falta 1
+    ev = with_tab("W", three, four, 5, cause="kills")
+    assert KF.round_doubts(ev) == ["round ganho por eliminação com 3 kills (falta 1; o TAB mostra 1 morte deles sem "
+                                   "kill nossa)"]
+    assert KF.round_notes(ev) == []
+    assert KF.round_doubts(ev, 4) == [] and KF.round_doubts(ev, 4, unkilled=0) == [
+        "round ganho por eliminação com 4 kills (falta 1)"]
+    # o TAB sem as 5 mortes deles (retrato incompleto, ou a conta dele não fecha): como antes
+    ev = with_tab("W", four, four, 4, cause="kills")
+    assert KF.unkilled_deaths(ev) == 0 and KF.round_doubts(ev) == ["round ganho por eliminação com 4 kills (falta 1)"]
+    # mortes sem kill nossa que passam dos 5 com os kills do feed: não entram na conta
+    ev = with_tab("W", four, three, 5, cause="kills")
+    assert KF.round_doubts(ev) == ["round ganho por eliminação com 4 kills (falta 1)"] and KF.round_notes(ev) == []
+    # round perdido, ou ganho por outro motivo: nada muda
+    assert KF.round_notes(with_tab("W", four, four, 5, cause="tempo")) == []
+    assert KF.round_doubts(with_tab("L", four, four, 5, cause="kills")) == []
+    assert KF.round_notes(with_tab("L", four, four, 5, cause="kills")) == []
+    five = {"Atom": 2, "GMZ": 1, "Spiritz": 1, "Kason": 1}
+    assert KF.round_doubts(with_tab("L", five, five, 5, cause="kills")) == [
+        "round perdido por eliminação com 5 kills do time"]
 
 
 def test_round_doubts_go_to_the_summary_and_to_the_sheet(tmp_path):

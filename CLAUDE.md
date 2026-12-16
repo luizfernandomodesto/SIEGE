@@ -40,6 +40,10 @@
   pt 3 (Border). Agosto: SSG 8/22, Packer 8/28, 5F 8/20, Packer 8/18. Setembro:
   DZ 9/15, 4FUN 9/8, 5F 9/4 pt 2, M80 9/2, SR 9/3, SSG 9/22 pt 1, CAG 9/1. Outubro:
   DZ Acad 10/14, ALX 10/5, Maxouou 10/26, SSG 10/27. Novembro: LOS 11/1,
-  Falcons 11/5, VP 11/2. Dezembro: 5F 3/12, DZ 7/12, CAG 4/12 (2º vídeo, "STATS 2").
+  Falcons 11/5, VP 11/2. Dezembro: 5F 3/12, DZ 7/12. (O CAG 4/12, 2º vídeo, "STATS 2",
+  foi cega até 16/12 e virou treino por decisão do analista: o conserto do feed que
+  acertou o Clubhouse round 5 dele foi feito e conferido em lives de treino.)
+- **Pergunta sobre um round específico vai com o link** (pedido do analista): o link do
+  vídeo no YouTube no ponto do round, `https://www.youtube.com/watch?v=<id>&t=<segundos>s`.
 - Antes de enviar ao GitHub, espere a rodada anterior do CI terminar (enviar no
   meio cancela a rodada, e a publicação junto).
