@@ -242,6 +242,12 @@ def replay(data: dict) -> list[MatchMap]:
             # cada tela), da 0.17.1; "plant_aviso" (quadros com o aviso "(F) DEFUSE" do plant), da 0.17.15;
             # "dono_card" (o nick do card da direita na escolha de operador de cada tela) e "presenca"
             # (os quadros em que cada tela foi lida), da 0.17.15: sem eles, o dono de cada tela é o da live
-            decide(maps, from_readings(kills), kills.get("objetivo"), kills.get("desarme"), kills.get("dono"),
-                   prompts=kills.get("plant_aviso"), cards=kills.get("dono_card"), presence=kills.get("presenca"))
+            # "mensagens" (as linhas que são mensagem do jogo, "X has found the bombs": feedmsg), a
+            # partir da 0.17.27: não viram kill nem morte
+            from .feedmsg import indices
+
+            decide(maps, from_readings(kills), kills.get("objetivo"),
+                   kills.get("desarme"), kills.get("dono"), prompts=kills.get("plant_aviso"),
+                   cards=kills.get("dono_card"), presence=kills.get("presenca"),
+                   messages=indices(kills.get("mensagens")))
     return maps

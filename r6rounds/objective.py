@@ -810,7 +810,14 @@ def owners_by_death(windows, series: dict[int, tuple[np.ndarray, ...]],
             return True
         return r[0][1] - r[1][1] >= OWNER_GAP
 
-    for tile, r in sorted(ranked.items(), key=lambda kv: -kv[1][0][1]):
+    def margin(r: list[tuple[str, int]]) -> int:
+        return r[0][1] - (r[1][1] if len(r) > 1 else 0)
+
+    # o mesmo jogador na frente em duas telas que aparecem juntas: fica a tela em que ele ganha com
+    # mais folga (no Shopify 6/4, com os nomes do Hotancold e do Kason quase não lidos, a tela do
+    # Hotancold tinha 4 mortes do "GMZ" contra 3 de outros, e a do GMZ, 4 contra 0; a ordem das telas
+    # decidia, e o plant do Hotancold no Bank round 12 ganhava o nome do GMZ)
+    for tile, r in sorted(ranked.items(), key=lambda kv: (-kv[1][0][1], -margin(kv[1]))):
         if r[0][1] >= OWNER_MIN_VOTES and (len(r) == 1 or r[0][1] >= 2 * r[1][1]) and clear(tile, r):
             give(tile, r[0][0])
     for tile, r in ranked.items():

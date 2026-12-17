@@ -2208,7 +2208,7 @@ def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
 def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
            slots: list | None = None, single: bool = False, prompts: list | None = None,
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
-           presence: list | None = None) -> None:
+           presence: list | None = None, messages: list[int] | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -2240,9 +2240,22 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     Adversário matando adversário (``their_tk``: (nascimento, posição) das linhas de
     ``feedocr.their_teamkills``, só na live de uma tela só) não é kill nem morte nossa: o primeiro
     duelo continua a 1ª linha com um dos nossos, e o round em que ela veio antes de todas as nossas
-    ganha o aviso (``RoundKills.their_teamkill``)."""
-    evs = events(lines_, calibrated=None if single else calibrate_names(lines_), grid=not single,
-                 wiped=not single)
+    ganha o aviso (``RoundKills.their_teamkill``).
+
+    As linhas que são mensagem do jogo (``messages``: índices em ``lines_``, de
+    ``feedmsg.message_lines``; "X has found the bombs") não viram kill nem morte, mas continuam
+    contando para saber o dono de cada tela (``you_owners``) e para calibrar os nomes: o nick
+    aparece nelas como numa kill (no Shopify 6/4 Bank round 12, tirá-las daí trocava o dono de uma
+    tela e o plant do Hotancold virava do GMZ)."""
+    owners = you_owners(lines_)
+    calibrated = None if single else calibrate_names(lines_)
+    feed = lines_
+    if messages:
+        drop = set(messages)
+        keep = [j for j in range(len(lines_)) if j not in drop]
+        feed = [lines_[j] for j in keep]
+        calibrated = None if calibrated is None else [calibrated[j] for j in keep]
+    evs = events(feed, owners=owners, calibrated=calibrated, grid=not single, wiped=not single)
     missing = _start_missing(maps)
     for ev, lo, hi, quiet in _windows(maps):
         if single:
@@ -2307,7 +2320,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     if objective is not None:
         from .objective import decide as decide_objective
 
-        decide_objective(maps, objective, you_owners(lines_), NAMES, devices, slots, prompts,
+        decide_objective(maps, objective, owners, NAMES, devices, slots, prompts,
                          cards=cards, presence=presence)
     else:
         _objective_by_icon(maps, single)

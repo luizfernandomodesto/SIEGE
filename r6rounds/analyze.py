@@ -658,7 +658,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import donocard, replaycard, tabkd
+    from . import donocard, feedmsg, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -714,17 +714,24 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         data["nota"] = stats.kills_note
         log(f"Kill feed: {stats.kills_note}")
     else:
-        decide(maps, lines, data["objetivo"], data["desarme"], data["dono"], prompts=data.get("plant_aviso"),
-               cards=data.get("dono_card"), presence=data.get("presenca"))
+        # os recortes das linhas vão sempre para o kills_linhas.npz (desde a 0.17.18; antes, só com
+        # um jogador quase sem kill nem morte): com eles, uma leitura nova dos nomes (nick fora do
+        # molde, live borrada) é montada e conferida sem o vídeo. Desde a 0.17.27 eles também dizem
+        # quais linhas são mensagem do jogo ("X has found the bombs"), que não viram kill (feedmsg)
+        crops = line_crops(search)
+        messages = feedmsg.message_lines(crops)
+        if messages is not None:
+            data["mensagens"] = messages
+        decide(maps, lines, data["objetivo"], data["desarme"], data["dono"],
+               prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
+               messages=feedmsg.indices(messages))
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
+        if messages and messages["linhas"]:
+            log(f"  Kill feed: {feedmsg.summary(messages)}")
         if "dono_card" in data:
             log(f"  Dono das telas pelo card da escolha de operador: {donocard.summary(search.cards)}")
-        # os recortes das linhas vão sempre para o kills_linhas.npz (desde a 0.17.18; antes, só com
-        # um jogador quase sem kill nem morte): com eles, uma leitura nova dos nomes (nick fora do
-        # molde, live borrada) é montada e conferida sem o vídeo
-        crops = line_crops(search)
         silent = silent_players(maps)
         if silent:
             stats.kills_note = silent_text(silent)

@@ -751,8 +751,9 @@ def _decide_calls(monkeypatch, data: dict, single: bool) -> tuple[tuple, tuple, 
 def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     """A análise de um vídeo novo e a refação das leituras decidem com as mesmas chaves: na grade,
     o plant/desativação ("objetivo", "desarme", "dono"), o aviso "(F) DEFUSE" ("plant_aviso"), os
-    cards e os trechos ("dono_card", "presenca"); na live de uma tela só, o fogo amigo deles
-    (``their_tk``). Uma chave esquecida num dos caminhos desligaria a parte nova só nele."""
+    cards e os trechos ("dono_card", "presenca"), e as linhas de mensagem do feed ("mensagens", que
+    não viram kill); na live de uma tela só, o fogo amigo deles (``their_tk``). Uma chave esquecida
+    num dos caminhos desligaria a parte nova só nele."""
     data = _jj_12_11()
     data["kills"]["plant_aviso"] = [[612.0, 3, 0.9, 4, 0.5, 0.7]]
     data["kills"]["dono_card"] = _reads(3, "Kason", 3, 612.0, 626)
@@ -760,7 +761,8 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     analysis, replayed, _ = _decide_calls(monkeypatch, data, single=False)
     k = data["kills"]
     assert analysis == replayed == ((k["objetivo"], k["desarme"], k["dono"]),
-                                    {"prompts": k["plant_aviso"], "cards": k["dono_card"], "presence": k["presenca"]})
+                                    {"prompts": k["plant_aviso"], "cards": k["dono_card"], "presence": k["presenca"],
+                                     "messages": []})
     data["kills"]["ocr"] = [[0, 1, "Brask.XY Rivo.XY", 0.7]]
     analysis, replayed, _ = _decide_calls(monkeypatch, data, single=True)
     assert analysis == replayed == ((), {"single": True, "their_tk": [(612.0, 1)]})

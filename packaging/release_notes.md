@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **"X has found the bombs" lido como kill (grade):** quando alguém acha as bombas, o jogo escreve essa mensagem no kill feed com o nick do jogador, e o programa às vezes a lia como kill ou morte de um dos nossos. Saía kill a mais, morte falsa e até 1º duelo errado (Packer 6/1 Labs r1, WC 7/29 Bank r6).
+- Agora o programa aprende o desenho dessa mensagem (e do aviso "Friendly Fire") em cada live e depois em cada tela, porque o tamanho e o borrão mudam quando muda quem grava ou o OBS. Essas linhas não viram kill nem morte.
+- Vale também para as lives lidas desde a 0.17.18 (as que têm os recortes do kill feed): a conta é refeita com as leituras gravadas, sem rodar de novo.
+- **Dono da tela:** quando o mesmo jogador fica na frente em duas telas com o mesmo número de mortes, fica a tela em que ele ganha com mais folga (antes decidia a ordem das telas). No Shopify 6/4 Bank r12, o plant continua do Hotancold.
+- **Nos lotes que você já rodou (434 vídeos), nenhuma célula saiu de certa para errada.** 19 primeiros duelos passaram de errado para certo; objetivo, kills, W/L, placar e bans ficaram iguais. **Prova cega:** nada mudou.
+- Em rounds sem gabarito de kills sumiram kills e mortes falsas (conferidas uma a uma: eram a mensagem). No Outlast 6/4 Kafe r1, o Spiritz fez 2 kills e agora sai 1: antes saía 2 por sorte (a mensagem contava como a 2ª), e a 2ª de verdade foi lida em poucas telas.
+- No Shopify 6/4 Border r11 o plant passou de "Hotancold" para "?": nessa live as mortes do Hotancold são lidas como "GMZ", e uma morte falsa do GMZ (a mensagem) escondia isso. Sem ela, a tela dele tem mortes do "GMZ" contra o card do Hotancold, e o programa não arrisca o nome.
+- Live de uma tela só: nada muda.
+
+### Versão 0.17.26
+
 - **Adversário errado no título (SSG 8/17):** o título do vídeo diz "5f", mas o jogo foi contra o SSG, como você disse. O programa procurava na planilha de gabaritos um jogo contra o Five Fears em 8/17, não achava, e o vídeo ficava sem conferência de W/L, placar, kills, 1º duelo e objetivo.
 - Agora há uma lista de lives com o adversário errado no título, como a do Arial 7/10 com a data errada: vale o adversário da lista na conferência, na coluna Adversário das planilhas e na planilha geral (também nas análises feitas antes desta versão). Vale só para os vídeos da lista.
 - **Weibo 10/31 (Japão):** o título é "adakjdnajkndjanjdnajnd", e o apelido ADAK não era reconhecido no meio da palavra. Entrou na mesma lista.
