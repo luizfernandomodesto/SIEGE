@@ -24,6 +24,15 @@ ASPECT = (1.2, 2.3)       # telas ~16:9 (ou 4:3 com barras)
 # caso separa o retângulo nas linhas/colunas com menos da metade clara (as
 # letras cobrem bem menos que isso; a tela, quase tudo).
 OVERLAY_EMPTY = 0.5
+# Troca de grade vista num quadro só (``LayoutTracker.quick``, ligado só pelo kill feed): a grade é
+# recalculada a cada ``every`` quadros pelo brilho máximo dos últimos ``history``, e numa troca (SR 8/31
+# aos 771 s: grade de 5 -> 4 -> 3 telas grandes) o brilho máximo junta as duas grades: as caixas velhas
+# ficavam 3 s e depois uma "tela cheia" falsa 5 s, e a morte do GMZ (o primeiro duelo do round 4)
+# passou inteira sem tela para ler. Com ``quick``, a grade do próprio quadro é achada em todo quadro; com
+# 2 telas ou mais, uma delas nova (IoU < QUICK_IOU com todas as caixas e não quase toda dentro de uma
+# delas, QUICK_INSIDE: um pedaço de uma tela escura não é grade nova) e a mesma grade (QUICK_EDGE px) em
+# 2 quadros seguidos, ela vale na hora, e o brilho máximo recomeça desses 2 quadros.
+QUICK_IOU, QUICK_INSIDE, QUICK_EDGE = 0.5, 0.9, 6
 
 
 @dataclass
@@ -133,6 +142,29 @@ def find_tiles(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     return rects
 
 
+def _full_rects(found, scale: float) -> list[tuple[int, int, int, int]]:
+    """As telas achadas na imagem reduzida, de volta na resolução original, com 2 px de margem
+    (cantos arredondados)."""
+    rects = []
+    for x, y, rw, rh in found:
+        x0, y0 = int(x / scale) + 2, int(y / scale) + 2
+        x1, y1 = int((x + rw) / scale) - 2, int((y + rh) / scale) - 2
+        rects.append((x0, y0, max(2, x1 - x0), max(2, y1 - y0)))
+    return rects
+
+
+def _inside(a, b) -> float:
+    """Fração da caixa ``a`` dentro da caixa ``b``."""
+    ix = max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    return ix * iy / float(a[2] * a[3] or 1)
+
+
+def _same_grid(a, b) -> bool:
+    """As mesmas telas (bordas a até QUICK_EDGE px)."""
+    return len(a) == len(b) and all(any(max(abs(p - q) for p, q in zip(r, o)) <= QUICK_EDGE for o in b) for r in a)
+
+
 def _iou(a, b) -> float:
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
@@ -153,6 +185,9 @@ class LayoutTracker:
         self.count = 0
         self.next_id = 0
         self.changes = 0
+        self.quick = False              # troca de grade vista num quadro só (``QUICK_*``)
+        self.pending: list | None = None    # a grade nova do quadro anterior (``quick``)
+        self.quick_changes = 0
 
     def update(self, frame: np.ndarray) -> list[Tile]:
         if self.fixed:
@@ -165,14 +200,30 @@ class LayoutTracker:
         self.count += 1
         if not self.tiles or self.count % self.every == 0:
             peak = np.max(np.stack(self.buffer), axis=0)
-            rects = []
-            for x, y, rw, rh in find_tiles(peak):
-                # volta para a resolução original, com 2 px de margem (cantos arredondados)
-                x0, y0 = int(x / scale) + 2, int(y / scale) + 2
-                x1, y1 = int((x + rw) / scale) - 2, int((y + rh) / scale) - 2
-                rects.append((x0, y0, max(2, x1 - x0), max(2, y1 - y0)))
-            self.tiles = self._assign_ids(rects)
+            self.tiles = self._assign_ids(_full_rects(find_tiles(peak), scale))
+            self.pending = None
+        elif self.quick:
+            self._quick(small, scale)
         return self.tiles
+
+    def _quick(self, small: np.ndarray, scale: float) -> None:
+        """A grade deste quadro, se mudou (``QUICK_*``)."""
+        found = find_tiles(small)
+        rects = _full_rects(found, scale) if len(found) >= 2 else []
+        if not rects or not any(self._new(r) for r in rects):
+            self.pending = None
+            return
+        if self.pending is not None and _same_grid(self.pending, rects):
+            self.tiles = self._assign_ids(rects)
+            self.buffer = deque(list(self.buffer)[-2:], maxlen=self.buffer.maxlen)
+            self.pending = None
+            self.quick_changes += 1
+            return
+        self.pending = rects
+
+    def _new(self, rect) -> bool:
+        """Caixa que não é nenhuma das telas de agora (nem um pedaço de uma delas)."""
+        return all(_iou(t.rect, rect) < QUICK_IOU and _inside(rect, t.rect) < QUICK_INSIDE for t in self.tiles)
 
     def _assign_ids(self, rects) -> list[Tile]:
         tiles = []

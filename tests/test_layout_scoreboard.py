@@ -46,6 +46,47 @@ def test_layout_change_keeps_ids_of_tiles_that_stay():
     assert all(first[pos] == tid for pos, tid in second.items())
 
 
+def _grid(rects, size=(1080, 1920)):
+    canvas = np.zeros((*size, 3), np.uint8)
+    for x, y, w, h in rects:
+        canvas[y:y + h, x:x + w] = 120
+    return canvas
+
+
+def test_quick_sees_a_new_grid_in_two_frames():
+    """SR 8/31 aos 771 s: a grade de 5 virou 3 telas grandes e as caixas velhas ficavam 3 s, depois uma
+    "tela cheia" falsa 5 s (o brilho máximo dos últimos quadros junta as duas grades). Com ``quick`` (só o
+    kill feed), a grade nova achada no próprio quadro em 2 quadros seguidos vale na hora."""
+    five = [(10, 180, 626, 352), (648, 180, 626, 352), (1284, 180, 626, 352), (328, 542, 626, 352),
+            (966, 542, 626, 352)]
+    three = [(118, 66, 836, 468), (966, 66, 836, 468), (541, 546, 839, 469)]
+    for quick, seen in ((False, 0), (True, 2)):
+        tracker = LayoutTracker()
+        tracker.quick = quick
+        for _ in range(12):
+            tracker.update(_grid(five))
+        n = 0
+        while n < 20 and len(tracker.update(_grid(three))) != 3:
+            n += 1
+        assert len(tracker.tiles) == 3 and all(max(abs(p - q) for p, q in zip(t.rect, r)) <= 4
+                                               for t, r in zip(tracker.tiles, three))
+        assert tracker.quick_changes == (1 if quick else 0)
+        if quick:
+            assert n == 1                                   # o 2º quadro da grade nova
+        else:
+            assert n >= 8                                   # a conta de sempre, com o brilho máximo limpo
+    # uma tela que escurece (some) ou fica com um pedaço escuro não é grade nova; uma grade que aparece
+    # num quadro só, também não
+    tracker = LayoutTracker()
+    tracker.quick = True
+    for _ in range(12):
+        tracker.update(_grid(five))
+    part = [(110, 240, 400, 225) if i == 0 else r for i, r in enumerate(five)]     # 16:9, dentro da 1ª
+    for frame in (_grid(five[1:]), _grid(part), _grid(part), _grid(three), _grid(five), _grid(five)):
+        assert len(tracker.update(frame)) == 5
+    assert tracker.quick_changes == 0
+
+
 @pytest.fixture(scope="module")
 def reader():
     from r6rounds.banner import BannerReader

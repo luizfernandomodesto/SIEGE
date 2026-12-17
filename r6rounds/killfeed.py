@@ -131,6 +131,40 @@ BLINK_S, BLINK_DARK, BLINK_LIT = 0.04, 10.0, 20.0
 BLINK_LOST_S, BLINK_MISS, BLINK_REST_S, BLINK_REST_MAX_S = 600.0, 6, 30.0, 240.0
 BLINK_IDLE_S, BLINK_SKIP_S = 5.0, 5.0     # sem uso por isso, o outro leitor fecha; atrás mais que isso, reabre
 BLINK_STEP = 8                            # a média da tela é tirada de 1 pixel a cada 8 (nas duas direções)
+# A caixa que a grade acha nem sempre anda junto com a imagem da tela (trechos de vídeo de 17/12): no
+# SSG 8/30 aos 8291 s a grade desceu 12 px e a caixa nova desceu 14 em cima e 12 embaixo (2 px a menos
+# de altura, cortada em cima): com o recorte na caixa nova, o feed ficava 2 px fora da régua medida e
+# poucos nomes eram lidos; no SR 8/31, perto dos 250 s, a imagem de todas as telas desceu 12 px e a
+# caixa de uma delas só foi atrás aos 670 s (as outras ficaram 2 a 3 px fora). Então a
+# tela com o feed já medido guarda uma âncora: a barra de cima do HUD (ANCHOR_BOX, fração da tela) no
+# quadro em que o feed foi medido (a régua bate com a imagem nesse quadro; sem a barra ali, a tela fica
+# sem âncora, como antes: uma linha seguida depois não prova que a régua ainda bate, porque o recorte
+# 12 px fora acha a linha de cima no lugar da de baixo). Quando a caixa muda de lugar, e a cada
+# ANCHOR_EVERY quadros lidos, a âncora é procurada no quadro (até ANCHOR_R px em volta do lugar dela);
+# achada com nota ANCHOR_MIN ou mais e
+# folga ANCHOR_GAP para o melhor lugar a 4 px ou mais dali, o recorte vai para onde a imagem está (com
+# o tamanho da caixa da âncora), se ficou a ANCHOR_SHIFT px ou mais do recorte. A caixa que a imagem
+# desmentiu não move o recorte de novo. Sem a âncora achada (entre os rounds, tela preta, outra imagem),
+# vale a caixa, como antes; depois de uma mudança de lugar, a âncora é procurada em todo quadro (até
+# ANCHOR_TRIES quadros) até ser achada. Achada no mesmo lugar do recorte com nota ANCHOR_RENEW ou mais,
+# a âncora é renovada (o HUD muda um pouco com o placar e o lado); ela nunca é trocada sem essa
+# confirmação (tirada de novo com o recorte fora do lugar, guardaria o erro). Só na grade: a tela cheia
+# e a tela marcada à mão não mudam de lugar.
+ANCHOR_BOX = (0.22, 0.78, 0.01, 0.13)
+ANCHOR_R, ANCHOR_MIN, ANCHOR_GAP, ANCHOR_SHIFT, ANCHOR_RENEW = 40, 0.40, 0.10, 2, 0.60
+ANCHOR_EVERY, ANCHOR_TRIES, ANCHOR_STD = 20, 120, 10.0
+# Régua emprestada (SR 8/31 Bank r4, 771 s): na troca de grade (``layout.QUICK_*``) as telas novas são de
+# outro tamanho (3 telas grandes, 836 px) e ficam só uns segundos: o feed delas nunca juntava linhas para
+# ser medido, e a morte do GMZ, vista nas 3, não era lida. A tela nova ainda sem régua procura em todo
+# quadro (até BORROW_TRIES) a âncora de cada tela já medida de outro tamanho, com a tela nova reduzida ou
+# ampliada à escala dela: é a mesma transmissão (o HUD de cada jogador fica num lugar e numa escala), e
+# onde a âncora cai diz onde a régua daquela tela fica na nova. Vale a de nota BORROW_MIN ou mais, com folga
+# ANCHOR_GAP para o melhor lugar a 4 px ou mais dali e BORROW_GAP para as outras telas que dão outra régua
+# (mais de BORROW_PX px de diferença), a mesma em BORROW_FRAMES quadros seguidos: a tela nova fica com essa
+# régua e o perfil daquela tela, e os quadros guardados até ali são lidos com ela. Telas do mesmo tamanho
+# (a mesma grade) se medem como sempre.
+BORROW_MIN, BORROW_GAP, BORROW_PX, BORROW_FRAMES, BORROW_TRIES = 0.60, 0.15, 2, 2, 240
+BORROW_SCALE = (0.5, 2.0)
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
 ROI = (0.45, 0.99, 0.14, 0.40)
@@ -177,6 +211,18 @@ KILLER_MIN, KILLER_MARGIN = 0.60, 0.03
 GROUP_GAP_S = 1.5
 SINGLE_VICTIM = (0.80, 0.15)  # uma tela só basta se a leitura for nítida (nota, folga)
 SINGLE_KILLER = (0.75, 0.15)
+# Round perdido com o time eliminado (o motivo no banner ou a mira na linha do tempo do placar): os 5
+# morreram, então a morte de um dos nossos lida numa tela só, abaixo de SINGLE_VICTIM, não precisa
+# dizer SE ele morreu, só QUANDO. Ela vale (``FeedEvent.wiped_only``) para quem o feed não deu outra
+# morte no round, com WIPED_VICTIM (nota, folga): a nota de SINGLE_VICTIM e a folga do consenso fraco
+# (VICTIM_WEAK_MARGIN). SR 8/31 Bank round 4: o GMZ morreu com a grade mudando para 3 telas grandes,
+# e a linha só foi lida numa delas (a tela do Atom, com a régua emprestada), com 0,844 e folga 0,089
+# (o Atom em 2º); o primeiro duelo saía "Hotancold OPD", a morte seguinte, e era "Gomez OPD".
+# Nos 21 lotes conferidos: 4 primeiros duelos de errado para certo (esse, SSG 8/30 Chalet r11,
+# SSG 6/16 pt 2 Bank r2, WC 6/14 Labs r11) e nenhum de certo para errado; com folga 0,08 o SSG 8/30
+# Chalet r11 (0,802 e 0,030) ficava errado. Uma tela só com nota 0,84 (sem o time eliminado) tirava só
+# 2 erros, e 0,80 mudava 82 rounds.
+WIPED_VICTIM = (SINGLE_VICTIM[0], VICTIM_WEAK_MARGIN)
 # Consenso entre telas: a mesma linha do feed (nascendo junto em várias telas) com o mesmo nome
 # do nosso time na frente, como vítima ou como quem matou, em CONSENSUS_TILES telas ou mais
 # vale, mesmo com a nota de cada tela abaixo do mínimo (``_by_consensus``). Nas lives de junho
@@ -531,15 +577,32 @@ class _TileFeed:
         self.dark_miss = 0
         self.dark_rest = float("-inf")
         self.dark_rests = 0             # descansos seguidos sem piscar no meio (o próximo é 2x maior)
+        # âncora da imagem (``ANCHOR_*``): a barra de cima do HUD e o recorte em que ela foi tirada
+        self.anchor: np.ndarray | None = None
+        self.anchor_rect: tuple | None = None
+        self.box: tuple | None = rect   # a última caixa achada pela grade (``follow``)
+        self.ignore: tuple | None = None    # a caixa que a imagem desmentiu
+        self.check = 0                  # procuras que ainda faltam depois de uma mudança de lugar
+        self.since_check = 0            # quadros lidos desde a última procura
+        self.aligned: list[list] = []   # [t, x, y, w, h] de cada vez que a imagem moveu o recorte
+        # régua emprestada (``BORROW_*``): procuras feitas, a última achada e de onde ela veio
+        self.borrow_tries = 0
+        self.borrow_last: tuple | None = None
+        self.borrowed: list | None = None
 
     def follow(self, rect, t: float = 0.0) -> None:
         """A caixa achada para esta tela neste quadro: se a tela mudou de lugar (``MOVE_*``),
         o recorte passa para a caixa nova. O feed calibrado continua valendo: ele é medido
         dentro da tela, e quem mudou de lugar foi a tela inteira. Antes da medida, logo depois
         de a tela aparecer ou mudar de lugar, vale também a caixa um pouco maior (``LOOSE_FRAMES``),
-        decidido no quadro em que a caixa nova aparece."""
+        decidido no quadro em que a caixa nova aparece. Com a âncora da imagem (``ANCHOR_*``), a
+        mudança é conferida nela (``align``), e a caixa que ela desmentiu não move mais o recorte."""
         rect = tuple(int(v) for v in rect)
+        self.box = rect
         self.seen += 1
+        if self.ignore is not None and _same_box(self.ignore, rect):
+            self.moving = None
+            return
         same = self.moving is not None and _same_box(self.moving[0], rect)
         loose = self.prof is None and (self.moving[2] if same else
                                        not self.loose_moved and self.seen - self.since <= LOOSE_FRAMES)
@@ -560,6 +623,34 @@ class _TileFeed:
             self.since = self.seen
             self.moves.append([round(float(t), 2), *self.rect])
             self.moving = None
+            self.ignore = None
+            if self.anchor is not None:
+                self.check = ANCHOR_TRIES
+
+    def align(self, frame: np.ndarray, t: float) -> None:
+        """Procura a âncora (``ANCHOR_*``) no quadro e põe o recorte onde a imagem está."""
+        self.since_check = 0
+        got = _find_anchor(frame, self.anchor, self.anchor_rect, self.rect)
+        if got is None:
+            self.check = max(0, self.check - 1)
+            return
+        dx, dy, sharp = got
+        self.check = 0
+        ax, ay, aw, ah = self.anchor_rect
+        target = (ax + dx, ay + dy, aw, ah)
+        H, W = frame.shape[:2]
+        if target[0] < 0 or target[1] < 0 or target[0] + aw > W or target[1] + ah > H:
+            return
+        if max(abs(a - b) for a, b in zip(target, self.rect)) >= ANCHOR_SHIFT:
+            self.rect = target
+            self.moving = None
+            self.aligned.append([round(float(t), 2), *target])
+            if self.box is not None and not _same_box(self.box, target):
+                self.ignore = self.box
+        elif target == self.rect and sharp:
+            crop = _anchor_crop(frame, self.rect)
+            if crop is not None:
+                self.anchor, self.anchor_rect = crop, self.rect
 
     # -- calibração
     def frame(self, t: float, roi: np.ndarray, x0: int, y0: int, width: int,
@@ -605,7 +696,13 @@ class _TileFeed:
         if geo is None:
             return False
         xr, yb = geo
-        self.profile = self._fit_profile(xr, yb)
+        self.start(xr, yb, self._fit_profile(xr, yb))
+        return True
+
+    def start(self, xr: int, yb: float, profile: int) -> None:
+        """A régua (borda direita ``xr``, linha de baixo ``yb``) e o perfil do feed desta tela: daqui em
+        diante as linhas são seguidas, também nos quadros guardados até aqui."""
+        self.profile = profile
         self.prof = profiles()[self.profile]
         self.geo = (xr, yb, self.prof.pitch)
         self.top = int(round(yb - 3 * self.prof.pitch - 7))
@@ -620,7 +717,6 @@ class _TileFeed:
                 native = (roi if full is None else cv2.imdecode(full, cv2.IMREAD_GRAYSCALE), f,
                           None if bar is None else cv2.imdecode(bar, cv2.IMREAD_COLOR))
             self._track(t, roi, x0, y0, native)
-        return True
 
     def _fit_profile(self, xr: int, yb: float) -> int:
         """O perfil cujos moldes dos nomes melhor batem com as linhas de baixo já vistas
@@ -764,6 +860,10 @@ class _TileFeed:
                "perfil": self.profile, "ajuste": self.fit, "quadros": self.frames}
         if self.moves:
             out["mudou_de_lugar"] = self.moves
+        if self.aligned:
+            out["pela_imagem"] = self.aligned
+        if self.borrowed is not None:
+            out["regua_de"] = self.borrowed
         return out
 
 
@@ -840,6 +940,81 @@ def _trim_overlay(rect, frame) -> tuple[int, int, int, int] | None:
 
 def _same_box(a, b) -> bool:
     return max(abs(d) for d in _edges(a, b)) <= MOVE_SKEW
+
+
+def _anchor_spot(rect) -> tuple[int, int, int, int]:
+    """A barra de cima do HUD (``ANCHOR_BOX``) na tela ``rect``: (x0, y0, x1, y1) no quadro."""
+    x, y, w, h = (int(v) for v in rect)
+    return (x + int(ANCHOR_BOX[0] * w), y + int(ANCHOR_BOX[2] * h),
+            x + int(ANCHOR_BOX[1] * w), y + int(ANCHOR_BOX[3] * h))
+
+
+def _gray_part(frame: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> tuple[np.ndarray | None, int, int]:
+    """O pedaço do quadro (cortado na borda dele), em cinza, e o canto em que ele começa."""
+    H, W = frame.shape[:2]
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+    if x1 <= x0 or y1 <= y0:
+        return None, x0, y0
+    part = frame[y0:y1, x0:x1]
+    if part.ndim == 3:
+        part = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)
+    return part.astype(np.float32), x0, y0
+
+
+def _anchor_crop(frame: np.ndarray, rect) -> np.ndarray | None:
+    """A âncora da tela ``rect`` neste quadro (``ANCHOR_*``); None se ela sai do quadro ou é lisa
+    demais (tela preta)."""
+    x0, y0, x1, y1 = _anchor_spot(rect)
+    crop, _, _ = _gray_part(frame, x0, y0, x1, y1)
+    if crop is None or crop.shape != (y1 - y0, x1 - x0) or crop.std() < ANCHOR_STD:
+        return None
+    return crop
+
+
+def _find_anchor(frame: np.ndarray, anchor: np.ndarray, arect, rect) -> tuple[int, int, bool] | None:
+    """Quanto a imagem andou desde o recorte da âncora ``arect`` (dx, dy) e se a nota passa de
+    ANCHOR_RENEW, procurando até ANCHOR_R px em volta do lugar dela no recorte ``rect``; None se não
+    achada com nota e folga (``ANCHOR_*``)."""
+    x0, y0, x1, y1 = _anchor_spot(arect)
+    px, py = int(rect[0]) - int(arect[0]), int(rect[1]) - int(arect[1])
+    win, wx, wy = _gray_part(frame, x0 + px - ANCHOR_R, y0 + py - ANCHOR_R, x1 + px + ANCHOR_R, y1 + py + ANCHOR_R)
+    if win is None or win.shape[0] < anchor.shape[0] or win.shape[1] < anchor.shape[1]:
+        return None
+    res = np.nan_to_num(cv2.matchTemplate(win, anchor, cv2.TM_CCOEFF_NORMED), nan=-1.0)
+    _, best, _, (lx, ly) = cv2.minMaxLoc(res)
+    if best < ANCHOR_MIN:
+        return None
+    res[max(0, ly - 3):ly + 4, max(0, lx - 3):lx + 4] = -1.0
+    if best - float(res.max()) < ANCHOR_GAP:
+        return None
+    return wx + lx - x0, wy + ly - y0, best >= ANCHOR_RENEW
+
+
+def _find_scaled(frame: np.ndarray, anchor: np.ndarray, arect, rect) -> tuple[float, int, int] | None:
+    """A âncora tirada na tela ``arect`` procurada na tela ``rect`` (de outro tamanho), com ela
+    reduzida ou ampliada à escala de ``arect``: (nota, dx, dy) do lugar da âncora (em px da escala de
+    ``arect``), com folga ANCHOR_GAP para o melhor lugar a 4 px ou mais dali; None se não."""
+    _, _, aw, ah = (int(v) for v in arect)
+    nx, ny, nw, nh = (int(v) for v in rect)
+    s = aw / nw
+    ax0, ay0, _, _ = _anchor_spot((0, 0, aw, ah))
+    th, tw = anchor.shape
+    rows = int(np.ceil((ay0 + th + ANCHOR_R) / s)) + 1
+    part, _, _ = _gray_part(frame, nx, ny, nx + nw, ny + min(nh, rows))
+    if part is None:
+        return None
+    big = cv2.resize(part, (max(1, int(round(part.shape[1] * s))), max(1, int(round(part.shape[0] * s)))),
+                     interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+    wx, wy = max(0, ax0 - ANCHOR_R), max(0, ay0 - ANCHOR_R)
+    win = big[wy:ay0 + th + ANCHOR_R, wx:ax0 + tw + ANCHOR_R]
+    if win.shape[0] < th or win.shape[1] < tw:
+        return None
+    res = np.nan_to_num(cv2.matchTemplate(win, anchor, cv2.TM_CCOEFF_NORMED), nan=-1.0)
+    _, best, _, (lx, ly) = cv2.minMaxLoc(res)
+    res[max(0, ly - 3):ly + 4, max(0, lx - 3):lx + 4] = -1.0
+    if best - float(res.max()) < ANCHOR_GAP:
+        return None
+    return float(best), wx + lx - ax0, wy + ly - ay0
 
 
 def _iou(a, b) -> float:
@@ -944,6 +1119,8 @@ class KillFeedSearch:
         self.seconds = 0.0
         self.video_s = 0.0
         self.frame_w = 0
+        self.fixed = False              # a tela marcada à mão (não muda de lugar: sem âncora)
+        self.quick_grids: list[float] = []  # quando a grade nova foi vista num quadro só (``layout.QUICK_*``)
         self.objective = ObjectiveTracker()
 
     def _feed(self, rect, t: float = 0.0, frame=None) -> _TileFeed | None:
@@ -1029,7 +1206,13 @@ class KillFeedSearch:
         return bool(self.frame_w) and rect[2] >= FULL_SCREEN_W * self.frame_w
 
     def _read_tile(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
-        """Lê a tela ``feed`` no quadro: objetivo, card do dono e as linhas do kill feed."""
+        """Lê a tela ``feed`` no quadro: objetivo, card do dono e as linhas do kill feed. Na grade,
+        com o feed medido, o recorte antes vai para onde a imagem está (``ANCHOR_*``)."""
+        anchored = feed.prof is not None and not self.fixed and not self._full(feed.rect)
+        if anchored and feed.anchor is not None:
+            feed.since_check += 1
+            if feed.check or feed.since_check >= ANCHOR_EVERY:
+                feed.align(frame, t)
         x, y, w, h = feed.rect
         tile = frame[y:y + h, x:x + w]
         self.objective.tile(feed.index, t, tile)
@@ -1042,7 +1225,56 @@ class KillFeedSearch:
         # recorte de cada linha: em resolução cheia na tela cheia (com a barra de cima); na grade,
         # da própria região lida (do mesmo tamanho em toda tela)
         native = (full, f, bar_crop(tile)) if f < NATIVE_MAX_F else (roi, 1.0, None)
+        measured = feed.prof is not None
         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
+        if feed.prof is None and not self.fixed and not self._full(feed.rect):
+            self._borrow(feed, t, frame)
+        # a âncora: só no quadro em que o feed foi medido (a régua saiu dos quadros até este)
+        if (not measured and feed.prof is not None and not self.fixed and not self._full(feed.rect)):
+            crop = _anchor_crop(frame, feed.rect)
+            if crop is not None:
+                feed.anchor, feed.anchor_rect, feed.since_check = crop, feed.rect, 0
+
+    def _borrow(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
+        """Tela sem régua: a régua de uma tela já medida de outro tamanho com a mesma transmissão,
+        pela âncora dela (``BORROW_*``)."""
+        if feed.borrow_tries >= BORROW_TRIES:
+            return
+        w = feed.rect[2]
+        cands = [c for c in self.feeds if c is not feed and c.prof is not None and c.anchor is not None
+                 and not self._full(c.rect) and abs(c.anchor_rect[2] - w) > SAME_SIZE
+                 and BORROW_SCALE[0] <= c.anchor_rect[2] / w <= BORROW_SCALE[1]]
+        if not cands:
+            return
+        feed.borrow_tries += 1
+        got = []
+        for c in cands:
+            m = _find_scaled(frame, c.anchor, c.anchor_rect, feed.rect)
+            if m is None:
+                continue
+            v, dx, dy = m
+            f = REF_W / c.anchor_rect[2]
+            xr, yb, _ = c.geo
+            got.append((v, c, int(round(xr + dx * f)), yb + dy * f))
+        got.sort(key=lambda g: -g[0])
+        ok = bool(got) and got[0][0] >= BORROW_MIN
+        if ok:
+            v, c, xr, yb = got[0]
+            for v2, c2, xr2, yb2 in got[1:]:
+                if v2 >= v - BORROW_GAP and (abs(xr2 - xr) > BORROW_PX or abs(yb2 - yb) > BORROW_PX
+                                            or c2.prof.pitch != c.prof.pitch):
+                    ok = False
+        if not ok:
+            feed.borrow_last = None
+            return
+        last = feed.borrow_last
+        same = (last is not None and last[0] == c.profile and abs(last[1] - xr) <= 1 and abs(last[2] - yb) <= 1)
+        n = last[3] + 1 if same else 1
+        feed.borrow_last = (c.profile, xr, yb, n)
+        if n >= BORROW_FRAMES:
+            feed.borrowed = [round(float(t), 2), c.index, xr, round(float(yb), 2), round(v, 2)]
+            feed.fit = None
+            feed.start(xr, yb, c.profile)
 
     def _relook(self, feed: _TileFeed, t: float, blink: _Blink) -> np.ndarray | None:
         """Tela que pisca (``BLINK_*``), preta no quadro lido: o quadro de BLINK_S depois, se ali ela
@@ -1104,8 +1336,14 @@ class KillFeedSearch:
                     if tracker is None:
                         tracker = self.make_tracker(frame)
                         self.frame_w = frame.shape[1]
+                        self.fixed = bool(getattr(tracker, "fixed", None))
+                        if not self.fixed and hasattr(tracker, "quick"):
+                            tracker.quick = True
+                    quick = getattr(tracker, "quick_changes", 0)
                     seen = []
                     tiles = tracker.update(frame)
+                    if getattr(tracker, "quick_changes", 0) != quick:
+                        self.quick_grids.append(round(float(t), 2))
                     # na grade (2 telas ou mais, nenhuma da largura do quadro), a tela que pisca
                     grid = len(tiles) >= 2 and all(not self._full(tile.rect) for tile in tiles)
                     for tile in tiles:
@@ -1261,6 +1499,9 @@ class FeedEvent:
     # grade: todas as linhas do evento vistas só MIN_OBS vezes (um relâmpago de 1 s na tela; a
     # linha de verdade fica uns 5 s): não vira o primeiro duelo (``RoundKills.first_event``)
     short: bool = field(default=False, compare=False)
+    # morte lida numa tela só abaixo de SINGLE_VICTIM (com WIPED_VICTIM): só vale no round com o
+    # time eliminado, para quem o feed não deu outra morte nele (``decide``)
+    wiped_only: bool = field(default=False, compare=False)
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -1458,7 +1699,10 @@ def _contested(lines_: list[Line], calibrated: list[Line], owners: dict[int, str
 
 
 def events(lines_: list[Line], owners: dict[int, str] | None = None,
-           calibrated: list[Line] | None = None, grid: bool = False) -> list[FeedEvent]:
+           calibrated: list[Line] | None = None, grid: bool = False, wiped: bool = False) -> list[FeedEvent]:
+    """Os acontecimentos do feed (kills e mortes do nosso time) nas linhas; com ``wiped``, também
+    as mortes lidas numa tela só que só valem no round com o time eliminado (``WIPED_VICTIM``,
+    ``FeedEvent.wiped_only``, usadas por ``decide``)."""
     owners = you_owners(lines_) if owners is None else owners
     redo = _contested(lines_, calibrated, owners) if calibrated is not None else {}
     labeled = []
@@ -1498,6 +1742,13 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 per[ln.tile] = per.get(ln.tile, 0) + 1
             if len(per) < 2 and not any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in g):
                 pending.append((kind, who, g))
+                if wiped and kind == "morte" and any(sc >= WIPED_VICTIM[0] and m >= WIPED_VICTIM[1]
+                                                     for _, (sc, m) in g):
+                    ln0 = g[0][0]
+                    out.append(FeedEvent(ln0.birth, kind, who, 1, 1,
+                                         {ln0.tile: (ln0.birth, -ln0.obs[0].pos) if ln0.obs else (ln0.birth, 0)},
+                                         bare=all(ln.bare for ln, _ in g),
+                                         short=grid and all(ln.seen <= MIN_OBS for ln, _ in g), wiped_only=True))
                 continue
             cnt = sorted(per.values(), reverse=True)
             order: dict[int, tuple[float, int]] = {}
@@ -1935,6 +2186,25 @@ def calibrate_names(lines_: list[Line]) -> list[Line]:
     return out
 
 
+def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
+    """Round perdido: (o motivo de eliminação lido no banner, a mira do placar, plant nosso que
+    eles desativaram). O ícone do round na linha do tempo do placar (``cause.wiped_out``): com a
+    mira, os 5 morreram; com a ampulheta, não; sem ele (ou com o losango), None: vale o que já
+    valia, menos no plant nosso que eles desativaram (o round acaba na desativação, e uma morte
+    junto com o banner não quer dizer time eliminado). Com "FAILED TO PROTECT THE DEFUSER" lido no
+    banner, o ícone não é usado."""
+    from .objective import banner_objective
+
+    cause, side = for_decision(ev)
+    by_icon = None if banner_objective(ev) else wiped_out(ev.result, cause)
+    if by_icon and "FAIL" in normalize(reason):
+        # os outros motivos lidos no banner que não são eliminação ("FAILED TO DISARM A
+        # BOMB": acabou o tempo; "FAILED TO DISABLE THE DEFUSER": o desativador deles
+        # terminou) também valem mais que a mira: alguém estava vivo
+        by_icon = None
+    return reason_side(reason) == LOSS, by_icon, our_objective(ev.result, cause, side) == OUR_PLANT
+
+
 def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
            slots: list | None = None, single: bool = False, prompts: list | None = None,
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
@@ -1971,7 +2241,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     ``feedocr.their_teamkills``, só na live de uma tela só) não é kill nem morte nossa: o primeiro
     duelo continua a 1ª linha com um dos nossos, e o round em que ela veio antes de todas as nossas
     ganha o aviso (``RoundKills.their_teamkill``)."""
-    evs = events(lines_, calibrated=None if single else calibrate_names(lines_), grid=not single)
+    evs = events(lines_, calibrated=None if single else calibrate_names(lines_), grid=not single,
+                 wiped=not single)
     missing = _start_missing(maps)
     for ev, lo, hi, quiet in _windows(maps):
         if single:
@@ -1981,15 +2252,33 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         inside = [fe for fe in evs if start <= fe.t < hi]
         if single:
             inside = [fe for fe in inside if not _marker(fe, inside)]
+        weak: list[FeedEvent] = []
         for fe in inside:
             if fe.order_only:
                 rk.order_only.append(fe)
+                continue
+            if fe.wiped_only:
+                weak.append(fe)
                 continue
             rk.events.append(fe)
             if fe.kind == "kill":
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
             else:
                 rk.died.add(fe.who)
+        reason = getattr(ev, "reason_text", "") or ""
+        loss = _team_loss(ev, reason) if getattr(ev, "result", None) == LOSS else None
+        if weak and loss is not None and (loss[0] or loss[1]):
+            # time eliminado: a morte fraca numa tela só (WIPED_VICTIM) dá a hora da morte de quem
+            # o feed não mostrou morrendo de outro jeito (a 1ª dele no round)
+            added = False
+            for who in NAMES:
+                mine = [fe for fe in weak if fe.who == who]
+                if mine and who not in rk.died:
+                    rk.events.append(min(mine, key=lambda e: e.t))
+                    rk.died.add(who)
+                    added = True
+            if added:
+                rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         first = rk.first_event()
         if first is not None and first.order_only:
             # a linha que só ordenava virou o primeiro duelo: a kill ou a morte dela aconteceu
@@ -2005,24 +2294,9 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
         if theirs and (first is None or theirs[0][:2] < _rounded_key(_order_key(first))):
             rk.their_teamkill = theirs[0][2]
-        reason = getattr(ev, "reason_text", "") or ""
-        if getattr(ev, "result", None) == LOSS:
-            # o ícone do round na linha do tempo do placar (``cause.wiped_out``): com a mira, os 5
-            # morreram; com a ampulheta, não; sem ele (ou com o losango), vale o que já valia,
-            # menos no plant nosso que eles desativaram (o round acaba na desativação, e uma morte
-            # junto com o banner não quer dizer time eliminado)
-            # (com "FAILED TO PROTECT THE DEFUSER" lido no banner, o ícone não é usado)
-            from .objective import banner_objective
-
-            cause, side = for_decision(ev)
-            by_icon = None if banner_objective(ev) else wiped_out(ev.result, cause)
-            if by_icon and "FAIL" in normalize(reason):
-                # os outros motivos lidos no banner que não são eliminação ("FAILED TO DISARM A
-                # BOMB": acabou o tempo; "FAILED TO DISABLE THE DEFUSER": o desativador deles
-                # terminou) também valem mais que a mira: alguém estava vivo
-                by_icon = None
-            defused_by_them = our_objective(ev.result, cause, side) == OUR_PLANT
-            if reason_side(reason) == LOSS or by_icon or (
+        if loss is not None:
+            by_reason, by_icon, defused_by_them = loss
+            if by_reason or by_icon or (
                     by_icon is None and single and not defused_by_them
                     and _eliminated_at_banner(rk, ev.t_start, reason)):
                 rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
@@ -2120,6 +2394,10 @@ def to_readings(search: KillFeedSearch) -> dict:
     if blinks:
         out["pisca"] = {"quadros": {str(k): v for k, v in sorted(blinks.items())},
                         "leitor_aberto": search.blink_opened}
+    # troca de grade vista num quadro só (``layout.QUICK_*``), só quando houve alguma
+    quick = getattr(search, "quick_grids", None)
+    if quick:
+        out["grade_rapida"] = quick
     # o replay do fim dos rounds (``replaycard``), com o mesmo critério
     replay = getattr(search, "replay", None)
     if replay is not None and replay.frames and single_screen(out["telas"], search.frame_w):

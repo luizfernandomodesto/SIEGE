@@ -672,6 +672,104 @@ def test_before_the_feed_is_measured_the_crop_follows_a_box_of_another_size():
     assert KF._shift(old, (332, 554, 616, 346), loose=True) is None       # caixa menor (620 -> 616)
 
 
+def _tile_frame(top: int, rect=(648, 180, 624, 350), seed: int = 7) -> np.ndarray:
+    """Quadro 1080p com a imagem de uma tela (textura fixa) a partir da linha ``top``."""
+    x, _, w, h = rect
+    rng = np.random.default_rng(seed)
+    img = cv2.GaussianBlur(rng.integers(0, 255, (h, w, 3), dtype=np.uint8), (5, 5), 0)
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[top:top + h, x:x + w] = img
+    return frame
+
+
+def test_the_crop_goes_where_the_image_is_not_where_the_box_is():
+    """SSG 8/30 aos 8291 s e SR 8/31 (trechos de vídeo de 17/12): a caixa que a grade acha nem sempre
+    anda junto com a imagem (2 px cortados em cima, ou a imagem andou 12 px e a caixa ficou). Com o
+    feed medido, a tela guarda a barra de cima do HUD (a âncora) e o recorte vai para onde ela está."""
+    rect = (648, 180, 624, 350)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    feed = search._feed(rect, 0.0)
+    feed.prof = KF.profiles()[0]
+    frame = _tile_frame(180)
+    feed.anchor, feed.anchor_rect = KF._anchor_crop(frame, rect), rect
+    assert feed.anchor is not None
+    # a imagem no mesmo lugar: nada muda
+    feed.align(frame, 1.0)
+    assert feed.rect == rect and not feed.aligned
+    # a imagem desceu 12 px e a caixa ficou: o recorte vai junto com a imagem
+    feed.align(_tile_frame(192), 2.0)
+    assert feed.rect == (648, 192, 624, 350) and feed.aligned == [[2.0, 648, 192, 624, 350]]
+    assert feed.info()["pela_imagem"] == [[2.0, 648, 192, 624, 350]]
+    # a caixa velha, que a imagem desmentiu, não leva o recorte de volta
+    feed.box = rect
+    feed.align(_tile_frame(192), 3.0)
+    assert feed.ignore == rect
+    for i in range(2 * KF.MOVE_FRAMES):
+        search._feed(rect, 4 + i / 2)
+    assert feed.rect == (648, 192, 624, 350)
+    # a imagem desce 12 px e a caixa nova desce 14 em cima e 12 embaixo (cortada 2 px em cima, como
+    # no SSG 8/30): o recorte muda de lugar com a caixa, a âncora é procurada e ele vai para a imagem
+    for i in range(KF.MOVE_FRAMES):
+        search._feed((648, 206, 624, 348), 10 + i / 2)
+    assert feed.rect == (648, 206, 624, 348) and feed.check == KF.ANCHOR_TRIES
+    feed.align(_tile_frame(204), 12.0)
+    assert feed.rect == (648, 204, 624, 350) and feed.check == 0
+    for i in range(2 * KF.MOVE_FRAMES):                 # a caixa cortada segue achada: fica onde está
+        search._feed((648, 206, 624, 348), 11 + i / 2)
+    assert feed.rect == (648, 204, 624, 350)
+    # tela preta (entre os rounds): a âncora não é achada, a caixa vale como antes e a procura
+    # continua nos quadros seguintes
+    feed.check = 3
+    feed.align(np.zeros((1080, 1920, 3), np.uint8), 13.0)
+    assert feed.check == 2 and feed.rect == (648, 204, 624, 350)
+    assert KF._find_anchor(np.zeros((1080, 1920, 3), np.uint8), feed.anchor, feed.anchor_rect, feed.rect) is None
+    # outra imagem na tela: nota baixa, nada muda
+    assert KF._find_anchor(_tile_frame(204, seed=8), feed.anchor, feed.anchor_rect, feed.rect) is None
+    # a barra lisa (tela preta no quadro da medida) não vira âncora
+    assert KF._anchor_crop(np.zeros((1080, 1920, 3), np.uint8), rect) is None
+
+
+def test_a_new_tile_of_another_size_borrows_the_ruler_of_the_same_stream():
+    """SR 8/31 Bank r4 (771 s): a grade de 5 virou 3 telas grandes por uns segundos, e o feed delas nunca
+    juntava linhas para ser medido (a morte do GMZ, o primeiro duelo, não era lida). A tela nova procura a
+    âncora das telas já medidas, com ela reduzida à escala de cada uma: achada (a mesma transmissão),
+    fica com a régua daquela tela, levada para onde a imagem está."""
+    small = (648, 180, 624, 350)
+    big = (966, 66, 836, 468)
+    rng = np.random.default_rng(3)
+    img = cv2.GaussianBlur(rng.integers(0, 255, (350, 624, 3), dtype=np.uint8), (5, 5), 0)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    search.frame_w = 1920
+    c = search._feed(small, 0.0)
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[180:530, 648:1272] = img
+    c.start(574, 103.75, 3)
+    c.anchor, c.anchor_rect = KF._anchor_crop(frame, small), small
+    # a mesma imagem na tela grande, 3 px abaixo da caixa
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[69:69 + 468, 966:966 + 836] = cv2.resize(img, (836, 468), interpolation=cv2.INTER_CUBIC)
+    n = search._feed(big, 10.0)
+    search._borrow(n, 10.0, frame)
+    assert n.prof is None and n.borrow_tries == 1           # 1 quadro: ainda não
+    search._borrow(n, 10.5, frame)
+    assert n.profile == 3 and n.geo[0] == 574 and abs(n.geo[1] - (103.75 + 3 * 624 / 836)) <= 1
+    assert n.info()["regua_de"][:2] == [10.5, c.index]
+    # outra imagem na tela grande: nada; uma tela nova do mesmo tamanho: mede o feed como sempre
+    other = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    other.frame_w = 1920
+    c2 = other._feed(small, 0.0)
+    c2.start(574, 103.75, 3)
+    c2.anchor, c2.anchor_rect = c.anchor, small
+    n2 = other._feed(big, 10.0)
+    noise = cv2.GaussianBlur(rng.integers(0, 255, (1080, 1920, 3), dtype=np.uint8), (5, 5), 0)
+    for i in range(4):
+        other._borrow(n2, 10 + i / 2, noise)
+    assert n2.prof is None and n2.borrow_tries == 4
+    same = other._feed((10, 180, 624, 350), 10.0)
+    other._borrow(same, 10.0, frame)
+    assert same.borrow_tries == 0
+
+
 def test_box_jitter_seen_in_june_does_not_move_the_crop():
     """As variações da caixa nos trechos de junho (C9 6/29: a borda esquerda anda 8 px e a
     direita 2; a de baixo sobe 14; DZ 12/10: perde o topo) nunca são a tela inteira andando."""
@@ -960,6 +1058,47 @@ def test_deaths_completed_by_the_eliminated_team_do_not_hide_the_silent_player()
     # com as mortes dele lidas no feed, sem aviso
     KF.decide([match], lines + [death("Kason", 300.0 * n - 30.0) for n in range(1, 13)])
     assert KF.silent_players([match]) == []
+
+
+def test_a_weak_death_on_one_tile_dates_a_death_of_the_eliminated_team():
+    """SR 8/31 Bank round 4: o GMZ morreu com a grade mudando para 3 telas grandes, e a linha só foi
+    lida numa delas, com 0,844 e o Atom em 2º (folga 0,089, abaixo de SINGLE_VICTIM). O round foi
+    perdido com o time eliminado: o GMZ morreu, e a linha diz quando. O primeiro duelo era "Gomez
+    OPD", não a morte seguinte (a do Hotancold, lida em 3 telas). Sem o time eliminado, ela não vale;
+    e não dá outra hora para quem o feed já deu a morte."""
+    from r6rounds.banner import Reading
+    from r6rounds.rounds import Detection
+
+    def weak(t, who="GMZ", v=0.844, second=0.755):
+        names = [(v, True, 0.3, False) if w == who else (second if w == "Atom" else 0.3, False, 0.35, False)
+                 for w in KF.NAMES]
+        return KF.Line(9, t, 4, [KF.Obs(t + 0.5 * i, 0, names, (0.2, False, 0.2, False)) for i in range(4)])
+
+    def lost(cause):
+        ev = RoundEvent(t_start=900.0, t_end=903.0, round_no=4, result="L", how="", confidence=1.0,
+                        readings=[Detection(900.0, Reading(4, "L", 0.9, "ROUND 4", "", "", None, ""))])
+        ev.cause = cause
+        return ev
+
+    gmz = weak(772.0)
+    hot = [_line(tile, 790.0, victim="Hotancold") for tile in range(3)]
+    assert [e.who for e in KF.events([gmz] + hot, owners={})] == ["Hotancold"]
+    assert [(e.who, e.wiped_only) for e in KF.events([gmz] + hot, owners={}, wiped=True)] == [
+        ("GMZ", True), ("Hotancold", False)]
+    for cause, opening in (("kills", ("Gomez", "OPD")), (None, ("Hotancold", "OPD"))):
+        ev = lost(cause)
+        KF.decide([MatchMap(1, [ev], name="Bank")], [gmz] + hot)
+        assert ev.kills.opening == opening
+    assert "GMZ" not in ev.kills.died                       # sem o time eliminado, nem a morte
+    ev = lost("kills")
+    KF.decide([MatchMap(1, [ev], name="Bank")], [gmz] + hot)
+    assert ev.kills.died == set(KF.NAMES) and "GMZ" not in ev.kills.wiped
+    # a folga abaixo de WIPED_VICTIM, ou a morte do GMZ já lida em outra hora: não vale
+    for lines in ([weak(772.0, second=0.83)] + hot,
+                  [gmz] + hot + [_line(tile, 800.0, victim="GMZ") for tile in range(3)]):
+        ev = lost("kills")
+        KF.decide([MatchMap(1, [ev], name="Bank")], lines)
+        assert ev.kills.opening == ("Hotancold", "OPD")
 
 
 def test_conferred_kills_lives_have_no_silent_player():

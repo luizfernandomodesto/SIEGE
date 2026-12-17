@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **Tela da grade que muda de lugar (SSG 8/30 e SR 8/31):** quando a grade se rearruma, a caixa que o programa acha para uma tela às vezes fica 2 px fora da imagem (ou só vai atrás dela minutos depois). O recorte do kill feed seguia a caixa, saía da medida do feed e quase nenhum nome era lido.
+- Agora cada tela guarda um pedaço da barra de cima do jogo (o placar), tirado no quadro em que o feed foi medido. Quando a caixa muda, e de tempos em tempos, o programa procura esse pedaço na imagem e põe o recorte onde a imagem está: o recorte segue a imagem, não a caixa.
+- Nos trechos que você mandou, o 1º duelo do SR 8/31 Bank r1 passou de "Atom OPD" para "Hotancold OPK" (o do gabarito), e o do SSG 8/30 Chalet r4 de "Atom OPD" para "Spiritz OPD" e do Chalet r5 de nada para "Kason OPK" (as suas respostas). Esse conserto é na leitura do vídeo: só aparece rodando a live de novo.
+- **Grade de passagem (3 telas grandes ou tela cheia, SR 8/31 Bank r4):** essa grade fica poucos segundos, e o feed das telas dela nunca era medido. Agora a tela nova procura, nas telas que já tinham o feed medido, a que mostra a mesma transmissão (pela barra de cima, em outro tamanho) e usa a medida dela, ajustada ao tamanho novo.
+- A troca de grade também é vista uns 4 s mais cedo: 2 leituras seguidas com a mesma grade nova bastam. No trecho do SR 8/31 Bank r4, a morte do GMZ (772 s) passou a ser lida na tela do Atom da grade de 3. Essa parte também é na leitura do vídeo: só aparece rodando a live de novo.
+- **Round perdido com o time eliminado:** os 5 morreram (pelo motivo no banner ou pela mira no placar), então uma morte de um dos nossos lida numa tela só, com nota abaixo da exigida para uma tela só, agora dá a hora da morte dele. Antes ela ficava de fora e a morte só vinha do ícone do placar, sem hora.
+- Com a hora, essa morte pode ser o primeiro duelo. SR 8/31 Bank r4: passou de "Hotancold OPD" para "Gomez OPD", como você disse. Essa parte vale também para as lives já lidas.
+- **Nenhuma célula saiu de certa para errada** em todos os lotes que você já rodou. Saíram de errado para certo 4 primeiros duelos: SR 8/31 Bank r4, SSG 8/30 Chalet r11, SSG 6/16 parte 2 Bank r2 e WC 6/14 Labs r11.
+- O SSG 8/30 Chalet r7 passou de nada para "Gomez OPD", e continua errado: o gabarito é "Kason OPK", a kill do Kason antes não foi lida. Em 12 rounds de treino sem gabarito só mudou a hora de uma morte (a conta de kills e mortes é a mesma), e no M80 6/23 Bank r9 o 1º duelo foi de "Spiritz OPD" para "Kason OPD", a morte mais cedo.
+- **Prova cega:** nenhuma célula com gabarito mudou. Mudaram 9 rounds sem gabarito (CAG 6/14, M80 6/15, SR 6/22 e SR 6/30): em 7 só a hora de uma morte, e no SR 6/30 o 1º duelo do Fortress r10 (de nada para "Hotancold OPD") e do Border r7 (de "Spiritz OPD" para "Kason OPD").
+- Live de uma tela só: nada muda.
+
+### Versão 0.17.23
+
 - **Janela:** saíram os textos entre parênteses do nome do conjunto ("obrigatório; …"), da caixinha de kills ("baixa o vídeo em 1080…") e de Abrir planilha geral ("todos os vídeos do conjunto…"), e saiu o botão Copiar planilha geral. O botão Tirar de cada gabarito fica alinhado no alto da linha.
 - **Resumo ao lado de Abrir planilha geral:** quantos vídeos estão na fila, quantos já foram analisados (e quantos mapas eles têm), quantos estão na espera e quantos deram erro. Os mapas dos vídeos na espera só são conhecidos depois de analisados.
 - Ao lado, para cada coluna conferida (W/L, Placar, Bans, Kills, OP e Obj), quantos mapas saíram ✔ certos e ✘ errados; no Obj, também quantos têm ● bola laranja. Passando o mouse no título da coluna aparece a conta, com os mapas sem gabarito.
