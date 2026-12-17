@@ -422,6 +422,26 @@ def test_remake_without_the_new_game_ban_phase_keeps_the_reveal_before():
     assert kafe.name == "Kafe" and kafe.bans.by_side()["deles_def"] == ["MIR", "VAL", "ECH"]
 
 
+def test_the_new_game_ban_phase_ends_at_its_first_banner_even_a_redone_round():
+    """DZ ACAD 7/13, Chalet, lida de novo pela 0.17.17: agora o banner do round 9 de antes
+    do remake (28:47) foi lido, e o "WON ROUND 3" do jogo novo (38:44) é o round 9 refeito
+    (descartado); o 1º round que conta do jogo novo é o 10 (44:38). A fase de ban do
+    começo do jogo novo vai só até o 1º banner dele (38:44): a revelação DEIMOS | CLASH
+    (39:11) é a do round 4 do jogo novo, fase 10 da partida, e não apaga a do round 7 de
+    antes do remake (MONTAGNE; com a janela até 44:38, os ícones davam GLA)."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "dz_acad_7_13_0_17_17.json.gz")
+    chalet = readings.replay(data)[0]
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    assert chalet.name == "Chalet" and bans.remake_half(chalet) == 2
+    assert [d.round_no for d in chalet.discarded if d.t_start == 2324.0] == [3]
+    assert [(lo, start, seen) for _, lo, start, seen in bans._new_game_phases(chalet, reveals)] == [
+        (1727.5, 2324.0, False)]
+    values = chalet.bans.sheet_values()
+    assert values[:4] + values[5:] == "THO ELA DEN DOK YIN MON SNA DEI THO CAS CLA".split()
+
+
 def test_a_stuck_reveal_screen_does_not_count():
     """Uma revelação fica uns 10 s na tela. CAG 7/5, Border: uma tela ficou parada em
     KAID | SOLID SNAKE (outra partida, com outras cores) por 4 min, 83 leituras contra 10

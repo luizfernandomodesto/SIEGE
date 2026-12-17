@@ -1,5 +1,11 @@
 ## Novidades nesta versão
 
+- **Bans depois de um remake que refaz um round já jogado:** no DZ Acad 7/13, Chalet, o round 9 foi jogado, a partida foi recriada só com a 2ª metade e o jogo novo refez o round 9 (o "ROUND 3" dele). A fase de ban do começo do jogo novo agora termina no 1º banner do jogo novo, mesmo o de um round refeito.
+- Antes, ela ia até o round 10 e pegava a revelação do round 10 (DEIMOS | CLASH), achava que o jogo novo tinha refeito os bans e jogava fora a revelação do round 7 de antes do remake: "Nosso ATK 1" saía GLA (pelos ícones). Agora sai MONTAGNE, como no gabarito.
+- Só aparecia quando o banner do round 9 de antes do remake é lido (a leitura nova da parte 3 do kf_jun_nov leu; a antiga não). **Nenhuma célula saiu de certa para errada** em todos os lotes que você já rodou e nas partes 1, 2 e 3 do kf_jun_nov. **Prova cega:** nada mudou.
+
+### Versão 0.17.20
+
 - **Grade de 4 telas com as letras da live (o nome do jogador escrito grande na borda da tela):** as letras penduradas embaixo (ou em cima) de uma tela deixavam a caixa dela fora de 16:9, e o kill feed dessa tela nunca era lido. Agora o programa tira as fileiras de letra e lê a tela.
 - Isso acontecia em pelo menos 9 lives de junho com 4 telas (5F 6/3, Packer 6/1, M80 6/21, CAG 6/28, SSG 6/3, DZ 6/8, 5F 6/8, WC 6/14, CAG 6/14) e no mapa 3 do 5F 10/28.
 - Esse conserto é na leitura do vídeo: só aparece rodando a live de novo. A caixa que já era 16:9 não muda, então as lives de 5 telas e de uma tela só são lidas igual.

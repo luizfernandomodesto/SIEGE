@@ -830,9 +830,24 @@ def _remake_gaps(match) -> list[tuple[float, float]]:
     return gaps
 
 
+_NEW_GAME_ROUND = re.compile(r"\(no jogo novo: round \d+\)")
+
+
+def _new_game_start(match, ev, lo: float) -> float:
+    """1º banner do jogo novo depois de ``lo``: o do round ``ev`` do remake ou, antes
+    dele, o de um round que o jogo novo refez (descartado, vale o resultado de antes).
+    DZ ACAD 7/13, Chalet: o round 9 foi jogado antes do remake e refeito como "ROUND 3"
+    do jogo novo; o 1º round que conta é o 10, e a revelação do round 4 do jogo novo
+    (a fase 10 da partida), entre os dois, não é a da fase de ban do começo dele."""
+    starts = [e.t_start for e in list(match.rounds) + list(match.discarded)
+              if not e.placeholder and lo < e.t_start < ev.t_start
+              and any(_NEW_GAME_ROUND.search(note) for note in e.notes)]
+    return min(starts, default=ev.t_start)
+
+
 def _new_game_phases(match, reveals: list) -> list[tuple[int, float, float, bool]]:
-    """Remakes com outra numeração: (tempo recriado, banner antes do remake, banner do
-    1º round que conta do jogo novo, a fase de ban do jogo novo apareceu na tela?)."""
+    """Remakes com outra numeração: (tempo recriado, banner antes do remake, 1º banner
+    do jogo novo, a fase de ban do jogo novo apareceu na tela?)."""
     banners = _banners(match)
     out = []
     for ev in _remakes(match):
@@ -840,11 +855,12 @@ def _new_game_phases(match, reveals: list) -> list[tuple[int, float, float, bool
             continue
         before = [bt for bt, _ in banners if bt < ev.t_start]
         lo = before[-1] if before else -1e18
-        items = [r for r in reveals if lo < r.t < ev.t_start]
+        start = _new_game_start(match, ev, lo)
+        items = [r for r in reveals if lo < r.t < start]
         stuck = stuck_reveals(items)
         reads = Counter((r.ours, r.theirs) for r in items if (r.ours, r.theirs) not in stuck)
         seen = any(n >= REVEAL_MIN_READS for n in reads.values())
-        out.append((half_of(ev.round_no), lo, ev.t_start, seen))
+        out.append((half_of(ev.round_no), lo, start, seen))
     return out
 
 
