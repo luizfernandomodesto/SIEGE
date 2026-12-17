@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **Plant de quem tinha a tela piscando (SSG 7/31 Bank r7, o Hotancold, como você disse):** a tela dele piscava e não foi lida de 32 s antes do plant até o fim do round. Na hora do plant só ele e o GMZ estavam vivos, e a tela do GMZ mostrava o desativador no ícone de outro jogador. Antes saía "?" porque a tela de quem sobra precisava estar lida.
+- Agora, quando todos os outros vivos são tirados pela própria tela (o quadradinho do desativador num ícone de outro, sumindo no plant), quem sobra leva o plant mesmo sem a tela dele lida. Com 2 ou mais vivos sem tela, continua "?".
+- **Desativação com o aparelho fraco (faze 11/4 Fortress r11, o Hotancold, como você disse):** nos 9 s finais só a tela dele mostrava o aparelho de desativar, abaixo da nota de certeza, e as telas dos mortos não mostravam nada (não estavam assistindo ele). Antes, sem os mortos vendo junto, saía "?".
+- Agora vale também o aviso amarelo "(F)" na tela dele nos mesmos segundos, em 6 quadros ou mais, e em nenhuma tela de outro vivo. Essas duas regras valem para as lives já lidas: rodar de novo não é preciso, a conta é refeita com as leituras gravadas.
+- **WC 7/30 Labs r10 (o Atom) continua "?":** a tela do Atom ficou com a barra de cima menor, onde o programa quase nunca acha o desativador, e não mostrou o aviso "(F) DEFUSE" em nenhum dos 4 plants nossos daquela live. Fica para o estudo da barra menor.
+- **Nenhuma célula mudou de certa para errada** em todos os lotes que você já rodou (422 vídeos). Só 2 rounds mudaram, os dois acima, de "?" para Hotancold; W/L, placar, bans, kills, primeiro duelo e os outros objetivos ficaram iguais. **Prova cega:** nada mudou.
+- Live de uma tela só: nada muda.
+
+### Versão 0.17.24
+
 - **Tela da grade que muda de lugar (SSG 8/30 e SR 8/31):** quando a grade se rearruma, a caixa que o programa acha para uma tela às vezes fica 2 px fora da imagem (ou só vai atrás dela minutos depois). O recorte do kill feed seguia a caixa, saía da medida do feed e quase nenhum nome era lido.
 - Agora cada tela guarda um pedaço da barra de cima do jogo (o placar), tirado no quadro em que o feed foi medido. Quando a caixa muda, e de tempos em tempos, o programa procura esse pedaço na imagem e põe o recorte onde a imagem está: o recorte segue a imagem, não a caixa.
 - Nos trechos que você mandou, o 1º duelo do SR 8/31 Bank r1 passou de "Atom OPD" para "Hotancold OPK" (o do gabarito), e o do SSG 8/30 Chalet r4 de "Atom OPD" para "Spiritz OPD" e do Chalet r5 de nada para "Kason OPK" (as suas respostas). Esse conserto é na leitura do vídeo: só aparece rodando a live de novo.

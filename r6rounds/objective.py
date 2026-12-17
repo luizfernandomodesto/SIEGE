@@ -591,7 +591,13 @@ def _by_elimination(rec: dict, owners: dict[int, str], gone, names) -> str | Non
     mostrando o quadradinho no ícone de outro jogador, sumindo no plant (``_vanishes``); plantou o
     que sobra, se a tela dele não mostra quadradinho em outro ícone (em branco, ou com 1 quadro
     solto) e tem pelo menos ``BLANK_MIN_FRAMES`` quadros antes do plant. None se algum vivo tem
-    uma tela com e outra sem, se sobram 2 ou mais, ou se a tela do que sobra não é conhecida.
+    uma tela com e outra sem, ou se sobram 2 ou mais.
+
+    O que sobra pode não ter tela lida (a tela dele piscou, sumiu da grade ou não tem dono
+    conhecido): os outros vivos foram tirados pela tela deles, então foi ele. No SSG 7/31 Bank
+    round 7 (conferido pelo analista: o Hotancold) a tela do Hotancold piscava e não foi lida de 32 s
+    antes do plant até o fim do round; vivos o GMZ e ele, e a tela do GMZ com o quadradinho no
+    ícone de outro (3,8) sumindo no plant. Em todos os lotes conferidos, só esse round muda.
 
     Nos 87 plants nossos das lives de treino em grade, a tela de quem plantou nunca mostrou o
     quadradinho no ícone de outro sumindo no plant (0 de 76 telas com o dono conhecido); a dos
@@ -623,8 +629,6 @@ def _by_elimination(rec: dict, owners: dict[int, str], gone, names) -> str | Non
     if len(left) != 1:
         return None
     who, seen = left[0]
-    if not seen and len(alive) > 1:
-        return None                 # a tela dele não é conhecida
     if any(_tile_view(rec, s)[3] >= CARRIER_MIN_FRAMES for s in seen):
         return None                 # quadradinho em outro ícone que não some
     if seen and len(alive) > 1 and max(_tile_view(rec, s)[4] for s in seen) < BLANK_MIN_FRAMES:
@@ -820,12 +824,13 @@ def owners_by_death(windows, series: dict[int, tuple[np.ndarray, ...]],
 
 
 def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: float, hi: float,
-            dead_tiles: set[int] | frozenset = frozenset()) -> str | None:
+            dead_tiles: set[int] | frozenset = frozenset(), prompts: list | None = None) -> str | None:
     """Quem desativou, entre os vivos: o único vivo, ou o dono da tela que mostrou o aparelho em
     mais quadros (pelo menos ``DEVICE_MIN_FRAMES``) nos ``DEVICE_LOOK_S`` antes do fim do round;
     se nenhuma tela de vivo mostrou o aparelho forte, o jogador que os mortos assistem
     (``_watched_defuser``); se nem os mortos o mostraram forte, o único vivo com o aparelho fraco
-    na tela, com os mortos vendo ele fraco nos mesmos segundos (``_weak_defuser``).
+    na tela, com os mortos vendo ele fraco nos mesmos segundos, ou com o aviso amarelo na tela
+    dele (``prompts``, ``_weak_defuser``).
     Não contam as telas de ``dead_tiles`` (dono morto, assistindo outro) nem as de dono morto no
     kill feed; a tela sem dono conhecido conta, e se for a de mais quadros não dá para saber
     (senão quem só assiste levaria o desarme). None se não deu para saber (empate, tela do
@@ -847,7 +852,7 @@ def defuser(alive: list[str], devices: list | None, owners: dict[int, str], lo: 
             return None
         return owners.get(ranked[0][1])
     return (_watched_defuser(alive, devices, owners, start, hi, dead_tiles)
-            or _weak_defuser(alive, devices, owners, start, hi, dead_tiles))
+            or _weak_defuser(alive, devices, owners, start, hi, dead_tiles, prompts))
 
 
 def _watched_defuser(alive: list[str], devices: list, owners: dict[int, str], start: float, hi: float,
@@ -888,7 +893,7 @@ def _watched_defuser(alive: list[str], devices: list, owners: dict[int, str], st
 
 
 def _weak_defuser(alive: list[str], devices: list, owners: dict[int, str], start: float, hi: float,
-                  dead_tiles: set[int] | frozenset) -> str | None:
+                  dead_tiles: set[int] | frozenset, prompts: list | None = None) -> str | None:
     """Quem desativou, quando nenhuma tela mostra o aparelho forte, nem a dos mortos que assistem:
     o único vivo com o aparelho fraco na tela (de ``DEVICE_KEEP`` para cima) em
     ``WATCHED_MIN_FRAMES`` quadros nos ``WATCHED_LOOK_S`` antes do fim do round, com os mortos
@@ -901,7 +906,15 @@ def _weak_defuser(alive: list[str], devices: list, owners: dict[int, str], start
     junto. Por isso: a tela de todos os vivos conhecida, os outros vivos com menos de
     ``DEVICE_MIN_FRAMES`` quadros e nenhuma tela sem dono com ``DEVICE_MIN_FRAMES``; senão None.
     Nas 7 desativações das lives de treino em grade com 2+ vivos, a tela do outro vivo não teve
-    nenhum quadro de ``DEVICE_KEEP`` para cima."""
+    nenhum quadro de ``DEVICE_KEEP`` para cima.
+
+    Sem os mortos vendo junto (as telas deles nem sempre assistem quem desativa), vale o aviso
+    amarelo "(F)" (``prompts``, ``plantprompt``, de ``plantprompt.KEEP`` para cima) na tela dele,
+    em ``WATCHED_MIN_FRAMES`` quadros a até ``WATCHED_NEAR_S`` dos quadros com o aparelho, e em
+    nenhuma tela de outro vivo nem em ``DEVICE_MIN_FRAMES`` quadros de uma tela sem dono. No faze
+    11/4 Fortress round 11 (conferido pelo analista: o Hotancold, com o GMZ vivo) a tela do
+    Hotancold mostrou o aparelho em 13 quadros (0,53 a 0,61) e o aviso em 15 nos 9 s finais, a do
+    GMZ nenhum, e as dos mortos nada. Em todos os lotes conferidos, só esse round muda."""
     start = max(start, hi - WATCHED_LOOK_S)
     tiles_of: dict[str, set[int]] = {}
     for tile, who in owners.items():
@@ -923,7 +936,19 @@ def _weak_defuser(alive: list[str], devices: list, owners: dict[int, str], start
     watched = sum(any(abs(t - s) <= WATCHED_NEAR_S + 1e-6 for s in mine)
                   for tile, ts in frames.items()
                   if tile in dead_tiles or (tile in owners and owners[tile] not in alive) for t in ts)
-    return holding[0] if watched >= DEVICE_MIN_FRAMES else None
+    if watched >= DEVICE_MIN_FRAMES:
+        return holding[0]
+    boxes: dict[int, set] = {}
+    for tf, tile, nota, *_ in prompts or []:
+        if start <= tf <= hi and nota >= plantprompt.KEEP:
+            boxes.setdefault(int(tile), set()).add(tf)
+    if any(boxes.get(tile) for w in alive if w != holding[0] for tile in tiles_of[w]):
+        return None                 # o aviso na tela de outro vivo
+    if any(len(ts) >= DEVICE_MIN_FRAMES for tile, ts in boxes.items() if tile not in owners):
+        return None                 # ... ou numa tela sem dono
+    near = sum(any(abs(t - s) <= WATCHED_NEAR_S + 1e-6 for s in mine)
+               for tile in tiles_of[holding[0]] for t in boxes.get(tile, ()))
+    return holding[0] if near >= WATCHED_MIN_FRAMES else None
 
 
 def device_seen(devices: list | None, lo: float, hi: float) -> bool:
@@ -947,7 +972,8 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
     (``owners_by_death``, no lugar de ``owners``) e quem já morreu sem a morte lida no feed.
     ``prompts``: os quadros com o aviso "(F) DEFUSE" (``ObjectiveTracker.prompts``, da 0.17.15; None
     nas leituras de antes): só dão o nome do plant nosso que a barra de cima deixou sem nome
-    (``prompt_planter``); nunca trocam um nome dado. ``cards``: o nick do card da direita na escolha
+    (``prompt_planter``) e o da desativação com o aparelho fraco sem os mortos vendo junto
+    (``_weak_defuser``); nunca trocam um nome dado. ``cards``: o nick do card da direita na escolha
     de operador de cada tela (``donocard.CardWatcher.reads``, da 0.17.15; None nas leituras de
     antes, e aí nada muda) e ``presence``: os quadros em que cada tela foi lida
     (``donocard.Presence``): o dono de cada tela é verificado em cada trecho dela
@@ -1010,13 +1036,13 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
         if icon is not None:
             defused = icon == OUR_DEFUSE
         if defused:
-            rk.objective = (_defuse_by(ev, rk, lo, hi, series, owners, names, devices), DEFUSE)
+            rk.objective = (_defuse_by(ev, rk, lo, hi, series, owners, names, devices, prompts), DEFUSE)
             if table is not None:
                 # (o aparelho de desativar: nos DEVICE_LOOK_S antes do fim da janela do round, ``hi``;
                 # as telas dos mortos: o ícone de cada tela desde DEATH_BEFORE antes de cada morte)
                 look = [hi - DEVICE_LOOK_S] + [fe.t - DEATH_BEFORE[0] for fe in rk.events if fe.kind == "morte"]
                 _checked(rk, ev.t_start, owners, table,
-                         lambda now: _defuse_by(ev, rk, lo, hi, series, now, names, devices),
+                         lambda now: _defuse_by(ev, rk, lo, hi, series, now, names, devices, prompts),
                          max(lo, min(look)), hi)
             continue
         if rec is not None:
@@ -1094,9 +1120,9 @@ def _checked(rk, t: float, owners: dict[int, str], table: list[dict], decide_wit
 
 
 def _defuse_by(ev, rk, lo: float, hi: float, series: dict, owners: dict[int, str], names: tuple[str, ...],
-               devices: list | None) -> str | None:
+               devices: list | None, prompts: list | None = None) -> str | None:
     """Quem desativou (``defuser``) no round ``ev`` (janela ``lo``-``hi``), com os donos de tela
-    ``owners``."""
+    ``owners`` (e os quadros com o aviso amarelo, ``prompts``)."""
     # telas com o dono morto no fim do round (pelo ícone): as de quem só assiste
     dead_tiles = {tile for tile, (ts, vs, found) in series.items()
                   if alive_at(ts, vs, found, lo, ev.t_start) is False
@@ -1116,7 +1142,7 @@ def _defuse_by(ev, rk, lo: float, hi: float, series: dict, owners: dict[int, str
         if len(feed_alive) == 1:
             alive = feed_alive
             dead_tiles -= {t for t, w in owners.items() if w in alive}
-    return defuser(alive, devices, owners, lo, hi, dead_tiles)
+    return defuser(alive, devices, owners, lo, hi, dead_tiles, prompts)
 
 
 def banner_objective(ev) -> str | None:

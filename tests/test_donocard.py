@@ -780,8 +780,11 @@ def test_grid_always_saves_the_line_crops(monkeypatch):
 
 def test_card_reaches_the_objective_through_the_replay():
     """JJ 12/11 Border round 3: o plant do Hotancold (tela 3, de 609 a 669,5 s). Com 3 leituras do
-    card do Kason nessa tela no trecho, gravadas no ``leituras.json.gz``, a refação deixa o plant sem
-    nome, com o motivo; os outros rounds ficam como estavam."""
+    card do Kason nessa tela e 3 do card do Hotancold na tela do Kason (4) no trecho, gravadas no
+    ``leituras.json.gz``, as duas telas ficam sem dono no trecho, sobram 2 vivos sem tela e a refação
+    deixa o plant sem nome, com o motivo; os outros rounds ficam como estavam. Só com a tela 3 sem
+    dono, as outras 4 tiram os outros 4 e o plant continua do Hotancold (a eliminação com a tela de
+    quem sobra não lida, SSG 7/31 Bank round 7)."""
     data = _jj_12_11()
 
     def objectives(d):
@@ -792,9 +795,11 @@ def test_card_reaches_the_objective_through_the_replay():
     assert before[("Border", 3)] == (("Hotancold", "plant"), "")
     data["kills"]["dono_card"] = _reads(3, "Kason", 3, 612.0, 626)
     data["kills"]["presenca"] = _presence_from_slots(data)
+    assert objectives(data) == before
+    data["kills"]["dono_card"] += _reads(4, "Hotancold", 3, 612.0, 626)
     after = objectives(data)
     assert after[("Border", 3)][0] == (None, "plant")
-    assert after[("Border", 3)][1] == "tela 3: dono não conferido — o card do trecho dá Kason, não Hotancold"
+    assert after[("Border", 3)][1] == "tela 4: dono não conferido — o card do trecho dá Hotancold, não Kason"
     assert {k: v for k, v in after.items() if k != ("Border", 3)} == {k: v for k, v in before.items()
                                                                        if k != ("Border", 3)}
 

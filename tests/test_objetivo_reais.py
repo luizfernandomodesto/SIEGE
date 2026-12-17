@@ -153,3 +153,38 @@ def test_a_plant_at_the_same_time_as_the_last_kill_gets_the_name_from_the_defuse
     without = dict(data, kills=dict(data["kills"], plant_aviso=[]))
     consulate = next(m for m in readings.replay(without) if m.name == "Consulate")
     assert consulate.rounds[8].kills.objective == (None, "plant")
+
+
+def test_the_planter_whose_screen_was_flickering_is_the_one_left_alive():
+    """SSG 7/31 Bank, conferido pelo analista: no round 7 o Hotancold plantou (perdido com
+    "FAILED TO PROTECT THE DEFUSER"). A tela dele (9) piscava e não foi lida de 32 s antes do plant
+    até o fim do round; na hora do plant os vivos eram o GMZ e ele, e a tela do GMZ (10) mostrava o
+    quadradinho no ícone de outro jogador sumindo no plant. Sobra o Hotancold, sem tela lida
+    (``objective._by_elimination``); até a 0.17.24 saía "?"."""
+    data = readings.load(CASES / "ssg_7_31.json.gz")
+    assert data["gabarito_objetivo"] == {"Bank": {"7": ["Hotancold", "plant"]}}
+    assert data["outros_rounds"] == "não conferidos" and "gabarito_kills" not in data
+    assert data["acertos"] == {"objetivo": 1} and check(data) == (1, [], [])
+    bank = next(m for m in readings.replay(data) if m.name == "Bank")
+    r7 = bank.rounds[6]
+    assert (r7.result, r7.kills.objective) == ("L", ("Hotancold", "plant"))
+    rec = next(o for o in data["kills"]["objetivo"] if bank.rounds[5].t_start < o["t"] < r7.t_start and o["apoio"] >= 20)
+    assert not rec["telas"].get("9", {}).get("quadros")          # a tela do Hotancold não foi lida
+    assert not [p for p in data["kills"]["presenca"] if p[0] == 9 and p[1] <= rec["t"] <= p[2]]
+
+
+def test_a_weak_defuse_with_the_yellow_prompt_on_the_same_screen():
+    """faze 11/4 Fortress, conferido pelo analista: no round 11 o Hotancold desativou, com o GMZ
+    vivo (dá para ver no replay do fim do round). Nenhuma tela mostrou o aparelho forte, e as dos
+    mortos não mostraram nada; nos 9 s finais a tela do Hotancold mostrou o aparelho fraco e o
+    aviso amarelo "(F)" nos mesmos segundos, e a do GMZ nenhum dos dois
+    (``objective._weak_defuser``). Sem o aviso fica "?", como até a 0.17.24."""
+    data = readings.load(CASES / "faze_11_4.json.gz")
+    assert data["gabarito_objetivo"] == {"Fortress": {"11": ["Hotancold", "defuse"]}}
+    assert data["outros_rounds"] == "não conferidos" and "gabarito_kills" not in data
+    assert data["acertos"] == {"objetivo": 1} and check(data) == (1, [], [])
+    fortress = next(m for m in readings.replay(data) if m.name == "Fortress")
+    assert (fortress.rounds[10].result, fortress.rounds[10].kills.objective) == ("W", ("Hotancold", "defuse"))
+    without = dict(data, kills=dict(data["kills"], plant_aviso=[]))
+    fortress = next(m for m in readings.replay(without) if m.name == "Fortress")
+    assert fortress.rounds[10].kills.objective == (None, "defuse")

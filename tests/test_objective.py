@@ -12,6 +12,7 @@ import pytest
 
 from r6rounds import killfeed as KF
 from r6rounds import objective as OBJ
+from r6rounds import plantprompt
 from r6rounds.banner import Reading
 from r6rounds.rounds import Detection, MatchMap, RoundEvent
 
@@ -465,9 +466,13 @@ def test_planter_by_elimination_among_the_alive():
         assert OBJ.planter(rec, owners, dead, KF.NAMES) == who
         # sem as mortes: sobram vivos demais sem o quadradinho em outro ícone
         assert OBJ.planter(rec, owners, set(), KF.NAMES) is None
-        # sem a tela de quem plantou, não dá para saber
+        # sem a tela de quem plantou (ela piscou ou sumiu da grade, SSG 7/31 Bank round 7): os outros
+        # vivos foram tirados pela tela deles, então foi ele
         unknown = {t: w for t, w in owners.items() if w != who}
-        assert OBJ.planter(rec, unknown, dead, KF.NAMES) is None
+        assert OBJ.planter(rec, unknown, dead, KF.NAMES) == who
+        # ... mas com mais um vivo sem tela, sobram 2: não dá para saber
+        other = next(w for w in KF.NAMES if w not in dead and w != who)
+        assert OBJ.planter(rec, {t: w for t, w in unknown.items() if w != other}, dead, KF.NAMES) is None
     # dois vivos com a tela em branco (o Kason vivo no WC Kafe round 2): não dá para saber
     assert OBJ.planter(WC_KAFE_R2, WC_OWNERS, {"Atom"}, KF.NAMES) is None
     # o quadradinho no ícone de outro que não some (na tela do Atom, vivo): não elimina ninguém
@@ -700,6 +705,59 @@ def test_defuse_seen_weak_by_the_one_alive_and_by_the_dead_watching():
     assert defused([(b + 10.0, k, s) for b, k, s in M80_LABS_R10], m80_dead) == (None, "defuse")
     # um só vivo: é ele, com ou sem o aparelho
     assert defused([], ("GMZ", "Hotancold", "Kason", "Spiritz")) == ("Atom", "defuse")
+
+
+# faze 11/4 Fortress round 11 (o Hotancold desativou, com o GMZ vivo): os quadros com o aparelho
+# (segundos antes do fim da janela do round, tela, nota) e com o aviso amarelo "(F)" (segundos, tela,
+# nota, cantos) nos 14 s finais. Telas: 1 GMZ, 2 Hotancold, 3 Kason, 4 Atom, 5 Spiritz
+FAZE_FORTRESS_R11 = [(13.0, 2, 0.636), (12.5, 2, 0.631), (12.0, 2, 0.635), (11.5, 1, 0.513), (11.5, 2, 0.641),
+                     (11.0, 1, 0.515), (10.5, 1, 0.501), (10.5, 2, 0.51), (10.0, 1, 0.5), (9.5, 1, 0.505),
+                     (8.0, 2, 0.543), (7.5, 2, 0.534), (7.0, 2, 0.542), (6.5, 2, 0.543), (6.0, 2, 0.566),
+                     (5.5, 2, 0.585), (5.0, 2, 0.554), (4.5, 2, 0.572), (4.0, 2, 0.598), (3.5, 2, 0.613),
+                     (3.0, 2, 0.571), (2.5, 2, 0.589), (2.0, 2, 0.587)]
+FAZE_FORTRESS_R11_PROMPTS = [(14.0, 2, 78, 4), (13.0, 2, 32, 2), (12.5, 2, 32, 2), (12.0, 2, 32, 2), (11.5, 2, 32, 2),
+                             (8.5, 2, 51, 3), (8.0, 2, 20, 2), (7.5, 2, 20, 2), (7.0, 2, 20, 2), (6.5, 2, 20, 2),
+                             (6.0, 2, 17, 2), (5.5, 2, 38, 2), (5.0, 2, 38, 2), (4.5, 2, 38, 2), (4.0, 2, 38, 2),
+                             (3.5, 2, 38, 2), (3.0, 2, 38, 2), (2.5, 2, 38, 2), (2.0, 2, 38, 2)]
+
+
+def test_defuse_seen_weak_with_the_yellow_prompt_on_the_same_screen():
+    """faze 11/4 Fortress round 11 (conferido pelo analista: o Hotancold): nenhuma tela com o
+    aparelho forte e as dos mortos sem ele (não assistiam o Hotancold). Nos 9 s finais a tela do
+    Hotancold mostrou o aparelho fraco em 13 quadros e o aviso amarelo "(F)" nos mesmos segundos; a
+    do GMZ, o outro vivo, nenhum dos dois. Vale o Hotancold (``objective._weak_defuser``), só com o
+    aviso na tela dele, perto dos quadros do aparelho, e em nenhuma tela de outro vivo."""
+    owners = {1: "GMZ", 2: "Hotancold", 3: "Kason", 4: "Atom", 5: "Spiritz"}
+    died = ("Atom", "Kason", "Spiritz")
+
+    def defused(frames, prompts, owners=owners):
+        ev = _round(11, 600.0, "W", "DEFUSER DISABLED")
+        ev.kills = KF.RoundKills(died=set(died))
+        hi = 600.0 + KF.END_PAD_S
+        OBJ.decide([MatchMap(1, [ev])], [], owners, KF.NAMES, [[hi - b, k, s] for b, k, s in frames],
+                   prompts=[[hi - b, k, n, c, 0.5, 0.68] for b, k, n, c in prompts])
+        return ev.kills.objective
+
+    assert defused(FAZE_FORTRESS_R11, FAZE_FORTRESS_R11_PROMPTS) == ("Hotancold", "defuse")
+    # sem o aviso (ou leitura de antes da 0.17.15), a nota baixa não basta
+    assert defused(FAZE_FORTRESS_R11, []) == (None, "defuse")
+    # o aviso só antes dos 9 s finais, ou em poucos quadros: não vale
+    assert defused(FAZE_FORTRESS_R11, [p for p in FAZE_FORTRESS_R11_PROMPTS if p[0] > 9.0]) == (None, "defuse")
+    few = [p for p in FAZE_FORTRESS_R11_PROMPTS if p[0] > 9.0 or p[0] <= 3.0]
+    assert defused(FAZE_FORTRESS_R11, few) == (None, "defuse")                       # 5 quadros
+    # o aviso também na tela do GMZ (vivo), ou numa tela sem dono: não dá para saber
+    gmz = [(5.0, 1, 20, 2)]
+    assert defused(FAZE_FORTRESS_R11, FAZE_FORTRESS_R11_PROMPTS + gmz) == (None, "defuse")
+    loose = [(5.0, 7, 20, 2), (4.5, 7, 20, 2)]
+    assert defused(FAZE_FORTRESS_R11, FAZE_FORTRESS_R11_PROMPTS + loose) == (None, "defuse")
+    # o aviso na tela dele, mas o aparelho do GMZ também nos 9 s finais: não dá para saber
+    assert defused(FAZE_FORTRESS_R11 + [(5.0, 1, 0.52), (4.5, 1, 0.53)], FAZE_FORTRESS_R11_PROMPTS) == (None, "defuse")
+    # a tela do GMZ (vivo) não é conhecida
+    assert defused(FAZE_FORTRESS_R11, FAZE_FORTRESS_R11_PROMPTS,
+                   {k: w for k, w in owners.items() if w != "GMZ"}) == (None, "defuse")
+    # abaixo de ``plantprompt.KEEP`` não conta (as leituras nem guardam)
+    weak = [(b, k, plantprompt.KEEP - 1, c) for b, k, _, c in FAZE_FORTRESS_R11_PROMPTS]
+    assert defused(FAZE_FORTRESS_R11, weak) == (None, "defuse")
 
 
 OWNER_STRIPS = Path(__file__).parent / "data" / "objetivo_dono_barras.npz"
@@ -941,11 +999,13 @@ def test_decide_keeps_a_player_read_dying_twice_alive_for_the_planter():
 def test_decide_keeps_a_player_read_dying_twice_alive_on_the_checked_screens():
     """O mesmo pelo caminho da verificação por trecho (``_checked``): a tela 5 sem dono na live
     ganha o Kason pelo card da escolha de operador, e o nome refeito com os donos do trecho também
-    conta o Kason como vivo."""
+    conta o Kason como vivo. Sem o card, o Kason já sai pela eliminação com a tela dele não lida
+    (a do Atom, o outro vivo, o tira: SSG 7/31 Bank round 7); com o card, o nome refeito pelo
+    trecho é o mesmo (sem motivo). Se o caminho do trecho tirasse o Kason dos vivos, o nome viraria
+    "?" com o motivo da tela 5."""
     t = CAG_LAIR_R7["t"]
     owners = {k: v for k, v in CAG_OWNERS.items() if v != "Kason"}
     presence = [[k, 0.0, 3000.0] for k in (0, 1, 2, 3, 5)]
-    assert _lair_r7_read_dying_twice(owners, cards=[], presence=presence) == ((None, "plant"), "")
+    assert _lair_r7_read_dying_twice(owners, cards=[], presence=presence) == (("Kason", "plant"), "")
     cards = [[t - 150.0 + k, 5, "Kason", 0.8, "Kason.100T", 626, 1] for k in range(3)]
-    assert _lair_r7_read_dying_twice(owners, cards=cards, presence=presence) == (
-        ("Kason", "plant"), "tela 5: dono Kason pelo card da escolha de operador")
+    assert _lair_r7_read_dying_twice(owners, cards=cards, presence=presence) == (("Kason", "plant"), "")
