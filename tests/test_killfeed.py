@@ -575,6 +575,103 @@ def test_the_crop_follows_a_tile_that_moved_but_not_a_jittering_box():
     assert other.rect == (648, 204, 624, 348) and "mudou_de_lugar" not in other.info()
 
 
+def test_before_the_feed_is_measured_the_crop_follows_a_box_of_another_size():
+    """ZAKKILLA 7/15: a grade de 5 telas apareceu aos 29,5 s e as caixas saíram 24 px abaixo do
+    lugar; 5 s depois a grade achou as certas, 3 delas com 4 a 8 px a mais de largura ou altura.
+    Só as 2 do mesmo tamanho iam junto, e as outras 3 mediam o feed na caixa errada (yb 66,75 e
+    80,75 nas telas de baixo, sem nenhuma linha lida numa delas). Antes da medida, a caixa de
+    outro tamanho também leva o recorte, se a tela andou inteira; depois da medida, não."""
+    seen = {(650, 204, 620, 348): (648, 180, 624, 350),      # as caixas do vídeo, aos 29,5 e 34,5 s
+            (332, 572, 620, 342): (330, 544, 624, 348),
+            (966, 572, 624, 342): (966, 542, 624, 350)}
+    for first, box in seen.items():
+        search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+        feed = search._feed(first, 29.5)
+        for i in range(KF.MOVE_FRAMES):
+            assert search._feed(box, 34.5 + i / 2) is feed
+        assert feed.rect == box and feed.first == first
+        assert feed.info()["mudou_de_lugar"] == [[35.5, *box]]
+        # com o feed já medido, a caixa de outro tamanho não leva o recorte (tiraria o feed do
+        # lugar medido); a do mesmo tamanho, sim, como sempre
+        search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+        feed = search._feed(first, 29.5)
+        feed.prof = KF.profiles()[0]
+        for i in range(2 * KF.MOVE_FRAMES):
+            search._feed(box, 34.5 + i / 2)
+        assert feed.rect == first and not feed.moves
+        x, y, w, h = first
+        for i in range(KF.MOVE_FRAMES):
+            search._feed((x, y - 24, w, h), 40 + i / 2)
+        assert feed.rect == (x, y - 24, w, h)
+        # fora da janela (LOOSE_FRAMES quadros desde que a tela apareceu ou mudou de lugar) ou
+        # depois de uma mudança pela regra solta, a caixa de outro tamanho fica como antes
+        for late in ({"seen": KF.LOOSE_FRAMES}, {"loose_moved": True}):
+            search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+            feed = search._feed(first, 29.5)
+            for k, v in late.items():
+                setattr(feed, k, v)
+            for i in range(2 * KF.MOVE_FRAMES):
+                search._feed(box, 34.5 + i / 2)
+            assert feed.rect == first
+    # o vídeo com o trecho começando aos 24,5 s (revisão): a caixa baixa dura 2 contas da grade, a
+    # 3ª sai fora de 16:9 e a certa só chega no 30º quadro; a decisão é do quadro em que ela aparece
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    feed = search._feed((332, 572, 620, 342), 24.5)
+    for i in range(19):
+        search._feed((332, 572, 620, 342), 25 + i / 2)
+    for i in range(10):
+        search._feed((332, 574, 620, 316), 34 + i / 2)
+    for i in range(KF.MOVE_FRAMES):
+        search._feed((330, 544, 624, 348), 39 + i / 2)
+    assert feed.seen == 32 and feed.rect == (330, 544, 624, 348) and feed.loose_moved
+    # a tela que apareceu antes da troca de arranjo e foi (pela regra de sempre) para a caixa
+    # baixa: a janela recomeça na mudança, e a caixa certa ainda vale
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    feed = search._feed((332, 548, 622, 344), 21.5)
+    for i in range(KF.MOVE_FRAMES):
+        search._feed((332, 572, 620, 342), 24.5 + i / 2)
+    assert feed.rect == (332, 572, 620, 342) and not feed.loose_moved
+    for i in range(20):
+        search._feed((332, 572, 620, 342), 26 + i / 2)
+    for i in range(KF.MOVE_FRAMES):
+        search._feed((330, 544, 624, 348), 39.5 + i / 2)
+    assert feed.rect == (330, 544, 624, 348) and feed.loose_moved
+    # uma vez só: depois de uma mudança pela regra solta, só a de sempre
+    for i in range(2 * KF.MOVE_FRAMES):
+        search._feed((332, 572, 620, 342), 50 + i / 2)
+    assert feed.rect == (330, 544, 624, 348)
+    # os quadros e as linhas recortados na caixa errada saem da medida e da leitura quando ela é
+    # trocada pela regra solta; numa mudança da regra de sempre, ficam
+    for box, kept in (((648, 180, 624, 350), False), ((650, 180, 620, 348), True)):
+        search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+        feed = search._feed((650, 204, 620, 348), 29.5)
+        feed.found, feed.right_lines, feed.buffer = [(80, 300, 560)] * 5, 5, [None]
+        for i in range(KF.MOVE_FRAMES):
+            search._feed(box, 34.5 + i / 2)
+        assert feed.rect == box and (feed.right_lines == 5) == kept
+        assert bool(feed.found) == kept and bool(feed.buffer) == kept
+    # a tela parada que perde uma faixa escura embaixo e depois em cima e do lado (revisão, quadros
+    # sintéticos): a caixa nova é menor, não é a primeira caixa errada
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    feed = search._feed((14, 182, 620, 338), 0.0)
+    for i in range(2 * KF.MOVE_FRAMES):
+        search._feed((14, 194, 612, 334), 10 + i / 2)
+    assert feed.rect == (14, 182, 620, 338) and not feed.moves
+    # uma borda só andando (a caixa crescendo ou encolhendo) ou o tamanho mudando mais do que
+    # MOVE_SIZE, ou mais da metade do que a tela andou: não é a tela inteira, nem antes da medida
+    for old, new in [((332, 572, 620, 342), (332, 548, 620, 366)),     # só a borda de cima
+                     ((332, 572, 620, 342), (330, 540, 624, 356)),     # alturas 342 -> 356 (+14)
+                     ((332, 572, 620, 342), (332, 564, 620, 350))]:    # andou 8 e 0: uma borda só
+        assert KF._shift(old, new, loose=True) is None
+    old = (332, 572, 620, 342)
+    assert KF._shift(old, (332, 562, 620, 348), loose=True) is None       # 10 e 4: a de baixo < MOVE_MIN
+    assert KF._shift(old, (332, 556, 620, 348), loose=True) is None       # 16 e 10: mudou 6 > 10/2
+    assert KF._shift(old, (332, 554, 620, 348), loose=True) == (0, -18)   # 18 e 12: mudou 6 = 12/2
+    assert KF._shift(old, (332, 554, 620, 348)) is None                   # depois da medida, não
+    assert KF._shift(old, (326, 554, 626, 348), loose=True) is None       # o outro lado andou 6
+    assert KF._shift(old, (332, 554, 616, 346), loose=True) is None       # caixa menor (620 -> 616)
+
+
 def test_box_jitter_seen_in_june_does_not_move_the_crop():
     """As variações da caixa nos trechos de junho (C9 6/29: a borda esquerda anda 8 px e a
     direita 2; a de baixo sobe 14; DZ 12/10: perde o topo) nunca são a tela inteira andando."""

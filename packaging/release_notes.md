@@ -1,5 +1,12 @@
 ## Novidades nesta versão
 
+- **Grade que aparece no meio da troca de arranjo (ZAKKILLA 7/15):** a grade de 5 telas apareceu aos 29,5 s e, nesse primeiro quadro, as caixas das telas saíram 24 px abaixo do lugar. 5 s depois o programa achou as caixas certas, mas 3 das 5 vieram 4 a 8 px maiores, e só as 2 do mesmo tamanho iam para o lugar novo.
+- As outras 3 ficavam com o recorte errado e o kill feed delas era medido fora do lugar: uma das telas de baixo não teve nenhuma linha lida na live inteira, e a do meio de cima leu nome em só 9% das linhas. O primeiro duelo dessa live saiu certo em só 4 dos 17 rounds; a conta nova sai quando ela for rodada de novo.
+- Agora, enquanto o kill feed de uma tela ainda não foi medido, ela pode mudar uma vez para uma caixa até 10 px maior, nos primeiros 40 quadros desde que apareceu (ou desde a última mudança), se andou inteira para um lado (as duas bordas juntas) e o outro lado ficou parado. No trecho que você mandou, as 5 telas vão para o lugar certo aos 35–40 s e o feed das de baixo fica medido na altura normal.
+- Os quadros vistos na caixa errada antes dessa mudança saem da medida. Esse conserto é na leitura do vídeo: só aparece rodando a live de novo. Depois de o feed ser medido, a regra é a de antes. As lives já lidas não mudam.
+
+### Versão 0.17.21
+
 - **Bans depois de um remake que refaz um round já jogado:** no DZ Acad 7/13, Chalet, o round 9 foi jogado, a partida foi recriada só com a 2ª metade e o jogo novo refez o round 9 (o "ROUND 3" dele). A fase de ban do começo do jogo novo agora termina no 1º banner do jogo novo, mesmo o de um round refeito.
 - Antes, ela ia até o round 10 e pegava a revelação do round 10 (DEIMOS | CLASH), achava que o jogo novo tinha refeito os bans e jogava fora a revelação do round 7 de antes do remake: "Nosso ATK 1" saía GLA (pelos ícones). Agora sai MONTAGNE, como no gabarito.
 - Só aparecia quando o banner do round 9 de antes do remake é lido (a leitura nova da parte 3 do kf_jun_nov leu; a antiga não). **Nenhuma célula saiu de certa para errada** em todos os lotes que você já rodou e nas partes 1, 2 e 3 do kf_jun_nov. **Prova cega:** nada mudou.

@@ -100,6 +100,20 @@ ASPECT, ASPECT_TOL = 16 / 9, 0.04   # tela da grade: 16:9 (caixa mais baixa = pe
 # detecção é outra coisa: a caixa cresce ou encolhe por um lado (até 14 px nos trechos de junho) e
 # volta, e aí o recorte continua o mesmo.
 MOVE_MIN, MOVE_SKEW, MOVE_FRAMES = 6, 3, 3
+# Antes de o feed ser medido nela (``_TileFeed.calibrate``), a caixa da tela ainda não é régua de
+# nada, e a primeira pode ter saído da conta da grade no meio da troca de arranjo: no ZAKKILLA 7/15,
+# a grade de 5 telas apareceu aos 29,5 s e as caixas saíram 24 px abaixo do lugar; 5 s depois a
+# grade achou as certas, mas 3 das 5 com 4 a 8 px a mais de largura ou altura, e só 2 telas foram
+# junto. As outras 3 mediram o feed na caixa errada (1 delas sem nenhuma linha lida na live inteira).
+# Então, antes da medida e nos primeiros LOOSE_FRAMES quadros da caixa (contados desde que a tela
+# apareceu ou desde a última mudança de lugar; a grade refaz as caixas a cada 10 quadros e uma das
+# contas pode sair fora de 16:9), mudou de lugar também a caixa um pouco maior: o lado que andou
+# andou inteiro (as duas bordas na mesma direção, cada uma por MOVE_MIN px ou mais, e o tamanho
+# mudando no máximo metade disso e no máximo MOVE_SIZE px), o outro lado ficou parado (cada borda
+# até MOVE_SKEW px) e a caixa nova não é menor (caixa menor é a tela perdendo uma faixa escura, não
+# a primeira caixa errada). Uma vez só por tela: uma caixa oscilando entre dois tamanhos deixaria a
+# medida misturada entre duas réguas. Os quadros e as linhas da caixa errada saem da leitura.
+MOVE_SIZE, LOOSE_FRAMES = 10, 40
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
 ROI = (0.45, 0.99, 0.14, 0.40)
@@ -488,23 +502,39 @@ class _TileFeed:
         self.top = 0
         self.active: list[dict] = []
         self.frames = 0
-        self.moving: tuple[tuple, int] | None = None     # (caixa nova, quadros seguidos nela)
+        # (caixa nova, quadros seguidos nela, vale a regra solta?)
+        self.moving: tuple[tuple, int, bool] | None = None
         self.moves: list[list] = []                      # [t, x, y, w, h] de cada mudança de lugar
+        self.seen = 0                   # quadros em que a caixa da tela foi achada (``follow``)
+        self.since = 0                  # ``seen`` na última mudança de lugar (0: desde que apareceu)
+        self.loose_moved = False        # já mudou de lugar pela regra solta (``LOOSE_FRAMES``)
 
     def follow(self, rect, t: float = 0.0) -> None:
         """A caixa achada para esta tela neste quadro: se a tela mudou de lugar (``MOVE_*``),
         o recorte passa para a caixa nova. O feed calibrado continua valendo: ele é medido
-        dentro da tela, e quem mudou de lugar foi a tela inteira."""
+        dentro da tela, e quem mudou de lugar foi a tela inteira. Antes da medida, logo depois
+        de a tela aparecer ou mudar de lugar, vale também a caixa um pouco maior (``LOOSE_FRAMES``),
+        decidido no quadro em que a caixa nova aparece."""
         rect = tuple(int(v) for v in rect)
-        if _shift(self.rect, rect) is None:
+        self.seen += 1
+        same = self.moving is not None and _same_box(self.moving[0], rect)
+        loose = self.prof is None and (self.moving[2] if same else
+                                       not self.loose_moved and self.seen - self.since <= LOOSE_FRAMES)
+        if _shift(self.rect, rect, loose=loose) is None:
             self.moving = None
             return
-        if self.moving is not None and _same_box(self.moving[0], rect):
-            self.moving = (self.moving[0], self.moving[1] + 1)
+        if same:
+            self.moving = (self.moving[0], self.moving[1] + 1, self.moving[2])
         else:
-            self.moving = (rect, 1)
+            self.moving = (rect, 1, loose)
         if self.moving[1] >= MOVE_FRAMES:
+            if _shift(self.rect, self.moving[0]) is None:
+                # só a regra solta aceitou: a caixa de antes estava errada, e os quadros e as
+                # linhas recortados nela (em outra régua) não entram na medida nem na leitura
+                self.found, self.right_lines, self.buffer = [], 0, []
+                self.loose_moved = True
             self.rect = self.moving[0]
+            self.since = self.seen
             self.moves.append([round(float(t), 2), *self.rect])
             self.moving = None
 
@@ -721,16 +751,32 @@ def _edges(old, new) -> tuple[int, int, int, int]:
     return X - x, X + W - x - w, Y - y, Y + H - y - h
 
 
-def _shift(old, new) -> tuple[int, int] | None:
+def _shift(old, new, loose: bool = False) -> tuple[int, int] | None:
     """(dx, dy) se a caixa ``new`` é a ``old`` inteira em outro lugar: 16:9, as quatro bordas
-    andando juntas (até MOVE_SKEW px de diferença) e por pelo menos MOVE_MIN px; None se não."""
+    andando juntas (até MOVE_SKEW px de diferença) e por pelo menos MOVE_MIN px; None se não.
+    ``loose`` (a tela ainda sem o feed medido, ``LOOSE_FRAMES``): também a caixa um pouco maior."""
     _, _, W, H = new
     if H <= 0 or abs(W / H - ASPECT) > ASPECT_TOL * ASPECT:
         return None
     dl, dr, dt, db = _edges(old, new)
-    if abs(dl - dr) > MOVE_SKEW or abs(dt - db) > MOVE_SKEW:
+    if abs(dl - dr) <= MOVE_SKEW and abs(dt - db) <= MOVE_SKEW:
+        return (dl, dt) if max(abs(dl), abs(dt)) >= MOVE_MIN else None
+    if not loose or W < old[2] - MOVE_SKEW or H < old[3] - MOVE_SKEW:
         return None
-    return (dl, dt) if max(abs(dl), abs(dt)) >= MOVE_MIN else None
+    moved = False
+    for a, b in ((dl, dr), (dt, db)):
+        if abs(a + b) / 2 < MOVE_MIN:
+            # esse lado não andou: cada borda fica no lugar
+            if max(abs(a), abs(b)) > MOVE_SKEW:
+                return None
+            continue
+        # esse lado andou: as duas bordas, na mesma direção, e o tamanho mudando no máximo metade
+        # do que elas andaram (uma borda só andando é a caixa crescendo ou encolhendo)
+        near = min(abs(a), abs(b))
+        if a * b <= 0 or near < MOVE_MIN or abs(a - b) > min(MOVE_SIZE, near / 2):
+            return None
+        moved = True
+    return (dl, dt) if moved else None
 
 
 # Letras grandes que a live escreve por cima da grade (o nome de cada jogador) penduradas na borda
