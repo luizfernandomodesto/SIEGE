@@ -1,6 +1,13 @@
 # R6 Rounds: regras do projeto
 
 - O analista escreve em português; responda em português.
+- **Memória do projeto** (pedido do analista, 17/12): o repositório privado
+  `luizfernandomodesto/siege-memoria` guarda os aprendizados, as tentativas que falharam, as
+  pendências, os números de cada versão e as ferramentas de conferência. No começo da sessão,
+  se ele não estiver na sessão, anexe com add_repo e leia o `README.md` dele; antes de mexer
+  numa área, leia o arquivo dela em `aprendizados/`. Depois de cada conserto, bateria
+  conferida ou decisão do analista, atualize a memória e envie direto na `main` dela.
+  Nada de dados da planilha vem de lá para cá (este repositório é público).
 - **Live que o analista diz que ficou perfeita vira teste.** Coloque o zip da
   pasta do vídeo em `tests/lives_reais` com:
 
