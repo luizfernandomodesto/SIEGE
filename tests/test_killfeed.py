@@ -869,3 +869,97 @@ def test_grid_lines_keep_their_crops_through_calibration(monkeypatch):
     crop = out[0].crops[0]
     assert crop.shape == (KF.ROW_H + 2 * KF.CROP_PAD, KF.CROP_LEFT + KF.CROP_RIGHT + 2 * KF.CROP_PAD)
     assert crop.max() == 255 and (crop == 20).any()
+
+
+def _scored(tile, t, killers=None, victims=None, n=4):
+    """Linha com as notas dadas: ``killers``/``victims`` = {nome: nota} (palavra inteira)."""
+    names = []
+    for w in KF.NAMES:
+        a = list(LOW)
+        if w in (victims or {}):
+            a[0], a[1] = victims[w], True
+        if w in (killers or {}):
+            a[2], a[3] = killers[w], True
+        names.append(tuple(a))
+    obs = [KF.Obs(t + 0.5 * i, 0, list(names), (0.2, False, 0.2, False)) for i in range(min(n, KF.KEEP_OBS))]
+    return KF.Line(tile, t, n, obs)
+
+
+def _calibration_live(weak=0.80, tiles=(1, 2, 3)):
+    """Fundo de uma live de grade: 12 kills de cada nome, vistas em todas as telas, a 0,92; na
+    tela 2 o Kason fica mais apagado (``weak``; a 0,80 ainda conta como visto nela, senão viraria o
+    dono da tela, ``you_owners``) e o GMZ quase igual aos outros (0,89)."""
+    lines, t = [], 0.0
+    for _ in range(12):
+        for w in KF.NAMES:
+            t += 10.0
+            for tile in tiles:
+                s = weak if (tile == 2 and w == "Kason") else 0.89 if (tile == 2 and w == "GMZ") else 0.92
+                lines.append(_scored(tile, t, killers={w: s}))
+    return lines
+
+
+def test_calibration_raises_on_one_tile_the_name_that_scores_low_there():
+    """Outlast 6/4: nas telas borradas o Kason pontuava pouco até nas linhas dele e era lido
+    "Atom". A calibração, aprendida na própria live, sobe o nome que fica bem abaixo dos outros
+    naquela tela (até CAL_MAX), igual como vítima e como quem matou; o resto não muda."""
+    lines = _calibration_live()
+    cal = KF.calibrate_names(lines)
+    ki, gi = KF.NAMES.index("Kason"), KF.NAMES.index("GMZ")
+    for ln, c in zip(lines, cal):
+        for o, oc in zip(ln.obs, c.obs):
+            for i, (a, b) in enumerate(zip(o.names, oc.names)):
+                up = KF.NAMECAL_MAX if (ln.tile == 2 and i == ki) else 0.0       # 0,12 abaixo: sobe 0,10
+                assert b[0] == pytest.approx(a[0] + up) and b[2] == pytest.approx(a[2] + up)
+                assert b[1] == a[1] and b[3] == a[3]
+    assert lines[0].obs[0].names[gi] == _calibration_live()[0].obs[0].names[gi]  # nada mexido no original
+    # 0,08 abaixo sobe 0,08; menos que CAL_DEAD (o GMZ, 0,03) não sobe
+    cal = KF.calibrate_names(_calibration_live(weak=0.84))
+    tile2 = [c for c in cal if c.tile == 2]
+    assert max(c.obs[0].names[ki][2] for c in tile2) == pytest.approx(0.92)
+    assert max(c.obs[0].names[gi][2] for c in tile2) == pytest.approx(0.89)
+    # poucas linhas na tela: não aprende nada
+    few = _calibration_live()[:KF.NAMECAL_MIN_LINES]
+    assert KF.calibrate_names(few) == few
+
+
+def test_calibration_leaves_the_tile_owner_name_alone(monkeypatch):
+    """O nome do dono da tela ('YOU') quase não aparece nela: a nota dele ali não diz nada."""
+    lines = _calibration_live()
+    monkeypatch.setattr(KF, "you_owners", lambda _lines: {2: "Kason"})
+    assert all(a.obs == b.obs for a, b in zip(lines, KF.calibrate_names(lines)))
+
+
+def test_calibration_only_changes_the_feed_lines_where_the_tiles_disagree():
+    """A nota calibrada só vale na linha que as telas leram com nomes diferentes: lá, a tela 2
+    (Kason apagado) passa a ler Kason, como a tela 1, e a maioria muda. Onde as telas concordam,
+    nada muda; e a calibração nunca apaga uma leitura nem inventa TK (SSG 6/16 parte 2 Border
+    round 1: o Kason subindo na tela 2 virava vítima da kill do Atom)."""
+    base = _calibration_live()
+
+    def run(extra):
+        lines = base + extra
+        old = [(e.kind, e.who) for e in KF.events(lines, owners={}) if e.t >= 2000]
+        new = [(e.kind, e.who) for e in KF.events(lines, owners={}, calibrated=KF.calibrate_names(lines)) if e.t >= 2000]
+        return old, new
+
+    blurry = {"Atom": 0.70, "Kason": 0.66}
+    # disputada: tela 1 lê Kason, telas 2 e 3 leem Atom; calibrada, a tela 2 lê Kason
+    disputed = [_scored(1, 2000.0, killers={"Kason": 0.90}), _scored(2, 2000.0, killers=blurry),
+                _scored(3, 2000.0, killers=blurry)]
+    assert run(disputed) == ([("kill", "Atom")], [("kill", "Kason")])
+    # as telas concordam (Atom nas duas): fica Atom
+    agreed = [_scored(2, 2000.0, killers=blurry), _scored(3, 2000.0, killers=blurry)]
+    assert run(agreed) == ([("kill", "Atom")], [("kill", "Atom")])
+    # a nota calibrada tiraria a folga de quem matou (Atom 0,70 x Kason 0,62+0,10): não apaga
+    close = {"Atom": 0.70, "Kason": 0.62}
+    keep = [_scored(1, 2000.0, killers={"Spiritz": 0.90}), _scored(2, 2000.0, killers=close),
+            _scored(3, 2000.0, killers=close)]
+    old, new = run(keep)
+    assert old == new
+    # nem põe o Kason de vítima numa linha em que um nosso (Atom) matou: seria um TK
+    tk = [_scored(1, 2000.0, killers={"Spiritz": 0.90}),
+          _scored(2, 2000.0, killers={"Atom": 0.80}, victims={"Kason": 0.68}),
+          _scored(3, 2000.0, killers={"Atom": 0.80})]
+    old, new = run(tk)
+    assert ("morte", "Kason") not in new and old == new

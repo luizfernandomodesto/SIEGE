@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Kill feed na grade de 5 telas: nomes calibrados na própria live.** Em live borrada, o nick de um jogador pode pontuar mais baixo numa tela do que nas outras (no Outlast 6/4, o Kason era lido "Atom" nas telas borradas). Agora o programa aprende, em cada live e em cada tela, quanto cada nome fica abaixo dos outros e compensa (no máximo 0,10).
+- A compensação só vale nas linhas do feed em que as telas leram nomes diferentes. Ela troca ou acrescenta um nome, mas nunca apaga uma leitura que havia e nunca cria um fogo amigo (TK) que as telas não leram. Onde as telas concordam, nada muda.
+- **Primeiro duelo:** 6 rounds de treino passaram de errado para certo (Outlast 6/4 Kafe r8, Chalet r9 e r10, Consulate r12; Packer 6/5 Border r10; SSG 6/16 parte 2 Bank r1).
+- **Nenhuma célula saiu de certa para errada** (W/L, placar, bans, kills, mortes, primeiro duelo e objetivo) em todos os lotes que você já rodou, inclusive na parte 1 do conjunto kf_jun_nov.
+- **Prova cega:** nenhuma célula com gabarito mudou (primeiro duelo 228 de 258, igual à 0.17.18). Mudaram 6 rounds sem gabarito: 1 com a conta do round agora fechando (OL 6/23 Kafe r2, que tinha 6 kills do time), 3 com a mesma conta e 2 só na hora de uma linha.
+- Live de uma tela só: nada muda.
+
+### Versão 0.17.18
+
 - **Recortes do kill feed guardados em toda live de grade:** o `kills_linhas.npz` (as linhas do feed recortadas) agora sai em toda live de 5 telas, e não só quando um jogador fica quase sem kill nem morte. É com ele que eu monto e confiro, sem o vídeo, a leitura nova dos nomes nas lives borradas (como Shopify 6/4 e Outlast 6/4). Cada live de grade fica uns 10 a 15 MB maior.
 - Nenhuma decisão muda: a análise é igual à da 0.17.17.
 

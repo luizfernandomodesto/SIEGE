@@ -30,7 +30,7 @@ As notas vão para ``leituras.json.gz`` (``"kills"``), para refazer a conta sem 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import replace, dataclass, field
 from pathlib import Path
 
 import cv2
@@ -1180,14 +1180,50 @@ def _by_consensus(labeled: list[tuple], owners: dict[int, str],
     return out
 
 
-def events(lines_: list[Line], owners: dict[int, str] | None = None) -> list[FeedEvent]:
+def _contested(lines_: list[Line], calibrated: list[Line], owners: dict[int, str]) -> dict[int, tuple]:
+    """Rótulos com a nota calibrada (``calibrate_names``), só nas linhas do feed em que as telas discordam:
+    linhas nascidas juntas, uma por tela, lidas com nomes diferentes (vítima ou quem matou)."""
+    idx = [i for i, ln in enumerate(lines_) if ln.seen >= MIN_OBS]
+    lab = {i: label(lines_[i], owners.get(lines_[i].tile)) for i in idx}
+    stub = [(lines_[i], None, None) for i in idx]
+    out = {}
+    for c in _born_together(stub):
+        rows = [idx[j] for j in c]
+        if len({lines_[i].tile for i in rows}) < len(rows):
+            continue
+        vs = {lab[i][0] for i in rows if lab[i][0] is not None}
+        ks = {lab[i][1] for i in rows if lab[i][1] is not None}
+        if len(vs) >= 2 or len(ks) >= 2:
+            for i in rows:
+                # a nota calibrada troca ou acrescenta um nome, nunca apaga uma leitura que havia
+                # (no Outlast 6/4 Consulate round 8, o GMZ subindo na tela 8 tirava a folga do
+                # Spiritz, e a kill dele, o primeiro duelo, sumia)
+                cv, ck, cvq, ckq = label(calibrated[i], owners.get(lines_[i].tile))
+                ov, ok_, ovq, okq = lab[i]
+                nv = cv is not None and cv != ov
+                nk = ck is not None and ck != ok_
+                # e não inventa TK: só põe um nome numa ponta vazia se a outra ponta não for nossa
+                # (no SSG 6/16 parte 2 Border round 1, o Kason subindo na tela 2 virava vítima
+                # da kill do Atom, e a kill dele sumia)
+                if nv and ov is None and (ck if nk else ok_) is not None:
+                    nv = False
+                if nk and ok_ is None and (cv if nv else ov) is not None:
+                    nk = False
+                if nv or nk:
+                    out[i] = (cv if nv else ov, ck if nk else ok_, cvq if nv else ovq, ckq if nk else okq)
+    return out
+
+
+def events(lines_: list[Line], owners: dict[int, str] | None = None,
+           calibrated: list[Line] | None = None) -> list[FeedEvent]:
     owners = you_owners(lines_) if owners is None else owners
+    redo = _contested(lines_, calibrated, owners) if calibrated is not None else {}
     labeled = []
     pairs: dict[int, tuple[str, str, tuple, tuple]] = {}      # linha nosso->nosso (``_teamkills``)
-    for ln in lines_:
+    for n, ln in enumerate(lines_):
         if ln.seen < MIN_OBS:
             continue
-        victim, killer, vq, kq = label(ln, owners.get(ln.tile))
+        victim, killer, vq, kq = redo[n] if n in redo else label(ln, owners.get(ln.tile))
         if victim is not None:
             if killer is not None and killer != victim:
                 pairs[len(labeled)] = (victim, killer, vq, kq)
@@ -1602,6 +1638,54 @@ def _eliminated_at_banner(rk: RoundKills, t_banner: float, reason: str) -> bool:
     return bool(deaths) and max(deaths) >= t_banner - LAST_DEATH_S
 
 
+# Calibração de cada nome em cada tela, aprendida na própria live (grade): o mesmo nick pode ficar
+# mais apagado numa tela que noutra (tela pequena, borrada, outra escala), e aí o molde dele pontua
+# pouco mesmo quando é ele, e perde para um nome parecido (Outlast 6/4: o Kason lido "Atom" nas
+# telas borradas). Por tela, a média das NAMECAL_TOP melhores notas de cada nome (as linhas em que é
+# ele de verdade) é comparada com a mediana dos 5: o nome que fica NAMECAL_DEAD ou mais abaixo dela
+# sobe a diferença, até NAMECAL_MAX (nunca desce). O nome do dono da tela ('YOU', ``you_owners``) não
+# é mexido nela. Só vale para a grade, e só nas linhas em que as telas discordam (``_contested``):
+# onde elas concordam, nada muda.
+NAMECAL_TOP = 10
+NAMECAL_MAX = 0.10
+NAMECAL_MIN_LINES = 60
+NAMECAL_DEAD = 0.05
+
+
+def calibrate_names(lines_: list[Line]) -> list[Line]:
+    owners = you_owners(lines_)
+    by: dict[int, list] = {}
+    for ln in lines_:
+        if ln.seen >= MIN_OBS and ln.obs:
+            v, _, k, _ = _line_scores(ln, owners.get(ln.tile))
+            by.setdefault(ln.tile, []).append(np.maximum(v, k))
+    shift: dict[int, np.ndarray] = {}
+    for tile, xs in by.items():
+        if len(xs) < NAMECAL_MIN_LINES:
+            continue
+        a = np.array(xs, dtype=np.float64)                          # (linhas, nome): a melhor das duas
+        top = np.sort(a, axis=0)[-NAMECAL_TOP:].mean(axis=0)              # (nome,)
+        s = np.median(top) - top
+        s = np.where(s >= NAMECAL_DEAD, np.minimum(s, NAMECAL_MAX), 0.0)
+        if tile in owners:
+            s[NAMES.index(owners[tile])] = 0.0
+        # o mesmo ajuste como vítima e como quem matou: a diferença entre as duas notas do nome não
+        # muda, e a janela lida dos dois jeitos (SAME_WINDOW, ``_scores``) continua sendo quem matou
+        shift[tile] = np.vstack([s, s])
+    if not shift:
+        return lines_
+    out = []
+    for ln in lines_:
+        s = shift.get(ln.tile)
+        if s is None:
+            out.append(ln)
+            continue
+        obs = [Obs(o.t, o.pos, [(v + s[0][i], vw, k + s[1][i], kw) for i, (v, vw, k, kw) in enumerate(o.names)], o.you)
+               for o in ln.obs]
+        out.append(replace(ln, obs=obs))
+    return out
+
+
 def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
            slots: list | None = None, single: bool = False, prompts: list | None = None,
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
@@ -1638,7 +1722,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     ``feedocr.their_teamkills``, só na live de uma tela só) não é kill nem morte nossa: o primeiro
     duelo continua a 1ª linha com um dos nossos, e o round em que ela veio antes de todas as nossas
     ganha o aviso (``RoundKills.their_teamkill``)."""
-    evs = events(lines_)
+    evs = events(lines_, calibrated=None if single else calibrate_names(lines_))
     missing = _start_missing(maps)
     for ev, lo, hi, quiet in _windows(maps):
         if single:
