@@ -493,6 +493,61 @@ def test_each_tile_keeps_one_crop_box():
     assert other.rect == (1284, 180, 626, 352) and len(search.feeds) == 2
 
 
+def _overlay_frame(letters=(slice(1014, 1042), slice(1100, 1300))):
+    """Quadro da grade de 4 telas: a tela de baixo à direita (836x468) e as letras grandes da
+    live penduradas na borda de baixo dela ("SPT", 28 fileiras abaixo da tela)."""
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[546:1014, 966:1802] = 120
+    frame[letters] = 255
+    return frame
+
+
+def test_overlay_letters_hanging_off_a_tile_are_trimmed():
+    """5F 6/3 Border (e M80 6/21, CAG 6/28, 5F 10/28 mapa 3), grade de 4 telas: as letras do nome
+    do jogador que a live escreve na borda da tela de baixo deixavam a caixa 836x496 (fora de
+    16:9), e o feed dessa tela nunca era lido. Sem as fileiras de letra (quase só fundo preto),
+    é a tela 836x468."""
+    frame = _overlay_frame()
+    assert KF._trim_overlay((966, 546, 836, 496), frame) == (966, 546, 836, 468)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    assert search._feed((966, 546, 836, 496), 0.0) is None            # sem o quadro, como antes
+    feed = search._feed((966, 546, 836, 496), 0.0, frame)
+    assert feed is not None and feed.rect == (966, 546, 836, 468)
+    assert search._feed((966, 546, 836, 496), 0.5, frame) is feed and len(search.feeds) == 1
+    # a caixa que já é 16:9 não muda
+    assert search._feed((118, 66, 836, 468), 0.0, frame).rect == (118, 66, 836, 468)
+    # letras em cima e à direita (a fileira de cima do 5F 6/3: "ATM" e "GMZ" atravessando o vão)
+    top = np.zeros((1080, 1920, 3), np.uint8)
+    top[66:534, 118:954] = 120
+    top[52:120, 900:1026] = 255
+    assert KF._trim_overlay((118, 52, 908, 482), top) == (118, 66, 836, 468)
+    # tela 4:3 sem borda escura e faixa clara larga demais para ser letra: continuam fora
+    tv = np.zeros((1080, 1920, 3), np.uint8)
+    tv[100:700, 100:900] = 120
+    assert KF._trim_overlay((100, 100, 800, 600), tv) is None
+    wide = _overlay_frame(letters=(slice(1014, 1042), slice(966, 1802)))
+    assert KF._trim_overlay((966, 546, 836, 496), wide) is None
+
+
+def test_a_one_second_flash_on_the_grid_is_not_the_opening():
+    """WC 7/1 Bank round 11: uma "kill do Spiritz" vista só 1 s (2 quadros) em 2 telas, 40 s antes
+    da kill do Hotancold (em 5 telas), dava "Spiritz OPK"; o gabarito é Hotancold OPK. Na grade,
+    evento só com linhas de MIN_OBS quadros não é o primeiro duelo se há outro (e ainda conta)."""
+    flash = [_line(t, 100.0, killer="Spiritz", n=KF.MIN_OBS) for t in (3, 4)]
+    real = [_line(t, 140.0, killer="Hotancold", n=11) for t in (1, 2, 3)]
+    match = MatchMap(1, [_round(1, 300.0)], name="Bank")
+    KF.decide([match], flash + real)
+    rk = match.rounds[0].kills
+    assert rk.opening == ("Hotancold", "OPK") and rk.kills == {"Spiritz": 1, "Hotancold": 1}
+    # sozinho no round, o relâmpago ainda é o primeiro duelo
+    assert KF.RoundKills({}, set(), KF.events(flash, owners={}, grid=True)).opening == ("Spiritz", "OPK")
+    # com uma linha mais longa no evento, não é relâmpago
+    mixed = [_line(3, 100.0, killer="Spiritz", n=KF.MIN_OBS), _line(4, 100.0, killer="Spiritz", n=5)]
+    assert KF.RoundKills({}, set(), KF.events(mixed + real, owners={}, grid=True)).opening == ("Spiritz", "OPK")
+    # fora da grade (a live de uma tela só, a linha do OCR com uma leitura): como sempre
+    assert KF.RoundKills({}, set(), KF.events(flash + real, owners={})).opening == ("Spiritz", "OPK")
+
+
 def test_the_crop_follows_a_tile_that_moved_but_not_a_jittering_box():
     """SSG 6/16 parte 1: depois do round 1 a grade subiu 24 px (de y 204 para 180). Com o
     recorte preso na primeira caixa, o feed saía do lugar calibrado: 97% dos nomes lidos no

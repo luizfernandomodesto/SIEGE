@@ -733,6 +733,42 @@ def _shift(old, new) -> tuple[int, int] | None:
     return (dl, dt) if max(abs(dl), abs(dt)) >= MOVE_MIN else None
 
 
+# Letras grandes que a live escreve por cima da grade (o nome de cada jogador) penduradas na borda
+# de uma tela deixam a caixa achada mais alta (ou mais larga) que 16:9, e a tela nunca era lida:
+# na grade de 4 telas do 5F 6/3, M80 6/21 e CAG 6/28, o "SPT" embaixo da tela de baixo à direita
+# (caixa 836x496, a tela é 836x468); no 5F 10/28 mapa 3, as duas telas de baixo. Fileira ou
+# coluna da borda com menos de OVERLAY_DIM clara (acima de OVERLAY_DARK) é letra, não tela.
+OVERLAY_DIM = 0.5
+OVERLAY_DARK = 28                 # o preto do fundo da grade (``layout.DARK``)
+
+
+def _trim_overlay(rect, frame) -> tuple[int, int, int, int] | None:
+    """A caixa fora de 16:9 sem as fileiras e colunas das bordas que são quase só fundo preto
+    (as letras da live), se o que sobra é 16:9; None se não (nem o quadro)."""
+    if frame is None:
+        return None
+    x, y, w, h = (max(0, int(v)) for v in rect)
+    tile = frame[y:y + h, x:x + w]
+    if tile.size == 0:
+        return None
+    gray = cv2.cvtColor(tile, cv2.COLOR_BGR2GRAY) if tile.ndim == 3 else tile
+    bright = gray > OVERLAY_DARK
+    rows, cols = bright.mean(axis=1), bright.mean(axis=0)
+    top, bot, left, right = 0, len(rows), 0, len(cols)
+    while top < bot and rows[top] < OVERLAY_DIM:
+        top += 1
+    while bot > top and rows[bot - 1] < OVERLAY_DIM:
+        bot -= 1
+    while left < right and cols[left] < OVERLAY_DIM:
+        left += 1
+    while right > left and cols[right - 1] < OVERLAY_DIM:
+        right -= 1
+    W, H = right - left, bot - top
+    if H <= 0 or (W, H) == (tile.shape[1], tile.shape[0]) or abs(W / H - ASPECT) > ASPECT_TOL * ASPECT:
+        return None
+    return x + left, y + top, W, H
+
+
 def _same_box(a, b) -> bool:
     return max(abs(d) for d in _edges(a, b)) <= MOVE_SKEW
 
@@ -779,18 +815,25 @@ class KillFeedSearch:
         self.frame_w = 0
         self.objective = ObjectiveTracker()
 
-    def _feed(self, rect, t: float = 0.0) -> _TileFeed | None:
+    def _feed(self, rect, t: float = 0.0, frame=None) -> _TileFeed | None:
         """A tela (posição na grade) dessa caixa. A caixa achada no quadro varia uns
         pixels (e às vezes perde o topo escuro); o recorte é sempre o da primeira caixa
         16:9 da tela, senão a linha do feed muda de lugar dentro do recorte. Só quando a
-        tela inteira muda de lugar (``_TileFeed.follow``) o recorte vai junto."""
+        tela inteira muda de lugar (``_TileFeed.follow``) o recorte vai junto. Caixa fora
+        de 16:9 com letras da live na borda: vale a tela sem as letras (``_trim_overlay``,
+        no quadro ``frame``); a caixa que já era 16:9 não muda."""
         best = max(self.feeds, key=lambda f: _iou(f.rect, rect), default=None)
         if best is not None and _iou(best.rect, rect) >= 0.8:
             best.follow(rect, t)
             return best
         x, y, w, h = rect
         if h <= 0 or abs(w / h - ASPECT) > ASPECT_TOL * ASPECT:
-            return None
+            rect = _trim_overlay(rect, frame)
+            if rect is None:
+                return None
+            best = max(self.feeds, key=lambda f: _iou(f.rect, rect), default=None)
+            if best is not None and _iou(best.rect, rect) >= 0.8:
+                return best
         feed = _TileFeed(len(self.feeds), rect, self.lines)
         self.feeds.append(feed)
         return feed
@@ -880,7 +923,7 @@ class KillFeedSearch:
                         self.frame_w = frame.shape[1]
                     seen = []
                     for tile in tracker.update(frame):
-                        feed = self._feed(tile.rect, t)
+                        feed = self._feed(tile.rect, t, frame)
                         if feed is None:
                             continue
                         x, y, w, h = feed.rect
@@ -1018,6 +1061,9 @@ class FeedEvent:
     order_only: bool = field(default=False, compare=False)
     # live de uma tela só: morte lida sem o nick de quem matou (``feedocr.FeedText.bare``)
     bare: bool = field(default=False, compare=False)
+    # grade: todas as linhas do evento vistas só MIN_OBS vezes (um relâmpago de 1 s na tela; a
+    # linha de verdade fica uns 5 s): não vira o primeiro duelo (``RoundKills.first_event``)
+    short: bool = field(default=False, compare=False)
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -1215,7 +1261,7 @@ def _contested(lines_: list[Line], calibrated: list[Line], owners: dict[int, str
 
 
 def events(lines_: list[Line], owners: dict[int, str] | None = None,
-           calibrated: list[Line] | None = None) -> list[FeedEvent]:
+           calibrated: list[Line] | None = None, grid: bool = False) -> list[FeedEvent]:
     owners = you_owners(lines_) if owners is None else owners
     redo = _contested(lines_, calibrated, owners) if calibrated is not None else {}
     labeled = []
@@ -1262,7 +1308,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
                 order[ln.tile] = min(order.get(ln.tile, key), key)
             out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per), order,
-                                 bare=kind == "morte" and all(ln.bare for ln, _ in g)))
+                                 bare=kind == "morte" and all(ln.bare for ln, _ in g),
+                                 short=grid and all(ln.seen <= MIN_OBS for ln, _ in g)))
             accepted += [ln for ln, _ in g]
     out += _order_only(pending, accepted)
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
@@ -1351,10 +1398,15 @@ class RoundKills:
         return OPENING_NAMES.get(first.who, first.who), (OPK if first.kind == "kill" else OPD)
 
     def first_event(self) -> FeedEvent | None:
-        """A linha do feed que dá o primeiro duelo (``opening``)."""
+        """A linha do feed que dá o primeiro duelo (``opening``). Um relâmpago (``FeedEvent.short``:
+        na grade, as linhas do evento vistas só 1 s) não é o primeiro duelo se o round tem outro
+        evento: no WC 7/1 Bank round 11, uma "kill do Spiritz" lida 1 s em 2 telas, 40 s antes da
+        kill do Hotancold (lida em 5 telas), dava "Spiritz OPK". Ela continua contando como kill."""
         evs = sorted(self.events + self.order_only, key=lambda e: (e.t, e.kind, e.who))
         if not evs:
             return None
+        if any(not e.short for e in evs):
+            evs = [e for e in evs if not e.short]
         near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
         return next((a for i, a in enumerate(near)
                      if all(_came_first(a, b) is not False if j > i else _came_first(a, b) is True
@@ -1722,7 +1774,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     ``feedocr.their_teamkills``, só na live de uma tela só) não é kill nem morte nossa: o primeiro
     duelo continua a 1ª linha com um dos nossos, e o round em que ela veio antes de todas as nossas
     ganha o aviso (``RoundKills.their_teamkill``)."""
-    evs = events(lines_, calibrated=None if single else calibrate_names(lines_))
+    evs = events(lines_, calibrated=None if single else calibrate_names(lines_), grid=not single)
     missing = _start_missing(maps)
     for ev, lo, hi, quiet in _windows(maps):
         if single:

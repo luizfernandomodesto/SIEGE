@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Grade de 4 telas com as letras da live (o nome do jogador escrito grande na borda da tela):** as letras penduradas embaixo (ou em cima) de uma tela deixavam a caixa dela fora de 16:9, e o kill feed dessa tela nunca era lido. Agora o programa tira as fileiras de letra e lê a tela.
+- Isso acontecia em pelo menos 9 lives de junho com 4 telas (5F 6/3, Packer 6/1, M80 6/21, CAG 6/28, SSG 6/3, DZ 6/8, 5F 6/8, WC 6/14, CAG 6/14) e no mapa 3 do 5F 10/28.
+- Esse conserto é na leitura do vídeo: só aparece rodando a live de novo. A caixa que já era 16:9 não muda, então as lives de 5 telas e de uma tela só são lidas igual.
+- **Primeiro duelo (grade):** uma linha que aparece só 1 segundo na tela (um "relâmpago"; a linha de verdade fica uns 5 s) não vira o primeiro duelo quando o round tem outra kill ou morte. Ela continua contando como kill ou morte. WC 7/1 Bank round 11: antes "Spiritz OPK" (uma linha de 1 s, 40 s antes), agora "Hotancold OPK", como no gabarito.
+- **Nenhuma célula saiu de certa para errada** em todos os lotes que você já rodou (inclusive as partes 1 e 2 do kf_jun_nov). Só mudou o WC 7/1 Bank r11. **Prova cega:** nada mudou.
+- Live de uma tela só: nada muda.
+
+### Versão 0.17.19
+
 - **Kill feed na grade de 5 telas: nomes calibrados na própria live.** Em live borrada, o nick de um jogador pode pontuar mais baixo numa tela do que nas outras (no Outlast 6/4, o Kason era lido "Atom" nas telas borradas). Agora o programa aprende, em cada live e em cada tela, quanto cada nome fica abaixo dos outros e compensa (no máximo 0,10).
 - A compensação só vale nas linhas do feed em que as telas leram nomes diferentes. Ela troca ou acrescenta um nome, mas nunca apaga uma leitura que havia e nunca cria um fogo amigo (TK) que as telas não leram. Onde as telas concordam, nada muda.
 - **Primeiro duelo:** 6 rounds de treino passaram de errado para certo (Outlast 6/4 Kafe r8, Chalet r9 e r10, Consulate r12; Packer 6/5 Border r10; SSG 6/16 parte 2 Bank r1).
