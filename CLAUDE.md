@@ -53,6 +53,12 @@
   --ffmpeg-location . --js-runtimes deno:deno.exe --remux-video mp4 --download-sections
   "*<início>-<fim>" -P "~/Downloads" -o "<nome>.%(ext)s" --cookies-from-browser firefox
   "https://www.youtube.com/watch?v=<id>"`.
+- **Lista para rodar é sempre planilha** (pedido do analista, 17/12): um .xlsx por
+  conjunto, com o nome do conjunto, no formato das listas anteriores: aba
+  "(Scrim) Homepage", sem cabeçalho, uma linha por mapa com A data (mm/dd/yy),
+  B adversário, C mapa, G o texto "Link" com o link do vídeo no começo do mapa e
+  H "treino" ou "cega". Os vídeos vão na ordem das subpastas de 4. Link só de onde o
+  analista mandou (nunca os links da planilha de gabaritos).
 - Enviar ao GitHub com uma rodada do CI em andamento não a cancela (desde a 0.17.17): a
   nova espera ela terminar. Mas não envie de novo enquanto uma já espera: das que esperam,
   só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
