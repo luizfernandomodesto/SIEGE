@@ -721,10 +721,12 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
         if "dono_card" in data:
             log(f"  Dono das telas pelo card da escolha de operador: {donocard.summary(search.cards)}")
+        # os recortes das linhas vão sempre para o kills_linhas.npz (desde a 0.17.18; antes, só com
+        # um jogador quase sem kill nem morte): com eles, uma leitura nova dos nomes (nick fora do
+        # molde, live borrada) é montada e conferida sem o vídeo
+        crops = line_crops(search)
         silent = silent_players(maps)
         if silent:
-            # nick fora do molde (outra tag?): os recortes das linhas servem para aprender o nick novo
-            crops = line_crops(search)
             stats.kills_note = silent_text(silent)
             data["aviso"] = stats.kills_note
             log(f"Kill feed: aviso: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")

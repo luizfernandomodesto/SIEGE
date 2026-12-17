@@ -828,8 +828,8 @@ def test_conferred_kills_lives_have_no_silent_player():
 
 
 def test_grid_lines_are_cropped_from_the_read_region():
-    """Na grade, cada linha também vai recortada (da região lida, do mesmo tamanho em toda tela),
-    para o kills_linhas.npz quando algum jogador sai quase sem kill nem morte."""
+    """Na grade, cada linha também vai recortada (da região lida, do mesmo tamanho em toda tela)
+    para o kills_linhas.npz."""
     roi = np.zeros((92, 338), np.uint8)
     roi[40:60, 50:300] = np.arange(250, dtype=np.uint8)[None, :]
     feed = KF._TileFeed(0, (0, 0, 626, 352), [])

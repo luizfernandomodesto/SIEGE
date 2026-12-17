@@ -1,5 +1,10 @@
 ## Novidades nesta versão
 
+- **Recortes do kill feed guardados em toda live de grade:** o `kills_linhas.npz` (as linhas do feed recortadas) agora sai em toda live de 5 telas, e não só quando um jogador fica quase sem kill nem morte. É com ele que eu monto e confiro, sem o vídeo, a leitura nova dos nomes nas lives borradas (como Shopify 6/4 e Outlast 6/4). Cada live de grade fica uns 10 a 15 MB maior.
+- Nenhuma decisão muda: a análise é igual à da 0.17.17.
+
+### Versão 0.17.17
+
 - **Leitura do kill feed mais leve, com o mesmo resultado:** duas contas do programa trocadas por outras exatas e mais rápidas (o menor/maior canal de cor de cada pixel e a comparação dos nicks na live de uma tela só). Nenhuma decisão muda: conferido round a round em todas as lives com gabarito.
 - **Registro com o tempo de cada etapa:** o `registro.txt` ganha a linha "etapas (leitura do vídeo)": quanto cada etapa levou, se o vídeo foi lido pela placa de vídeo (GPU) ou pelo processador, a espera por quadro e a CPU. Continue mandando o `registro.txt` com as subpastas: é com ele que dá para ver onde o tempo vai no seu PC.
 - **Versões novas saem mais rápido:** os testes do GitHub rodam em mais máquinas ao mesmo tempo (a publicação deve levar perto de metade do tempo de antes), e 2 testes que não rodavam lá passaram a rodar.

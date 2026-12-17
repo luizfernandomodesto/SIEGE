@@ -707,10 +707,11 @@ def test_readings_replay_passes_cards_and_presence(monkeypatch):
 
 
 
-def _decide_calls(monkeypatch, data: dict, single: bool) -> tuple[tuple, tuple]:
+def _decide_calls(monkeypatch, data: dict, single: bool) -> tuple[tuple, tuple, object]:
     """Os argumentos com que a análise (``analyze.read_kills``, com a passada do vídeo trocada pelo
     que ela gravaria: ``data["kills"]``) e a refação (``readings.replay(data)``) chamam o
-    ``KF.decide``, fora as linhas do feed (que a refação refaz das gravadas)."""
+    ``KF.decide``, fora as linhas do feed (que a refação refaz das gravadas); mais o ``ScanStats``
+    da análise (com as leituras que ela gravaria)."""
     from r6rounds import analyze, feedocr, replaycard, tabkd
     from r6rounds.video import VideoSource
 
@@ -744,7 +745,7 @@ def _decide_calls(monkeypatch, data: dict, single: bool) -> tuple[tuple, tuple]:
     stats = analyze.ScanStats(readings={})
     analyze.read_kills(VideoSource(path=Path("x.mp4"), title="x"), analyze.Options(), maps, stats,
                        log=lambda *_: None, reader=object())
-    return calls.pop(), replayed
+    return calls.pop(), replayed, stats
 
 
 def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
@@ -756,13 +757,25 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     data["kills"]["plant_aviso"] = [[612.0, 3, 0.9, 4, 0.5, 0.7]]
     data["kills"]["dono_card"] = _reads(3, "Kason", 3, 612.0, 626)
     data["kills"]["presenca"] = _presence_from_slots(data)
-    analysis, replayed = _decide_calls(monkeypatch, data, single=False)
+    analysis, replayed, _ = _decide_calls(monkeypatch, data, single=False)
     k = data["kills"]
     assert analysis == replayed == ((k["objetivo"], k["desarme"], k["dono"]),
                                     {"prompts": k["plant_aviso"], "cards": k["dono_card"], "presence": k["presenca"]})
     data["kills"]["ocr"] = [[0, 1, "Brask.XY Rivo.XY", 0.7]]
-    analysis, replayed = _decide_calls(monkeypatch, data, single=True)
+    analysis, replayed, _ = _decide_calls(monkeypatch, data, single=True)
     assert analysis == replayed == ((), {"single": True, "their_tk": [(612.0, 1)]})
+
+
+def test_grid_always_saves_the_line_crops(monkeypatch):
+    """Na grade, os recortes das linhas vão para o kills_linhas.npz mesmo sem nenhum jogador quase
+    sem kill nem morte (desde a 0.17.18): é com eles que uma leitura nova dos nomes (live borrada,
+    nick novo) é montada e conferida sem o vídeo. O aviso da janela continua só com o jogador calado."""
+    from r6rounds.readings import KILL_CROPS_KEY
+
+    data = _jj_12_11()
+    _, _, stats = _decide_calls(monkeypatch, data, single=False)
+    assert stats.readings[KILL_CROPS_KEY] == {"recortes": []}
+    assert "aviso" not in stats.readings["kills"] and not stats.kills_note
 
 
 def test_card_reaches_the_objective_through_the_replay():

@@ -85,8 +85,9 @@ CROP_OBS_LATE = (5, 7, 9)
 BAR = (0.22, 0.78, 0.0, 0.16)
 # Jogador do nosso time quase sem kill nem morte lida num mapa: nas lives conferidas, o menor é 8
 # kills+mortes num mapa (no gabarito de kills, 7). Quase nada = o nick dele no feed não bate com o
-# molde, que tem a tag (em maio: Hotancold.M80 e Kason.SSG, e os moldes são do .100T). Aí as linhas
-# do feed vão recortadas para o kills_linhas.npz também nas lives em grade (``silent_players``).
+# molde, que tem a tag (em maio: Hotancold.M80 e Kason.SSG, e os moldes são do .100T): a janela
+# avisa (``silent_players``). As linhas do feed da grade vão sempre recortadas para o
+# kills_linhas.npz (desde a 0.17.18), para aprender o nick novo ou a live borrada sem o vídeo.
 SILENT_MIN_ROUNDS = 8         # rounds com os kills lidos no mapa
 SILENT_MAX = 2                # kills + mortes lidas até isso: quase nada
 ASPECT, ASPECT_TOL = 16 / 9, 0.04   # tela da grade: 16:9 (caixa mais baixa = perdeu um pedaço)
@@ -893,8 +894,7 @@ class KillFeedSearch:
                             continue
                         roi, x0, y0, f, full = got
                         # recorte de cada linha: em resolução cheia na tela cheia (com a barra de
-                        # cima); na grade, da própria região lida (do mesmo tamanho em toda tela),
-                        # que só é gravado se algum jogador sair quase sem kill nem morte
+                        # cima); na grade, da própria região lida (do mesmo tamanho em toda tela)
                         native = ((full, f, bar_crop(frame[y:y + h, x:x + w])) if f < NATIVE_MAX_F
                                   else (roi, 1.0, None))
                         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
