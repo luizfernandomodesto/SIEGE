@@ -57,8 +57,11 @@
   conjunto, com o nome do conjunto, no formato das listas anteriores: aba
   "(Scrim) Homepage", sem cabeçalho, uma linha por mapa com A data (mm/dd/yy),
   B adversário, C mapa, G o texto "Link" com o link do vídeo no começo do mapa e
-  H "treino" ou "cega". Os vídeos vão na ordem das subpastas de 4. Link só de onde o
-  analista mandou (nunca os links da planilha de gabaritos).
+  H "treino" ou "cega". Os vídeos vão na ordem das subpastas de 4. Os links saem da
+  coluna VOD LINK da aba "(Scrim) Homepage" da planilha de gabaritos, na versão do dia
+  baixada pelo link que ele passa no chat (pedido do analista, 17/12), escritos como
+  `https://www.youtube.com/watch?v=<id>&t=<segundos>s`; o link e o id da planilha nunca
+  entram na lista nem no repositório.
 - **Pedido de bolas laranjas é sempre planilha** (pedido do analista, 17/12): um .xlsx no
   formato do que foi mandado para as 2 partes do resto. Aba "Bola laranja", uma linha por
   round com a bola laranja (Obj "CONFERIR": o programa tem plant/desativação e o gabarito
