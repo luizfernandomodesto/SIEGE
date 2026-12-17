@@ -47,6 +47,12 @@
   acertou o Clubhouse round 5 dele foi feito e conferido em lives de treino.)
 - **Pergunta sobre um round específico vai com o link** (pedido do analista): o link do
   vídeo no YouTube no ponto do round, `https://www.youtube.com/watch?v=<id>&t=<segundos>s`.
+- **Pedido de trecho de vídeo vai com o comando do cmd para baixar** (pedido do analista):
+  um bloco com `cd /d "%LOCALAPPDATA%\Programs\R6 Rounds\_internal\tools"` e, para cada
+  trecho, um bloco com `yt-dlp.exe -f "bv*/b" -S "res:1080,fps:30,vcodec:h264"
+  --ffmpeg-location . --js-runtimes deno:deno.exe --remux-video mp4 --download-sections
+  "*<início>-<fim>" -P "~/Downloads" -o "<nome>.%(ext)s" --cookies-from-browser firefox
+  "https://www.youtube.com/watch?v=<id>"`.
 - Enviar ao GitHub com uma rodada do CI em andamento não a cancela (desde a 0.17.17): a
   nova espera ela terminar. Mas não envie de novo enquanto uma já espera: das que esperam,
   só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
