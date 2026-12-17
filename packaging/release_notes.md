@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **Janela:** saíram os textos entre parênteses do nome do conjunto ("obrigatório; …"), da caixinha de kills ("baixa o vídeo em 1080…") e de Abrir planilha geral ("todos os vídeos do conjunto…"), e saiu o botão Copiar planilha geral. O botão Tirar de cada gabarito fica alinhado no alto da linha.
+- **Resumo ao lado de Abrir planilha geral:** quantos vídeos estão na fila, quantos já foram analisados (e quantos mapas eles têm), quantos estão na espera e quantos deram erro. Os mapas dos vídeos na espera só são conhecidos depois de analisados.
+- Ao lado, para cada coluna conferida (W/L, Placar, Bans, Kills, OP e Obj), quantos mapas saíram ✔ certos e ✘ errados; no Obj, também quantos têm ● bola laranja. Passando o mouse no título da coluna aparece a conta, com os mapas sem gabarito.
+- **Tela que pisca (5F 7/7 Bank r3, WC 7/1 Fortress r8):** a transmissão do Hotancold no Discord alternava 4 quadros de imagem e 2 pretos, e a leitura de 1 a cada 30 quadros caía sempre no preto. A tela sumia da grade por até 1,5 min, com as kills, as mortes e o plant dele.
+- Agora, quando uma tela da grade fica preta, o programa olha também o quadro 0,04 s depois; se ali tem imagem, lê esse. No trecho do 5F 7/7 Bank r3 que você mandou, a tela do Hotancold não some mais e o plant sai com o nome dele. Esse conserto é na leitura do vídeo: só aparece rodando a live de novo.
+- A segunda olhada só gasta tempo enquanto a tela pisca (num Lair de 20 min com 5 telas, 6% a mais de CPU e o mesmo tempo no relógio). Tela preta de verdade (câmera desligada) é olhada de novo cada vez mais espaçado, de 30 s até 4 min. Live de uma tela só: nada muda.
+- **Nenhum round mudou** em todos os lotes que você já rodou (inclusive as partes 1 e 2 do resto), porque a correção só aparece lendo o vídeo de novo. **Prova cega:** nada mudou.
+
+### Versão 0.17.22
+
 - **Grade que aparece no meio da troca de arranjo (ZAKKILLA 7/15):** a grade de 5 telas apareceu aos 29,5 s e, nesse primeiro quadro, as caixas das telas saíram 24 px abaixo do lugar. 5 s depois o programa achou as caixas certas, mas 3 das 5 vieram 4 a 8 px maiores, e só as 2 do mesmo tamanho iam para o lugar novo.
 - As outras 3 ficavam com o recorte errado e o kill feed delas era medido fora do lugar: uma das telas de baixo não teve nenhuma linha lida na live inteira, e a do meio de cima leu nome em só 9% das linhas. O primeiro duelo dessa live saiu certo em só 4 dos 17 rounds; a conta nova sai quando ela for rodada de novo.
 - Agora, enquanto o kill feed de uma tela ainda não foi medido, ela pode mudar uma vez para uma caixa até 10 px maior, nos primeiros 40 quadros desde que apareceu (ou desde a última mudança), se andou inteira para um lado (as duas bordas juntas) e o outro lado ficou parado. No trecho que você mandou, as 5 telas vão para o lugar certo aos 35–40 s e o feed das de baixo fica medido na altura normal.

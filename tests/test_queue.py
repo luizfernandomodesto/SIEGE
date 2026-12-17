@@ -830,8 +830,7 @@ def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
     """Com as 6 colunas de conferência (W/L, Placar, Bans, Kills, OP, Obj) e um título comprido
     ("Mapa 1 (Nighthaven Labs) - remake"), a janela na largura mínima (900) cortava a coluna do OP
     e a do Obj: a do Placar, nova na 0.17.11, empurrava as duas para fora do quadro. As folgas
-    entre as colunas encolhem quando a tabelinha não cabe, e voltam quando a janela alarga. O
-    aviso do "Copiar planilha geral" diz quantas colunas a planilha tem agora (23, não 21)."""
+    entre as colunas encolhem quando a tabelinha não cabe, e voltam quando a janela alarga."""
     tk = pytest.importorskip("tkinter")
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.chdir(tmp_path)
@@ -843,7 +842,6 @@ def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
     from r6rounds import answers as A
     from r6rounds import gui
     from r6rounds.killfeed import RoundKills
-    from r6rounds.report import WL_COLUMNS, write_outputs
     from r6rounds.rounds import build_rounds
     from r6rounds.video import VideoSource
 
@@ -917,13 +915,6 @@ def test_check_columns_fit_in_the_narrowest_window(tmp_path, monkeypatch):
                 assert frame.winfo_x() + frame.winfo_width() <= box.winfo_width(), (width, state())
         resize(1400)                                             # a janela larga volta às folgas de sempre
         assert edge() == wide and {str(w.grid_info()["padx"]) for w in separators} == {"12"}, (wide, state())
-        # "Copiar planilha geral": o aviso diz as colunas que foram copiadas
-        write_outputs(source, maps, app.results_folder() / "sr")
-        app.copy_combined()
-        root.update()
-        copied = root.clipboard_get().split("\n")
-        assert {len(line.split("\t")) for line in copied} == {len(WL_COLUMNS)} == {23}
-        assert f"preenche {len(WL_COLUMNS)} colunas" in app.status.get()
     finally:
         root.destroy()
 
@@ -1096,3 +1087,114 @@ def test_video_without_rounds_shows_the_whole_warning(tmp_path, monkeypatch):
         assert warning == 0 and cells["TFrame"] == 1
     finally:
         root.destroy()
+
+
+def test_results_summary_counts_the_queue_and_each_check_column(tmp_path, monkeypatch):
+    """Pedido do analista (17/12): ao lado de "Abrir planilha geral", quantos vídeos da fila já
+    foram analisados (e quantos mapas saíram deles) e quantos esperam e, em cada coluna da
+    conferência, quantos mapas acertaram, erraram e, no Obj, ficaram com a bola laranja. Saíram o
+    "Copiar planilha geral" e os textos entre parênteses; o "Tirar" do gabarito fica em cima da
+    linha, alinhado com os botões do lado, mesmo com o nome da planilha quebrando em três linhas."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    import datetime as dt
+    import types
+
+    from test_rounds import _video
+
+    from r6rounds import answers as A
+    from r6rounds import gui
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+
+    def check(number, name, ban=A.HIT, obj=None):
+        day = dt.date(2026, 7, 30)
+        c = A.MapCheck(number, A.HIT, wl_checked=True)
+        c.key, c.compared = A.AnswerKey("WC", day, name, {1: "W"}, rows=12), 1
+        c.bans_checked, c.ban_key = True, A.BanKey("WC", day, name, ["AZA"] * 12)
+        c.ban_mark = ban
+        c.obj_marks = obj or {1: A.HIT}
+        return c
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        texts = {str(w.cget("text")) for w in _all_widgets(root) if "text" in w.keys()}
+        assert "Copiar planilha geral" not in texts
+        assert not [t for t in texts if t.startswith("(obrigatório") or t.startswith("(baixa o vídeo")
+                    or t.startswith("(todos os vídeos")]
+        # o "Tirar" em cima da linha, como os botões do lado (no meio, ficava mais baixo)
+        fake = str(tmp_path / "gabarito.xlsx")
+        app.answer_kinds[fake] = "W/L, 396 mapa(s) + bans e placar final, 404 mapa(s) + kills e OPK/OPD, 265 mapa(s)"
+        app.set_answers([fake])
+        tirar = [w for w in app.answers_box.winfo_children() if isinstance(w, gui.ttk.Button)]
+        assert [str(w.grid_info()["sticky"]) for w in tirar] == ["n"]
+
+        def shown():
+            """O resumo como aparece: (linha, coluna) -> texto."""
+            root.update()
+            return {(int(w.grid_info()["row"]), int(w.grid_info()["column"])): str(w.cget("text"))
+                    for w in app.summary.winfo_children() if isinstance(w, gui.ttk.Label)}
+
+        # sem vídeo na fila: só a fila, zerada (e sem as colunas da conferência)
+        assert shown() == {(0, 0): "Fila: 0 vídeo(s)", (1, 0): "Analisados", (1, 1): "0 vídeo(s) (0 mapa(s))",
+                           (2, 0): "Na espera", (2, 1): "0 vídeo(s)"}
+        app.rows[0].link.set("https://www.youtube.com/watch?v=abcdefghijk")      # a linha que já abre vazia
+        for i in range(4):
+            app.add_row(f"https://www.youtube.com/watch?v=abcdefghij{i}")
+        app.add_row("https://www.youtube.com/watch?v=abcdefghij0")      # o mesmo vídeo de outra linha
+        app._mark_if_duplicate(app.rows[-1])
+        assert app.rows[-1].state == gui.DUPLICATE
+        maps = build_rounds(_video("LLWWLWLWLWLW", "WWWWWLWWWLWW", "LLWLLWLLWWLL"))
+        source = VideoSource(path=tmp_path / "x.mp4", title="vs WC - 7/30", date="2026-07-30")
+        results = [
+            # vídeo 1: o Kafe com a bola laranja, o Border com o ban errado, o Labs sem gabarito
+            types.SimpleNamespace(source=source, maps=maps, out_dir=tmp_path / "a", kills_note=None,
+                                  answers_error=None,
+                                  checks=[check(1, "Kafe", obj={1: A.HIT, 2: f"{A.WARN}: {A.UNSURE}"}),
+                                          check(2, "Border", ban=f"{A.MISS}: Nosso DEF 2")]),
+            # vídeo 2: um mapa só, com o Objetivo errado
+            types.SimpleNamespace(source=source, maps=maps[:1], out_dir=tmp_path / "b", kills_note=None,
+                                  answers_error=None, checks=[check(1, "Kafe", obj={1: f"{A.MISS}: x"})]),
+        ]
+        for row, result in zip(app.rows, results):
+            row.result = result
+            app.set_row_state(row, gui.DONE)
+            app.show_result(row, result)
+        app.set_row_state(app.rows[2], gui.FAILED)
+        app.set_row_state(app.rows[3], gui.RUNNING)
+        app.set_row_state(app.rows[4], gui.QUEUED)
+        summary = gui.queue_summary(app.rows)
+        assert {k: v for k, v in summary.items() if k != "colunas"} == {
+            "fila": 5, "analisados": 2, "mapas": 4, "erro": 1, "espera": 2}
+        counts = {head: tuple(c[s] for s in (A.HIT, A.MISS, A.WARN, None)) for head, c in summary["colunas"].items()}
+        assert counts == {"W/L": (3, 0, 0, 1), "Placar": (0, 0, 0, 4), "Bans": (2, 1, 0, 1),
+                          "Kills": (0, 0, 0, 4), "OP": (0, 0, 0, 4), "Obj": (1, 1, 1, 1)}
+        cells = shown()
+        assert cells[(0, 0)] == "Fila: 5 vídeo(s)"
+        assert [cells[(r, 1)] for r in (1, 2, 3)] == ["2 vídeo(s) (4 mapa(s))", "2 vídeo(s)", "1 vídeo(s)"]
+        assert cells[(3, 0)] == "Com erro"
+        heads = {c: t for (r, c), t in cells.items() if r == 0 and c >= 5}
+        assert list(heads.values()) == ["W/L", "Placar", "Bans", "Kills", "OP", "Obj"]
+        column = {t: c for c, t in heads.items()}
+        # ✔ / ✘ / ● de cada coluna; sem nenhum mapa conferido, "—"; a bola laranja só no Obj
+        assert [cells.get((r, column["Bans"])) for r in (1, 2, 3)] == ["2", "1", None]
+        assert [cells.get((r, column["Obj"])) for r in (1, 2, 3)] == ["1", "1", "1"]
+        assert [cells.get((r, column["Kills"])) for r in (1, 2, 3)] == ["—", None, None]
+        assert [cells.get((r, column["W/L"])) for r in (1, 2, 3)] == ["3", "0", None]
+        # o vídeo com erro volta para a fila: o resumo acompanha
+        app.set_row_state(app.rows[2], gui.QUEUED)
+        cells = shown()
+        assert (3, 0) not in cells and cells[(2, 1)] == "3 vídeo(s)"
+    finally:
+        root.destroy()
+
+
+def _all_widgets(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from _all_widgets(child)

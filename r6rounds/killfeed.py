@@ -114,6 +114,23 @@ MOVE_MIN, MOVE_SKEW, MOVE_FRAMES = 6, 3, 3
 # a primeira caixa errada). Uma vez só por tela: uma caixa oscilando entre dois tamanhos deixaria a
 # medida misturada entre duas réguas. Os quadros e as linhas da caixa errada saem da leitura.
 MOVE_SIZE, LOOSE_FRAMES = 10, 40
+# Tela que pisca (5F 7/7 Bank r3, WC 7/1 Fortress r8, o Hotancold nos dois): a transmissão de uma tela
+# do Discord alterna imagem e preto (4 quadros de imagem e 2 pretos, 10 vezes por segundo, na live de
+# 60 quadros por segundo). A leitura pega 1 quadro a cada 30, sempre no mesmo ponto do ciclo, e todos
+# podem cair no preto: a tela sumia da grade por até 1,5 min seguidos, com as kills, as mortes e o plant
+# de quem estava nela. Então, na grade, a tela já vista que está preta no quadro lido (média abaixo de
+# BLINK_DARK; a de "carregando" do Discord fica entre 1 e 3) é olhada também no quadro BLINK_S depois
+# (outro leitor do vídeo, aberto só enquanto precisa); se ali ela tem imagem (BLINK_LIT ou mais), é lida
+# nele. Vale também para a tela que a grade deixou de achar (sem nenhuma outra tela no lugar dela, vista
+# até BLINK_LOST_S antes). Preta nos dois quadros em BLINK_MISS quadros seguidos: a tela está preta
+# mesmo, e não é olhada de novo por BLINK_REST_S; o descanso dobra a cada vez que isso se repete sem a
+# tela ter piscado no meio (até BLINK_REST_MAX_S), porque cada olhada reabre o outro leitor do vídeo, e
+# uma tela que fica preta por uma hora custava uma reabertura a cada 30 s. Numa live em que nenhuma tela
+# fica preta nada muda.
+BLINK_S, BLINK_DARK, BLINK_LIT = 0.04, 10.0, 20.0
+BLINK_LOST_S, BLINK_MISS, BLINK_REST_S, BLINK_REST_MAX_S = 600.0, 6, 30.0, 240.0
+BLINK_IDLE_S, BLINK_SKIP_S = 5.0, 5.0     # sem uso por isso, o outro leitor fecha; atrás mais que isso, reabre
+BLINK_STEP = 8                            # a média da tela é tirada de 1 pixel a cada 8 (nas duas direções)
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
 ROI = (0.45, 0.99, 0.14, 0.40)
@@ -508,6 +525,12 @@ class _TileFeed:
         self.seen = 0                   # quadros em que a caixa da tela foi achada (``follow``)
         self.since = 0                  # ``seen`` na última mudança de lugar (0: desde que apareceu)
         self.loose_moved = False        # já mudou de lugar pela regra solta (``LOOSE_FRAMES``)
+        # tela que pisca (``BLINK_*``): quando foi lida pela última vez, quantos quadros seguidos
+        # ficou preta também no quadro de depois, e até quando não é olhada de novo
+        self.last_t: float | None = None
+        self.dark_miss = 0
+        self.dark_rest = float("-inf")
+        self.dark_rests = 0             # descansos seguidos sem piscar no meio (o próximo é 2x maior)
 
     def follow(self, rect, t: float = 0.0) -> None:
         """A caixa achada para esta tela neste quadro: se a tela mudou de lugar (``MOVE_*``),
@@ -828,6 +851,63 @@ def _iou(a, b) -> float:
     return inter / float(aw * ah + bw * bh - inter or 1)
 
 
+def _shade(frame: np.ndarray, rect) -> float:
+    """Média (0-255) da tela ``rect`` no quadro, de 1 pixel a cada ``BLINK_STEP``."""
+    x, y, w, h = (int(v) for v in rect)
+    part = frame[max(0, y):y + h:BLINK_STEP, max(0, x):x + w:BLINK_STEP]
+    return float(part.mean()) if part.size else 0.0
+
+
+def _cover(a, b) -> float:
+    """Fração de ``a`` coberta por ``b``."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0, min(ay + ah, by + bh) - max(ay, by))
+    return ix * iy / float(aw * ah or 1)
+
+
+class _Blink:
+    """O quadro BLINK_S depois de cada quadro lido de um trecho (tela que pisca, ``BLINK_*``), por um
+    segundo leitor do vídeo aberto na primeira vez que precisa e fechado quando fica sem uso."""
+
+    def __init__(self, path, max_height: int, end: float):
+        self.path, self.max_height, self.end = path, max_height, end
+        self.frames = None              # o gerador do segundo leitor
+        self.cur: tuple[float, np.ndarray] | None = None
+        self.used = float("-inf")       # o último quadro (do trecho) em que foi pedido
+        self.opened = 0
+
+    def at(self, t: float) -> np.ndarray | None:
+        """O quadro de ``t`` + BLINK_S (None se o vídeo acabou)."""
+        from .video import iter_frames
+
+        want = t + BLINK_S
+        self.used = t
+        if self.cur is not None and abs(self.cur[0] - want) < 1e-3:
+            return self.cur[1]
+        if self.frames is None or self.cur is None or self.cur[0] > want or want - self.cur[0] > BLINK_SKIP_S:
+            self.close()
+            self.frames = iter_frames(self.path, FPS, start=want, end=self.end + BLINK_S,
+                                      max_height=self.max_height)
+            self.opened += 1
+        for tt, frame in self.frames:
+            self.cur = (tt, frame)
+            if tt >= want - 1e-3:
+                return frame if abs(tt - want) < 1e-3 else None
+        self.close()
+        return None
+
+    def idle(self, t: float) -> None:
+        if self.frames is not None and t - self.used > BLINK_IDLE_S:
+            self.close()
+
+    def close(self) -> None:
+        if self.frames is not None:
+            self.frames.close()
+        self.frames, self.cur = None, None
+
+
 class KillFeedSearch:
     """Lê o kill feed dentro dos mapas, a 2 quadros por segundo."""
 
@@ -856,6 +936,11 @@ class KillFeedSearch:
             self.presence = Presence()
         self.feeds: list[_TileFeed] = []
         self.lines: list[Line] = []
+        # tela que pisca (``BLINK_*``): quadros de cada tela lidos no quadro de depois, e quantas vezes
+        # o segundo leitor do vídeo foi aberto
+        self.blinks: dict[int, int] = {}
+        self.blink_opened = 0
+        self._blink: _Blink | None = None
         self.seconds = 0.0
         self.video_s = 0.0
         self.frame_w = 0
@@ -939,6 +1024,57 @@ class KillFeedSearch:
             if t > last + 1e-3:
                 yield t, frame
 
+    def _full(self, rect) -> bool:
+        """Caixa da largura do quadro (tela cheia)."""
+        return bool(self.frame_w) and rect[2] >= FULL_SCREEN_W * self.frame_w
+
+    def _read_tile(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
+        """Lê a tela ``feed`` no quadro: objetivo, card do dono e as linhas do kill feed."""
+        x, y, w, h = feed.rect
+        tile = frame[y:y + h, x:x + w]
+        self.objective.tile(feed.index, t, tile)
+        if self.cards is not None:
+            self.cards.look(t, tile, feed.index, self.frame_w)
+        got = _roi(tile)
+        if got is None:
+            return
+        roi, x0, y0, f, full = got
+        # recorte de cada linha: em resolução cheia na tela cheia (com a barra de cima); na grade,
+        # da própria região lida (do mesmo tamanho em toda tela)
+        native = (full, f, bar_crop(tile)) if f < NATIVE_MAX_F else (roi, 1.0, None)
+        feed.frame(t, roi, x0, y0, int(round(w * f)), native)
+
+    def _relook(self, feed: _TileFeed, t: float, blink: _Blink) -> np.ndarray | None:
+        """Tela que pisca (``BLINK_*``), preta no quadro lido: o quadro de BLINK_S depois, se ali ela
+        tem imagem; senão None (preta nos dois, ou em descanso depois de BLINK_MISS quadros assim)."""
+        if t < feed.dark_rest:
+            return None
+        alt = blink.at(t)
+        if alt is not None and _shade(alt, feed.rect) >= BLINK_LIT:
+            feed.dark_miss = feed.dark_rests = 0
+            self.blinks[feed.index] = self.blinks.get(feed.index, 0) + 1
+            return alt
+        feed.dark_miss += 1
+        if feed.dark_miss >= BLINK_MISS:
+            rest = min(BLINK_REST_S * 2 ** feed.dark_rests, BLINK_REST_MAX_S)
+            feed.dark_miss, feed.dark_rest, feed.dark_rests = 0, t + rest, feed.dark_rests + 1
+        return None
+
+    def _lost(self, t: float, tiles, seen: list[int]) -> list[_TileFeed]:
+        """As telas da grade que a grade deixou de achar neste quadro (tela que pisca, ``BLINK_*``):
+        vistas até BLINK_LOST_S antes, sem nenhuma tela do quadro no lugar delas; de duas no mesmo
+        lugar, a vista por último."""
+        found = [tile.rect for tile in tiles]
+        lost = [f for f in self.feeds
+                if f.index not in seen and f.last_t is not None and t - f.last_t <= BLINK_LOST_S
+                and not self._full(f.rect) and not any(_cover(f.rect, r) > 0.05 for r in found)]
+        lost.sort(key=lambda f: -f.last_t)
+        out: list[_TileFeed] = []
+        for f in lost:
+            if not any(_cover(f.rect, g.rect) > 0.05 for g in out):
+                out.append(f)
+        return out
+
     def _look_tab(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
         """O quadro da tela cheia vai para o TAB e para o replay, só na live de uma tela só (pelo
         que já foi lido): na grade, a tela maximizada de passagem não é olhada."""
@@ -962,36 +1098,49 @@ class KillFeedSearch:
         try:
             for n, (lo, hi) in enumerate(segments):
                 tracker, last = None, None
+                blink = self._blink = _Blink(self.path, self.max_height, hi)
                 for t, frame in self._frames(segments, n):
                     last = t
                     if tracker is None:
                         tracker = self.make_tracker(frame)
                         self.frame_w = frame.shape[1]
                     seen = []
-                    for tile in tracker.update(frame):
+                    tiles = tracker.update(frame)
+                    # na grade (2 telas ou mais, nenhuma da largura do quadro), a tela que pisca
+                    grid = len(tiles) >= 2 and all(not self._full(tile.rect) for tile in tiles)
+                    for tile in tiles:
                         feed = self._feed(tile.rect, t, frame)
                         if feed is None:
                             continue
-                        x, y, w, h = feed.rect
                         seen.append(feed.index)
                         self._look_tab(feed, t, frame)
-                        self.objective.tile(feed.index, t, frame[y:y + h, x:x + w])
-                        if self.cards is not None:
-                            self.cards.look(t, frame[y:y + h, x:x + w], feed.index, self.frame_w)
-                        got = _roi(frame[y:y + h, x:x + w])
-                        if got is None:
-                            continue
-                        roi, x0, y0, f, full = got
-                        # recorte de cada linha: em resolução cheia na tela cheia (com a barra de
-                        # cima); na grade, da própria região lida (do mesmo tamanho em toda tela)
-                        native = ((full, f, bar_crop(frame[y:y + h, x:x + w])) if f < NATIVE_MAX_F
-                                  else (roi, 1.0, None))
-                        feed.frame(t, roi, x0, y0, int(round(w * f)), native)
+                        src = frame
+                        if grid and not self._full(feed.rect):
+                            if _shade(frame, feed.rect) < BLINK_DARK:
+                                alt = self._relook(feed, t, blink)
+                                if alt is not None:
+                                    src = alt
+                            else:
+                                feed.dark_miss = 0
+                        feed.last_t = t
+                        self._read_tile(feed, t, src)
+                    if grid:
+                        for feed in self._lost(t, tiles, seen):
+                            if _shade(frame, feed.rect) >= BLINK_DARK:
+                                continue
+                            alt = self._relook(feed, t, blink)
+                            if alt is not None:
+                                feed.last_t = t
+                                seen.append(feed.index)
+                                self._read_tile(feed, t, alt)
+                    blink.idle(t)
                     self.objective.end_frame(t)
                     if self.presence is not None:
                         self.presence.frame(t, seen)
                     if self.on_progress is not None:
                         self.on_progress(min(100.0, 100 * (done + min(t, hi) - lo) / total), "kills")
+                self.blink_opened += blink.opened
+                blink.close()
                 full = self._full_screen()
                 if full is not None:
                     try:
@@ -1010,6 +1159,8 @@ class KillFeedSearch:
                 feed.calibrate(final=True)
                 feed.end_segment()
         finally:
+            if self._blink is not None:
+                self._blink.close()
             self.seconds += time.time() - t0
             self.video_s += done
         self.lines.sort(key=lambda ln: (ln.birth, ln.tile))
@@ -1963,6 +2114,12 @@ def to_readings(search: KillFeedSearch) -> dict:
     if cards is not None and not single_screen(out["telas"], search.frame_w):
         out["dono_card"] = cards.reads
         out["presenca"] = search.presence.to_list()
+    # tela que pisca (``BLINK_*``): quantos quadros de cada tela foram lidos no quadro de depois (só
+    # quando houve algum: a live sem tela piscando fica como era)
+    blinks = getattr(search, "blinks", None)
+    if blinks:
+        out["pisca"] = {"quadros": {str(k): v for k, v in sorted(blinks.items())},
+                        "leitor_aberto": search.blink_opened}
     # o replay do fim dos rounds (``replaycard``), com o mesmo critério
     replay = getattr(search, "replay", None)
     if replay is not None and replay.frames and single_screen(out["telas"], search.frame_w):

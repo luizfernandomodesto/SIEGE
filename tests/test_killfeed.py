@@ -1115,3 +1115,82 @@ def test_calibration_only_changes_the_feed_lines_where_the_tiles_disagree():
           _scored(3, 2000.0, killers={"Atom": 0.80})]
     old, new = run(tk)
     assert ("morte", "Kason") not in new and old == new
+
+
+_BLINK_TILES = [(12, 180, 624, 350), (648, 180, 624, 350), (1284, 180, 624, 350)]
+
+
+def _blink_video(monkeypatch, kind: str) -> list:
+    """Vídeo falso de 3 telas (2 quadros por segundo, como a leitura): a da direita tem imagem até
+    5 s; depois, ``kind`` = "pisca" (preta nos quadros lidos e com imagem 0,04 s depois, como a do
+    Hotancold no 5F 7/7), "preta" (preta nos dois) ou "normal" (imagem sempre). Devolve as
+    aberturas do vídeo: (início, fim) de cada uma."""
+    from r6rounds import video
+
+    opened = []
+
+    def frame_at(t):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        on_grid = abs(t * 2 - round(t * 2)) < 1e-6
+        for i, (x, y, w, h) in enumerate(_BLINK_TILES):
+            lit = i < 2 or t < 5 or kind == "normal" or (kind == "pisca" and not on_grid)
+            if lit:
+                frame[y:y + h, x:x + w] = 90 + 10 * i
+        return frame
+
+    def fake_iter(path, fps, *, start=None, end=None, max_height=1080, **kw):
+        start = start or 0.0
+        opened.append((round(start, 3), end))
+        i = 0
+        while end is None or start + i / fps < end - 1e-9:
+            yield start + i / fps, frame_at(start + i / fps)
+            i += 1
+
+    monkeypatch.setattr(video, "iter_frames", fake_iter)
+    return opened
+
+
+class _NoCards:
+    reads: list = []
+
+    def look(self, *a, **k):
+        pass
+
+
+def test_a_blinking_tile_is_read_in_the_frame_right_after(monkeypatch):
+    """Tela que pisca (5F 7/7 Bank r3, WC 7/1 Fortress r8): a transmissão do Hotancold alternava 4
+    quadros de imagem e 2 pretos, e a leitura de 1 a cada 30 quadros caía sempre no preto. A tela
+    sumia da grade por até 1,5 min, com as kills, as mortes e o plant dele. A tela já vista que fica
+    preta no quadro lido é lida no quadro BLINK_S depois, se ali tem imagem, também depois que a grade
+    deixou de achá-la; preta nos dois, fica como era; e numa live sem tela preta nada muda (o outro
+    leitor do vídeo nem abre)."""
+    from r6rounds.layout import LayoutTracker
+
+    def run(kind, end=20.0):
+        opened = _blink_video(monkeypatch, kind)
+        search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=lambda fr: LayoutTracker(),
+                                   log=lambda *a: None, cards=_NoCards())
+        search.run([(0.0, end)])
+        return search, opened, KF.to_readings(search)
+
+    search, opened, data = run("pisca")
+    right = next(f.index for f in search.feeds if f.first == (1286, 182, 620, 346))
+    # a grade deixa de achar a tela aos 9,5 s (o brilho máximo dos 10 últimos quadros, todos pretos)
+    # e ela continua lida até o fim, no quadro de depois: da tela ainda achada (5 a 9 s) e da perdida
+    assert [p for p in data["presenca"] if p[0] == right] == [[right, 0.0, 19.5]]
+    assert search.blinks == {right: 30} and data["pisca"] == {"quadros": {str(right): 30}, "leitor_aberto": 1}
+    assert opened == [(0.0, 20.0), (5.04, 20.04)]
+    # preta nos dois: depois de BLINK_MISS quadros, o outro leitor fecha e a tela descansa
+    search, opened, data = run("preta")
+    assert search.blinks == {} and "pisca" not in data
+    assert [p for p in data["presenca"] if p[0] == right] == [[right, 0.0, 9.0]]
+    assert opened == [(0.0, 20.0), (5.04, 20.04)]
+    # preta por muito tempo: cada descanso é o dobro do anterior (30, 60, 120 s...), e o outro leitor
+    # reabre 3 vezes em 6 min, não a cada 30 s (cada reabertura volta para um quadro-chave do vídeo)
+    search, opened, data = run("preta", 400.0)
+    assert search.blinks == {} and opened == [(0.0, 400.0), (5.04, 400.04), (37.54, 400.04), (100.04, 400.04),
+                                              (222.54, 400.04)]
+    # nenhuma tela preta: as mesmas leituras de antes, sem abrir o vídeo de novo
+    search, opened, data = run("normal")
+    assert opened == [(0.0, 20.0)] and search.blinks == {} and "pisca" not in data
+    assert [p for p in data["presenca"] if p[0] == right] == [[right, 0.0, 19.5]]

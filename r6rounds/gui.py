@@ -83,6 +83,19 @@ def open_path(path: Path) -> None:
         webbrowser.open(path.resolve().as_uri())
 
 
+# As 6 colunas da conferência com os gabaritos (a tabelinha de cada vídeo e o resumo ao lado de
+# "Abrir planilha geral"): o título e o status do mapa (``answers.MapCheck``) que ela mostra.
+CHECK_COLUMNS = (("W/L", "status"), ("Placar", "score_status"), ("Bans", "ban_status"),
+                 ("Kills", "kill_status"), ("OP", "op_status"), ("Obj", "obj_status"))
+HIT, MISS, WARN = "ACERTOU", "ERROU", "CONFERIR"    # os de ``answers`` (lá carregado só quando precisa)
+
+
+def check_statuses(check) -> list:
+    """O status de cada coluna da conferência para um mapa: ACERTOU, ERROU, CONFERIR (a bola
+    laranja do Objetivo) ou None (sem gabarito daquilo para o mapa, ou o mapa sem conferência)."""
+    return [getattr(check, attr) if check is not None else None for _, attr in CHECK_COLUMNS]
+
+
 @dataclass
 class QueueRow:
     """Uma linha da tabela: um vídeo da fila."""
@@ -97,6 +110,30 @@ class QueueRow:
     error: str | None = None
     result: object | None = None
     result_frame: object | None = None
+
+
+def queue_summary(rows: list[QueueRow]) -> dict:
+    """O resumo ao lado de "Abrir planilha geral" (pedido do analista em 17/12).
+
+    Os vídeos da fila (as linhas com link, fora as repetidas): quantos já foram analisados (e
+    quantos mapas saíram deles), quantos esperam (os que estão sendo analisados agora contam aqui)
+    e quantos deram erro. E, em cada coluna da conferência, quantos mapas dos vídeos analisados
+    acertaram, erraram, ficaram com a bola laranja (só no Objetivo) ou sem gabarito daquilo: as
+    mesmas marcas da tabelinha de cada vídeo, somadas. Os mapas de um vídeo só se sabe depois de
+    analisado, então a fila não tem conta de mapas."""
+    linked = [r for r in rows if r.link.get().strip() and r.state != DUPLICATE]
+    done = [r for r in linked if r.state == DONE and r.result is not None]
+    failed = sum(r.state == FAILED for r in linked)
+    columns = {head: {HIT: 0, MISS: 0, WARN: 0, None: 0} for head, _ in CHECK_COLUMNS}
+    maps = 0
+    for row in done:
+        checks = {c.map_number: c for c in (getattr(row.result, "checks", None) or [])}
+        for match in row.result.maps:
+            maps += 1
+            for (head, _), status in zip(CHECK_COLUMNS, check_statuses(checks.get(match.number))):
+                columns[head][status if status in columns[head] else None] += 1
+    return {"fila": len(linked), "analisados": len(done), "mapas": maps, "erro": failed,
+            "espera": len(linked) - len(done) - failed, "colunas": columns}
 
 
 class App:
@@ -164,10 +201,7 @@ class App:
         self.set_parts = None                     # job.SetParts do conjunto reservado
         self.set_entry = ttk.Entry(set_row, textvariable=self.set_name, width=28)
         self.set_entry.pack(side="left", padx=(6, 8))
-        from .parts import PART_SIZE
-
-        ttk.Label(set_row, text=f"(obrigatório; os resultados saem em subpastas de {PART_SIZE} em {PART_SIZE} "
-                                "vídeos)", style="Muted.TLabel").pack(side="left")
+        # (sem o texto "obrigatório; subpastas de 4 em 4": tirado a pedido do analista na 0.17.23)
         # A tabela fica dentro de uma área com rolagem: com muitos vídeos (planilha
         # importada) ela não empurra o resto da janela para fora da tela.
         self.table_canvas = tk.Canvas(table_box, highlightthickness=0, height=60)
@@ -222,8 +256,6 @@ class App:
         kills.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
         self.kills = tk.BooleanVar(value=cfg.get("kills", True))
         ttk.Checkbutton(kills, text="Ler kills e mortes (kill feed)", variable=self.kills).pack(side="left")
-        ttk.Label(kills, text="(baixa o vídeo em 1080, mesmo com a qualidade em 720: em 720 o kill feed não dá para "
-                              "ler; a análise demora mais)", style="Muted.TLabel").pack(side="left", padx=(8, 0))
         # Quanto do PC a fila usa (só muda o tempo: o resultado de cada vídeo é o mesmo).
         load = ttk.Frame(form)
         load.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -286,10 +318,14 @@ class App:
         results_box.rowconfigure(1, weight=1)
         overall = ttk.Frame(results_box)
         overall.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-        ttk.Button(overall, text="Abrir planilha geral", command=self.open_combined).pack(side="left")
-        ttk.Button(overall, text="Copiar planilha geral", command=self.copy_combined).pack(side="left", padx=(8, 0))
-        ttk.Label(overall, text="(todos os vídeos do conjunto, ou de todos os resultados se não houver conjunto, "
-                                "da data mais antiga para a mais nova)", style="Muted.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Button(overall, text="Abrir planilha geral", command=self.open_combined).grid(row=0, column=0,
+                                                                                          sticky="nw")
+        # Ao lado (pedido do analista em 17/12): quantos vídeos da fila já foram analisados e quantos
+        # esperam e, em cada coluna da conferência, quantos mapas acertaram e erraram (``_show_summary``).
+        self.summary = ttk.Frame(overall)
+        self.summary.grid(row=0, column=1, sticky="nw", padx=(24, 0))
+        self._summary_pending = False
+        self._summary_later()          # (a primeira linha da fila veio antes do resumo existir)
         canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0, height=130 if small_screen else 260)
         scroll = ttk.Scrollbar(results_box, orient="vertical", command=canvas.yview)
         self.results = ttk.Frame(canvas)
@@ -366,6 +402,7 @@ class App:
         # Vídeo colado enquanto a fila roda: entra no fim da fila na hora.
         row.link.trace_add("write", lambda *_: self._link_changed(row))
         self._grid_rows()
+        self._summary_later()
         self._auto_queue(row)
         entry.focus_set()
         self.root.after_idle(lambda: self.table_canvas.yview_moveto(1.0))   # mostra a linha nova
@@ -425,6 +462,7 @@ class App:
         if row.state == DUPLICATE:
             self.set_row_state(row, NEW)
         self._auto_queue(row)
+        self._summary_later()
 
     def _auto_queue(self, row: QueueRow) -> None:
         if self.busy() and row.state == NEW and row.link.get().strip():
@@ -492,9 +530,11 @@ class App:
             # a planilha única tem W/L, bans e kills: o tipo quebra a linha em vez de alargar a janela
             ttk.Label(self.answers_box, text=f"{answer_name(path)}  ({kind})", wraplength=self._px(420),
                       style="Miss.TLabel" if bad else "TLabel").grid(row=r, column=0, sticky="w")
+            # em cima da linha, como os botões do lado (no meio, ficava mais baixo que eles quando o
+            # nome da planilha quebra em duas ou três linhas)
             ttk.Button(self.answers_box, text="Tirar", width=6,
                        command=lambda p=path: self.set_answers([x for x in self.answers_files if x != p])
-                       ).grid(row=r, column=1, padx=(8, 0), pady=1)
+                       ).grid(row=r, column=1, sticky="n", padx=(8, 0), pady=(0, 2))
 
     def open_combined(self) -> None:
         from .report import write_combined_sheet
@@ -505,17 +545,6 @@ class App:
                                              "Excel: feche e tente de novo).")
             return
         open_path(path)
-
-    def copy_combined(self) -> None:
-        from .report import WL_COLUMNS, combined_tsv
-
-        text = combined_tsv(self.results_folder(), *self._keys())
-        if not text:
-            messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados.")
-            return
-        self.copy(text, "Copiado! Todos os vídeos, da data mais antiga para a mais nova: cole numa célula da "
-                        f"planilha (Ctrl+V), preenche {len(WL_COLUMNS)} colunas (de Adversário a Gabarito bans, "
-                        "como na planilha geral).")
 
     def _answers_ready(self) -> bool:
         """Antes de começar a fila: as planilhas de gabarito escolhidas ainda estão lá?
@@ -689,9 +718,11 @@ class App:
         if not self.rows:
             self.add_row()
         self._grid_rows()
+        self._summary_later()
 
     def set_row_state(self, row: QueueRow, state: str, text: str | None = None) -> None:
         row.state = state
+        self._summary_later()
         labels = {NEW: "", QUEUED: "Na fila", RUNNING: "Começando...", DONE: "Pronto ✓", FAILED: "Erro ✗ (clique)",
                   DUPLICATE: "Repetido"}
         row.status.set(text if text is not None else labels[state])
@@ -1237,6 +1268,7 @@ class App:
     def show_result(self, row: QueueRow, result) -> None:
         from .report import SHEET_FILE, score_line
 
+        self._summary_later()          # a conferência pode ter mudado (gabaritos escolhidos de novo)
         if self.results_hint is not None:
             self.results_hint.destroy()
             self.results_hint = None
@@ -1261,7 +1293,7 @@ class App:
                       for status in (c.status, c.score_status, c.ban_status, c.kill_status, c.op_status,
                                      c.obj_status))
         first = 1 if checked and result.maps else 0
-        columns = [(2, "W/L"), (4, "Placar"), (6, "Bans"), (8, "Kills"), (10, "OP"), (12, "Obj")]
+        columns = [(2 + 2 * i, head) for i, (head, _) in enumerate(CHECK_COLUMNS)]
         copy_col = columns[-1][0] + 1
         box.columnconfigure(copy_col + 1, weight=1)       # a sobra fica à direita de tudo
         # Cada mapa ocupa duas linhas da grade: a dele e, embaixo, a dos botões de copiar quando a
@@ -1298,9 +1330,7 @@ class App:
                 row=r, column=1, sticky="w")
             if first:
                 check = checks.get(match.number)
-                statuses = {2: check and check.status, 4: check and check.score_status,
-                            6: check and check.ban_status, 8: check and check.kill_status,
-                            10: check and check.op_status, 12: check and check.obj_status}
+                statuses = dict(zip([column for column, _ in columns], check_statuses(check)))
                 for column, _ in columns:
                     mark = self._check_mark(box, statuses[column], check)
                     if column == 2:
@@ -1344,6 +1374,68 @@ class App:
                       justify="left").grid(row=below + 2, column=0, columnspan=whole_row, sticky="w",
                                            pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
+
+    def _summary_later(self) -> None:
+        """Refaz o resumo da fila quando a janela ficar livre: várias mudanças seguidas (a fila
+        começando, os gabaritos conferidos de novo em todos os vídeos) refazem uma vez só."""
+        if not getattr(self, "_summary_pending", True):
+            self._summary_pending = True
+            self.root.after_idle(self._show_summary)
+
+    def _show_summary(self) -> None:
+        """A tabelinha ao lado de "Abrir planilha geral" (``queue_summary``): à esquerda a fila
+        (vídeos na fila, analisados com os mapas deles, na espera e com erro); à direita, só com
+        algum mapa conferido, uma coluna por conferência (W/L, Placar, Bans, Kills, OP e Obj) com
+        quantos mapas acertaram (✔), erraram (✘) e, no Obj, ficaram com a bola laranja (●)."""
+        self._summary_pending = False
+        box = self.summary
+        for widget in box.winfo_children():
+            widget.destroy()
+        s = queue_summary(self.rows)
+        # linhas de altura fixa: no modo escuro (tema "clam") cada rótulo é 2 px mais alto, e a
+        # tabelinha, só de rótulos, mudava a altura da janela ao trocar de modo
+        # (no máximo 4 linhas, a altura da coluna do Obj: o total da fila vai no título)
+        ttk.Label(box, text=f"Fila: {s['fila']} vídeo(s)", style="Head.TLabel").grid(row=0, column=0,
+                                                                                    columnspan=2, sticky="w")
+        lines = [("Analisados", f"{s['analisados']} vídeo(s) ({s['mapas']} mapa(s))"),
+                 ("Na espera", f"{s['espera']} vídeo(s)")]
+        if s["erro"]:
+            lines.append(("Com erro", f"{s['erro']} vídeo(s)"))
+        for r, (label, value) in enumerate(lines, start=1):
+            ttk.Label(box, text=label, style="Muted.TLabel").grid(row=r, column=0, sticky="w")
+            ttk.Label(box, text=value, style="Miss.TLabel" if label == "Com erro" else "TLabel").grid(
+                row=r, column=1, sticky="w", padx=(8, 0))
+        columns = s["colunas"]
+        checked = any(n for count in columns.values() for status, n in count.items() if status is not None)
+        for r in range(4):                 # (sem conferência e sem erro, só 3 linhas)
+            box.rowconfigure(r, minsize=self._px(22) if checked or r <= len(lines) else 0)
+        if not checked:
+            return                     # nenhum mapa conferido (sem gabarito escolhido): só a fila
+        ttk.Separator(box, orient="vertical").grid(row=0, column=2, rowspan=4, sticky="ns", padx=16)
+        # (as contas são de mapas: o título fica em cima das marcas)
+        ttk.Label(box, text="Mapas", style="Head.TLabel").grid(row=0, column=3, sticky="w")
+        marks = [(HIT, "✔", "Hit.TLabel"), (MISS, "✘", "Miss.TLabel"), (WARN, "●", "Warn.TLabel")]
+        for r, (_, symbol, style) in enumerate(marks, start=1):
+            ttk.Label(box, text=symbol, style=style).grid(row=r, column=3)
+        names = {HIT: "certo(s)", MISS: "errado(s)", WARN: "com a bola laranja (o programa tem um plant ou uma "
+                 "desativação que o gabarito não tem)", None: "sem gabarito"}
+        for i, (head, _) in enumerate(CHECK_COLUMNS):
+            column = 5 + 2 * i
+            box.columnconfigure(column, minsize=self._px(38))     # colunas iguais, número no meio
+            count = columns[head]
+            title = ttk.Label(box, text=head, style="Head.TLabel")
+            title.grid(row=0, column=column)
+            Tooltip(title, f"{head}: " + ", ".join(f"{count[status]} mapa(s) {name}" for status, name in names.items()
+                                                   if status != WARN or head == "Obj"), self)
+            ttk.Separator(box, orient="vertical").grid(row=0, column=column - 1, rowspan=4, sticky="ns", padx=8)
+            if not any(count[status] for status in (HIT, MISS, WARN)):
+                ttk.Label(box, text="—", style="Muted.TLabel").grid(row=1, column=column)   # nenhum mapa conferido
+                continue
+            for r, (status, _, style) in enumerate(marks, start=1):
+                if status == WARN and head != "Obj":
+                    continue
+                n = count[status]
+                ttk.Label(box, text=str(n), style=style if n else "Muted.TLabel").grid(row=r, column=column)
 
     @staticmethod
     def _place_copy_buttons(box, frames: list, copy_col: int, spacing: list | None = None) -> None:

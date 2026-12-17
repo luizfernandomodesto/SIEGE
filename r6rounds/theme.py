@@ -161,6 +161,7 @@ def _own_styles(style, pal: Palette) -> None:
     style.configure("Err.TLabel", foreground=pal.err)
     style.configure("Hit.TLabel", foreground=pal.ok, font=("Segoe UI", 10, "bold"))
     style.configure("Miss.TLabel", foreground=pal.err, font=("Segoe UI", 10, "bold"))
+    style.configure("Warn.TLabel", foreground=pal.warn, font=("Segoe UI", 10, "bold"))
     # ✔ / ✘ da conferência com o gabarito (tabelinha W/L e Bans nos resultados)
     style.configure("HitMark.TLabel", foreground=pal.ok, font=("Segoe UI Symbol", 12, "bold"))
     style.configure("MissMark.TLabel", foreground=pal.err, font=("Segoe UI Symbol", 12, "bold"))
