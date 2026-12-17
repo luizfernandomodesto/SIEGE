@@ -59,6 +59,15 @@
   B adversário, C mapa, G o texto "Link" com o link do vídeo no começo do mapa e
   H "treino" ou "cega". Os vídeos vão na ordem das subpastas de 4. Link só de onde o
   analista mandou (nunca os links da planilha de gabaritos).
+- **Pedido de bolas laranjas é sempre planilha** (pedido do analista, 17/12): um .xlsx no
+  formato do que foi mandado para as 2 partes do resto. Aba "Bola laranja", uma linha por
+  round com a bola laranja (Obj "CONFERIR": o programa tem plant/desativação e o gabarito
+  não tem ninguém): Conjunto, Live, Data, Adversário, Mapa, Round, Lado, Resultado,
+  Programa diz (quem plantou/desativou, ou "sem nome"), Gabarito diz, Ícone do round
+  (placar), Motivo lido no banner, Quando (o momento do plant), Link 10 s antes do plant
+  (25 s antes do fim, na desativação), Link do fim do round, Prova cega e se a versão
+  nova dá o mesmo; borda grossa entre lives, cabeçalho fixo e filtro. Aba "Resumo": por
+  live, quantos rounds e em quais mapas, e o total.
 - Enviar ao GitHub com uma rodada do CI em andamento não a cancela (desde a 0.17.17): a
   nova espera ela terminar. Mas não envie de novo enquanto uma já espera: das que esperam,
   só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
