@@ -419,6 +419,37 @@ def test_live_with_the_wrong_date_in_the_title_gets_the_date_of_the_list(tmp_pat
     assert {r.date for r in combined_rows(results)} == {"2026-07-12"}  # analisada antes da lista
 
 
+def test_live_with_the_wrong_opponent_in_the_title_is_checked_against_the_right_one(tmp_path):
+    """SSG 8/17: o título diz "8/17 5f ghkymkh", mas o adversário foi o SSG (pelo analista). Sem a
+    lista, o gabarito (do SSG) nunca era usado: o vídeo ficava sem conferência de W/L."""
+    from r6rounds.report import combined_rows, source_opponent, write_outputs
+    from r6rounds.video import TITLE_OPPONENT_FIXES, fixed_opponent
+
+    assert TITLE_OPPONENT_FIXES == {"Cq3jGjl18Yk": "SSG", "c0CVOf1RSGs": "Weibo"}
+    assert fixed_opponent("Cq3jGjl18Yk") == fixed_opponent("8_17_5f_ghkymkh_Cq3jGjl18Yk") == "SSG"
+    assert fixed_opponent("adakjdnajkndjanjdnajnd_c0CVOf1RSGs") == "Weibo"
+    assert fixed_opponent("3HC88bMKgP4") is None and fixed_opponent("x_Cq3jGjl18YkX") is None
+    title = "8/17 5f ghkymkh"
+    assert opponent_name(title) == "FIVE FEARS"                       # o que o título diz
+    by_id = VideoSource(path=tmp_path / "Cq3jGjl18Yk_1080p.mp4", title=title, date="2026-08-17",
+                        video_id="Cq3jGjl18Yk")
+    by_folder = VideoSource(path=tmp_path / "8_17_5f_ghkymkh_Cq3jGjl18Yk", title=title, date="2026-08-17")
+    other = VideoSource(path=tmp_path / "v.mp4", title=title, date="2026-08-17", video_id="abc")
+    assert source_opponent(by_id) == source_opponent(by_folder) == "SSG"
+    assert source_opponent(other) == "FIVE FEARS" and source_opponent(None) == ""
+    assert opponent_name("Weibo") == "WEIBO"
+    keys = [AnswerKey("SSG", dt.date(2026, 8, 17), "Bank", {n + 1: x.upper() for n, x in enumerate(BANK)})]
+    maps = _maps((BANK.upper(), "Bank"))
+    assert compare(maps, other, keys)[0].key is None                   # de outro time: nunca usado
+    for source in (by_id, by_folder):
+        check = compare(maps, source, keys)[0]
+        assert check.key is keys[0] and check.status is not None
+    # análise feita antes da lista: a planilha geral passa a dizer SSG
+    results = tmp_path / "resultados"
+    write_outputs(other, maps, results / "8_17_5f_ghkymkh_Cq3jGjl18Yk")
+    assert {r.opponent for r in combined_rows(results)} == {"SSG"}
+
+
 # ---------------------------------------------------------------- abreviações dos times
 
 import pytest  # noqa: E402

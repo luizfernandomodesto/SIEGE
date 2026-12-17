@@ -1498,9 +1498,9 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
     o W/L com ``keys``, os bans e o placar final com ``ban_keys`` e os kills, o primeiro duelo e o
     Objetivo com ``kill_keys`` (None = planilha não escolhida). ``kills_note``: por que a análise
     não leu os kills."""
-    from .report import final_score, opponent_name
+    from .report import final_score, source_opponent
 
-    opponent = opponent_name(source.title) if source is not None else ""
+    opponent = source_opponent(source)
     date_iso = source.date if source is not None else None
     checks = []
     for match in maps:

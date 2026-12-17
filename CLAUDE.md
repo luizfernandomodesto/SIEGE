@@ -36,6 +36,12 @@
   Ela é a planilha online que o analista vai atualizando: para conferir, baixe a versão
   do dia pelo link que ele passou no chat e guarde fora do repositório (o link e o id
   dela nunca entram no repositório nem nos testes).
+- **Duas planilhas online** (ensinamento do analista, 17/12): a **oficial** (a do time, onde
+  ficam as caixinhas de objetivo) só se edita com a autorização dele, e só no que ele pediu;
+  a **espelho** (a de gabaritos acima, uma cópia que se atualiza sozinha) se consulta à
+  vontade, sem pedir. Antes de lembrar o analista de atualizar algo na planilha, consulte a
+  espelho do momento: ele vai atualizando sozinho. Link, id e gid das duas nunca entram no
+  repositório (detalhes em `aprendizados/11_planilhas_online.md` da memória).
 - **Prova cega** (pedida pelo analista em 16/12): 1 de cada 4 lives com gabarito fica
   separada só para medir. Nenhuma regra, limiar ou molde é ajustado olhando os rounds
   dela; ela entra na nota de cada versão (dada ao analista separada da nota das outras)

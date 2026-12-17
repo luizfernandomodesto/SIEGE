@@ -1,5 +1,13 @@
 ## Novidades nesta versão
 
+- **Adversário errado no título (SSG 8/17):** o título do vídeo diz "5f", mas o jogo foi contra o SSG, como você disse. O programa procurava na planilha de gabaritos um jogo contra o Five Fears em 8/17, não achava, e o vídeo ficava sem conferência de W/L, placar, kills, 1º duelo e objetivo.
+- Agora há uma lista de lives com o adversário errado no título, como a do Arial 7/10 com a data errada: vale o adversário da lista na conferência, na coluna Adversário das planilhas e na planilha geral (também nas análises feitas antes desta versão). Vale só para os vídeos da lista.
+- **Weibo 10/31 (Japão):** o título é "adakjdnajkndjanjdnajnd", e o apelido ADAK não era reconhecido no meio da palavra. Entrou na mesma lista.
+- Nos lotes que você já rodou, os 6 mapas dessas 2 lives (72 rounds) passaram a ser conferidos: **W/L e placar certos nos 6**. Kills e 1º duelo continuam sem conferência nelas, porque foram lidas por uma versão antiga sem kills; rodando de novo, entram.
+- **Nenhuma célula mudou** em nenhuma outra live (422 vídeos). **Prova cega:** nada mudou.
+
+### Versão 0.17.25
+
 - **Plant de quem tinha a tela piscando (SSG 7/31 Bank r7, o Hotancold, como você disse):** a tela dele piscava e não foi lida de 32 s antes do plant até o fim do round. Na hora do plant só ele e o GMZ estavam vivos, e a tela do GMZ mostrava o desativador no ícone de outro jogador. Antes saía "?" porque a tela de quem sobra precisava estar lida.
 - Agora, quando todos os outros vivos são tirados pela própria tela (o quadradinho do desativador num ícone de outro, sumindo no plant), quem sobra leva o plant mesmo sem a tela dele lida. Com 2 ou mais vivos sem tela, continua "?".
 - **Desativação com o aparelho fraco (faze 11/4 Fortress r11, o Hotancold, como você disse):** nos 9 s finais só a tela dele mostrava o aparelho de desativar, abaixo da nota de certeza, e as telas dos mortos não mostravam nada (não estavam assistindo ele). Antes, sem os mortos vendo junto, saía "?".

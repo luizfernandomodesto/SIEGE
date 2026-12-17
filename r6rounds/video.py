@@ -58,6 +58,14 @@ TITLE_DATE_FIXES = {
 }
 
 
+# Lives com o adversário errado no título (pelo analista): vale este, o do gabarito. Sem a lista,
+# o gabarito da partida (de outro time no título) nunca era usado e o vídeo ficava sem conferência.
+TITLE_OPPONENT_FIXES = {
+    "Cq3jGjl18Yk": "SSG",     # SSG 8/17: o título diz "8/17 5f ghkymkh"
+    "c0CVOf1RSGs": "Weibo",   # Weibo 10/31 (Japão): o título é "adakjdnajkndjanjdnajnd"
+}
+
+
 # Rounds com o resultado fixado pelo analista: nesta live, o que vale neste round é esta letra,
 # e não a que o vídeo mostra (e que o programa lê certo). Shopify 6/4, Bank: o vídeo mostra
 # "WON ROUND 12" (8x4) e o resultado que vale, o da planilha do time, é derrota (7x5). Caso
@@ -90,6 +98,12 @@ def fixed_date(folder_or_id: str | None) -> str | None:
     """Data certa de uma live das listas (Japão, ou título com a data errada), pelo id do vídeo
     ou pelo nome da pasta de resultados; None para qualquer outro vídeo."""
     return japan_date(folder_or_id) or _listed_date(TITLE_DATE_FIXES, folder_or_id)
+
+
+def fixed_opponent(folder_or_id: str | None) -> str | None:
+    """Adversário certo de uma live com o adversário errado no título (``TITLE_OPPONENT_FIXES``),
+    pelo id do vídeo ou pelo nome da pasta de resultados; None para qualquer outro vídeo."""
+    return _listed(TITLE_OPPONENT_FIXES, folder_or_id)
 
 
 def round_fixes(folder_or_id: str | None) -> dict[tuple[str, int], str]:

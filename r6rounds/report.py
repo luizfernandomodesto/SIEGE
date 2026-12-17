@@ -15,7 +15,7 @@ from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
 from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
-from .video import VideoSource, fixed_date, format_time, round_fixes
+from .video import VideoSource, fixed_date, fixed_opponent, format_time, round_fixes
 
 
 def safe_name(text: str, limit: int = 60) -> str:
@@ -360,6 +360,16 @@ def opponent_name(title: str) -> str:
     return title_team(opponent_from_title(title))
 
 
+def source_opponent(source: VideoSource | None) -> str:
+    """Adversário do vídeo (``opponent_name`` do título), ou o da lista do analista para as lives
+    com o adversário errado no título (``video.TITLE_OPPONENT_FIXES``: SSG 8/17, cujo título diz
+    "5f"), pelo id do vídeo ou pela pasta (a refação e a conferência das pastas de resultados)."""
+    if source is None:
+        return ""
+    fixed = fixed_opponent(source.video_id) or fixed_opponent(Path(source.path).name if source.path else None)
+    return opponent_name(fixed or source.title)
+
+
 def date_text(iso: str | None) -> str:
     """Data no padrão internacional (ISO 8601): '2025-06-22'."""
     return iso if iso and re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso) else ""
@@ -403,7 +413,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     vêm na ordem da planilha de gabaritos (cada um com os seus rounds)."""
     from .answers import in_answer_key_order, round_marks
 
-    opponent = opponent_name(source.title) if source else ""
+    opponent = source_opponent(source)
     date = date_text(source.date if source else None) or None
     keys = {c.map_number: c.key for c in checks or []}
     ban_checks = {c.map_number: c.ban_mark for c in checks or []}
@@ -657,6 +667,10 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
         if fixed:
             # live do Japão (ou com a data do título errada) analisada antes da lista: vale a da lista
             rows = [r._replace(date=fixed) for r in rows]
+        opponent = fixed_opponent(sheet.parent.name)
+        if opponent:
+            # live com o adversário errado no título analisada antes da lista: vale o da lista
+            rows = [r._replace(opponent=opponent_name(opponent)) for r in rows]
         # round de resultado fixado pelo analista, na análise feita antes da lista
         rows = with_round_fixes(rows, sheet.parent.name)
         if ban_keys is not None:
