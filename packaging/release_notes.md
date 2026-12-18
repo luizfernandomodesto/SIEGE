@@ -1,5 +1,25 @@
 ## Novidades nesta versão
 
+- **Adversário que o programa não conhece (pedido seu):** a live contra um time cujo nome não está na lista do programa (como era o "5 Fears" antes da 0.17.29) ficava sem conferência nenhuma, porque o nome do título não batia com o da planilha.
+- Agora, quando o nome do título não se parece com nenhum time da planilha do dia antes ao dia depois, o programa confere pelo dia e pelo mapa, contra o time que a planilha tem naquele dia. Vale para W/L, placar, bans, kills, 1º duelo e objetivo, na janela, na planilha do vídeo e na geral.
+- Só confere sem nenhuma dúvida. Com qualquer uma destas, o vídeo inteiro fica sem conferência, como antes:
+  - o mesmo mapa contra mais de um time naquele dia (o seu exemplo: dois Bank contra dois adversários);
+  - os mapas do vídeo batendo com times diferentes no dia;
+  - um mapa do vídeo que não está na planilha naquele dia (o jogo do dia pode ser outro);
+  - um mapa do vídeo que ficou sem nome (pode ser de outro jogo do dia);
+  - o time da planilha é de outro elenco (o "TL Academy" não é conferido com a Team Liquid);
+  - outro jogo, do dia antes ou do dia depois, com tantos mapas do vídeo quanto o do dia (a live pode ser de outro dia, como a que passa da meia-noite).
+- As partidas que você já listou na planilha e ainda estão em branco (até sem o mapa) também contam como jogo do dia.
+- O time do título que está na planilha naquele dia, mesmo escrito de outro jeito ("BDS" e "Team BDS"), é procurado como sempre, contra ele. Nunca é trocado pelo outro time do dia.
+- Um time que o programa conhece (como a Team Liquid) e que não está na planilha naquele dia continua sem conferência: é outro jogo.
+- O gabarito.txt de cada mapa diz o que aconteceu: "conferido pelo dia e pelo mapa, contra ..." ou o motivo de ter ficado sem conferência.
+- **Medido nas lives que você já rodou, trocando o adversário do título por um nome inventado:** treino, 140 de 218 lives conferidas assim (390 mapas), todas com o mesmo gabarito que o nome certo acha; as outras 78 ficaram sem conferência por alguma dúvida. Prova cega: 48 de 81 (135 mapas), nenhuma errada.
+- Com a data da live mudada um dia para trás ou para frente, nenhum mapa foi conferido com o jogo errado.
+- Para a janela e a planilha do vídeo mostrarem a conferência de uma live já analisada, rode o vídeo de novo. A planilha geral já confere na próxima vez que for refeita.
+- **Nos lotes que você já rodou (452 vídeos), nada mudou:** todas essas lives já acham o adversário pelo nome. W/L, placar, bans, kills, 1º duelo e objetivo saíram iguais.
+
+### Versão 0.17.31
+
 - **Desativação pelo aviso amarelo (aprendido com as suas respostas de maio):** o aviso de desativar ("(F)", com azul em 2 cantos; o de plantar tem 3 ou 4) só aparece na tela de quem está no desativador. Quem já morreu e está assistindo não vê.
 - Agora, quando nem o único vivo nem o aparelho dão o nome, o aviso numa tela só dá. Ganharam nome as 3 que você conferiu no replay: Tryout 5/5 Border r5 (Hotancold), M80 5/26 Fortress r3 (Hotancold) e Scarz 5/27 Lair r7 (Kason).
 - Medido em todos os lotes: nas 13 desativações de treino em que o aviso apareceu, ele estava sempre na tela de quem desativou, e em nenhuma outra. Com o aviso em duas telas, ou com a tela de algum vivo desconhecida, continua "?".

@@ -341,10 +341,21 @@ def load_answer_keys(path: str | Path) -> list[AnswerKey]:
     return _answer_keys_from(read_tables(path)) or []
 
 
-def _answer_keys_from(tables: list[list[list[str]]]) -> list[AnswerKey] | None:
-    """Gabaritos de W/L das abas; None se nenhuma aba tem os títulos de um gabarito de W/L."""
+def _list_unmapped(listed: list | None, opponent: str, date, seen: set) -> None:
+    """A partida listada com o time e o dia e o mapa ainda em branco também é um jogo do dia (para
+    ``video_opponents``: o time do título que está na planilha nesse dia não é "fora da planilha")."""
+    if listed is None or date is None or not _plain(opponent) or (_plain(opponent), date) in seen:
+        return
+    seen.add((_plain(opponent), date))
+    listed.append(AnswerKey(opponent, date, ""))
+
+
+def _answer_keys_from(tables: list[list[list[str]]], listed: list | None = None) -> list[AnswerKey] | None:
+    """Gabaritos de W/L das abas; None se nenhuma aba tem os títulos de um gabarito de W/L. ``listed``
+    recebe todas as partidas lidas, também as em branco (``video_opponents``)."""
     keys: list[AnswerKey] = []
     found = False
+    unmapped: set = set()
     for table in tables:
         cols = None
         body: list[list[str]] = []
@@ -368,6 +379,7 @@ def _answer_keys_from(tables: list[list[list[str]]]) -> list[AnswerKey] | None:
             date = _parse_date(get(row, "date"), day_first)
             map_name = canonical_map(get(row, "map"))
             if date is None or not map_name:
+                _list_unmapped(listed, get(row, "opponent"), date, unmapped)
                 current = None
                 continue
             opponent = get(row, "opponent")
@@ -389,6 +401,8 @@ def _answer_keys_from(tables: list[list[list[str]]]) -> list[AnswerKey] | None:
                 current.results[round_no] = letter
     if not found:
         return None
+    if listed is not None:
+        listed += keys
     return [replace(k, position=i) for i, k in enumerate(k for k in keys if k.results)]
 
 
@@ -518,10 +532,12 @@ def load_ban_keys(path: str | Path) -> list[BanKey]:
     return _ban_keys_from(read_tables(path)) or []
 
 
-def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
-    """Gabaritos dos bans das abas; None se nenhuma aba tem os títulos de um gabarito de bans."""
+def _ban_keys_from(tables: list[list[list[str]]], listed: list | None = None) -> list[BanKey] | None:
+    """Gabaritos dos bans das abas; None se nenhuma aba tem os títulos de um gabarito de bans. ``listed``
+    recebe todas as linhas de mapa lidas, também as em branco (``video_opponents``)."""
     keys: list[BanKey] = []
     found = False
+    unmapped: set = set()
     for table in tables:
         cols = header = None
         body: list[list[str]] = []
@@ -542,6 +558,9 @@ def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
         maps = [(row, date, map_name) for row in body
                 for date, map_name in [(_parse_date(get(row, "date"), day_first), canonical_map(get(row, "map")))]
                 if date is not None and map_name]
+        for row in body:
+            if not canonical_map(get(row, "map")):
+                _list_unmapped(listed, get(row, "opponent"), _parse_date(get(row, "date"), day_first), unmapped)
         columns = _ban_columns(header, cols["groups"], [row for row, _, _ in maps])
         for row, date, map_name in maps:
             values = [ban_value(row[j]) if j < len(row) else "" for j in columns]
@@ -549,6 +568,8 @@ def _ban_keys_from(tables: list[list[list[str]]]) -> list[BanKey] | None:
             score = score_value(cell)
             key = BanKey(get(row, "opponent"), date, map_name, values, position=len(keys), score=score,
                          score_text="" if score or blank_score(cell) else cell)
+            if listed is not None:
+                listed.append(key)
             if key.has_bans or key.score:
                 keys.append(key)
     return keys if found else None
@@ -646,7 +667,7 @@ def load_kill_keys(path: str | Path) -> list[KillKey]:
     return _kill_keys_from(read_tables(path)) or []
 
 
-def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
+def _kill_keys_from(tables: list[list[list[str]]], listed: list | None = None) -> list[KillKey] | None:
     """Gabaritos dos kills das abas; None se nenhuma aba tem os títulos de um gabarito de kills
     (Kills e Died de cada jogador do time, mapa e data).
 
@@ -681,6 +702,7 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
     with_objective: dict[int, set[int]] = {}  # chave -> rounds com o Objetivo de alguém marcado
     unfinished: set[tuple[int, int]] = set()  # (chave, round) cujos kills não fecham
     totals: set[int] = set()                  # chaves com o total do mapa digitado num round
+    unmapped: set = set()
     for table in tables:
         cols = None
         body: list[list[str]] = []
@@ -706,6 +728,7 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
             date = _parse_date(get(row, "date"), day_first)
             map_name = canonical_map(get(row, "map"))
             if date is None or not map_name:
+                _list_unmapped(listed, get(row, "opponent"), date, unmapped)
                 current = None
                 continue
             opponent = get(row, "opponent")
@@ -756,6 +779,8 @@ def _kill_keys_from(tables: list[list[list[str]]]) -> list[KillKey] | None:
                 rk.kills = None
     if not found:
         return None
+    if listed is not None:
+        listed += keys                   # (também as partidas em branco: ``video_opponents``)
     useful = [k for k in keys if any(r.kills is not None or r.opening is not None or r.objective is not None
                                      for r in k.rounds.values())]
     return [replace(k, position=i) for i, k in enumerate(useful)]
@@ -904,6 +929,9 @@ class AnswerFile:
     kill_keys: list[KillKey] | None = None   # None: nenhuma aba de kills
     # planilha do Google lida da cópia baixada antes (sem internet): o aviso, com a data da cópia
     note: str | None = None
+    # todas as partidas das abas, também as que ainda estão em branco (só o dia, o mapa e o time
+    # importam): o time do título listado e ainda não preenchido não é "desconhecido" (``video_opponents``)
+    listed: list = field(default_factory=list)
 
     @property
     def kind(self) -> str:
@@ -925,7 +953,8 @@ def read_answer_file(path: str | Path, *, cached: bool = False) -> AnswerFile:
     ``cached``, a cópia já baixada serve, sem esperar a internet: só para mostrar o tipo na janela)."""
     link = is_sheet_link(str(path))
     local, note = fetch_sheet(str(path), cached=cached) if link else (path, None)
-    return AnswerFile(str(path).strip() if link else str(path), *_read_keys(Path(local)), note)
+    keys, ban_keys, kill_keys, listed = _read_keys(Path(local))
+    return AnswerFile(str(path).strip() if link else str(path), keys, ban_keys, kill_keys, note, listed)
 
 
 _parsed: dict[str, tuple[tuple[int, int], tuple]] = {}   # arquivo -> (data e tamanho, gabaritos lidos)
@@ -941,7 +970,9 @@ def _read_keys(local: Path) -> tuple:
     if hit and hit[0] == stamp:
         return hit[1]
     tables = read_tables(local)
-    keys = (_answer_keys_from(tables), _ban_keys_from(tables), _kill_keys_from(tables))
+    listed: list = []
+    keys = (_answer_keys_from(tables, listed), _ban_keys_from(tables, listed), _kill_keys_from(tables, listed),
+            listed)
     _parsed[name] = (stamp, keys)
     return keys
 
@@ -1268,6 +1299,9 @@ class MapCheck:
     # Objetivo (as caixinhas de quem plantou ou desativou, na mesma planilha dos kills)
     obj_marks: dict[int, str] = field(default_factory=dict)     # round -> coluna "Gabarito objetivo"
     obj_differences: list[str] = field(default_factory=list)
+    # o adversário do título não está na planilha (``video_opponents``): conferido pelo dia e pelo
+    # mapa, ou por que não foi
+    opponent_note: str = ""
 
     @property
     def ban_status(self) -> str | None:
@@ -1306,7 +1340,7 @@ class MapCheck:
         return HIT
 
     def text(self) -> str:
-        lines = []
+        lines = [f"Mapa {self.map_number}: {self.opponent_note}"] if self.opponent_note else []
         if self.wl_checked:
             if self.status is None:
                 lines.append(f"Mapa {self.map_number}: sem gabarito ({self.note or 'partida não encontrada na planilha'})")
@@ -1359,29 +1393,175 @@ class MapCheck:
         return "\n".join(lines)
 
 
-def in_answer_key(map_name: str | None, date_iso: str | None, opponent: str | None, *sheets) -> bool:
+# Palavras que não mudam o time ("Team BDS" é o "BDS"; "SESH Esports" é o "SESH")
+_GENERIC_WORDS = {"team", "esports", "esport", "gaming", "gg", "club", "clan"}
+
+
+def _words(name: str | None) -> list[str]:
+    return re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKD", team_name(name)).encode("ascii", "ignore")
+                      .decode().lower())
+
+
+def _squad(name: str | None) -> set[str]:
+    """As palavras do nome que indicam outro time do mesmo clube ("ACADEMY", "2", "FE"...)."""
+    return set(_words(name)) & _OTHER_SQUAD
+
+
+def _same_team(a: str, b: str) -> bool:
+    """Dois adversários da planilha são o mesmo time? O mesmo time conhecido (``TEAMS``) ou o mesmo nome sem
+    as palavras que não mudam o time ("Team BDS" e "BDS", "SESH" e "SESH Esports"). Nome que só começa
+    igual não ("M8" e "M80" são dois times), nem o time e a academia dele ("LOS" e "LOS Academy"). Os
+    dois em branco também são o mesmo."""
+    if not _plain(a) or not _plain(b):
+        return not _plain(a) and not _plain(b)
+    ka, kb = known_team(a), known_team(b)
+    if ka and kb:
+        return ka == kb
+    core_a = "".join(w for w in _words(a) if w not in _GENERIC_WORDS and w not in _OTHER_SQUAD)
+    core_b = "".join(w for w in _words(b) if w not in _GENERIC_WORDS and w not in _OTHER_SQUAD)
+    same = core_a == core_b if core_a and core_b else _plain(a) == _plain(b)
+    return same and _squad(a) == _squad(b)
+
+
+def listed_rows(files: list) -> list:
+    """Todas as partidas listadas nas planilhas escolhidas (``AnswerFile.listed``), também as em branco."""
+    return [k for f in files for k in (getattr(f, "listed", None) or [])]
+
+
+def video_opponents(map_names, date_iso: str | None, opponent: str | None, *sheets) -> tuple[dict[str, str], str]:
+    """O adversário com que cada mapa do vídeo procura o gabarito quando o do título não está na planilha
+    (pedido do analista, 18/12: o time de nome que o programa não conhece, como era o "5 Fears" antes de
+    entrar em ``TEAMS``, deixava a live inteira sem conferência).
+
+    Devolve ({mapa: adversário da planilha}, aviso). Vazio, o vídeo procura como sempre, com o
+    adversário do título (e os mapas ficam sem conferência). Os mapas são conferidos pelo dia e pelo
+    mapa, contra o time que a planilha tem, só sem nenhuma dúvida:
+
+    - o adversário do título não é um time conhecido (``TEAMS``: um time conhecido fora da planilha é
+      outro jogo) e não se parece com nenhum time da planilha do dia antes ao dia depois do vídeo
+      (``opponent_score`` nem ``_same_team``: "BDS" é o "Team BDS"), contando as partidas listadas e
+      ainda em branco, também as sem o mapa (``listed_rows``);
+    - TODOS os mapas do vídeo estão na planilha no dia do vídeo, cada um contra um time só, e o mesmo
+      time em todos ("dois Bank no mesmo dia contra dois adversários diferentes" é dúvida, palavras do
+      analista; o mapa do vídeo que não está no dia é sinal de outro jogo);
+    - nenhum mapa do vídeo ficou sem nome (o mapa sem nome pode ser de outro jogo do dia);
+    - esse time e o do título são do mesmo elenco (o "TL Academy" não é conferido com a Team Liquid);
+    - nenhum outro jogo do dia antes ao dia depois tem tantos mapas do vídeo (``_better_match``: a live
+      pode ser de outro dia).
+
+    A procura depois fica no dia do vídeo (``same_day`` do ``find_key``). O aviso diz o que aconteceu
+    (vai no gabarito.txt de cada mapa). ``sheets``: as listas do W/L, dos bans e placar, dos kills e as
+    partidas listadas (None = não escolhida)."""
+    sheets = [s for s in sheets if s]
+    if not _plain(opponent) or known_team(opponent) or not date_iso or not sheets:
+        return {}, ""                    # sem adversário no título, ou um time conhecido: como sempre
+    date = dt.date.fromisoformat(date_iso)
+    nearby = [k for s in sheets for k in s if abs((k.date - date).days) <= 1]
+    if any(opponent_score(opponent, k.opponent) > 0 or _same_team(opponent, k.opponent) for k in nearby):
+        return {}, ""                    # o título bate com algum time da planilha: procura como sempre
+    map_names = list(map_names)
+    targets = list(dict.fromkeys(canonical_map(m) for m in map_names if not _unnamed(m)))
+    per_map: dict[str, list[str]] = {}
+    for target in targets:
+        teams: list[str] = []
+        for k in nearby:
+            if k.date == date and k.map_name == target and not any(_same_team(k.opponent, t) for t in teams):
+                teams.append(k.opponent)
+        per_map[target] = teams
+    if not any(per_map.values()):
+        return {}, ""                    # nenhum mapa do vídeo no dia: nada a dizer
+    who = f'o adversário do título ("{opponent}") não está na planilha'
+    day = date.isoformat()
+    unnamed = [m for m in map_names if _unnamed(m)]
+    if unnamed:
+        return {}, (f"{who}, e {'um mapa' if len(unnamed) == 1 else f'{len(unnamed)} mapas'} do vídeo "
+                    f"{'ficou' if len(unnamed) == 1 else 'ficaram'} sem nome (pode ser outro jogo do dia): "
+                    f"sem conferência")
+    for target, teams in per_map.items():
+        if len(teams) > 1:
+            return {}, (f"{who}, e a planilha tem {target} contra mais de um time em {day} "
+                        f"({', '.join(t or '?' for t in teams)}): sem conferência")
+    teams = []
+    for found_teams in per_map.values():
+        if found_teams and not any(_same_team(found_teams[0], t) for t in teams):
+            teams.append(found_teams[0])
+    if len(teams) > 1:
+        return {}, (f"{who}, e os mapas do vídeo batem com times diferentes nesse dia "
+                    f"({', '.join(t or '?' for t in teams)}): sem conferência")
+    team = teams[0]
+    missing = [target for target, found_teams in per_map.items() if not found_teams]
+    if missing:
+        return {}, (f"{who}, e {', '.join(missing)} do vídeo não {'está' if len(missing) == 1 else 'estão'} "
+                    f"na planilha em {day} (o jogo de {team or '?'} nesse dia pode ser outro): sem conferência")
+    if _squad(team) != _squad(opponent):
+        return {}, f"{who}, e o time da planilha nesse dia ({team or '?'}) é de outro elenco: sem conferência"
+    rival = _better_match(targets, date, team, nearby)
+    if rival:
+        return {}, (f"{who}, e {rival} tem tantos mapas do vídeo quanto {team or '?'} em {day}: "
+                    f"sem conferência (a live pode ser de outro dia)")
+    return {target: team for target in targets}, f"{who}: conferido pelo dia e pelo mapa, contra {team or '?'}"
+
+
+_NO_NAME_RE = re.compile(r"Mapa \d+")
+
+
+def _unnamed(map_name) -> bool:
+    """O mapa do vídeo sem nome lido: None na análise, "Mapa N" nas planilhas de resultado."""
+    return not map_name or bool(_NO_NAME_RE.fullmatch(str(map_name).strip()))
+
+
+def _better_match(targets, date: dt.date, team: str, nearby: list) -> str:
+    """Outro jogo da planilha (um time num dia, do dia antes ao dia depois do vídeo) com tantos mapas do
+    vídeo quanto o do ``team`` no dia do vídeo: "time (dia)", ou "" se o do dia do vídeo é o que tem mais.
+
+    A data do vídeo é a do começo da live; a da planilha pode ser a do dia seguinte (live depois da
+    meia-noite) ou a do título. Sem o adversário para casar, o mapa do dia do vídeo pode ser de outro jogo:
+    o jogo de verdade, no dia vizinho, tem os mapas do vídeo (medido nas lives de treino com a data mudada
+    um dia para trás e para frente)."""
+    targets = set(targets)
+    games: list[tuple[str, dt.date, set]] = []
+    for k in nearby:
+        if k.map_name not in targets:
+            continue
+        for name, day, maps in games:
+            if day == k.date and _same_team(name, k.opponent):
+                maps.add(k.map_name)
+                break
+        else:
+            games.append((k.opponent, k.date, {k.map_name}))
+    ours = max((len(maps) for name, day, maps in games if day == date and _same_team(name, team)), default=0)
+    for name, day, maps in games:
+        if not (day == date and _same_team(name, team)) and len(maps) >= ours:
+            return f"{name or '?'} ({day.isoformat()})"
+    return ""
+
+
+def in_answer_key(map_name: str | None, date_iso: str | None, opponent: str | None, *sheets,
+                  same_day: bool = False) -> bool:
     """O mapa (dia, mapa e adversário, como no ``find_key``) está em alguma parte da planilha de
     gabaritos (``sheets``: as listas do W/L, dos bans e placar, dos kills; None = não escolhida),
     mesmo com a linha em branco ou em mais de uma linha? Sem ele em parte nenhuma (o adversário do
     título não bate, outra data), o Objetivo fica sem conferência."""
-    return any(sheet is not None and _find_rows(sheet, map_name, date_iso, opponent)[0] for sheet in sheets)
+    return any(sheet is not None and _find_rows(sheet, map_name, date_iso, opponent, same_day)[0] for sheet in sheets)
 
 
-def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, opponent: str | None
-             ) -> tuple[AnswerKey | None, str]:
+def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, opponent: str | None,
+             same_day: bool = False) -> tuple[AnswerKey | None, str]:
     """Gabarito do mesmo mapa, no dia do vídeo, CONTRA O MESMO ADVERSÁRIO.
 
     O adversário (do título do vídeo) tem que bater com o da planilha, pelo nome,
     pela abreviação (``TEAMS``) ou pelas iniciais ("C9" ~ "Cloud9"): gabarito de outro time nunca é usado,
     mesmo com data e mapa iguais. Com o adversário batendo pelo nome, aceita 1
     dia de diferença (live depois da meia-noite). Sem adversário no título, vale
-    só data + mapa, e só se houver um gabarito possível.
+    só data + mapa, e só se houver um gabarito possível. ``same_day``: sem o dia vizinho (o adversário
+    veio de ``video_opponents``, pelo dia do vídeo).
     """
-    rows, note = _find_rows(keys, map_name, date_iso, opponent)
+    rows, note = _find_rows(keys, map_name, date_iso, opponent, same_day)
     return (rows[0], "") if len(rows) == 1 else (None, note)
 
 
-def _find_rows(keys: list, map_name: str | None, date_iso: str | None, opponent: str | None) -> tuple[list, str]:
+def _find_rows(keys: list, map_name: str | None, date_iso: str | None, opponent: str | None,
+               same_day: bool = False) -> tuple[list, str]:
     """A procura do ``find_key``: as linhas que valem para o mapa e, sem uma linha só, o motivo.
     Uma linha: é o gabarito. Mais de uma: empataram (o motivo é "mais de um gabarito"). Nenhuma:
     o motivo diz o que a planilha tem."""
@@ -1399,7 +1579,8 @@ def _find_rows(keys: list, map_name: str | None, date_iso: str | None, opponent:
         if not on_day:
             return [], f"nenhum gabarito de {target} em {date_iso}"
         return on_day, f"mais de um gabarito de {target} em {date_iso} e o título não diz o adversário"
-    for pool, minimum in ((on_day, 0.0), ([k for k in same_map if abs((k.date - date).days) == 1], 2.0)):
+    neighbors = [] if same_day else [k for k in same_map if abs((k.date - date).days) == 1]
+    for pool, minimum in ((on_day, 0.0), (neighbors, 2.0)):
         scored = sorted(((opponent_score(opponent, k.opponent), i, k) for i, k in enumerate(pool)),
                         key=lambda x: (-x[0], x[1]))
         scored = [x for x in scored if x[0] > minimum]
@@ -1467,8 +1648,8 @@ def odd_score(text: str) -> str:
     return f'o placar final deste mapa no gabarito não foi entendido ("{text}"): {how}'
 
 
-def find_map_keys(ban_keys: list[BanKey], map_name: str | None, date_iso: str | None, opponent: str | None
-                  ) -> tuple[BanKey | None, str, BanKey | None, str]:
+def find_map_keys(ban_keys: list[BanKey], map_name: str | None, date_iso: str | None, opponent: str | None,
+                  same_day: bool = False) -> tuple[BanKey | None, str, BanKey | None, str]:
     """Os gabaritos de um mapa na tabela de um mapa por linha: (o dos bans, por que não achou, o
     do placar final, por que não achou).
 
@@ -1482,7 +1663,7 @@ def find_map_keys(ban_keys: list[BanKey], map_name: str | None, date_iso: str | 
     times diferentes, continuam sendo "mais de um gabarito"; e duas linhas com bans diferentes
     são dois jogos do mesmo mapa no dia: o placar que só uma delas tem não se sabe de qual
     jogo é, e também não é conferido."""
-    rows, note = _find_rows(ban_keys, map_name, date_iso, opponent)
+    rows, note = _find_rows(ban_keys, map_name, date_iso, opponent, same_day)
     if any(not _same_map(rows[0], k) for k in rows[1:]):
         rows = []                                  # empate entre times diferentes: não se sabe qual é o do vídeo
     with_bans = [k for k in rows if k.has_bans]
@@ -1505,21 +1686,29 @@ def not_in_vod(match) -> set[int]:
 
 
 def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] | None = None,
-            kill_keys: list[KillKey] | None = None, kills_note: str | None = None) -> list[MapCheck]:
+            kill_keys: list[KillKey] | None = None, kills_note: str | None = None,
+            listed: list | None = None) -> list[MapCheck]:
     """Confere cada mapa do vídeo com o gabarito da mesma partida (data + mapa; adversário desempata):
     o W/L com ``keys``, os bans e o placar final com ``ban_keys`` e os kills, o primeiro duelo e o
     Objetivo com ``kill_keys`` (None = planilha não escolhida). ``kills_note``: por que a análise
-    não leu os kills."""
+    não leu os kills. ``listed``: todas as partidas das planilhas, também as em branco
+    (``listed_rows``), para o adversário do título que não está na planilha (``video_opponents``)."""
     from .report import final_score, source_opponent
 
-    opponent = source_opponent(source)
+    title_opponent = source_opponent(source)
     date_iso = source.date if source is not None else None
+    # o adversário do título que não está na planilha: cada mapa sem dúvida procura pelo time que a
+    # planilha tem no dia (``video_opponents``, pedido do analista em 18/12)
+    found, opponent_note = video_opponents([m.name for m in maps], date_iso, title_opponent,
+                                           keys, ban_keys, kill_keys, listed)
     checks = []
     for match in maps:
+        exact = bool(match.name) and canonical_map(match.name) in found
+        opponent = found[canonical_map(match.name)] if exact else title_opponent
         if keys is None:
             check = MapCheck(match.number, None, wl_checked=False)
         else:
-            key, note = find_key(keys, match.name, date_iso, opponent)
+            key, note = find_key(keys, match.name, date_iso, opponent, exact)
             if key is None:
                 check = MapCheck(match.number, None, note=note)
             else:
@@ -1534,7 +1723,7 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
             # (a planilha só de bans, sem a coluna do placar final, não mostra nada do placar)
             check.score_checked = has_scores(ban_keys)
             check.ban_key, check.ban_note, check.score_key, check.score_note = find_map_keys(
-                ban_keys, match.name, date_iso, opponent)
+                ban_keys, match.name, date_iso, opponent, exact)
             if check.ban_key is not None:
                 if match.bans is None:
                     check.ban_note = "os bans não foram lidos nesta análise"
@@ -1545,7 +1734,7 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
                 check.score_mark, check.score_ours = score_mark(check.score_key, results), final_score(results)
         if kill_keys is not None:
             check.kills_checked = True
-            check.kill_key, check.kill_note = find_key(kill_keys, match.name, date_iso, opponent)
+            check.kill_key, check.kill_note = find_key(kill_keys, match.name, date_iso, opponent, exact)
             skip = not_in_vod(match)
             if check.kill_key is not None:
                 ours = round_kills(match)
@@ -1556,8 +1745,10 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
             # O Objetivo: o round sem nada no gabarito, ou o mapa que está na planilha sem a partida
             # na parte dos kills (5F 3/12), é "ninguém"; o mapa que não está em parte nenhuma da
             # planilha fica sem conferência, "—" como as outras colunas (analista, 18/12: G2 5/6)
-            if in_answer_key(match.name, date_iso, opponent, keys, ban_keys, kill_keys):
+            if in_answer_key(match.name, date_iso, opponent, keys, ban_keys, kill_keys, same_day=exact):
                 check.obj_marks, check.obj_differences = objective_marks(check.kill_key, round_objectives(match), skip)
+        if opponent_note and (not found or exact):
+            check.opponent_note = opponent_note
         checks.append(check)
     return checks
 

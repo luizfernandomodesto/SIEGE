@@ -988,8 +988,9 @@ def test_any_number_of_answer_files_each_recognized(tmp_path, monkeypatch):
         texts = [str(w.cget("text")) for w in app.answers_box.winfo_children() if isinstance(w, gui.ttk.Label)]
         assert texts == ["wl.xlsx  (W/L, 4 mapa(s))", "bans.xlsx  (bans, 1 mapa(s))"]
         assert gui._load_config()["answers_files"] == app.answers_files
-        keys, ban_keys, kill_keys = app._keys()
+        keys, ban_keys, kill_keys, listed = app._keys()
         assert len(keys) == 4 and len(ban_keys) == 1 and kill_keys is None
+        assert {k.map_name for k in listed} >= {k.map_name for k in keys}       # as partidas listadas
         app.set_answers([str(tmp_path / "bans.xlsx")])                         # "Tirar" da de W/L
         assert app._keys()[0] is None
     finally:

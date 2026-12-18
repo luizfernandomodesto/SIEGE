@@ -83,6 +83,9 @@ class JobResult:
     answers_error: str | None = None
     # Por que os kills não foram lidos (vídeo em 720p...), para mostrar na tela.
     kills_note: str | None = None
+    # Todas as partidas das planilhas de gabarito, também as em branco (``answers.listed_rows``): para a
+    # planilha geral conferir o adversário do título que não está na planilha do mesmo jeito.
+    answers_listed: list | None = None
 
 
 def answers_problem(answers_file: str, exc: BaseException) -> str:
@@ -124,7 +127,7 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
     paths = answer_paths(answers)
     if not paths:
         return None, None, None
-    from .answers import answer_name, checks_text, combine, compare, is_sheet_link, read_answer_file
+    from .answers import answer_name, checks_text, combine, compare, is_sheet_link, listed_rows, read_answer_file
 
     files, problems = [], []
     for path in paths:
@@ -145,7 +148,9 @@ def check_answers(result: JobResult, answers, *, log=print) -> tuple[list | None
     keys, ban_keys, kill_keys = combine(files)
     if not files:
         return None, None, None
-    result.checks = compare(result.maps, result.source, keys, ban_keys, kill_keys, result.kills_note)
+    result.answers_listed = listed_rows(files)
+    result.checks = compare(result.maps, result.source, keys, ban_keys, kill_keys, result.kills_note,
+                            result.answers_listed)
     text = checks_text(result.checks)
     log("Gabarito:\n  " + text.replace("\n", "\n  "))
     # (o link de uma planilha do Google não vai para o arquivo: só o fim do código dela)
@@ -176,7 +181,8 @@ def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=
             log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
     # Planilha geral, por data: a do conjunto e a de todos os resultados.
     for folder in dict.fromkeys([settings.output_dir, settings.results_root or settings.output_dir]):
-        if folder.is_dir() and write_combined_sheet(folder, keys, ban_keys, kill_keys) is None:
+        if folder.is_dir() and write_combined_sheet(folder, keys, ban_keys, kill_keys,
+                                                    result.answers_listed) is None:
             log(f"Planilha geral não atualizada ({folder / COMBINED_SHEET_FILE} aberta no Excel?).")
 
 

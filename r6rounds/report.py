@@ -591,24 +591,48 @@ def with_round_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[She
     return with_scores(out)
 
 
-def with_marks(rows: list[SheetRow], keys: list) -> list[SheetRow]:
+def video_lookup(rows: list[SheetRow], *sheets) -> dict:
+    """O adversário de cada mapa das linhas de UM vídeo quando o do título não está na planilha
+    (``answers.video_opponents``, como na conferência depois da análise); vazio, procura pelo do título.
+    ``sheets``: as listas do W/L, dos bans e placar, dos kills e as partidas listadas."""
+    from .answers import video_opponents
+
+    if not rows:
+        return {}
+    first = rows[0]
+    return video_opponents([r.map for r in rows], first.date, first.opponent, *sheets)[0]
+
+
+def _looked_up(row: SheetRow, lookup: dict | None) -> tuple[str, bool]:
+    """O adversário com que a partida da linha procura o gabarito e se a procura fica só no dia do vídeo:
+    o do ``lookup`` (só no dia) ou o da linha (como sempre)."""
+    from .answers import canonical_map
+
+    key = canonical_map(row.map) if row.map else ""
+    if key and key in (lookup or {}):
+        return lookup[key], True
+    return row.opponent, False
+
+
+def with_marks(rows: list[SheetRow], keys: list, lookup: dict | None = None) -> list[SheetRow]:
     """Refaz a coluna Gabarito das linhas de UM vídeo com a planilha de gabaritos.
 
     Cada partida (linhas seguidas com o mesmo mapa) procura o gabarito do mesmo
     jeito que a conferência depois da análise: mapa + adversário + data. As
-    partidas ficam na ordem da planilha de gabaritos."""
+    partidas ficam na ordem da planilha de gabaritos. ``lookup``: o adversário de cada mapa quando o
+    do título não está na planilha (``video_opponents``)."""
     from .answers import find_key, in_answer_key_order, round_marks
 
     groups, found = [], []
     for group in _map_groups(rows):
-        key, _ = find_key(keys, group[0].map, group[0].date, group[0].opponent)
+        key, _ = find_key(keys, group[0].map, group[0].date, *_looked_up(group[0], lookup))
         marks = round_marks(key, [r.result for r in group])
         groups.append([r._replace(mark=mark) for r, mark in zip(group, marks)])
         found.append(key)
     return [r for group in in_answer_key_order(groups, found) for r in group]
 
 
-def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
+def with_ban_marks(rows: list[SheetRow], ban_keys: list, lookup: dict | None = None) -> list[SheetRow]:
     """Refaz as colunas "Gabarito bans" e "Gabarito placar" das linhas de UM vídeo com a planilha
     de gabarito dos bans e do placar final (cada partida procura o gabarito pelo mapa +
     adversário + data, como na conferência)."""
@@ -616,7 +640,7 @@ def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
 
     out: list[SheetRow] = []
     for group in _map_groups(rows):
-        key, _, score_key, _ = find_map_keys(ban_keys, group[0].map, group[0].date, group[0].opponent)
+        key, _, score_key, _ = find_map_keys(ban_keys, group[0].map, group[0].date, *_looked_up(group[0], lookup))
         text = ban_marks(key, group[-1].bans)[0]
         score = score_mark(score_key, [r.result for r in group])
         last = len(group) - 1
@@ -626,7 +650,7 @@ def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
 
 
 def with_kill_marks(rows: list[SheetRow], kill_keys: list, keys: list | None = None,
-                    ban_keys: list | None = None) -> list[SheetRow]:
+                    ban_keys: list | None = None, lookup: dict | None = None) -> list[SheetRow]:
     """Refaz as colunas "Gabarito kills", "Gabarito OP" e "Gabarito objetivo" das linhas de UM
     vídeo com a planilha de gabarito dos kills (cada partida procura o gabarito pelo mapa +
     adversário + data). ``keys``/``ban_keys``: as outras partes da planilha, para saber se o mapa
@@ -635,7 +659,8 @@ def with_kill_marks(rows: list[SheetRow], kill_keys: list, keys: list | None = N
 
     out: list[SheetRow] = []
     for group in _map_groups(rows):
-        key, _ = find_key(kill_keys, group[0].map, group[0].date, group[0].opponent)
+        opponent, exact = _looked_up(group[0], lookup)
+        key, _ = find_key(kill_keys, group[0].map, group[0].date, opponent, exact)
         ours = {}
         for n, r in enumerate(group, start=1):
             if not r.kills:
@@ -649,7 +674,7 @@ def with_kill_marks(rows: list[SheetRow], kill_keys: list, keys: list | None = N
         skip = {n for n, r in enumerate(group, start=1) if NOT_IN_VOD in (r.note or "")}
         kill_col, op_col, _ = kill_marks(key, ours, skip)
         obj_col = {}
-        if in_answer_key(group[0].map, group[0].date, group[0].opponent, keys, ban_keys, kill_keys):
+        if in_answer_key(group[0].map, group[0].date, opponent, keys, ban_keys, kill_keys, same_day=exact):
             obj_col = objective_marks(key, {n: row_objective(r) for n, r in enumerate(group, start=1)}, skip)[0]
         out += [r._replace(kill_check=kill_col.get(n, ""), op_check=op_col.get(n, ""), obj_check=obj_col.get(n, ""))
                 for n, r in enumerate(group, start=1)]
@@ -669,7 +694,7 @@ def row_objective(row: SheetRow) -> tuple | None:
 
 
 def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
-                  kill_keys: list | None = None) -> list[SheetRow]:
+                  kill_keys: list | None = None, listed: list | None = None) -> list[SheetRow]:
     """Todas as planilhas de vídeo da pasta (e dos conjuntos dentro dela), da data mais antiga para a mais nova.
 
     Mesmo dia: um vídeo depois do outro (cada vídeo com seus mapas e rounds na ordem).
@@ -704,26 +729,28 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
             rows = [r._replace(opponent=opponent_name(r.opponent)) for r in rows]
         # round de resultado fixado pelo analista, na análise feita antes da lista
         rows = with_round_fixes(rows, sheet.parent.name)
+        lookup = video_lookup(rows, keys, ban_keys, kill_keys, listed)
         if ban_keys is not None:
-            rows = with_ban_marks(rows, ban_keys)
+            rows = with_ban_marks(rows, ban_keys, lookup)
         if kill_keys is not None:
-            rows = with_kill_marks(rows, kill_keys, keys, ban_keys)
+            rows = with_kill_marks(rows, kill_keys, keys, ban_keys, lookup)
         if keys is not None:
-            rows = with_marks(rows, keys)
+            rows = with_marks(rows, keys, lookup)
         for n_row, row in enumerate(rows):
             found.append(((row.date is None, row.date or "", n_video, n_row), row))
     return [r for _, r in sorted(found, key=lambda x: x[0])]
 
 
 def combined_tsv(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
-                 kill_keys: list | None = None) -> str:
-    return _tsv(combined_rows(results_dir, keys, ban_keys, kill_keys))
+                 kill_keys: list | None = None, listed: list | None = None) -> str:
+    return _tsv(combined_rows(results_dir, keys, ban_keys, kill_keys, listed))
 
 
 def write_combined_sheet(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
-                         kill_keys: list | None = None) -> Path | None:
-    """Refaz a planilha geral (todos os vídeos, por data). None se não deu (ex.: aberta no Excel)."""
-    rows = combined_rows(results_dir, keys, ban_keys, kill_keys)
+                         kill_keys: list | None = None, listed: list | None = None) -> Path | None:
+    """Refaz a planilha geral (todos os vídeos, por data). None se não deu (ex.: aberta no Excel).
+    ``listed``: todas as partidas das planilhas de gabarito (``answers.listed_rows``)."""
+    rows = combined_rows(results_dir, keys, ban_keys, kill_keys, listed)
     if not rows:
         return None
     path = results_dir / COMBINED_SHEET_FILE

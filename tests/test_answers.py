@@ -194,10 +194,183 @@ def test_never_compares_with_another_teams_answer_key(tmp_path):
     # mesmo se a data viesse um dia antes, nunca compara com o gabarito da C9
     checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="SESH 6/16", date="2026-06-16"), keys)
     assert [c.status for c in checks] == [HIT, HIT, HIT] and all(c.key.opponent == "SESH" for c in checks)
-    # outro adversário no título: sem gabarito (e não ERROU)
+    # um time CONHECIDO no título (TEAMS) que não é o da planilha: sem gabarito (e não ERROU)
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="TL 6/17", date="2026-06-17"), keys)
+    assert all(c.status is None and not c.opponent_note for c in checks)
+    assert "contra SESH, não contra TEAM LIQUID" in checks[0].text()
+
+
+def _two_days(tmp_path, extra=()):
+    """Gabarito do SESH em 17/06 (Fortress, Lair, Bank) e da C9 em 16/06 (Fortress, Bank), com ``extra``
+    (linhas "time;mapa;resultados;data")."""
+    sesh = {"Fortress": "wwwwwwwwlwww", "Lair": "lwlwwwwwwwww", "Bank": "lwwwwwwwlwlw"}
+    lines = ["Team Name;Round Number;Mapa;W OR L;Date"]
+    for mapa in ("Fortress", "Bank"):
+        lines += [f"Cloud9;{n};{mapa};{'l' if n % 2 else 'w'};06/16/26" for n in range(1, 13)]
+    for mapa, res in sesh.items():
+        lines += [f"SESH;{n};{mapa};{r};06/17/26" for n, r in enumerate(res, start=1)]
+    for team, mapa, res, day in extra:
+        lines += [f"{team};{n};{mapa};{r};{day}" for n, r in enumerate(res, start=1)]
+    path = tmp_path / "g.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return load_answer_keys(path), _maps(*[(res.upper(), mapa) for mapa, res in sesh.items()])
+
+
+def test_unknown_opponent_in_the_title_is_checked_by_the_day_and_the_map(tmp_path):
+    """Pedido do analista (18/12): a live contra um time de nome que o programa não conhece (como o "5 Fears"
+    antes de entrar na lista) ficava sem conferência nenhuma. Sem dúvida no dia (um mapa daquele contra um
+    time só), o mapa é conferido pelo dia e pelo mapa, e o gabarito.txt diz isso."""
+    keys, maps = _two_days(tmp_path)
     checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="FaZe 6/17", date="2026-06-17"), keys)
+    assert [c.status for c in checks] == [HIT, HIT, HIT] and all(c.key.opponent == "SESH" for c in checks)
+    text = checks[0].text()
+    assert text.startswith('Mapa 1: o adversário do título ("FaZe") não está na planilha: conferido pelo dia '
+                           'e pelo mapa, contra SESH\nMapa 1: ACERTOU (gabarito: SESH, 2026-06-17, Fortress)')
+    # só no dia do vídeo: com a data de 18/06, nada (o dia vizinho não entra)
+    checks = compare(maps, VideoSource(path=tmp_path / "v.mp4", title="FaZe 6/18", date="2026-06-18"), keys)
+    assert all(c.status is None and not c.opponent_note for c in checks)
+
+
+def test_unknown_opponent_is_checked_in_the_video_sheet_and_in_the_combined_sheet(tmp_path):
+    """A planilha do vídeo, a geral (refeita com a planilha de gabaritos) e o gabarito.txt usam a mesma
+    regra do adversário desconhecido."""
+    from r6rounds.job import JobResult, JobSettings, finish_video
+    from r6rounds.report import COMBINED_SHEET_FILE, combined_rows, read_sheet, write_outputs
+
+    keys, maps = _two_days(tmp_path)
+    results = tmp_path / "resultados"
+    source = VideoSource(path=tmp_path / "v.mp4", title="FaZe 6/17", date="2026-06-17")
+    out = write_outputs(source, maps, results / "a")
+    result = JobResult(source, maps, out)
+    finish_video(result, JobSettings(output_dir=results), str(tmp_path / "g.csv"), log=lambda _: None)
+    assert [r[6] for r in read_sheet(out / "planilha.xlsx")] == ["ACERTOU"] * 36
+    assert [r[6] for r in read_sheet(results / COMBINED_SHEET_FILE)] == ["ACERTOU"] * 36
+    assert [r.mark for r in combined_rows(results, keys)] == ["ACERTOU"] * 36
+    assert "conferido pelo dia e pelo mapa, contra SESH" in (out / "gabarito.txt").read_text(encoding="utf-8")
+
+
+def _faze(tmp_path, keys, maps, day="2026-06-17", title="FaZe", listed=None):
+    m, d = int(day[5:7]), int(day[8:])
+    source = VideoSource(path=tmp_path / "v.mp4", title=f"{title} {m}/{d}", date=day)
+    return compare(maps, source, keys, listed=listed)
+
+
+def test_unknown_opponent_with_a_doubt_on_the_day_is_not_checked(tmp_path):
+    """"Dois Bank no mesmo dia contra dois adversários diferentes" (o exemplo do analista) é dúvida: com
+    qualquer dúvida no dia, o vídeo inteiro fica sem conferência (o mapa da dúvida pode ser o do vídeo e
+    os outros, de outro jogo), e o gabarito.txt diz por quê."""
+    keys, maps = _two_days(tmp_path, [("Outlast", "Bank", "wwwwwwwwwwww", "06/17/26")])
+    checks = _faze(tmp_path, keys, maps)
     assert all(c.status is None for c in checks)
-    assert "contra SESH, não contra FaZe" in checks[0].text()
+    assert checks[0].text().startswith('Mapa 1: o adversário do título ("FaZe") não está na planilha, e a planilha '
+                                       'tem Bank contra mais de um time em 2026-06-17 (SESH, Outlast): sem conferência')
+    # o time e a academia dele no mesmo dia e mapa também são dois jogos
+    keys, maps = _two_days(tmp_path, [("SESH Academy", "Bank", "wwwwwwwwwwww", "06/17/26")])
+    assert all(c.status is None for c in _faze(tmp_path, keys, maps))
+    # o mesmo time escrito de dois jeitos (uma grafia em cada linha) não é dúvida
+    keys, maps = _two_days(tmp_path, [("SESH Esports", "Clubhouse", "wwwwwwwwwwww", "06/17/26")])
+    club = _maps(("W" * 12, "Clubhouse"), ("WWWWWWWWLWWW", "Fortress"))
+    checks = _faze(tmp_path, keys, club)
+    assert [c.status for c in checks] == [HIT, HIT]
+    assert [c.key.opponent for c in checks] == ["SESH Esports", "SESH"]
+    # os mapas do vídeo batem com times diferentes no dia: nenhum é conferido
+    keys, maps = _two_days(tmp_path, [("Outlast", "Lair", "wwwwwwwwwwww", "06/16/26")])
+    checks = _faze(tmp_path, keys, maps, "2026-06-16")
+    assert all(c.status is None for c in checks)
+    assert "batem com times diferentes nesse dia (Cloud9, Outlast): sem conferência" in checks[0].text()
+    # um mapa do vídeo que não está no dia: o jogo do dia pode ser outro
+    keys, maps = _two_days(tmp_path)
+    four = maps + _maps(("W" * 12, "Villa"))
+    checks = _faze(tmp_path, keys, four)
+    assert all(c.status is None for c in checks)
+    assert ("Villa do vídeo não está na planilha em 2026-06-17 (o jogo de SESH nesse dia pode ser outro): "
+            "sem conferência") in checks[0].text()
+    # outro jogo do dia vizinho com tantos mapas do vídeo quanto o do dia: a live pode ser de outro dia
+    fortress_bank = [m for m in maps if m.name in ("Fortress", "Bank")]
+    checks = _faze(tmp_path, keys, fortress_bank)
+    assert all(c.status is None for c in checks)
+    assert ("Cloud9 (2026-06-16) tem tantos mapas do vídeo quanto SESH em 2026-06-17: sem conferência "
+            "(a live pode ser de outro dia)") in checks[0].text()
+    # o título bate com um time da planilha em outro mapa do dia: procura como sempre (o Clubhouse do
+    # SESH não está no dia: não é conferido contra outro time)
+    keys, maps = _two_days(tmp_path, [("Outlast", "Clubhouse", "wwwwwwwwwwww", "06/17/26")])
+    checks = _faze(tmp_path, keys, _maps(("W" * 12, "Clubhouse")), title="SESH")
+    assert checks[0].status is None and "contra Outlast, não contra SESH" in checks[0].text()
+
+
+def test_unknown_opponent_is_never_checked_against_another_squad(tmp_path):
+    """A academia (ou o time feminino) não é o time principal: "TL Academy" no título com a Team Liquid na
+    planilha fica sem conferência; e "M8" não é "M80", nem "LOS" é "LOS Academy", na hora de contar os
+    times do dia."""
+    from r6rounds.answers import _same_team
+
+    assert not _same_team("M8", "M80") and not _same_team("LOS", "LOS Academy")
+    assert _same_team("Team BDS", "BDS") and _same_team("SESH", "SESH Esports")
+    for title, team in [("TL Academy", "Team Liquid"), ("C9 Academy", "Cloud9"), ("FURIA Academy", "FURIA Esports")]:
+        lines = ["Team Name;Round Number;Mapa;W OR L;Date"]
+        lines += [f"{team};{n};Bank;{'w' if n % 3 else 'l'};06/17/26" for n in range(1, 13)]
+        (tmp_path / "g.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        keys = load_answer_keys(tmp_path / "g.csv")
+        maps = _maps(("".join("W" if n % 3 else "L" for n in range(1, 13)), "Bank"))
+        checks = _faze(tmp_path, keys, maps, title=title)
+        assert checks[0].status is None, (title, team)
+        assert "conferido pelo dia e pelo mapa" not in checks[0].text()
+
+
+def test_unknown_opponent_counts_the_blank_rows_of_the_answer_key(tmp_path):
+    """A partida listada na planilha e ainda em branco (sem W/L) também é um jogo do dia: o Bank do Outlast
+    em branco no mesmo dia do Bank do SESH é dúvida, como se estivesse preenchido."""
+    from r6rounds.answers import listed_rows, read_answer_file
+
+    keys, maps = _two_days(tmp_path)
+    text = (tmp_path / "g.csv").read_text(encoding="utf-8")
+    text += "".join(f"Outlast;{n};Bank;;06/17/26\n" for n in range(1, 13))
+    (tmp_path / "g.csv").write_text(text, encoding="utf-8")
+    file = read_answer_file(tmp_path / "g.csv")
+    assert all(k.opponent != "Outlast" for k in file.keys)          # em branco: fora do gabarito
+    assert [c.status for c in _faze(tmp_path, file.keys, maps)] == [HIT, HIT, HIT]
+    checks = _faze(tmp_path, file.keys, maps, listed=listed_rows([file]))
+    assert all(c.status is None for c in checks)
+    assert "Bank contra mais de um time em 2026-06-17 (SESH, Outlast)" in checks[0].text()
+
+
+def test_unknown_opponent_with_an_unnamed_map_is_not_checked(tmp_path):
+    """O mapa do vídeo sem nome lido pode ser de outro jogo do dia: o vídeo inteiro fica sem conferência,
+    na janela, na planilha do vídeo e na geral (a geral tem o mapa como "Mapa 4")."""
+    from r6rounds.job import JobResult, JobSettings, finish_video
+    from r6rounds.report import COMBINED_SHEET_FILE, read_sheet, write_outputs
+
+    keys, maps = _two_days(tmp_path)
+    unnamed = _maps(("W" * 12, "Bank"))[0]
+    unnamed.number, unnamed.name = 4, None
+    four = maps + [unnamed]
+    checks = _faze(tmp_path, keys, four)
+    assert all(c.status is None for c in checks)
+    assert "um mapa do vídeo ficou sem nome (pode ser outro jogo do dia): sem conferência" in checks[0].text()
+    results = tmp_path / "resultados"
+    source = VideoSource(path=tmp_path / "v.mp4", title="FaZe 6/17", date="2026-06-17")
+    out = write_outputs(source, four, results / "a")
+    finish_video(JobResult(source, four, out), JobSettings(output_dir=results), str(tmp_path / "g.csv"),
+                 log=lambda _: None)
+    assert {r[6] for r in read_sheet(out / "planilha.xlsx")} == {""}
+    assert {r[6] for r in read_sheet(results / COMBINED_SHEET_FILE)} == {""}
+
+
+def test_title_team_listed_on_the_day_is_never_replaced(tmp_path):
+    """O time do título que está na planilha no dia (mesmo com o mapa ainda em branco, ou escrito de outro
+    jeito, "Team BDS" para "BDS") não é "fora da planilha": procura como sempre, contra ele, e o mapa que
+    ele não tem fica sem conferência (nunca é conferido contra o outro time do dia)."""
+    from r6rounds.answers import listed_rows, read_answer_file
+
+    for extra in ("Zeta;1;;;06/17/26\n", "Team Zeta;1;Lair;;06/17/26\n"):
+        lines = ["Team Name;Round Number;Mapa;W OR L;Date"]
+        lines += [f"SESH;{n};Bank;{r};06/17/26" for n, r in enumerate("lwwwwwwwlwlw", start=1)]
+        (tmp_path / "g.csv").write_text("\n".join(lines) + "\n" + extra, encoding="utf-8")
+        file = read_answer_file(tmp_path / "g.csv")
+        checks = _faze(tmp_path, file.keys, _maps(("LWWWWWWWLWLW", "Bank")), title="Zeta",
+                       listed=listed_rows([file]))
+        assert checks[0].status is None and not checks[0].opponent_note, extra
+        assert "contra SESH, não contra Zeta" in checks[0].text()
 
 
 def test_gabarito_column_marks_each_round(tmp_path):
@@ -845,10 +1018,14 @@ def test_final_score_without_an_answer(tmp_path):
     assert check.score_status is None and check.ban_status is None
     assert first.startswith("Mapa 1, placar final: sem conferência (nenhum gabarito de Chalet contra ")
     assert second.startswith("Mapa 1, bans: sem conferência (nenhum gabarito de Chalet contra ")
-    # o placar de outro time no mesmo dia e mapa não serve
-    other = VideoSource(path=tmp_path / "v.mp4", title="FaZe 11/1", date="2026-11-01")
+    # o placar de outro time (um time conhecido no título) no mesmo dia e mapa não serve
+    other = VideoSource(path=tmp_path / "v.mp4", title="TL 11/1", date="2026-11-01")
     [check] = compare(maps, other, None, ban_keys)
     assert check.score_status is None and "placar final: sem conferência (o gabarito de Fortress" in check.text()
+    # um nome que o programa não conhece, sem dúvida no dia: é conferido pelo dia e pelo mapa (analista, 18/12)
+    other = VideoSource(path=tmp_path / "v.mp4", title="FaZe 11/1", date="2026-11-01")
+    [check] = compare(maps, other, None, ban_keys)
+    assert check.score_status == HIT and "conferido pelo dia e pelo mapa, contra LOS" in check.text()
     # planilha só de bans (sem a coluna RESULT): nada sobre o placar
     maps, source, ban_keys = _los(tmp_path, LOS_SHEET)
     [check] = compare(maps, source, None, ban_keys)

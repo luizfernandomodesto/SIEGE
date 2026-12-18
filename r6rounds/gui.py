@@ -482,11 +482,12 @@ class App:
                 return True
         return False
 
-    def _keys(self) -> tuple[list | None, list | None, list | None]:
+    def _keys(self) -> tuple[list | None, list | None, list | None, list]:
         """Gabaritos de W/L, de bans e de kills das planilhas escolhidas (para as colunas de
-        gabarito da planilha geral); planilha que não abre fica de fora desta vez. A do Google
+        gabarito da planilha geral) e todas as partidas delas, também as em branco
+        (``answers.listed_rows``); planilha que não abre fica de fora desta vez. A do Google
         vem da cópia baixada (a fila baixa de novo a cada vídeo): a janela não espera a internet."""
-        from .answers import combine, read_answer_file
+        from .answers import combine, listed_rows, read_answer_file
 
         files = []
         for path in self.answers_files:
@@ -494,7 +495,7 @@ class App:
                 files.append(read_answer_file(path, cached=True))
             except Exception:  # noqa: BLE001 - planilha aberta/sumiu: fica a coluna que já estava
                 pass
-        return combine(files)
+        return (*combine(files), listed_rows(files))
 
     def _answer_kind(self, path: str) -> str:
         """Do que é a planilha, para mostrar na lista (lida uma vez; a do Google, da cópia já baixada)."""
