@@ -225,6 +225,77 @@ def test_prompt_up_to_the_end_of_the_round_names_a_plant_the_top_bar_missed():
     assert _decided([_plant(550.0)], _prompts(1, [598.0, 599.0]), result="W") == (None, "plant")
 
 
+def test_the_planter_killed_right_after_an_end_of_round_plant_keeps_the_name():
+    """Falcons (Tryout) 5/5 Border round 8, no trecho do analista: o Atom terminou o plant (o retângulo
+    vermelho nas telas, "DEFUSER PLANTED") e morreu uns 0,1 s depois, 0,3 s antes do banner; o kill
+    feed leu a morte junto com o banner e o ``end_prompt_planter`` tirava o Atom. Só tira quem foi
+    lido morrendo até o último quadro do aviso (o espectador não mostra o aviso)."""
+    prompts = _prompts(1, [597.0, 597.5, 598.0, 598.5])
+    assert _decided([], prompts, result="W", died=["Hotancold"], died_at=600.0) == ("Hotancold", "plant")
+    assert _decided([], prompts, result="W", died=["Hotancold"], died_at=599.0) == ("Hotancold", "plant")
+    # morto até o último quadro do aviso (ou antes dele): continua sem nome
+    assert _decided([], prompts, result="W", died=["Hotancold"], died_at=598.5) == (None, "plant")
+    assert _decided([], prompts, result="W", died=["Hotancold"], died_at=400.0) == (None, "plant")
+
+
+def _end_plant(*events):
+    """O plant junto do fim do round (banner em 600, aviso na tela do Hotancold até 599) com os
+    eventos do feed ``(t, tipo, jogador[, order_only])`` do round."""
+    rounds = [_round(1, 300.0), _round(2, 600.0, "W")]
+    for ev in rounds:
+        ev.kills = KF.RoundKills()
+    rounds[1].cause, rounds[1].side = "objetivo", "ATK"
+    rounds[1].kills.died = {e[2] for e in events if e[1] == "morte"}
+    rounds[1].kills.events = [KF.FeedEvent(e[0], e[1], e[2], 1, 1, order_only=bool(e[3:] and e[3]))
+                              for e in events]
+    OBJ.decide([MatchMap(1, rounds, name="Bank")], [], OWNERS, KF.NAMES, prompts=_prompts(1, [597.0, 598.0, 599.0]))
+    return rounds[1].kills.objective
+
+
+def test_a_death_the_feed_itself_contradicts_does_not_remove_the_end_of_round_planter():
+    """No mesmo round a morte do Kason.SSG foi lida "Atom" 115 s antes do banner, o Atom matou 34 e
+    104 s depois dela e morreu de verdade junto com o banner (depois do último quadro do aviso):
+    ninguém morre duas vezes, a 1ª morte era falsa e não tira o Atom. Uma kill até
+    ``killfeed.REBORN_S`` depois (a troca de tiros no mesmo instante) não desmente a morte."""
+    assert _end_plant((480.0, "morte", "Hotancold"), (520.0, "kill", "Hotancold"),
+                      (600.0, "morte", "Hotancold")) == ("Hotancold", "plant")
+    assert _end_plant((480.0, "morte", "Hotancold"), (486.0, "kill", "Hotancold"),
+                      (600.0, "morte", "Hotancold")) == (None, "plant")
+    # a 2ª morte antes da kill não desmente a 1ª (é a mesma linha renascida, ou a kill veio depois)
+    assert _end_plant((480.0, "morte", "Hotancold"), (482.0, "morte", "Hotancold"),
+                      (520.0, "kill", "Hotancold")) == (None, "plant")
+
+
+def test_a_kill_read_after_the_death_alone_does_not_bring_the_player_back():
+    """Só a kill lida mais de ``killfeed.REBORN_S`` depois da morte, sem outra morte do mesmo jogador
+    depois dela, não desmente a morte: nos lotes, a morte era de verdade em 5 rounds de treino com
+    gabarito (JJ 12/11 Labs round 7, FAZE 5/3 Chalet e Labs round 11, Falcons 5/5 Fortress round 10,
+    SSG 5/21 Labs round 3: kill mal lida, ou a armadilha do morto, que o jogo credita a ele) e falsa
+    em 1. Morto, ele não pode ter plantado: "?"."""
+    assert _end_plant((480.0, "morte", "Hotancold"), (520.0, "kill", "Hotancold")) == (None, "plant")
+    assert _end_plant((480.0, "morte", "Hotancold"), (520.0, "kill", "Hotancold"),
+                      (580.0, "kill", "Hotancold")) == (None, "plant")
+    # a 2ª morte é de outro jogador: não desmente a do Hotancold
+    assert _end_plant((480.0, "morte", "Hotancold"), (520.0, "kill", "Hotancold"),
+                      (600.0, "morte", "Atom")) == (None, "plant")
+
+
+def test_only_a_later_counted_kill_contradicts_the_death():
+    """A kill que desmente vem DEPOIS da morte: quem matou 20 s antes de morrer continua morto (o caso
+    comum: mata e morre depois), mesmo com outra morte lida mais tarde. E a linha ``order_only`` (só
+    ordena o primeiro duelo, não conta como kill) não desmente a morte, nem a morte ``order_only``
+    serve de 2ª morte."""
+    assert _end_plant((460.0, "kill", "Hotancold"), (480.0, "morte", "Hotancold"),
+                      (600.0, "morte", "Hotancold")) == (None, "plant")
+    assert _end_plant((480.0, "morte", "Hotancold"), (520.0, "kill", "Hotancold", True),
+                      (600.0, "morte", "Hotancold")) == (None, "plant")
+    assert _end_plant((480.0, "morte", "Hotancold"), (520.0, "kill", "Hotancold"),
+                      (600.0, "morte", "Hotancold", True)) == (None, "plant")
+    # a mesma conta sem nada order_only: o Hotancold
+    assert _end_plant((480.0, "morte", "Hotancold"), (520.0, "kill", "Hotancold"),
+                      (600.0, "morte", "Hotancold")) == ("Hotancold", "plant")
+
+
 def test_killfeed_decide_passes_the_prompts(monkeypatch):
     """O caminho do ``readings.replay`` (e da análise): ``KF.decide(..., prompts=...)``."""
     monkeypatch.setattr(KF, "you_owners", lambda lines: dict(OWNERS))

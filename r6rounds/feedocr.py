@@ -137,6 +137,12 @@ ROSTER_TAG = 2
 # do nick de V, depois de até TEAMKILL_JUNK caracteres de lixo (o ícone da arma lido como letra), com
 # até 1 diferença, é a mesma linha (``_cut_teamkill``).
 TEAMKILL_JUNK = 2
+# Morte "só o nick" (``FeedText.bare``) lida num recorte só, numa linha que nunca esteve embaixo do
+# feed (posição 0): é o marcador do jogador no mapa ("GMZ.100T" flutuando ao lado do feed), não uma
+# linha do feed (0.17.33, DZ 12/14 STATS Chalet round 7: "GMZOOT" lido em 1 de 2 recortes, junto da
+# mensagem do fogo amigo; virava a morte do GMZ e o primeiro duelo dele). As mortes "só o nick" de
+# verdade das lives de dezembro (quem morreu sozinho, fogo amigo) foram lidas em 2 recortes ou mais.
+BARE_MIN_READS = 2
 # Fogo amigo deles (um adversário matando outro, ``their_teamkills``): o "nick.tag" de quem matou
 # um dos nossos, logo antes do nosso nick no texto da morte, também entra no elenco adversário...
 THEIR_KILLER = re.compile(r"([a-z0-9]{2,}[.,:;'`][a-z0-9]{2,4})[a-z]?$")
@@ -475,6 +481,8 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
         tks = [p for _, p, _ in ps if p.killer is not None and p.victim is not None]
         if tks:
             by[j] = [x for x in ps if not any(_cut_teamkill(x[1], q) for q in tks)]
+    for j in by:
+        by[j] = _drop_cut_deaths(by[j])
     center = [(lines[j].birth, p) for j, ps in by.items() for _, p, _ in ps]
     loose = []
     if neighbors:
@@ -552,10 +560,31 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
         if obs:
             line = Line(ln.tile, ln.birth, ln.seen, obs)
             line.bare = all(p.bare for _, p, _ in by[j])
+            if line.bare and len(by[j]) < BARE_MIN_READS and all(o.pos >= 1 for o in ln.obs):
+                continue                # o marcador do jogador no mapa (BARE_MIN_READS)
             out.append(line)
             late.append((j, line))
     _born_below(lines, late, unread, first)
     return out + _neighbor_lines(center, loose)
+
+
+def _drop_cut_deaths(reads: list[tuple[int, FeedText, bool]]) -> list[tuple[int, FeedText, bool]]:
+    """Leitura mista nos recortes da própria linha (0.17.33): "morte de X" num recorte e "X matou"
+    em outro. A morte sai quando (a) todos os recortes que a leram vêm antes do 1º que leu a kill: a
+    linha entrando, cortada antes do nick da vítima (a ideia da vizinha do DZ 10/12 Kafe round 9,
+    agora nos recortes da própria linha); ou (b) ela é "só o nick" (``FeedText.bare``): o recorte
+    perdeu o adversário. Sem isso a linha mista não contava (DZ 12/14 STATS Clubhouse: "GMZ.100T.DZ7"
+    antes de "GMZ10OTnjr.DZ7" no round 8, "Kason.100TJ90.DzR" e depois "oKasan.tooTnz" no 10). A
+    morte lida depois da kill, com alguém antes do nick, continua valendo (JJ 12/9 Bank round 5)."""
+    out = reads
+    for x in sorted({p.killer for _, p, _ in reads if p.killer is not None and p.victim is None}):
+        dead = [(k, p) for k, p, _ in out if p.killer is None and p.victim == x]
+        if not dead:
+            continue
+        first_kill = min(k for k, p, _ in out if p.killer == x and p.victim is None)
+        if max(k for k, _ in dead) < first_kill or all(p.bare for _, p in dead):
+            out = [r for r in out if not (r[1].killer is None and r[1].victim == x)]
+    return out
 
 
 def _turned(lines: list[Line], by: dict[int, list[tuple[int, FeedText, bool]]]) -> dict[int, tuple[float, float, FeedText]]:

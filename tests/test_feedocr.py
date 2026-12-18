@@ -771,3 +771,67 @@ def test_their_teamkill_against_our_first_line_compares_the_same_in_the_replay()
     whole = _opening(lines + [_line(99.5012), _line(100.0049)], texts + theirs + ours).kills
     replay = _opening(lines + [_line(99.5), _line(100.0)], texts + theirs + ours).kills
     assert whole.their_teamkill == 99.5012 and replay.their_teamkill == 99.5
+
+
+@pytest.mark.parametrize("first, second, who", [
+    ("GMZ.100T.DZ7", "GMZ10OTnjr.DZ7", "GMZ"),                                    # round 8
+    ("Kason.100TJ90.DzR", "oKasan.tooTnz", "Kason"),                              # round 10
+    ("pnncnTuenecscnSpiiTz.IOoT", "DonnncnTucnceuccnaSpiriTz.iooT FultzDz?", "Spiritz"),  # round 12
+])
+def test_a_line_read_as_our_kill_and_as_a_cut_death_is_the_kill(first, second, who):
+    """DZ 12/14 STATS (uma tela só), Clubhouse: a mesma linha do feed lida como "X matou" num
+    recorte e "morte de X" no outro não contava. A morte é o recorte cortado: lida antes da 1ª
+    leitura da kill (a linha entrando, sem o adversário antes do nick) ou "só o nick" (o recorte
+    perdeu o adversário). Os textos são os do OCR dos 2 recortes de cada linha."""
+    match = _won_round()
+    KF.decide([match], FO.feed_lines([_line(100.0)], [[0, 1, first, 0.7], [0, 3, second, 0.7]]), single=True)
+    rk = match.rounds[0].kills
+    assert rk.kills == {who: 1} and rk.died == set() and rk.opening[1] == "OPK"
+
+
+def test_a_death_with_the_killer_read_after_our_kill_still_makes_the_line_unsure():
+    """A morte com alguém antes do nick, lida DEPOIS da kill, não é o recorte cortado: a linha
+    continua sem kill nem morte (JJ 12/9 Bank round 5)."""
+    match = _won_round()
+    texts = [[0, 1, "Kason.100TJ90.DzR", 0.7], [0, 3, "7Gunnar.M80Kason.100T", 0.7]]
+    KF.decide([match], FO.feed_lines([_line(100.0)], texts), single=True)
+    assert match.rounds[0].kills.kills == {} and match.rounds[0].kills.died == set()
+
+
+
+@pytest.mark.parametrize("seq, kills, died", [
+    ("KDK", {"Kason": 1}, set()),
+    ("DKD", {}, {"Kason"}),
+])
+def test_a_death_with_the_killer_read_on_both_sides_of_the_kill_is_not_a_cut_read(seq, kills, died):
+    """Três recortes da mesma linha, "X matou" (K) e "morte de X" com alguém antes do nick (D).
+    A morte só sai como recorte cortado quando TODAS as leituras dela vêm antes da 1ª kill (ou ela
+    é "só o nick"): lida antes e depois da kill, ela fica, e a maioria dos recortes decide, como
+    antes da 0.17.33."""
+    text = {"K": "Kason.100TJ90.DzR", "D": "7Gunnar.M80Kason.100T"}
+    match = _won_round()
+    texts = [[0, k, text[x], 0.7] for k, x in zip((0, 1, 3), seq)]
+    KF.decide([match], FO.feed_lines([_line(100.0)], texts), single=True)
+    assert match.rounds[0].kills.kills == kills and match.rounds[0].kills.died == died
+
+def _line_up(t, pos=1, n=8):
+    """Linha que nunca esteve embaixo do feed (todas as observações na posição ``pos``)."""
+    return KF.Line(0, t, n, [KF.Obs(t + 0.5 * i, pos, [(0.3, False, 0.3, False)] * len(KF.NAMES), (0, False, 0, False))
+                             for i in range(4)])
+
+
+def test_a_bare_death_read_once_on_a_line_never_at_the_bottom_is_the_player_marker():
+    """DZ 12/14 STATS, Chalet round 7: o marcador do GMZ no mapa, "GMZOOT", lido em 1 de 2
+    recortes de uma linha que nunca esteve embaixo do feed, virava a morte do GMZ e o primeiro
+    duelo (OPD). A morte "só o nick" de verdade é lida em 2 recortes ou mais, ou nasce embaixo."""
+    kill = [[1, 1, "Spiritz.100TOPK.DZ", 0.7], [1, 3, "SpiriTz.100T OPK.DZ", 0.7]]
+    match = _won_round()
+    KF.decide([match], FO.feed_lines([_line_up(100.0), _line(120.0)], [[0, 1, "", 0.0], [0, 3, "GMZOOT", 0.6]] + kill),
+              single=True)
+    rk = match.rounds[0].kills
+    assert rk.died == set() and rk.kills == {"Spiritz": 1} and rk.opening == ("Spiritz", "OPK")
+    # lida nos 2 recortes, ou numa linha que nasceu embaixo do feed, a morte fica
+    for lines, texts in (([_line_up(100.0), _line(120.0)], [[0, 1, "GMZOOT", 0.6], [0, 3, "GMZOOT", 0.6]]),
+                         ([_line(100.0), _line(120.0)], [[0, 1, "", 0.0], [0, 3, "GMZOOT", 0.6]])):
+        KF.decide([match], FO.feed_lines(lines, texts + kill), single=True)
+        assert match.rounds[0].kills.died == {"GMZ"} and match.rounds[0].kills.opening[1] == "OPD"

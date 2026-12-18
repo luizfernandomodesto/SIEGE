@@ -1161,6 +1161,42 @@ def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None =
     return kept, replaced
 
 
+def _step(before: tuple[int, int], after: tuple[int, int]) -> str | None:
+    """W ou L quando o placar andou exatamente um ponto de ``before`` para ``after``."""
+    du, dt = after[0] - before[0], after[1] - before[1]
+    return WIN if (du, dt) == (1, 0) else LOSS if (du, dt) == (0, 1) else None
+
+
+def drop_transposed_scores(rounds: list[RoundEvent], anchors: dict, votes: dict) -> None:
+    """Placar de uma leitura só que troca a ordem de dois banners vizinhos (0.17.33).
+
+    Banners n e n+1 lidos pelo texto ("WON/LOST ROUND n"), com resultados opostos (W L), e o
+    placar depois do round n lido uma vez só, com o lado trocado (1-2 no lugar de 2-1): os
+    placares n-1 e n+1 fecham com os dois banners, e o n desmente os dois, em sentidos opostos.
+    Cada banner traz o próprio número do round; dois lidos errados, um para cada lado, é bem
+    menos provável que uma leitura torta da tela "ROUND N+1". Na tela única todo banner vem de
+    uma tela só e o placar de uma leitura ganharia dos dois (DZ 12/14 STATS Clubhouse, rounds 3
+    e 4: "ROUND 4" lida 1-2, o certo era 2-1). A leitura n sai das âncoras; n-1 → n+1 continua
+    conferindo os dois banners (um W e um L)."""
+    for n in sorted(anchors):
+        if n == 0 or n - 1 not in anchors or n + 1 not in anchors or n + 1 > len(rounds):
+            continue
+        if sum(votes[n].values()) != 1:
+            continue
+        before, score, after = anchors[n - 1][0], anchors[n][0], anchors[n + 1][0]
+        a, b = rounds[n - 1], rounds[n]
+        if a.result not in (WIN, LOSS) or b.result not in (WIN, LOSS) or a.result == b.result:
+            continue
+        if not (a.how.startswith("texto") and b.how.startswith("texto")):
+            continue
+        first, second = _step(before, score), _step(score, after)
+        if first is None or second is None or first == a.result or second == b.result:
+            continue
+        a.notes.append(f"placar {_fmt(score)} (uma leitura) troca a ordem dos banners {n} e {n + 1}: "
+                       f"placar ignorado, conferir")
+        del anchors[n]
+
+
 def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_no: int,
                           max_rounds: int = 12) -> None:
     """Confere/preenche os resultados com as leituras do placar.
@@ -1185,6 +1221,7 @@ def reconcile_with_scores(rounds: list[RoundEvent], scores: list[ScoreObs], map_
             continue  # leitura que faria o placar "andar para trás"
         anchors[n] = (value, count)
         prev = value
+    drop_transposed_scores(rounds, anchors, votes)
 
     # Placar mostra rounds além do último banner encontrado (ex.: banner final
     # perdido). Só acredita nisso com 2 leituras iguais e poucos rounds a mais,

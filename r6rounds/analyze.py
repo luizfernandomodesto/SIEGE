@@ -639,7 +639,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
     from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, decide, line_crops, round_windows, segments,
-                           silent_players, silent_text, single_screen, to_readings)
+                           silent_players, silent_text, single_screen, tile_profiles, to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -669,6 +669,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             log=log, on_progress=on_progress, tail_s=SINGLE_TAIL_S, tail_end=end,
                             tab=tabkd.TabWatcher(reader, hints), tab_tail_s=tabkd.TAIL_S,
                             replay=replaycard.ReplayWatcher(reader, banners),
+                            # na grade, o mesmo replay em todas as telas, só depois do banner dos rounds
+                            # em que ele pode dar o nome de quem desativou
+                            grid_replay=replaycard.GridReplayWatcher(reader, banners, replaycard.grid_candidates(maps)),
                             # na grade: o nick do card da direita na escolha de operador (o dono da tela)
                             cards=donocard.CardWatcher(reader, donocard.select_spans(_windows(maps))))
     mark = stage_mark()
@@ -724,10 +727,15 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["mensagens"] = messages
         decide(maps, lines, data["objetivo"], data["desarme"], data["dono"],
                prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
-               messages=feedmsg.indices(messages))
+               messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]))
+        # o card WATCHING do replay lido nas telas da grade dá o nome de quem desativou (a desativação
+        # nossa sem dono, com o lado DEF firme)
+        replaycard.apply_grid(maps, data.get("replay_grade"))
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
+        if "replay_grade" in data:
+            log(f"  Replay (grade): {replaycard.grid_summary(maps, data.get('replay_grade'))}")
         if messages and messages["linhas"]:
             log(f"  Kill feed: {feedmsg.summary(messages)}")
         if "dono_card" in data:
@@ -749,10 +757,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
 
             stats.readings[TAB_STRIPS_KEY] = strips
         cards = search.replay.crop_arrays() if "replay" in data else None
-        if cards is not None:
+        grid_cards = search.grid_replay.crop_arrays() if "replay_grade" in data else None
+        if cards is not None or grid_cards is not None:
             from .readings import REPLAY_CROPS_KEY
 
-            stats.readings[REPLAY_CROPS_KEY] = cards
+            stats.readings[REPLAY_CROPS_KEY] = {**(cards or {}), **(grid_cards or {})}
 
 
 def timing_text(stats: ScanStats, download_s: float | None = None) -> str:

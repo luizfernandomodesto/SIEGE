@@ -309,6 +309,57 @@ LAST_DEATH_S = 1.0
 # Para ``_eliminated_at_banner`` ela não é a última morte: só a morte de um jogador sem outra
 # morte nos ``REBORN_S`` antes.
 REBORN_S = 7.0
+# Grade: a última kill ou morte do round nasceu antes do banner, mas uma tela só a achou de novo 3 a 3,5 s
+# depois dele, já subida uma fileira (as telas têm atrasos diferentes, e a janela do round fecha END_PAD_S
+# depois do banner). O evento aceito fora de qualquer janela que nasce até LATE_S depois do banner, com todas
+# as linhas nascidas acima da fileira de baixo do feed (``FeedEvent.old_lines``: a linha velha achada de novo,
+# não uma linha nova), conta no round que acabou, se ele não tem o mesmo rótulo nos REBORN_S antes
+# (``_late_events``). A mesma folga da janela da tela única (END_PAD_SINGLE_S). C9 12/6 Clubhouse round 8:
+# a kill do GMZ, achada nas telas 1 e 4 3,5 s depois do banner, ficava fora do round (a tela única a conta).
+LATE_S = END_PAD_SINGLE_S
+# Linha renascida na grade: a linha empurrada para cima por uma linha nova (ou que falha um quadro)
+# às vezes não é reconhecida pelo rastreio (SAME_LINE) e "nasce" de novo na mesma tela, uma fileira
+# acima ou na mesma, logo depois da última vez que a anterior foi vista: a mesma kill contada duas
+# vezes (SSG 5/21 Labs round 8: uma kill do GMZ renasceu em 2 telas e contava duas vezes; JJ 12/11
+# Labs round 1: a do Kason renasceu 2 s depois e virava outro evento). Na mesma tela, a cópia nasce
+# até REBORN_TRACK_S depois da última vez que a anterior (já contada, com o mesmo rótulo, até
+# REBORN_WINDOW_S antes) foi vista, sem as duas vivas ao mesmo tempo. Numa tela que não tinha a
+# anterior (viu a linha atrasada), a cópia some junto (até REBORN_END_S) com uma anterior, e a linha
+# que a tela mostrava ali logo antes (sem rótulo ou com o mesmo), se houver, junto com ela não passa
+# da vida de uma linha (SSG 6/16 parte 1 Fortress round 9: a tela que já tinha a 1ª kill do Spiritz
+# sem rótulo mostrou a 2ª embaixo). Duas kills de verdade do mesmo jogador ficam vivas juntas na tela
+# que mostra as duas: na grade, duas kills juntas (o 2º maior número de linhas por tela) precisam de
+# uma tela com as duas linhas vivas ao mesmo tempo (ELI 5/28 Consulate round 4: o GMZ matou 2 em 2 s,
+# e só uma tela mostrou as duas juntas; na outra, a 1ª linha sumiu quando a 2ª nasceu). A cópia não
+# conta, menos no round ganho em que a conta só fecha com ela (``_reborn_needed``).
+REBORN_TRACK_S = 1.0
+REBORN_WINDOW_S = 6.0
+REBORN_END_S = 1.0
+# ... e a cópia com a anterior não passam juntas da vida de uma linha no feed (~11 quadros, 5,5 s): a
+# linha que viveu a vida inteira sumiu sozinha, e a do mesmo rótulo que nasce logo depois é outra kill
+# (JJ 12/11 Border round 12: o Spiritz matou de novo 5,5 s depois da kill anterior)
+REBORN_LIFE = 13
+# Kill lida numa tela só, sem nota nítida (SINGLE_KILLER), que outra tela de outro perfil de moldes
+# (``tile_profiles``: os moldes de um perfil erram igual em todas as telas dele) também mostra na mesma
+# linha física do feed: vale pela linha física (``_line_support``). Os nicks normais .100T (JJ 12/11,
+# FearX 12/15) quase nunca passam de KILLER_MIN em duas telas; a outra tela tem o nome na frente,
+# com nota baixa. Limiares das lives de treino da grade de 5 telas (124 lives), com as aceitações
+# certas e erradas conferidas pelo gabarito e pelos recortes do feed:
+LINE_GAP_S = 0.6              # a mesma linha física: nascida na mesma posição, a até isto
+LINE_KILLER = (0.50, 0.0001)  # a tela que apoia: ``who`` na frente como quem matou (nota, folga > 0), palavra inteira
+LINE_LEAD = 0.45              # nota para um nome contar como "na frente" numa tela (o líder da linha)
+# A linha lida: folga do nome sobre o 2º (as erradas tinham .032 a .042; as certas, .048 para cima)
+LINE_OWN_MARGIN = 0.045
+# A linha lida: quem matou acima da melhor nota de vítima de um nick nosso (a morte nossa lida como
+# kill: "Dream.SSG -> Kason.100T" saía Atom .684 como quem matou e Atom .662 como vítima)
+LINE_ROLE_GAP = 0.03
+# Tela que lê bem as kills do nome (fração das kills aceitas dele que ela mostra e leu, com pelo
+# menos tantas linhas) e ficou calada na linha: a linha não é kill dele (mensagem do jogo, banner,
+# adversário matando adversário). Tela que mostra a linha sem ter lido o nome tantas vezes: na dúvida,
+# não vale. Nas aceitações que mudaram o primeiro duelo para errado, a menor fração era .675; nas
+# certas, no máximo .462. A tela que só viu a linha num relâmpago (MIN_OBS quadros), com a linha lida
+# vista bem mais, não conta: não teve tempo de ler (JJ 12/11 Labs round 2, a kill do Atom).
+LINE_RECALL = (0.60, 5)
 
 
 # ---------------------------------------------------------------- moldes
@@ -1222,7 +1273,7 @@ class KillFeedSearch:
 
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
                  tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0,
-                 replay=None, cards=None):
+                 replay=None, cards=None, grid_replay=None):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
@@ -1234,6 +1285,10 @@ class KillFeedSearch:
         # quem olha o replay do fim de cada round nos mesmos quadros (``replaycard.ReplayWatcher``;
         # None = ninguém): o nome de quem desativou
         self.replay = replay
+        # o mesmo nas telas da grade (``replaycard.GridReplayWatcher``; None = ninguém), só depois do
+        # banner dos rounds candidatos; o do último round de cada trecho sai dos quadros a mais de
+        # ``_replay_tail``, que só ele olha
+        self.grid_replay = grid_replay
         # quem lê o nick do card da direita na escolha de operador de cada tela da grade
         # (``donocard.CardWatcher``; None = ninguém), e os quadros em que cada tela foi lida
         # (``donocard.Presence``): o dono de cada tela, verificado em cada trecho da grade
@@ -1335,6 +1390,33 @@ class KillFeedSearch:
             if t > last + 1e-3:
                 yield t, frame
 
+    def _replay_tail(self, segments: list[tuple[float, float]], n: int, last: float | None):
+        """Live em grade com alguém olhando o replay (``grid_replay``): os quadros depois do último
+        quadro lido do trecho ``n`` (``last``) até o fim da janela do replay do banner candidato que
+        passa do fim do trecho (o último round do trecho: a janela dele acaba ``END_PAD_S`` depois do
+        banner; nos outros rounds o replay cai no trecho, que junta as janelas vizinhas). Sem esse
+        candidato, nenhum quadro a mais (a live sem candidato fica com a velocidade de antes). Esses
+        quadros não vão para o kill feed nem para mais ninguém."""
+        from .video import iter_frames
+
+        watcher = self.grid_replay
+        if watcher is None or last is None or not watcher.candidates:
+            return
+        if single_screen([f.info() for f in self.feeds], self.frame_w):
+            return
+        stop = watcher.tail_until(segments[n][1])
+        if stop is None:
+            return
+        if self.tail_end is not None:
+            stop = min(stop, self.tail_end)
+        if n + 1 < len(segments):
+            stop = min(stop, segments[n + 1][0])
+        if stop <= last:
+            return
+        for t, frame in iter_frames(self.path, FPS, start=last, end=stop, max_height=self.max_height):
+            if t > last + 1e-3:
+                yield t, frame
+
     def _full(self, rect) -> bool:
         """Caixa da largura do quadro (tela cheia)."""
         return bool(self.frame_w) and rect[2] >= FULL_SCREEN_W * self.frame_w
@@ -1352,6 +1434,8 @@ class KillFeedSearch:
         self.objective.tile(feed.index, t, tile)
         if self.cards is not None:
             self.cards.look(t, tile, feed.index, self.frame_w)
+        if self.grid_replay is not None and not self._full(feed.rect):
+            self.grid_replay.look(t, tile, feed.index)
         got = _roi(tile)
         if got is None:
             return
@@ -1465,7 +1549,7 @@ class KillFeedSearch:
         done = 0.0
         try:
             for n, (lo, hi) in enumerate(segments):
-                tracker, last = None, None
+                tracker, last, seen = None, None, []
                 blink = self._blink = _Blink(self.path, self.max_height, hi)
                 for t, frame in self._frames(segments, n):
                     last = t
@@ -1509,6 +1593,8 @@ class KillFeedSearch:
                                 self._read_tile(feed, t, alt)
                     blink.idle(t)
                     self.objective.end_frame(t)
+                    if self.grid_replay is not None:
+                        self.grid_replay.end_frame()
                     if self.presence is not None:
                         self.presence.frame(t, seen)
                     if self.on_progress is not None:
@@ -1525,6 +1611,23 @@ class KillFeedSearch:
                             if watcher is not None:
                                 watcher.errors += 1
                                 watcher.error = f"{type(exc).__name__}: {exc}"
+                if self.grid_replay is not None:
+                    # o replay do último round do trecho, nas telas da grade do último quadro lido (a
+                    # caixa de agora de cada uma) que o watcher olha (``eligible``); com menos de
+                    # GRID_FRAME_TILES delas a marca nunca vale num quadro: nenhum quadro a mais
+                    from .replaycard import GRID_FRAME_TILES
+
+                    rects = [(f.index, f.rect) for f in self.feeds if f.index in seen and not self._full(f.rect)
+                             and self.grid_replay.eligible(f.rect[2], f.rect[3])]
+                    try:
+                        for t, frame in self._replay_tail(segments, n, last) if len(rects) >= GRID_FRAME_TILES else ():
+                            for index, (x, y, w, h) in rects:
+                                self.grid_replay.look(t, frame[y:y + h, x:x + w], index)
+                            self.grid_replay.end_frame()
+                            self.grid_replay.tail_s += 1 / FPS
+                    except Exception as exc:      # noqa: BLE001 (o replay é só o nome do objetivo: o kill feed segue)
+                        self.grid_replay.errors += 1
+                        self.grid_replay.error = f"{type(exc).__name__}: {exc}"
                 for feed in self.feeds:
                     feed.end_segment()
                 self.objective.end_segment()
@@ -1638,6 +1741,23 @@ class FeedEvent:
     # morte lida numa tela só abaixo de SINGLE_VICTIM (com WIPED_VICTIM): só vale no round com o
     # time eliminado, para quem o feed não deu outra morte nele (``decide``)
     wiped_only: bool = field(default=False, compare=False)
+    # grade: todas as linhas do evento nasceram acima da fileira de baixo do feed (a linha velha achada de
+    # novo, não uma linha nova): só um evento assim conta no round que acabou logo antes (``_late_events``)
+    old_lines: bool = field(default=False, compare=False)
+    # grade: o evento achado de novo depois do banner que conta no round que acabou (``_late_events``):
+    # a hora dele é a de quando a tela o achou de novo, não a de quando a linha nasceu, então ele conta
+    # como kill ou morte, mas não entra no primeiro duelo (``RoundKills.first_event``)
+    late: bool = field(default=False, compare=False)
+    # grade: o evento inteiro é a mesma kill de uma linha já contada, renascida no feed (``_continues``), e
+    # ``copies``: as kills a mais que as telas deram para ele sem nenhuma tela com as linhas vivas juntas
+    # (``_together``, fora de ``count``). Só contam no round ganho em que a conta precisa delas
+    # (``_reborn_needed``)
+    reborn: bool = field(default=False, compare=False)
+    copies: int = field(default=0, compare=False)
+    # grade: kill lida numa tela só que valeu pela mesma linha física em outra tela
+    # (``_line_support``): não vale para quem já morreu no round nem quando passaria das 5 kills
+    # do time no round (``decide``), e não é o primeiro duelo (``RoundKills.first_event``)
+    by_line: bool = field(default=False, compare=False)
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -1834,11 +1954,162 @@ def _contested(lines_: list[Line], calibrated: list[Line], owners: dict[int, str
     return out
 
 
+def tile_profiles(telas: list[dict] | None) -> dict[int, int]:
+    """Tela -> perfil de moldes dela (``"telas"`` das leituras do kill feed; telas sem perfil ficam de fora)."""
+    return {int(t["tela"]): int(t["perfil"]) for t in telas or () if t.get("perfil") is not None}
+
+
+def _near_lines(final: list[tuple], ln: Line, births: list[float], order: list[int]) -> list[int]:
+    """Índices em ``final`` das linhas das outras telas nascidas na posição de ``ln`` a até LINE_GAP_S
+    dela (a mesma linha física do feed, vista em outra tela)."""
+    import bisect
+    a = bisect.bisect_left(births, ln.birth - LINE_GAP_S)
+    b = bisect.bisect_right(births, ln.birth + LINE_GAP_S)
+    pos = ln.obs[0].pos
+    return [j for j in order[a:b] if final[j][0].tile != ln.tile and final[j][0].obs
+            and final[j][0].obs[0].pos == pos]
+
+
+def _tile_recall(final: list[tuple], kills: list[tuple[Line, str]], births: list[float],
+                 order: list[int]) -> dict[tuple[int, str], tuple[float, int]]:
+    """(tela, nome) -> (fração, linhas): das kills do nome aceitas (``events``) que a tela
+    mostra, quantas ela mesma leu (a linha dela entrou na kill). Os moldes de um perfil leem bem uns
+    nomes e mal outros (o "tz.100T" do perfil 0 é quase só a tag): a tela que lê quase todas as kills
+    do nome e ficou calada numa linha é sinal de que a linha não é kill dele (``_line_support``)."""
+    ok = {id(ln): who for ln, who in kills}
+    read: dict[tuple[int, str], int] = {}
+    missed: dict[tuple[int, str], int] = {}
+    for j in order:
+        ln = final[j][0]
+        if not ln.obs:
+            continue
+        if id(ln) in ok:
+            key = (ln.tile, ok[id(ln)])
+            read[key] = read.get(key, 0) + 1
+            continue
+        for who in {ok[id(final[k][0])] for k in _near_lines(final, ln, births, order) if id(final[k][0]) in ok}:
+            key = (ln.tile, who)
+            missed[key] = missed.get(key, 0) + 1
+    return {k: (read.get(k, 0) / (read.get(k, 0) + missed.get(k, 0)), read.get(k, 0) + missed.get(k, 0))
+            for k in set(read) | set(missed)}
+
+
+def _line_support(final: list[tuple], idx: list[int], who: str, owners: dict[int, str],
+                  profiles: dict[int, int] | None, births: list[float], order: list[int],
+                  cache: dict[int, tuple], recall: dict[tuple[int, str], tuple[float, int]],
+                  messages: list[tuple[float, int]] = ()) -> tuple[int, dict[int, tuple[float, int]]]:
+    """A kill de ``who`` lida só nas linhas ``idx`` de ``final`` (uma tela), sem nota nítida, vale se
+    outra tela, de outro perfil de moldes, mostra a mesma linha física do feed com ``who`` na frente
+    como quem matou (``LINE_*``). Devolve quantas kills (as linhas com apoio) e, das telas que apoiam,
+    tela -> (nascimento, -posição) da linha.
+
+    A mesma linha física: em cada outra tela, as linhas nascidas na mesma posição a até LINE_GAP_S;
+    a que apoia é a mais perto no tempo, sem empate, e que também tem a linha lida como a mais perto
+    dela (duas linhas que entram com 0,5 s de diferença não se misturam). Não vale:
+
+    - a linha lida nascida acima da linha de baixo do feed (a cópia que renasce uma fileira acima
+      quando entra outra linha);
+    - a linha lida com folga pequena (LINE_OWN_MARGIN), ou em que um nick nosso sai quase tão bem
+      como vítima quanto ``who`` como quem matou (LINE_ROLE_GAP: é morte nossa);
+    - a linha lida nascida junto com uma mensagem do jogo achada em outra tela, na mesma posição
+      (``messages``: o molde da mensagem não a pegou nesta tela);
+    - a linha que uma tela que lê bem as kills de ``who`` (``recall``, ``_tile_recall``) mostra sem
+      ler, ou que uma tela sem leituras bastantes de ``who`` mostra (LINE_RECALL; a tela que só a
+      viu num relâmpago, com a linha lida vista mais que isso, não conta);
+    - a linha em que outro nome fica na frente em tantas telas quanto ``who`` (LINE_LEAD: a nota
+      mínima para contar), ou que alguma tela leu como morte nossa."""
+    import bisect
+
+    def scores(j: int) -> tuple:
+        if j not in cache:
+            ln = final[j][0]
+            v, vok, k, kok = _line_scores(ln, owners.get(ln.tile))
+            kb = int(np.argmax(k))
+            top = sorted(k, reverse=True)
+            cache[j] = (NAMES[kb], top[0], top[0] - top[1], kok[kb], v, k)
+        return cache[j]
+
+    def prof(tile: int):
+        return ("perfil", profiles[tile]) if profiles and tile in profiles else ("tela", tile)
+
+    w = NAMES.index(who)
+    own = {final[i][0].tile for i in idx}
+    own_prof = {prof(t) for t in own}
+    msg_births = [t for t, _ in messages]
+    per: dict[int, int] = {}
+    out: dict[int, tuple[float, int]] = {}
+    for i in idx:
+        ln = final[i][0]
+        if not ln.obs or ln.obs[0].pos != 0:
+            continue
+        if final[i][2] is not None and final[i][2][1] < LINE_OWN_MARGIN:
+            continue
+        sc_own = scores(i)
+        if max(sc_own[4]) + LINE_ROLE_GAP > sc_own[5][w]:
+            continue
+        a = bisect.bisect_left(msg_births, ln.birth - LINE_GAP_S)
+        b = bisect.bisect_right(msg_births, ln.birth + LINE_GAP_S)
+        if any(messages[k][1] == 0 for k in range(a, b)):
+            continue
+        near = [j for j in _near_lines(final, ln, births, order) if final[j][0].tile not in own]
+        tiles: dict[int, list[int]] = {}
+        for j in near:
+            tiles.setdefault(final[j][0].tile, []).append(j)
+        # as telas que viram a linha: menos as de um relâmpago, se a linha lida não foi um
+        seen_by = []
+        for tile, js in tiles.items():
+            d0 = min(abs(final[j][0].birth - ln.birth) for j in js)
+            if ln.seen <= MIN_OBS or any(final[j][0].seen > MIN_OBS for j in js
+                                         if abs(final[j][0].birth - ln.birth) == d0):
+                seen_by.append(tile)
+        if any(r[1] < LINE_RECALL[1] or r[0] >= LINE_RECALL[0]
+               for r in (recall.get((t, who), (0.0, 0)) for t in seen_by)):
+            continue
+        lead: dict[str, int] = {who: len(own)}
+        sup: dict[int, tuple[float, int]] = {}
+        dead = False
+        for tile, js in tiles.items():
+            names: set[str] = set()
+            for j in js:
+                key = final[j][1]
+                if key is not None:
+                    dead = dead or key[0] == "morte"
+                    names.add(key[1])
+                    continue
+                name, sc, mg, ok, _, _ = scores(j)
+                if ok >= 0.5 and mg > 0 and sc >= LINE_LEAD:
+                    names.add(name)
+            for name in names:
+                lead[name] = lead.get(name, 0) + 1
+            j = min(js, key=lambda j: abs(final[j][0].birth - ln.birth))
+            m = final[j][0]
+            d = abs(m.birth - ln.birth)
+            if (sum(abs(final[k][0].birth - ln.birth) == d for k in js) > 1
+                    or any(final[k][0] is not ln and final[k][0].tile == ln.tile
+                           and abs(final[k][0].birth - m.birth) <= d
+                           for k in _near_lines(final, m, births, order))):
+                continue
+            if final[j][1] is None and prof(tile) not in own_prof:
+                name, sc, mg, ok, _, _ = scores(j)
+                if name == who and ok >= 0.5 and sc >= LINE_KILLER[0] and mg >= LINE_KILLER[1]:
+                    sup[tile] = (m.birth, -m.obs[0].pos)
+        if dead or not sup or any(n >= lead[who] for x, n in lead.items() if x != who):
+            continue
+        per[ln.tile] = per.get(ln.tile, 0) + 1
+        for tile, key in sup.items():
+            out[tile] = min(out.get(tile, key), key)
+    return (max(per.values()) if per else 0), out
+
+
 def events(lines_: list[Line], owners: dict[int, str] | None = None,
-           calibrated: list[Line] | None = None, grid: bool = False, wiped: bool = False) -> list[FeedEvent]:
+           calibrated: list[Line] | None = None, grid: bool = False, wiped: bool = False,
+           profiles: dict[int, int] | None = None, messages: list[Line] | None = None) -> list[FeedEvent]:
     """Os acontecimentos do feed (kills e mortes do nosso time) nas linhas; com ``wiped``, também
     as mortes lidas numa tela só que só valem no round com o time eliminado (``WIPED_VICTIM``,
-    ``FeedEvent.wiped_only``, usadas por ``decide``)."""
+    ``FeedEvent.wiped_only``, usadas por ``decide``). Na grade, com ``profiles`` (tela -> perfil de
+    moldes, ``tile_profiles``), a kill lida numa tela só pode valer pela mesma linha física nas telas
+    de outro perfil (``_line_support``); ``messages``: as linhas que eram mensagem do jogo (fora de
+    ``lines_``)."""
     owners = you_owners(lines_) if owners is None else owners
     redo = _contested(lines_, calibrated, owners) if calibrated is not None else {}
     labeled = []
@@ -1856,13 +2127,19 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
         else:
             labeled.append((ln, None, None))
     labeled, skip = _teamkills(labeled, pairs, owners)
+    final = _by_consensus(_one_label_per_line(labeled), owners, skip)
     by: dict[tuple[str, str], list] = {}
-    for ln, key, q in _by_consensus(_one_label_per_line(labeled), owners, skip):
+    keyof: dict[int, tuple[str, str] | None] = {}           # o rótulo final de cada linha (``_continues``)
+    for ln, key, q in final:
+        keyof[id(ln)] = key
         if key is not None:
             by.setdefault(key, []).append((ln, q))
     out = []
     accepted: list[Line] = []
     pending: list[tuple[str, str, list]] = []
+    by_tile: dict[int, list[Line]] | None = None     # todas as linhas de cada tela (``_continues``)
+    alone: list[tuple[int, str, list]] = []     # kill lida numa tela só: ``_line_support``
+    kill_lines: list[tuple[Line, str]] = []     # as linhas das kills aceitas, com o nome (``_tile_recall``)
     for (kind, who), items in by.items():
         items.sort(key=lambda x: x[0].birth)
         groups: list[list] = []
@@ -1872,11 +2149,26 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             else:
                 groups.append([x])
         sharp = SINGLE_VICTIM if kind == "morte" else SINGLE_KILLER
+        counted: list[Line] = []        # linhas já contadas com este rótulo (``_continues``)
+        if grid and kind == "kill" and by_tile is None:
+            by_tile = {}
+            for ln in lines_:
+                by_tile.setdefault(ln.tile, []).append(ln)
         for g in groups:
-            per: dict[int, int] = {}
+            reborn = False
+            if grid and kind == "kill":
+                near = [m for m in counted if g[0][0].birth - m.birth <= REBORN_WINDOW_S]
+                reborn = bool(near) and all(
+                    _continues(ln, near, [o for o in by_tile[ln.tile] if keyof.get(id(o)) in (None, (kind, who))])
+                    for ln, _ in g)
+            tiles: dict[int, list[Line]] = {}
             for ln, _ in g:
-                per[ln.tile] = per.get(ln.tile, 0) + 1
+                tiles.setdefault(ln.tile, []).append(ln)
+            per = {tile: len(v) for tile, v in tiles.items()}
             if len(per) < 2 and not any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in g):
+                if kind == "kill" and grid and not reborn:
+                    # (a cópia renascida de uma kill já contada não vale pela linha física)
+                    alone.append((len(pending), who, g))
                 pending.append((kind, who, g))
                 if wiped and kind == "morte" and any(sc >= WIPED_VICTIM[0] and m >= WIPED_VICTIM[1]
                                                      for _, (sc, m) in g):
@@ -1887,16 +2179,86 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                                          short=grid and all(ln.seen <= MIN_OBS for ln, _ in g), wiped_only=True))
                 continue
             cnt = sorted(per.values(), reverse=True)
+            n = cnt[1] if len(cnt) >= 2 else cnt[0]
+            copies = 0
+            if grid and kind == "kill" and n > 1:
+                # duas kills juntas: alguma tela mostra as duas linhas vivas ao mesmo tempo (REBORN_*)
+                copies = n - min(n, max(_together(v) for v in tiles.values()))
+                n -= copies
             order: dict[int, tuple[float, int]] = {}
             for ln, _ in g:
                 key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
                 order[ln.tile] = min(order.get(ln.tile, key), key)
-            out.append(FeedEvent(g[0][0].birth, kind, who, cnt[1] if len(cnt) >= 2 else cnt[0], len(per), order,
+            out.append(FeedEvent(g[0][0].birth, kind, who, n, len(per), order,
                                  bare=kind == "morte" and all(ln.bare for ln, _ in g),
-                                 short=grid and all(ln.seen <= MIN_OBS for ln, _ in g)))
+                                 short=grid and all(ln.seen <= MIN_OBS for ln, _ in g),
+                                 reborn=reborn, copies=copies,
+                                 old_lines=grid and all(ln.obs and ln.obs[0].pos >= 1 for ln, _ in g)))
             accepted += [ln for ln, _ in g]
+            counted += [ln for ln, _ in g]
+            if kind == "kill":
+                kill_lines += [(ln, who) for ln, _ in g]
+    if alone:
+        where = {id(x[0]): j for j, x in enumerate(final)}
+        line_order = sorted(range(len(final)), key=lambda j: final[j][0].birth)
+        births = [final[j][0].birth for j in line_order]
+        recall = _tile_recall(final, kill_lines, births, line_order)
+        said = sorted((m.birth, m.obs[0].pos) for m in messages or () if m.obs)
+        cache: dict[int, tuple] = {}
+        taken: set[int] = set()
+        for k, who, g in alone:
+            n, sup = _line_support(final, [where[id(ln)] for ln, _ in g], who, owners, profiles,
+                                   births, line_order, cache, recall, said)
+            if not n:
+                continue
+            order = dict(sup)
+            for ln, _ in g:
+                key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
+                order[ln.tile] = min(order.get(ln.tile, key), key)
+            out.append(FeedEvent(g[0][0].birth, "kill", who, n, len(order), order,
+                                 short=all(ln.seen <= MIN_OBS for ln, _ in g), by_line=True))
+            accepted += [ln for ln, _ in g]
+            taken.add(k)
+        if taken:
+            pending = [x for k, x in enumerate(pending) if k not in taken]
     out += _order_only(pending, accepted)
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
+
+
+def _last_seen(ln: Line) -> float:
+    """A última vez que a linha foi vista (por baixo: as observações guardadas e, depois delas, um quadro a
+    cada 1/FPS)."""
+    if not ln.obs:
+        return ln.birth + (ln.seen - 1) / FPS
+    return ln.obs[-1].t + max(0, ln.seen - len(ln.obs)) / FPS
+
+
+def _together(lines_: list[Line]) -> int:
+    """O máximo de linhas (de uma tela) vivas ao mesmo tempo."""
+    return max(sum(m.birth <= ln.birth <= _last_seen(m) for m in lines_) for ln in lines_)
+
+
+def _continues(ln: Line, before: list[Line], tile_lines: list[Line]) -> bool:
+    """``ln`` é a mesma linha do feed de uma das linhas ``before`` (com o mesmo rótulo, já contadas), renascida
+    (``REBORN_TRACK_S``) ou vista atrasada numa tela que não a tinha (``REBORN_END_S``)? ``tile_lines``: as
+    linhas da tela de ``ln`` sem rótulo ou com o mesmo rótulo dela."""
+    same = [m for m in before if m.tile == ln.tile]
+    if not same:
+        # a linha que a tela mostrava na mesma fileira até logo antes (sem rótulo, ou com o dela sem contar):
+        # se, junto com ``ln``, passa da vida de uma linha, ``ln`` é outra linha do feed
+        if ln.obs and any(o is not ln and o.obs and o.birth < ln.birth
+                          and 0 <= ln.birth - _last_seen(o) <= REBORN_TRACK_S and o.obs[-1].pos <= ln.obs[0].pos
+                          and o.seen + ln.seen > REBORN_LIFE for o in tile_lines):
+            return False
+        return any(abs(_last_seen(ln) - _last_seen(m)) <= REBORN_END_S and ln.seen < m.seen <= REBORN_LIFE
+                   for m in before)
+    if any(_last_seen(m) >= ln.birth for m in same):
+        return False                    # vivas juntas na tela: outra linha do feed
+    m = max(same, key=_last_seen)
+    if ln.birth - _last_seen(m) > REBORN_TRACK_S or m.seen + ln.seen > REBORN_LIFE:
+        return False
+    # a linha só sobe no feed: a cópia nasce na fileira onde a anterior foi vista por último ou acima
+    return not (ln.obs and m.obs) or ln.obs[0].pos >= m.obs[-1].pos
 
 
 def _order_only(pending: list[tuple[str, str, list]], accepted: list[Line]) -> list[FeedEvent]:
@@ -1935,7 +2297,8 @@ class RoundKills:
     # jogador None quando não deu para saber quem; () nenhum; None = não lido (leitura antiga)
     objective: tuple | None = None
     # de onde veio o nome de quem desativou, ou por que ficou "?" (``replaycard.apply``, na live de
-    # uma tela só com o replay lido); "" sem nada a dizer
+    # uma tela só com o replay lido, e ``replaycard.apply_grid``, na grade); de onde veio o nome do
+    # Objetivo com o dono da tela verificado (``objective._checked``); "" sem nada a dizer
     objective_note: str = ""
     # round perdido com "YOUR TEAM HAS BEEN ELIMINATED" no banner: as mortes que só o banner deu
     # (o feed não mostrou), já em ``died``
@@ -1985,10 +2348,18 @@ class RoundKills:
         """A linha do feed que dá o primeiro duelo (``opening``). Um relâmpago (``FeedEvent.short``:
         na grade, as linhas do evento vistas só 1 s) não é o primeiro duelo se o round tem outro
         evento: no WC 7/1 Bank round 11, uma "kill do Spiritz" lida 1 s em 2 telas, 40 s antes da
-        kill do Hotancold (lida em 5 telas), dava "Spiritz OPK". Ela continua contando como kill."""
-        evs = sorted(self.events + self.order_only, key=lambda e: (e.t, e.kind, e.who))
+        kill do Hotancold (lida em 5 telas), dava "Spiritz OPK". Ela continua contando como kill.
+        Do mesmo jeito, a kill que só valeu pela linha física (``FeedEvent.by_line``: lida numa
+        tela só) conta como kill mas não é o primeiro duelo se o round tem outro evento: a hora
+        dela vem de uma tela só, e o primeiro duelo fica o que as outras linhas já davam.
+
+        O evento achado de novo depois do banner (``FeedEvent.late``) não entra: o primeiro duelo é o
+        mesmo de quando ele ficava fora do round."""
+        evs = sorted((e for e in self.events + self.order_only if not e.late), key=lambda e: (e.t, e.kind, e.who))
         if not evs:
             return None
+        if any(not e.by_line for e in evs):
+            evs = [e for e in evs if not e.by_line]
         if any(not e.short for e in evs):
             evs = [e for e in evs if not e.short]
         near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
@@ -2322,6 +2693,45 @@ def calibrate_names(lines_: list[Line]) -> list[Line]:
     return out
 
 
+def _reborn_needed(ev, rk: RoundKills, extra: int) -> bool:
+    """As ``extra`` kills renascidas (``FeedEvent.reborn``, ``copies``) do round voltam a contar? No round ganho com
+    menos de ``ROUND_KILLS`` kills sem elas e no máximo ``ROUND_KILLS`` com elas, que acabou por eliminação
+    (``_by_elimination``) ou sem nada que diga como acabou (sem motivo lido no banner nem ícone no placar): ali
+    a conta pode precisar delas, e a cópia pode estar no lugar de uma linha que o feed não deu (SSG 6/16 parte 2
+    Bank round 4: a kill do Spiritz que renasceu numa tela estava no lugar de outra do Spiritz, que só se viu na
+    fileira de cima). No resto, a cópia não conta."""
+    from .objective import banner_objective
+
+    result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
+    total = sum(rk.kills.values())
+    if not (result == WIN and total < ROUND_KILLS and total + extra <= ROUND_KILLS):
+        return False
+    if _by_elimination(ev):
+        return True
+    reason = getattr(ev, "reason_text", "") or ""
+    return (reason_side(reason) is None and banner_objective(ev) is None and "FAIL" not in normalize(reason)
+            and for_decision(ev)[0] is None)
+
+
+def _late_events(evs: list[FeedEvent], windows: list[tuple]) -> dict[int, list[FeedEvent]]:
+    """Grade: round (``id``) -> os eventos achados de novo logo depois do banner dele (``LATE_S``): fora de
+    todas as janelas (``_windows``), nascidos do fim da janela até LATE_S depois do banner, com todas as
+    linhas nascidas acima da fileira de baixo (``FeedEvent.old_lines``). Quem decide se contam é ``decide``."""
+    late = [fe for fe in evs if fe.old_lines and not fe.order_only and not fe.wiped_only and not fe.reborn]
+    if not late:
+        return {}
+    inside = {id(fe) for ev, lo, hi, quiet in windows for fe in late if lo + quiet <= fe.t < hi}
+    out: dict[int, list[FeedEvent]] = {}
+    for fe in late:
+        if id(fe) in inside:
+            continue
+        for ev, _, hi, _ in windows:
+            if hi <= fe.t <= ev.t_start + LATE_S:
+                out.setdefault(id(ev), []).append(fe)
+                break
+    return out
+
+
 def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
     """Round perdido: (o motivo de eliminação lido no banner, a mira do placar, plant nosso que
     eles desativaram). O ícone do round na linha do tempo do placar (``cause.wiped_out``): com a
@@ -2344,7 +2754,8 @@ def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
 def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
            slots: list | None = None, single: bool = False, prompts: list | None = None,
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
-           presence: list | None = None, messages: list[int] | None = None) -> None:
+           presence: list | None = None, messages: list[int] | None = None,
+           profiles: dict[int, int] | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -2382,7 +2793,13 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     ``feedmsg.message_lines``; "X has found the bombs") não viram kill nem morte, mas continuam
     contando para saber o dono de cada tela (``you_owners``) e para calibrar os nomes: o nick
     aparece nelas como numa kill (no Shopify 6/4 Bank round 12, tirá-las daí trocava o dono de uma
-    tela e o plant do Hotancold virava do GMZ)."""
+    tela e o plant do Hotancold virava do GMZ).
+
+    ``profiles`` (tela -> perfil de moldes, ``tile_profiles`` das "telas" lidas): a kill lida numa tela
+    só vale pela mesma linha física nas telas de outro perfil (``events``, ``_line_support``), menos a
+    de quem já morreu no round (o nome trocado: no Packer 6/5 Labs round 6, o "Atom.100T" lido como
+    GMZ, 20 s depois da morte do GMZ) e as que passariam das 5 kills do time no round (``ROUND_KILLS``:
+    a linha renascida de uma kill já contada, Tryout 5/5 Labs round 3)."""
     owners = you_owners(lines_)
     calibrated = None if single else calibrate_names(lines_)
     feed = lines_
@@ -2391,9 +2808,15 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         keep = [j for j in range(len(lines_)) if j not in drop]
         feed = [lines_[j] for j in keep]
         calibrated = None if calibrated is None else [calibrated[j] for j in keep]
-    evs = events(feed, owners=owners, calibrated=calibrated, grid=not single, wiped=not single)
+    # (um índice de mensagem fora das linhas não vale, como no ``drop`` acima: os casos de
+    # tests/objetivo_reais cortam as linhas e guardam as "mensagens" da leitura inteira)
+    evs = events(feed, owners=owners, calibrated=calibrated, grid=not single, wiped=not single,
+                 profiles=None if single else profiles,
+                 messages=[lines_[j] for j in sorted(set(messages or ())) if 0 <= j < len(lines_)])
     missing = _start_missing(maps)
-    for ev, lo, hi, quiet in _windows(maps):
+    windows = _windows(maps)
+    late = {} if single else _late_events(evs, windows)
+    for ev, lo, hi, quiet in windows:
         if single:
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
         rk = RoundKills(start_missing=id(ev) in missing)
@@ -2402,18 +2825,47 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         if single:
             inside = [fe for fe in inside if not _marker(fe, inside)]
         weak: list[FeedEvent] = []
+        reborn: list[FeedEvent] = []
         for fe in inside:
+            if fe.reborn or fe.copies:
+                reborn.append(fe)
+                if fe.reborn:
+                    continue                # o evento inteiro é cópia
             if fe.order_only:
                 rk.order_only.append(fe)
                 continue
             if fe.wiped_only:
                 weak.append(fe)
                 continue
+            if fe.by_line and fe.who in rk.died:
+                continue
             rk.events.append(fe)
             if fe.kind == "kill":
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
             else:
                 rk.died.add(fe.who)
+        if id(ev) in late:
+            # a linha achada de novo depois do banner (LATE_S): conta aqui, se não é a mesma de um evento
+            # do round (o mesmo rótulo nos REBORN_S antes)
+            for fe in late[id(ev)]:
+                if any(e.kind == fe.kind and e.who == fe.who and 0 <= fe.t - e.t <= REBORN_S for e in rk.events):
+                    continue
+                rk.events.append(replace(fe, late=True))
+                if fe.kind == "kill":
+                    rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
+                else:
+                    rk.died.add(fe.who)
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        lined = [fe for fe in rk.events if fe.by_line and fe.kind == "kill"]
+        if lined and sum(rk.kills.values()) > ROUND_KILLS:
+            # as kills pela linha passariam das 5 do round: na dúvida, não contam (no Tryout 5/5
+            # Labs round 3, a linha "Atom.100T -> LifEfac" renascida 2,5 s depois numa tela era a
+            # mesma kill já contada)
+            for fe in lined:
+                rk.events.remove(fe)
+                rk.kills[fe.who] -= fe.count
+                if not rk.kills[fe.who]:
+                    del rk.kills[fe.who]
         reason = getattr(ev, "reason_text", "") or ""
         loss = _team_loss(ev, reason) if getattr(ev, "result", None) == LOSS else None
         if weak and loss is not None and (loss[0] or loss[1]):
@@ -2438,6 +2890,15 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 rk.kills[first.who] = rk.kills.get(first.who, 0) + 1
             else:
                 rk.died.add(first.who)
+        if reborn and _reborn_needed(ev, rk, sum(fe.count if fe.reborn else fe.copies for fe in reborn)):
+            # a conta do round ganho só fecha com elas: ficam como antes (REBORN_*)
+            for fe in reborn:
+                if not fe.reborn:
+                    rk.events.remove(fe)    # o evento já contava, sem as cópias
+                extra = fe.count if fe.reborn else fe.copies
+                rk.kills[fe.who] = rk.kills.get(fe.who, 0) + extra
+                rk.events.append(replace(fe, count=fe.count + (0 if fe.reborn else fe.copies), reborn=False, copies=0))
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
         theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
@@ -2551,6 +3012,11 @@ def to_readings(search: KillFeedSearch) -> dict:
     replay = getattr(search, "replay", None)
     if replay is not None and replay.frames and single_screen(out["telas"], search.frame_w):
         out["replay"] = replay.to_dict()
+    # o replay do fim dos rounds lido na grade (``replaycard.GridReplayWatcher``, a partir da 0.17.33),
+    # só na grade, mesmo sem nenhum round candidato (a chave diz que o replay foi procurado)
+    grid_replay = getattr(search, "grid_replay", None)
+    if grid_replay is not None and not single_screen(out["telas"], search.frame_w):
+        out["replay_grade"] = grid_replay.to_dict()
     return out
 
 

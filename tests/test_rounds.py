@@ -1650,3 +1650,70 @@ def test_last_round_watched_again_after_the_match_is_not_a_new_map():
     maps = build_rounds(dets, scores, max_rounds=12, lobbies=[])
     assert [(m.name, m.letters) for m in maps] == [("Nighthaven Labs", labs)]
     assert any("de novo" in ev.notes[0] for ev in maps[0].discarded)
+
+
+def _dz_12_14_stats_clubhouse(misread_count=1):
+    """DZ 12/14 "STATS" (tela única), Clubhouse: horários do replay das leituras da 0.17.32.
+    Todo banner foi lido pelo texto numa tela só, e cada tela "ROUND N" uma vez. A tela
+    "ROUND 4" (7793,5 s) foi lida 1-2; o certo é 2-1 ("WON ROUND 3" em 7783 s)."""
+    truth = "WLWLWWWLLWLW"
+    banner_t = [7337.5, 7549.0, 7783.0, 7970.0, 8162.0, 8396.0, 8660.0, 8871.0, 9157.5, 9420.0,
+                9796.0, 10108.5]
+    dets, scores, us, them = [], [], 0, 0
+    for n, (t, res) in enumerate(zip(banner_t, truth), start=1):
+        dets += _banner(t, n, res, hue=190.0 if res == WIN else 25.0,
+                        how="texto 'WON'" if res == WIN else "texto 'LOST'")
+        us, them = us + (res == WIN), them + (res == LOSS)
+        if n < 12:
+            read = (1, 2) if n == 3 else (us, them)
+            scores += [ScoreObs(t + 11.5, *read, kind="intro") for _ in range(misread_count)]
+    scores += [ScoreObs(8164.5, 3, 2, "Clubhouse"), ScoreObs(8688.5, 5, 2, "Clubhouse")]
+    return truth, dets, scores
+
+
+def test_single_score_reading_that_swaps_two_neighbour_banners_is_ignored():
+    """0.17.33: na tela única o placar de uma leitura ganhava dos banners de uma tela (1 < 3) e
+    a tela "ROUND 4" lida 1-2 trocava os dois ("WON ROUND 3" virava L e "LOST ROUND 4" virava W).
+    Dois banners lidos errados, em sentidos opostos, é bem menos provável que uma leitura torta do
+    placar: essa leitura sai, e os placares 1-1 e 2-2 continuam conferindo os dois banners."""
+    truth, dets, scores = _dz_12_14_stats_clubhouse()
+    (m,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert m.letters == truth
+    assert [ev.how for ev in m.rounds[2:4]] == ["texto 'WON'", "texto 'LOST'"]
+    assert any("troca a ordem dos banners 3 e 4" in n and "conferir" in n for n in m.rounds[2].notes)
+    assert all(ev.score_checked for ev in m.rounds[:11])
+    assert [ev.score_after for ev in m.rounds[1:4]] == [(1, 1), (2, 1), (2, 2)]
+    # Com duas leituras iguais do placar trocado, o placar continua valendo (e pede conferir).
+    _, dets, scores = _dz_12_14_stats_clubhouse(misread_count=2)
+    (m,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert m.letters[2:4] == "LW" and all(ev.how == "placar" for ev in m.rounds[2:4])
+
+
+def test_single_score_reading_against_banners_decided_by_colour_is_not_ignored():
+    """A regra do placar que troca dois banners vizinhos só vale com os dois banners lidos pelo
+    texto ("WON/LOST ROUND n", cada um com o próprio número). Banner decidido pela cor do brilho
+    não traz o número lido: aí a leitura única do placar continua valendo, como antes da 0.17.33."""
+    truth, dets, scores = _dz_12_14_stats_clubhouse()
+    for d in dets:
+        if d.reading.round_no in (3, 4):
+            d.reading.how = "cor do brilho"
+    (m,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert not any("troca a ordem" in n for ev in m.rounds for n in ev.notes)
+    assert m.letters[2:4] == "LW" and m.letters[:2] + m.letters[4:] == truth[:2] + truth[4:]
+
+
+def test_single_score_reading_against_two_banners_with_the_same_result_is_not_ignored():
+    """Dois banners vizinhos com o mesmo resultado (W W) não são "a ordem trocada": a regra não
+    tira o placar de uma leitura, mesmo com ele desmentindo os dois."""
+    banners, by_score = "WLWWLWLWLWLW", "WLLLLWLWLWLW"
+    dets, scores, us, them = [], [], 0, 0
+    for n, (res, step) in enumerate(zip(banners, by_score), start=1):
+        t = 30.0 + n * ROUND_S
+        dets += _banner(t, n, res, hue=190.0 if res == WIN else 25.0,
+                        how="texto 'WON'" if res == WIN else "texto 'LOST'")
+        us, them = us + (step == WIN), them + (step == LOSS)
+        if n < 12:
+            scores.append(ScoreObs(t + 11.5, us, them, kind="intro"))
+    scores.append(ScoreObs(30.0 + 6 * ROUND_S + 30.0, 2, 4, "Clubhouse"))
+    (m,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
+    assert not any("troca a ordem" in n for ev in m.rounds for n in ev.notes)

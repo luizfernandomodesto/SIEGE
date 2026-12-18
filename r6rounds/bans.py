@@ -110,6 +110,23 @@ def _layout(name: str, x: float, col2: float, col3: float, top: float, bottom: f
 # M80 6/30 e SR 6/30 (1080p), com os ícones maiores e as colunas mais afastadas.
 LAYOUTS = (Layout("novembro", REF_CELLS, REF_ICON),
            _layout("junho", 62.5, 14.6, 43.4, 27.2, 42.0, 8.5))
+# Altura do ícone na área reduzida do HUD (tela única, ``HUD_AREAS[1]``): além do quadrado (lado
+# ``Hud.icon_size``), cada vaga também é comparada com o ícone estes pixels mais alto, e vale a
+# melhor nota de cada molde (como já vale a melhor das 9 posições). O ícone mais alto só é
+# procurado nas linhas que o quadrado já usa (``read_cells``): os mesmos pixels, que o recorte
+# gravado (bans_icones.npz) de qualquer versão tem. A nota do bloco, que decide se a tela é a
+# escolha de operador e qual tamanho do bloco vale, continua sendo a do quadrado (0.17.33). A
+# melhor nota de cada vaga entra também no filtro de qualidade dos votos e na evidência de lado;
+# nas 12 lives de tela única com a área reduzida nenhum lado mudou.
+# Na área reduzida o HUD encolhe mais na altura (75%) que na largura (~91%), e o recorte esticado
+# de volta não volta sempre na mesma proporção (o jogador escolhe a área): o ícone de 7,7 a 9 px
+# perde até meio pixel de altura. SR 16/12 STATS, Kafe, "Deles ATK 2" (sem tela de revelação no
+# vídeo): o emblema do BB dava 0,58 no quadrado 8x8 e perdia para os moldes borrados do THE e do
+# BLI (0,69: THE em 34 de 41 leituras); em 8x9 dá 0,80. Nas leituras gravadas das 12 lives de
+# tela única com a área reduzida, só essa vaga mudou (de errada para certa). Na área normal (a
+# grade) fica só o quadrado: lá o ícone mais alto trocava vagas certas (SSG 5/21 Border, Nosso
+# ATK 1 e 2, YIN/GLA).
+ICON_TALLER = (1,)
 # Procura do HUD: metade de cima da tela, centrado na horizontal, nestas escalas
 # (em relação ao tamanho normal para a largura da tela).
 SEARCH_TOP = 0.5
@@ -223,7 +240,7 @@ class Icons:
         self.sides = np.array(sides)
         self.images = images
         self.layouts = layouts            # tamanho do bloco em que o molde vale (None: todos)
-        self._by_size: dict[int, np.ndarray] = {}
+        self._by_size: dict[tuple[int, int], np.ndarray] = {}
         # sigla de cada lado -> índices dos moldes dela
         self.groups: dict[str, dict[str, list[int]]] = {ATK: {}, DEF: {}}
         for i, (name, side) in enumerate(zip(names, sides)):
@@ -242,13 +259,15 @@ class Icons:
         best.sort(key=lambda x: (-x[1], x[0]))
         return [(name, round(s, 3)) for name, s in best[:top]]
 
-    def matrix(self, size: int) -> np.ndarray:
-        """Moldes no tamanho ``size`` x ``size``, achatados e normalizados (média 0, norma 1)."""
-        if size not in self._by_size:
-            rows = [_unit(cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA).ravel())
+    def matrix(self, size: int, height: int | None = None) -> np.ndarray:
+        """Moldes com ``size`` de largura e ``height`` de altura (sem ela, quadrados), achatados e
+        normalizados (média 0, norma 1)."""
+        key = (size, size if height is None else height)
+        if key not in self._by_size:
+            rows = [_unit(cv2.resize(img, key, interpolation=cv2.INTER_AREA).ravel())
                     for img in self.images]
-            self._by_size[size] = np.stack(rows)
-        return self._by_size[size]
+            self._by_size[key] = np.stack(rows)
+        return self._by_size[key]
 
 
 def operator_sides(folder: Path = ICONS_DIR) -> dict[str, set[str]]:
@@ -420,23 +439,30 @@ def tile_gray(image: np.ndarray, area: tuple[float, float] = HUD_AREAS[0]) -> np
     return gray
 
 
-def read_cells(gray: np.ndarray, hud: Hud, bank: Icons | None = None, layout: Layout = LAYOUTS[0]) -> np.ndarray:
+def read_cells(gray: np.ndarray, hud: Hud, bank: Icons | None = None, layout: Layout = LAYOUTS[0],
+               taller: int = 0) -> np.ndarray:
     """Correlação de cada vaga (ordem de CELLS) com cada ícone: matriz (6, n_ícones).
 
-    Cada vaga é comparada em 9 posições (1 px para cada lado) e vale a melhor."""
+    Cada vaga é comparada em 9 posições (1 px para cada lado) e vale a melhor. ``taller``: pixels
+    a mais na altura do ícone (``ICON_TALLER``); o ícone mais alto só é procurado nas linhas que o
+    quadrado já usa (da linha de cima da vaga - 1 até a de baixo + 1): 6 posições com 1 px a mais,
+    os mesmos pixels do recorte gravado (``icon_block``) de qualquer versão."""
     bank = bank or icons()
     size = hud.icon_size(layout)
-    mat = bank.matrix(size)
+    height = size + taller
+    mat = bank.matrix(size, height)
     h, w = gray.shape[:2]
     out = np.full((len(CELLS), len(bank)), -1.0, np.float32)
     for i, (row, col) in enumerate(CELLS):
         x, y = hud.cell(row, col, layout)
         patches = []
         for dy in (-1, 0, 1):
+            if dy + taller > 1:
+                continue
             for dx in (-1, 0, 1):
                 yy, xx = y + dy, x + dx
-                if 0 <= yy and yy + size <= h and 0 <= xx and xx + size <= w:
-                    patches.append(_unit(gray[yy:yy + size, xx:xx + size].ravel()))
+                if 0 <= yy and yy + height <= h and 0 <= xx and xx + size <= w:
+                    patches.append(_unit(gray[yy:yy + height, xx:xx + size].ravel()))
         if patches:
             out[i] = (np.stack(patches) @ mat.T).max(axis=0)
     out[:, ~bank.allowed(layout.name)] = -1.0
@@ -483,18 +509,26 @@ class BanObs:
         return cls(d["t"], d["tile"], {side: [[(n, s) for n, s in cell] for cell in d[side]] for side in (ATK, DEF)})
 
 
-def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud, bank: Icons | None = None) -> BanObs | None:
+def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud, bank: Icons | None = None,
+              area: tuple[float, float] = HUD_AREAS[0]) -> BanObs | None:
     """Leitura de uma tela com o HUD já achado (nos dois tamanhos do bloco de bans,
     vale o de melhor nota); None se não é a escolha de operador. ``bank``: outros
-    moldes (para testar moldes novos nos recortes gravados, ``reread``)."""
+    moldes (para testar moldes novos nos recortes gravados, ``reread``). ``area``: a área do
+    HUD em que a tela foi lida (``tile_gray``); na reduzida, no tamanho que valeu, cada vaga
+    também é comparada com o ícone mais alto (``ICON_TALLER``)."""
     bank = bank or icons()
-    best, best_q = None, -1.0
+    best, best_q, best_layout, best_cells = None, -1.0, None, None
     for layout in LAYOUTS:
-        obs = BanObs.from_cells(t, tile_id, read_cells(gray, hud, bank, layout=layout), bank)
+        cells = read_cells(gray, hud, bank, layout=layout)
+        obs = BanObs.from_cells(t, tile_id, cells, bank)
         q = max(obs.quality(True), obs.quality(False))
         if q > best_q:
-            best, best_q = obs, q
-    return best if best_q >= QUALITY_MIN else None
+            best, best_q, best_layout, best_cells = obs, q, layout, cells
+    if best_q < QUALITY_MIN:
+        return None
+    for taller in (ICON_TALLER if tuple(area) != HUD_AREAS[0] else ()):
+        best_cells = np.maximum(best_cells, read_cells(gray, hud, bank, layout=best_layout, taller=taller))
+    return BanObs.from_cells(t, tile_id, best_cells, bank)
 
 
 # --------------------------------------------------------------------------
@@ -532,16 +566,18 @@ def icon_block(gray: np.ndarray, hud: Hud) -> tuple[np.ndarray, tuple]:
     return block, (float(hud.k), int(hud.x), int(hud.y), int(hud.ref), x0, y0, h, w)
 
 
-def reread(block: np.ndarray, meta, t: float = 0.0, tile_id: int = 0, bank: Icons | None = None) -> BanObs | None:
+def reread(block: np.ndarray, meta, t: float = 0.0, tile_id: int = 0, bank: Icons | None = None,
+           area: tuple[float, float] = HUD_AREAS[0]) -> BanObs | None:
     """A leitura de uma tela refeita do recorte gravado (``icon_block``), com os moldes
     ``bank``: o recorte volta para o lugar dele numa tela preta do tamanho da original,
-    e as vagas são lidas exatamente nos mesmos pixels."""
+    e as vagas são lidas exatamente nos mesmos pixels. ``area``: a área do HUD em que a tela
+    foi lida (o recorte não a guarda; na tela única é a reduzida, ``BanSearch.areas``)."""
     k, x, y, ref, x0, y0, h, w = meta
     x0, y0, h, w = int(x0), int(y0), int(h), int(w)
     gray = np.zeros((h, w), np.float32)
     part = block[:max(0, min(BLOCK_H, h - y0)), :max(0, min(BLOCK_W, w - x0))]
     gray[y0:y0 + part.shape[0], x0:x0 + part.shape[1]] = part
-    return read_tile(t, tile_id, gray, Hud(1.0, float(k), int(x), int(y), int(ref)), bank)
+    return read_tile(t, tile_id, gray, Hud(1.0, float(k), int(x), int(y), int(ref)), bank, area=area)
 
 
 # --------------------------------------------------------------------------
@@ -1112,7 +1148,7 @@ class BanSearch:
                     look.hud(hud, t, tile.w, tile.h, frame, gray_w, area)
                     if hud is not None and (not hud.legible() or not hud.full_scale(gray_w)):
                         hud = None
-                obs = None if hud is None else read_tile(t, tile.id, gray, hud)
+                obs = None if hud is None else read_tile(t, tile.id, gray, hud, area=area)
                 if obs is None and searched and tile.w >= SINGLE_SCREEN_W * frame.shape[1]:
                     # uma tela só sem leitura na área atual: o HUD pode estar na outra área
                     for other in HUD_AREAS:
@@ -1124,7 +1160,7 @@ class BanSearch:
                         if (other_hud is None or not other_hud.legible()
                                 or not other_hud.full_scale(other_gray.shape[1])):
                             continue
-                        obs = read_tile(t, tile.id, other_gray, other_hud)
+                        obs = read_tile(t, tile.id, other_gray, other_hud, area=other)
                         if obs is not None:
                             gray, hud, area = other_gray, other_hud, other
                             break

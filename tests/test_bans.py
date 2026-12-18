@@ -43,6 +43,7 @@ Telas reais de lives em 1080p (uma tela da grade, em cinza, das fotos da pasta b
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -383,10 +384,16 @@ def test_single_screen_search_falls_back_to_the_reduced_hud_area(monkeypatch):
     top_atk, expected = SINGLE_SCREEN[name]
     for obs in search.observations:
         assert [obs.best(i, obs.side_of(row, top_atk))[0] for i, (row, _) in enumerate(CELLS)] == expected
-    # o recorte gravado (bans_icones.npz) refaz a mesma leitura sem saber da área
+    # o recorte gravado (bans_icones.npz) refaz a mesma leitura com a área da tela (o recorte
+    # não a guarda; ele é guardado em float16: a nota pode mudar 0,001, como em MON 0,694 ->
+    # 0,693 na vaga 5 com o ícone mais alto)
     for block, meta, obs in zip(search.blocks, search.block_meta, search.observations):
-        again = bans.reread(block, meta)
-        assert again is not None and again.picks == obs.picks
+        again = bans.reread(block, meta, area=bans.HUD_AREAS[1])
+        assert again is not None
+        for side in (bans.ATK, bans.DEF):
+            assert [[n for n, _ in cell] for cell in again.picks[side]] == [[n for n, _ in cell] for cell in obs.picks[side]]
+            for a, b in zip(again.picks[side], obs.picks[side]):
+                assert all(abs(x - y) <= 0.002 for (_, x), (_, y) in zip(a, b))
 
 
 def test_reduced_hud_area_is_only_tried_on_a_single_screen(monkeypatch):
@@ -763,3 +770,26 @@ def test_the_analysis_saves_the_icon_crops_next_to_the_readings(tmp_path):
     assert readings.ICONS_KEY not in data and len(data["bans"]) > 0
     assert icons["blocos"].shape == (len(data["bans"]), bans.BLOCK_H, bans.BLOCK_W)
     assert list(icons["t"]) == [o["t"] for o in data["bans"]]
+
+
+def test_a_taller_icon_reads_the_bb_ban_squashed_in_the_reduced_hud_area():
+    """SR 16/12 STATS, Kafe, "Deles ATK 2" (live de uma tela só, com a área do HUD reduzida e sem
+    a tela de revelação no vídeo): o ícone do BLACKBEARD perde meio pixel de altura no quadrado
+    8x8 e dava 0,58, perdendo para os moldes borrados do THATCHER e do BLITZ (THE em 34 de 41
+    leituras). Na área reduzida o ícone também é comparado 1 px mais alto (``ICON_TALLER``):
+    dá 0,80 e sai BB em todas. Na área normal (a grade) fica só o quadrado, como antes.
+    São os recortes gravados (bans_icones.npz) das 41 leituras da escolha do round 4."""
+    z = np.load(DATA / "bans_sr_12_16_stats_kafe_round4.npz")
+    assert len(z["t"]) == 41
+
+    def votes(area):
+        got = Counter()
+        for block, meta, t, tile in zip(z["blocos"], z["meta"], z["t"], z["tela"]):
+            obs = bans.reread(block, meta, float(t), int(tile), area=area)
+            assert obs is not None                       # as mesmas leituras de antes
+            got[obs.best(4, ATK)[0]] += 1
+        return got
+
+    assert votes(bans.HUD_AREAS[1]) == Counter({"BB": 41})
+    normal = votes(bans.HUD_AREAS[0])
+    assert normal["BB"] == 0 and normal.most_common(1)[0][0] == "THE"

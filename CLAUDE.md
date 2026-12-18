@@ -57,7 +57,10 @@
   DZ 9/15, 4FUN 9/8, 5F 9/4 pt 2, M80 9/2, SR 9/3, SSG 9/22 pt 1, CAG 9/1. Outubro:
   DZ Acad 10/14, ALX 10/5, Maxouou 10/26, SSG 10/27. Novembro: LOS 11/1,
   Falcons 11/5, VP 11/2. Dezembro: 5F 3/12, DZ 7/12,
-  FearX 12/15. (O CAG 4/12, 2º vídeo, "STATS 2",
+  FearX 12/15 (grade, `obfYM2gONkw`), e as outras versões dessas partidas: 5F 12/3
+  grade (`lJndNRi0Z8k`), DZ 12/7 grade (`EFISYsTt-HM`) e FearX 12/15 tela única
+  (`feFV1pjmVdY`). A mesma partida em grade e em tela única conta como uma live só no
+  sorteio: se uma das versões é cega, as duas são. (O CAG 4/12, 2º vídeo, "STATS 2",
   foi cega até 16/12 e virou treino por decisão do analista: o conserto do feed que
   acertou o Clubhouse round 5 dele foi feito e conferido em lives de treino.)
 - **Pergunta sobre um round específico vai com o link** (pedido do analista): o link do
@@ -91,3 +94,17 @@
   só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
   trocada: envio que muda o programa sobe a versão (senão não chega ao analista; o CI só
   avisa).
+- **Trabalho demorado não pode se perder no limite de uso** (regra do analista, 18/12): o
+  limite de uso pode parar a sessão e os agentes no meio, e a retomada não pode recomeçar do
+  zero. Por isso:
+  - todo agente de trabalho longo mantém um `PROGRESSO.md` na sua pasta de trabalho (a pasta
+    de saída do pedido): ao começar, se ele existir, lê e continua de onde parou, sem refazer
+    o que já está lá; a cada passo importante (variante medida, conclusão, patch gravado,
+    conferência rodada) acrescenta o que fez, os números, os caminhos dos arquivos e o próximo
+    passo;
+  - contas pesadas (nwcheck, refazer leituras, testes longos) rodam gravando o resultado em
+    disco, com cache, nunca só na memória do agente;
+  - workflows em etapas curtas, para a retomada aproveitar tudo o que já terminou; o resultado
+    de cada etapa também fica gravado em arquivo;
+  - o estado da sessão (o que está rodando, run id, script, como retomar) fica num `ESTADO.md`
+    no scratchpad, atualizado a cada etapa.

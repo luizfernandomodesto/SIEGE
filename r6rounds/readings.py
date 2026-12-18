@@ -39,6 +39,9 @@ TAB_STRIPS_FIELDS = ("faixas", "leitura", "origem")
 REPLAY_CROPS_FILE = "replay_cartoes.npz"
 REPLAY_CROPS_KEY = "replay_cartoes"
 REPLAY_CROPS_FIELDS = ("cartoes", "leitura", "origem")
+# ... e os da grade (replaycard.GridReplayWatcher.crop_arrays, a partir da 0.17.33): cada recorte num
+# fundo preto do tamanho do maior, com o tamanho dele, e o índice em ``kills.replay_grade.leituras``
+REPLAY_GRID_FIELDS = ("grade_cartoes", "grade_tamanho", "grade_leitura", "grade_origem")
 FORMAT = 1
 
 
@@ -110,10 +113,11 @@ def save(out_dir: Path, data: dict) -> Path:
     elif strips_path.exists():
         strips_path.unlink()
     cards_path = Path(out_dir) / REPLAY_CROPS_FILE
-    if cards and len(cards["cartoes"]):
+    if cards and (len(cards.get("cartoes", ())) or len(cards.get("grade_cartoes", ()))):
         import numpy as np
 
-        np.savez_compressed(cards_path, **{key: cards[key] for key in REPLAY_CROPS_FIELDS})
+        np.savez_compressed(cards_path, **{key: cards[key] for key in REPLAY_CROPS_FIELDS + REPLAY_GRID_FIELDS
+                                           if key in cards})
     elif cards_path.exists():
         cards_path.unlink()
     return path
@@ -137,7 +141,8 @@ def load_tab_strips(path: Path) -> dict | None:
 def load_replay_cards(path: Path) -> dict | None:
     """O replay_cartoes.npz (o arquivo ou a pasta dele): ``cartoes`` (n, h, w), a ``leitura`` de
     cada um (índice em ``kills.replay.leituras`` do leituras.json.gz) e a ``origem`` (x, y) dele na
-    tela 1080p; None se não há."""
+    tela 1080p; na grade, os mesmos com ``grade_`` na frente (índice em ``kills.replay_grade.leituras``)
+    e o ``grade_tamanho`` (h, w) de cada recorte; None se não há."""
     path = Path(path)
     if path.is_dir():
         path = path / REPLAY_CROPS_FILE
@@ -146,13 +151,14 @@ def load_replay_cards(path: Path) -> dict | None:
     import numpy as np
 
     with np.load(path) as z:
-        return {key: z[key] for key in REPLAY_CROPS_FIELDS if key in z.files}
+        return {key: z[key] for key in REPLAY_CROPS_FIELDS + REPLAY_GRID_FIELDS if key in z.files}
 
 
 def load_icons(path: Path) -> dict | None:
     """O bans_icones.npz (o arquivo ou a pasta dele): ``blocos`` (n, BLOCK_H, BLOCK_W),
     ``meta`` (n, 8; ``bans.icon_block``), ``t`` e ``tela`` de cada leitura; None se não há.
-    Uma leitura refeita com outros moldes: ``bans.reread(blocos[i], meta[i], t[i], tela[i], bank)``."""
+    Uma leitura refeita com outros moldes: ``bans.reread(blocos[i], meta[i], t[i], tela[i], bank)``
+    (numa tela única lida na área reduzida do HUD, com ``area=bans.HUD_AREAS[1]``)."""
     path = Path(path)
     if path.is_dir():
         path = path / ICONS_FILE
@@ -246,9 +252,16 @@ def replay(data: dict) -> list[MatchMap]:
             # "mensagens" (as linhas que são mensagem do jogo, "X has found the bombs": feedmsg), a
             # partir da 0.17.27: não viram kill nem morte
             from .feedmsg import indices
+            from .killfeed import tile_profiles
 
             decide(maps, from_readings(kills), kills.get("objetivo"),
                    kills.get("desarme"), kills.get("dono"), prompts=kills.get("plant_aviso"),
                    cards=kills.get("dono_card"), presence=kills.get("presenca"),
-                   messages=indices(kills.get("mensagens")))
+                   messages=indices(kills.get("mensagens")), profiles=tile_profiles(kills.get("telas")))
+            # "replay_grade" (o card WATCHING do replay do fim do round lido nas telas da grade,
+            # replaycard), a partir da 0.17.33: o nome de quem desativou; sem a chave, tudo como antes
+            if kills.get("replay_grade"):
+                from .replaycard import apply_grid
+
+                apply_grid(maps, kills["replay_grade"])
     return maps

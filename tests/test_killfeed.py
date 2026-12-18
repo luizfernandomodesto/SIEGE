@@ -1522,3 +1522,176 @@ def test_a_blinking_tile_is_read_in_the_frame_right_after(monkeypatch):
     search, opened, data = run("normal")
     assert opened == [(0.0, 20.0)] and search.blinks == {} and "pisca" not in data
     assert [p for p in data["presenca"] if p[0] == right] == [[right, 0.0, 19.5]]
+
+
+# ---------------------------------------------------------------- linha renascida (REBORN_*)
+
+def _reborn_case(case: str) -> list:
+    """Linhas reais do feed da grade (sem as mensagens do jogo) de um trecho de live de treino, de
+    ``data/feed_renascida.json.gz`` (o formato do leituras.json.gz)."""
+    import gzip
+    import json
+    from pathlib import Path
+
+    with gzip.open(Path(__file__).parent / "data" / "feed_renascida.json.gz", "rt", encoding="utf-8") as fh:
+        return [KF.Line.from_dict(d) for d in json.load(fh)[case]]
+
+
+def _feed_kills(case: str) -> list[tuple[float, str, int, bool, int]]:
+    evs = KF.events(_reborn_case(case), owners={}, grid=True)
+    return [(e.t, e.who, e.count, e.reborn, e.copies) for e in evs if e.kind == "kill" and not e.order_only]
+
+
+def test_a_reborn_line_is_the_same_kill():
+    """JJ 12/11 Labs round 1 (gabarito: Kason 2 no round): a kill do Kason de 3440 subiu uma fileira, o
+    rastreio a perdeu e ela "nasceu" de novo em 3442,5, logo depois da última vez que a anterior foi
+    vista, sem as duas vivas juntas: é a mesma kill, e não conta (a 0.17.32 dava Kason 3)."""
+    assert _feed_kills("jj_12_11_labs_r1") == [(3440.0, "Kason", 1, False, 0), (3442.5, "Kason", 1, True, 0)]
+
+
+def test_two_kills_together_need_a_tile_showing_both_lines_alive():
+    """SSG 5/21 Labs round 1 (gabarito: Atom 1): a kill do Atom renasceu em duas telas (2 linhas em
+    cada), mas nenhuma tela mostrou as duas vivas ao mesmo tempo: uma kill, e a outra fica como cópia
+    (``copies``). ELI 5/28 Consulate round 4: o GMZ matou 2 em 2 s e uma tela mostrou as duas linhas
+    vivas juntas: as duas contam."""
+    assert _feed_kills("ssg_5_21_labs_r1") == [(212.5, "Atom", 1, False, 1)]
+    assert _feed_kills("eli_5_28_consulate_r4") == [(4225.0, "GMZ", 2, False, 0)]
+
+
+def test_a_tile_seeing_the_line_late_is_a_copy_unless_its_own_line_was_already_there():
+    """CAG 7/5 Fortress round 10 (perdido por eliminação): a tela 9 viu a kill do GMZ de 2695,5 atrasada
+    (a linha dela que vinha antes era a morte do Atom) e ela sumiu junto com a das outras telas: cópia (a
+    0.17.32 dava 5 kills do time num round perdido por eliminação). SSG 6/16 parte 1 Fortress round 9:
+    as telas 4 e 5 já mostravam a 1ª kill do Spiritz na mesma fileira (sem rótulo numa delas) e a linha
+    que veio logo depois, junto com ela, passa da vida de uma linha: é outra kill, e conta."""
+    cag = _feed_kills("cag_7_5_fortress_r10")
+    assert [(t, who, reborn) for t, who, _, reborn, _ in cag] == [
+        (2687.5, "GMZ", False), (2695.5, "GMZ", False), (2698.5, "GMZ", True)]
+    assert _feed_kills("ssg_6_16_p1_fortress_r9") == [(5716.0, "Spiritz", 1, False, 0),
+                                                     (5718.5, "Spiritz", 1, False, 0)]
+
+
+def test_reborn_kills_count_again_only_where_the_won_round_needs_them():
+    """SSG 6/16 parte 2 Bank round 4 (ganho, sem motivo lido no banner nem ícone no placar): a kill do
+    Spiritz de 693,5 renasceu numa tela, mas estava no lugar de outra kill dele que o feed só mostrou na
+    fileira de cima; sem ela o round ganho fecha com 4. No round ganho por eliminação (ou sem nada que
+    diga como acabou) com menos de 5 kills, a cópia volta a contar; no perdido, no ganho pelo objetivo e
+    no que já tem 5, não."""
+    from types import SimpleNamespace
+
+    from r6rounds.cause import KILLS, OBJECTIVE
+
+    evs = KF.events(_reborn_case("ssg_6_16_bank_r4"), owners={}, grid=True)
+    reborn = [e for e in evs if e.reborn]
+    assert [(e.t, e.who) for e in reborn] == [(693.5, "Spiritz")]
+    rk = KF.RoundKills(kills={"GMZ": 2, "Spiritz": 2})
+    won = SimpleNamespace(result="W", reason_text="", cause=None)
+    assert KF._reborn_needed(won, rk, 1)
+    assert KF._reborn_needed(SimpleNamespace(result="W", reason_text="", cause=KILLS), rk, 1)
+    assert not KF._reborn_needed(SimpleNamespace(result="W", reason_text="", cause=OBJECTIVE), rk, 1)
+    assert not KF._reborn_needed(SimpleNamespace(result="L", reason_text="", cause=KILLS), rk, 1)
+    assert not KF._reborn_needed(won, KF.RoundKills(kills={"GMZ": 2, "Spiritz": 3}), 1)
+    assert not KF._reborn_needed(won, rk, 2)       # passaria de 5
+
+
+def test_decide_keeps_the_reborn_kill_only_in_the_won_round_that_needs_it():
+    """O mesmo trecho (SSG 6/16 parte 2 Bank round 4, linhas de 688,5 a 699 s) pelo ``decide``: no round ganho sem
+    nada que diga como acabou, a cópia de 693,5 volta (Spiritz 2 no trecho, como a 0.17.32); se o round
+    fosse perdido, ela não contaria."""
+    lines_ = _reborn_case("ssg_6_16_bank_r4")
+
+    def kills(result):
+        match = MatchMap(1, [_round(1, 700.0, result=result)], name="Bank")
+        KF.decide([match], lines_)
+        return dict(match.rounds[0].kills.kills)
+
+    assert kills("W") == {"GMZ": 2, "Spiritz": 2}
+    assert kills("L") == {"GMZ": 2, "Spiritz": 1}
+
+
+# ---------------------------------------------------------------- fim do round na grade (LATE_S)
+
+def _end_case(case: str) -> list:
+    """Linhas reais do feed da grade (sem as mensagens do jogo) de um trecho de live de treino, de
+    ``data/feed_fim_do_round.json.gz`` (o formato do leituras.json.gz)."""
+    import gzip
+    import json
+    from pathlib import Path
+
+    with gzip.open(Path(__file__).parent / "data" / "feed_fim_do_round.json.gz", "rt", encoding="utf-8") as fh:
+        return [KF.Line.from_dict(d) for d in json.load(fh)[case]]
+
+
+def _decided(lines_, rounds, cause="kills", single=False):
+    """``decide`` com os rounds (número, banner, resultado) do mapa; o RoundKills do último."""
+    evs = [_round(n, t, result=result, cause=cause) for n, t, result in rounds]
+    KF.decide([MatchMap(1, evs, name="Clubhouse")], lines_, single=single)
+    return evs[-1].kills
+
+
+def test_a_line_found_again_after_the_banner_counts_in_the_round_that_ended():
+    """C9 12/6 Clubhouse round 8 (banner 1818,5; gabarito: GMZ 1 kill): a kill do GMZ nasceu antes do banner,
+    mas as telas só a acharam 3,5 s depois dele, já uma fileira acima: contava em nenhum round (a 0.17.32 dava
+    GMZ 0). JJ 12/9 Clubhouse round 1 (perdido por eliminação): a morte do Spiritz, achada 3 s depois do banner,
+    ganha a hora dela (ele saía só completado pela eliminação)."""
+    rk = _decided(_end_case("c9_clubhouse_r8"), [(7, 1608.0, "L"), (8, 1818.5, "L")])
+    assert rk.kills == {"Spiritz": 1, "Kason": 1, "GMZ": 1}
+    assert [(e.t, e.kind, e.who) for e in rk.events if e.t > 1818.5] == [(1819.0, "morte", "GMZ"),
+                                                                        (1822.0, "kill", "GMZ")]
+    rk = _decided(_end_case("jj_clubhouse_r1"), [(1, 7119.5, "L")])
+    assert (7122.5, "morte", "Spiritz") in [(e.t, e.kind, e.who) for e in rk.events]
+    assert "Spiritz" not in rk.wiped and rk.died == set(KF.NAMES)
+
+
+def _row(line, pos):
+    return KF.Line(line.tile, line.birth, line.seen, [KF.Obs(o.t, pos, o.names, o.you) for o in line.obs])
+
+
+def test_only_an_old_line_after_the_banner_counts_and_only_once():
+    """Depois do fim da janela (END_PAD_S) e até LATE_S depois do banner, só conta no round o evento com
+    todas as linhas nascidas acima da fileira de baixo (a linha velha achada de novo); a linha nova na
+    fileira de baixo é do round seguinte (ou de nenhum), e a mesma kill já contada no round não conta de novo."""
+    def kills(lines_):
+        rk = _decided(lines_, [(1, 300.0, "W")])
+        return rk.kills
+
+    old = [_row(_line(tile, 303.0, killer="Atom"), 1) for tile in range(3)]
+    new = [_line(tile, 303.0, killer="Atom") for tile in range(3)]
+    before = [_line(tile, 298.0, killer="Atom") for tile in range(3)]
+    assert kills(old) == {"Atom": 1}
+    assert kills(new) == {}
+    assert kills(before + old) == {"Atom": 1}
+    assert kills([_row(_line(tile, 305.0, killer="Atom"), 1) for tile in range(3)]) == {}     # passou de LATE_S
+
+
+def test_a_line_found_again_after_the_banner_is_not_the_opening_duel():
+    """A hora do evento achado depois do banner é a de quando a tela o achou de novo, não a de quando ele
+    nasceu: ele conta como kill (ou morte), mas o primeiro duelo fica o mesmo de quando ele ficava fora do
+    round. Um relâmpago (2 quadros) continua o primeiro duelo do round que só tem ele; o round sem outra linha
+    fica sem primeiro duelo."""
+    flash = [_line(tile, 200.0, victim="Kason", n=2) for tile in range(3)]
+    old = [_row(_line(tile, 303.0, killer="Atom"), 1) for tile in range(3)]
+    rk = _decided(flash, [(1, 300.0, "W")])
+    assert rk.opening == ("Kason", KF.OPD)
+    rk = _decided(flash + old, [(1, 300.0, "W")])
+    assert rk.kills == {"Atom": 1} and rk.died == {"Kason"}
+    assert [e.late for e in rk.events] == [False, True]
+    assert rk.opening == ("Kason", KF.OPD)
+    rk = _decided(old, [(1, 300.0, "W")])
+    assert rk.kills == {"Atom": 1} and rk.opening is None
+    # C9 12/6 Clubhouse round 8: a kill do GMZ achada 3,5 s depois do banner não mexe no primeiro duelo
+    lines_ = _end_case("c9_clubhouse_r8")
+    rk = _decided(lines_, [(7, 1608.0, "L"), (8, 1818.5, "L")])
+    assert [(e.who, e.kind) for e in rk.events if e.late] == [("GMZ", "kill")]
+    first = rk.first_event()
+    assert not first.late and first.t < 1818.5
+
+
+def test_the_line_found_again_after_the_banner_is_only_for_the_grid():
+    """Na tela única nenhum evento é a linha velha achada de novo (``FeedEvent.old_lines``): a janela do
+    round já vai até END_PAD_SINGLE_S depois do banner, e a linha conta uma vez, pela janela."""
+    old = [_row(_line(tile, 303.0, killer="Atom"), 1) for tile in range(3)]
+    assert [e.old_lines for e in KF.events(old, owners={}, grid=True)] == [True]
+    assert [e.old_lines for e in KF.events(old, owners={}, grid=False)] == [False]
+    rk = _decided(old, [(1, 300.0, "W")], single=True)
+    assert rk.kills == {"Atom": 1} and not any(e.late for e in rk.events)

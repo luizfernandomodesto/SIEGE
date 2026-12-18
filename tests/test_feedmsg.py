@@ -19,6 +19,7 @@ from r6rounds import feedmsg as FM
 from r6rounds import killfeed as KF
 
 DATA = Path(__file__).parent / "data" / "feedmsg_outlast_6_4.npz"
+RARE = Path(__file__).parent / "data" / "feedmsg_rara_packer_5_24.npz"
 BOMBS, FF, HARD, PLAIN = 1, 2, 3, 0
 
 
@@ -141,3 +142,58 @@ def test_old_grid_readings_get_the_messages_from_the_crops(outlast):
 def test_only_the_first_crops_of_each_line_count(outlast):
     """Os recortes tardios (``CROP_OBS_LATE``, da tela cheia) não entram na conta da grade."""
     assert set(int(k) for k in outlast["obs"]) <= set(KF.CROP_OBS)
+
+
+# ---------------------------------------------------------------- mensagens raras (RARE_*)
+# Recortes do Packer 5/24 (live de treino, leitura da 0.17.27), com a parte da esquerda apagada: as 13 linhas
+# de "X has left the game" das 5 telas (3 momentos: 1901, 8303 e 9890 s; em 1901 a do "Spiritz.100T" era
+# lida como kill do Spiritz nas telas 1 e 3, Bank round 8) e 40 linhas comuns sorteadas de cada tela.
+
+
+@pytest.fixture(scope="module")
+def packer():
+    with np.load(RARE) as z:
+        return {k: z[k] for k in z.files}
+
+
+def _crops(z, keep=None):
+    keep = np.arange(len(z["linha"])) if keep is None else np.asarray(keep)
+    return {k: z[k][keep] for k in ("recortes", "linha", "obs", "t", "tela")}
+
+
+def test_has_left_the_game_is_found_on_every_tile_and_no_plain_line_is(packer):
+    """A frase só passa de RARE_STRONG em 2 telas (0 e 2); nas outras ela sai mais fraca (0,69 na tela 1),
+    mas ainda acima das linhas comuns da própria tela: as 13 são mensagem, nenhuma comum."""
+    got = FM.message_lines(_crops(packer))
+    lab = packer["rotulo"]
+    assert sorted(int(j) for j in got["linhas"]) == sorted(int(j) for j in np.where(lab == 1)[0])
+    assert got["tipos"]["left"] == {"momentos": 5, "linhas": 13}
+    assert got["tipos"]["leader"]["linhas"] == 0
+    assert "has left the game" in FM.summary(got)
+
+
+def test_a_rare_message_needs_two_tiles_with_the_sharp_phrase(packer):
+    """Sem as telas 0 e 2 (as nítidas), nenhum momento fica confirmado e nada sai: uma tela só, ou a frase
+    fraca em várias, não basta (a regra não arrisca tirar uma kill de verdade)."""
+    keep = [i for i, k in enumerate(packer["tela"]) if k not in (0, 2)]
+    got = FM.rare_lines(_crops(packer, keep))
+    assert got["linhas"] == [] and got["tipos"]["left"]["momentos"] == 0
+
+
+def test_rare_messages_are_added_to_readings_that_already_had_messages(packer):
+    """Leituras da 0.17.27 à 0.17.32 já têm "mensagens" (bombs/ff), sem as raras: só elas são procuradas e
+    juntadas; leitura que já tem as raras fica como está."""
+    crops = _crops(packer)
+    old = {"kills": {"linhas": [{}], "mensagens": {"linhas": [7], "tipos": {"bombs": {"linhas": 1}}}}}
+    FM.add_to_readings(old, crops)
+    msgs = old["kills"]["mensagens"]
+    assert set(msgs["tipos"]) == {"bombs", "left", "leader"}
+    assert set(msgs["linhas"]) == {7} | {int(j) for j in np.where(packer["rotulo"] == 1)[0]}
+    again = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {"left": {}, "leader": {}}}}}
+    assert FM.add_to_readings(again, crops)["kills"]["mensagens"]["linhas"] == []
+
+
+def test_outlast_has_no_rare_message(outlast):
+    """O Outlast 6/4 (fixture das mensagens comuns) não tem "has left the game" nem "Squad Leader"."""
+    got = FM.rare_lines({k: outlast[k] for k in ("recortes", "linha", "obs", "t", "tela")})
+    assert got["linhas"] == []

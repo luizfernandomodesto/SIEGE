@@ -197,8 +197,9 @@ def test_maio_o_que_o_analista_conferiu_no_replay_do_fim_do_round():
     Hotancold) e Scarz 5/27 Lair round 7 (o Kason). Rounds em que "não teve nada" e o programa
     dava desativação nossa, pelo losango que o placar mostra nos rounds refeitos de uma partida
     recriada sem lobby no vídeo (``rounds._refilled``): M80 5/26 Border round 3 e Weibo 5/6 Border
-    rounds 2, 3 e 4. O Weibo 5/6 Lair round 11 (o Atom) continua sem nome: a tela do Kason, vivo,
-    não é conhecida."""
+    rounds 2, 3 e 4. O Weibo 5/6 Lair round 11 (o Atom; a tela do Kason, vivo, não é conhecida) ganha
+    o nome pelo card WATCHING do replay lido na grade (0.17.33, ``kills.replay_grade``); sem essa
+    chave (leitura gravada antes da 0.17.33) fica sem nome, como antes."""
     m80 = {m.name: m for m in readings.replay(readings.load(CASES / "m80_5_26.json.gz"))}
     assert m80["Fortress"].rounds[2].kills.objective == ("Hotancold", "defuse")
     assert m80["Border"].rounds[2].kills.objective == ()
@@ -208,4 +209,62 @@ def test_maio_o_que_o_analista_conferiu_no_replay_do_fim_do_round():
     weibo = {m.name: m for m in readings.replay(readings.load(CASES / "weibo_5_6.json.gz"))}
     assert [weibo["Border"].rounds[n].kills.objective for n in (1, 2, 3)] == [(), (), ()]
     assert [ev.cause for ev in weibo["Border"].rounds[:4]] == ["kills"] * 4
-    assert weibo["Lair"].rounds[10].kills.objective == (None, "defuse")
+    assert weibo["Lair"].rounds[10].kills.objective == ("Atom", "defuse")
+    assert weibo["Lair"].rounds[10].kills.objective_note.startswith("pelo card WATCHING do replay na grade")
+    old = readings.load(CASES / "weibo_5_6.json.gz")
+    del old["kills"]["replay_grade"]
+    assert {m.name: m for m in readings.replay(old)}["Lair"].rounds[10].kills.objective == (None, "defuse")
+
+
+def _objectives(data: dict) -> list:
+    return [(m.name, ev.round_no, ev.result, ev.kills.objective if ev.kills else None,
+             ev.kills.objective_note if ev.kills else None) for m in readings.replay(data) for ev in m.rounds]
+
+
+def test_falcons_5_5_o_replay_da_grade_da_o_nome_de_quem_desativou_e_so_isso():
+    """Falcons 5/5 (título "Tryout Kason, Hotancold and Vivas"), conferido pelo analista em 18/12:
+    Lair round 9 desativado pelo GMZ e Border round 5 pelo Hotancold, os dois vistos no replay do fim
+    do round; Border round 8 plantado pelo Atom (round de ataque). Os cards WATCHING lidos na grade
+    (``kills.replay_grade``) dão o GMZ no Lair r9 e confirmam o Hotancold no Border r5 (o dono que o
+    card da escolha de operador já dava). O replay do Border r8 (lido forçando o banner dele como
+    candidato) mostra o Hotancold, outro jogador: round de ataque não usa o replay, e o Atom vem do
+    aviso de plantar na tela dele (``objective.end_prompt_gone``)."""
+    from r6rounds import replaycard
+
+    data = readings.load(CASES / "falcons_5_5.json.gz")
+    maps = {m.name: m for m in readings.replay(data)}
+    lair, border = maps["Lair"].rounds, maps["Border"].rounds
+    assert lair[8].kills.objective == ("GMZ", "defuse")
+    assert lair[8].kills.objective_note == "pelo card WATCHING do replay na grade (15 de 15 leituras, 5 telas)"
+    assert border[4].kills.objective == ("Hotancold", "defuse")
+    assert "confirmado pelo card WATCHING do replay na grade" in border[4].kills.objective_note
+    r8 = border[7]
+    assert r8.kills.objective == ("Atom", "plant") and "replay" not in r8.kills.objective_note
+    # o replay do round de ataque é do Hotancold: se ele contasse, o nome sairia errado
+    reads = data["kills"]["replay_grade"]["leituras"]
+    near = [r for r in reads if r8.t_start - 2 <= r["t"] <= r8.t_start + 20]
+    assert len(near) >= 3 and replaycard.grid_defuser(near, r8.t_start, r8.t_start + 20, set())[0] == "Hotancold"
+    # só esses rounds mudam com a chave; sem ela, o Lair r9 volta a ficar sem nome
+    old = readings.load(CASES / "falcons_5_5.json.gz")
+    del old["kills"]["replay_grade"]
+    before, after = _objectives(old), _objectives(data)
+    changed = [(a[0], a[1], a[3], b[3]) for a, b in zip(before, after) if a != b]
+    assert changed == [("Lair", 9, (None, "defuse"), ("GMZ", "defuse")), ("Border", 5, ("Hotancold", "defuse"),
+                                                                        ("Hotancold", "defuse"))]
+
+
+def test_leitura_sem_a_chave_do_replay_da_grade_nao_muda(monkeypatch):
+    """As leituras gravadas antes da 0.17.33 não têm ``kills.replay_grade``: a conta não passa pelo
+    replay da grade e sai igual (os nomes congelados nos testes acima e em test_lives_reais)."""
+    from r6rounds import replaycard
+
+    def boom(*_a, **_k):
+        raise AssertionError("apply_grid sem a chave replay_grade")
+
+    monkeypatch.setattr(replaycard, "apply_grid", boom)
+    for path in sorted(CASES.glob("*.json.gz")):
+        data = readings.load(path)
+        data["kills"].pop("replay_grade", None)
+        assert readings.replay(data)
+        data["kills"]["replay_grade"] = {}                  # a chave vazia também não muda nada
+        assert readings.replay(data)

@@ -679,6 +679,31 @@ def end_prompt_planter(t_end: float, prompts: list | None, owners: dict[int, str
     return _prompt_owner(found[0], owners, gone, names)
 
 
+def end_prompt_gone(events, t_end: float, prompts: list | None) -> set[str]:
+    """Quem não pode ter plantado no plant junto com o fim do round (``end_prompt_planter``): quem o
+    kill feed leu morrendo até o último quadro do aviso "(F) DEFUSE" da tela que o mostra (até
+    ``PROMPT_AFTER_S`` depois do banner, sem aviso). Quem plantou pode morrer logo depois do plant: no
+    Falcons 5/5 Border round 8 o Atom terminou o plant (o retângulo vermelho nas telas) e morreu uns
+    0,1 s depois, 0,3 s antes do banner; o aviso valeu até 1 s antes da morte lida (o espectador não
+    mostra o aviso). E a morte desmentida pelo próprio feed não tira ninguém: o mesmo jogador lido
+    matando mais de ``killfeed.REBORN_S`` depois dela e morrendo DE NOVO depois dessa kill, no
+    round (ninguém morre duas vezes; no mesmo round a morte do Kason.SSG foi lida "Atom" 115 s antes
+    do banner, o Atom matou 34 e 104 s depois e morreu de verdade junto com o banner). Só a kill
+    depois da morte não desmente: nos lotes, 5 rounds de treino com gabarito tinham a morte de
+    verdade e a kill lida depois dela (kill mal lida, ou a armadilha do morto, que o jogo credita a
+    ele), e 1 só a morte falsa. Nem a linha ``order_only`` (só ordena o primeiro duelo)."""
+    from .killfeed import REBORN_S
+
+    found = _prompt_tile(t_end, prompts)
+    until = found[1][-1] if found else t_end + PROMPT_AFTER_S
+    kills = [fe for fe in events if fe.kind == "kill" and not getattr(fe, "order_only", False)]
+    deaths = [fe for fe in events if fe.kind == "morte"]
+    again = [fe for fe in deaths if not getattr(fe, "order_only", False)]
+    return {fe.who for fe in deaths if fe.t <= until
+            and not any(k.who == fe.who and k.t - fe.t > REBORN_S
+                        and any(d.who == fe.who and d.t > k.t for d in again) for k in kills)}
+
+
 def carried(rec: dict) -> bool:
     """Alguma tela mostra o quadradinho de quem carrega o desativador antes do plant (o nosso
     time está atacando)."""
@@ -1070,7 +1095,7 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
                 # o plant junto com o fim do round (o retângulo vermelho não chegou a aparecer):
                 # quem estava com o aviso "(F) DEFUSE" na tela até o banner
                 end = ev.t_start
-                died = {fe.who for fe in rk.events if fe.kind == "morte" and fe.t <= end + PROMPT_AFTER_S}
+                died = end_prompt_gone(rk.events, end, prompts)
                 rk.objective = (end_prompt_planter(end, prompts, owners, died, names), PLANT)
                 if table is not None:
                     _checked(rk, end, owners, table, lambda now: end_prompt_planter(end, prompts, now, died, names),

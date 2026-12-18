@@ -27,6 +27,13 @@ O card "WATCHING" também aparece fora do replay (o dono da tela morto assistind
 5/12 Kafe round 6, a tela assistia o Kason antes do fim, e quem desativou foi o Atom): só conta
 o card dos quadros com a marca. Moldes e limiares medidos só em trechos de treino (DZ 10/12
 Fortress, CAG 12/4 Villa, C9 5/12 Kafe round 6 e DZ 10/12 Border round 5).
+
+Na grade (a partir da 0.17.33, ``GridReplayWatcher``, ``grid_defuser`` e ``apply_grid``, no fim do
+arquivo): o mesmo replay passa em todas as telas ao mesmo tempo. As mesmas funções leem cada tela
+da grade; a marca tem que estar em 2 telas no mesmo quadro, o watcher só olha depois do banner dos
+rounds candidatos (``grid_candidates``) e a decisão é mais rígida (o mesmo jogador em 2 telas,
+nenhum outro dos nossos, o lado DEF firme). Vai para ``kills.replay_grade``; a leitura antiga, sem a
+chave, fica como era. Medido nos trechos de treino de 18/12 (Weibo 5/6, Falcons 5/5, M80 5/26).
 """
 
 from __future__ import annotations
@@ -479,6 +486,349 @@ def summary(maps, replay: dict | None) -> str:
     text = (f"{len(replay.get('marcas', []))} quadros com a marca em {replay.get('janela', 0)} olhados, "
             f"{replay.get('lidos', 0)} cards lidos ({replay.get('segundos', 0.0):.0f} s); nome de quem desativou "
             f"em {len(named)} de {len(rounds)} rounds de desativação")
+    if replay.get("erros"):
+        text += f"; {replay['erros']} erro(s) na leitura do replay ({replay.get('erro', '')})"
+    return text
+
+
+# --- Na grade ---------------------------------------------------------------------------------------
+# Na live em grade (as transmissões do Discord lado a lado) o replay do fim do round passa em TODAS
+# as telas que transmitem, ao mesmo tempo (até 0,5 s entre elas), com o mesmo card, mesmo com o TAB
+# aberto por cima: medido nos 6 replays dos trechos de treino de 18/12 (Weibo 5/6 Lair round 11,
+# Falcons 5/5 Lair round 9, Border rounds 5 e 8, M80 5/26 Fortress round 3, 5F 7/1 Border
+# round 11). As funções de cima servem sem mudar nada (elas levam a tela para a escala 1080p pela
+# altura: a tela de 626x352 da grade de 5 é ampliada uns 3 vezes antes do molde e do OCR); o que
+# muda é a trava: a marca tem que aparecer em 2 telas no mesmo quadro e a decisão pede o mesmo
+# jogador lido em 2 telas. O replay de um round de ATAQUE ganho pelo nosso plant mostra OUTRO
+# jogador, não quem plantou (Falcons 5/5 Border round 8: Hotancold; 5F 7/1 Border round 11:
+# Spiritz): só vale na desativação nossa, com o lado DEF firme.
+GRID_MIN_H = 300            # tela menor que isso não é olhada (a menor tela medida com o replay: 342 px)
+GRID_MAX_H = MIN_TILE_H     # daí para cima é a tela cheia, do ``ReplayWatcher``
+GRID_ASPECT = (1.6, 1.95)   # largura/altura da tela (16:9 = 1,78): caixa torta não é olhada
+# Marca "REPLAY" (busca inteira em toda tela, a 4 quadros por segundo, 8.430 telas-quadro fora do
+# replay nos 8 trechos de treino): no replay, de 0,53 a 0,81 por tela, com 2 a 5 telas de 0,60 ou
+# mais no mesmo quadro; fora dele, no máximo 0,518 numa tela e 0,492 na 2ª tela do mesmo quadro (os
+# cards de espectador, o dono morto assistindo um colega, de 0,45 a 0,49). Com o corte em 0,55,
+# 0,58, 0,60 ou 0,62 os 4 replays de desativação dão o mesmo nome
+GRID_KEEP = 0.45            # gravada a partir disso (para refazer a conta sem o vídeo)
+GRID_MIN = 0.60             # o card só é lido (e a leitura só conta) com a marca da tela a partir disso...
+GRID_FRAME_TILES = 2        # ... e com pelo menos isso de telas do mesmo quadro com a marca de GRID_MIN
+# Sem lugar aprendido da marca (a busca inteira, uns 10 ms por tela, só roda nas janelas dos rounds
+# candidatos): o lugar aprendido ficaria velho quando a grade se rearruma com telas do mesmo tamanho.
+# O card, sim, é aprendido por tela (cada transmissão tem o HUD num lugar: na mesma live o card ficou
+# de x 131 a 318 e de y 804 a 872 em px 1080p, conforme a tela), e de novo quando a tela muda de
+# tamanho ou o card aprendido não dá "WATCHING" em GRID_CARD_MISS leituras seguidas
+GRID_FIND_PER_TILE = 3      # tentativas do detector (1 a 4 s cada) por tela e por replay...
+GRID_FIND_TOTAL = 60        # ... e no vídeo inteiro
+GRID_CARD_MISS = 2
+GRID_READS_PER_TILE = 4     # leituras do card (0,05 a 0,22 s cada) por tela e por replay...
+GRID_STOP_SAME = 3          # ... parando na tela quando isso delas dão o mesmo jogador
+# Decisão, mais rígida que a da tela única: nos 4 replays de desativação, de 5 a 15 leituras do mesmo
+# jogador em 2 a 5 telas, nenhuma de outro dos nossos. O caso mais apertado (Falcons 5/5 Border round
+# 5): 5 e 6 leituras em 2 telas, porque "Hotancold.M80" sem o ponto não casa no ``card_player``
+GRID_MIN_TILES = 2          # o mesmo jogador lido em pelo menos isso de telas...
+GRID_MIN_READS = 3          # ... em pelo menos isso de leituras...
+GRID_SHARE = 0.8            # ... e essa fração das leituras com cara de nick (nossas e de adversário)
+# Texto com cara de "nick.tag" a até essa fração de diferenças do nick do MESMO jogador que as outras
+# leituras dão é ele mal lido, não um adversário: fica fora da conta (M80 5/26 Fortress round 3, a
+# tela do GMZ lia "Hotaneoa.1ooY" no replay do Hotancold: na conta da tela única, 12 de 16 = 0,75, e o
+# nome não saía; Falcons 5/5 Border round 5, "Hotancolid.M80"). Parecido com OUTRO dos nossos conta
+# como adversário: com essa folga quase todo nick curto com tag lembra um dos 5 ("Adam.SSG",
+# "Gaz.DZ", "Kasper.SR", "Aton.SR"), e o adversário lido assim sairia da conta
+GRID_NEAR_OURS = 0.4
+
+
+def grid_candidates(maps) -> list[float]:
+    """A hora do banner dos rounds em que o replay da grade pode dar o nome: ganhos, com o lado DEF
+    firme (``cause.for_decision``) e o objetivo nosso possível (o ícone do placar com o losango ou não
+    lido, ou "DEFUSER DISABLED" no banner): só neles o ``GridReplayWatcher`` olha as telas. Nas 3
+    lives de maio dos trechos, 3 rounds por live (contra 36 a 73 banners)."""
+    from .cause import DEF, KILLS, OUR_DEFUSE, TIME, for_decision
+    from .objective import banner_objective
+
+    out = []
+    for match in maps:
+        for ev in match.rounds:
+            if ev.placeholder or ev.result != "W":
+                continue
+            cause, side = for_decision(ev)
+            said = banner_objective(ev)
+            if side != DEF or (said is not None and said != OUR_DEFUSE):
+                continue
+            if cause in (KILLS, TIME) and said != OUR_DEFUSE:
+                continue
+            out.append(float(ev.t_start))
+    return sorted(out)
+
+
+class GridReplayWatcher:
+    """O ``ReplayWatcher`` da grade. Na passada do kill feed, ``look`` em cada tela da grade de cada
+    quadro e ``end_frame`` no fim do quadro; só nos quadros de ``REPLAY_FROM_S`` a ``REPLAY_MAX_S``
+    depois do banner de cada round candidato (``candidates``, de ``grid_candidates``), antes do
+    banner seguinte (``banners``: a hora de todos, inclusive os descartados). No fim do quadro, com a
+    marca em ``GRID_FRAME_TILES`` telas, o card de cada uma delas é lido. Guarda ``marks``,
+    ``records`` (``to_dict``) e os recortes do card (``crop_arrays``). Sem ``reader``, só a triagem;
+    sem candidato, nada (a live sem candidato fica com a velocidade de antes). Um erro aqui nunca
+    derruba a leitura do kill feed (``errors``)."""
+
+    def __init__(self, reader=None, banners: list[float] | None = None, candidates: list[float] | None = None):
+        self.reader = reader
+        self.banners = sorted(banners or [])
+        self.candidates = sorted(candidates or [])
+        # onde acaba a janela de cada candidato: REPLAY_MAX_S depois, ou o banner seguinte
+        self.ends = []
+        for b in self.candidates:
+            i = bisect_right(self.banners, b + 1e-6)
+            self.ends.append(min(b + REPLAY_MAX_S, self.banners[i]) if i < len(self.banners) else b + REPLAY_MAX_S)
+        self.tiles: dict[int, dict] = {}        # por tela: o card aprendido e o tamanho da tela
+        self.find_left = GRID_FIND_TOTAL
+        self.marks: list[list] = []
+        self.records: list[dict] = []
+        self.crops: list[tuple[int, np.ndarray, tuple[int, int]]] = []
+        self.frames = self.window = self.read = self.finds = self.errors = 0
+        self.error = ""
+        self.seconds = 0.0
+        self.tail_s = 0.0                       # vídeo decodificado só para ele (``KillFeedSearch._replay_tail``)
+        self._frame: list[tuple] = []           # (tela, cópia da tela, nota, candidato) do quadro atual
+        self._t: float | None = None
+        self._per: dict[tuple[int, int], dict] = {}     # por (candidato, tela): leituras, detector, nicks
+
+    def _window(self, t: float) -> int | None:
+        """O índice do candidato cuja janela tem ``t``; None fora de toda janela."""
+        i = bisect_right(self.candidates, t - REPLAY_FROM_S) - 1
+        return i if i >= 0 and t < self.ends[i] else None
+
+    def tail_until(self, hi: float) -> float | None:
+        """Até quando decodificar depois do fim ``hi`` de um trecho: o fim da janela de um candidato
+        que passa dele (o último round do trecho: a janela dele acaba 1 s depois do banner); None se
+        nenhuma passa."""
+        ends = [e for b, e in zip(self.candidates, self.ends) if b < hi < e]
+        return max(ends) if ends else None
+
+    @staticmethod
+    def eligible(w: int, h: int) -> bool:
+        """Uma tela de ``w`` x ``h`` px é olhada? Da grade (de ``GRID_MIN_H`` a ``GRID_MAX_H`` de altura)
+        e sem ser torta (``GRID_ASPECT``)."""
+        return GRID_MIN_H <= h < GRID_MAX_H and GRID_ASPECT[0] <= w / h <= GRID_ASPECT[1]
+
+    def look(self, t: float, tile: np.ndarray, index: int) -> None:
+        """Uma tela do quadro ``t`` (a caixa ``index`` da passada do kill feed)."""
+        if not self.candidates:
+            return
+        h, w = tile.shape[:2]
+        if not self.eligible(w, h):
+            return
+        if self._t is not None and t != self._t:
+            self.end_frame()
+        self._t = t
+        self.frames += 1
+        k = self._window(t)
+        if k is None:
+            return
+        t0 = time.perf_counter()
+        try:
+            self.window += 1
+            st = self.tiles.setdefault(index, {"card": None, "tam": (w, h)})
+            if st["tam"] != (w, h):             # a tela mudou de tamanho: o card é procurado de novo
+                st.update(card=None, tam=(w, h))
+            score, _ = mark_score(tile)
+            if score >= GRID_KEEP:
+                self.marks.append([round(float(t), 2), index, round(score, 3)])
+            if score >= GRID_MIN:
+                # (uma cópia: o card só é lido no fim do quadro)
+                self._frame.append((index, tile.copy(), score, k))
+        except Exception as exc:        # noqa: BLE001 (o replay é só o nome do objetivo: o kill feed segue)
+            self.errors += 1
+            self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self.seconds += time.perf_counter() - t0
+
+    def end_frame(self) -> None:
+        """Fim do quadro: com a marca de ``GRID_MIN`` em ``GRID_FRAME_TILES`` telas, o card de cada uma."""
+        strong, t, self._frame = self._frame, self._t, []
+        if len(strong) < GRID_FRAME_TILES or self.reader is None:
+            return
+        t0 = time.perf_counter()
+        try:
+            for index, tile, score, k in strong:
+                self._read(t, index, tile, score, len(strong), k)
+        except Exception as exc:        # noqa: BLE001
+            self.errors += 1
+            self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self.seconds += time.perf_counter() - t0
+
+    def _read(self, t: float, index: int, tile: np.ndarray, score: float, tiles: int, k: int) -> None:
+        st = self.tiles[index]
+        per = self._per.setdefault((k, index), {"lidos": 0, "achar": 0, "sem": 0, "nicks": Counter()})
+        if per["lidos"] >= GRID_READS_PER_TILE or max(per["nicks"].values(), default=0) >= GRID_STOP_SAME:
+            return
+        if st["card"] is None:
+            if self.find_left <= 0 or per["achar"] >= GRID_FIND_PER_TILE:
+                return
+            self.find_left -= 1
+            per["achar"] += 1
+            self.finds += 1
+            st["card"] = find_card(self.reader, tile)
+            if st["card"] is None:
+                return
+        watching, text, nota, crop = read_card(self.reader, tile, st["card"])
+        per["lidos"] += 1
+        self.read += 1
+        self.records.append({"t": round(float(t), 2), "tela": index, "marca": round(score, 3), "telas_marca": tiles,
+                             "watching": watching, "texto": text, "nota": round(nota, 3)})
+        if crop.size and len(self.crops) < MAX_CROPS:
+            x0, y0 = card_boxes(st["card"])["card"][:2]
+            self.crops.append((len(self.records) - 1, crop, (int(round(x0)), int(round(y0)))))
+        if watching:
+            per["sem"] = 0
+            per["nicks"][card_player(text)[0] or feedocr.canon(text)] += 1
+        else:
+            per["sem"] += 1
+            if per["sem"] >= GRID_CARD_MISS:    # o card aprendido não é o desta transmissão
+                st["card"], per["sem"] = None, 0
+
+    def to_dict(self) -> dict:
+        """O que vai para ``leituras.json.gz`` (``kills.replay_grade``): os ``candidatos`` (hora do
+        banner), os contadores (``quadros``: telas da grade olhadas; ``janela``: dentro das janelas;
+        ``lidos``: cards lidos; ``detector``: chamadas do detector do OCR; ``cauda``: segundos de vídeo
+        decodificados só para o replay), as ``telas`` (o card aprendido e o tamanho de cada uma),
+        ``marcas`` ([t, tela, nota] a partir de ``GRID_KEEP``) e ``leituras`` (t, tela, marca,
+        ``telas_marca`` (telas do quadro com a marca de ``GRID_MIN``), watching ([texto, nota] ou None),
+        texto e nota do nick)."""
+        self.end_frame()
+        out = {"versao": 1, "candidatos": [round(b, 2) for b in self.candidates], "quadros": self.frames,
+               "janela": self.window, "lidos": self.read, "detector": self.finds, "cauda": round(self.tail_s, 1),
+               "segundos": round(self.seconds, 1),
+               "telas": {str(i): {"card": s["card"], "tam": list(s["tam"])} for i, s in sorted(self.tiles.items())},
+               "marcas": self.marks, "leituras": self.records}
+        if self.errors:
+            out["erros"], out["erro"] = self.errors, self.error
+        return out
+
+    def crop_arrays(self) -> dict | None:
+        """Os recortes para o ``replay_cartoes.npz``, nas chaves da grade: ``grade_cartoes`` (n, h, w),
+        cada um no canto de cima à esquerda de um fundo preto do tamanho do maior (as telas têm cards
+        de tamanhos diferentes), com o ``grade_tamanho`` (h, w) dele, a ``grade_leitura`` (índice em
+        ``kills.replay_grade.leituras``) e a ``grade_origem`` (x, y) na tela 1080p; None sem nenhum."""
+        if not self.crops:
+            return None
+        h = max(c.shape[0] for _, c, _ in self.crops)
+        w = max(c.shape[1] for _, c, _ in self.crops)
+        out = np.zeros((len(self.crops), h, w), np.uint8)
+        for n, (_, c, _) in enumerate(self.crops):
+            out[n, :c.shape[0], :c.shape[1]] = c
+        return {"grade_cartoes": out,
+                "grade_tamanho": np.array([c.shape[:2] for _, c, _ in self.crops], np.int32),
+                "grade_leitura": np.array([i for i, _, _ in self.crops], np.int32),
+                "grade_origem": np.array([o for _, _, o in self.crops], np.int32)}
+
+
+def near_ours(text: str, who: str | None = None) -> bool:
+    """O texto é o nick do jogador ``who`` mal lido ("Hotaneoa.1ooY", "Hotancolid.M80" para o
+    Hotancold)? O pedaço antes do ponto a até ``GRID_NEAR_OURS`` de diferenças do nick dele (com até
+    2 letras a mais). Sem ``who``, de qualquer um dos 5 (só para a nota de por que ficou "?")."""
+    t = feedocr.canon(text or "")
+    head = re.split(r"[.,]", t)[0]
+    for name, base in feedocr.BASES.items():
+        if who is not None and name != who:
+            continue
+        k = max(1, round(GRID_NEAR_OURS * len(base)))
+        if feedocr._lev(head[:len(base) + 2], base) <= k or feedocr._lev(head[:len(base)], base) <= k:
+            return True
+    return False
+
+
+def grid_defuser(reads: list[dict], lo: float, hi: float, died=()) -> tuple[str | None, str]:
+    """(jogador, nota) de quem desativou pelas leituras do card na grade em (``lo``, ``hi``]: só as com
+    a linha "WATCHING", a marca da tela de ``GRID_MIN`` e o quadro com a marca em ``GRID_FRAME_TILES``
+    telas. O nome só sai com o mesmo jogador em ``GRID_MIN_READS`` leituras de ``GRID_MIN_TILES``
+    telas, nenhuma leitura de outro dos nossos, ``GRID_SHARE`` das leituras com cara de nick (ele mal
+    lido fora da conta, ``near_ours``) e ele vivo no feed; (None, por que não) senão."""
+    per_tile: dict[int, Counter] = {}
+    nicks = []                                  # textos com cara de "nick.tag" que não são um dos 5
+    for r in reads:
+        if not (lo < float(r.get("t", -1e9)) <= hi) or float(r.get("marca") or 0) < GRID_MIN:
+            continue
+        if int(r.get("telas_marca") or 0) < GRID_FRAME_TILES or not r.get("watching"):
+            continue
+        who, _ = card_player(r.get("texto", ""))
+        if who:
+            per_tile.setdefault(r.get("tela"), Counter())[who] += 1
+        elif OTHER_NICK.search(feedocr.canon(r.get("texto", ""))):
+            nicks.append(r.get("texto", ""))
+    ours: Counter = Counter()
+    tiles: dict[str, set] = {}
+    for tela, c in per_tile.items():
+        for who, n in c.items():
+            ours[who] += n
+            tiles.setdefault(who, set()).add(tela)
+    if not ours:
+        others = sum(not near_ours(text) for text in nicks)
+        return None, "replay (grade): nick de adversário" if others else "replay (grade) não visto"
+    (best, n), *rest = ours.most_common()
+    # o adversário: todo nick que não é o próprio ``best`` mal lido
+    others = sum(not near_ours(text, best) for text in nicks)
+    total = sum(ours.values()) + others
+    if rest or n < GRID_MIN_READS or n < GRID_SHARE * total or len(tiles[best]) < GRID_MIN_TILES:
+        return None, ("replay (grade): leituras divididas ou poucas ("
+                      + ", ".join(f"{w} {c} em {len(tiles[w])} {'tela' if len(tiles[w]) == 1 else 'telas'}"
+                                  for w, c in ours.most_common())
+                      + (f", outros {others}" if others else "") + ")")
+    if best in died:
+        return None, f"replay (grade): {best}, mas ele morreu no feed"
+    return best, f"pelo card WATCHING do replay na grade ({n} de {total} leituras, {len(tiles[best])} telas)"
+
+
+def apply_grid(maps, replay: dict | None) -> None:
+    """Põe o nome de quem desativou no round ganho com a desativação nossa sem dono (``(None,
+    "defuse")``) e o lado DEF firme (``cause.for_decision``; a tela única aceita o lado não lido, mas
+    na grade o replay de um round de ataque mostra outro jogador): o jogador do card lido no replay
+    da grade (``grid_defuser``), com ``RoundKills.objective_note`` dizendo de onde veio o nome, ou por
+    que ficou "?". Nunca troca um nome: onde já há nome, só anota quando o replay dá o mesmo jogador.
+    Sem leituras gravadas (análise antiga, sem a chave ``kills.replay_grade``), nada muda."""
+    from .cause import DEF, for_decision
+    from .objective import DEFUSE
+
+    reads = (replay or {}).get("leituras")
+    if not reads:
+        return
+    banners = sorted(e.t_start for m in maps for e in list(m.rounds) + list(getattr(m, "discarded", []))
+                     if not e.placeholder)
+    for match in maps:
+        for ev in match.rounds:
+            rk = getattr(ev, "kills", None)
+            if rk is None or ev.placeholder or not rk.objective or rk.objective[1] != DEFUSE:
+                continue
+            if ev.result != "W" or for_decision(ev)[1] != DEF:
+                continue
+            who, note = grid_defuser(reads, ev.t_start, _window_end(match, ev, banners), rk.died)
+            named = rk.objective[0]
+            if named is None:
+                if who is not None:
+                    rk.objective, rk.objective_note = (who, DEFUSE), note
+                else:
+                    rk.objective_note = f"{rk.objective_note}; {note}" if rk.objective_note else note
+            elif who == named:
+                note = f"confirmado {note}"
+                rk.objective_note = f"{rk.objective_note}; {note}" if rk.objective_note else note
+
+
+def grid_summary(maps, replay: dict | None) -> str:
+    """Uma linha para o log: rounds candidatos, quadros com a marca, cards lidos e os rounds de
+    desativação com nome pelo replay da grade."""
+    replay = replay or {}
+    rounds = [ev for m in maps for ev in m.rounds
+              if "replay na grade" in getattr(getattr(ev, "kills", None), "objective_note", "")
+              or "replay (grade)" in getattr(getattr(ev, "kills", None), "objective_note", "")]
+    named = [ev for ev in rounds if ev.kills.objective_note.startswith("pelo card WATCHING do replay na grade")]
+    agreed = [ev for ev in rounds if "confirmado pelo card WATCHING do replay na grade" in ev.kills.objective_note]
+    text = (f"{len(replay.get('candidatos', []))} rounds candidatos, {len(replay.get('marcas', []))} telas com a "
+            f"marca em {replay.get('janela', 0)} olhadas, {replay.get('lidos', 0)} cards lidos "
+            f"({replay.get('detector', 0)} buscas do card, {replay.get('cauda', 0.0):.0f} s de vídeo a mais, "
+            f"{replay.get('segundos', 0.0):.0f} s); nome de quem desativou em {len(named)} de "
+            f"{len(rounds) - len(agreed)} rounds de desativação sem nome"
+            + (f"; o replay confirma o nome em {len(agreed)}" if agreed else ""))
     if replay.get("erros"):
         text += f"; {replay['erros']} erro(s) na leitura do replay ({replay.get('erro', '')})"
     return text

@@ -30,6 +30,17 @@ o texto tem uns 4 px de altura), então nenhum molde fixo serve para todas. O je
 Tipo de mensagem com menos de ``MIN_CAND`` candidatos na live, ou sem um grupo semente de pelo menos
 ``MIN_GROUP`` recortes parecidos, não é filtrado (fica como era); tela sem grupo semente de
 ``MIN_GROUP`` fica só com o molde da live inteira.
+
+Mensagens raras (``assets/killfeed_mensagens_raras.npz``): "X has left the game" e "X is the new Squad
+Leader" aparecem poucas vezes numa live (o jogador que cai e volta), e a leitura dos nomes também acha o
+nick no começo delas (Packer 5/24 Bank round 8: "Spiritz.100T has left the game" virava kill do Spiritz).
+Poucas linhas não dão para aprender o molde da live; então o molde é fixo e só vale onde a frase é
+inconfundível: o momento da mensagem é quando pelo menos ``RARE_TILES`` telas têm, nascidas juntas
+(``DT``), linhas com nota >= ``RARE_STRONG`` (o menor dos recortes da linha); nesse momento, em cada tela,
+as linhas nascidas junto com nota acima do percentil 99 das linhas comuns da própria tela (as de fora dos
+momentos) + ``RARE_GAP`` (e pelo menos ``RARE_FLOOR``) são a mensagem (a frase sai mais fraca em
+algumas telas, mas ainda acima de tudo o que a tela mostra). "X joined the game" não tem molde: nenhuma
+live de treino com recortes a mostra.
 """
 from __future__ import annotations
 
@@ -39,6 +50,7 @@ import cv2
 import numpy as np
 
 MOLDS_FILE = Path(__file__).resolve().parent / "assets" / "killfeed_mensagens.npz"
+RARE_FILE = Path(__file__).resolve().parent / "assets" / "killfeed_mensagens_raras.npz"
 
 SHAPE = (19, 286)       # o recorte da linha na grade de referência (ROW_H + 2 CROP_PAD por CROP_LEFT + ...)
 ROWS = (1, 17)          # faixa de linhas do recorte onde a frase é procurada
@@ -59,8 +71,13 @@ MIN_CUT = 0.60          # ... e no mínimo isto
 OTHER = 0.15            # o outro recorte da linha precisa de corte - OTHER
 DT = 1.5                # s: a mesma mensagem nasce no feed de todas as telas nesse intervalo
 TILE_INIT = 80          # linhas da tela nascidas nos momentos das mensagens olhadas para o grupo semente
+RARE_STRONG = 0.85      # mensagem rara: nota (o menor dos recortes da linha) que só a frase dá ...
+RARE_TILES = 2          # ... em tantas telas, nascidas juntas (DT): o momento da mensagem
+RARE_GAP = 0.03         # no momento, a linha da tela acima do percentil 99 da tela + isto ...
+RARE_FLOOR = 0.60       # ... e pelo menos isto também é a mensagem
 
 _molds: dict | None = None
+_rare_molds: dict | None = None
 
 
 def molds() -> dict[str, np.ndarray]:
@@ -69,6 +86,14 @@ def molds() -> dict[str, np.ndarray]:
         with np.load(MOLDS_FILE) as z:
             _molds = {k: z[k].astype(np.float32) for k in z.files}
     return _molds
+
+
+def rare_molds() -> dict[str, np.ndarray]:
+    global _rare_molds
+    if _rare_molds is None:
+        with np.load(RARE_FILE) as z:
+            _rare_molds = {k: z[k].astype(np.float32) for k in z.files}
+    return _rare_molds
 
 
 def _tophat(crop: np.ndarray) -> np.ndarray:
@@ -177,19 +202,7 @@ def message_lines(crops: dict | None) -> dict | None:
     sem recortes."""
     if crops is None or not len(crops.get("recortes", [])):
         return None
-    from .killfeed import CROP_OBS
-
-    keep = [i for i, k in enumerate(crops["obs"]) if int(k) in CROP_OBS]
-    rec = [crops["recortes"][i] for i in keep]
-    line = [int(crops["linha"][i]) for i in keep]
-    tiles = [int(crops["tela"][i]) for i in keep] if crops.get("tela") is not None else None
-    born: dict[int, float] = {}
-    if crops.get("t") is not None:
-        for i in keep:
-            j = int(crops["linha"][i])
-            born[j] = min(born.get(j, np.inf), float(crops["t"][i]))
-    tops = [_tophat(c) for c in rec]
-    letters = [_letters(t) for t in tops]
+    tops, letters, line, tiles, born = _prepare(crops)
     per_line: dict[int, list[int]] = {}
     for i, j in enumerate(line):
         per_line.setdefault(j, []).append(i)
@@ -228,19 +241,90 @@ def message_lines(crops: dict | None) -> dict | None:
         info["linhas"] = len(hits) + sum(v["linhas"] for v in info.get("telas", {}).values())
         kinds[name] = info
         found.update(hits)
+    for name, (hits, info) in _rare(tops, letters, line, tiles, born).items():
+        kinds[name] = info
+        found.update(hits)
+    return {"linhas": sorted(found), "tipos": kinds}
+
+
+def _prepare(crops: dict) -> tuple[list, list, list[int], list[int] | None, dict[int, float]]:
+    """Dos recortes (``CROP_OBS``): o tophat e as letras de cada um, a linha e a tela de cada um e quando
+    cada linha nasceu."""
+    from .killfeed import CROP_OBS
+
+    keep = [i for i, k in enumerate(crops["obs"]) if int(k) in CROP_OBS]
+    line = [int(crops["linha"][i]) for i in keep]
+    tiles = [int(crops["tela"][i]) for i in keep] if crops.get("tela") is not None else None
+    born: dict[int, float] = {}
+    if crops.get("t") is not None:
+        for i in keep:
+            j = int(crops["linha"][i])
+            born[j] = min(born.get(j, np.inf), float(crops["t"][i]))
+    tops = [_tophat(crops["recortes"][i]) for i in keep]
+    letters = [_letters(t) for t in tops]
+    return tops, letters, line, tiles, born
+
+
+def _rare(tops: list, letters: list, line: list[int], tiles: list[int] | None,
+          born: dict[int, float]) -> dict[str, tuple[set[int], dict]]:
+    """As linhas de cada mensagem rara (``rare_molds``; ``RARE_*``): {tipo: (linhas, info)}."""
+    out: dict[str, tuple[set[int], dict]] = {}
+    if tiles is None or not born or not tops:
+        return out
+    tile_of = {j: k for j, k in zip(line, tiles)}
+    for name, mold in rare_molds().items():
+        general, _, _ = _general(tops, letters, mold)
+        score: dict[int, float] = {}
+        for i, j in enumerate(line):
+            score[j] = min(score.get(j, np.inf), float(general[i]))
+        strong = [j for j, sc in score.items() if sc >= RARE_STRONG]
+        moments = sorted({born[j] for j in strong
+                          if len({tile_of[m] for m in strong if abs(born[m] - born[j]) <= DT}) >= RARE_TILES})
+        hits: set[int] = set()
+        if moments:
+            when = np.array(moments)
+            near = {j for j in score if np.abs(when - born[j]).min() <= DT}
+            by_tile: dict[int, list[float]] = {}
+            for j, sc in score.items():
+                if j not in near:           # as linhas comuns da tela (fora dos momentos)
+                    by_tile.setdefault(tile_of[j], []).append(sc)
+            cut = {k: max(RARE_FLOOR, float(np.percentile(v, 99)) + RARE_GAP) if v else RARE_STRONG
+                   for k, v in by_tile.items()}
+            hits = {j for j in near if score[j] >= min(RARE_STRONG, cut.get(tile_of[j], RARE_STRONG))}
+        out[name] = (hits, {"momentos": len(moments), "linhas": len(hits)})
+    return out
+
+
+def rare_lines(crops: dict | None) -> dict | None:
+    """Só as mensagens raras (``_rare``), no formato de ``message_lines``. None sem recortes."""
+    if crops is None or not len(crops.get("recortes", [])):
+        return None
+    found: set[int] = set()
+    kinds = {}
+    for name, (hits, info) in _rare(*_prepare(crops)).items():
+        kinds[name] = info
+        found.update(hits)
     return {"linhas": sorted(found), "tipos": kinds}
 
 
 def add_to_readings(data: dict, crops: dict | None) -> dict:
     """Leituras de antes da 0.17.27 (sem "mensagens"), de live em grade, com os recortes do
     kills_linhas.npz: marca as linhas que são mensagem do jogo, como a análise de agora faria (para
-    refazer e conferir as lives já rodadas). Devolve ``data``."""
+    refazer e conferir as lives já rodadas); nas da 0.17.27 à 0.17.32, só as mensagens raras
+    (``rare_lines``), que ainda não eram procuradas. Devolve ``data``."""
     kills = data.get("kills")
-    if (kills and kills.get("linhas") and not kills.get("nota") and "ocr" not in kills
-            and "mensagens" not in kills and crops is not None):
+    if not (kills and kills.get("linhas") and not kills.get("nota") and "ocr" not in kills and crops is not None):
+        return data
+    if "mensagens" not in kills:
         messages = message_lines(crops)
         if messages is not None:
             kills["mensagens"] = messages
+    elif not set(rare_molds()) <= set(kills["mensagens"].get("tipos", {})):
+        # leituras da 0.17.27 à 0.17.32: as mensagens raras ainda não eram procuradas
+        rare = rare_lines(crops)
+        if rare is not None:
+            kills["mensagens"]["linhas"] = sorted(set(kills["mensagens"]["linhas"]) | set(rare["linhas"]))
+            kills["mensagens"].setdefault("tipos", {}).update(rare["tipos"])
     return data
 
 
@@ -255,7 +339,8 @@ def indices(messages: dict | list | None) -> list[int]:
 def summary(messages: dict | None) -> str:
     if not messages:
         return ""
-    names = {"bombs": '"has found the bombs"', "ff": '"Friendly Fire turned off"'}
+    names = {"bombs": '"has found the bombs"', "ff": '"Friendly Fire turned off"', "left": '"has left the game"',
+             "leader": '"is the new Squad Leader"'}
     parts = [f"{names.get(k, k)}: {v['linhas']}" for k, v in messages["tipos"].items() if v.get("linhas")]
     return (f"{len(messages['linhas'])} linha(s) do feed eram mensagem do jogo e ficaram de fora"
             + (f" ({', '.join(parts)})" if parts else ""))
