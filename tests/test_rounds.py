@@ -1308,6 +1308,11 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     # setembro: "80 - 9" não é a data; data só com espaço
     ("vs M80 - 9/2", "M80"), ("vs HKM 9 30", "HKM"), ("vs SSG 9 30", "SSG"), ("vs OL 27/09", "OL"),
     ("vs C9 09/23", "C9"), ("vs 5F - 9/4 - pt 2", "5F"), ("vs SSG 09/22 - PT.1", "SSG"),
+    # maio: "vs" no meio do título (título real da G2 5/6); o nosso time de um lado ou do outro
+    ("Tryout Kason/Hotancold and Vivas vs G2 05/06", "G2"), ("G2 vs 100T 5/6", "G2"),
+    ("5/6 - 100 Thieves vs G2", "G2"), ("100T vs G2 vs Falcons 5/5", "G2 vs Falcons"),
+    # "Tryout ..." sem "vs": o título não diz o adversário (G2 e Falcons na mesma live de 5/5)
+    ("Tryout Kason/Hotancold and Vivas 05/05", ""), ("Tryout Kason/Hotancold and Vivas vs 5 Fears 05/07", "5 Fears"),
 ])
 def test_opponent_from_the_video_title(title, opponent):
     from r6rounds.report import opponent_from_title

@@ -327,15 +327,36 @@ def _title_date(title: str):
             return match
     return None
 _SEPARATORS = " -–—|:,;/\\()[]{}"
+# "vs" no meio do título: o adversário é o lado que não é o nosso time
+_VS_RE = re.compile(r"\s+(?:vs\.?|versus)\s+", re.I)
+_OUR_TEAM = {"100t", "100thieves", "100thieve", "thieves"}
+
+
+def _against(text: str) -> str:
+    """"Tryout Kason/Hotancold and Vivas vs G2" -> "G2": com "vs" no meio, o que vem depois
+    do primeiro "vs" (o de antes é o nosso lado), tirando o nosso time; se depois só tem o
+    nosso time, o de antes ("G2 vs 100T" -> "G2"). Dois adversários na mesma live ficam
+    juntos ("100T vs G2 vs Falcons" -> "G2 vs Falcons"), e o gabarito de cada um ainda bate."""
+    parts = [p.strip(_SEPARATORS + " ") for p in _VS_RE.split(text)]
+    if len(parts) < 2:
+        return text
+    ours = lambda p: re.sub(r"[^a-z0-9]", "", p.lower()) in _OUR_TEAM
+    others = [p for p in parts[1:] if p and not ours(p)]
+    if others:
+        return " vs ".join(others)
+    return parts[0] if parts[0] and not ours(parts[0]) else text
 
 
 def opponent_from_title(title: str) -> str:
     """Adversário pelo título da live: o nome que vem antes da data ou, se não
-    houver nada antes, logo depois dela. "vs"/"x" na frente são tirados.
+    houver nada antes, logo depois dela. "vs"/"x" na frente são tirados; com "vs"
+    no meio, vale o lado depois dele (``_against``).
 
     "SR 6/22" -> "SR"; "vs WC - 7/30" -> "WC"; "11 - 4 - CAG" -> "CAG";
     "falcons 11-5 mdsjmnfj" -> "falcons"; "11-4 faze" -> "faze";
-    "vs M80 - 9/2" -> "M80"; "vs HKM 9 30" -> "HKM".
+    "vs M80 - 9/2" -> "M80"; "vs HKM 9 30" -> "HKM";
+    "Tryout Kason/Hotancold and Vivas vs G2 05/06" -> "G2";
+    "Tryout Kason/Hotancold and Vivas 05/05" -> "" (o título não diz o adversário).
     """
     title = (title or "").strip()
     match = _title_date(title)
@@ -346,11 +367,13 @@ def opponent_from_title(title: str) -> str:
         text = re.sub(r"^(?:scrim\s+)?(?:vs\.?|versus|x)\s+", "", text, flags=re.I).strip(_SEPARATORS + " ")
         return text
 
-    name = clean(before)
+    name = clean(_against(before))
     if not name:
         rest = clean(after)
-        name = re.split(r"\s+[-–—|]\s+|[|(\[]", rest)[0].strip() if rest else ""
-    return name
+        name = clean(_against(re.split(r"\s+[-–—|]\s+|[|(\[]", rest)[0].strip())) if rest else ""
+    # "Tryout Kason/Hotancold and Vivas 05/05" (maio): sem "vs", o título só diz quem do nosso
+    # time jogou, não o adversário (a live tem a G2 e a Falcons): vale só dia + mapa
+    return "" if re.match(r"tryouts?\b", name, re.I) else name
 
 
 def opponent_name(title: str) -> str:
@@ -602,11 +625,13 @@ def with_ban_marks(rows: list[SheetRow], ban_keys: list) -> list[SheetRow]:
     return out
 
 
-def with_kill_marks(rows: list[SheetRow], kill_keys: list) -> list[SheetRow]:
+def with_kill_marks(rows: list[SheetRow], kill_keys: list, keys: list | None = None,
+                    ban_keys: list | None = None) -> list[SheetRow]:
     """Refaz as colunas "Gabarito kills", "Gabarito OP" e "Gabarito objetivo" das linhas de UM
     vídeo com a planilha de gabarito dos kills (cada partida procura o gabarito pelo mapa +
-    adversário + data)."""
-    from .answers import find_key, kill_marks, objective_marks
+    adversário + data). ``keys``/``ban_keys``: as outras partes da planilha, para saber se o mapa
+    está nela (sem ele em parte nenhuma, o Objetivo fica em branco, como na conferência)."""
+    from .answers import find_key, in_answer_key, kill_marks, objective_marks
 
     out: list[SheetRow] = []
     for group in _map_groups(rows):
@@ -620,10 +645,12 @@ def with_kill_marks(rows: list[SheetRow], kill_keys: list) -> list[SheetRow]:
             died = {who for i, who in enumerate(KILL_NAMES) if str(r.kills[2 * i + 1]).upper() == "TRUE"}
             ours[n] = (kills, died, (r.op_name, r.op_kind) if r.op_kind else None)
         # (como na conferência depois da análise: os rounds fora do vídeo ficam de fora, e o
-        # Objetivo é sempre conferido, sem a partida na planilha = ninguém)
+        # Objetivo é conferido sempre que o mapa está na planilha, sem a partida nos kills = ninguém)
         skip = {n for n, r in enumerate(group, start=1) if NOT_IN_VOD in (r.note or "")}
         kill_col, op_col, _ = kill_marks(key, ours, skip)
-        obj_col = objective_marks(key, {n: row_objective(r) for n, r in enumerate(group, start=1)}, skip)[0]
+        obj_col = {}
+        if in_answer_key(group[0].map, group[0].date, group[0].opponent, keys, ban_keys, kill_keys):
+            obj_col = objective_marks(key, {n: row_objective(r) for n, r in enumerate(group, start=1)}, skip)[0]
         out += [r._replace(kill_check=kill_col.get(n, ""), op_check=op_col.get(n, ""), obj_check=obj_col.get(n, ""))
                 for n, r in enumerate(group, start=1)]
     return out
@@ -671,12 +698,16 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
         if opponent:
             # live com o adversário errado no título analisada antes da lista: vale o da lista
             rows = [r._replace(opponent=opponent_name(opponent)) for r in rows]
+        if any(_VS_RE.search(r.opponent or "") or re.match(r"tryouts?\b", r.opponent or "", re.I) for r in rows):
+            # analisada antes da 0.17.29 com "vs" no meio do título ("Tryout ... vs G2") ou com o
+            # título sem adversário ("Tryout Kason/Hotancold and Vivas 05/05"): o adversário de agora
+            rows = [r._replace(opponent=opponent_name(r.opponent)) for r in rows]
         # round de resultado fixado pelo analista, na análise feita antes da lista
         rows = with_round_fixes(rows, sheet.parent.name)
         if ban_keys is not None:
             rows = with_ban_marks(rows, ban_keys)
         if kill_keys is not None:
-            rows = with_kill_marks(rows, kill_keys)
+            rows = with_kill_marks(rows, kill_keys, keys, ban_keys)
         if keys is not None:
             rows = with_marks(rows, keys)
         for n_row, row in enumerate(rows):

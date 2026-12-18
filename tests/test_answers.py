@@ -351,6 +351,34 @@ def test_combined_sheet_marks_old_videos_too(tmp_path):
     assert [r[6] for r in combined_rows(results, keys) if r[3] == "SHOPIFY"] == [""] * 12
 
 
+def test_combined_sheet_fixes_the_opponent_of_old_videos_with_vs_in_the_title(tmp_path, monkeypatch):
+    """Vídeo analisado antes da 0.17.29 com "vs" no meio do título (G2 5/6: "Tryout Kason/Hotancold
+    and Vivas vs G2 05/06"): a planilha dele tem o título inteiro como adversário; a geral usa o time
+    depois do "vs" e acha o gabarito."""
+    from r6rounds import report
+    from r6rounds.answers import load_answer_keys
+
+    _sheet(tmp_path / "gabaritos.xlsx")
+    keys = load_answer_keys(tmp_path / "gabaritos.xlsx")
+    results = tmp_path / "resultados"
+    old = "Tryout Kason/Hotancold and Vivas vs faze"             # como a 0.17.28 gravava
+    monkeypatch.setattr(report, "source_opponent", lambda source: old)
+    report.write_outputs(VideoSource(path=tmp_path / "v.mp4", title=old + " 5/3", date="2026-05-03"),
+                         _maps((BANK.upper(), "Bank")), results / "a")
+    monkeypatch.undo()
+    assert {r.opponent for r in report.read_sheet(results / "a" / report.SHEET_FILE)} == {old}
+    rows = report.combined_rows(results, keys)
+    assert {r.opponent for r in rows} == {"faze"} and all(r.mark == "ACERTOU" for r in rows)
+    # o título sem adversário ("Tryout Kason/Hotancold and Vivas 05/05"): vale só dia + mapa
+    old = "Tryout Kason/Hotancold and Vivas"
+    monkeypatch.setattr(report, "source_opponent", lambda source: old)
+    report.write_outputs(VideoSource(path=tmp_path / "v.mp4", title=old + " 5/3", date="2026-05-03"),
+                         _maps((BANK.upper(), "Bank")), results / "a")
+    monkeypatch.undo()
+    rows = report.combined_rows(results, keys)
+    assert {r.opponent for r in rows} == {""} and all(r.mark == "ACERTOU" for r in rows)
+
+
 def test_match_date_is_the_publication_date_not_the_title():
     import time
 
@@ -491,6 +519,14 @@ def test_team_abbreviations_in_titles_become_full_names():
     # outubro: "HKKM" no título também é a Hakikimori; ALX = Aelix
     assert opponent_name("vs HKKM 10/13") == "HAKIKIMORI"
     assert opponent_name("vs ALX 10/5") == "AELIX"
+    # maio: o título real da G2 5/6 tem "vs" no meio; o gabarito escreve "G2"
+    assert opponent_score(opponent_name("Tryout Kason/Hotancold and Vivas vs G2 05/06"), "G2") == 3.0
+    assert opponent_score(opponent_name("Tryout Kason/Hotancold and Vivas vs WEIBO 05/06"), "Weibo") == 3.0
+    assert opponent_score(opponent_name("Tryout Kason/Hotancold and Vivas vs 5 Fears 05/07"), "Five Fears") == 3.0
+    assert opponent_name("Tryout Kason/Hotancold and Vivas 05/05") == ""
+    # dois adversários na mesma live: o gabarito de cada um bate
+    assert opponent_score(opponent_name("100T vs G2 vs Falcons 5/5"), "G2") >= 2.0
+    assert opponent_score(opponent_name("100T vs G2 vs Falcons 5/5"), "Falcons") > 0
 
 
 def test_known_team_followed_by_junk_in_the_title():

@@ -92,7 +92,7 @@ def canonical_map(name: str | None) -> str:
 TEAMS = {
     "SHOPIFY": ("SR", "SHOPIFY", "SHOPIFY REBELLION"),
     "PACKER": ("4F", "FF", "4FUN", "PACKER"),
-    "FIVE FEARS": ("5F", "FIVE FEARS"),
+    "FIVE FEARS": ("5F", "FIVE FEARS", "5 FEARS"),      # "vs 5 Fears 05/07" (maio)
     "CLOUD9": ("C9", "CLOUD9", "CLOUD 9"),
     "WILDCARD": ("WC", "WILDCARD", "WILD CARD"),
     "FALCONS": ("FLC", "FALCONS", "TEAM FALCONS"),
@@ -827,7 +827,8 @@ def objective_marks(key: KillKey | None, rounds: dict[int, object], skip=()) -> 
     ficam de fora. Devolve a coluna "Gabarito objetivo" de cada round e as diferenças em palavras.
 
     Regra do analista (16/12): só três marcas, nunca "sem conferência". O round que o gabarito não
-    preencheu (ou o mapa sem gabarito de kills) conta como "ninguém plantou nem desativou".
+    preencheu (ou o mapa sem gabarito de kills) conta como "ninguém plantou nem desativou". (Desde
+    18/12, o mapa que não está em parte nenhuma da planilha nem chega aqui: ``in_answer_key``.)
     - ACERTOU: o mesmo dos dois lados (ninguém nos dois, ou o mesmo nome), ou o programa viu o
       plant ou a desativação sem saber de quem e o gabarito tem o nome de alguém;
     - ERROU: o gabarito tem um nome e o programa outro, ninguém, ou nada lido no round
@@ -1294,7 +1295,8 @@ class MapCheck:
     def obj_status(self) -> str | None:
         """ERROU se algum round errou o Objetivo; senão CONFERIR (``WARN``) se em algum o programa
         tem um plant ou uma desativação que o gabarito não tem; senão ACERTOU. None só sem nenhum
-        round conferido (nenhuma planilha de kills escolhida, ou o mapa sem rounds no vídeo)."""
+        round conferido (nenhuma planilha de kills escolhida, o mapa que não está em parte nenhuma
+        da planilha, ou o mapa sem rounds no vídeo)."""
         marks = list(self.obj_marks.values())
         if not marks:
             return None
@@ -1342,6 +1344,8 @@ class MapCheck:
                         lines.append(f"Mapa {self.map_number}, {name}: {status}, {right} de {len(marks)} round(s) "
                                      f"(gabarito: {self.kill_key.label})")
                 lines += [f"    {d}" for d in self.kill_differences]
+            if self.obj_status is None and self.kill_key is None:
+                lines.append(f"Mapa {self.map_number}, objetivo: sem conferência (mapa não encontrado na planilha)")
             if self.obj_status is not None:
                 marks = list(self.obj_marks.values())
                 extra = sum(m.startswith(WARN) for m in marks)
@@ -1353,6 +1357,14 @@ class MapCheck:
                 lines.append(f"{line} (gabarito: {label})")
                 lines += [f"    {d}" for d in self.obj_differences]
         return "\n".join(lines)
+
+
+def in_answer_key(map_name: str | None, date_iso: str | None, opponent: str | None, *sheets) -> bool:
+    """O mapa (dia, mapa e adversário, como no ``find_key``) está em alguma parte da planilha de
+    gabaritos (``sheets``: as listas do W/L, dos bans e placar, dos kills; None = não escolhida),
+    mesmo com a linha em branco ou em mais de uma linha? Sem ele em parte nenhuma (o adversário do
+    título não bate, outra data), o Objetivo fica sem conferência."""
+    return any(sheet is not None and _find_rows(sheet, map_name, date_iso, opponent)[0] for sheet in sheets)
 
 
 def find_key(keys: list[AnswerKey], map_name: str | None, date_iso: str | None, opponent: str | None
@@ -1541,8 +1553,11 @@ def compare(maps, source, keys: list[AnswerKey] | None, ban_keys: list[BanKey] |
                     check.kill_note = kills_note or "os kills não foram lidos nesta análise (caixinha \"Ler kills e mortes\")"
                 else:
                     check.kill_marks, check.op_marks, check.kill_differences = kill_marks(check.kill_key, ours, skip)
-            # (o Objetivo sempre: sem a partida na planilha, ou sem o round preenchido, é "ninguém")
-            check.obj_marks, check.obj_differences = objective_marks(check.kill_key, round_objectives(match), skip)
+            # O Objetivo: o round sem nada no gabarito, ou o mapa que está na planilha sem a partida
+            # na parte dos kills (5F 3/12), é "ninguém"; o mapa que não está em parte nenhuma da
+            # planilha fica sem conferência, "—" como as outras colunas (analista, 18/12: G2 5/6)
+            if in_answer_key(match.name, date_iso, opponent, keys, ban_keys, kill_keys):
+                check.obj_marks, check.obj_differences = objective_marks(check.kill_key, round_objectives(match), skip)
         checks.append(check)
     return checks
 

@@ -9,7 +9,7 @@ from test_answers import _maps
 from test_links import _xlsx
 
 from r6rounds import killfeed as KF
-from r6rounds.answers import (HIT, MISS, UNSURE, WARN, compare, load_kill_keys, objective_marks,
+from r6rounds.answers import (HIT, MISS, UNSURE, WARN, AnswerKey, compare, load_kill_keys, objective_marks,
                               read_answer_file)
 from r6rounds.video import VideoSource
 
@@ -275,9 +275,10 @@ def test_objective_seen_without_knowing_who_counts_as_right(tmp_path):
 
 
 def test_objective_is_always_checked(tmp_path):
-    """O Objetivo nunca fica sem conferência (pedido do analista em 16/12: na janela, só ✔, ✘ ou a
-    ● laranja): o round que o gabarito não preencheu, ou o mapa sem a partida na planilha, conta
-    como "ninguém"; o round não lido só é erro com um nome no gabarito."""
+    """O Objetivo nunca fica sem conferência com o mapa na planilha (pedido do analista em 16/12: na
+    janela, só ✔, ✘ ou a ● laranja): o round que o gabarito não preencheu, ou o mapa sem a partida
+    na parte dos kills, conta como "ninguém"; o round não lido só é erro com um nome no gabarito.
+    O mapa que não está em parte nenhuma da planilha fica com "—" (analista, 18/12)."""
     # live de uma tela só com o Objetivo não lido em nenhum round: o plant do gabarito é erro
     bank, chalet = _checked(tmp_path, [None] * 5, objective={1: {"Spiritz"}})
     assert bank.obj_marks == {1: f"{MISS}: não lido", 2: HIT, 3: HIT} and bank.obj_status == MISS
@@ -297,11 +298,21 @@ def test_objective_is_always_checked(tmp_path):
     maps = _bank_and_chalet()
     maps[0].rounds[1].kills.objective = ("Atom", "plant")
     other = VideoSource(path=tmp_path / "v.mp4", title="vs SR 6/9", date="2026-06-09")
-    bank, _ = compare(maps, other, None, None, load_kill_keys(tmp_path / "kills.xlsx"))
+    # o mapa na planilha (a parte do W/L tem o Bank da SR 6/9) sem a partida na parte dos kills
+    # (o 5F 3/12): o Objetivo é conferido, com "ninguém"
+    wl = [AnswerKey("SR", dt.date(2026, 6, 9), "Bank", {1: "W"}, rows=12)]
+    bank, _ = compare(maps, other, wl, None, load_kill_keys(tmp_path / "kills.xlsx"))
     assert bank.kill_key is None and bank.kill_marks == {} and bank.kill_status is None
     assert bank.obj_marks == {1: HIT, 2: f"{WARN}: Atom Objetivo", 3: HIT} and bank.obj_status == WARN
     assert ("Mapa 1, objetivo: CONFERIR, 2 de 2 round(s), mais 1 com plant ou desativação que o gabarito "
             "não tem (gabarito: sem a partida na planilha: ninguém)") in bank.text()
+    # o mapa em parte nenhuma da planilha (pedido do analista, 18/12: o G2 5/6, com o adversário do
+    # título errado, mostrava ✔ e ● no Objetivo e "—" no resto): sem conferência, "—" também
+    bank, chalet = compare(maps, other, None, None, load_kill_keys(tmp_path / "kills.xlsx"))
+    assert bank.obj_marks == {} and bank.obj_status is None and chalet.obj_status is None
+    assert "Mapa 1, objetivo: sem conferência (mapa não encontrado na planilha)" in bank.text()
+    bank, _ = compare(maps, other, [], [], load_kill_keys(tmp_path / "kills.xlsx"))
+    assert bank.obj_status is None
     # lido só em parte (uma tela: o último round sem o ícone): o round não lido em que o gabarito
     # diz "ninguém" é acerto; com nome no gabarito, é plant que o programa não leu
     bank, _ = _checked(tmp_path, [("Spiritz", "plant"), None, (), (), ()], objective={1: {"Spiritz"}})
@@ -409,3 +420,21 @@ def test_the_objective_only_the_program_has_is_orange_in_the_sheet(tmp_path):
     # planilha geral: a mesma coluna, refeita com a planilha escolhida
     again = combined_rows(tmp_path / "res", kill_keys=kill_keys)
     assert [r.obj_check for r in again] == [r.obj_check for r in rows]
+
+
+def test_general_sheet_leaves_the_objective_blank_for_a_map_in_no_part_of_the_answer_key(tmp_path):
+    """A planilha geral refaz a coluna "Gabarito objetivo" como a conferência: o mapa que está na
+    planilha sem a partida na parte dos kills conta como "ninguém"; o que não está em parte nenhuma
+    (o G2 5/6 com o título inteiro de adversário) fica em branco (analista, 18/12)."""
+    from r6rounds.report import SheetRow, with_kill_marks
+
+    _kill_sheet(tmp_path / "kills.xlsx")
+    kill_keys = load_kill_keys(tmp_path / "kills.xlsx")
+    nobody = ("FALSE",) * 5
+    rows = [SheetRow(n, "Bank", "W", "SHOPIFY", "2026-06-09", obj=nobody) for n in (1, 2)]
+    assert [r.obj_check for r in with_kill_marks(rows, kill_keys)] == ["", ""]
+    wl = [AnswerKey("SHOPIFY", dt.date(2026, 6, 9), "Bank", {1: "W"}, rows=12)]
+    assert [r.obj_check for r in with_kill_marks(rows, kill_keys, wl)] == [HIT, HIT]
+    # a partida na parte dos kills: conferida como sempre
+    rows = [SheetRow(1, "Bank", "W", "faze", "2026-05-03", obj=nobody)]
+    assert [r.obj_check for r in with_kill_marks(rows, kill_keys)] == [HIT]

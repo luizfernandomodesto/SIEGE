@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **Adversário com "vs" no meio do título (G2 5/6):** o título "Tryout Kason/Hotancold and Vivas vs G2 05/06" virava o adversário inteiro, "Tryout Kason/Hotancold and Vivas vs G2". Com esse nome, o programa não achava a G2 na planilha de gabaritos, e W/L, placar, bans, kills e OP ficavam sem conferência.
+- Agora, com "vs" no meio, o adversário é o que vem depois dele, sem o nosso time ("G2 vs 100T" também dá G2). Duas equipes na mesma live ficam juntas ("100T vs G2 vs Falcons" dá "G2 vs Falcons"), e o gabarito de cada mapa ainda bate.
+- O G2 5/6 já acha os 3 mapas (Bank, Border e Clubhouse) na planilha. Para a janela e as planilhas mostrarem a conferência, rode o vídeo de novo.
+- **Outros títulos de maio:** "Tryout Kason/Hotancold and Vivas 05/05", sem "vs", não diz o adversário (a live tem G2 e Falcons). Agora vale só dia e mapa, e os 6 mapas acham a planilha.
+- "5 Fears" ("...vs 5 Fears 05/07") agora é a Five Fears. O Weibo 5/6 ("...vs WEIBO 05/06") também acha os 3 mapas.
+- Nenhum outro título mudou: nos 196 títulos das lives que você já rodou, o adversário saiu igual.
+- A planilha geral também acerta o adversário dos vídeos já analisados com "vs" no meio do título.
+- **Obj com "—" quando o mapa não está na planilha (pedido seu):** antes o Obj nunca mostrava "—", e o mapa sem gabarito contava como "ninguém plantou". Por isso o G2 5/6 mostrava ✔ e bola laranja no Obj e "—" no resto.
+- Agora o Obj mostra "—" quando o mapa não está em parte nenhuma da planilha (nem W/L, nem bans e placar, nem kills). Na planilha do vídeo e na geral, a coluna "Gabarito objetivo" fica em branco.
+- O mapa que está na planilha continua como antes: round em branco no gabarito, ou mapa sem os kills da partida (o 5F 3/12), conta como "ninguém".
+- **Nos lotes que você já rodou (434 vídeos), nenhuma célula saiu de certa para errada.** W/L, placar, bans, kills e 1º duelo ficaram iguais. Só mudaram 424 rounds de Obj, em mapas que não estão na planilha (recortes de vídeo e um mapa sem nome): passaram a mostrar "—". **Prova cega:** nada mudou.
+
+### Versão 0.17.28
+
 - **Tela puxada 6 px à toa (grade, DZ Acad 6/11):** desde a 0.17.24 o programa segue a imagem de cada tela pela barra de cima do HUD (a "âncora"), para quando a tela muda de lugar e a caixa não acompanha (SSG 8/30, SR 8/31).
 - Mas essa barra muda um pouco de uma fase do round para outra. Numa tela do DZ Acad 6/11 a âncora achava a barra 6 px acima, e o recorte do kill feed ia para lá e voltava, 30 vezes na live. Nesses trechos quase nenhum nome era lido: no Labs r7 o 1º duelo saiu errado (o OPK do Spiritz virou OPD do Atom).
 - Agora a tela só muda de lugar pela âncora se o próprio kill feed confirmar: as linhas do feed têm que ficar mais encaixadas na régua no lugar novo do que no atual. Sem linha no feed naquele momento, a mudança espera a primeira kill.
