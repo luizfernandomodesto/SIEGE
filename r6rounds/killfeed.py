@@ -153,6 +153,19 @@ BLINK_STEP = 8                            # a média da tela é tirada de 1 pixe
 ANCHOR_BOX = (0.22, 0.78, 0.01, 0.13)
 ANCHOR_R, ANCHOR_MIN, ANCHOR_GAP, ANCHOR_SHIFT, ANCHOR_RENEW = 40, 0.40, 0.10, 2, 0.60
 ANCHOR_EVERY, ANCHOR_TRIES, ANCHOR_STD = 20, 120, 10.0
+# A barra de cima do HUD não é igual em todas as fases do round (DZ Acad 6/11, tela 19, leituras de
+# 17/12): a âncora tirada numa fase achava a barra da outra 6 px acima, o recorte ia para lá (a caixa
+# ficou no lugar certo a live inteira) e a âncora era renovada no lugar errado. O recorte foi e voltou 30
+# vezes, e nos trechos errados quase nenhum nome do feed era lido (Labs r7: o OPK do Spiritz virou OPD do
+# Atom). Então a mudança que a âncora pede só vale com o próprio feed: as linhas dele ficam nas linhas da
+# régua (``geo``: a de baixo e o passo), e as linhas achadas no quadro (``lines``, com a borda direita a
+# FEED_X px da régua) são medidas no recorte atual e no que a âncora pede. Perde o recorte com uma linha
+# abaixo da linha de baixo da régua (mais de meio passo + 1 px: o feed cresce de baixo para cima, nada
+# fica abaixo dela) e, sem isso, o com as linhas mais longe das linhas da régua (média, de 0 a meio passo);
+# o novo só ganha com FEED_MARGIN px de vantagem. Linha só num dos dois recortes: vale se ali ela está a
+# FEED_OK px ou menos e nada abaixo. Sem linha do feed no quadro, a mudança espera (``pending``) e é
+# conferida em todo quadro até aparecer uma (a âncora é procurada de novo a cada ANCHOR_EVERY quadros).
+FEED_X, FEED_OK, FEED_MARGIN = 2, 1.5, 0.5
 # Régua emprestada (SR 8/31 Bank r4, 771 s): na troca de grade (``layout.QUICK_*``) as telas novas são de
 # outro tamanho (3 telas grandes, 836 px) e ficam só uns segundos: o feed delas nunca juntava linhas para
 # ser medido, e a morte do GMZ, vista nas 3, não era lida. A tela nova ainda sem régua procura em todo
@@ -585,6 +598,8 @@ class _TileFeed:
         self.check = 0                  # procuras que ainda faltam depois de uma mudança de lugar
         self.since_check = 0            # quadros lidos desde a última procura
         self.aligned: list[list] = []   # [t, x, y, w, h] de cada vez que a imagem moveu o recorte
+        self.pending: tuple | None = None   # o recorte que a âncora pediu, esperando o feed (``FEED_*``)
+        self.refused: list[list] = []   # [t, x, y, w, h] de cada pedido da âncora que o feed desmentiu
         # régua emprestada (``BORROW_*``): procuras feitas, a última achada e de onde ela veio
         self.borrow_tries = 0
         self.borrow_last: tuple | None = None
@@ -628,7 +643,11 @@ class _TileFeed:
                 self.check = ANCHOR_TRIES
 
     def align(self, frame: np.ndarray, t: float) -> None:
-        """Procura a âncora (``ANCHOR_*``) no quadro e põe o recorte onde a imagem está."""
+        """Procura a âncora (``ANCHOR_*``) no quadro e põe o recorte onde a imagem está, se o feed
+        confirma (``FEED_*``). Com um pedido esperando o feed, entre as procuras só o feed é olhado."""
+        if self.pending is not None and not self.check and self.since_check < ANCHOR_EVERY:
+            self._settle(frame, t, self.pending)
+            return
         self.since_check = 0
         got = _find_anchor(frame, self.anchor, self.anchor_rect, self.rect)
         if got is None:
@@ -642,15 +661,62 @@ class _TileFeed:
         if target[0] < 0 or target[1] < 0 or target[0] + aw > W or target[1] + ah > H:
             return
         if max(abs(a - b) for a, b in zip(target, self.rect)) >= ANCHOR_SHIFT:
-            self.rect = target
-            self.moving = None
-            self.aligned.append([round(float(t), 2), *target])
-            if self.box is not None and not _same_box(self.box, target):
-                self.ignore = self.box
-        elif target == self.rect and sharp:
+            self.pending = target
+            self._settle(frame, t, target)
+            return
+        self.pending = None
+        if target == self.rect and sharp:
             crop = _anchor_crop(frame, self.rect)
             if crop is not None:
                 self.anchor, self.anchor_rect = crop, self.rect
+
+    def _settle(self, frame: np.ndarray, t: float, target) -> None:
+        """O pedido da âncora (recorte ``target``) decidido pelo feed neste quadro (``FEED_*``); sem
+        linha do feed, continua esperando."""
+        say = self._feed_says(frame, target)
+        if say is None:
+            return
+        self.pending = None
+        if not say:
+            if not self.refused or self.refused[-1][1:] != list(target):
+                self.refused.append([round(float(t), 2), *target])
+            return
+        self.rect = target
+        self.moving = None
+        self.aligned.append([round(float(t), 2), *target])
+        if self.box is not None and not _same_box(self.box, target):
+            self.ignore = self.box
+
+    def _feed_fit(self, frame: np.ndarray, rect) -> tuple[bool, float] | None:
+        """As linhas do feed no quadro com o recorte ``rect``, contra a régua: (alguma abaixo da linha de
+        baixo?, distância média até a linha da régua mais perto); None sem linha (``FEED_*``)."""
+        x, y, w, h = (int(v) for v in rect)
+        H, W = frame.shape[:2]
+        if self.geo is None or x < 0 or y < 0 or x + w > W or y + h > H:
+            return None
+        got = _roi(frame[y:y + h, x:x + w])
+        if got is None:
+            return None
+        roi, x0, y0 = got[0], got[1], got[2]
+        xr, yb, p = self.geo
+        # o centro da linha de baixo fica entre yb - 1,75 e yb - 0,75 (``measure``)
+        gaps = [cy - (yb - 1.25) for cy, _, x1 in lines(roi, 1.0, x0, y0) if abs(x1 - (xr + 2)) <= FEED_X]
+        if not gaps:
+            return None
+        off = float(np.mean([abs((g + p / 2) % p - p / 2) for g in gaps]))
+        return max(gaps) > p / 2 + 1, off
+
+    def _feed_says(self, frame: np.ndarray, target) -> bool | None:
+        """O feed confirma o recorte ``target`` (True), o atual (False) ou não diz (None)."""
+        now, new = self._feed_fit(frame, self.rect), self._feed_fit(frame, target)
+        if now is None or new is None:
+            one = new if now is None else now
+            if one is None or one[0] or one[1] > FEED_OK:
+                return None
+            return now is None
+        if now[0] != new[0]:
+            return now[0]
+        return new[1] + FEED_MARGIN < now[1]
 
     # -- calibração
     def frame(self, t: float, roi: np.ndarray, x0: int, y0: int, width: int,
@@ -862,6 +928,8 @@ class _TileFeed:
             out["mudou_de_lugar"] = self.moves
         if self.aligned:
             out["pela_imagem"] = self.aligned
+        if self.refused:
+            out["ancora_recusada"] = self.refused
         if self.borrowed is not None:
             out["regua_de"] = self.borrowed
         return out
@@ -1211,7 +1279,7 @@ class KillFeedSearch:
         anchored = feed.prof is not None and not self.fixed and not self._full(feed.rect)
         if anchored and feed.anchor is not None:
             feed.since_check += 1
-            if feed.check or feed.since_check >= ANCHOR_EVERY:
+            if feed.check or feed.pending is not None or feed.since_check >= ANCHOR_EVERY:
                 feed.align(frame, t)
         x, y, w, h = feed.rect
         tile = frame[y:y + h, x:x + w]

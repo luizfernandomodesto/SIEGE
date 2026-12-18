@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **Tela puxada 6 px à toa (grade, DZ Acad 6/11):** desde a 0.17.24 o programa segue a imagem de cada tela pela barra de cima do HUD (a "âncora"), para quando a tela muda de lugar e a caixa não acompanha (SSG 8/30, SR 8/31).
+- Mas essa barra muda um pouco de uma fase do round para outra. Numa tela do DZ Acad 6/11 a âncora achava a barra 6 px acima, e o recorte do kill feed ia para lá e voltava, 30 vezes na live. Nesses trechos quase nenhum nome era lido: no Labs r7 o 1º duelo saiu errado (o OPK do Spiritz virou OPD do Atom).
+- Agora a tela só muda de lugar pela âncora se o próprio kill feed confirmar: as linhas do feed têm que ficar mais encaixadas na régua no lugar novo do que no atual. Sem linha no feed naquele momento, a mudança espera a primeira kill.
+- Conferido com os trechos de vídeo que você mandou. No DZ Acad 6/11 (round 11), com a âncora batendo 6 px acima, a tela fica no lugar e lê as mesmas linhas da leitura certa.
+- No SSG 8/30 e no SR 8/31 as telas continuam indo para onde a imagem está, na primeira kill depois da mudança (antes dela, o feed só tinha avisos como "Friendly Fire is now active").
+- Vale para os vídeos lidos nesta versão: as lives já lidas não mudam, porque a conta é refeita com a leitura gravada. O DZ Acad 6/11 precisa ser rodado de novo para o Labs r7 mudar. **Nos lotes que você já rodou (434 vídeos), nenhuma célula mudou.**
+- Live de uma tela só: nada muda.
+
+### Versão 0.17.27
+
 - **"X has found the bombs" lido como kill (grade):** quando alguém acha as bombas, o jogo escreve essa mensagem no kill feed com o nick do jogador, e o programa às vezes a lia como kill ou morte de um dos nossos. Saía kill a mais, morte falsa e até 1º duelo errado (Packer 6/1 Labs r1, WC 7/29 Bank r6).
 - Agora o programa aprende o desenho dessa mensagem (e do aviso "Friendly Fire") em cada live e depois em cada tela, porque o tamanho e o borrão mudam quando muda quem grava ou o OBS. Essas linhas não viram kill nem morte.
 - Vale também para as lives lidas desde a 0.17.18 (as que têm os recortes do kill feed): a conta é refeita com as leituras gravadas, sem rodar de novo.

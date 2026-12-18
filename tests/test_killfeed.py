@@ -672,14 +672,38 @@ def test_before_the_feed_is_measured_the_crop_follows_a_box_of_another_size():
     assert KF._shift(old, (332, 554, 616, 346), loose=True) is None       # caixa menor (620 -> 616)
 
 
-def _tile_frame(top: int, rect=(648, 180, 624, 350), seed: int = 7) -> np.ndarray:
-    """Quadro 1080p com a imagem de uma tela (textura fixa) a partir da linha ``top``."""
+FEED_FONT = cv2.FONT_HERSHEY_PLAIN
+
+
+def _feed_lines(img: np.ndarray, x_right: int, cys) -> None:
+    """Linhas com cara de linha do kill feed (nome, arma, nome) na imagem da tela, com o texto
+    terminando em ``x_right`` - 2 e o centro em cada ``cys`` (o que ``KF.lines`` acha)."""
+    wk = cv2.getTextSize("KILLER", FEED_FONT, 0.7, 1)[0][0]
+    wv = cv2.getTextSize("VICTIM", FEED_FONT, 0.7, 1)[0][0]
+    x = x_right - wv - 34 - wk
+    for cy in cys:
+        img[cy - 6:cy + 6, x - 8:x_right + 12] = 25
+    for cy in cys:
+        cv2.putText(img, "KILLER", (x, cy + 4), FEED_FONT, 0.7, (235, 235, 235), 1, cv2.LINE_8)
+        cv2.rectangle(img, (x + wk + 6, cy - 1), (x + wk + 27, cy + 1), (235, 235, 235), -1)
+        cv2.putText(img, "VICTIM", (x_right - wv, cy + 4), FEED_FONT, 0.7, (235, 235, 235), 1, cv2.LINE_8)
+
+
+def _tile_frame(top: int, rect=(648, 180, 624, 350), seed: int = 7, feed=(), hud_up: int = 0) -> np.ndarray:
+    """Quadro 1080p com a imagem de uma tela (textura fixa) a partir da linha ``top``, com linhas do
+    feed nas alturas ``feed`` (régua 574/103,75 do perfil 3) e a barra de cima ``hud_up`` px acima."""
     x, _, w, h = rect
     rng = np.random.default_rng(seed)
     img = cv2.GaussianBlur(rng.integers(0, 255, (h, w, 3), dtype=np.uint8), (5, 5), 0)
+    _feed_lines(img, 578, feed)
     frame = np.zeros((1080, 1920, 3), np.uint8)
     frame[top:top + h, x:x + w] = img
+    if hud_up:
+        frame[top - hud_up:top + 48 - hud_up, x:x + w] = img[:48]
     return frame
+
+
+FEED = (103, 94, 84)
 
 
 def test_the_crop_goes_where_the_image_is_not_where_the_box_is():
@@ -689,17 +713,20 @@ def test_the_crop_goes_where_the_image_is_not_where_the_box_is():
     rect = (648, 180, 624, 350)
     search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
     feed = search._feed(rect, 0.0)
-    feed.prof = KF.profiles()[0]
+    feed.start(574, 103.75, 3)
     frame = _tile_frame(180)
     feed.anchor, feed.anchor_rect = KF._anchor_crop(frame, rect), rect
     assert feed.anchor is not None
     # a imagem no mesmo lugar: nada muda
     feed.align(frame, 1.0)
-    assert feed.rect == rect and not feed.aligned
-    # a imagem desceu 12 px e a caixa ficou: o recorte vai junto com a imagem
+    assert feed.rect == rect and not feed.aligned and feed.pending is None
+    # a imagem desceu 12 px e a caixa ficou: sem linha do feed no quadro, a mudança espera; com
+    # linha, o feed confirma (a linha de baixo 12 px abaixo da régua) e o recorte vai junto com a imagem
     feed.align(_tile_frame(192), 2.0)
-    assert feed.rect == (648, 192, 624, 350) and feed.aligned == [[2.0, 648, 192, 624, 350]]
-    assert feed.info()["pela_imagem"] == [[2.0, 648, 192, 624, 350]]
+    assert feed.rect == rect and feed.pending == (648, 192, 624, 350)
+    feed.align(_tile_frame(192, feed=FEED[:1]), 2.5)
+    assert feed.rect == (648, 192, 624, 350) and feed.aligned == [[2.5, 648, 192, 624, 350]]
+    assert feed.info()["pela_imagem"] == [[2.5, 648, 192, 624, 350]] and feed.pending is None
     # a caixa velha, que a imagem desmentiu, não leva o recorte de volta
     feed.box = rect
     feed.align(_tile_frame(192), 3.0)
@@ -712,7 +739,7 @@ def test_the_crop_goes_where_the_image_is_not_where_the_box_is():
     for i in range(KF.MOVE_FRAMES):
         search._feed((648, 206, 624, 348), 10 + i / 2)
     assert feed.rect == (648, 206, 624, 348) and feed.check == KF.ANCHOR_TRIES
-    feed.align(_tile_frame(204), 12.0)
+    feed.align(_tile_frame(204, feed=FEED), 12.0)
     assert feed.rect == (648, 204, 624, 350) and feed.check == 0
     for i in range(2 * KF.MOVE_FRAMES):                 # a caixa cortada segue achada: fica onde está
         search._feed((648, 206, 624, 348), 11 + i / 2)
@@ -727,6 +754,44 @@ def test_the_crop_goes_where_the_image_is_not_where_the_box_is():
     assert KF._find_anchor(_tile_frame(204, seed=8), feed.anchor, feed.anchor_rect, feed.rect) is None
     # a barra lisa (tela preta no quadro da medida) não vira âncora
     assert KF._anchor_crop(np.zeros((1080, 1920, 3), np.uint8), rect) is None
+
+
+def test_the_anchor_does_not_pull_the_crop_against_the_feed():
+    """DZ Acad 6/11 (tela 19, leituras de 17/12): a barra de cima do HUD não é igual em todas as fases
+    do round, e a âncora tirada numa fase achava a barra da outra 6 px acima. O recorte ia para lá (a
+    caixa e a imagem não tinham mudado de lugar), 30 vezes na live, e nos trechos errados quase nenhum
+    nome do feed era lido (Labs r7: o OPK do Spiritz virou OPD do Atom). A mudança que a âncora pede só
+    vale com as linhas do próprio feed na régua."""
+    rect = (648, 180, 624, 350)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    feed = search._feed(rect, 0.0)
+    feed.start(574, 103.75, 3)
+    feed.anchor, feed.anchor_rect = KF._anchor_crop(_tile_frame(180), rect), rect
+    # a barra 6 px acima e nenhuma linha do feed: a âncora pede o recorte 6 px acima, que espera o feed
+    feed.align(_tile_frame(180, hud_up=6), 1.0)
+    assert feed.pending == (648, 174, 624, 350) and feed.rect == rect
+    # entre as procuras só o feed é olhado (a procura não conta): sem linha, continua esperando
+    feed.since_check = 1
+    feed.align(_tile_frame(180, hud_up=6), 1.5)
+    assert feed.pending == (648, 174, 624, 350) and feed.since_check == 1
+    # a primeira linha do feed está na régua do recorte atual (no pedido, ficaria abaixo da linha de
+    # baixo): o pedido é recusado
+    feed.align(_tile_frame(180, feed=FEED[:1], hud_up=6), 2.0)
+    assert feed.rect == rect and feed.pending is None and not feed.aligned
+    assert feed.info()["ancora_recusada"] == [[2.0, 648, 174, 624, 350]]
+    # com as linhas de cima também; o mesmo pedido de novo não repete a anotação
+    feed.align(_tile_frame(180, feed=FEED, hud_up=6), 3.0)
+    assert feed.rect == rect and feed.refused == [[2.0, 648, 174, 624, 350]]
+    assert "pela_imagem" not in feed.info()
+    # só as linhas de cima (a de baixo não achada): elas também ficam na régua, recusado
+    feed.align(_tile_frame(180, feed=FEED[1:], hud_up=6), 3.5)
+    assert feed.rect == rect
+    # a barra de volta: a âncora bate no recorte e nada muda
+    feed.align(_tile_frame(180, feed=FEED), 4.0)
+    assert feed.rect == rect and feed.pending is None
+    # a imagem toda 6 px acima (a tela andou de verdade, com o feed junto): o recorte vai junto
+    feed.align(_tile_frame(174, feed=FEED), 5.0)
+    assert feed.rect == (648, 174, 624, 350) and feed.aligned == [[5.0, 648, 174, 624, 350]]
 
 
 def test_a_new_tile_of_another_size_borrows_the_ruler_of_the_same_stream():
