@@ -508,7 +508,8 @@ def test_real_grid_replay_gives_the_defuser_and_the_frame_before_it_gives_nothin
     assert not [m for m in out["marcas"] if m[0] < 18.0]           # nenhuma com GRID_KEEP (0,25 a 0,41)
     reads = out["leituras"]
     assert len(reads) >= 6 and len({r["tela"] for r in reads}) >= 3
-    assert all(r["watching"] and r["watching"][0] == "WATCHING" for r in reads)
+    # a linha "WATCHING" como o programa a reconhece: o OCR do instalador (1.2.3) lê "WATCHING:" numa tela
+    assert all(r["watching"] and RC.is_watching(r["watching"][0]) for r in reads)
     who, note = RC.grid_defuser(reads, 9.0, 23.0)
     assert who == "Atom" and note.startswith("pelo card WATCHING do replay na grade")
     # no round, pela conta de quem desativou
