@@ -1,5 +1,13 @@
 ## Novidades nesta versão
 
+- **O programa agora grava a cor das linhas do kill feed (ideia sua):** em cada tela, o nosso time inteiro aparece numa cor e o adversário em outra (a caixinha atrás de cada nome). Até aqui o programa só guardava os recortes em cinza, e a cor se perdia.
+- Agora, além do recorte em cinza, cada linha do feed ganha um recorte em cores, com 1/4 do tamanho, no arquivo dos recortes (o campo "cores"). Vale na grade e na tela cheia, também nas linhas do começo da live, antes da régua da tela sair.
+- Isso serve para montar a regra das cores com os próximos lotes: se numa tela o nosso time é azul, um nome em laranja não pode ser o Kason. A regra ainda não decide nada nesta versão.
+- **Nenhum resultado muda:** W/L, placar, bans, kills, 1º duelo e objetivo saem iguais. Nos lotes que você já rodou, nenhuma célula mudou. O arquivo dos recortes (kills_linhas.npz) fica cerca de 1/4 maior.
+- As lives já lidas não ganham a cor: só os vídeos lidos a partir desta versão.
+
+### Versão 0.17.29
+
 - **Adversário com "vs" no meio do título (G2 5/6):** o título "Tryout Kason/Hotancold and Vivas vs G2 05/06" virava o adversário inteiro, "Tryout Kason/Hotancold and Vivas vs G2". Com esse nome, o programa não achava a G2 na planilha de gabaritos, e W/L, placar, bans, kills e OP ficavam sem conferência.
 - Agora, com "vs" no meio, o adversário é o que vem depois dele, sem o nosso time ("G2 vs 100T" também dá G2). Duas equipes na mesma live ficam juntas ("100T vs G2 vs Falcons" dá "G2 vs Falcons"), e o gabarito de cada mapa ainda bate.
 - O G2 5/6 já acha os 3 mapas (Bank, Border e Clubhouse) na planilha. Para a janela e as planilhas mostrarem a conferência, rode o vídeo de novo.

@@ -26,7 +26,7 @@ import numpy as np
 
 from .killfeed import CROP_OBS, CROP_OBS_LATE, CROP_PAD, FPS, MIN_OBS, NAMES, ROW_H, Line, Obs
 
-CROP_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos")    # um valor por recorte (``killfeed.line_crops``)
+CROP_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos", "cores")    # um valor por recorte (``killfeed.line_crops``)
 
 # Faixa do texto da linha dentro do recorte, em linhas de pixels na escala da grade (o recorte
 # tem ROW_H + 2 * CROP_PAD = 19): o recorte inteiro pega um pedaço das linhas de cima e de baixo,

@@ -1227,6 +1227,130 @@ def test_grid_lines_keep_their_crops_through_calibration(monkeypatch):
     assert crop.max() == 255 and (crop == 20).any()
 
 
+# Linha colorida (ideia do analista, 18/12): o texto branco e, atrás de cada nome, uma caixinha na cor
+# do time (no SSG 8/30, numa tela o adversário em vermelho e o nosso em azul). Na escala da grade
+# (626 px): borda direita do feed em COLOR_XR, linha de baixo em COLOR_YB.
+COLOR_XR, COLOR_YB, COLOR_P = 600, 110.75, 8.7
+RED, BLUE = (40, 40, 200), (200, 90, 30)               # BGR
+KILLER_BOX, VICTIM_BOX = (COLOR_XR - 190, COLOR_XR - 120), (COLOR_XR - 60, COLOR_XR - 2)
+
+
+def _colored_tile(width: int, rows=(0,)) -> np.ndarray:
+    """Tela 16:9 com a largura dada e, em cada linha do feed de ``rows`` (0 = a de baixo), o nome de
+    quem matou numa caixinha vermelha e o de quem morreu numa azul, com "letras" brancas."""
+    ref = np.full((352, 626, 3), 30, np.uint8)
+    for j in rows:
+        y = int(round(COLOR_YB - j * COLOR_P - 6))
+        for (a, b), color in ((KILLER_BOX, RED), (VICTIM_BOX, BLUE)):
+            ref[y + 1:y + KF.ROW_H - 1, a:b] = color
+            for x in range(a + 3, b - 3, 5):
+                ref[y + 3:y + KF.ROW_H - 3, x:x + 2] = 255
+    if width == 626:
+        return ref
+    return cv2.resize(ref, (width, round(width * 352 / 626)), interpolation=cv2.INTER_NEAREST)
+
+
+def _box_colors(color_crop: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A cor média (BGR) das caixinhas de quem matou e de quem morreu no recorte em cores (a linha de baixo)."""
+    left = COLOR_XR - KF.CROP_LEFT - KF.CROP_PAD           # a coluna 0 do recorte, na escala da grade
+    s = color_crop.shape[1] / (KF.CROP_LEFT + KF.CROP_RIGHT + 2 * KF.CROP_PAD)
+    mid = color_crop.shape[0] // 2
+
+    def mean(box):
+        a, b = int(round((box[0] - left) * s)) + 2, int(round((box[1] - left) * s)) - 2
+        return color_crop[mid - 1:mid + 2, a:b].reshape(-1, 3).mean(axis=0)
+
+    return mean(KILLER_BOX), mean(VICTIM_BOX)
+
+
+@pytest.mark.parametrize("width", [626, 640, 958, 1916])
+def test_each_line_is_also_cropped_in_color(width):
+    """O recorte de cada linha também sai em cores, com COLOR_SCALE do tamanho do recorte em cinza e no
+    mesmo lugar: na grade de 5 (626 px, lida como está), na de 6 (640 px) e na de 4 (958 px), da
+    região em resolução cheia, e na tela cheia (1916 px). O recorte em cinza não muda."""
+    tile = _colored_tile(width)
+    roi, x0, y0, f, full = KF._roi(tile)
+    color = KF.roi_color(tile)
+    assert color.shape[:2] == full.shape and np.array_equal(KF.channel_min(color), full)
+    feed = KF._TileFeed(0, (0, 0) + tile.shape[1::-1], [])
+    feed.geo = (COLOR_XR, COLOR_YB, COLOR_P)
+    plain = (full, f, None) if f < KF.NATIVE_MAX_F else (roi, 1.0, None)
+    native = plain + (color, f)
+    gray = feed._crop(native, 0, x0, y0)
+    assert np.array_equal(gray, feed._crop(plain, 0, x0, y0))
+    got = feed._crop_color(native, 0, x0, y0, gray.shape)
+    assert got.shape == (*KF.color_shape(gray.shape), 3) and got.dtype == np.uint8
+    assert KF.color_shape(gray.shape) == (round(gray.shape[0] * KF.COLOR_SCALE), round(gray.shape[1] * KF.COLOR_SCALE))
+    killer, victim = _box_colors(got)
+    assert killer[2] > killer[0] + 80 and victim[0] > victim[2] + 80          # vermelho e azul
+    # no mesmo lugar do recorte em cinza (o mínimo dos 3 canais, reduzido): parecidos, e mais do que com
+    # o recorte em cores 1 px para o lado
+    small = cv2.blur(cv2.resize(gray, got.shape[1::-1], interpolation=cv2.INTER_AREA), (3, 3)).astype(np.float32)
+    mins = cv2.blur(KF.channel_min(got), (3, 3)).astype(np.float32)
+    corr = [np.corrcoef(np.roll(mins, d, axis=1).ravel(), small.ravel())[0, 1] for d in (-1, 0, 1)]
+    assert corr[1] > 0.95 and corr[1] > max(corr[0], corr[2])
+    # sem a região em cores (leitura antiga, imagem cinza): sem recorte em cores
+    assert feed._crop_color(plain, 0, x0, y0, gray.shape) is None
+    assert KF.roi_color(tile[..., 0]) is None
+
+
+@pytest.mark.parametrize("width", [626, 1916])
+def test_lines_keep_their_colors_through_calibration(monkeypatch, width):
+    """Os quadros guardados até a régua da tela sair também dão o recorte em cores (a região já
+    reduzida, em JPEG): as linhas do começo da live também têm a cor."""
+    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 6)
+    monkeypatch.setattr(KF, "measure", lambda found, width: (COLOR_XR, COLOR_YB))
+    tile = _colored_tile(width)
+    out = []
+    feed = KF._TileFeed(0, (0, 0) + tile.shape[1::-1], out)
+    roi, x0, y0, f, full = KF._roi(tile)
+    color = KF.roi_color(tile)
+    native = ((full, f, KF.bar_crop(tile)) if f < KF.NATIVE_MAX_F else (roi, 1.0, None)) + (color, f)
+    for i in range(40):
+        feed.frame(i / 2, roi, x0, y0, int(round(tile.shape[1] * f)), native)
+        if i == 10:
+            assert feed.prof is None and isinstance(feed.buffer[-1][4][3], np.ndarray)
+    assert feed.prof is not None
+    feed.end_segment()
+    assert out and out[0].birth == 0.0
+    for ln in out:
+        assert len(ln.colors) == len(ln.crops)
+        for gray, got in zip(ln.crops, ln.colors):
+            assert got.shape == (*KF.color_shape(gray.shape), 3)
+    killer, victim = _box_colors(out[0].colors[0])            # de um quadro guardado (JPEG)
+    assert killer[2] > killer[0] + 80 and victim[0] > victim[2] + 80
+
+
+def test_crops_file_keeps_the_color_of_each_crop(tmp_path):
+    """No kills_linhas.npz, "cores" tem um recorte em cores por recorte em cinza, na mesma ordem
+    (preto no que não tem cor); sem cor nenhuma, o campo não vai. Ida e volta pelo arquivo."""
+    from r6rounds import feedocr
+    from r6rounds import readings as R
+
+    obs = [KF.Obs(10 + i / 2, 0, [(0.0, False, 0.0, False)] * 5, (0.0, False, 0.0, False)) for i in range(6)]
+    gray = lambda v: np.full((19, 286), v, np.uint8)
+    color = lambda v: np.full((*KF.color_shape((19, 286)), 3), v, np.uint8)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    search.lines = [KF.Line(0, 10.0, 6, obs, [gray(1), gray(2)], colors=[color(5), color(6)]),
+                    KF.Line(1, 20.0, 2, obs[:2], [gray(3)]),
+                    KF.Line(0, 30.0, 6, obs, [gray(4), gray(7)], colors=[color(8), None])]
+    got = KF.line_crops(search)
+    assert got["cores"].shape == (5, *KF.color_shape((19, 286)), 3)
+    assert [int(c[0, 0, 0]) for c in got["cores"]] == [5, 6, 0, 8, 0]
+    assert list(got["linha"]) == [0, 0, 1, 2, 2]
+    R.save(tmp_path, {"formato": 1, R.KILL_CROPS_KEY: got})
+    back = R.load_kill_crops(tmp_path)
+    assert set(back) == set(R.KILL_CROPS_FIELDS + R.KILL_COLOR_FIELDS)
+    assert all(np.array_equal(back[k], got[k]) for k in back)
+    # o filtro dos recortes tardios do OCR leva a cor junto
+    back["obs"] = np.array([1, 3, 1, 1, 5], np.int32)
+    kept = feedocr.keep_read(back, [[0, 1, "", 0.0]])
+    assert list(kept["linha"]) == [0, 0, 1, 2] and [int(c[0, 0, 0]) for c in kept["cores"]] == [5, 6, 0, 8]
+    for ln in search.lines:
+        ln.colors = []
+    assert "cores" not in KF.line_crops(search)
+
+
 def _scored(tile, t, killers=None, victims=None, n=4):
     """Linha com as notas dadas: ``killers``/``victims`` = {nome: nota} (palavra inteira)."""
     names = []

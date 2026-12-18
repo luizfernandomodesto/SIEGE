@@ -50,12 +50,14 @@
   Sorteio: dentro de cada mês, as lives na ordem do sha256 do id do vídeo (os 11
   últimos caracteres do nome da pasta), posições 0, 4, 8... Live que chegar depois é
   cega se o sha256 do id, lido como número, deixa resto 0 na divisão por 4.
-  Cegas: junho: SESH 6/16, 5F `x_5f_dbnhdbhcbhb`, CAG 6/14, SR 6/30, M80 6/15,
+  Cegas: maio: SSG 5/4, Packer 5/19, SSG 5/20, Wildcard 5/25, Shopify 5/29, Tucano 5/31.
+  Junho: SESH 6/16, 5F `x_5f_dbnhdbhcbhb`, CAG 6/14, SR 6/30, M80 6/15,
   SR 6/22, OL 6/23. Julho: DEEN 7/8, WC 7/6, Packer 7/6, 5F 7/15 pt 1 (Bank) e
   pt 3 (Border). Agosto: SSG 8/22, Packer 8/28, 5F 8/20, Packer 8/18. Setembro:
   DZ 9/15, 4FUN 9/8, 5F 9/4 pt 2, M80 9/2, SR 9/3, SSG 9/22 pt 1, CAG 9/1. Outubro:
   DZ Acad 10/14, ALX 10/5, Maxouou 10/26, SSG 10/27. Novembro: LOS 11/1,
-  Falcons 11/5, VP 11/2. Dezembro: 5F 3/12, DZ 7/12. (O CAG 4/12, 2º vídeo, "STATS 2",
+  Falcons 11/5, VP 11/2. Dezembro: 5F 3/12, DZ 7/12,
+  FearX 12/15. (O CAG 4/12, 2º vídeo, "STATS 2",
   foi cega até 16/12 e virou treino por decisão do analista: o conserto do feed que
   acertou o Clubhouse round 5 dele foi feito e conferido em lives de treino.)
 - **Pergunta sobre um round específico vai com o link** (pedido do analista): o link do
