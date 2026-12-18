@@ -63,6 +63,7 @@ TITLE_DATE_FIXES = {
 TITLE_OPPONENT_FIXES = {
     "Cq3jGjl18Yk": "SSG",     # SSG 8/17: o título diz "8/17 5f ghkymkh"
     "c0CVOf1RSGs": "Weibo",   # Weibo 10/31 (Japão): o título é "adakjdnajkndjanjdnajnd"
+    "Aip7hWleBzQ": "Tucano",  # Tucano 5/28: o título é "ELI - EU 05/28"
 }
 
 

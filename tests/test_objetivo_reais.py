@@ -188,3 +188,24 @@ def test_a_weak_defuse_with_the_yellow_prompt_on_the_same_screen():
     without = dict(data, kills=dict(data["kills"], plant_aviso=[]))
     fortress = next(m for m in readings.replay(without) if m.name == "Fortress")
     assert fortress.rounds[10].kills.objective == (None, "defuse")
+
+
+def test_maio_o_que_o_analista_conferiu_no_replay_do_fim_do_round():
+    """Respostas do analista (18/12) sobre as bolas laranjas de maio, conferidas no replay do fim do
+    round. Desativações sem nome até a 0.17.30 que o aviso amarelo de desativar, sozinho na tela de
+    quem desativava, resolve (``objective.prompted_defuser``): M80 5/26 Fortress round 3 (o
+    Hotancold) e Scarz 5/27 Lair round 7 (o Kason). Rounds em que "não teve nada" e o programa
+    dava desativação nossa, pelo losango que o placar mostra nos rounds refeitos de uma partida
+    recriada sem lobby no vídeo (``rounds._refilled``): M80 5/26 Border round 3 e Weibo 5/6 Border
+    rounds 2, 3 e 4. O Weibo 5/6 Lair round 11 (o Atom) continua sem nome: a tela do Kason, vivo,
+    não é conhecida."""
+    m80 = {m.name: m for m in readings.replay(readings.load(CASES / "m80_5_26.json.gz"))}
+    assert m80["Fortress"].rounds[2].kills.objective == ("Hotancold", "defuse")
+    assert m80["Border"].rounds[2].kills.objective == ()
+    assert m80["Border"].rounds[0].cause == "kills"            # a mira dos placares de antes da recriação
+    scarz = {m.name: m for m in readings.replay(readings.load(CASES / "scarz_5_27.json.gz"))}
+    assert scarz["Lair"].rounds[6].kills.objective == ("Kason", "defuse")
+    weibo = {m.name: m for m in readings.replay(readings.load(CASES / "weibo_5_6.json.gz"))}
+    assert [weibo["Border"].rounds[n].kills.objective for n in (1, 2, 3)] == [(), (), ()]
+    assert [ev.cause for ev in weibo["Border"].rounds[:4]] == ["kills"] * 4
+    assert weibo["Lair"].rounds[10].kills.objective == (None, "defuse")

@@ -453,9 +453,10 @@ def test_live_with_the_wrong_opponent_in_the_title_is_checked_against_the_right_
     from r6rounds.report import combined_rows, source_opponent, write_outputs
     from r6rounds.video import TITLE_OPPONENT_FIXES, fixed_opponent
 
-    assert TITLE_OPPONENT_FIXES == {"Cq3jGjl18Yk": "SSG", "c0CVOf1RSGs": "Weibo"}
+    assert TITLE_OPPONENT_FIXES == {"Cq3jGjl18Yk": "SSG", "c0CVOf1RSGs": "Weibo", "Aip7hWleBzQ": "Tucano"}
     assert fixed_opponent("Cq3jGjl18Yk") == fixed_opponent("8_17_5f_ghkymkh_Cq3jGjl18Yk") == "SSG"
     assert fixed_opponent("adakjdnajkndjanjdnajnd_c0CVOf1RSGs") == "Weibo"
+    assert fixed_opponent("ELI_-_EU_05_28_Aip7hWleBzQ") == "Tucano"     # Tucano 5/28 (0.17.31)
     assert fixed_opponent("3HC88bMKgP4") is None and fixed_opponent("x_Cq3jGjl18YkX") is None
     title = "8/17 5f ghkymkh"
     assert opponent_name(title) == "FIVE FEARS"                       # o que o título diz

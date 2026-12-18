@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Desativação pelo aviso amarelo (aprendido com as suas respostas de maio):** o aviso de desativar ("(F)", com azul em 2 cantos; o de plantar tem 3 ou 4) só aparece na tela de quem está no desativador. Quem já morreu e está assistindo não vê.
+- Agora, quando nem o único vivo nem o aparelho dão o nome, o aviso numa tela só dá. Ganharam nome as 3 que você conferiu no replay: Tryout 5/5 Border r5 (Hotancold), M80 5/26 Fortress r3 (Hotancold) e Scarz 5/27 Lair r7 (Kason).
+- Medido em todos os lotes: nas 13 desativações de treino em que o aviso apareceu, ele estava sempre na tela de quem desativou, e em nenhuma outra. Com o aviso em duas telas, ou com a tela de algum vivo desconhecida, continua "?".
+- **Partida recriada com os rounds na mesma ordem (Weibo 5/6 Border, M80 5/26 Border):** depois de recriar a partida, o placar mostra os rounds de antes com o losango, como se tivessem sido plantados. O programa lia esse losango e marcava desativação que não houve (as bolas laranjas em que você disse "não teve nada").
+- Agora, quando placares lidos antes da recriação mostram a mira nesses rounds, os de depois só valem do round seguinte em diante. O WC 5/25 Border (prova cega) também saiu certo, sem nenhum ajuste nele.
+- **Tucano 5/28:** o título "ELI - EU 05/28" agora é o Tucano, e os mapas acham a planilha.
+- **Nos lotes que você já rodou (452 vídeos), nenhuma célula saiu de certa para errada.** 8 bolas laranjas viraram acerto (4 de treino; 4 da prova cega, WC 5/25 Border r1, r3, r4 e r5) e 3 desativações ganharam o nome. W/L, placar, bans, kills e 1º duelo ficaram iguais.
+- As duas regras valem para as lives já lidas: rodar de novo não é preciso, a conta é refeita com as leituras gravadas.
+
+### Versão 0.17.30
+
 - **O programa agora grava a cor das linhas do kill feed (ideia sua):** em cada tela, o nosso time inteiro aparece numa cor e o adversário em outra (a caixinha atrás de cada nome). Até aqui o programa só guardava os recortes em cinza, e a cor se perdia.
 - Agora, além do recorte em cinza, cada linha do feed ganha um recorte em cores, com 1/4 do tamanho, no arquivo dos recortes (o campo "cores"). Vale na grade e na tela cheia, também nas linhas do começo da live, antes da régua da tela sair.
 - Isso serve para montar a regra das cores com os próximos lotes: se numa tela o nosso time é azul, um nome em laranja não pode ser o Kason. A regra ainda não decide nada nesta versão.

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from r6rounds import cause, readings
+from r6rounds import rounds as rounds_module
 from r6rounds.banner import LOSS, WIN, Reading
 from r6rounds.rounds import Detection, ScoreObs, apply_causes, build_rounds
 from r6rounds.scoreboard import read_causes, timeline_grid
@@ -252,6 +253,66 @@ def test_jogo_recriado_dois_placares_com_comecos_diferentes_se_desmentem():
     same = board("LWWL", "TTTTOOOOK", 9, 1900.0, "ATK")                # outro momento, o MESMO começo
     assert voted([a, same]) == ([(5, "objetivo", (2, 2)), (6, "objetivo", (2, 2)), (7, "objetivo", (2, 2)),
                                  (8, "objetivo", (2, 2)), (9, "kills", (1, 1))], "ATK")
+
+
+def test_jogo_recriado_com_os_rounds_refeitos_na_mesma_ordem_nao_vota_nos_refeitos(monkeypatch):
+    """Weibo 5/6 Border (maio, leitura da 0.17.27; os placares abaixo são os que o programa leu no
+    vídeo): rounds LWWWLWLLWLWW. A partida foi recriada em 3-2 sem lobby no vídeo (o round 6 levou
+    19 minutos) e, com os rounds refeitos na MESMA ordem, o W/L das células não muda: o
+    ``_recreated_from`` não vê. Os placares de depois mostram o losango (rounds refeitos plantando)
+    nos rounds 1 a 5, onde os de antes mostravam a mira, e davam desativação nossa nos rounds 2, 3
+    e 4, que o analista conferiu no vídeo: não teve nada. Agora eles votam só do round 6 em diante
+    (``rounds._refilled``)."""
+    pattern = "LWWWLWLLWLWW"
+
+    def board(icons, t):
+        cells = pattern[:len(icons)]
+        return ScoreObs(t, cells.count(WIN), cells.count(LOSS), "Border", causes=icons, cause_results=cells)
+
+    boards = [board("K", 6844.0), board("KK?", 7295.0), board("KKK", 7339.5), board("KKKK", 7468.5),
+              board("KKKK", 7506.0), board("KKKKO", 7677.0),
+              # recriada: daqui em diante o começo é enchimento
+              board("OOOOO", 8654.5), board("OOOOOK", 8829.0), board("OOOOOKK", 9077.5), board("OOOO?KK", 9273.0),
+              board("?OOOOKKK", 9326.0), board("OOOOOKKKO", 9662.5), board("OOOOOKKKOKO", 10030.5),
+              board("OOOO?KKKO?OO", 10250.5)]
+
+    def voted():
+        rounds = build_rounds(_banners(pattern))[0].rounds
+        apply_causes(rounds, boards)
+        return [(ev.cause, ev.cause_votes) for ev in rounds]
+
+    assert voted() == [("kills", (3, 3))] * 4 + [("objetivo", (1, 1)), ("kills", (7, 7)), ("kills", (6, 6)),
+                                                 ("kills", (4, 4)), ("objetivo", (3, 3)), ("kills", (1, 1)),
+                                                 ("objetivo", (2, 2)), ("objetivo", (1, 1))]
+    # sem a regra (até a 0.17.30), os losangos do enchimento ganhavam os rounds 1 a 4
+    monkeypatch.setattr(rounds_module, "REFILLED_MIN_O", 99)
+    assert [c for c, _ in voted()[:5]] == ["objetivo"] * 5
+
+
+def test_losango_de_verdade_com_uma_mira_lida_num_placar_so_nao_e_enchimento():
+    """Outlast 6/4 Consulate (junho, sem recriação): o round 2 foi o plant do Spiritz e só o placar
+    2-0 de 6683,5 s (células WW, grade não conferida) leu a mira nele; os 11 placares de depois, o
+    losango. Um placar só, sem a grade conferida, não desmente o começo dos outros. E o "?" não
+    desmente: os placares "OO?OOTK" leram "?" na mira do round 3. Com a mira do round 2 lida em
+    dois momentos do jogo, aí sim os placares de depois só votariam do round 3 em diante."""
+    pattern = "WWLLLLWWWWWW"
+
+    def board(icons, t):
+        cells = pattern[:len(icons)]
+        return ScoreObs(t, cells.count(WIN), cells.count(LOSS), "Consulate", causes=icons, cause_results=cells)
+
+    boards = [board("O", 6496.0), board("?K", 6683.5), board("OO", 6759.5), board("OO", 6760.0),
+              board("OOK", 6923.5), board("OOKO", 7209.0), board("OOKO", 7258.5), board("OOKO", 7445.0),
+              board("OO?OOTK", 7891.0), board("OO?OOTKK", 8065.5), board("OOKOOTKKK", 8241.0),
+              board("OO?OOTKKK", 8292.0), board("OOKOOTKKKKK", 8771.0), board("OOKOOTKKKKK", 8780.0)]
+
+    def voted(boards):
+        rounds = build_rounds(_banners(pattern))[0].rounds
+        apply_causes(rounds, boards)
+        return [ev.cause for ev in rounds[:6]]
+
+    assert voted(boards) == ["objetivo", "objetivo", "kills", "objetivo", "objetivo", "tempo"]
+    assert voted(boards + [board("?K", 6700.0)])[:2] == ["objetivo", "kills"]
 
 
 def test_placar_deslocado_duas_colunas_num_fim_que_alterna_nao_passa_por_jogo_recriado():

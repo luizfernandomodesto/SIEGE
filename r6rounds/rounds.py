@@ -912,6 +912,54 @@ def _grid_checked(obs: ScoreObs) -> bool:
     return WIN in (obs.cause_results or "") and LOSS in (obs.cause_results or "")
 
 
+# Jogo recriado com os rounds refeitos na MESMA ordem (o W/L das células não denuncia, e o
+# ``_recreated_from`` não vê): os rounds refeitos às pressas aparecem no placar com o losango
+# (refeitos plantando). Quantos losangos, no mínimo, no começo do placar.
+REFILLED_MIN_O = 2
+# ... e quem desmente: um placar anterior com a grade conferida (``_grid_checked``) ou placares
+# anteriores de pelo menos tantos momentos. No Outlast 6/4 Consulate só o placar 2-0 de 6683,5 s
+# (células WW, grade não conferida, e com o lado trocado) leu a mira no round 2, que foi o plant do
+# Spiritz: os 11 placares de depois, losango.
+REFILLED_MIN_AGAINST = 2
+
+
+def _refilled(readings: list[ScoreObs], start: dict[int, int | None]) -> dict[int, int]:
+    """Placares de um jogo recriado com os rounds refeitos na mesma ordem: o começo do placar
+    (desde o round 1, mesmo quando as primeiras células já não valem) é todo losango ou "?"
+    (pelo menos ``REFILLED_MIN_O`` losangos) e placares ANTERIORES do mesmo jogo, lidos antes da
+    recriação, mostram a mira ou a ampulheta num desses rounds em que ele mostra o losango, com o
+    mesmo resultado na célula (um com a grade conferida, ou de ``REFILLED_MIN_AGAINST``
+    momentos). Esse começo são os rounds refeitos: o placar só vota do round seguinte em diante.
+    Devolve {id do placar: primeira célula que vale}.
+
+    No Weibo 5/6 Border os placares até 7677 s mostram KKKKO nos rounds 1 a 5 e os de 8654 s em
+    diante, OOOOO (o round 6 levou 19 minutos: a partida foi recriada em 3-2, sem lobby no
+    vídeo); no M80 5/26 Border, o round 1 é mira até 536 s e o placar de 1036 s já mostra O?OK
+    (recriada durante o round 4). Os losangos davam desativações nossas nos rounds 2 a 4 do
+    Weibo e no 3 do M80, que o analista conferiu no vídeo: não teve nada. No WC 5/22 Clubhouse
+    a partida foi recriada duas vezes (2-0 e 2-3): depois da segunda, os placares leem
+    "OO??OKKKK", com "?" no meio do enchimento, e votavam losango no round 5 (mira no placar de
+    1769 s, antes da recriação); por isso o começo se conta do round 1. O "?" não desmente: no
+    Outlast 6/4 Consulate (sem recriação) os placares "OO?OOTK" leram "?" na mira do round 3, e
+    o losango dos rounds 1, 2, 4 e 5 é de verdade."""
+    out: dict[int, int] = {}
+    ordered = sorted(readings, key=lambda o: o.t)
+    for i, o in enumerate(ordered):
+        s = start[id(o)] or 0
+        k = 0
+        while k < len(o.causes) and o.causes[k] in "O?":
+            k += 1
+        if k <= s or o.causes[:k].count("O") < REFILLED_MIN_O:
+            continue
+        against = [q for q in ordered[:i]
+                   if q.t < o.t and any(o.causes[n] == "O" and q.causes[n] in "KT"
+                                        and q.cause_results[n] == o.cause_results[n]
+                                        and n >= (start[id(q)] or 0) for n in range(s, min(k, len(q.causes))))]
+        if any(_grid_checked(q) for q in against) or len({q.t for q in against}) >= REFILLED_MIN_AGAINST:
+            out[id(o)] = k
+    return out
+
+
 def apply_causes(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds: int = 12,
                  replayed_from: tuple[int, float] | None = None) -> None:
     """A causa de cada round (``ev.cause``) e o nosso lado nele (``ev.side``), pelo
@@ -980,6 +1028,8 @@ def apply_causes(rounds: list[RoundEvent], scores: list[ScoreObs], max_rounds: i
     crooked = {key for key, cell in start.items() if cell is None}
     readings = [o for o in scores if o.causes and o.cause_results and len(o.causes) == len(o.cause_results)
                 and id(o) not in crooked]
+    for key, cell in _refilled(readings, start).items():
+        start[key] = cell
     for idx, ev in enumerate(rounds[:max_rounds]):
         n = idx + 1
         if ev.result not in (WIN, LOSS):

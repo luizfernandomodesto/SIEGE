@@ -743,8 +743,10 @@ def test_defuse_seen_weak_with_the_yellow_prompt_on_the_same_screen():
     assert defused(FAZE_FORTRESS_R11, []) == (None, "defuse")
     # o aviso só antes dos 9 s finais, ou em poucos quadros: não vale
     assert defused(FAZE_FORTRESS_R11, [p for p in FAZE_FORTRESS_R11_PROMPTS if p[0] > 9.0]) == (None, "defuse")
+    # com o aviso em poucos quadros (5) perto do aparelho, o ``_weak_defuser`` não dá o nome; desde a
+    # 0.17.31 o aviso sozinho dá (``objective.prompted_defuser``: 3 quadros nos 9 s finais, numa tela só)
     few = [p for p in FAZE_FORTRESS_R11_PROMPTS if p[0] > 9.0 or p[0] <= 3.0]
-    assert defused(FAZE_FORTRESS_R11, few) == (None, "defuse")                       # 5 quadros
+    assert defused(FAZE_FORTRESS_R11, few) == ("Hotancold", "defuse")
     # o aviso também na tela do GMZ (vivo), ou numa tela sem dono: não dá para saber
     gmz = [(5.0, 1, 20, 2)]
     assert defused(FAZE_FORTRESS_R11, FAZE_FORTRESS_R11_PROMPTS + gmz) == (None, "defuse")
@@ -758,6 +760,68 @@ def test_defuse_seen_weak_with_the_yellow_prompt_on_the_same_screen():
     # abaixo de ``plantprompt.KEEP`` não conta (as leituras nem guardam)
     weak = [(b, k, plantprompt.KEEP - 1, c) for b, k, _, c in FAZE_FORTRESS_R11_PROMPTS]
     assert defused(FAZE_FORTRESS_R11, weak) == (None, "defuse")
+
+
+# Tryout 5/5 (Falcons) Border round 5, como o programa leu (0.17.27): o aviso amarelo de desativar
+# (azul em 2 cantos) na tela 0, do Hotancold, nos 8 s finais (segundos antes do fim, tela, nota, cantos);
+# nenhum quadro do aparelho em tela nenhuma.
+FALCONS_BORDER_R5_PROMPTS = [(8.0, 0, 31, 2), (7.5, 0, 31, 2), (7.0, 0, 35, 2), (6.5, 0, 38, 2), (6.0, 0, 38, 2),
+                             (5.5, 0, 38, 2), (5.0, 0, 38, 2), (4.5, 0, 38, 2), (4.0, 0, 38, 2), (3.5, 0, 38, 2),
+                             (3.0, 0, 38, 2), (2.5, 0, 38, 2), (2.0, 0, 38, 2)]
+
+
+def test_defuse_named_by_the_yellow_prompt_alone():
+    """O aviso amarelo de desativar só aparece na tela de quem está no desativador (quem morreu e
+    assiste não vê). Tryout 5/5 (Falcons) Border round 5, conferido pelo analista no replay do fim
+    do round: o Hotancold desativou, só o Atom morreu, e nenhuma tela mostrou o aparelho; o aviso
+    apareceu em 13 quadros na tela dele, e só nela. O ícone da tela dele saiu escuro (lido como
+    morto): mesmo assim vale, porque o kill feed não tem a morte dele. Até a 0.17.30 o round saía
+    "desativou: ?" (``objective.prompted_defuser``)."""
+    owners = {0: "Hotancold", 1: "Spiritz", 2: "Kason", 3: "GMZ", 5: "Atom"}
+
+    def defused(prompts, devices=(), owners=owners, died=("Atom",)):
+        hi = 600.0 + KF.END_PAD_S
+        return OBJ.prompted_defuser(hi, [[hi - b, k, n, c, 0.5, 0.68] for b, k, n, c in prompts], owners,
+                                    set(died), KF.NAMES, [[hi - b, k, sc] for b, k, sc in devices])
+
+    assert defused(FALCONS_BORDER_R5_PROMPTS) == "Hotancold"
+    # 2 quadros bastam (M80 5/26 Fortress round 3: o Hotancold, 2 quadros); 1 não
+    assert defused(FALCONS_BORDER_R5_PROMPTS[:2]) == "Hotancold"
+    assert defused(FALCONS_BORDER_R5_PROMPTS[:1]) is None
+    # só os 9 s finais contam
+    assert defused([(b + 9.0, k, n, c) for b, k, n, c in FALCONS_BORDER_R5_PROMPTS]) is None
+    # o aviso de plantar (3 ou 4 cantos) não é o de desativar; abaixo de plantprompt.KEEP nem é gravado
+    assert defused([(b, k, n, 1) for b, k, n, _ in FALCONS_BORDER_R5_PROMPTS]) is None
+    assert defused([(b, k, plantprompt.KEEP - 1, c) for b, k, _, c in FALCONS_BORDER_R5_PROMPTS]) is None
+    # o aviso também em outra tela (um quadro basta) ou numa tela sem dono: não dá para saber
+    assert defused(FALCONS_BORDER_R5_PROMPTS + [(4.0, 1, 30, 2)]) is None
+    assert defused(FALCONS_BORDER_R5_PROMPTS + [(4.0, 7, 30, 2)]) is None
+    # a tela sem dono conhecido, ou o dono morto no kill feed
+    assert defused(FALCONS_BORDER_R5_PROMPTS, owners={k: w for k, w in owners.items() if k != 0}) is None
+    assert defused(FALCONS_BORDER_R5_PROMPTS, died=("Atom", "Hotancold")) is None
+    # a tela de um vivo (o Kason) não conhecida: não dá para saber
+    assert defused(FALCONS_BORDER_R5_PROMPTS, owners={k: w for k, w in owners.items() if k != 2}) is None
+    # o aparelho na tela de outro vivo (ou numa tela sem dono): não dá para saber; na de um morto
+    # (que assiste) ou na dele mesmo, vale
+    assert defused(FALCONS_BORDER_R5_PROMPTS, [(5.0, 1, 0.55), (4.5, 1, 0.56)]) is None
+    assert defused(FALCONS_BORDER_R5_PROMPTS, [(5.0, 9, 0.55), (4.5, 9, 0.56)]) is None
+    assert defused(FALCONS_BORDER_R5_PROMPTS, [(5.0, 5, 0.55), (4.5, 5, 0.56)]) == "Hotancold"
+    assert defused(FALCONS_BORDER_R5_PROMPTS, [(5.0, 0, 0.55), (4.5, 0, 0.56)]) == "Hotancold"
+
+
+def test_decide_names_the_defuser_by_the_prompt_when_nothing_else_does():
+    """O mesmo round passando pelo ``decide``: sem o aparelho e com 4 vivos pelo kill feed, nada
+    dava o nome; o aviso na tela do Hotancold dá."""
+    owners = {0: "Hotancold", 1: "Spiritz", 2: "Kason", 3: "GMZ", 5: "Atom"}
+    ev = _round(5, 600.0, "W", "DEFUSER DISABLED")
+    ev.kills = KF.RoundKills(died={"Atom"})
+    hi = 600.0 + KF.END_PAD_S
+    OBJ.decide([MatchMap(1, [ev])], [], owners, KF.NAMES, [],
+               prompts=[[hi - b, k, n, c, 0.5, 0.68] for b, k, n, c in FALCONS_BORDER_R5_PROMPTS])
+    assert ev.kills.objective == ("Hotancold", "defuse")
+    ev.kills = KF.RoundKills(died={"Atom"})
+    OBJ.decide([MatchMap(1, [ev])], [], owners, KF.NAMES, [], prompts=[])
+    assert ev.kills.objective == (None, "defuse")
 
 
 OWNER_STRIPS = Path(__file__).parent / "data" / "objetivo_dono_barras.npz"

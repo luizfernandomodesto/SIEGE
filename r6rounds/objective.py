@@ -1149,7 +1149,59 @@ def _defuse_by(ev, rk, lo: float, hi: float, series: dict, owners: dict[int, str
         if len(feed_alive) == 1:
             alive = feed_alive
             dead_tiles -= {t for t, w in owners.items() if w in alive}
-    return defuser(alive, devices, owners, lo, hi, dead_tiles, prompts)
+    who = defuser(alive, devices, owners, lo, hi, dead_tiles, prompts)
+    if who is None:
+        who = prompted_defuser(hi, prompts, owners, set(rk.died), names, devices)
+    return who
+
+
+DEFUSE_PROMPT_CORNERS = 2              # o aviso de desativar: azul em 2 cantos (o de plantar, 3 ou 4)
+
+
+def prompted_defuser(hi: float, prompts: list | None, owners: dict[int, str], died: set[str],
+                     names: tuple[str, ...], devices: list | None = None) -> str | None:
+    """Quem desativou, quando nem o único vivo nem o aparelho dão o nome: o dono da única tela com
+    o aviso amarelo de desativar ("(F)", ``plantprompt``, de ``plantprompt.KEEP`` para cima e azul
+    em ``DEFUSE_PROMPT_CORNERS`` cantos) nos ``WATCHED_LOOK_S`` antes do fim do round, em
+    ``PROMPT_MIN_FRAMES`` quadros ou mais, sem a morte dele no kill feed.
+
+    O aviso só aparece na tela de quem está no desativador: quem já morreu e assiste não vê (nas
+    desativações das lives de treino em grade com um só vivo, as 4 telas dos mortos nunca
+    mostraram o aviso), então vale mesmo com o ícone da tela dando o dono como morto. Medido em
+    todos os lotes conferidos (18/12): nas 13 desativações das lives de treino em grade em que o
+    aviso apareceu nos 9 s finais, ele estava numa tela só, e era a de quem desativou (gabarito
+    e analista); em nenhuma apareceu em outra tela. Os três rounds de maio que só ele resolve,
+    conferidos pelo analista no replay do fim do round: Tryout 5/5 (Falcons) Border round 5 (o
+    Hotancold, 13 quadros, com o ícone da tela dele lido como morto), M80 5/26 Fortress round 3
+    (o Hotancold, 2 quadros; as telas dos mortos com o aparelho fraco) e Scarz 5/27 Lair round 7
+    (o Kason, 12 quadros).
+
+    Por cautela (nenhum caso medido precisou), None também com o aviso em mais de uma tela (um
+    quadro basta), com a tela de algum vivo do kill feed não conhecida, ou com o aparelho (de
+    ``DEVICE_KEEP`` para cima) em ``DEVICE_MIN_FRAMES`` quadros na tela de outro vivo ou numa tela
+    sem dono nesses segundos."""
+    start = hi - WATCHED_LOOK_S
+    frames: dict[int, set] = {}
+    for tf, tile, nota, corners, *_ in prompts or []:
+        if start <= tf <= hi and nota >= plantprompt.KEEP and corners >= DEFUSE_PROMPT_CORNERS:
+            frames.setdefault(int(tile), set()).add(tf)
+    if len(frames) != 1:
+        return None
+    (tile, seen), = frames.items()
+    who = _prompt_owner(tile, owners, died, names)
+    if who is None or len(seen) < PROMPT_MIN_FRAMES:
+        return None
+    alive = [w for w in names if w not in died]
+    if any(w not in owners.values() for w in alive):
+        return None                 # a tela de um vivo não é conhecida
+    held: dict[int, set] = {}
+    for t, k, score in devices or []:
+        k = int(k)
+        if start <= t <= hi and score >= DEVICE_KEEP and owners.get(k) != who and owners.get(k, alive[0]) in alive:
+            held.setdefault(k, set()).add(t)
+    if any(len(ts) >= DEVICE_MIN_FRAMES for ts in held.values()):
+        return None                 # o aparelho na tela de outro vivo (ou numa sem dono)
+    return who
 
 
 def banner_objective(ev) -> str | None:
