@@ -30,6 +30,7 @@ As notas vão para ``leituras.json.gz`` (``"kills"``), para refazer a conta sem 
 from __future__ import annotations
 
 import time
+from bisect import bisect_left, bisect_right
 from dataclasses import replace, dataclass, field
 from pathlib import Path
 
@@ -366,6 +367,43 @@ LINE_RECALL = (0.60, 5)
 # o nome está na frente em pelo menos tantas telas das que viram a linha: numa tela só, era a interface
 # ("Empty slot", Shopify 6/4 Bank round 4) ou "X has found the bombs" (Packer 6/5 Border round 1).
 LINE_SPOKE = 2
+# ÚLTIMA-F (grade): a última kill do round ganho por eliminação nasce junto com o banner (nos rounds com as 5
+# kills lidas, 95% a ±0,5 s dele), mas o nome de quem matou costuma dar nota baixa e quase igual nos 5 moldes,
+# e o rótulo não sai. No round que ainda precisa dela (``_needs_last_kill``: ganho por eliminação, menos de
+# ROUND_KILLS kills e nenhuma kill contada de ULTIMA_BEFORE_S antes do banner até ULTIMA_AFTER_S depois), a
+# linha física do feed nascida a até ULTIMA_LINE_S do banner na fileira de baixo (as linhas das telas na mesma
+# posição, nascidas a até ULTIMA_GAP_S da 1ª), em ULTIMA_TILES telas ou mais, vista ULTIMA_SEEN quadros, sem
+# linha de evento contado e sem mensagem do jogo, é votada com o fundo de cada tela (``_banner_candidates``):
+# em cada tela que a viu ULTIMA_SEEN quadros, a nota de cada nome como quem matou menos a mediana da nota do
+# mesmo nome nas linhas daquela tela na live (cada perfil de moldes tem um nome que "acende" em qualquer
+# linha); a soma nas telas. O 1º vale se passa o 2º por mais de ULTIMA_MARGIN e é o maior em ULTIMA_LEAD_TILES
+# telas; não vale se ele morreu antes da linha (ULTIMA_DEAD_S), se tem kill (evento, contado ou não) a até
+# ULTIMA_OWN_KILL_S dela (a mesma linha vista atrasada noutra tela: SSG 6/16 pt 2 Bank r3, a tela 12 atrasa
+# ~2,5 s), nem se a maioria das telas lê nome nosso como vítima nela (ULTIMA_VICTIM, palavra inteira); no
+# máximo ROUND_KILLS menos a soma. A kill conta, mas não é o primeiro duelo (``FeedEvent.last``).
+# Medido no rastro das 61 lives de treino do censo da última kill (19/12, código 0.17.33): 127 rounds no portão,
+# 37 disparos; 4 células de Kills de errada para certa e nenhuma de certa para errada; 23 de 23 certos nos
+# recortes (SR 12/16 Border r9: "Atom.100T", a tela 6 dava GMZ 0,742 > Atom 0,687). Os erros do voto ficam em
+# folga <= 0,125 (o cartão MVP do SR 8/31 Fortress r1 lido como linha: 0,067; Shopify 6/4 Bank r6, Spiritz lido
+# Hotancold: 0,125); com folga 0,05, 58 disparos e 5 errados; o voto simples (nome na frente em 2 telas, sem o
+# fundo) acertava 16 de 24. O TAIL (18/12, tirado) decidia por uma tela só e aceitava linha de 2 quadros.
+ULTIMA_BEFORE_S, ULTIMA_AFTER_S = 2.0, 1.5
+ULTIMA_LINE_S = 1.0
+ULTIMA_GAP_S = 1.0
+ULTIMA_TILES = 3
+ULTIMA_SEEN = 6
+ULTIMA_MARGIN = 0.15
+ULTIMA_LEAD_TILES = 2
+ULTIMA_DEAD_S = 1.0
+ULTIMA_OWN_KILL_S = 3.0
+ULTIMA_VICTIM = (VICTIM_WEAK, VICTIM_WEAK_MARGIN)
+# R4 (grade): no round que ainda precisa da última kill, a kill aceita pelas regras de sempre que nasce depois da
+# janela (END_PAD_S) e até LATE_NEW_S depois do banner, com linha nova na fileira de baixo (o LATE só pega a
+# linha velha achada de novo, ``FeedEvent.old_lines``), conta no round como a do LATE (``FeedEvent.late``: fora
+# do primeiro duelo), se ele não tem o mesmo rótulo nos REBORN_S antes e quem matou não morreu antes dela. No
+# censo, 7 kills assim nascidas 1 a 4,5 s depois do banner, 6 delas a última que faltava (Tryout 5/5 Labs r7 o
+# Atom, SSG 6/16 pt 2 Bank r10 e Border r1 o Spiritz, conferidas nos recortes).
+LATE_NEW_S = 4.5
 
 
 # ---------------------------------------------------------------- moldes
@@ -1764,6 +1802,12 @@ class FeedEvent:
     # (``_line_support``): não vale para quem já morreu no round nem quando passaria das 5 kills
     # do time no round (``decide``), e não é o primeiro duelo (``RoundKills.first_event``)
     by_line: bool = field(default=False, compare=False)
+    # grade: a última kill do round ganho por eliminação dada pelo voto com fundo na linha do banner
+    # (``_last_kills``, ÚLTIMA-F): conta como kill, mas não entra no primeiro duelo (``RoundKills.first_event``)
+    last: bool = field(default=False, compare=False)
+    # as linhas do feed do evento (as do grupo que o deu, em todas as telas): a ÚLTIMA-F não olha a linha
+    # física que tem linha de evento contado (``_banner_candidates``)
+    lines: tuple = field(default=(), compare=False, repr=False)
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -2192,7 +2236,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                     out.append(FeedEvent(ln0.birth, kind, who, 1, 1,
                                          {ln0.tile: (ln0.birth, -ln0.obs[0].pos) if ln0.obs else (ln0.birth, 0)},
                                          bare=all(ln.bare for ln, _ in g),
-                                         short=grid and all(ln.seen <= MIN_OBS for ln, _ in g), wiped_only=True))
+                                         short=grid and all(ln.seen <= MIN_OBS for ln, _ in g), wiped_only=True,
+                                         lines=tuple(ln for ln, _ in g)))
                 continue
             cnt = sorted(per.values(), reverse=True)
             n = cnt[1] if len(cnt) >= 2 else cnt[0]
@@ -2209,7 +2254,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                                  bare=kind == "morte" and all(ln.bare for ln, _ in g),
                                  short=grid and all(ln.seen <= MIN_OBS for ln, _ in g),
                                  reborn=reborn, copies=copies,
-                                 old_lines=grid and all(ln.obs and ln.obs[0].pos >= 1 for ln, _ in g)))
+                                 old_lines=grid and all(ln.obs and ln.obs[0].pos >= 1 for ln, _ in g),
+                                 lines=tuple(ln for ln, _ in g)))
             accepted += [ln for ln, _ in g]
             counted += [ln for ln, _ in g]
             if kind == "kill":
@@ -2232,7 +2278,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
                 order[ln.tile] = min(order.get(ln.tile, key), key)
             out.append(FeedEvent(g[0][0].birth, "kill", who, n, len(order), order,
-                                 short=all(ln.seen <= MIN_OBS for ln, _ in g), by_line=True))
+                                 short=all(ln.seen <= MIN_OBS for ln, _ in g), by_line=True,
+                                 lines=tuple(ln for ln, _ in g)))
             accepted += [ln for ln, _ in g]
             taken.add(k)
         if taken:
@@ -2293,7 +2340,7 @@ def _order_only(pending: list[tuple[str, str, list]], accepted: list[Line]) -> l
             if any(m.tile == ln.tile and m is not ln and m.obs and abs(m.birth - ln.birth) <= ORDER_ONLY_GAP_S
                    and m.obs[0].pos < ln.obs[0].pos for m in accepted):
                 out.append(FeedEvent(ln.birth, kind, who, 1, 1, {ln.tile: (ln.birth, -ln.obs[0].pos)},
-                                     order_only=True))
+                                     order_only=True, lines=(ln,)))
                 break
     return out
 
@@ -2370,8 +2417,10 @@ class RoundKills:
         dela vem de uma tela só, e o primeiro duelo fica o que as outras linhas já davam.
 
         O evento achado de novo depois do banner (``FeedEvent.late``) não entra: o primeiro duelo é o
-        mesmo de quando ele ficava fora do round."""
-        evs = sorted((e for e in self.events + self.order_only if not e.late), key=lambda e: (e.t, e.kind, e.who))
+        mesmo de quando ele ficava fora do round. Nem a última kill dada pelo voto com fundo na linha do
+        banner (``FeedEvent.last``, ÚLTIMA-F): ela só completa a conta."""
+        evs = sorted((e for e in self.events + self.order_only if not (e.late or e.last)),
+                     key=lambda e: (e.t, e.kind, e.who))
         if not evs:
             return None
         if any(not e.by_line for e in evs):
@@ -2748,6 +2797,173 @@ def _late_events(evs: list[FeedEvent], windows: list[tuple]) -> dict[int, list[F
     return out
 
 
+def _fresh_late_events(evs: list[FeedEvent], windows: list[tuple]) -> dict[int, list[FeedEvent]]:
+    """Grade (R4): round (``id``) -> as kills aceitas nascidas depois da janela dele e até LATE_NEW_S depois do banner,
+    fora de todas as janelas, com linha nova na fileira de baixo (não ``FeedEvent.old_lines``; essas são do
+    ``_late_events``). Só contam no round que ainda precisa da última kill (``_fresh_kills``)."""
+    fresh = [fe for fe in evs if fe.kind == "kill" and not fe.old_lines and not fe.order_only
+             and not fe.wiped_only and not fe.reborn]
+    if not fresh:
+        return {}
+    inside = {id(fe) for ev, lo, hi, quiet in windows for fe in fresh if lo + quiet <= fe.t < hi}
+    out: dict[int, list[FeedEvent]] = {}
+    for fe in fresh:
+        if id(fe) in inside:
+            continue
+        for ev, _, hi, _ in windows:
+            if hi <= fe.t <= ev.t_start + LATE_NEW_S:
+                out.setdefault(id(ev), []).append(fe)
+                break
+    return out
+
+
+def _needs_last_kill(ev, rk: RoundKills) -> bool:
+    """O round ainda precisa da última kill (ÚLTIMA-F e R4)? Ganho por eliminação (``_by_elimination``), com menos de
+    ``ROUND_KILLS`` kills e nenhuma kill contada de ULTIMA_BEFORE_S antes do banner até ULTIMA_AFTER_S depois dele
+    (a última kill nasce com o banner: com ela lida, a que falta é de antes)."""
+    result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
+    if result != WIN or sum(rk.kills.values()) >= ROUND_KILLS or not _by_elimination(ev):
+        return False
+    tb = ev.t_start
+    return not any(e.kind == "kill" and tb - ULTIMA_BEFORE_S <= e.t <= tb + ULTIMA_AFTER_S for e in rk.events)
+
+
+def _alive_at(rk: RoundKills, who: str, t: float) -> bool:
+    """``who`` não tem morte contada no round antes de ``t`` (com a folga ULTIMA_DEAD_S)."""
+    return not any(e.kind == "morte" and e.who == who and e.t < t - ULTIMA_DEAD_S for e in rk.events)
+
+
+def _fresh_kills(rk: RoundKills, fresh: list[FeedEvent]) -> int:
+    """R4: põe no round as kills de ``_fresh_late_events`` (como ``FeedEvent.late``), com as guardas do LATE (sem o
+    mesmo rótulo nos REBORN_S antes) e quem matou vivo antes dela, sem passar de ``ROUND_KILLS``. Quantas pôs."""
+    added = 0
+    for fe in sorted(fresh, key=lambda e: e.t):
+        if sum(rk.kills.values()) + fe.count > ROUND_KILLS:
+            continue
+        if any(e.kind == fe.kind and e.who == fe.who and 0 <= fe.t - e.t <= REBORN_S for e in rk.events):
+            continue
+        if not _alive_at(rk, fe.who, fe.t):
+            continue
+        rk.events.append(replace(fe, late=True))
+        rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
+        added += 1
+    return added
+
+
+class _BannerLines:
+    """As linhas do feed da grade para a ÚLTIMA-F: as notas de cada linha (``_line_scores``, com o 'YOU' do dono da
+    tela) e o fundo de cada tela (a mediana da nota de cada nome como quem matou nas linhas da tela), calculados só
+    quando algum round chega ao voto; e as horas das linhas que são mensagem do jogo."""
+
+    def __init__(self, feed: list[Line], owners: dict[int, str], said: list[Line]):
+        self.lines = sorted((ln for ln in feed if ln.seen >= MIN_OBS), key=lambda ln: ln.birth)
+        self.births = [ln.birth for ln in self.lines]
+        self.owners = owners
+        self.said = sorted(m.birth for m in said)
+        self._scores: dict[int, tuple] = {}
+        self._base: dict[int, np.ndarray] = {}
+
+    def scores(self, ln: Line) -> tuple:
+        if id(ln) not in self._scores:
+            self._scores[id(ln)] = _line_scores(ln, self.owners.get(ln.tile))
+        return self._scores[id(ln)]
+
+    def base(self, tile: int) -> np.ndarray:
+        if tile not in self._base:
+            k = np.array([self.scores(ln)[2] for ln in self.lines if ln.tile == tile], dtype=np.float64)
+            self._base[tile] = np.median(k, axis=0)
+        return self._base[tile]
+
+    def message_near(self, t: float) -> bool:
+        i = bisect_left(self.said, t - ULTIMA_GAP_S)
+        return i < len(self.said) and self.said[i] <= t + ULTIMA_GAP_S
+
+    def physical(self, lo: float, hi: float) -> list[dict]:
+        """As linhas físicas das linhas nascidas de ``lo`` a ``hi``: cada linha vai para a linha física (de outra
+        tela) nascida na mesma posição a até ULTIMA_GAP_S da 1ª linha dela, a mais perto; senão começa uma."""
+        out: list[dict] = []
+        for ln in self.lines[bisect_left(self.births, lo):bisect_right(self.births, hi)]:
+            pos = ln.obs[0].pos if ln.obs else None
+            best = None
+            for c in out:
+                if c["pos"] == pos and abs(ln.birth - c["t"]) <= ULTIMA_GAP_S and ln.tile not in c["tiles"]:
+                    if best is None or abs(ln.birth - c["t"]) < abs(ln.birth - best["t"]):
+                        best = c
+            if best is None:
+                best = {"t": ln.birth, "pos": pos, "tiles": set(), "lines": []}
+                out.append(best)
+            best["tiles"].add(ln.tile)
+            best["lines"].append(ln)
+        return out
+
+
+def _reads_victim(v: list[float], vok: list[float]) -> bool:
+    """A tela lê nome nosso como vítima na linha (ULTIMA_VICTIM, palavra inteira em todas as observações)?"""
+    i = int(np.argmax(v))
+    s = sorted(v, reverse=True)
+    return s[0] >= ULTIMA_VICTIM[0] and s[0] - s[1] >= ULTIMA_VICTIM[1] and vok[i] >= 1.0
+
+
+def _banner_candidates(ev, rk: RoundKills, start: float, banner: _BannerLines, evs: list[FeedEvent]) -> list[dict]:
+    """ÚLTIMA-F: as linhas físicas candidatas a última kill do round ``ev`` (ver ULTIMA_*), cada uma com o voto: "t"
+    (nascimento), "tiles", "seen", "who" (o 1º da soma com fundo), "margin" (folga sobre o 2º), "leads" (telas com
+    ele na frente), "why" (o 1º motivo que a barra, None se vale), "guards" (passa em tudo menos a folga) e
+    "lines"."""
+    tb = ev.t_start
+    counted = {id(ln) for fe in rk.events for ln in fe.lines}
+    out = []
+    for c in banner.physical(start, tb + ULTIMA_LINE_S + ULTIMA_GAP_S):
+        if not (tb - ULTIMA_LINE_S <= c["t"] <= tb + ULTIMA_LINE_S) or c["pos"] != 0:
+            continue
+        if len(c["tiles"]) < ULTIMA_TILES or max(ln.seen for ln in c["lines"]) < ULTIMA_SEEN:
+            continue
+        if any(id(ln) in counted for ln in c["lines"]) or banner.message_near(c["t"]):
+            continue
+        voters = [ln for ln in c["lines"] if ln.seen >= ULTIMA_SEEN]
+        lift = np.array([np.array(banner.scores(ln)[2]) - banner.base(ln.tile) for ln in voters])
+        total = lift.sum(axis=0)
+        order = np.argsort(-total)
+        who = NAMES[int(order[0])]
+        margin = float(total[order[0]] - total[order[1]])
+        leads = int((lift.argmax(axis=1) == order[0]).sum())
+        victim = sum(_reads_victim(*banner.scores(ln)[:2]) for ln in voters)
+        why = []
+        if leads < ULTIMA_LEAD_TILES:
+            why.append("telas")
+        if victim * 2 > len(voters):
+            why.append("morte nossa")
+        if not _alive_at(rk, who, c["t"]):
+            why.append("já morto")
+        if any(e.kind == "kill" and e.who == who and abs(e.t - c["t"]) <= ULTIMA_OWN_KILL_S for e in evs):
+            why.append("kill perto")
+        out.append({"t": c["t"], "tiles": len(c["tiles"]), "seen": max(ln.seen for ln in c["lines"]), "who": who,
+                    "margin": margin, "leads": leads, "guards": not why,
+                    "why": "folga" if margin <= ULTIMA_MARGIN else (why[0] if why else None), "lines": c["lines"]})
+    return out
+
+
+def _last_kills(ev, rk: RoundKills, start: float, banner: _BannerLines, evs: list[FeedEvent]) -> int:
+    """ÚLTIMA-F: põe no round as kills das candidatas que valem (``_banner_candidates``), as de mais telas e mais
+    vistas primeiro, no máximo ``ROUND_KILLS`` menos a soma (como ``FeedEvent.last``). Quantas pôs."""
+    cands = sorted((c for c in _banner_candidates(ev, rk, start, banner, evs) if c["why"] is None),
+                   key=lambda c: (-c["tiles"], -c["seen"]))
+    added: list[FeedEvent] = []
+    for c in cands:
+        if sum(rk.kills.values()) >= ROUND_KILLS:
+            break
+        if any(e.who == c["who"] and abs(e.t - c["t"]) <= ULTIMA_OWN_KILL_S for e in added):
+            continue
+        order: dict[int, tuple[float, int]] = {}
+        for ln in c["lines"]:
+            key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
+            order[ln.tile] = min(order.get(ln.tile, key), key)
+        fe = FeedEvent(c["t"], "kill", c["who"], 1, c["tiles"], order, last=True, lines=tuple(c["lines"]))
+        rk.events.append(fe)
+        rk.kills[fe.who] = rk.kills.get(fe.who, 0) + 1
+        added.append(fe)
+    return len(added)
+
+
 def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
     """Round perdido: (o motivo de eliminação lido no banner, a mira do placar, plant nosso que
     eles desativaram). O ícone do round na linha do tempo do placar (``cause.wiped_out``): com a
@@ -2815,7 +3031,12 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     só vale pela mesma linha física nas telas de outro perfil (``events``, ``_line_support``), menos a
     de quem já morreu no round (o nome trocado: no Packer 6/5 Labs round 6, o "Atom.100T" lido como
     GMZ, 20 s depois da morte do GMZ) e as que passariam das 5 kills do time no round (``ROUND_KILLS``:
-    a linha renascida de uma kill já contada, Tryout 5/5 Labs round 3)."""
+    a linha renascida de uma kill já contada, Tryout 5/5 Labs round 3).
+
+    Na grade, o round ganho por eliminação que ainda precisa da última kill (``_needs_last_kill``)
+    ganha a kill da linha nova nascida logo depois do banner (R4, ``_fresh_kills``) ou, sem ela, a da
+    linha do banner pelo voto contra o fundo de cada tela (ÚLTIMA-F, ``_last_kills``); nenhuma das
+    duas é o primeiro duelo."""
     owners = you_owners(lines_)
     calibrated = None if single else calibrate_names(lines_)
     feed = lines_
@@ -2826,12 +3047,14 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         calibrated = None if calibrated is None else [calibrated[j] for j in keep]
     # (um índice de mensagem fora das linhas não vale, como no ``drop`` acima: os casos de
     # tests/objetivo_reais cortam as linhas e guardam as "mensagens" da leitura inteira)
+    said = [lines_[j] for j in sorted(set(messages or ())) if 0 <= j < len(lines_)]
     evs = events(feed, owners=owners, calibrated=calibrated, grid=not single, wiped=not single,
-                 profiles=None if single else profiles,
-                 messages=[lines_[j] for j in sorted(set(messages or ())) if 0 <= j < len(lines_)])
+                 profiles=None if single else profiles, messages=said)
     missing = _start_missing(maps)
     windows = _windows(maps)
     late = {} if single else _late_events(evs, windows)
+    fresh = {} if single else _fresh_late_events(evs, windows)
+    banner = None if single else _BannerLines(feed, owners, said)
     for ev, lo, hi, quiet in windows:
         if single:
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
@@ -2915,6 +3138,11 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + extra
                 rk.events.append(replace(fe, count=fe.count + (0 if fe.reborn else fe.copies), reborn=False, copies=0))
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        if banner is not None and _needs_last_kill(ev, rk):
+            # a última kill do round ganho por eliminação: a linha nova logo depois do banner (R4, LATE_NEW_S) ou,
+            # sem ela, a linha do banner pelo voto com fundo (ÚLTIMA-F); nenhuma das duas é o primeiro duelo
+            if _fresh_kills(rk, fresh.get(id(ev), [])) or _last_kills(ev, rk, start, banner, evs):
+                rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
         theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)

@@ -1662,18 +1662,60 @@ def _row(line, pos):
 def test_only_an_old_line_after_the_banner_counts_and_only_once():
     """Depois do fim da janela (END_PAD_S) e até LATE_S depois do banner, só conta no round o evento com
     todas as linhas nascidas acima da fileira de baixo (a linha velha achada de novo); a linha nova na
-    fileira de baixo é do round seguinte (ou de nenhum), e a mesma kill já contada no round não conta de novo."""
-    def kills(lines_):
-        rk = _decided(lines_, [(1, 300.0, "W")])
+    fileira de baixo é do round seguinte (ou de nenhum), e a mesma kill já contada no round não conta de novo.
+    (A linha nova só conta no round que ainda precisa da última kill, R4: ver o teste seguinte.)"""
+    def kills(lines_, cause="kills"):
+        rk = _decided(lines_, [(1, 300.0, "W")], cause=cause)
         return rk.kills
+
+    from r6rounds.cause import OBJECTIVE
 
     old = [_row(_line(tile, 303.0, killer="Atom"), 1) for tile in range(3)]
     new = [_line(tile, 303.0, killer="Atom") for tile in range(3)]
     before = [_line(tile, 298.0, killer="Atom") for tile in range(3)]
     assert kills(old) == {"Atom": 1}
-    assert kills(new) == {}
+    assert kills(new, OBJECTIVE) == {}      # ganho pelo objetivo: não precisa da última kill
     assert kills(before + old) == {"Atom": 1}
     assert kills([_row(_line(tile, 305.0, killer="Atom"), 1) for tile in range(3)]) == {}     # passou de LATE_S
+
+
+def test_a_new_line_after_the_banner_counts_only_in_the_round_that_needs_the_last_kill():
+    """R4: a kill aceita com linha nova na fileira de baixo, nascida depois da janela e até LATE_NEW_S depois do
+    banner, conta no round ganho por eliminação que ainda não tem a última kill (soma < 5 e nenhuma kill contada
+    no banner), como a do LATE (fora do primeiro duelo); não conta no round ganho pelo objetivo, nem no round
+    perdido, nem depois de LATE_NEW_S, nem quando a última kill já foi lida, nem para quem já morreu, nem com o
+    mesmo rótulo contado nos REBORN_S antes, nem além das 5 kills do round."""
+    from r6rounds.cause import OBJECTIVE
+
+    def kills(lines_, result="W", cause="kills"):
+        return _decided(lines_, [(1, 300.0, result)], cause=cause)
+
+    new = [_line(tile, 303.0, killer="Atom") for tile in range(3)]
+    rk = kills(new)
+    assert rk.kills == {"Atom": 1} and [e.late for e in rk.events] == [True] and rk.opening is None
+    assert kills(new, cause=OBJECTIVE).kills == {}
+    assert kills(new, result="L").kills == {}
+    assert kills([_line(tile, 305.0, killer="Atom") for tile in range(3)]).kills == {}     # passou de LATE_NEW_S
+    last = [_line(tile, 299.5, killer="Kason") for tile in range(3)]                       # a última já lida
+    assert kills(last + new).kills == {"Kason": 1}
+    dead = [_line(tile, 250.0, victim="Atom") for tile in range(3)]
+    assert kills(dead + new).kills == {}
+    again = [_line(tile, 297.0, killer="Atom") for tile in range(3)]                       # 6 s antes: rótulo igual
+    assert kills(again + new).kills == {"Atom": 1}
+    four = [_line(tile, 200.0 + 10.0 * i, killer="Kason") for i in range(4) for tile in range(3)]
+    gmz = [_line(tile, 304.0, killer="GMZ") for tile in range(3)]
+    assert kills(four + new + gmz).kills == {"Kason": 4, "Atom": 1}                       # no máximo as que faltam
+
+
+def test_a_new_line_after_the_banner_in_a_real_round():
+    """R4, SSG 6/16 pt 2 Bank r10 (banner 2037; ganho por eliminação, a 0.17.33 dava GMZ 1, Kason 1): a última kill,
+    "SpiriTz.100T -> Gity.SSG" nos recortes das telas 10, 12 e 13, nasce 2 s depois do banner na fileira de baixo e
+    conta no round (com a morte do GMZ achada de novo, LATE), sem mexer no primeiro duelo."""
+    rk = _decided(_end_case("ssg_bank_r10"), [(9, 1830.5, "L"), (10, 2037.0, "W")])
+    assert rk.kills == {"GMZ": 1, "Kason": 1, "Spiritz": 1}
+    assert [(e.t, e.who) for e in rk.events if e.late and e.kind == "kill" and not e.old_lines] == [(2039.0, "Spiritz")]
+    first = rk.first_event()
+    assert not first.late and first.t < 2037.0
 
 
 def test_a_line_found_again_after_the_banner_is_not_the_opening_duel():
