@@ -1643,6 +1643,18 @@ def test_a_line_found_again_after_the_banner_counts_in_the_round_that_ended():
     assert "Spiritz" not in rk.wiped and rk.died == set(KF.NAMES)
 
 
+def test_the_lines_found_again_after_the_banner_confirmed_by_the_analyst():
+    """SSG 6/16 pt 2, Bank (confirmados pelo analista em 19/12, sem gabarito na planilha): no round 3 o GMZ
+    faz 2 kills (a 2ª só achada de novo depois do banner; a 0.17.32 dava 1) e no round 10 o GMZ morre (a
+    0.17.32 o dava vivo)."""
+    rk = _decided(_end_case("ssg_bank_r3"), [(2, 244.5, "L"), (3, 462.5, "W")])
+    assert rk.kills.get("GMZ") == 2
+    assert [(e.who, e.kind) for e in rk.events if e.late] == [("GMZ", "kill")]
+    rk = _decided(_end_case("ssg_bank_r10"), [(9, 1830.5, "L"), (10, 2037.0, "W")])
+    assert "GMZ" in rk.died
+    assert ("GMZ", "morte") in [(e.who, e.kind) for e in rk.events if e.late]
+
+
 def _row(line, pos):
     return KF.Line(line.tile, line.birth, line.seen, [KF.Obs(o.t, pos, o.names, o.you) for o in line.obs])
 
