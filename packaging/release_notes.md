@@ -1,5 +1,10 @@
 ## Novidades nesta versão
 
+- **A fila de vídeos abre vazia (pedido seu).** Até a 0.17.37 o programa guardava o 1º link da última fila e o punha de volta na linha 1 ao abrir, inclusive depois de atualizar (o Shopify 6/4 que apareceu na fila do kills_0.17.36). Agora a fila sempre começa vazia.
+- Nada muda na análise: os resultados são os mesmos da 0.17.36.
+
+### Versão 0.17.37
+
 - **Nome do conjunto pela planilha (pedido seu).** Com o campo "Nome do conjunto" em branco, "Importar planilha..." preenche o nome com o nome do arquivo da planilha, sem a extensão ("kills_0.17.36.xlsx" vira "kills_0.17.36").
 - Um nome já digitado nunca é trocado, e você pode mudar o nome preenchido antes de começar a fila. Se já existir um conjunto com esse nome, o programa avisa ao começar, como num nome digitado.
 - Nada muda na análise: os resultados são os mesmos da 0.17.36.

@@ -228,7 +228,9 @@ class App:
         self.add_button.pack(side="left")
         ttk.Button(table_buttons, text="Importar planilha...", command=self.import_spreadsheet).pack(
             side="left", padx=(8, 0))
-        self.add_row(cfg.get("last_link", "") if cfg.get("last_link") else "")
+        # A fila sempre abre vazia (0.17.38, pedido do analista: o 1º vídeo da fila anterior voltava
+        # depois de atualizar o programa). Até a 0.17.37 o link salvo em "last_link" voltava aqui.
+        self.add_row()
 
         # ---- opções (valem para a fila toda) ----
         form = ttk.Frame(main)
@@ -792,7 +794,7 @@ class App:
         if not self._answers_ready():
             return
         self.effort_mode = effort.mode_from_label(self.effort.get())
-        _save_config({"last_link": pending[0].link.get().strip(), "browser": self.browser.get(),
+        _save_config({"browser": self.browser.get(),
                       "quality": self.quality.get(),
                       "max_rounds": self._max_rounds(), "effort": self.effort_mode, "kills": self.kills.get()})
         for row in pending:

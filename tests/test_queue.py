@@ -261,6 +261,28 @@ def test_analysis_takes_its_place_when_it_finishes(tmp_path, monkeypatch):
     assert (out[1].parent.name, out[0].parent.name) == ("junho_parte_1", "junho_parte_2")
 
 
+def test_queue_opens_empty_even_with_the_old_saved_link(tmp_path, monkeypatch):
+    """0.17.38 (pedido do analista): a fila abre vazia; o link que a 0.17.37 e as anteriores
+    guardavam ("last_link") não volta mais depois de atualizar o programa."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui
+
+    config = tmp_path / "R6 Rounds" / "config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"last_link": "https://www.youtube.com/watch?v=Isws61l1emk&t=468s"}', encoding="utf-8")
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        assert len(app.rows) == 1 and app.rows[0].link.get() == ""
+    finally:
+        root.destroy()
+
+
 def test_imported_spreadsheet_names_an_unnamed_set(tmp_path, monkeypatch):
     """0.17.37 (pedido do analista): com o nome do conjunto em branco, importar a planilha dá a ele
     o nome da planilha; um nome já digitado não muda, nem uma planilha sem vídeo novo dá nome."""
