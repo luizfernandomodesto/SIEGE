@@ -68,6 +68,23 @@ def test_a_tile_that_reads_the_name_well_and_stays_silent_vetoes():
     assert _by_line(KF.events(lines, owners={}, grid=True, profiles=PROFILES)) == []
 
 
+def test_tiles_that_read_the_name_well_and_have_it_in_front_do_not_veto():
+    """DZ 12/14 Chalet round 2 (grade): a 2ª kill do GMZ, lida só numa tela; nas duas telas que leem bem as
+    kills do GMZ, ele estava na frente como quem matou, só abaixo do limiar (0,567 com folga 0,059; 0,469
+    com folga 0,045). Elas viram o nome: não ficaram caladas."""
+    lines = _history(read_by_3=True) + [_line(4, 200.0, kill=OWN), _line(3, 200.0, kill=SUPPORT),
+                                        _line(1, 200.0, kill={"Atom": 0.469, "GMZ": 0.424})]
+    assert _by_line(KF.events(lines, owners={}, grid=True, profiles=PROFILES)) == [(200.0, "Atom", 1)]
+
+
+def test_a_tile_with_the_name_barely_in_front_still_vetoes():
+    """JJ 12/9 Villa round 12: "Kason.100T -> Raid" renascida, lida Spiritz 0,697 com folga 0,011 sobre o
+    Hotancold na tela que lê bem o Spiritz: sem a folga de um rótulo (KILLER_MARGIN), ela continua calada."""
+    lines = _history(read_by_3=True) + [_line(4, 200.0, kill=OWN), _line(3, 200.0, kill={"Atom": 0.697, "GMZ": 0.686}),
+                                        _line(1, 200.0, kill={"Atom": 0.469, "GMZ": 0.424})]
+    assert _by_line(KF.events(lines, owners={}, grid=True, profiles=PROFILES)) == []
+
+
 def test_a_tile_without_enough_readings_of_the_name_vetoes():
     lines = _history()[:12] + [_line(4, 200.0, kill=OWN), _line(3, 200.0, kill=SUPPORT)]     # 3 kills
     assert _by_line(KF.events(lines, owners={}, grid=True, profiles=PROFILES)) == []

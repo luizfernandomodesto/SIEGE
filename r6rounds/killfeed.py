@@ -360,6 +360,12 @@ LINE_ROLE_GAP = 0.03
 # certas, no máximo .462. A tela que só viu a linha num relâmpago (MIN_OBS quadros), com a linha lida
 # vista bem mais, não conta: não teve tempo de ler (JJ 12/11 Labs round 2, a kill do Atom).
 LINE_RECALL = (0.60, 5)
+# ... menos a tela que tem o nome na frente como quem matou na linha (só abaixo do limiar, com a folga de
+# um rótulo, KILLER_MARGIN): ela não ficou calada (DZ 12/14 Chalet round 2: a 2ª kill do GMZ, lida numa
+# tela só; nas duas telas que leem bem as kills do GMZ ele estava na frente com 0,567 e 0,469). Só quando
+# o nome está na frente em pelo menos tantas telas das que viram a linha: numa tela só, era a interface
+# ("Empty slot", Shopify 6/4 Bank round 4) ou "X has found the bombs" (Packer 6/5 Border round 1).
+LINE_SPOKE = 2
 
 
 # ---------------------------------------------------------------- moldes
@@ -2055,6 +2061,12 @@ def _line_support(final: list[tuple], idx: list[int], who: str, owners: dict[int
         tiles: dict[int, list[int]] = {}
         for j in near:
             tiles.setdefault(final[j][0].tile, []).append(j)
+
+        def _leads(tile: int, margin: float) -> bool:
+            # na linha da tela mais perto de ``ln``, sem rótulo, ``who`` na frente como quem matou (LINE_LEAD)
+            j = min(tiles[tile], key=lambda j: abs(final[j][0].birth - ln.birth))
+            name, sc, mg, _, _, _ = scores(j)
+            return final[j][1] is None and name == who and mg >= margin and sc >= LINE_LEAD
         # as telas que viram a linha: menos as de um relâmpago, se a linha lida não foi um
         seen_by = []
         for tile, js in tiles.items():
@@ -2062,8 +2074,12 @@ def _line_support(final: list[tuple], idx: list[int], who: str, owners: dict[int
             if ln.seen <= MIN_OBS or any(final[j][0].seen > MIN_OBS for j in js
                                          if abs(final[j][0].birth - ln.birth) == d0):
                 seen_by.append(tile)
-        if any(r[1] < LINE_RECALL[1] or r[0] >= LINE_RECALL[0]
-               for r in (recall.get((t, who), (0.0, 0)) for t in seen_by)):
+        # (a tela que lê bem as kills de ``who`` e o tem na frente na linha não ficou calada, se o nome está
+        # na frente em LINE_SPOKE telas das que viram a linha; a tela sem leituras bastantes de ``who``
+        # continua vetando: na dúvida, não vale)
+        spoke = sum(_leads(t, LINE_KILLER[1]) for t in seen_by) >= LINE_SPOKE
+        if any(r[1] < LINE_RECALL[1] or (r[0] >= LINE_RECALL[0] and not (spoke and _leads(t, KILLER_MARGIN)))
+               for t, r in ((t, recall.get((t, who), (0.0, 0))) for t in seen_by)):
             continue
         lead: dict[str, int] = {who: len(own)}
         sup: dict[int, tuple[float, int]] = {}
