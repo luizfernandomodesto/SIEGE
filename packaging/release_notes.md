@@ -5,9 +5,17 @@
 - A tela só usa a regra quando as cores dos dois times estão bem separadas, e só valem os recortes da linha embaixo do feed (o de uma fileira acima é pego com o feed rolando, com metade de cada linha).
 - A linha lida como "um dos nossos matou outro dos nossos" com a vítima na cor do adversário não vira kill de quem matou quando outra tela lê outro nome nosso nessa linha (CAG 12/4 Kafe r3, JJ 12/9 Villa r11).
 - **Só nas lives lidas a partir da 0.17.30**, que guardam os recortes do feed em cores. Nas outras, nada muda.
-- **Nos 6 conjuntos com cor (comparados com a 0.17.35), treino:** células de Kills +6 certas, Died +1, 1º duelo +3, nenhuma pior. Comparados com a 0.17.34: Kills +37, Died +13, 1º duelo +20, nenhuma pior.
-- **Prova cega** (só medida, nada ajustado nela), nos mesmos 6, comparada com a 0.17.34: Kills +28 e −1 (SSG 5/4 Chalet r12, que já vinha da 0.17.35), Died +15, 1º duelo +12.
-- Nos rounds de treino sem gabarito de kills que mudaram com a regra (37), nenhum aviso novo na coluna Conferir kills; 2 rounds ganhos por eliminação passam de 4 para 5 kills.
+- Quando a linha que perdeu o nome por causa da cor deixaria as telas empatadas entre dois rótulos, o voto fraco dela não entra no desempate (SSG 6/16 parte 2 Bank r9: a morte do Hotancold, o 1º duelo, volta).
+- **Nos 9 conjuntos com cor (as 5 partes da refazer_maio_junho e os 4 de dezembro), treino:** comparados com a 0.17.35, células de Kills +6 certas, Died +1, 1º duelo +4, nenhuma pior; comparados com a 0.17.34, Kills +37, Died +13, 1º duelo +31, nenhuma pior.
+- Rounds de kills certos no treino: 273 (0.17.34) → 291 (0.17.35) → 295 de 383; 1º duelo certo: 621 → 648 → 652 de 743. W/L, placar, bans e objetivo iguais.
+- **Prova cega** (só medida, nada ajustado nela), comparada com a 0.17.34: Kills +30 e −2, Died +15, 1º duelo +18, objetivo +1; rounds de kills certos 67 → 71 de 143; 1º duelo certo 163 → 181 de 215.
+- As 2 células da cega que pioram: SSG 5/4 Chalet r12 (vem da 0.17.35) e SSG 5/20 Clubhouse r10, kills do Hotancold.
+- No SSG 5/20, a regra tira (certo) o nome do Hotancold da linha da morte dele, e esse nome era, por acaso, o 3º voto da kill dele 1 s antes. Devolver esse voto piora o treino (FaZe 5/3 Chalet r11 ganha uma morte falsa do Atom).
+- Rounds de treino sem gabarito de kills: 2 avisos novos na coluna Conferir kills, rounds ganhos por eliminação que passam de 5 para 4 kills. No SSG 6/16 parte 2 Border r11, a 5ª kill era falsa (duas leituras erradas do GMZ); no Tryout WEIBO 5/6 Chalet r9, a kill era do Kason e saía para o GMZ, já morto.
+- Nos dois, a kill que falta de verdade nenhuma das versões acha.
+- Fecham a conta: G2 5/6 Bank r7 e Clubhouse r3.
+- Objetivo da cega, 5F 6/7 Border r9 (vem da 0.17.35): o feed agora lê certo a morte do Atom e a kill do Kason no fim do round, e o card WATCHING do replay dá o Kason como quem desativou, como você conferiu. O gabarito dizia Hotancold, e a 0.17.34 também, porque lia o Kason morto.
+- Da 0.17.35, nos conjuntos novos: Tryout 5F 5/7 Fortress r5 e Packer 6/5 Border r6 passam a 6 kills. A kill nova é verdadeira nos dois; a que sobra já vinha da 0.17.34: no Tryout, a do Atom contada duas vezes (a linha volta quando some a mensagem "has found the bombs"); no Packer, a do Hotancold lida também como do GMZ.
 - Nas lives já rodadas, o resultado só muda rodando o vídeo de novo.
 
 ### Versão 0.17.35 (não foi publicada: sai junto com esta)
