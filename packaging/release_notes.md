@@ -1,5 +1,20 @@
 ## Novidades nesta versão
 
+- **Kills na grade: a última kill do round ganho por eliminação.** Ela aparece no feed junto com o banner do fim do round, e muitas vezes o nome de quem matou sai com nota baixa e quase igual nos 5 nomes. Nas lives de treino, 127 rounds ganhos por eliminação ficavam sem ela.
+- Agora, no round ganho por eliminação com menos de 5 kills e sem kill lida no banner, a linha que nasce com o banner (embaixo do feed, em 3 telas ou mais, vista 6 quadros ou mais) é votada.
+- O voto: em cada tela, a nota de cada nome menos a nota que esse nome costuma ter naquela tela, somada nas telas. A kill vale com o 1º nome pelo menos 0,15 à frente do 2º e na frente em 2 telas ou mais.
+- Travas: não conta para quem já morreu, nem para quem tem outra kill a até 3 s (a mesma linha atrasada noutra tela), nem com um dos nossos morrendo na linha ou mensagem do jogo junto. O round nunca passa de 5 kills e essa kill não vira o 1º duelo.
+- **A última kill que aparece logo depois do banner.** A linha nova que só aparece até 4,5 s depois do banner (tela atrasada) conta no round que acabou, se ele ainda precisa dela, e não vira o 1º duelo (SSG 6/16 pt 2 Bank r10, Spiritz).
+- **"Provável" na coluna Conferir kills.** No round ganho por eliminação que ficou com 4 kills, com um nome à frente na linha do banner por 0,10 a 0,15, o aviso diz "falta 1; provável X às m:ss". Os kills não mudam.
+- **Tela que lê bem o nome não veta mais a kill (DZ 12/14 Chalet r2, sua resposta).** Agora ela não veta quando nela o nome está na frente como quem matou e ele está na frente em 2 telas ou mais da linha. O round sai GMZ 2 e Spiritz 1, como você contou.
+- **Tela única: round de antes da gravação (SR 12/16 STATS Kafe r1, sua resposta).** O round que só aparece pela tela "ROUND N+1", com a entrada na partida ("Voice chat may be monitored...") menos de 30 s antes dela, volta a NOT IN THE VOD.
+- **Nos 35 lotes que você já rodou (comparados com a 0.17.33), nenhuma célula saiu de certa para errada, nem no treino nem na prova cega.** Treino: rounds de kills certos 467 → 471 de 607, células de kills 2868 → 2878 de 3035; o resto igual.
+- **Prova cega** (só medida, nada ajustado nela): células de kills 1022 → 1025 de 1195; o resto igual. Nos rounds sem gabarito de kills entram 79 kills novas no treino; 47 dos rounds mudados foram conferidos nos recortes, todos certos.
+- O objetivo fica igual: o SR 12/16 STATS Kafe r1 só sai da conferência como NOT IN THE VOD, como você confirmou. Nas lives que você já rodou, o resultado só muda rodando o vídeo de novo.
+- Antes de publicar, a revisão achou e consertou dois casos raros que não aconteceram nas lives já rodadas: a mesma kill contada duas vezes quando a linha também é achada atrasada noutra tela, e a folga de exatamente 0,15 que podia sair ou não conforme o arredondamento das notas.
+
+### Versão 0.17.33
+
 - **Quem desativou, pelo replay do fim do round, agora também na grade (ensinamento seu):** o replay pós-round mostra quem desativou, com o card "WATCHING <nick>". Até aqui o programa só lia esse card na live de uma tela só.
 - Na grade, o mesmo replay passa em todas as telas ao mesmo tempo. O programa lê o card em cada tela, só logo depois do banner dos rounds que ganhamos na defesa em que a desativação é possível.
 - O nome só sai com o mesmo jogador lido em 2 telas ou mais (3 leituras ou mais), nenhum outro dos nossos lido, quase nenhum nick de adversário e ele vivo no kill feed. Na dúvida, continua "?". Nunca troca um nome que já existia.
