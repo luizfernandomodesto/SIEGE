@@ -139,6 +139,42 @@ def test_the_last_kill_guards():
     assert rk.kills == {"Kason": 3} and "Spiritz" in rk.died
 
 
+def test_the_last_kill_is_not_counted_twice_with_its_late_copy():
+    """A linha do banner (votada, sem rótulo) e a mesma kill achada de novo, já subida, nas telas 3 e 4 (LATE,
+    rotulada) 3 a 4 s depois: passa da ULTIMA_OWN_KILL_S, mas com a kill do LATE no round ele já não precisa da
+    última kill (``_needs_last_kill``) e ela conta uma vez só. A 0.17.34 em montagem dava Atom 2 (revisão de
+    19/12)."""
+    for t_line, t_late in ((300.5, 303.6), (300.0, 304.0), (299.5, 303.0)):
+        lines_ = _background() + _four_kills(n=3) + _banner_line(t=t_line)
+        lines_ += [_line(tile, t_late, pos=1, kill={"Atom": 0.90}) for tile in (3, 4)]
+        rk = _decided(lines_)
+        assert rk.kills == {"Kason": 3, "Atom": 1}, (t_line, t_late)
+        assert not any(e.last for e in rk.events) and [e.late for e in rk.events if e.t > 290] == [True]
+
+
+def test_the_last_kill_margin_is_decided_on_the_saved_scores():
+    """A folga é tirada das notas com 3 casas (as gravadas na leitura, ``Line.to_dict``) e arredondada em 6 casas:
+    a análise (notas cheias) e a refação (as gravadas) decidem igual, e a folga de exatamente ULTIMA_MARGIN vale
+    (SSG 6/16 pt 2 Bank r6: o GMZ com folga 0,15, a kill certa no recorte, passava só pelo resto do ponto
+    flutuante). Idem o aviso, a partir de ULTIMA_HINT_MARGIN."""
+    base = _background() + _four_kills()
+    exact = _banner_line(kill={"Atom": 0.40})                       # 0,05 acima do fundo em 3 telas: 0,15
+    assert _decided(base + exact).kills == {"Kason": 4, "Atom": 1}
+    assert _decided(base + _banner_line(kill={"Atom": 0.399})).kills == {"Kason": 4}       # 0,147
+    # fundo do Atom 0,33: 0,04 + 0,04 + 0,07 dá 0,14999999999999997 no ponto flutuante, 0,15 arredondado
+    low = [_line(tile, 1000.0 + 10.0 * i, kill={"Atom": 0.33}) for tile in range(5) for i in range(40)]
+    under = [_line(tile, BANNER, kill={"Atom": x}) for tile, x in enumerate((0.37, 0.37, 0.40))]
+    assert _decided(low + _four_kills() + under).kills == {"Kason": 4, "Atom": 1}
+    # notas cheias que a leitura grava como 0,400 (0,3996: 0,1488 com as cheias)
+    full = base + _banner_line(kill={"Atom": 0.3996})
+    saved = [KF.Line.from_dict(ln.to_dict()) for ln in full]
+    assert _decided(full).kills == _decided(saved).kills == {"Kason": 4, "Atom": 1}
+    # o aviso com folga de exatamente ULTIMA_HINT_MARGIN (0,033 + 0,033 + 0,034)
+    hint = [_line(tile, BANNER, kill={"Atom": x}) for tile, x in enumerate((0.383, 0.383, 0.384))]
+    ev = _round(base + hint)
+    assert ev.kills.kills == {"Kason": 4} and ev.kills.last_hint == ("Atom", BANNER)
+
+
 def test_at_most_the_kills_that_are_missing():
     """Duas linhas no banner: com 4 kills, só a de mais telas; com 3, as duas."""
     two = _banner_line(t=BANNER - 0.5) + _banner_line(tiles=range(4), t=BANNER + 1.0, kill={"Spiritz": 0.55})

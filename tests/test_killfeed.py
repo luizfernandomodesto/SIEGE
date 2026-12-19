@@ -1707,6 +1707,19 @@ def test_a_new_line_after_the_banner_counts_only_in_the_round_that_needs_the_las
     assert kills(four + new + gmz).kills == {"Kason": 4, "Atom": 1}                       # no máximo as que faltam
 
 
+def test_a_new_line_after_the_banner_is_not_counted_twice_with_its_late_copy():
+    """R4 + LATE: a linha nova do Atom na fileira de baixo nas telas 0 a 2 e a mesma linha achada de novo, já
+    subida (LATE), nas telas 3 e 4, 2 a 2,5 s depois. A kill conta uma vez só: com a do LATE no round, ele já não
+    precisa da última kill (``_needs_last_kill``). A 0.17.34 em montagem dava Atom 2 (revisão de 19/12)."""
+    three = [_line(tile, 200.0 + 10.0 * i, killer="Kason") for i in range(3) for tile in range(3)]
+    for lag in (2.0, 2.5):
+        new = [_line(tile, 302.0, killer="Atom") for tile in range(3)]
+        old = [_row(_line(tile, 302.0 + lag, killer="Atom"), 1) for tile in (3, 4)]
+        rk = _decided(three + new + old, [(1, 300.0, "W")])
+        assert rk.kills == {"Kason": 3, "Atom": 1}, lag
+        assert [e.who for e in rk.events if e.t > 290] == ["Atom"]
+
+
 def test_a_new_line_after_the_banner_in_a_real_round():
     """R4, SSG 6/16 pt 2 Bank r10 (banner 2037; ganho por eliminação, a 0.17.33 dava GMZ 1, Kason 1): a última kill,
     "SpiriTz.100T -> Gity.SSG" nos recortes das telas 10, 12 e 13, nasce 2 s depois do banner na fileira de baixo e

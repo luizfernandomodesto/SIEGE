@@ -376,7 +376,8 @@ LINE_SPOKE = 2
 # linha de evento contado e sem mensagem do jogo, é votada com o fundo de cada tela (``_banner_candidates``):
 # em cada tela que a viu ULTIMA_SEEN quadros, a nota de cada nome como quem matou menos a mediana da nota do
 # mesmo nome nas linhas daquela tela na live (cada perfil de moldes tem um nome que "acende" em qualquer
-# linha); a soma nas telas. O 1º vale se passa o 2º por mais de ULTIMA_MARGIN e é o maior em ULTIMA_LEAD_TILES
+# linha); a soma nas telas, com as notas de 3 casas da leitura gravada (a análise e a refação dão o mesmo), e a
+# folga arredondada em 6 casas. O 1º vale se passa o 2º por ULTIMA_MARGIN ou mais e é o maior em ULTIMA_LEAD_TILES
 # telas; não vale se ele morreu antes da linha (ULTIMA_DEAD_S), se tem kill (evento, contado ou não) a até
 # ULTIMA_OWN_KILL_S dela (a mesma linha vista atrasada noutra tela: SSG 6/16 pt 2 Bank r3, a tela 12 atrasa
 # ~2,5 s), nem se a maioria das telas lê nome nosso como vítima nela (ULTIMA_VICTIM, palavra inteira); no
@@ -405,8 +406,8 @@ ULTIMA_VICTIM = (VICTIM_WEAK, VICTIM_WEAK_MARGIN)
 # Atom, SSG 6/16 pt 2 Bank r10 e Border r1 o Spiritz, conferidas nos recortes).
 LATE_NEW_S = 4.5
 # O aviso do round ganho por eliminação com 4 kills que ficou com 4 (``round_doubts``): "provável X às m:ss" quando a
-# linha do banner tem candidata (``_banner_candidates``) que passa nas guardas com folga acima desta, abaixo da
-# ULTIMA_MARGIN (senão já valia). No censo (19/12), com folga > 0,10 na linha do banner o nome bateu em todas as
+# linha do banner tem candidata (``_banner_candidates``) que passa nas guardas com folga desta para cima, abaixo
+# da ULTIMA_MARGIN (senão já valia). No censo (19/12), com folga > 0,10 na linha do banner o nome bateu em todas as
 # conferidas; fora do banner, ou nos rounds com 3 kills ou menos, o voto frouxo erra mais e o aviso fica sem nome.
 ULTIMA_HINT_MARGIN = 0.10
 
@@ -2841,12 +2842,14 @@ def _fresh_late_events(evs: list[FeedEvent], windows: list[tuple]) -> dict[int, 
 def _needs_last_kill(ev, rk: RoundKills) -> bool:
     """O round ainda precisa da última kill (ÚLTIMA-F e R4)? Ganho por eliminação (``_by_elimination``), com menos de
     ``ROUND_KILLS`` kills e nenhuma kill contada de ULTIMA_BEFORE_S antes do banner até ULTIMA_AFTER_S depois dele
-    (a última kill nasce com o banner: com ela lida, a que falta é de antes)."""
+    (a última kill nasce com o banner: com ela lida, a que falta é de antes), nem kill do LATE (a linha velha
+    achada de novo depois do banner: pode ser a mesma kill da linha do banner, vista atrasada numa tela)."""
     result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
     if result != WIN or sum(rk.kills.values()) >= ROUND_KILLS or not _by_elimination(ev):
         return False
     tb = ev.t_start
-    return not any(e.kind == "kill" and tb - ULTIMA_BEFORE_S <= e.t <= tb + ULTIMA_AFTER_S for e in rk.events)
+    return not any(e.kind == "kill" and (e.late or tb - ULTIMA_BEFORE_S <= e.t <= tb + ULTIMA_AFTER_S)
+                   for e in rk.events)
 
 
 def _alive_at(rk: RoundKills, who: str, t: float) -> bool:
@@ -2885,8 +2888,10 @@ class _BannerLines:
         self._base: dict[int, np.ndarray] = {}
 
     def scores(self, ln: Line) -> tuple:
+        # as notas com 3 casas, como ficam gravadas na leitura (``Line.to_dict``): a análise e a refação votam
+        # com os mesmos números
         if id(ln) not in self._scores:
-            self._scores[id(ln)] = _line_scores(ln, self.owners.get(ln.tile))
+            self._scores[id(ln)] = _line_scores(Line.from_dict(ln.to_dict()), self.owners.get(ln.tile))
         return self._scores[id(ln)]
 
     def base(self, tile: int) -> np.ndarray:
@@ -2945,7 +2950,7 @@ def _banner_candidates(ev, rk: RoundKills, start: float, banner: _BannerLines, e
         total = lift.sum(axis=0)
         order = np.argsort(-total)
         who = NAMES[int(order[0])]
-        margin = float(total[order[0]] - total[order[1]])
+        margin = round(float(total[order[0]] - total[order[1]]), 6)      # sem o resto do ponto flutuante
         leads = int((lift.argmax(axis=1) == order[0]).sum())
         victim = sum(_reads_victim(*banner.scores(ln)[:2]) for ln in voters)
         why = []
@@ -2959,7 +2964,7 @@ def _banner_candidates(ev, rk: RoundKills, start: float, banner: _BannerLines, e
             why.append("kill perto")
         out.append({"t": c["t"], "tiles": len(c["tiles"]), "seen": max(ln.seen for ln in c["lines"]), "who": who,
                     "margin": margin, "leads": leads, "guards": not why,
-                    "why": "folga" if margin <= ULTIMA_MARGIN else (why[0] if why else None), "lines": c["lines"]})
+                    "why": "folga" if margin < ULTIMA_MARGIN else (why[0] if why else None), "lines": c["lines"]})
     return out
 
 
@@ -2987,9 +2992,9 @@ def _last_kills(ev, rk: RoundKills, start: float, banner: _BannerLines, evs: lis
 
 def _last_hint(ev, rk: RoundKills, start: float, banner: _BannerLines, evs: list[FeedEvent]) -> tuple | None:
     """O aviso (``RoundKills.last_hint``): a candidata do banner (``_banner_candidates``) que passa nas guardas com a
-    maior folga acima de ULTIMA_HINT_MARGIN: (jogador, hora); None sem ela. Não mexe nos kills."""
+    maior folga, de ULTIMA_HINT_MARGIN para cima: (jogador, hora); None sem ela. Não mexe nos kills."""
     best = max((c for c in _banner_candidates(ev, rk, start, banner, evs)
-                if c["guards"] and c["margin"] > ULTIMA_HINT_MARGIN), key=lambda c: c["margin"], default=None)
+                if c["guards"] and c["margin"] >= ULTIMA_HINT_MARGIN), key=lambda c: c["margin"], default=None)
     return None if best is None else (best["who"], best["t"])
 
 
