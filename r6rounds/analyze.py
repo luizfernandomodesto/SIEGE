@@ -658,7 +658,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import donocard, feedalt, feedmsg, replaycard, tabkd
+    from . import donocard, feedalt, feedcor, feedmsg, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -742,6 +742,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         if alt is not None:
             data[feedalt.KEY] = alt
             feedalt.attach(lines, alt)
+        # a regra das cores (feedcor): nome nosso lido numa caixinha da cor do adversário daquela tela não vale
+        colors = feedcor.color_vetoes(data, crops)
+        if colors is not None:
+            data[feedcor.KEY] = colors
+            feedcor.attach(lines, colors)
         decide(maps, lines, data["objetivo"], data["desarme"], data["dono"],
                prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
                messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]))
@@ -757,6 +762,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             log(f"  Kill feed: {feedmsg.summary(messages)}")
         if alt is not None and any(v["usa"] for v in alt["telas"].values()):
             log(f"  Kill feed: {feedalt.summary(alt)}")
+        if colors is not None:
+            log(f"  Kill feed: {feedcor.summary(colors)}")
         if "dono_card" in data:
             log(f"  Dono das telas pelo card da escolha de operador: {donocard.summary(search.cards)}")
         silent = silent_players(maps)

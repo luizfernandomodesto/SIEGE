@@ -256,11 +256,15 @@ def replay(data: dict) -> list[MatchMap]:
             # "mensagens" (as linhas que são mensagem do jogo, "X has found the bombs": feedmsg), a
             # partir da 0.17.27: não viram kill nem morte
             # "segunda_leitura" (a segunda leitura dos nomes nos recortes, feedalt), a partir da 0.17.35
+            # "cores_dos_nomes" (a regra das cores: nome nosso na caixinha da cor do adversário, feedcor), a partir
+            # da 0.17.36
             from .feedalt import KEY as ALT_KEY, attach
+            from .feedcor import KEY as COR_KEY, attach as color_attach
             from .feedmsg import indices
             from .killfeed import tile_profiles
 
-            decide(maps, attach(from_readings(kills), kills.get(ALT_KEY)), kills.get("objetivo"),
+            decide(maps, color_attach(attach(from_readings(kills), kills.get(ALT_KEY)), kills.get(COR_KEY)),
+                   kills.get("objetivo"),
                    kills.get("desarme"), kills.get("dono"), prompts=kills.get("plant_aviso"),
                    cards=kills.get("dono_card"), presence=kills.get("presenca"),
                    messages=indices(kills.get("mensagens")), profiles=tile_profiles(kills.get("telas")))
