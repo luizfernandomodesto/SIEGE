@@ -56,10 +56,14 @@ def _banner_line(tiles=range(3), t=BANNER, kill=None, n=11, **kw):
     return [_line(tile, t, n=n, kill=kill or {"Atom": 0.55}, **kw) for tile in tiles]
 
 
-def _decided(lines_, result="W", cause="kills", messages=None):
+def _round(lines_, result="W", cause="kills", messages=None):
     ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result=result, how="", confidence=1.0, cause=cause)
     KF.decide([MatchMap(1, [ev], name="Bank")], lines_, messages=messages)
-    return ev.kills
+    return ev
+
+
+def _decided(lines_, result="W", cause="kills", messages=None):
+    return _round(lines_, result, cause, messages).kills
 
 
 def test_the_last_kill_at_the_banner_counts_by_the_vote_against_the_background():
@@ -184,3 +188,23 @@ def test_the_tail_case_stays_without_the_last_kill():
     rk = _real("outlast_6_4_consulate_r12")
     assert rk.kills == {"Hotancold": 1}
     assert not any(e.last for e in rk.events)
+
+
+def test_the_warning_names_the_likely_last_kill_below_the_margin():
+    """O aviso: no round ganho por eliminação com 4 kills que ficou com 4, a linha do banner com candidata que passa
+    nas guardas e folga acima de ULTIMA_HINT_MARGIN (0,10), abaixo da ULTIMA_MARGIN (0,15), põe "provável X às m:ss"
+    na dúvida do round (a coluna "Conferir kills"), sem mexer nos kills."""
+    base = _background() + _four_kills()
+    ev = _round(base + _banner_line(kill={"Atom": 0.39}))           # Atom 0,04 acima do fundo em 3 telas: 0,12
+    assert ev.kills.kills == {"Kason": 4} and ev.kills.last_hint == ("Atom", BANNER)
+    assert KF.round_doubts(ev) == ["round ganho por eliminação com 4 kills (falta 1; provável Atom às 5:00)"]
+    # outra soma a conferir (a do TAB): o nome é da linha do banner com as 4 kills lidas, fica fora
+    assert KF.round_doubts(ev, 3) == ["round ganho por eliminação com 3 kills (faltam 2)"]
+    ev = _round(base + _banner_line(kill={"Atom": 0.38}))           # 0,09: sem nome
+    assert ev.kills.last_hint is None and KF.round_doubts(ev) == ["round ganho por eliminação com 4 kills (falta 1)"]
+    dead = [_line(tile, 250.0, victim={"Atom": 0.92}) for tile in range(3)]                   # já morto: sem nome
+    assert _round(base + dead + _banner_line(kill={"Atom": 0.39})).kills.last_hint is None
+    ev = _round(_background() + _four_kills(n=3) + _banner_line(kill={"Atom": 0.39}))         # 3 kills: sem nome
+    assert ev.kills.last_hint is None and KF.round_doubts(ev) == ["round ganho por eliminação com 3 kills (faltam 2)"]
+    ev = _round(base + _banner_line(kill={"Atom": 0.39}), cause=OBJECTIVE)                     # fora do portão
+    assert ev.kills.last_hint is None and KF.round_doubts(ev) == []

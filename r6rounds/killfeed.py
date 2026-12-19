@@ -404,6 +404,11 @@ ULTIMA_VICTIM = (VICTIM_WEAK, VICTIM_WEAK_MARGIN)
 # censo, 7 kills assim nascidas 1 a 4,5 s depois do banner, 6 delas a última que faltava (Tryout 5/5 Labs r7 o
 # Atom, SSG 6/16 pt 2 Bank r10 e Border r1 o Spiritz, conferidas nos recortes).
 LATE_NEW_S = 4.5
+# O aviso do round ganho por eliminação com 4 kills que ficou com 4 (``round_doubts``): "provável X às m:ss" quando a
+# linha do banner tem candidata (``_banner_candidates``) que passa nas guardas com folga acima desta, abaixo da
+# ULTIMA_MARGIN (senão já valia). No censo (19/12), com folga > 0,10 na linha do banner o nome bateu em todas as
+# conferidas; fora do banner, ou nos rounds com 3 kills ou menos, o voto frouxo erra mais e o aviso fica sem nome.
+ULTIMA_HINT_MARGIN = 0.10
 
 
 # ---------------------------------------------------------------- moldes
@@ -2387,6 +2392,9 @@ class RoundKills:
     # outro, ``feedocr.their_teamkills``), antes da 1ª linha com um dos nossos: a hora dela. O
     # primeiro duelo continua o da 1ª linha com um dos nossos (``their_teamkill_notes``); None se não
     their_teamkill: float | None = None
+    # grade: o round ganho por eliminação ficou com 4 kills e a linha do banner tem candidata a última kill abaixo da
+    # folga da ÚLTIMA-F (``_last_hint``): (jogador, hora), para o aviso de ``round_doubts``; None se não
+    last_hint: tuple | None = None
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -2541,7 +2549,9 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
         de dezembro, nenhum dos 202 rounds com os kills certos caía aqui, e 14 dos 26 errados
         sim. Quando o vídeo mostra as mortes deles sem kill nossa (``unkilled_deaths``: o TAB do
         round com os 5 adversários mortos e menos de 5 eliminações nossas) e elas completam os
-        5, a conta fecha: não é "falta", é o aviso de ``round_notes``;
+        5, a conta fecha: não é "falta", é o aviso de ``round_notes``. Com 4 kills e a linha do banner
+        com candidata a última kill abaixo da folga da ÚLTIMA-F (``RoundKills.last_hint``, na grade), o
+        aviso diz quem é a provável e quando ("provável X às m:ss");
       - round perdido por eliminação com 5 kills nossas: sobrou kill.
 
     Vale a causa firme do placar (``cause.for_decision``) e o resultado que o vídeo mostrou (no
@@ -2573,10 +2583,21 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
             seen = (f"; o TAB mostra {unkilled} morte{'s' if unkilled != 1 else ''} deles sem kill nossa"
                     if unkilled else "")
             out.append(f"round ganho por eliminação com {total} kill{'s' if total != 1 else ''} "
-                       f"(falta{'m' if missing != 1 else ''} {missing}{seen})")
+                       f"(falta{'m' if missing != 1 else ''} {missing}{seen}{_hint_text(rk, total, missing)})")
     if eliminated and result == LOSS and total >= ROUND_KILLS:
         out.append(f"round perdido por eliminação com {total} kills do time")
     return out
+
+
+def _hint_text(rk: RoundKills, total: int, missing: int) -> str:
+    """O "provável X às m:ss" do aviso de falta de kill (``RoundKills.last_hint``): só com a soma lida de 4 kills e
+    1 faltando; "" no resto."""
+    hint = rk.last_hint
+    if hint is None or missing != 1 or total != ROUND_KILLS - 1 or total != sum(rk.kills.values()):
+        return ""
+    from .video import format_time
+
+    return f"; provável {hint[0]} às {format_time(hint[1])}"
 
 
 def round_windows(maps) -> list[tuple[object, float, float]]:
@@ -2964,6 +2985,14 @@ def _last_kills(ev, rk: RoundKills, start: float, banner: _BannerLines, evs: lis
     return len(added)
 
 
+def _last_hint(ev, rk: RoundKills, start: float, banner: _BannerLines, evs: list[FeedEvent]) -> tuple | None:
+    """O aviso (``RoundKills.last_hint``): a candidata do banner (``_banner_candidates``) que passa nas guardas com a
+    maior folga acima de ULTIMA_HINT_MARGIN: (jogador, hora); None sem ela. Não mexe nos kills."""
+    best = max((c for c in _banner_candidates(ev, rk, start, banner, evs)
+                if c["guards"] and c["margin"] > ULTIMA_HINT_MARGIN), key=lambda c: c["margin"], default=None)
+    return None if best is None else (best["who"], best["t"])
+
+
 def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
     """Round perdido: (o motivo de eliminação lido no banner, a mira do placar, plant nosso que
     eles desativaram). O ícone do round na linha do tempo do placar (``cause.wiped_out``): com a
@@ -3143,6 +3172,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
             # sem ela, a linha do banner pelo voto com fundo (ÚLTIMA-F); nenhuma das duas é o primeiro duelo
             if _fresh_kills(rk, fresh.get(id(ev), [])) or _last_kills(ev, rk, start, banner, evs):
                 rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+            elif sum(rk.kills.values()) == ROUND_KILLS - 1:
+                rk.last_hint = _last_hint(ev, rk, start, banner, evs)
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
         theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
