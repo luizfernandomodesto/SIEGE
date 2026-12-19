@@ -1451,6 +1451,15 @@ def test_analysis_set_names(tmp_path):
     assert set_name_problem("CON", root) and set_name_problem("", root)
 
 
+def test_set_name_from_the_spreadsheet_file():
+    """0.17.37: o nome do conjunto que vem da planilha importada é o nome do arquivo sem a extensão."""
+    from r6rounds.job import set_name_from_file
+
+    assert set_name_from_file(r"C:\Users\x\Downloads\kills_0.17.36.xlsx") == "kills_0.17.36"
+    assert set_name_from_file("/tmp/maijun parte 2.csv") == "maijun parte 2"
+    assert set_name_from_file("CON.xlsx") is None and set_name_from_file("lista..xlsx") is None
+
+
 def test_combined_sheet_of_a_set_and_of_everything(tmp_path):
     from r6rounds.report import combined_rows, write_outputs
     from r6rounds.video import VideoSource

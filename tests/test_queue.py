@@ -261,6 +261,42 @@ def test_analysis_takes_its_place_when_it_finishes(tmp_path, monkeypatch):
     assert (out[1].parent.name, out[0].parent.name) == ("junho_parte_1", "junho_parte_2")
 
 
+def test_imported_spreadsheet_names_an_unnamed_set(tmp_path, monkeypatch):
+    """0.17.37 (pedido do analista): com o nome do conjunto em branco, importar a planilha dá a ele
+    o nome da planilha; um nome já digitado não muda, nem uma planilha sem vídeo novo dá nome."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui, links
+
+    sheet = {"path": str(tmp_path / "kills_0.17.36.xlsx")}
+    monkeypatch.setattr(gui.filedialog, "askopenfilename", lambda **kw: sheet["path"])
+    found = {"links": ["https://www.youtube.com/watch?v=R0n8p_I5tDg&t=132s"]}
+    monkeypatch.setattr(links, "read_links", lambda path: list(found["links"]))
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda *a, **kw: None)
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        app.import_spreadsheet()
+        assert app.set_name.get() == "kills_0.17.36"
+        assert [r.link.get() for r in app.rows if r.link.get()] == found["links"]
+        sheet["path"] = str(tmp_path / "outra.xlsx")
+        found["links"] = ["https://www.youtube.com/watch?v=rGBGqzgLtwk&t=240s"]
+        app.import_spreadsheet()                                # nome já preenchido: fica
+        assert app.set_name.get() == "kills_0.17.36"
+        app.set_name.set("  ")
+        app.import_spreadsheet()                                # só vídeo repetido: nada novo, sem nome
+        assert app.set_name.get().strip() == ""
+        found["links"] = ["https://www.youtube.com/watch?v=HzjGjaDu5eA&t=92s"]
+        app.import_spreadsheet()
+        assert app.set_name.get() == "outra"
+    finally:
+        root.destroy()
+
+
 def test_window_needs_a_set_name_and_sends_videos_to_parts_of_four(tmp_path, monkeypatch):
     """Sem nome de conjunto a fila não começa; com ele, os vídeos saem em subpastas de 4 em 4
     (na ordem em que ficam prontos), cada uma avisada no log e com uma cópia do registro.txt."""

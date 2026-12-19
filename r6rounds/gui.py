@@ -671,7 +671,11 @@ class App:
         self._show_answers()
 
     def import_spreadsheet(self) -> None:
-        """Puxa os links de uma planilha (um vídeo por linha) para a fila, sem repetir vídeo."""
+        """Puxa os links de uma planilha (um vídeo por linha) para a fila, sem repetir vídeo.
+
+        Com o nome do conjunto em branco, ele passa a ser o nome da planilha (pedido do
+        analista, 0.17.37); um nome já digitado nunca é trocado."""
+        from .job import set_name_from_file
         from .links import SPREADSHEET_TYPES, read_links, remove_duplicates, youtube_id
 
         path = filedialog.askopenfilename(title="Planilha com os links dos vídeos", filetypes=SPREADSHEET_TYPES)
@@ -703,6 +707,10 @@ class App:
         if repeated:
             message += (f" {len(repeated)} link(s) repetido(s) ignorado(s) (o mesmo vídeo já estava na fila "
                         "ou aparecia de novo na planilha, só com outro horário).")
+        name = set_name_from_file(path) if new and not self.set_name.get().strip() else None
+        if name:
+            self.set_name.set(name)
+            message += f" Nome do conjunto: \"{name}\" (o nome da planilha)."
         self.status.set(message)
         self.log(f"Planilha {Path(path).name}: {message}")
         if repeated or not new:

@@ -1,5 +1,11 @@
 ## Novidades nesta versão
 
+- **Nome do conjunto pela planilha (pedido seu).** Com o campo "Nome do conjunto" em branco, "Importar planilha..." preenche o nome com o nome do arquivo da planilha, sem a extensão ("kills_0.17.36.xlsx" vira "kills_0.17.36").
+- Um nome já digitado nunca é trocado, e você pode mudar o nome preenchido antes de começar a fila. Se já existir um conjunto com esse nome, o programa avisa ao começar, como num nome digitado.
+- Nada muda na análise: os resultados são os mesmos da 0.17.36.
+
+### Versão 0.17.36
+
 - **Kills na grade: regra das cores (ideia sua).** Numa tela, o nosso time e o adversário têm sempre cores diferentes na caixinha atrás do nick. Um nome nosso lido numa caixinha da cor do adversário é o nick de um adversário parecido com o nosso, e deixa de contar.
 - A caixinha é semitransparente: com uma parede verde atrás, a roxa do nosso time fica parecida com a verde-amarela do adversário. Por isso o programa compara as duas caixinhas da mesma linha (o mesmo fundo atrás) com a diferença entre as cores dos times naquela tela, medida nas linhas que ele lê com segurança.
 - A tela só usa a regra quando as cores dos dois times estão bem separadas, e só valem os recortes da linha embaixo do feed (o de uma fileira acima é pego com o feed rolando, com metade de cada linha).
@@ -18,7 +24,7 @@
 - Da 0.17.35, nos conjuntos novos: Tryout 5F 5/7 Fortress r5 e Packer 6/5 Border r6 passam a 6 kills. A kill nova é verdadeira nos dois; a que sobra já vinha da 0.17.34: no Tryout, a do Atom contada duas vezes (a linha volta quando some a mensagem "has found the bombs"); no Packer, a do Hotancold lida também como do GMZ.
 - Nas lives já rodadas, o resultado só muda rodando o vídeo de novo.
 
-### Versão 0.17.35 (não foi publicada: sai junto com esta)
+### Versão 0.17.35 (não foi publicada: saiu junto com a 0.17.36)
 
 - **Kills na grade: segunda leitura dos nomes.** Nas telas em que os moldes de sempre leem pouco (lives de maio com a caixa escura atrás da linha, lives de junho borradas, telas de outro tamanho, nick com outra tag como "Kason.SSG"), o programa relê os nomes nos recortes das linhas, com os moldes inteiros no tamanho que a própria live mostra.
 - A troca é tela por tela e só onde a segunda leitura lê bem mais que a de sempre e lê bem a tela; nas outras telas fica tudo como antes. O nick com outra tag é aprendido do próprio vídeo, só de linhas em que quem matou não é um dos nossos.

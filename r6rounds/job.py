@@ -28,12 +28,8 @@ _BAD_NAME_CHARS = '<>:"/\\|?*'
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
 
-def set_name_problem(name: str, results_root: Path, claimed: str | None = None) -> str | None:
-    """Por que esse nome de conjunto não serve (None = serve).
-
-    Nome repetido não é aceito (sem diferença entre maiúsculas e minúsculas, como
-    no Windows), a não ser o conjunto que esta sessão do programa já está usando."""
-    name = name.strip()
+def _set_name_form_problem(name: str) -> str | None:
+    """Por que esse nome não serve como pasta no Windows (None = serve)."""
     if not name:
         return "Dê um nome para o conjunto."
     bad = sorted({ch for ch in name if ch in _BAD_NAME_CHARS or ord(ch) < 32})
@@ -41,12 +37,34 @@ def set_name_problem(name: str, results_root: Path, claimed: str | None = None) 
         return f"O nome não pode ter estes caracteres: {' '.join(bad)}"
     if name.endswith(".") or name.split(".")[0].upper() in _RESERVED or name in (".", ".."):
         return "Esse nome não pode ser usado como pasta no Windows. Escolha outro."
+    return None
+
+
+def set_name_problem(name: str, results_root: Path, claimed: str | None = None) -> str | None:
+    """Por que esse nome de conjunto não serve (None = serve).
+
+    Nome repetido não é aceito (sem diferença entre maiúsculas e minúsculas, como
+    no Windows), a não ser o conjunto que esta sessão do programa já está usando."""
+    name = name.strip()
+    problem = _set_name_form_problem(name)
+    if problem:
+        return problem
     if claimed and claimed.casefold() == name.casefold():
         return None
     if results_root.is_dir() and any(p.is_dir() and p.name.casefold() == name.casefold()
                                      for p in results_root.iterdir()):
         return f"Já existe um conjunto chamado \"{name}\" em {results_root}. Escolha outro nome."
     return None
+
+
+def set_name_from_file(path: str | Path) -> str | None:
+    """O nome do conjunto tirado do nome de um arquivo (a planilha importada na fila), sem a
+    extensão; None se esse nome não serve como pasta (pedido do analista, 0.17.37).
+
+    Não olha se já existe um conjunto com esse nome: isso é conferido ao começar a fila,
+    como num nome digitado."""
+    name = Path(str(path).replace("\\", "/").rsplit("/", 1)[-1]).stem.strip()   # (caminho do Windows também)
+    return None if _set_name_form_problem(name) else name
 
 
 def default_videos_dir() -> Path:
