@@ -183,3 +183,36 @@ def test_add_to_readings():
     FC.add_to_readings(bare, None)
     assert FC.KEY not in bare["kills"]
     assert "1 linha(s)" in FC.summary(kills[FC.KEY])
+
+
+def _weak(tile, birth, victim=None, killer=None, note=0.65):
+    """Uma linha sem rótulo, lida com ``victim`` e ``killer`` só acima do mínimo do voto fraco do consenso."""
+    names = [(note if n == victim else 0.30, n == victim, note if n == killer else 0.20, n == killer) for n in N]
+    obs = [KF.Obs(birth + 0.5 * k, 0, list(names), (0.0, False, 0.0, False)) for k in range(4)]
+    return KF.Line(tile, birth, 4, obs)
+
+
+def test_consenso_empatado_sem_o_voto_da_linha_que_perdeu_o_rotulo():
+    # 3 telas votam fraco "Hotancold morreu"; 3 votam "GMZ morreu", uma delas a linha que a regra das cores deixou sem
+    # rótulo: o empate fica sem ela, e a morte do Hotancold vale
+    lines = [_weak(t, 100.0 + 0.1 * t, victim="Hotancold") for t in range(3)]
+    lines += [_weak(t, 100.0 + 0.1 * t, victim="GMZ") for t in range(3, 6)]
+    labeled = [(ln, None, None) for ln in lines]
+    assert [k for _, k, _ in KF._by_consensus(labeled, {})] == [None] * 6
+    lines[5].color_off = True
+    keys = [k for _, k, _ in KF._by_consensus(labeled, {})]
+    assert keys == [("morte", "Hotancold")] * 3 + [None] * 3
+    # sem empate, a linha vota como as outras
+    labeled = [(ln, None, None) for ln in lines[3:]]
+    assert [k for _, k, _ in KF._by_consensus(labeled, {})] == [("morte", "GMZ")] * 3
+
+
+def test_linha_que_perde_o_rotulo_fica_marcada():
+    # a linha "Atom matou Spiritz" que fica neutra (outra tela lê o Kason) perdeu o rótulo: ``color_off``; a da tela 1 e
+    # a linha em que só a vítima sai (fica a kill do GMZ) não
+    spec = _sure() + [(0, 200.0, "Atom", OURS, "Spiritz", THEIRS, 0), (1, 200.0, "Kason", OURS, None, THEIRS, 0),
+                      (0, 300.0, "GMZ", OURS, "Atom", THEIRS, 0)]
+    kills, crops = _live(spec)
+    lines = FC.attach(KF.from_readings(kills), FC.color_vetoes(kills, crops))
+    assert [ln.color_off for ln in lines[-3:]] == [True, False, False]
+    assert not any(ln.color_off for ln in lines[:-3])

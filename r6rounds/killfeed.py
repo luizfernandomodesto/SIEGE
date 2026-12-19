@@ -686,6 +686,9 @@ class Line:
     # a segunda leitura dos nomes (``feedalt``): as observações recortadas relidas com os moldes
     # inteiros na escala da live, só nas telas em que eles leem bem mais que os do perfil
     alt: list[Obs] | None = field(default=None, repr=False, compare=False)
+    # a regra das cores (``feedcor``) tirou o rótulo da linha (o nome lido era o nick do adversário): no empate do
+    # consenso das telas, o voto fraco dela sai da conta (``_by_consensus``)
+    color_off: bool = field(default=False, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -2065,21 +2068,36 @@ def _by_consensus(labeled: list[tuple], owners: dict[int, str],
     """Linhas sem rótulo que nasceram junto: o rótulo que aparece em ``CONSENSUS_TILES`` telas ou
     mais (contando as linhas já rotuladas e as notas fracas das outras, ``_weak_labels``, menos as
     de ``skip``: a kill de quem fez fogo amigo, ``_teamkills``), sem empate com outro, vale para
-    as linhas sem rótulo que o mostram."""
+    as linhas sem rótulo que o mostram.
+
+    No empate, os votos fracos das linhas que a regra das cores deixou sem rótulo (``Line.color_off``) saem da conta:
+    com o rótulo, elas votavam nele, e o voto novo delas não desfaz o consenso de antes (SSG 6/16 parte 2 Bank r9: a
+    linha da morte do GMZ, lida "Kason matou", passava a votar "GMZ morreu" e empatava com a morte do Hotancold, o 1º
+    duelo). Sem a regra das cores, nenhuma linha é ``color_off`` e nada muda."""
     out = list(labeled)
-    for c in _born_together(labeled):
+
+    def tally(c: list[int], off: bool) -> list:
         support: dict[tuple[str, str], dict[int, tuple[int, tuple]]] = {}
         for i in c:
             ln, key, q = labeled[i]
             if key is not None:
                 support.setdefault(key, {})[ln.tile] = (i, q)
                 continue
+            if off and ln.color_off:
+                continue
             for weak, wq in _weak_labels(ln, owners.get(ln.tile)):
                 if (i, weak) not in skip:
                     support.setdefault(weak, {}).setdefault(ln.tile, (i, wq))
-        ranked = sorted(support.items(), key=lambda kv: len(kv[1]), reverse=True)
-        if (not ranked or len(ranked[0][1]) < CONSENSUS_TILES
-                or (len(ranked) > 1 and len(ranked[1][1]) == len(ranked[0][1]))):
+        return sorted(support.items(), key=lambda kv: len(kv[1]), reverse=True)
+
+    def tied(ranked: list) -> bool:
+        return len(ranked) > 1 and len(ranked[1][1]) == len(ranked[0][1])
+
+    for c in _born_together(labeled):
+        ranked = tally(c, False)
+        if ranked and tied(ranked) and any(labeled[i][0].color_off for i in c):
+            ranked = tally(c, True)
+        if not ranked or len(ranked[0][1]) < CONSENSUS_TILES or tied(ranked):
             continue
         key, tiles = ranked[0]
         for i, q in tiles.values():

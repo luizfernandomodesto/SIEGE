@@ -222,12 +222,15 @@ def attach(lines: list[kf.Line], cv: dict | None) -> list[kf.Line]:
         return lines
     owners = kf.you_owners(lines)
     both: list[tuple[kf.Line, list, str]] = []
+    had: list[kf.Line] = []
     for i, bad in cv["linhas"].items():
         i = int(i)
         if not 0 <= i < len(lines):
             continue
         ln = lines[i]
         lv, lk = kf.label(ln, owners.get(ln.tile))[:2]
+        if lv is not None or lk is not None:
+            had.append(ln)
         if lv is not None and lk is not None and [lv, "v"] in bad:
             both.append((ln, bad, lk))
             continue
@@ -247,6 +250,10 @@ def attach(lines: list[kf.Line], cv: dict | None) -> list[kf.Line]:
                     if ov is None and ok_ is not None:
                         others.add(ok_)
             _apply(ln, bad if others <= {lk} else [[w, side] for w in kf.NAMES for side in SIDES])
+    # a linha que perdeu o rótulo: o voto fraco dela no consenso das telas não desempata (``killfeed._by_consensus``)
+    for ln in had:
+        if kf.label(ln, owners.get(ln.tile))[:2] == (None, None):
+            ln.color_off = True
     return lines
 
 
