@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **Kills na grade: segunda leitura dos nomes.** Nas telas em que os moldes de sempre leem pouco (lives de maio com a caixa escura atrás da linha, lives de junho borradas, telas de outro tamanho, nick com outra tag como "Kason.SSG"), o programa relê os nomes nos recortes das linhas, com os moldes inteiros no tamanho que a própria live mostra.
+- A troca é tela por tela e só onde a segunda leitura lê bem mais que a de sempre e lê bem a tela; nas outras telas fica tudo como antes. O nick com outra tag é aprendido do próprio vídeo, só de linhas em que quem matou não é um dos nossos.
+- Quando as duas leituras de uma linha discordam, vale a leitura inteira mais firme, nunca um pedaço de cada (Shopify 6/4 Bank r1: a kill do Spiritz volta). O nome que só a segunda leitura dá, sem ser leitura firme, perde para 2 telas que leem outra coisa (SSG 5/26 Kafe r10).
+- **Kills na grade: a mesma kill contada duas vezes pela linha achada de novo.** A linha velha que sobe no feed e é achada de novo junto com uma kill nova do mesmo jogador não conta como outra kill (Packer 5/24 Bank r6, CAG 12/4 Villa r8). Isso vale em toda live em grade, mesmo sem a segunda leitura.
+- **O resultado de um vídeo novo é exatamente o da conferência.** A análise agora decide com as notas como ficam gravadas (3 casas), as mesmas de quando as leituras são refeitas; antes, uma nota no limite podia sair diferente nos dois.
+- **Nos 35 lotes que você já rodou (comparados com a 0.17.34), treino:** células de Kills +39 certas e −3, Died +16 e −2, 1º duelo +60 e nenhuma pior; rounds de kills certos 476 → 496 de 607. W/L, placar, bans e objetivo iguais.
+- As 5 células de treino que saem de certas para erradas são todas do SSG 8/30 Chalet r4/r6, em que o gabarito da espelho do dia estava errado (você corrigiu em 19/12). Com o gabarito corrigido sobra 1: Spiritz morreu no r4, que a 0.17.34 acertava por acaso.
+- **Prova cega** (só medida, nada ajustado nela): células de Kills +40 e −3, Died +15, 1º duelo +13; rounds de kills certos 120 → 131 de 239. As 3 células que pioram estão em rounds que já estavam errados.
+- Nos rounds sem gabarito de kills, a regra da kill contada duas vezes tira 1 kill de alguns rounds antigos; 8 deles ficam sem aviso na coluna Conferir kills (lista no relatório).
+- Nas lives já rodadas, o resultado só muda rodando o vídeo de novo.
+
+### Versão 0.17.34
+
+
 - **Kills na grade: a última kill do round ganho por eliminação.** Ela aparece no feed junto com o banner do fim do round, e muitas vezes o nome de quem matou sai com nota baixa e quase igual nos 5 nomes. Nas lives de treino, 127 rounds ganhos por eliminação ficavam sem ela.
 - Agora, no round ganho por eliminação com menos de 5 kills e sem kill lida no banner, a linha que nasce com o banner (embaixo do feed, em 3 telas ou mais, vista 6 quadros ou mais) é votada.
 - O voto: em cada tela, a nota de cada nome menos a nota que esse nome costuma ter naquela tela, somada nas telas. A kill vale com o 1º nome pelo menos 0,15 à frente do 2º e na frente em 2 telas ou mais.

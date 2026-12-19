@@ -255,10 +255,12 @@ def replay(data: dict) -> list[MatchMap]:
             # (os quadros em que cada tela foi lida), da 0.17.15: sem eles, o dono de cada tela é o da live
             # "mensagens" (as linhas que são mensagem do jogo, "X has found the bombs": feedmsg), a
             # partir da 0.17.27: não viram kill nem morte
+            # "segunda_leitura" (a segunda leitura dos nomes nos recortes, feedalt), a partir da 0.17.35
+            from .feedalt import KEY as ALT_KEY, attach
             from .feedmsg import indices
             from .killfeed import tile_profiles
 
-            decide(maps, from_readings(kills), kills.get("objetivo"),
+            decide(maps, attach(from_readings(kills), kills.get(ALT_KEY)), kills.get("objetivo"),
                    kills.get("desarme"), kills.get("dono"), prompts=kills.get("plant_aviso"),
                    cards=kills.get("dono_card"), presence=kills.get("presenca"),
                    messages=indices(kills.get("mensagens")), profiles=tile_profiles(kills.get("telas")))

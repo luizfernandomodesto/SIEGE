@@ -367,6 +367,9 @@ LINE_RECALL = (0.60, 5)
 # o nome está na frente em pelo menos tantas telas das que viram a linha: numa tela só, era a interface
 # ("Empty slot", Shopify 6/4 Bank round 4) ou "X has found the bombs" (Packer 6/5 Border round 1).
 LINE_SPOKE = 2
+# Segunda leitura (``feedalt``): o rótulo só dela, sem ser leitura segura, perde para tantas telas com outro rótulo na
+# mesma linha física (``_alt_outvoted``)
+ALT_OUTVOTED = 2
 # ÚLTIMA-F (grade): a última kill do round ganho por eliminação nasce junto com o banner (nos rounds com as 5
 # kills lidas, 95% a ±0,5 s dele), mas o nome de quem matou costuma dar nota baixa e quase igual nos 5 moldes,
 # e o rótulo não sai. No round que ainda precisa dela (``_needs_last_kill``: ganho por eliminação, menos de
@@ -680,6 +683,9 @@ class Line:
     crop_at: list[tuple[int, float, int]] = field(default_factory=list, repr=False, compare=False)
     # cada recorte também em cores (``COLOR_SCALE`` do tamanho), na ordem de ``crops``; None sem cor
     colors: list = field(default_factory=list, repr=False, compare=False)
+    # a segunda leitura dos nomes (``feedalt``): as observações recortadas relidas com os moldes
+    # inteiros na escala da live, só nas telas em que eles leem bem mais que os do perfil
+    alt: list[Obs] | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -1761,8 +1767,114 @@ def _line_scores(ln: Line, you: str | None) -> tuple[list[float], list[float], l
             [float(x) for x in q[:, 1]], [float(x) for x in w[:, 1]])
 
 
+def _tile_scores(ln: Line, you: str | None) -> tuple[list[float], list[float], list[float], list[float]]:
+    """As notas da linha (``_line_scores``) na leitura que a tela usa: a segunda leitura (``Line.alt``, sem o 'YOU',
+    ``_alt_view``) nas telas que a ganharam (``feedalt``), a de sempre nas outras. Para a linha física
+    (``_line_support``): na tela da segunda leitura, as notas de sempre são as que leem mal (JJ 12/11 Labs round 2:
+    na tela 5 a kill do Atom de 3659 é Atom 0,59 x 0,48 na segunda e GMZ 0,65 na de sempre, e a tela, que agora lê
+    bem as kills do Atom, vetava a kill dele pela linha física)."""
+    return _line_scores(_alt_view(ln), None) if ln.alt else _line_scores(ln, you)
+
+
 def label(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tuple, tuple]:
-    """(vítima, quem matou, (nota, folga) da vítima, (nota, folga) de quem matou); None = nenhum do time."""
+    """(vítima, quem matou, (nota, folga) da vítima, (nota, folga) de quem matou); None = nenhum do time.
+
+    Com a segunda leitura (``Line.alt``, ``feedalt``), as duas viram um rótulo só: a segunda é lida sem o
+    'YOU' do dono da tela (``_alt_view``) e só vale com ``feedalt.ALT_MARGIN`` de folga; a que não diz nada
+    não conta; as duas juntas valem quando não se contradizem; e, se se contradizem (nomes diferentes no
+    mesmo papel, ou juntas fariam um TK que nenhuma das duas leu), vale a leitura inteira que passa mais da
+    nota exigida para o papel (VICTIM_MIN para a vítima, KILLER_MIN para quem matou; empate: a segunda).
+    O rótulo só da segunda que não é leitura segura ainda pode perder para as outras telas (``_alt_outvoted``,
+    em ``events``)."""
+    base = _label_one(ln, you)
+    if not ln.alt:
+        return base
+    from .feedalt import ALT_MARGIN
+
+    av, ak, avq, akq = _label_one(_alt_view(ln), None)
+    # a folga é a diferença de duas médias de notas de 3 casas: arredondada, 0,05 em decimal vale 0,05 (no ponto
+    # flutuante, 0,80 - 0,75 passava e 0,83 - 0,78 = 0,04999999999999993 não)
+    if av is not None and round(avq[1], 6) < ALT_MARGIN:
+        av = None
+    if ak is not None and round(akq[1], 6) < ALT_MARGIN:
+        ak = None
+    bv, bk, bvq, bkq = base
+    if av is None and ak is None:
+        return base
+    if bv is None and bk is None:
+        return av, ak, avq, akq
+    clash = (bv is not None and av is not None and bv != av) or (bk is not None and ak is not None and bk != ak)
+    v = bv if bv is not None else av
+    k = bk if bk is not None else ak
+    new_pair = (v is not None and k is not None and not (bv is not None and bk is not None)
+                and not (av is not None and ak is not None))
+    if clash or new_pair:
+        def above(pairs):
+            return max(q[0] - (VICTIM_MIN if role == "v" else KILLER_MIN) for role, x, q in pairs if x is not None)
+
+        if above((("v", av, avq), ("k", ak, akq))) >= above((("v", bv, bvq), ("k", bk, bkq))):
+            return av, ak, avq, akq
+        return base
+    return v, k, (bvq if bv is not None else avq), (bkq if bk is not None else akq)
+
+
+def _key_of(victim: str | None, killer: str | None) -> tuple[str, str] | None:
+    """O rótulo da linha (como em ``events``): morte nossa se a vítima é nossa, senão kill de quem matou."""
+    return ("morte", victim) if victim is not None else ("kill", killer) if killer is not None else None
+
+
+def _alt_outvoted(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, str], keep: set[int] = frozenset()) -> None:
+    """O rótulo que só a segunda leitura deu (``Line.alt``: a leitura de sempre, ``_label_one``, dá outro ou nenhum),
+    sem ser uma leitura segura (``feedalt.SURE_*``: nota e folga com que ela escolhe a escala), perde para o das
+    outras telas na mesma linha física do feed (nascidas na mesma posição a até LINE_GAP_S, a mais perto em cada
+    tela): se outro rótulo está em ``ALT_OUTVOTED`` telas ou mais e em mais telas que o dela, a linha fica com a
+    leitura de sempre (e o consenso, ``_by_consensus``, decide se ela não diz nada). SSG 5/26 Kafe round 10: a
+    segunda leitura da tela 6 lia "Gilty.SSG -> Atom.100T" como kill do GMZ, 0,69 com 0,05 de folga, contra a
+    morte do Atom nas telas 7 e 9, e o primeiro duelo virava "Gomez OPK". A leitura segura fica: no Tryout 5/5,
+    a tela 2 lê "Kason.SSG" morto com 0,86 e 0,17 de folga, e as telas de sempre leem "Atom" morto (0,71 e 0,79),
+    o mesmo erro nas duas. Muda ``labs`` (linha -> ``label``) no lugar; as linhas de ``keep`` (``_contested``)
+    ficam como estão."""
+    from .feedalt import SURE_KILLER, SURE_MARGIN, SURE_VICTIM
+
+    idx = sorted(labs, key=lambda n: lines_[n].birth)
+    births = [lines_[n].birth for n in idx]
+    keys = {n: _key_of(*labs[n][:2]) for n in idx}
+    for n in idx:
+        ln = lines_[n]
+        if not ln.alt or not ln.obs or n in keep or keys[n] is None:
+            continue
+        q = labs[n][2] if keys[n][0] == "morte" else labs[n][3]
+        if q[0] >= (SURE_VICTIM if keys[n][0] == "morte" else SURE_KILLER) and round(q[1], 6) >= SURE_MARGIN:
+            continue
+        base = _label_one(ln, owners.get(ln.tile))
+        if keys[n] == _key_of(*base[:2]):
+            continue
+        near: dict[int, tuple[float, tuple | None]] = {}
+        for m in idx[bisect_left(births, ln.birth - LINE_GAP_S):bisect_right(births, ln.birth + LINE_GAP_S)]:
+            o = lines_[m]
+            if o.tile == ln.tile or not o.obs or o.obs[0].pos != ln.obs[0].pos:
+                continue
+            d = abs(o.birth - ln.birth)
+            if o.tile not in near or d < near[o.tile][0]:
+                near[o.tile] = (d, keys[m])
+        votes: dict[tuple, int] = {}
+        for _, k in near.values():
+            if k is not None:
+                votes[k] = votes.get(k, 0) + 1
+        if any(k != keys[n] and c >= ALT_OUTVOTED and c > votes.get(keys[n], 0) for k, c in votes.items()):
+            labs[n] = base
+
+
+def _alt_view(ln: Line) -> Line:
+    """A linha com as observações da segunda leitura (``Line.alt``) no lugar das de sempre. A segunda leitura
+    é lida sem o 'YOU' do dono da tela (``label``, ``_line_support``): o molde 'YOU' na escala da live casa com
+    qualquer nick curto (0,60 a 0,63 como quem matou, DZ 12/10 tela 3, Kafe round 12 e Fortress round 12, contra
+    0,36 do nome); o 'YOU' do dono continua lido pela leitura de sempre."""
+    return replace(ln, obs=ln.alt, alt=None)
+
+
+def _label_one(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tuple, tuple]:
+    """``label`` de uma leitura só (as observações de ``ln.obs``)."""
     v, vok, k, kok = _line_scores(ln, you)
     vb, kb = int(np.argmax(v)), int(np.argmax(k))
     vs, ks = sorted(v, reverse=True), sorted(k, reverse=True)
@@ -2079,7 +2191,7 @@ def _line_support(final: list[tuple], idx: list[int], who: str, owners: dict[int
     def scores(j: int) -> tuple:
         if j not in cache:
             ln = final[j][0]
-            v, vok, k, kok = _line_scores(ln, owners.get(ln.tile))
+            v, vok, k, kok = _tile_scores(ln, owners.get(ln.tile))
             kb = int(np.argmax(k))
             top = sorted(k, reverse=True)
             cache[j] = (NAMES[kb], top[0], top[0] - top[1], kok[kb], v, k)
@@ -2178,12 +2290,13 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
     ``lines_``)."""
     owners = you_owners(lines_) if owners is None else owners
     redo = _contested(lines_, calibrated, owners) if calibrated is not None else {}
+    labs = {n: redo[n] if n in redo else label(ln, owners.get(ln.tile))
+            for n, ln in enumerate(lines_) if ln.seen >= MIN_OBS}
+    _alt_outvoted(lines_, labs, owners, set(redo))
     labeled = []
     pairs: dict[int, tuple[str, str, tuple, tuple]] = {}      # linha nosso->nosso (``_teamkills``)
-    for n, ln in enumerate(lines_):
-        if ln.seen < MIN_OBS:
-            continue
-        victim, killer, vq, kq = redo[n] if n in redo else label(ln, owners.get(ln.tile))
+    for n, (victim, killer, vq, kq) in labs.items():
+        ln = lines_[n]
         if victim is not None:
             if killer is not None and killer != victim:
                 pairs[len(labeled)] = (victim, killer, vq, kq)
@@ -2224,9 +2337,32 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             reborn = False
             if grid and kind == "kill":
                 near = [m for m in counted if g[0][0].birth - m.birth <= REBORN_WINDOW_S]
-                reborn = bool(near) and all(
-                    _continues(ln, near, [o for o in by_tile[ln.tile] if keyof.get(id(o)) in (None, (kind, who))])
-                    for ln, _ in g)
+                cont = [bool(near) and _continues(ln, near, [o for o in by_tile[ln.tile]
+                                                             if keyof.get(id(o)) in (None, (kind, who))])
+                        for ln, _ in g]
+                reborn = bool(near) and all(cont)
+                # a linha velha achada de novo (nascida acima da fileira de baixo) que continua uma linha já
+                # contada não conta no grupo de uma kill nova: não é outra linha dela na tela (Packer 5/24 Bank
+                # round 6: a kill de 1441,5 do Atom renascia subida junto com a de 1444 e a tela dava 2 linhas).
+                # A cópia continua sendo linha de kill aceita do nome (``_tile_recall``, ``_order_only``): tirá-la
+                # de lá baixava o acerto da tela e derrubava outra kill (DZ 7/7 Consulate round 5). Se sem as
+                # cópias a kill nova ficaria numa tela só, o grupo inteiro vale como cópia (``FeedEvent.reborn``),
+                # que volta a contar no round ganho em que a conta precisa dela (``_reborn_needed``; DZ 6/8 Labs
+                # round 1, WC 6/14 Consulate round 7: ganhos por eliminação, a kill nova caía e faltava uma). Menos
+                # quando a linha que sobra é nítida (SINGLE_KILLER): numa tela só ela já contava sozinha, e como cópia
+                # a kill nova e verdadeira sumia no round perdido ou ganho por objetivo
+                copy = [c and bool(ln.obs) and ln.obs[0].pos >= 1 for (ln, _), c in zip(g, cont)]
+                rest = [x for x, c in zip(g, copy) if not c]
+                if not reborn and any(copy) and (len({ln.tile for ln, _ in rest}) >= 2
+                                                 or len({ln.tile for ln, _ in g}) < 2
+                                                 or any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in rest)):
+                    dup = [ln for (ln, _), c in zip(g, copy) if c]
+                    counted += dup
+                    accepted += dup
+                    kill_lines += [(ln, who) for ln in dup]
+                    g = rest
+                elif not reborn and any(copy):
+                    reborn = True
             tiles: dict[int, list[Line]] = {}
             for ln, _ in g:
                 tiles.setdefault(ln.tile, []).append(ln)
@@ -2321,9 +2457,18 @@ def _continues(ln: Line, before: list[Line], tile_lines: list[Line]) -> bool:
             return False
         return any(abs(_last_seen(ln) - _last_seen(m)) <= REBORN_END_S and ln.seen < m.seen <= REBORN_LIFE
                    for m in before)
-    if any(_last_seen(m) >= ln.birth for m in same):
-        return False                    # vivas juntas na tela: outra linha do feed
-    m = max(same, key=_last_seen)
+    alive = {id(m) for m in same if _last_seen(m) >= ln.birth}
+    if alive:
+        # vivas juntas na tela: outra linha do feed. Menos a linha velha achada de novo (nascida acima da
+        # fileira de baixo: linha nova sempre entra embaixo) com uma das contadas já sumida: ela continua a
+        # que sumiu (CAG 12/4 Villa round 8: a 2ª kill da dupla do Kason, empurrada para cima pela morte dele,
+        # renascia com a 1ª ainda viva e virava uma 3ª kill)
+        if not (ln.obs and ln.obs[0].pos >= 1) or len(alive) == len(same):
+            return False
+        same = [m for m in same if id(m) not in alive]
+    # sumidas juntas: a mais nova (a de baixo, a que a linha nova empurra para cima) é a que continua
+    # (Packer 5/24 Bank round 6: as duas kills do Atom somem no mesmo quadro e a cópia é da 2ª)
+    m = max(same, key=lambda m: (_last_seen(m), m.birth))
     if ln.birth - _last_seen(m) > REBORN_TRACK_S or m.seen + ln.seen > REBORN_LIFE:
         return False
     # a linha só sobe no feed: a cópia nasce na fileira onde a anterior foi vista por último ou acima

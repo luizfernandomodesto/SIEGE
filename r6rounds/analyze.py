@@ -638,8 +638,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
-    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, decide, line_crops, round_windows, segments,
-                           silent_players, silent_text, single_screen, tile_profiles, to_readings)
+    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, decide, from_readings, line_crops, round_windows,
+                           segments, silent_players, silent_text, single_screen, tile_profiles, to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -658,7 +658,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import donocard, feedmsg, replaycard, tabkd
+    from . import donocard, feedalt, feedmsg, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -679,6 +679,12 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     add_stage(stats.stages, "kills", mark)
     stats.t_kills += search.seconds
     data = to_readings(search)
+    # a decisão sai das linhas como o leituras.json.gz as guarda (``Line.to_dict``: notas com 3 casas, horas com 2), as
+    # mesmas da refação (``readings.replay``). Com as notas cheias, uma folga ou um empate no limite saía diferente na
+    # análise e na refação (Shopify 6/4 Bank round 1: folga de quem matou 0,02975 gravada x KILLER_MARGIN 0,03; e a
+    # ordem de duas linhas quase juntas, pela hora com 2 casas), e o que a conferência mede (a refação) não era o que a
+    # análise entregava. Os recortes (``line_crops``) continuam saindo das linhas do vídeo (``search.lines``)
+    lines = from_readings(data)
     crops = None
     if single_screen(data["telas"], search.frame_w):
         # tela cheia: os moldes dos nomes são do tamanho da grade, então cada linha do feed
@@ -730,6 +736,12 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         messages = feedmsg.message_lines(crops)
         if messages is not None:
             data["mensagens"] = messages
+        # a segunda leitura dos nomes nos recortes (feedalt), nas telas em que os moldes de sempre
+        # leem pouco (outro jeito de feed, vídeo borrado, nick com outra tag)
+        alt = feedalt.second_reading(data, crops)
+        if alt is not None:
+            data[feedalt.KEY] = alt
+            feedalt.attach(lines, alt)
         decide(maps, lines, data["objetivo"], data["desarme"], data["dono"],
                prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
                messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]))
@@ -743,6 +755,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             log(f"  Replay (grade): {replaycard.grid_summary(maps, data.get('replay_grade'))}")
         if messages and messages["linhas"]:
             log(f"  Kill feed: {feedmsg.summary(messages)}")
+        if alt is not None and any(v["usa"] for v in alt["telas"].values()):
+            log(f"  Kill feed: {feedalt.summary(alt)}")
         if "dono_card" in data:
             log(f"  Dono das telas pelo card da escolha de operador: {donocard.summary(search.cards)}")
         silent = silent_players(maps)
