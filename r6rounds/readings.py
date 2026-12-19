@@ -227,9 +227,13 @@ def replay(data: dict) -> list[MatchMap]:
         if "ocr" in kills:
             # live de uma tela só (a partir da 0.17.3): as linhas lidas pelo OCR; "ocr_vizinhas" (as
             # linhas vizinhas de cada recorte), a partir da 0.17.10
-            from .feedocr import feed_lines, their_teamkills
+            from .feedocr import entries, feed_lines, their_teamkills
+            from .rounds import match_entries
 
             raw = from_readings(kills)
+            # a mensagem de entrada na partida no feed: o round que só a tela "ROUND N+1" tirava do
+            # NOT IN THE VOD volta para lá se o jogador entrou na partida pouco antes dela
+            match_entries(maps, entries(raw, kills["ocr"]), data.get("inicio", 0.0))
             decide(maps, feed_lines(raw, kills["ocr"], kills.get("ocr_vizinhas")), single=True,
                    their_tk=their_teamkills(raw, kills["ocr"]))
             # "tab" (o TAB aberto pelo jogador, tabkd), a partir da 0.17.13

@@ -434,6 +434,37 @@ def roster_nick(enemy: str, nicks: list[str]) -> str | None:
     return best[0][1]
 
 
+# A mensagem que o jogo põe no feed quando o jogador entra na partida (``entries``). Nas lives de
+# tela única de treino, os textos dela ficam a até 0,12 de diferença (por letra) da frase, mesmo
+# cortados ("oo>bemonitoredperourPrivacyPolicy", a linha aparecendo); todo o resto, a 0,50 ou mais.
+ENTRY_PHRASE = "Voice chat may be monitored per our Privacy Policy"
+ENTRY_SHARE = 0.25
+ENTRY_MIN_LETTERS = 16
+_ENTRY = canon(ENTRY_PHRASE)
+
+
+def entry_text(text: str) -> bool:
+    """O texto lido de uma linha do feed é a mensagem de entrada na partida (``ENTRY_PHRASE``),
+    inteira ou cortada (com pelo menos ``ENTRY_MIN_LETTERS`` caracteres)."""
+    t = canon(text or "")
+    if len(t) < ENTRY_MIN_LETTERS:
+        return False
+    if len(t) >= len(_ENTRY):
+        return _near(t, _ENTRY) <= int(len(_ENTRY) * ENTRY_SHARE)
+    return _near(_ENTRY, t) <= int(len(t) * ENTRY_SHARE)
+
+
+def entries(lines: list[Line], texts: list[list]) -> list[float]:
+    """Os momentos (nascimento da linha) em que o jogador da tela entrou na partida: as linhas do
+    feed com a mensagem "Voice chat may be monitored per our Privacy Policy" (``entry_text``) em
+    algum recorte. Ela aparece quando a partida carrega para o jogador: em todas as partidas das
+    lives de tela única de treino, uns 250-300 s antes da tela "ROUND 2" (antes dos bans do round
+    1); no SR 12/16 STATS, 5 s antes da tela "ROUND 2": o jogador entrou depois do round 1
+    (``rounds.match_entries``)."""
+    found = {j for j, _, text, _ in texts if 0 <= j < len(lines) and lines[j].obs and entry_text(text)}
+    return sorted(lines[j].birth for j in found)
+
+
 def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | None = None) -> list[Line]:
     """As linhas do feed com as notas tiradas dos textos (``read``): cada recorte lido vira uma
     observação, com nota 1 para quem o texto diz que matou ou morreu. Recorte sem kill nossa no

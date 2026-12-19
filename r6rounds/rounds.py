@@ -402,6 +402,11 @@ class RoundEvent:
     map_no: int = 0
     placeholder: bool = False      # round cujo banner não foi encontrado
     before_recording: bool = False  # round anterior ao começo da gravação
+    # Round que seria anterior à gravação, mas a tela "ROUND N+1" depois dele, vista bem depois
+    # do começo do vídeo, mostrou que ele terminou no vídeo (``_ended_in_the_vod``): o segundo
+    # dessa tela. ``match_entries`` olha de novo quando a passada dos kills diz quando o jogador
+    # entrou na partida. None = qualquer outro round.
+    vod_proof: float | None = None
     tiles_agree: int = 0           # quantas telas leram esse resultado
     tiles_total: int = 0           # quantas telas leram o banner
     score_after: tuple[int, int] | None = None
@@ -1525,13 +1530,50 @@ def _ended_in_the_vod(rounds: list[RoundEvent], obs: list[ScoreObs], start: floa
                 and o.t - start >= INTRO_PROVES_ROUND_ENDED_S and (following is None or o.t < following)]
         if seen:
             ev.before_recording = False
+            ev.vod_proof = min(seen)
             ev.notes = [f"banner não encontrado no vídeo (a tela \"ROUND {n + 1}\" em {_clock(min(seen))} "
                         "mostra que o round terminou no vídeo)"] + [
                 note for note in ev.notes if not note.startswith(("início da partida", "banner não encontrado"))]
 
 
+def match_entries(maps: list[MatchMap], entries: list[float], start: float = 0.0) -> list[RoundEvent]:
+    """A tela "ROUND N+1" só mostra que o round N terminou no vídeo se o vídeo já mostrava a
+    partida uns INTRO_PROVES_ROUND_ENDED_S antes dela (``_ended_in_the_vod`` conta do começo do
+    vídeo). ``entries``: os momentos em que o jogador da tela ENTROU na partida (a mensagem "Voice
+    chat may be monitored per our Privacy Policy" no feed, lida pela passada dos kills,
+    ``feedocr.entries``): o jogo no vídeo só começa aí. Em todas as partidas das lives de tela única
+    de treino ela vem uns 250-300 s antes da tela "ROUND 2" (antes dos bans do round 1); no SR 12/16
+    STATS (conferido pelo analista) ela vem 5 s antes da tela "ROUND 2 / 0-1" (1:51): o jogador
+    entrou depois do round 1, e o round 1 não está no vídeo (NOT IN THE VOD), só o resultado dele,
+    pelo placar. Volta a ser anterior à gravação o round que só a tela tirava de lá, quando a
+    entrada vem menos de INTRO_PROVES_ROUND_ENDED_S antes dela e os rounds antes dele no mapa
+    também são anteriores à gravação. Devolve os rounds mudados. Sem entrada lida (grade, live sem
+    kills, leituras antigas), nada muda."""
+    changed = []
+    for match in maps:
+        for n, ev in enumerate(match.rounds, start=1):
+            proof = ev.vod_proof
+            if proof is None or ev.before_recording or not ev.placeholder:
+                continue
+            if not all(e.before_recording for e in match.rounds[:n - 1]):
+                continue
+            late = [t for t in entries if start <= t <= proof and proof - t < INTRO_PROVES_ROUND_ENDED_S]
+            if not late:
+                continue
+            entry = max(late)
+            ev.before_recording = True
+            ev.vod_proof = None
+            ev.notes = ["início da partida não está no vídeo (gravação começou depois?)",
+                        f"o jogador entrou na partida em {_clock(entry)} (mensagem do chat de voz), "
+                        f"{proof - entry:.0f} s antes da tela \"ROUND {n + 1}\": o round {n} não passou no vídeo"] + [
+                note for note in ev.notes if not note.startswith(("início da partida", "banner não encontrado"))]
+            changed.append(ev)
+    return changed
+
+
 def _in_the_vod(ev: RoundEvent) -> None:
     """Round do jogo recriado sem banner: está no vídeo (depois do remake), não antes da gravação."""
+    ev.vod_proof = None
     if ev.before_recording:
         ev.before_recording = False
         ev.notes = [n for n in ev.notes if not n.startswith("início da partida")] or ["banner não encontrado no vídeo"]
