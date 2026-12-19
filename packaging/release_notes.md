@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Kills na grade: regra das cores (ideia sua).** Numa tela, o nosso time e o adversário têm sempre cores diferentes na caixinha atrás do nick. Um nome nosso lido numa caixinha da cor do adversário é o nick de um adversário parecido com o nosso, e deixa de contar.
+- A caixinha é semitransparente: com uma parede verde atrás, a roxa do nosso time fica parecida com a verde-amarela do adversário. Por isso o programa compara as duas caixinhas da mesma linha (o mesmo fundo atrás) com a diferença entre as cores dos times naquela tela, medida nas linhas que ele lê com segurança.
+- A tela só usa a regra quando as cores dos dois times estão bem separadas, e só valem os recortes da linha embaixo do feed (o de uma fileira acima é pego com o feed rolando, com metade de cada linha).
+- A linha lida como "um dos nossos matou outro dos nossos" com a vítima na cor do adversário não vira kill de quem matou quando outra tela lê outro nome nosso nessa linha (CAG 12/4 Kafe r3, JJ 12/9 Villa r11).
+- **Só nas lives lidas a partir da 0.17.30**, que guardam os recortes do feed em cores. Nas outras, nada muda.
+- **Nos 6 conjuntos com cor (comparados com a 0.17.35), treino:** células de Kills +6 certas, Died +1, 1º duelo +3, nenhuma pior. Comparados com a 0.17.34: Kills +37, Died +13, 1º duelo +20, nenhuma pior.
+- **Prova cega** (só medida, nada ajustado nela), nos mesmos 6, comparada com a 0.17.34: Kills +28 e −1 (SSG 5/4 Chalet r12, que já vinha da 0.17.35), Died +15, 1º duelo +12.
+- Nos rounds de treino sem gabarito de kills que mudaram com a regra (37), nenhum aviso novo na coluna Conferir kills; 2 rounds ganhos por eliminação passam de 4 para 5 kills.
+- Nas lives já rodadas, o resultado só muda rodando o vídeo de novo.
+
+### Versão 0.17.35 (não foi publicada: sai junto com esta)
+
 - **Kills na grade: segunda leitura dos nomes.** Nas telas em que os moldes de sempre leem pouco (lives de maio com a caixa escura atrás da linha, lives de junho borradas, telas de outro tamanho, nick com outra tag como "Kason.SSG"), o programa relê os nomes nos recortes das linhas, com os moldes inteiros no tamanho que a própria live mostra.
 - A troca é tela por tela e só onde a segunda leitura lê bem mais que a de sempre e lê bem a tela; nas outras telas fica tudo como antes. O nick com outra tag é aprendido do próprio vídeo, só de linhas em que quem matou não é um dos nossos.
 - Quando as duas leituras de uma linha discordam, vale a leitura inteira mais firme, nunca um pedaço de cada (Shopify 6/4 Bank r1: a kill do Spiritz volta). O nome que só a segunda leitura dá, sem ser leitura firme, perde para 2 telas que leem outra coisa (SSG 5/26 Kafe r10).
