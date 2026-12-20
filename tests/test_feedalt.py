@@ -162,6 +162,7 @@ def test_add_to_readings(live):
 
     d = FA.add_to_readings(data(), crops)
     assert d["kills"][FA.KEY]["telas"]["0"]["usa"]
+    assert FA.LBL_KEY not in d["kills"]          # sem os rounds (o leituras.json.gz inteiro), sem os rótulos
     # não mexe: sem recortes, leitura que já tem, live de uma tela só (OCR), kills com nota
     assert FA.KEY not in FA.add_to_readings(data(), None)["kills"]
     assert FA.add_to_readings(data(**{FA.KEY: {"x": 1}}), crops)["kills"][FA.KEY] == {"x": 1}
@@ -374,3 +375,40 @@ def test_learned_off_e_learned_end():
     assert off[i][1]
     early = _rows(_enemy(), _tagged("Kason"), n=1, seed=6, victim_end=198 - 12)[0]
     assert KF.obs_scores(early, p)[0][i][1] and not FA.obs_scores(early, p)[0][i][1]
+
+
+def test_o_nick_aprendido_dos_rotulos():
+    """Os nicks aprendidos dos rótulos (``labeled_names``): as linhas nascidas junto com as mortes decididas de um
+    jogador (``labels_of``) dão o molde do nick dele na tela, com pelo menos ``LBL_MIN`` linhas; e quem matou pelo
+    nick aprendido é procurado antes do começo da vítima (``_victim_start``)."""
+    from types import SimpleNamespace
+
+    rng = np.random.default_rng(3)
+    births = [100.0 + 20 * i for i in range(FA.LBL_MIN)]
+    kills = {"linhas": [{"tela": 0, "t": b, "n": 6, "obs": [[b, 0]]} for b in births]}
+    crops = {"recortes": [_crop(rng, "Atom", "Kason", 1.0) for _ in births], "linha": list(range(len(births)))}
+    got = FA.labeled_names(kills, [("Kason", b + 0.5) for b in births], crops)
+    tpl = got[0]["Kason"]
+    full = KF.profiles()[FA.CANON].names["Kason"]
+    assert tpl.shape[0] == 11 and abs(tpl.shape[1] - full.shape[1]) <= 3
+    assert FA.labeled_names(kills, [("Kason", b + 0.5) for b in births[1:]], crops) == {}     # poucas linhas
+    assert FA.labeled_names(kills, [("Kason", b) for b in births] + [("GMZ", births[0])], crops) == {}  # rótulo dividido
+    row = FA._row(_crop(rng, "Atom", "Kason", 1.0, noise=0.0))
+    assert abs(FA._victim_start(row) - (198 - full.shape[1])) <= 3
+    assert FA._victim_start(np.full((KF.ROW_H, FA._W), 30, np.float32)) is None
+
+    def fe(t, kind, who, **kw):
+        return KF.FeedEvent(t, kind, who, 1, 2, **kw)
+
+    rk = KF.RoundKills(events=[fe(10.0, "kill", "Atom"), fe(11.0, "kill", "GMZ", last=True),
+                               fe(12.0, "morte", "Kason"), fe(13.0, "morte", "GMZ", late=True)],
+                       icon_seen=[("Spiritz", 14.0)])
+    maps = [SimpleNamespace(rounds=[SimpleNamespace(kills=rk), SimpleNamespace(kills=None)])]
+    assert FA.labels_of(maps) == [("Kason", 12.0), ("Spiritz", 14.0)]
+    rk.events[0].lines = (KF.Line(3, 10.0, 6, []),)
+    lab = {"telas": {"3": {"usa": True, "usa_rot": True, "rotulados": ["Atom"], "sem_tag": []}}}
+    assert [(e.t, e.kind, e.who) for e in FA.extra_events(maps, lab)] == [(10.0, "kill", "Atom"), (12.0, "morte", "Kason")]
+    # quem matou sem o nick aprendido na tela que leu a kill: a kill não completa nada
+    assert [(e.t, e.who) for e in FA.extra_events(maps, {"telas": {"3": {"usa": True, "rotulados": ["Atom"]}}})] == [(12.0, "Kason")]
+    assert [(e.t, e.who) for e in FA.extra_events(maps, {"telas": {"3": {"usa": True, "sem_tag": ["Atom"]}}})] == [
+        (10.0, "Atom"), (12.0, "Kason")]

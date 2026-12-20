@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Kills e mortes pelos nicks aprendidos da própria live (grade).** O programa decide como sempre e depois usa as mortes que decidiu (pelo feed e pelos ícones da barra) para aprender o nick de cada um de vocês naquela live, tela por tela (Kason.SSG, Hotancold.M80, nick borrado). Com 4 mortes ou mais de um jogador numa tela, o nick dele vira um molde dessa tela.
+- Com esses moldes o feed é lido de novo, e essa 2ª leitura **só completa** a de sempre: entra a kill que ela acha sem nenhuma kill nossa a até 1,5 s (de quem estava vivo, sem passar de 5 no round, e lida pelo nick aprendido de quem matou) e a morte de quem ainda não tinha morrido (essa não vira o 1º duelo). Nada do que já estava decidido sai ou muda de nome.
+- **Tela que escurece inteira não dá morte pelo ícone do dono:** com 3 ou mais ícones nossos da mesma tela apagando a até 1 s, é a tela escurecendo (Tryout 5/5 Consulate r11, tela 2).
+- **icones_parte_1 (espelho de hoje), contra a 0.17.42:** treino Kills +11, Died +3, 1º duelo +1, rounds de kills inteiros certos 39 → 47 de 96; nenhuma célula de certa para errada.
+- **icones_parte_2 parte 1:** treino 1º duelo +1; o resto igual; nenhuma pior.
+- **Nos 10 conjuntos conferidos antes:** treino Kills +10, Died +15, 1º duelo +2, rounds de kills inteiros certos 374 → 383; nenhuma célula de certa para errada. W/L, placar, bans e objetivo iguais em todos.
+- **Prova cega** (separada): icones_parte_1: Kills +20, Died +5, 1º duelo +3, rounds de kills inteiros certos 20 → 33 de 72. 10 conjuntos: Kills +21, Died +12, 1º duelo +3, rounds de kills inteiros 74 → 85. Nenhuma célula de certa para errada.
+- Rounds sem gabarito de kills que mudaram: 54 linhas (algumas são a mesma live em dois conjuntos), quase todas kill ou morte do Kason e do Hotancold nas lives de maio e junho; nenhum round passou a ter mais de 5 kills (o DZ Acad 6/11 Border r11 já tinha 6 na 0.17.42). Lista na planilha que mandei no chat, com o link de cada um.
+- As lives que você já rodou também ganham isso: eu refaço as contas com os recortes do kills_linhas.npz que já estão nas pastas.
+
+### Versão 0.17.42
+
 - **Morte pelos ícones só com queda de verdade do ícone do dono.** No Tryout 5/5 Border r7 a 0.17.41 dava o Spiritz morto em 20161, e você conferiu que ele só foi nocauteado. Na tela dele, o ícone dele estava mais claro na preparação e foi apagando devagar: passou do limite sem cair. A morte de verdade cai de uma vez (a do Hotancold, na mesma hora, foi de 116 para 60 de brilho).
 - Agora o ícone do dono só dá o nome de quem morreu se os 3 s depois ficarem até 85% dos 3 s antes (no brilho ou na cor).
 - **O dono da 5ª tela por eliminação.** Quando 4 das 5 telas têm dono conhecido, a 5ª é do nosso que sobra. Assim o ícone dele também dá o nome de quem morreu (no SSG 5/21 e no Tryout 5/5 era o Kason). Esse nome só vale sozinho: se outro dono apagou o ícone na mesma morte, fica só o outro.

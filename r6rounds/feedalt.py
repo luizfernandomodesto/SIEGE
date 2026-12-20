@@ -51,6 +51,9 @@ import numpy as np
 from . import killfeed as kf
 
 KEY = "segunda_leitura"
+# a leitura com os nicks aprendidos dos rótulos (``labeled_reading``), a partir da 0.17.43 (None: sem recortes ou
+# sem tela com perfil)
+LBL_KEY = "leitura_rotulada"
 CANON = 2                       # o perfil com os moldes inteiros ("Nome.100T")
 SCALES = tuple(float(s) for s in np.round(np.arange(0.70, 1.13, 0.02), 2))
 SAMPLE = 250                    # recortes de cada tela olhados para a escala (passo len // SAMPLE: até 2 * SAMPLE - 1)
@@ -75,6 +78,13 @@ LEARNED_OFF = (0.10, 0.15)
 # vítima se acaba até LEARNED_END px antes do fim da fileira (na linha curta, quem matou cai na
 # faixa da vítima: "Kason.SSG [pistola] Stompn.G2", Tryout 5/5 Consulate r9)
 LEARNED_END = 3
+# os nicks aprendidos dos rótulos (``labeled_names``): a linha da morte nascida de LBL_BEFORE s antes a LBL_AFTER s
+# depois da hora dela; pelo menos LBL_MIN linhas do jogador na tela
+LBL_BEFORE, LBL_AFTER, LBL_MIN = 1.0, 2.0, 4
+# o vão antes de uma palavra: INK_RUN colunas com contraste abaixo de INK_LOW, depois de INK_TXT colunas de texto
+INK_LOW, INK_RUN, INK_TXT = 70.0, 3, 8
+# quem matou pelo nick aprendido acaba de KILLER_GAP[1] a KILLER_GAP[0] px antes do começo da vítima (``obs_scores``)
+KILLER_GAP = (15, 60)
 CROP_SHAPE = (kf.ROW_H + 2 * kf.CROP_PAD, kf.CROP_LEFT + kf.CROP_RIGHT + 2 * kf.CROP_PAD)
 _Y0 = kf.CROP_PAD                                       # a fileira da leitura dentro do recorte
 _X0 = kf.CROP_LEFT + kf.CROP_PAD - kf.ROW_LEFT
@@ -158,19 +168,120 @@ def with_learned(p: kf.Profile, learned: dict[str, np.ndarray]) -> kf.Profile:
     return q
 
 
-def obs_scores(r: np.ndarray, p: kf.Profile) -> tuple[list[tuple], tuple]:
-    """``killfeed.obs_scores`` com o desconto dos nicks aprendidos."""
+def obs_scores(r: np.ndarray, p: kf.Profile, gap: bool = False) -> tuple[list[tuple], tuple]:
+    """``killfeed.obs_scores`` com o desconto dos nicks aprendidos. Com ``gap`` (a leitura com os nicks rotulados,
+    ``second_reading`` com ``labels``), quem matou pelo nick aprendido só é procurado onde ele pode estar: acabando de
+    ``KILLER_GAP[1]`` a ``KILLER_GAP[0]`` px antes do começo da vítima (``_victim_start``; a arma fica no meio). Sem o
+    começo da vítima achado, o nick aprendido não é quem matou."""
     names, you = kf.obs_scores(r, p)
     lw = getattr(p, "learned", frozenset())
+    xv0 = _victim_start(r) if gap and lw else None
     out = []
     for w, (v, vok, k, kok) in zip(kf.NAMES, names):
         if w in lw:
             tpl = p.names[w]
             xv = kf._best(r[:, kf.VICTIM_X:], tpl)[1]
             last = kf.VICTIM_X + xv + tpl.shape[1] >= r.shape[1] - LEARNED_END
+            if gap:
+                k, kok = 0.0, False
+                if xv0 is not None:
+                    tw = tpl.shape[1]
+                    a0, a1 = max(0, xv0 - KILLER_GAP[1] - tw), max(0, xv0 - KILLER_GAP[0])
+                    if a1 - a0 >= tw:
+                        k, xk = kf._best(r[:, a0:a1], tpl)
+                        prof = kf.whiteness(r)
+                        kok = kf.gap_after(prof, a0 + xk + tw - 3, kf.threshold(prof))
             v, vok, k = v - LEARNED_OFF[0], vok and last, k - LEARNED_OFF[1]
         out.append((v, vok, k, kok))
     return out, you
+
+
+def _victim_start(r: np.ndarray) -> int | None:
+    """Onde começa a vítima (a última palavra da linha, alinhada à direita) na fileira: o vão de ``INK_RUN`` colunas
+    de pouco contraste (< ``INK_LOW``) antes de pelo menos ``INK_TXT`` colunas de texto, procurado do fim da tinta
+    para a esquerda até 20 px antes de ``killfeed.VICTIM_X``. None sem ele."""
+    ink = r.max(axis=0) - r.min(axis=0)
+    x1 = len(ink)
+    while x1 > kf.VICTIM_X and ink[x1 - 1] < INK_LOW:
+        x1 -= 1
+    x, run, txt = x1 - 1, 0, 0
+    while x >= kf.VICTIM_X - 20:
+        if ink[x] < INK_LOW:
+            run += 1
+            if run >= INK_RUN and txt >= INK_TXT:
+                return x + run
+        else:
+            run, txt = 0, txt + 1
+        x -= 1
+    return None
+
+
+def _nick_template(rows: np.ndarray) -> np.ndarray | None:
+    """O nick da vítima na mediana das fileiras rotuladas (``rows``): alinhado à direita, do fim da tinta até o vão de
+    ``INK_RUN`` colunas antes dele (depois de ``INK_TXT`` colunas de texto); as 11 fileiras (a altura dos moldes) com
+    mais tinta. None se o vão não aparece."""
+    med = np.median(rows, axis=0)
+    ink = med.max(axis=0) - med.min(axis=0)
+    x1 = len(ink)
+    while x1 > kf.VICTIM_X and ink[x1 - 1] < INK_LOW:
+        x1 -= 1
+    x, run, txt = x1 - 1, 0, 0
+    while x >= kf.VICTIM_X:
+        if ink[x] < INK_LOW:
+            run += 1
+            if run >= INK_RUN and txt >= INK_TXT:
+                break
+        else:
+            run, txt = 0, txt + 1
+        x -= 1
+    if x < kf.VICTIM_X:
+        return None
+    x0 = x + run
+    tpl = med[:, max(0, x0 - 1):min(len(ink), x1 + 1)]
+    h = 11
+    rink = tpl.max(axis=1) - tpl.min(axis=1)
+    y = int(np.argmax([rink[i:i + h].sum() for i in range(tpl.shape[0] - h + 1)]))
+    return tpl[y:y + h].astype(np.float32)
+
+
+def labeled_names(kills: dict, labels: list, crops: dict) -> dict[int, dict[str, np.ndarray]]:
+    """{tela: {jogador: molde}}: o nick de cada um dos nossos nesta live, aprendido das linhas da morte dele.
+
+    ``labels``: [(jogador, hora)] das mortes nossas já decididas (``labels_of``: as do feed e as dos ícones da barra
+    de cima). Em cada tela, a linha da morte é a única nascida de ``LBL_BEFORE`` s antes a ``LBL_AFTER`` s depois da
+    hora (duas ou nenhuma: a tela não ensina); a linha que dois rótulos diferentes pegam não ensina. O molde do
+    jogador numa tela é o nick da vítima na mediana dos recortes das linhas dele (``_nick_template``), com pelo menos
+    ``LBL_MIN`` linhas e 12 px de largura."""
+    lines = kills.get("linhas", [])
+    by_tile: dict[int, list] = {}
+    for i, ln in enumerate(lines):
+        if ln.get("obs"):
+            by_tile.setdefault(ln["tela"], []).append((ln["obs"][0][0], i))
+    lab: dict[int, str | None] = {}
+    for w, t in labels:
+        for items in by_tile.values():
+            near = [j for bj, j in items if t - LBL_BEFORE <= bj <= t + LBL_AFTER]
+            if len(near) == 1:
+                i = near[0]
+                lab[i] = w if lab.get(i, w) == w else None
+    rows: dict[tuple, list] = {}
+    nlines: dict[tuple, set] = {}
+    for j in range(len(crops["recortes"])):
+        i = int(crops["linha"][j])
+        w = lab.get(i)
+        if w is None or i >= len(lines):
+            continue
+        key = (lines[i]["tela"], w)
+        rows.setdefault(key, []).append(_row(crops["recortes"][j]))
+        nlines.setdefault(key, set()).add(i)
+    out: dict[int, dict[str, np.ndarray]] = {}
+    for (t, w), rs in rows.items():
+        if len(nlines[(t, w)]) < LBL_MIN:
+            continue
+        tpl = _nick_template(np.array(rs))
+        if tpl is not None and tpl.shape[1] >= 12:
+            out.setdefault(t, {})[w] = tpl
+    return out
 
 
 def _row(crop: np.ndarray) -> np.ndarray:
@@ -208,10 +319,17 @@ def _flat(names: list[tuple], you: tuple, t: float, pos: int) -> list:
     return vals + [round(float(v), 3), int(vw), round(float(k), 3), int(kw)]
 
 
-def second_reading(kills: dict, crops: dict | None) -> dict | None:
+def second_reading(kills: dict, crops: dict | None, labels: list | None = None) -> dict | None:
     """A segunda leitura de uma live em grade: ``{"telas": {tela: {"perfil", "escala", "seguras":
     [do perfil, da segunda], "usa"}}, "linhas": {índice da linha: [observações]}}`` (só as linhas
-    recortadas das telas que a usam). None sem recortes ou sem tela com perfil."""
+    recortadas das telas que a usam). None sem recortes ou sem tela com perfil.
+
+    Com ``labels`` (as mortes já decididas, ``labels_of``), a leitura com os nicks aprendidos de cada tela
+    (``labeled_names``): na tela com nick rotulado, o perfil dela (o da segunda leitura, se ela já usa, senão os moldes
+    inteiros na escala dela) ganha os nicks (``with_learned``) e a tela passa a usá-lo se ele dá bem mais leituras
+    seguras que a melhor das duas leituras de antes (``SWITCH_RATIO`` vezes mais ``SWITCH_PLUS``, e
+    ``SWITCH_MIN_FRAC`` das fileiras); a tela ganha "rotulados" e "seguras_rot". As linhas são lidas com ``gap`` em
+    ``obs_scores``."""
     if crops is None or not len(crops.get("recortes", ())):
         return None
     prof = {int(t["tela"]): int(t["perfil"]) for t in kills.get("telas", []) if t.get("perfil") is not None}
@@ -241,6 +359,23 @@ def second_reading(kills: dict, crops: dict | None) -> dict | None:
                              "sem_tag": tagless}
         if on:
             use[t] = p
+    if labels is not None:
+        lab = labeled_names(kills, labels, crops)
+        for t in tiles:
+            if t not in lab or str(t) not in out_tiles:
+                continue
+            info = out_tiles[str(t)]
+            base = use.get(t) or scaled(canon, info["escala"])
+            p = with_learned(base, lab[t])
+            p.learned = frozenset(getattr(base, "learned", frozenset())) | frozenset(lab[t])
+            idx = [j for j in range(len(rec)) if tela[j] == t and obs[j] == 1]
+            idx = idx[::max(1, len(idx) // SAMPLE)]
+            sure = sure_reads([_row(rec[j]) for j in idx], p)[0]
+            info["rotulados"] = sorted(lab[t])
+            info["seguras_rot"] = sure
+            if sure >= SWITCH_RATIO * max(info["seguras"]) + SWITCH_PLUS and sure >= SWITCH_MIN_FRAC * len(idx):
+                info["usa"] = info["usa_rot"] = True
+                use[t] = p
     by_line: dict[int, dict[int, int]] = {}
     for j in range(len(rec)):
         by_line.setdefault(int(linha[j]), {})[int(obs[j])] = j
@@ -254,11 +389,63 @@ def second_reading(kills: dict, crops: dict | None) -> dict | None:
             if k >= len(ln["obs"]):
                 continue
             o = ln["obs"][k]
-            names, you = obs_scores(_row(rec[j]), p)
+            names, you = obs_scores(_row(rec[j]), p, gap=labels is not None)
             new.append(_flat(names, you, o[0], o[1]))
         if new:
             out_lines[str(i)] = new
     return {"telas": out_tiles, "linhas": out_lines}
+
+
+def labels_of(maps) -> list[tuple[str, float]]:
+    """Os rótulos dos nicks aprendidos: (jogador, hora) das mortes nossas decididas pelo feed (sem as do LATE, cuja
+    hora é a de quando a tela achou a linha de novo) e das vistas pelos ícones da barra (``RoundKills.icon_seen``)."""
+    out = []
+    for m in maps:
+        for ev in m.rounds:
+            rk = getattr(ev, "kills", None)
+            if rk is None:
+                continue
+            out += [(e.who, e.t) for e in rk.events if e.kind == "morte" and not e.late]
+            out += list(rk.icon_seen)
+    return out
+
+
+def extra_events(maps, labeled: dict | None) -> list[kf.FeedEvent]:
+    """O que a leitura com os nicks aprendidos (``labeled``) decidiu nos mapas ``maps`` e pode completar a de sempre
+    (``killfeed._add_extra``): as mortes (sem as da LATE) e as kills pelas linhas (sem as da LATE, da ÚLTIMA-F e da
+    CONTA-F) em que quem matou foi lido pelo nick aprendido dele em pelo menos uma tela (``_learned_tiles``): a kill
+    que um molde de sempre deu só porque o nick aprendido de outro perdeu a nota não vale (SSG 5/4 Bank round 5, a
+    linha "Atom.100T -> Rival.SSG" lida "Kason" pelo molde inteiro em 2 telas, sem o Kason aprendido nelas)."""
+    learned = _learned_tiles(labeled)
+    out = []
+    for m in maps:
+        for ev in m.rounds:
+            rk = getattr(ev, "kills", None)
+            if rk is None:
+                continue
+            out += [e for e in rk.events
+                    if (e.kind == "kill" and not (e.late or e.last or e.filled)
+                        and any(ln.tile in learned.get(e.who, ()) for ln in e.lines))
+                    or (e.kind == "morte" and not e.late)]
+    return out
+
+
+def _learned_tiles(labeled: dict | None) -> dict[str, set[int]]:
+    """Jogador -> as telas em que a leitura ``labeled`` o lê pelo nick aprendido: os rotulados da tela que passou a
+    usá-los ("usa_rot") e os sem a tag (``learned_names``) da tela que usa a segunda leitura."""
+    out: dict[str, set[int]] = {}
+    for t, v in ((labeled or {}).get("telas") or {}).items():
+        names = set(v.get("rotulados", ())) if v.get("usa_rot") else set()
+        names |= set(v.get("sem_tag", ())) if v.get("usa") else set()
+        for w in names:
+            out.setdefault(w, set()).add(int(t))
+    return out
+
+
+def labeled_reading(kills: dict, crops: dict | None, decided) -> dict | None:
+    """A leitura com os nicks aprendidos: ``second_reading`` com os rótulos de ``labels_of(decided)`` (os mapas já
+    decididos com a leitura de sempre)."""
+    return second_reading(kills, crops, labels=labels_of(decided))
 
 
 def attach(lines: list[kf.Line], alt: dict | None) -> list[kf.Line]:
@@ -275,13 +462,24 @@ def attach(lines: list[kf.Line], alt: dict | None) -> list[kf.Line]:
 def add_to_readings(data: dict, crops: dict | None) -> dict:
     """Leituras de antes da 0.17.35 (sem a segunda leitura), de live em grade, com os recortes do
     kills_linhas.npz: monta a segunda leitura como a análise de agora faria (para refazer e
-    conferir as lives já rodadas). Devolve ``data``."""
+    conferir as lives já rodadas); e as de antes da 0.17.43 ganham a leitura com os nicks aprendidos
+    (``LBL_KEY``, ``labeled_reading``), com os rótulos da refação com a leitura de sempre (e a regra das cores,
+    ``feedcor``, como a análise faz). Devolve ``data``."""
     kills = data.get("kills")
     if (kills and kills.get("linhas") and not kills.get("nota") and "ocr" not in kills
-            and KEY not in kills and crops is not None):
-        alt = second_reading(kills, crops)
-        if alt is not None:
-            kills[KEY] = alt
+            and crops is not None):
+        if KEY not in kills:
+            alt = second_reading(kills, crops)
+            if alt is not None:
+                kills[KEY] = alt
+        if LBL_KEY not in kills and "banners" in data:
+            # (os rótulos saem dos rounds: só com o leituras.json.gz inteiro)
+            from . import feedcor, readings
+
+            first = copy.deepcopy(data)
+            feedcor.add_to_readings(first, crops)
+            lab = labeled_reading(kills, crops, readings.replay(first))
+            kills[LBL_KEY] = lab
     return data
 
 

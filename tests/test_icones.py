@@ -239,3 +239,18 @@ def test_decide_uses_the_icons_only_in_the_grid():
         ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result="W", how="", confidence=1.0, cause="kills")
         KF.decide([MatchMap(1, [ev], name="Clubhouse")], feed, [], single=single, icons=icons)
         assert ev.kills.icon_opening == want
+
+
+def test_the_tile_that_darkens_whole_names_no_one():
+    """A tela que escurece inteira (3 ou mais ícones nossos dela apagando a até 1 s) não dá o nome pelo ícone do dono:
+    no Tryout 5/5 Consulate round 11, os 5 ícones nossos da tela 2 apagaram juntos e o do dono dava a morte do dono
+    da tela, que estava vivo. A queda continua contando para a morte vista nas outras telas."""
+    assert I._dimmed({0: 300.0, 1: 300.5, 4: 300.8, 7: 300.2}) == {0, 1, 4}
+    assert I._dimmed({4: 300.0, 1: 310.0, 7: 300.0, 8: 300.0}) == set()
+    ours = {0: 1, 1: 3, 3: 0, 4: 2}
+    one = [(299.5, {**ours, 2: I.OWNER_SLOT})]
+    found = I.deaths(I.tile_series(_icon_rows(one)), 80.0, 499.5, owners={2: "Kason"})
+    assert found[0].owners == ["Kason"]
+    dim = one + [(300.0, {2: s}) for s in (0, 1, 2)]
+    found = I.deaths(I.tile_series(_icon_rows(dim)), 80.0, 499.5, owners={2: "Kason"})
+    assert found[0].t == 299.5 and found[0].slots[2] == I.OWNER_SLOT and found[0].owners == []

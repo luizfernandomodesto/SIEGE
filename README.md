@@ -217,6 +217,17 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    escolha de operadores), ou o feed não foi lido direito. As linhas do feed vão
    recortadas no `kills_linhas.npz`, para a leitura aprender o nick novo (sem esse
    aviso, o arquivo não é gravado nas lives em grade).
+   **Nicks aprendidos pelas mortes (grade, desde a 0.17.43):** depois da decisão de
+   sempre, cada morte nossa decidida (pelo feed ou pelos ícones da barra) rotula a
+   linha nascida junto em cada tela; com 4 linhas ou mais de um jogador numa tela, o
+   nick dele nessa live (com a tag que for: Kason.SSG, Hotancold.M80, borrado) vira um
+   molde da tela, e quem matou por esse molde só é procurado logo antes da vítima. Essa
+   leitura com os nicks aprendidos só completa a de sempre: a kill que ela acha sem
+   nenhuma kill nossa a até 1,5 s (de quem estava vivo, sem passar de 5 no round) e a
+   morte de quem ainda não tinha morrido (que não vira o 1º duelo). Nada do que a
+   leitura de sempre decidiu sai nem muda de nome. Ela vai para o `leituras.json.gz`
+   ("leitura_rotulada"); as leituras antigas a ganham pelos recortes do
+   `kills_linhas.npz`.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -359,7 +370,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    meio segundo são a grade trocando de telas e não valem. O ícone do dono só dá o nome
    se caiu de uma vez (os 3 s depois até 85% dos 3 s antes): o que vai apagando devagar
    não é morte. Com 4 das 5 telas com dono conhecido, a 5ª é do nosso que sobra (esse
-   nome só vale sozinho na morte). O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
+   nome só vale sozinho na morte). A tela que escurece inteira (3 ou mais ícones nossos
+   dela apagando a até 1 s) não dá o nome pelo ícone do dono. O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
    round perdido em que a última morte nossa no feed nasce junto com o banner
    (até 1 s antes) também é time eliminado, a não ser que o banner diga outro
    motivo: nas 3 lives de dezembro com gabarito, os 24 rounds perdidos assim

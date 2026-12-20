@@ -639,7 +639,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
     from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, decide, from_readings, line_crops, round_windows,
-                           segments, silent_players, silent_text, single_screen, tile_profiles, to_readings)
+                           scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles,
+                           to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -747,9 +748,21 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         if colors is not None:
             data[feedcor.KEY] = colors
             feedcor.attach(lines, colors)
-        decide(maps, lines, data["objetivo"], data["desarme"], data["dono"],
-               prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
-               messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]), icons=data.get("icones"))
+        pos = (data["objetivo"], data["desarme"], data["dono"])
+        args = dict(prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
+                    messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]), icons=data.get("icones"))
+        # a leitura com os nicks aprendidos (feedalt.labeled_reading): os rótulos saem da decisão com a leitura de
+        # sempre; o que ela decide só completa a decisão (killfeed._add_extra), como na refação (readings.replay)
+        first = scratch_maps(maps)
+        decide(first, feedcor.attach(feedalt.attach(from_readings(data), alt), colors), *pos, **args)
+        labeled = feedalt.labeled_reading(data, crops, first)
+        data[feedalt.LBL_KEY] = labeled
+        extra = None
+        if labeled:
+            first = scratch_maps(maps)
+            decide(first, feedcor.attach(feedalt.attach(from_readings(data), labeled), colors), *pos, **args)
+            extra = feedalt.extra_events(first, labeled)
+        decide(maps, lines, *pos, labeled=extra, **args)
         # o card WATCHING do replay lido nas telas da grade dá o nome de quem desativou (a desativação
         # nossa sem dono, com o lado DEF firme)
         replaycard.apply_grid(maps, data.get("replay_grade"))

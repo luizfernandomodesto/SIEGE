@@ -229,7 +229,7 @@ def test_a_sure_second_reading_is_not_outvoted_and_its_margin_is_read_in_decimal
 
 # --- a análise decide com as linhas que grava (as mesmas da refação) ---------------------------------------------
 
-def _analysis(monkeypatch, native, alt=None, single=False):
+def _analysis(monkeypatch, native, alt=None, single=False, labeled=None):
     """Roda ``analyze.read_kills`` com a passada do vídeo trocada por ``native`` (as linhas como o vídeo as dá, com
     as notas cheias) e devolve (os mapas da análise, as leituras que ela grava, as linhas que chegaram à decisão)."""
     from types import SimpleNamespace
@@ -257,7 +257,8 @@ def _analysis(monkeypatch, native, alt=None, single=False):
     monkeypatch.setattr(KF, "single_screen", lambda t, w: single)
     monkeypatch.setattr(KF, "line_crops", lambda search: {"recortes": []})
     monkeypatch.setattr(feedmsg, "message_lines", lambda crops: None)
-    monkeypatch.setattr(feedalt, "second_reading", lambda kills, crops: alt)
+    monkeypatch.setattr(feedalt, "second_reading",
+                        lambda kills, crops, labels=None: alt if labels is None else (labeled or None))
     if single:
         from r6rounds import feedocr, replaycard, tabkd
 
@@ -304,6 +305,42 @@ def test_the_analysis_decides_like_the_replay_of_what_it_saves(monkeypatch):
     # (com as linhas do vídeo, a leitura de sempre ganharia)
     feedalt.attach(native, alt)
     assert KF.label(native[0])[0] == "GMZ"
+
+
+def test_the_labeled_reading_completes_the_analysis_as_in_the_replay(monkeypatch):
+    """A leitura com os nicks aprendidos (``feedalt.labeled_reading``) vai para o leituras.json.gz, e o que ela decide
+    completa a decisão da análise igual na refação (``readings.replay``): aqui ela lê a vítima da linha do round 2
+    como Kason, e a morte do Kason entra junto com a do Spiritz (a da leitura de sempre, que fica)."""
+    import copy
+
+    from r6rounds import feedalt
+
+    def obs(t, scores):
+        return KF.Obs(t, 0, [(scores.get(w, 0.30), w in scores, 0.30, False) for w in N], (0.1, False, 0.1, False))
+
+    native = [KF.Line(t, 104.0, 6, [obs(104.0 + 0.5 * i, {"Spiritz": 0.90}) for i in range(6)]) for t in (0, 1)]
+    other = [feedalt._flat(obs(0, {"Kason": 0.90}).names, (0.1, False, 0.1, False), 104.5 + k, 0) for k in (0, 1)]
+    tiles = {str(t): {"perfil": 1, "escala": 1.0, "seguras": [0, 20], "usa": True, "sem_tag": []} for t in (0, 1)}
+    labeled = {"telas": tiles, "linhas": {"0": other, "1": other}}
+    maps, saved, _ = _analysis(monkeypatch, native, {"telas": tiles, "linhas": {}}, labeled=labeled)
+    assert saved[feedalt.LBL_KEY] == labeled
+    assert maps[0].rounds[-1].kills.died == {"Spiritz", "Kason"}
+    assert maps[0].rounds[-1].kills.opening == ("Spiritz", "OPD")
+
+    def rounds():
+        return [MatchMap(1, [RoundEvent(t_start=10.0, t_end=13.0, round_no=1, result="W", how="", confidence=1.0),
+                             RoundEvent(t_start=200.0, t_end=203.0, round_no=2, result="L", how="", confidence=1.0)],
+                         name="Mapa")]
+
+    args = dict(objective=saved["objetivo"], devices=saved["desarme"], slots=saved["dono"], prompts=saved["plant_aviso"],
+                profiles=KF.tile_profiles(saved["telas"]))
+    first = rounds()
+    KF.decide(first, feedalt.attach(KF.from_readings(saved), saved[feedalt.LBL_KEY]), **args)
+    again = rounds()
+    KF.decide(again, feedalt.attach(KF.from_readings(saved), saved[feedalt.KEY]), labeled=feedalt.extra_events(first, saved[feedalt.LBL_KEY]),
+              **args)
+    assert again[0].rounds[-1].kills.died == maps[0].rounds[-1].kills.died
+    assert copy.copy(again[0].rounds[-1].kills.events) == maps[0].rounds[-1].kills.events
 
 
 def test_the_single_screen_analysis_reads_the_lines_it_saves(monkeypatch):

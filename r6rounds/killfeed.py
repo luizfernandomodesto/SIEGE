@@ -29,6 +29,7 @@ As notas vão para ``leituras.json.gz`` (``"kills"``), para refazer a conta sem 
 
 from __future__ import annotations
 
+import copy
 import time
 from bisect import bisect_left, bisect_right
 from dataclasses import replace, dataclass, field
@@ -2586,6 +2587,9 @@ class RoundKills:
     icon_opening: tuple | None = None
     # grade: as mortes nossas que só os ícones deram (o ícone do dono apagou ou a tela perdeu a barra): (jogador, hora)
     icon_deaths: list = field(default_factory=list)
+    # grade: todas as mortes nossas com o nome pelos ícones (as que o feed também deu, ou não): (jogador, hora). Dão os
+    # rótulos dos nicks aprendidos (``feedalt.labels_of``)
+    icon_seen: list = field(default_factory=list)
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -3102,6 +3106,58 @@ def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line]) -> 
     return added
 
 
+def scratch_maps(maps) -> list:
+    """Cópia dos mapas para um ``decide`` de rascunho (as passadas da leitura com os nicks aprendidos): mapas e rounds
+    novos, que ganham o próprio ``kills``; o resto (leituras, miniaturas, fotos dos bans) é o mesmo objeto, que o
+    ``decide`` não muda."""
+    out = []
+    for m in maps:
+        c = copy.copy(m)
+        c.rounds = [copy.copy(ev) for ev in m.rounds]
+        c.discarded = [copy.copy(ev) for ev in getattr(m, "discarded", [])]
+        out.append(c)
+    return out
+
+
+# a kill da leitura com os nicks aprendidos sem nenhuma kill nossa a até EXTRA_GAP_S (a mesma linha lida com outro nome)
+EXTRA_GAP_S = 1.5
+
+
+def _add_extra(rk: RoundKills, extra: list[FeedEvent]) -> bool:
+    """Põe no round o que só a leitura com os nicks aprendidos achou (``feedalt.extra_events``), sem tirar nem trocar
+    nada do que já está nele:
+
+    - a kill sem nenhuma kill nossa contada a até ``EXTRA_GAP_S`` (senão é a mesma linha, lida com outro nome), com
+      quem matou vivo antes dela (``_alive_at``) e sem passar das ``ROUND_KILLS`` do round. Ela pode ser o primeiro
+      duelo;
+    - a morte de quem ainda não morreu no round e não tem kill contada depois dela. Ela não é o primeiro duelo
+      (``FeedEvent.late``): a vítima com o nick aprendido troca às vezes um dos nossos por outro, e o 1º duelo de
+      antes continua.
+
+    Medido em 20/12 (espelho do dia), contra a 0.17.42: icones_parte_1 treino Kills +11, Died +3, 1º duelo +1, prova
+    cega Kills +20, Died +5, 1º duelo +3; os 10 conjuntos de antes, treino Kills +10, Died +15, 1º duelo +2, prova
+    cega Kills +21, Died +12, 1º duelo +3; nenhuma célula de certa para errada. Com a leitura dos nicks aprendidos no
+    lugar da de sempre (ela decidindo tudo) eram 8 células piores na prova cega: o Atom.100T lido como Spiritz ou
+    Kason, com a mesma tag dos outros. Devolve se pôs algum."""
+    put = False
+    for fe in extra:
+        if fe.kind == "kill":
+            if any(e.kind == "kill" and abs(e.t - fe.t) <= EXTRA_GAP_S for e in rk.events):
+                continue
+            if sum(rk.kills.values()) + fe.count > ROUND_KILLS or not _alive_at(rk, fe.who, fe.t):
+                continue
+            rk.events.append(fe)
+            rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
+        else:
+            if fe.who in rk.died or any(e.kind == "kill" and e.who == fe.who and e.t > fe.t + ULTIMA_DEAD_S
+                                        for e in rk.events):
+                continue
+            rk.events.append(replace(fe, late=True))
+            rk.died.add(fe.who)
+        put = True
+    return put
+
+
 def _alive_at(rk: RoundKills, who: str, t: float) -> bool:
     """``who`` não tem morte contada no round antes de ``t`` (com a folga ULTIMA_DEAD_S)."""
     return not any(e.kind == "morte" and e.who == who and e.t < t - ULTIMA_DEAD_S for e in rk.events)
@@ -3271,7 +3327,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
            slots: list | None = None, single: bool = False, prompts: list | None = None,
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
            presence: list | None = None, messages: list[int] | None = None,
-           profiles: dict[int, int] | None = None, icons: dict | None = None) -> None:
+           profiles: dict[int, int] | None = None, icons: dict | None = None,
+           labeled: list[FeedEvent] | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -3321,7 +3378,10 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     ganha a kill da linha nova nascida logo depois do banner (R4, ``_fresh_kills``) ou, sem ela, a da
     linha do banner pelo voto contra o fundo de cada tela (ÚLTIMA-F, ``_last_kills``); nenhuma das
     duas é o primeiro duelo. Se ainda faltar kill, a conta do round (CONTA-F, ``_fill_kills``) completa com as
-    kills lidas numa tela só, que também não são o primeiro duelo."""
+    kills lidas numa tela só, que também não são o primeiro duelo.
+
+    ``labeled`` (grade): os eventos da leitura com os nicks aprendidos (``feedalt.extra_events``). Eles só completam o
+    round, depois de tudo o mais (``_add_extra``): nada do que esta leitura decidiu sai nem muda de nome."""
     owners = you_owners(lines_)
     calibrated = None if single else calibrate_names(lines_)
     feed = lines_
@@ -3438,6 +3498,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None
+        if labeled and _add_extra(rk, [fe for fe in labeled if start <= fe.t < hi]):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
         theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
@@ -3517,6 +3579,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
             if guessed and len(d.owners) > 1:
                 d.owners = [w for w in d.owners if w not in guessed]
             for who in _icon_victims(d):
+                rk.icon_seen.append((who, d.t))
                 if who not in rk.died:
                     rk.died.add(who)
                     rk.icon_deaths.append((who, d.t))

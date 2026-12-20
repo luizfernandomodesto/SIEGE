@@ -1764,3 +1764,22 @@ def test_the_line_found_again_after_the_banner_is_only_for_the_grid():
     assert [e.old_lines for e in KF.events(old, owners={}, grid=False)] == [False]
     rk = _decided(old, [(1, 300.0, "W")], single=True)
     assert rk.kills == {"Atom": 1} and not any(e.late for e in rk.events)
+
+
+def test_the_labeled_reading_only_completes_the_round():
+    """A leitura com os nicks aprendidos (``feedalt.extra_events``) só completa o round (``_add_extra``): a kill sem
+    kill nossa a até 1,5 s (a mesma linha lida com outro nome fica de fora: o Atom.100T lido como Spiritz), de quem
+    estava vivo; a morte de quem ainda não morreu, que não vira o primeiro duelo. Nada do que já estava sai."""
+    def fe(t, kind, who):
+        return KF.FeedEvent(t, kind, who, 1, 2)
+
+    rk = KF.RoundKills(kills={"Atom": 1}, events=[fe(100.0, "kill", "Atom")])
+    extra = [fe(90.0, "morte", "GMZ"), fe(100.5, "kill", "Spiritz"), fe(110.0, "kill", "Kason"),
+             fe(130.0, "kill", "GMZ"), fe(104.0, "morte", "Kason")]
+    assert KF._add_extra(rk, extra)
+    assert rk.kills == {"Atom": 1, "Kason": 1}
+    assert rk.died == {"GMZ"}                    # o Kason tem kill depois da morte lida: fica vivo
+    rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+    assert rk.opening == ("Atom", "OPK")         # a morte do GMZ em 90 não é o primeiro duelo
+    full = KF.RoundKills(kills={w: 1 for w in KF.NAMES}, events=[fe(10.0 * k, "kill", w) for k, w in enumerate(KF.NAMES)])
+    assert not KF._add_extra(full, [fe(200.0, "kill", "Atom")])      # já tem as 5 kills do round

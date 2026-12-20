@@ -762,7 +762,8 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     k = data["kills"]
     assert analysis == replayed == ((k["objetivo"], k["desarme"], k["dono"]),
                                     {"prompts": k["plant_aviso"], "cards": k["dono_card"], "presence": k["presenca"],
-                                     "messages": [], "profiles": KF.tile_profiles(k["telas"]), "icons": None})
+                                     "messages": [], "profiles": KF.tile_profiles(k["telas"]), "icons": None,
+                                     "labeled": None})
     assert analysis[1]["profiles"]          # o perfil de moldes de cada tela (a kill pela linha física)
     data["kills"]["icones"] = {"formato": 1, "quadros": [[612.0, 3, 1, "x" * 40]], "geometria": [], "miniaturas": []}
     analysis, replayed, _ = _decide_calls(monkeypatch, data, single=False)

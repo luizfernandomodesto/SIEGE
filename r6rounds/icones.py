@@ -296,9 +296,10 @@ class IconDeath:
 
 def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = None) -> list[IconDeath]:
     """As mortes da janela [lo, hi) em ordem, cada uma vista em pelo menos 2 telas quando 3 ou mais telas têm a barra
-    (senão 1)."""
+    (senão 1). O ícone do dono que apagou junto com outros nossos da mesma tela (``_dimmed``) não dá o nome."""
     owners = owners or {}
     per = {tile: drops(ts, a, lo, hi) for tile, (ts, a, _f) in series.items()}
+    dim = {tile: _dimmed(d) for tile, d in per.items()}
     shown = sum(1 for ts, _a, _f in series.values() if ((ts >= lo) & (ts < hi + END_PAD_S)).sum() >= MIN_FRAMES)
     need = 2 if shown >= 3 else 1
     out: list[IconDeath] = []
@@ -323,10 +324,29 @@ def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = N
             got = {g[1]: g[2] for g in grp}
             out.append(IconDeath(when, side, got,
                                  [owners.get(k) for k, v in got.items() if side == "nosso" and v == OWNER_SLOT
-                                  and sharp(series[k], v, next(g[0] for g in grp if g[1] == k))],
+                                  and v not in dim[k] and sharp(series[k], v, next(g[0] for g in grp if g[1] == k))],
                                  _lost_bar(series, when, owners)))
     out.sort(key=lambda d: (d.t, d.side))
     return out
+
+
+# a tela que escurece inteira: DIM_N ou mais ícones nossos dela apagando a até DIM_S um do outro
+DIM_N, DIM_S = 3, 1.0
+
+
+def _dimmed(d: dict[int, float]) -> set[int]:
+    """Os ícones nossos (0 a 4) de uma tela (``drops``: ícone -> hora) que apagaram juntos: ``DIM_N`` ou mais a até
+    ``DIM_S``. É a tela inteira escurecendo, não as mortes: no Tryout 5/5 Consulate round 11, os 5 ícones nossos da
+    tela 2 apagaram juntos (V ~36) e o do dono dava a morte do dono da tela, que estava vivo. Elas continuam
+    contando como quedas (a morte vista nas outras telas e a regra de várias mortes juntas); só o nome pelo ícone do
+    dono (``IconDeath.owners``) sai dali."""
+    ours = sorted((t, s) for s, t in d.items() if s < 5)
+    bad: set[int] = set()
+    for t, _s in ours:
+        grp = [s2 for t2, s2 in ours if 0 <= t2 - t <= DIM_S]
+        if len(grp) >= DIM_N:
+            bad.update(grp)
+    return bad
 
 
 def _lost_bar(series: dict, t: float, owners: dict[int, str]) -> list[str]:
