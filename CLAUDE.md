@@ -89,6 +89,11 @@
   (25 s antes do fim, na desativação), Link do fim do round, Prova cega e se a versão
   nova dá o mesmo; borda grossa entre lives, cabeçalho fixo e filtro. Aba "Resumo": por
   live, quantos rounds e em quais mapas, e o total.
+- **Planilha dos links dos rounds** (pedido do analista, 20/12, "para nunca ser esquecido"): no
+  repositório privado (`links_rounds/` da memória), uma linha por round com Oponente, Data, Mapa,
+  Round e o link do YouTube no início do round. Toda live que ele mandar entra nela, na ordem em
+  que for processada, sem prioridade (como fazer: `links_rounds/README.md` da memória). Nada dela
+  vem para este repositório.
 - Enviar ao GitHub com uma rodada do CI em andamento não a cancela (desde a 0.17.17): a
   nova espera ela terminar. Mas não envie de novo enquanto uma já espera: das que esperam,
   só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
