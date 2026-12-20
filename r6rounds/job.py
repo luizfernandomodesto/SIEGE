@@ -238,6 +238,58 @@ def firefox_has_login() -> bool:
     return any(base.is_dir() and any(base.glob("*/cookies.sqlite")) for base in candidates)
 
 
+def browser_has_profile(name: str) -> bool:
+    """Há uma pasta de perfil desse navegador (Chrome, Edge, Brave, Opera)? Sem ela o login nem é tentado."""
+    local = Path(os.environ.get("LOCALAPPDATA") or "")
+    roaming = Path(os.environ.get("APPDATA") or "")
+    home = Path.home()
+    candidates = {
+        "chrome": [local / "Google" / "Chrome" / "User Data", home / ".config" / "google-chrome"],
+        "edge": [local / "Microsoft" / "Edge" / "User Data", home / ".config" / "microsoft-edge"],
+        "brave": [local / "BraveSoftware" / "Brave-Browser" / "User Data", home / ".config" / "BraveSoftware"],
+        "opera": [roaming / "Opera Software" / "Opera Stable", home / ".config" / "opera"],
+    }.get(name, [])
+    return any(str(base) not in ("", ".") and base.is_dir() for base in candidates)
+
+
+def default_cookies_file() -> Path:
+    """Onde o cookies.txt é procurado sozinho: Documentos\\R6 Rounds\\cookies.txt (ao lado de "resultados")."""
+    return default_output_dir().resolve().parent / "cookies.txt"
+
+
+# Login automático (a janela, desde a 0.17.40, pedido do analista): sem a opção "Vídeo privado?", o
+# download tenta um jeito depois do outro até um funcionar. O que funcionou vai primeiro no próximo vídeo
+# (e a janela guarda para a próxima vez).
+AUTO_LOGIN = "auto"
+LOGIN_LABELS = {
+    "sem login": "sem login", "firefox": "o login do Firefox", "cookies.txt": "o arquivo cookies.txt",
+    "chrome": "o login do Chrome", "edge": "o login do Edge", "brave": "o login do Brave",
+    "opera": "o login do Opera",
+}
+OTHER_BROWSERS = ("chrome", "edge", "brave", "opera")
+remembered_login: str | None = None
+
+
+def login_attempts(settings: JobSettings) -> list[tuple[str, str | None, str | None]]:
+    """(nome, cookies, navegador) de cada jeito de baixar, na ordem: o último que funcionou, depois sem login,
+    Firefox, cookies.txt, Chrome, Edge, Brave e Opera (só os que existem neste PC)."""
+    out: list[tuple[str, str | None, str | None]] = [("sem login", None, None)]
+    if firefox_has_login():
+        out.append(("firefox", None, "firefox"))
+    for path in (settings.cookies, default_cookies_file()):
+        if path and Path(path).is_file():
+            out.append(("cookies.txt", str(path), None))
+            break
+    out += [(name, None, name) for name in OTHER_BROWSERS if browser_has_profile(name)]
+    out.sort(key=lambda attempt: attempt[0] != remembered_login)       # estável: o resto fica na ordem
+    return out
+
+
+def _cookies_unreadable(exc: BaseException) -> bool:
+    """O login desse jeito não serve (o navegador não deixou ler, não tem perfil, o arquivo não vale)."""
+    return _browser_login_failed(exc) or "cookie" in str(exc).lower()
+
+
 def _needs_login(exc: BaseException) -> bool:
     low = str(exc).lower()
     return any(k in low for k in ("sign in to confirm", "not a bot", "private video", "this video is private",
@@ -270,7 +322,7 @@ def _download(item: str, settings: JobSettings, log):
             return download(item, settings.videos_dir, cookies=cookies, browser=browser,
                             max_height=height, log=log, update=update)
         except Exception as exc:
-            if _needs_login(exc) or _browser_login_failed(exc):
+            if _needs_login(exc) or _cookies_unreadable(exc):
                 raise
             # O download rápido (em pedaços, vários ao mesmo tempo) falhou por outro
             # motivo (ex.: um pedaço que o YouTube não entregou): tenta do jeito simples
@@ -279,6 +331,8 @@ def _download(item: str, settings: JobSettings, log):
             return download(item, settings.videos_dir, cookies=cookies, browser=browser,
                             max_height=height, log=log, update=False, fast=False)
 
+    if settings.browser == AUTO_LOGIN:
+        return _download_auto(item, settings, log, fast_then_simple)
     try:
         return fast_then_simple(settings.update_ytdlp, settings.cookies, settings.browser)
     except Exception as exc:
@@ -292,6 +346,35 @@ def _download(item: str, settings: JobSettings, log):
         log("O YouTube pediu login (ou não deu para ler o login do navegador escolhido): "
             "tentando com o login do Firefox...")
         return fast_then_simple(False, None, "firefox")
+
+
+def _download_auto(item: str, settings: JobSettings, log, fast_then_simple):
+    """Login automático: cada jeito de ``login_attempts`` até um baixar. Só passa para o próximo quando o
+    YouTube pede login ou o login daquele jeito não pôde ser lido; outro erro (pedaço que faltou, vídeo
+    indisponível) vai direto para a tela, como antes."""
+    global remembered_login
+    attempts = login_attempts(settings)
+    last: Exception | None = None
+    asked: Exception | None = None          # o "YouTube pediu login" diz mais que "não deu para ler o Chrome"
+    for i, (name, cookies, browser) in enumerate(attempts):
+        if i:
+            log(f"Tentando com {LOGIN_LABELS[name]}...")
+        try:
+            source = fast_then_simple(settings.update_ytdlp and i == 0, cookies, browser)
+        except Exception as exc:
+            if not (_needs_login(exc) or _cookies_unreadable(exc)):
+                raise
+            last = exc
+            if _needs_login(exc) and asked is None:
+                asked = exc
+            reason = "o YouTube pediu login" if _needs_login(exc) else "não deu para ler o login"
+            log(f"Download {'sem login' if name == 'sem login' else 'com ' + LOGIN_LABELS[name]}: {reason}.")
+            continue
+        if i or remembered_login != name:
+            log(f"Baixado {'sem login' if name == 'sem login' else 'com ' + LOGIN_LABELS[name]}.")
+        remembered_login = name
+        return source
+    raise asked or last or RuntimeError("Nenhum jeito de baixar o vídeo funcionou.")
 
 
 @dataclass
@@ -445,8 +528,10 @@ def explain_error(exc: BaseException) -> str:
     """Mensagem em português, com a dica do que fazer, para os erros mais comuns."""
     text = str(exc)
     low = text.lower()
-    firefox_tip = ("Instale o Firefox, entre no YouTube nele (com a conta que vê o vídeo) e escolha "
-                   "'Sim, logado no Firefox'. Outra opção: 'Sim, usar arquivo cookies.txt' (veja o README).")
+    firefox_tip = ("O programa tenta sozinho: sem login, com o login do Firefox, com o arquivo cookies.txt "
+                   "(Documentos\\R6 Rounds\\cookies.txt) e com o Chrome, o Edge, o Brave e o Opera. Entre no "
+                   "YouTube no Firefox (com a conta que vê o vídeo) e analise de novo; outra opção é exportar o "
+                   "cookies.txt (veja o README).")
     if _browser_login_failed(exc):
         return ("Não consegui ler o login desse navegador: no Windows o Chrome e o Edge não deixam "
                 "outros programas lerem o login do YouTube (nem com o navegador fechado, nas versões "

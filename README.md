@@ -48,7 +48,8 @@ YOUR TEAM    6
 ENEMY TEAM   5      (+ nome do mapa: VILLA)
 ```
 
-1. Baixa só a trilha de vídeo em 720p (sem áudio): ~1,4 GB para 1h40 de live.
+1. Baixa só a trilha de vídeo (sem áudio) em 1080p: a janela, sempre, desde a 0.17.40; na linha de comando o
+   padrão é 720 (1080 com os kills). ~1,4 GB para 1h40 de live em 720p, o dobro em 1080p.
 2. **Acha as telas da grade sozinho** (fundo preto do Discord) e refaz isso a
    cada poucos segundos, porque gente entra e sai da call. Nome de jogador que a
    live escreve em letras grandes por cima da grade, atravessando o vão entre
@@ -69,7 +70,7 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    o ponto foi somado: se o banner ficou em dúvida, ou nem apareceu, o placar decide.
    Se banner e placar discordam, o round vai para "Conferir".
 6. Separa as partidas (o round volta para 1; uma partida tem no máximo 12
-   rounds, dá para mudar em "Máx. rounds por partida"), lê o nome do mapa no placar e,
+   rounds; na linha de comando, `--max-rounds`), lê o nome do mapa no placar e,
    se ainda faltar algum round, reanalisa só aquele trecho. O que mesmo assim
    não for resolvido aparece como `?` e entra na lista de "Conferir manualmente".
 7. **Bans.** Com os rounds montados, volta à escolha de operador (do 10º ao 75º
@@ -145,7 +146,7 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    → quem morreu" no canto de cima à direita) de cada tela, dentro de cada round,
    e conta para cada jogador do nosso time (Atom, GMZ, Hotancold, Spiritz, Kason)
    quantas kills fez e se morreu. **Precisa da live em 1080p**: com a caixinha
-   marcada o vídeo é baixado em 1080 mesmo com a qualidade em 720 (em 720 o texto
+   marcada o vídeo é baixado em 1080 (a janela baixa sempre em 1080; em 720 o texto
    do feed fica pequeno e borrado demais; reduzindo a Lair do Liquid 11/3 para
    720p, 41 de 60 kills saem certos em vez de 60). É uma passada própria a 2
    quadros por segundo, com todos os quadros decodificados, só dentro dos mapas:
@@ -1041,8 +1042,8 @@ Esse token só consegue *ler* este repositório; fica guardado em
    planilha geral" e ao fim de cada análise) vale também para a pasta dessa live
    analisada em versão antiga; a planilha e o relatório da própria pasta só mudam
    analisando o vídeo de novo.
-2. Se o vídeo for **privado**, escolha o navegador onde você está logado no
-   YouTube (de preferência Firefox). Não listado não precisa.
+2. Vídeo **privado** não precisa de nada na janela: o programa tenta sozinho (veja
+   "Vídeos privados" abaixo). Basta estar logado no YouTube no Firefox.
 3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em
    "Resultados" cada partida com o placar e, na frente dela, os botões de copiar
    as colunas daquele mapa, uma linha por round: **Copiar OPK/OPD** (OPK OR OPD e
@@ -1092,19 +1093,22 @@ Todas as opções: `python -m r6rounds --help`. Se o yt-dlp reclamar de
 
 ### Vídeos privados
 
-- **Não listados** não precisam de login: basta o link.
-- O YouTube às vezes pede login para liberar o download **até de vídeo não
-  listado** ("Sign in to confirm you're not a bot"). Se o Firefox estiver
-  instalado e logado no YouTube, o programa tenta sozinho com o login dele
-  (também primeiro o download rápido e, se falhar, o simples).
-- **Privados** (ou quando o YouTube pede login) precisam da sua conta:
-  - Na janela, escolha "Sim, logado no Firefox" (na linha de comando:
-    `--navegador firefox`). **No Windows o Chrome e o Edge não funcionam**: eles
-    não deixam outros programas lerem o login, nem com o navegador fechado.
-  - Ou "Sim, usar arquivo cookies.txt" (na linha de comando: `--cookies cookies.txt`).
-    Com o YouTube aberto e logado, exporte os cookies
-    com a extensão "Get cookies.txt LOCALLY" e passe o arquivo.
-    **Esse arquivo dá acesso à sua conta: não compartilhe nem envie para o Git.**
+- **A janela não pergunta nada** (desde a 0.17.40): o programa tenta baixar um jeito
+  depois do outro, até um funcionar: **sem login** (vídeo público ou não listado), com o
+  **login do Firefox**, com o arquivo **cookies.txt** e com o login do **Chrome**, do
+  **Edge**, do **Brave** e do **Opera** (só os navegadores instalados). Só passa para o
+  próximo quando o YouTube pede login ("Sign in to confirm you're not a bot", vídeo
+  privado) ou quando não dá para ler o login daquele jeito; outro erro vai direto para a tela.
+- O jeito que funcionou vai primeiro no próximo vídeo e fica guardado para a próxima vez
+  (o `registro.txt` diz com qual foi baixado quando não foi o de sempre).
+- O mais garantido é o **Firefox logado no YouTube**, com a conta que vê o vídeo. **No
+  Windows o Chrome e o Edge costumam falhar**: eles não deixam outros programas lerem o
+  login, nem com o navegador fechado.
+- **cookies.txt:** com o YouTube aberto e logado, exporte os cookies com a extensão "Get
+  cookies.txt LOCALLY" e salve como `Documentos\R6 Rounds\cookies.txt` (ao lado da pasta
+  `resultados`); o cookies.txt escolhido numa versão antiga continua valendo. Na linha de
+  comando: `--cookies cookies.txt` ou `--navegador firefox` forçam um jeito só.
+  **Esse arquivo dá acesso à sua conta: não compartilhe nem envie para o Git.**
 
 ## O que sai
 
@@ -1137,8 +1141,8 @@ rodada; use `--apagar-video` para não guardar.
   placar; as linhas destacadas em amarelo são as que merecem uma olhada.
 - O jogo deve estar em **inglês** (é o que estava no seu exemplo). Também tenta
   reconhecer textos em português e espanhol, mas isso não foi testado.
-- Se a leitura falhar muito, escolha a qualidade 1080 na janela (ou
-  `--qualidade 1080`): download ~2x maior, telas da grade com o dobro de pixels.
+- A janela baixa sempre em 1080 (na linha de comando, `--qualidade`): em 720 o
+  download é metade, mas as telas da grade têm metade dos pixels.
 - Se a detecção automática das telas atrapalhar (layout muito diferente), use
   `--area x,y,largura,altura` para analisar só um retângulo, em frações da tela.
   Ex.: `--area 0,0.165,0.333,0.33` = tela de cima à esquerda da grade de 5.
@@ -1214,8 +1218,8 @@ rodada; use `--apagar-video` para não guardar.
 - Bans: o ícone do HUD tem uns 8 pixels de altura em 720p. Numa grade de 5
   telas ele ainda é lido, mas operador com ícone muito parecido com outro pode
   trocar; quando o vencedor de uma vaga teve menos da metade das leituras, o
-  relatório avisa. Se os bans de uma live saírem errados, analisar em 1080 ("Qualidade" na
-  janela, `--qualidade 1080` na linha de comando) deixa o ícone maior e pode resolver.
+  relatório avisa. Em 1080 (o padrão da janela; `--qualidade 1080` na linha de comando) o
+  ícone fica maior.
   Se saírem `?` ("não foram lidos"), a pasta `bans/` do vídeo mostra o que foi visto.
 - O último round de uma partida só é encontrado se aparecer o banner ou o
   placar dele: confira se a quantidade de rounds bate.

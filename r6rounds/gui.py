@@ -21,17 +21,15 @@ from tkinter import font as tkfont
 from . import __version__, effort, theme
 from .tools import FROZEN, IS_WINDOWS
 
-COOKIES_FILE = "__cookies_file__"
-BROWSERS = [
-    ("Não (vídeo público ou não listado)", None),
-    ("Sim, logado no Firefox (recomendado)", "firefox"),
-    ("Sim, usar arquivo cookies.txt", COOKIES_FILE),
-    ("Sim, logado no Chrome (costuma falhar no Windows)", "chrome"),
-    ("Sim, logado no Edge (costuma falhar no Windows)", "edge"),
-    ("Sim, logado no Brave", "brave"),
-    ("Sim, logado no Opera", "opera"),
-]
-QUALITIES = ["720", "1080", "480"]
+# Fixos desde a 0.17.40 (pedido do analista): sem as opções "Vídeo privado?" (o login é tentado sozinho,
+# ``job.AUTO_LOGIN``), "Qualidade" (sempre 1080) e "Máx. rounds por partida" (sempre 12).
+QUALITY = 1080
+MAX_ROUNDS = 12
+# O que a opção "Vídeo privado?" guardava (até a 0.17.39): vira o 1º jeito tentado, até um funcionar.
+_OLD_BROWSER_CHOICE = {"Sim, logado no Firefox (recomendado)": "firefox", "Sim, usar arquivo cookies.txt": "cookies.txt",
+                       "Sim, logado no Chrome (costuma falhar no Windows)": "chrome",
+                       "Sim, logado no Edge (costuma falhar no Windows)": "edge",
+                       "Sim, logado no Brave": "brave", "Sim, logado no Opera": "opera"}
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 
@@ -236,31 +234,17 @@ class App:
         form = ttk.Frame(main)
         form.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         form.columnconfigure(1, weight=1)      # linhas largas (gabaritos) não empurram a caixa do navegador
-        ttk.Label(form, text="Vídeo privado?").grid(row=0, column=0, sticky="w", padx=(0, 8))
-        saved = cfg.get("browser", BROWSERS[0][0])
-        self.browser = tk.StringVar(value=saved if saved in dict(BROWSERS) else BROWSERS[0][0])
-        browser_box = ttk.Combobox(form, textvariable=self.browser, values=[b[0] for b in BROWSERS],
-                                   state="readonly", width=46)
-        browser_box.grid(row=0, column=1, sticky="w")
-        extra = ttk.Frame(form)
-        extra.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Label(extra, text="Qualidade").pack(side="left")
-        self.quality = tk.StringVar(value=cfg.get("quality", "720"))
-        quality_box = ttk.Combobox(extra, textvariable=self.quality, values=QUALITIES, state="readonly", width=6)
-        quality_box.pack(side="left", padx=(4, 16))
-        self.comboboxes = [browser_box, quality_box]
-        ttk.Label(extra, text="Máx. rounds por partida").pack(side="left")
-        self.max_rounds = tk.StringVar(value=str(cfg.get("max_rounds", 12)))
-        ttk.Spinbox(extra, textvariable=self.max_rounds, from_=1, to=30, width=4).pack(side="left", padx=(4, 16))
+        self.comboboxes = []
+        # (sem "Vídeo privado?", "Qualidade" e "Máx. rounds por partida" desde a 0.17.40: ver QUALITY)
         # o vídeo baixado é sempre apagado no fim (pelo analista: não há caixinha para guardar)
         # Kills e mortes pelo kill feed: o texto do feed só dá para ler em 1080p.
         kills = ttk.Frame(form)
-        kills.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        kills.grid(row=0, column=0, columnspan=2, sticky="w")
         self.kills = tk.BooleanVar(value=cfg.get("kills", True))
         ttk.Checkbutton(kills, text="Ler kills e mortes (kill feed)", variable=self.kills).pack(side="left")
         # Quanto do PC a fila usa (só muda o tempo: o resultado de cada vídeo é o mesmo).
         load = ttk.Frame(form)
-        load.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        load.grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(load, text="Uso do computador").pack(side="left")
         saved_effort = cfg.get("effort", effort.LIGHT)
         self.effort = tk.StringVar(value=effort.LABELS.get(saved_effort, effort.LABELS[effort.LIGHT]))
@@ -270,7 +254,7 @@ class App:
         self.comboboxes.append(effort_box)
         # Gabaritos (W/L, bans e/ou kills, quantas planilhas quiser): só para conferir DEPOIS da análise.
         answers = ttk.Frame(form)
-        answers.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        answers.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(answers, text="Gabaritos").grid(row=0, column=0, sticky="nw")
         self.answers_box = ttk.Frame(answers)
         self.answers_box.grid(row=0, column=1, sticky="nw", padx=(6, 0))
@@ -775,28 +759,13 @@ class App:
                 if not any(r.link.get().strip() for r in self.rows):
                     messagebox.showinfo("R6 Rounds", "Cole o link de pelo menos um vídeo (ou escolha um arquivo).")
                 return
-        browser = dict(BROWSERS).get(self.browser.get())
-        self.cookies_path = None
-        if browser == COOKIES_FILE:
-            self.cookies_path = filedialog.askopenfilename(
-                title="Arquivo cookies.txt exportado do navegador (logado no YouTube)",
-                initialfile=_load_config().get("cookies_file", ""),
-                filetypes=[("cookies.txt", "*.txt"), ("Todos os arquivos", "*.*")],
-            )
-            if not self.cookies_path:
-                return
-            _save_config({"cookies_file": self.cookies_path})
-        if self._max_rounds() is None:
-            messagebox.showerror("R6 Rounds", "Máx. rounds por partida deve ser um número entre 1 e 30.")
-            return
+        self.cookies_path = self._cookies_file()
         if not self._claim_set():
             return
         if not self._answers_ready():
             return
         self.effort_mode = effort.mode_from_label(self.effort.get())
-        _save_config({"browser": self.browser.get(),
-                      "quality": self.quality.get(),
-                      "max_rounds": self._max_rounds(), "effort": self.effort_mode, "kills": self.kills.get()})
+        _save_config({"effort": self.effort_mode, "kills": self.kills.get()})
         for row in pending:
             if row.state == DUPLICATE:
                 self.set_row_state(row, NEW)
@@ -874,18 +843,19 @@ class App:
         root = default_output_dir()
         return root / self.claimed_set if self.claimed_set else root
 
-    def _max_rounds(self) -> int | None:
-        try:
-            value = int(self.max_rounds.get())
-        except ValueError:
-            return None
-        return value if 1 <= value <= 30 else None
+    @staticmethod
+    def _cookies_file() -> str | None:
+        """O cookies.txt escolhido até a 0.17.39 (se ainda existe); senão o login automático procura
+        Documentos\\R6 Rounds\\cookies.txt sozinho."""
+        saved = _load_config().get("cookies_file")
+        return saved if saved and Path(saved).is_file() else None
 
     def _next_job(self) -> None:
         """Chamado na janela quando o trabalho pede o próximo vídeo da fila.
 
         Pode ser pedido enquanto outro vídeo ainda é analisado (o download do
         próximo começa antes): aí não mexe na barra de progresso geral."""
+        from .job import AUTO_LOGIN
         from .video import parse_time
 
         another_running = any(r.state == RUNNING for r in self.rows)
@@ -899,13 +869,11 @@ class App:
                 row.error = "Trecho inválido. Use por exemplo 53:00 ou 1:40:00."
                 self.set_row_state(row, FAILED)
                 continue
-            browser = dict(BROWSERS).get(self.browser.get())
             job = {
                 "row": row.id, "link": row.link.get().strip().strip('"'), "start": start, "end": end,
-                "browser": None if browser == COOKIES_FILE else browser,
-                "cookies": self.cookies_path if browser == COOKIES_FILE else None,
-                "quality": int(self.quality.get()), "delete_video": True,
-                "max_rounds": self._max_rounds() or 12, "kills": self.kills.get(),
+                "browser": AUTO_LOGIN, "cookies": self.cookies_path,
+                "quality": QUALITY, "delete_video": True,
+                "max_rounds": MAX_ROUNDS, "kills": self.kills.get(),
                 "answers_files": list(self.answers_files),
                 "output_dir": str(self.results_folder()),
                 "parts": self.set_parts,
@@ -941,6 +909,11 @@ class App:
         )
 
         effort.set_mode(getattr(self, "effort_mode", effort.LIGHT))
+        from . import job as job_module
+        if job_module.remembered_login is None:
+            # o jeito de baixar que funcionou da última vez (ou o que a opção "Vídeo privado?" guardava)
+            cfg = _load_config()
+            job_module.remembered_login = cfg.get("login_ok") or _OLD_BROWSER_CHOICE.get(cfg.get("browser", ""))
         workers = analysis_workers()
         try:
             # um leitor de OCR para cada análise que roda ao mesmo tempo
@@ -1121,6 +1094,9 @@ class App:
                     self._part_ready(data)
                 elif kind == "queue_done":
                     self.analyzing.clear()
+                    from . import job as job_module
+                    if job_module.remembered_login:
+                        _save_config({"login_ok": job_module.remembered_login})
                     if self.set_parts is not None:
                         # a última subpasta, mesmo com menos de 4 vídeos, fica pronta no fim da fila
                         # (o aviso vai pela fila de mensagens, depois do log do último vídeo)

@@ -426,3 +426,77 @@ def test_broken_downloaded_file_is_deleted_when_the_reading_fails(tmp_path, monk
         job.analyze_video(job.Fetched(str(mine), VideoSource(path=mine, title="meu")), None, settings,
                           log=lambda *_: None)
     assert mine.exists()
+
+
+# ---- login automático (0.17.40: a janela não tem mais a opção "Vídeo privado?") ----
+
+def _auto(monkeypatch, tmp_path, errors, *, firefox=True, browsers=(), remembered=None, cookies=None):
+    download, calls = _fake_download(list(errors))
+    monkeypatch.setattr(job, "download", download)
+    monkeypatch.setattr(job, "firefox_has_login", lambda: firefox)
+    monkeypatch.setattr(job, "browser_has_profile", lambda name: name in browsers)
+    monkeypatch.setattr(job, "default_cookies_file", lambda: tmp_path / "nao_existe.txt")
+    monkeypatch.setattr(job, "remembered_login", remembered)
+    logs = []
+    settings = job.JobSettings(browser=job.AUTO_LOGIN, cookies=cookies, videos_dir=tmp_path)
+    return settings, calls, logs
+
+
+def test_auto_login_public_video_downloads_without_login(monkeypatch, tmp_path):
+    settings, calls, logs = _auto(monkeypatch, tmp_path, [])
+    assert job._download("https://youtu.be/x", settings, logs.append).title == "v"
+    assert calls == [None] and job.remembered_login == "sem login"
+
+
+def test_auto_login_goes_down_the_list_and_remembers_what_worked(monkeypatch, tmp_path):
+    # sem login: o YouTube pede login; Firefox: não deu para ler; Chrome: baixa
+    settings, calls, logs = _auto(monkeypatch, tmp_path, [BOT, "ERROR: could not find firefox cookies database"],
+                                  browsers=("chrome", "opera"))
+    job._download("https://youtu.be/x", settings, logs.append)
+    assert calls == [None, "firefox", "chrome"] and job.remembered_login == "chrome"
+    assert any("Chrome" in line for line in logs)
+    # o próximo vídeo começa pelo que funcionou
+    download, calls2 = _fake_download([])
+    monkeypatch.setattr(job, "download", download)
+    job._download("https://youtu.be/y", settings, logs.append)
+    assert calls2 == ["chrome"]
+
+
+def test_auto_login_uses_the_cookies_file_when_it_exists(monkeypatch, tmp_path):
+    cookies = tmp_path / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    seen = []
+    settings, calls, logs = _auto(monkeypatch, tmp_path, [BOT], firefox=False, cookies=str(cookies))
+
+    def download(url, folder, *, cookies=None, browser=None, max_height=720, log=print, update=True, fast=True):
+        seen.append((browser, cookies))
+        if len(seen) == 1:
+            raise RuntimeError(BOT)
+        return VideoSource(path=folder / "v.mp4", title="v", video_id="v")
+    monkeypatch.setattr(job, "download", download)
+    job._download("https://youtu.be/x", settings, logs.append)
+    assert seen == [(None, None), (None, str(cookies))] and job.remembered_login == "cookies.txt"
+
+
+def test_auto_login_other_errors_go_straight_to_the_screen(monkeypatch, tmp_path):
+    # erro que não é de login: o download simples uma vez, e nenhum outro jeito de login
+    settings, calls, logs = _auto(monkeypatch, tmp_path, ["ERROR: Video unavailable", "ERROR: Video unavailable"],
+                                  browsers=("chrome",))
+    with pytest.raises(RuntimeError, match="unavailable"):
+        job._download("https://youtu.be/x", settings, logs.append)
+    assert calls == [None, (None, "simples")]
+
+
+def test_auto_login_all_fail_shows_the_login_message(monkeypatch, tmp_path):
+    settings, calls, logs = _auto(monkeypatch, tmp_path, [BOT, BOT, CHROME], browsers=("chrome",))
+    with pytest.raises(RuntimeError) as err:
+        job._download("https://youtu.be/x", settings, logs.append)
+    assert calls == [None, "firefox", "chrome"]
+    message = job.explain_error(err.value)      # o pedido de login, não o erro do Chrome (o último)
+    assert "pediu login" in message and "sozinho" in message and "Firefox" in message and "cookies.txt" in message
+
+
+def test_auto_login_fragment_error_with_a_login_still_tries_the_simple_download(monkeypatch, tmp_path):
+    settings, calls, logs = _auto(monkeypatch, tmp_path, [BOT, "ERROR: fragment 5 not found, unable to continue"])
+    assert job._download("https://youtu.be/x", settings, logs.append).title == "v"
+    assert calls == [None, "firefox", ("firefox", "simples")]

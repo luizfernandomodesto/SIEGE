@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Menos opções na janela (pedido seu).** Saíram "Vídeo privado?", "Qualidade" e "Máx. rounds por partida".
+- **Login automático:** o programa tenta baixar sem login e, se o YouTube pedir login (ou não der para ler o login de um navegador), tenta o próximo jeito: login do Firefox, o arquivo cookies.txt, e o login do Chrome, do Edge, do Brave e do Opera (só os navegadores instalados). Outro erro (um pedaço do vídeo que não veio, vídeo indisponível) vai direto para a tela, como antes.
+- O jeito que funcionou vai primeiro no próximo vídeo e fica guardado para a próxima vez. A escolha que você tinha em "Vídeo privado?" é o primeiro jeito tentado até lá.
+- O cookies.txt é procurado em `Documentos\R6 Rounds\cookies.txt`; o que você tinha escolhido numa versão antiga continua valendo.
+- **Qualidade sempre 1080** e **no máximo 12 rounds por partida.** Com "Ler kills e mortes" marcado (o seu caso), o download já era em 1080, então nada muda nos resultados.
+- A lista que você está rodando na 0.17.39 vale do mesmo jeito: não precisa rodar de novo por causa desta versão.
+
+### Versão 0.17.39
+
 - **Kills na grade: a conta do round.** No round ganho por eliminação os 5 adversários morreram, então o time fez 5 kills. Quando o programa contava menos, a kill que só uma tela lia ficava de fora; agora ela completa a conta.
 - Só vale leitura firme: a linha vista pelo menos 4,5 s, o nome com folga sobre o 2º nome e a mesma linha nascendo em pelo menos 2 outras telas. Quem matou não pode ter morrido antes, e a conta nunca passa de 5.
 - Essa kill conta, mas não vira o 1º duelo (a hora dela vem de uma tela só).

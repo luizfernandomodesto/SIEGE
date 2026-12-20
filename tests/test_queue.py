@@ -444,8 +444,9 @@ def test_window_queue_with_two_analyses(tmp_path, monkeypatch):
 
     def analyze_video(fetched, reader, settings, *, log=print, on_progress=None):
         assert isinstance(reader, FakeReader)
-        # "Ler kills e mortes" vem marcada: o vídeo é baixado em 1080 mesmo com a qualidade em 720
-        assert settings.options.kills and settings.max_height == 720 and job.download_height(settings) == 1080
+        # a janela baixa sempre em 1080 (sem a opção "Qualidade" desde a 0.17.40), com 12 rounds no máximo
+        assert settings.options.kills and settings.max_height == 1080 and job.download_height(settings) == 1080
+        assert settings.options.max_rounds == 12 and settings.browser == job.AUTO_LOGIN
         # o vídeo baixado é sempre apagado no fim, mesmo com "não apagar" guardado de uma versão antiga
         assert settings.delete_video is True
         if fetched.source.title == "v3":
@@ -555,8 +556,8 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         return Fetched(item, VideoSource(path=tmp_path / "v.mp4", title="vs SR - 8/31", date="2026-08-31"), 1.0)
 
     def analyze_video(fetched, reader, settings, *, log=print, on_progress=None):
-        # caixinha dos kills desmarcada: baixa na qualidade escolhida
-        assert not settings.options.kills and job.download_height(settings) == 720
+        # caixinha dos kills desmarcada: a janela baixa em 1080 do mesmo jeito (sem "Qualidade" desde a 0.17.40)
+        assert not settings.options.kills and job.download_height(settings) == 1080
         maps = build_rounds(_video("WLWLWLWLWLWL"))
         maps[0].name = "Bank"
         # (com um plant nosso visto no round, sem saber de quem: "?" no Objetivo)
@@ -1257,3 +1258,59 @@ def _all_widgets(widget):
     yield widget
     for child in widget.winfo_children():
         yield from _all_widgets(child)
+
+
+def test_window_has_no_login_quality_or_max_rounds_options(tmp_path, monkeypatch):
+    """0.17.40 (pedido do analista): sem "Vídeo privado?" (o login é tentado sozinho), "Qualidade" (sempre
+    1080) e "Máx. rounds por partida" (sempre 12). O jeito de baixar que funcionou fica guardado; a escolha
+    antiga de "Vídeo privado?" vira o 1º jeito tentado."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import banner, gui
+    from r6rounds.video import VideoSource
+
+    gui._save_config({"browser": "Sim, logado no Firefox (recomendado)", "quality": "720", "max_rounds": 9})
+    monkeypatch.setattr(job, "remembered_login", None)
+    seen = []
+
+    def fetch_video(item, settings, *, log=print):
+        seen.append((settings.browser, settings.max_height, settings.options.max_rounds, job.remembered_login))
+        job.remembered_login = "sem login"
+        return job.Fetched(item, VideoSource(path=tmp_path / "1.mp4", title="SR 6/21", video_id="abcdefghij1"), 1.0)
+
+    monkeypatch.setattr(banner, "BannerReader", lambda: object())
+    monkeypatch.setattr(job, "analysis_workers", lambda cpus=None: 1)
+    monkeypatch.setattr(job, "fetch_video", fetch_video)
+    monkeypatch.setattr(job, "scan", lambda source, reader, options, **kw: [])
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+
+        def texts(widget):
+            out = []
+            for child in widget.winfo_children():
+                try:
+                    out.append(str(child.cget("text")))
+                except tk.TclError:
+                    pass
+                out += texts(child)
+            return out
+        labels = " | ".join(texts(root))
+        assert "Vídeo privado?" not in labels and "Qualidade" not in labels and "Máx. rounds" not in labels
+        assert "Ler kills e mortes" in labels
+        app.rows[0].link.set("https://youtu.be/abcdefghij1")
+        app.set_name.set("junho")
+        app.start_queue()
+        deadline = time.monotonic() + 30
+        while (app.busy() or not app.queue.empty()) and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.01)
+        root.update()
+        assert seen == [(job.AUTO_LOGIN, 1080, 12, "firefox")]
+        assert gui._load_config()["login_ok"] == "sem login"
+    finally:
+        root.destroy()

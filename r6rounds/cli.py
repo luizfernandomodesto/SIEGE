@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .video import is_url, parse_time
+from .video import parse_time
 
 DESCRIPTION = """\
 Lê VODs de Rainbow Six Siege (YouTube ou arquivo local) e diz quais rounds o
@@ -36,7 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("videos", nargs="*",
                    help="links do YouTube, caminhos de arquivos de vídeo ou uma planilha (.xlsx, .csv, .txt, "
                         ".ods) com um link por linha; o mesmo vídeo repetido é analisado uma vez só")
-    g = p.add_argument_group("acesso a vídeos privados")
+    g = p.add_argument_group("acesso a vídeos privados",
+                             "sem nenhum dos dois, tenta sozinho: sem login, Firefox, cookies.txt "
+                             "(Documentos\\R6 Rounds\\cookies.txt), Chrome, Edge, Brave e Opera")
     g.add_argument("--navegador", metavar="NOME",
                    help="usa o login do YouTube desse navegador: firefox, chrome, edge, brave, opera... "
                         "(perfil: 'chrome:Profile 1')")
@@ -96,10 +98,7 @@ def interactive(args: argparse.Namespace) -> None:
     if not link:
         raise SystemExit("Nenhum vídeo informado.")
     args.videos = [link]
-    if is_url(link) and not (args.navegador or args.cookies):
-        nav = _ask("Vídeo privado? Digite o navegador onde você está logado no YouTube "
-                   "(firefox/chrome/edge) ou só Enter se for público/não listado: ")
-        args.navegador = nav or None
+    # (sem a pergunta "Vídeo privado?" desde a 0.17.40: o login é tentado sozinho)
     ini = _ask("Começar em (ex. 53:00) ou Enter para o vídeo todo: ")
     args.inicio = ini or None
     if ini:
@@ -137,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     # Imports pesados só depois de validar os argumentos.
     from .analyze import Options
     from .banner import BannerReader
-    from .job import JobSettings, set_name_problem
+    from .job import AUTO_LOGIN, JobSettings, set_name_problem
     from .power import stay_awake
 
     output_dir = Path(args.saida)
@@ -150,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         output_dir.mkdir(parents=True, exist_ok=True)
     settings = JobSettings(
         cookies=args.cookies,
-        browser=args.navegador,
+        browser=args.navegador or (None if args.cookies else AUTO_LOGIN),
         max_height=args.qualidade,
         output_dir=output_dir,
         results_root=Path(args.saida),
