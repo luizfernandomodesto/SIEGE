@@ -430,6 +430,28 @@ def extra_events(maps, labeled: dict | None) -> list[kf.FeedEvent]:
     return out
 
 
+def rename_events(maps, labeled: dict | None) -> list:
+    """Os eventos da decisão com a leitura ``labeled`` (sem LATE, ÚLTIMA-F, CONTA-F) que podem trocar o nome de um
+    evento da decisão de sempre (``killfeed._rename``): [(evento, quantas telas dele leem o nome pelo nick aprendido,
+    [(tipo, nome, hora) de todos os eventos do round])]. A kill só com o nick aprendido de quem matou em alguma tela."""
+    learned = _learned_tiles(labeled)
+    out = []
+    for m in maps:
+        for ev in m.rounds:
+            rk = getattr(ev, "kills", None)
+            if rk is None:
+                continue
+            every = [(x.kind, x.who, x.t) for x in rk.events]
+            for e in rk.events:
+                if e.late or e.last or e.filled:
+                    continue
+                n = sum(1 for ln in e.lines if ln.tile in learned.get(e.who, ()))
+                if e.kind == "kill" and n < 1:
+                    continue
+                out.append((e, n, every))
+    return out
+
+
 def _learned_tiles(labeled: dict | None) -> dict[str, set[int]]:
     """Jogador -> as telas em que a leitura ``labeled`` o lê pelo nick aprendido: os rotulados da tela que passou a
     usá-los ("usa_rot") e os sem a tag (``learned_names``) da tela que usa a segunda leitura."""

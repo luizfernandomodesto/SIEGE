@@ -1,5 +1,20 @@
 ## Novidades nesta versão
 
+- **1º duelo pela cor das caixinhas (grade).** Muitas vezes o 1º duelo de verdade era uma linha que o programa já tinha, mas fora do 1º duelo: a kill da conta do round (lida numa tela só) ou a morte achada pelos nicks aprendidos, com o nick mal lido nas outras telas (Kason.SSG, Hotancold.M80, o Kason.100T borrado de junho).
+- Agora cada linha ganha o seu "lado" pela cor: a caixinha de quem matou comparada com a da vítima, na cor do nosso time naquela tela. Essa linha vira o 1º duelo só com a cor de kill nossa (ou de morte nossa), e a morte só sem ícone de outro nosso apagando junto.
+- A linha do adversário matando o próprio time tem as duas caixinhas da mesma cor e não passa: no SSG 6/16 pt 2 Border r11, "Raid.SSG → Dream.SSG" lida "GMZ" numa tela não tira o 1º duelo do Hotancold.
+- **Nome trocado pelo nick aprendido:** a kill ou morte que a leitura com os nicks aprendidos dá com outro nome, na mesma linha, troca de nome. Só com nota firme (0,70 e 0,08 de folga), sem sinal de 2 kills juntas, e com quem matou ainda vivo.
+- **OPD pelo ícone do dono:** quando o feed e os ícones dão OPD com nomes diferentes, vale o do ícone do dono, se só uma tela teve o ícone do dono apagando (FaZe 5/3 Chalet r9 e r11, Labs r8).
+- A kill que valeu pela mesma linha física noutra tela também pode ser o 1º duelo.
+- **10 conjuntos conferidos antes, contra a 0.17.43 (mesmo espelho):** treino 1º duelo 832 → 852 certos de 947 (+20), Kills +2 células; nenhuma célula de certa para errada.
+- **icones_parte_1:** treino 1º duelo 192 → 199 de 240, Kills +2 células. **icones_parte_2 parte 1:** treino 1º duelo 51 → 52 de 60. **icones_parte_2_aaa:** igual (já estava em 128 de 132 no 1º duelo).
+- **Prova cega** (separada): icones_parte_1 1º duelo 58 → 63 de 72, Died +2; 10 conjuntos 1º duelo 184 → 189 de 215, Died +2. Nenhuma célula de certa para errada.
+- Três pioras cegas que apareceram no caminho foram desfeitas pela causa, com regra geral conferida no treino (ícone do dono apagando em 2 telas, ícone de outro nosso morrendo junto da morte extra, 2 kills juntas na mesma tela).
+- W/L, placar, bans e objetivo iguais em todos os conjuntos. Rounds sem gabarito de kills que mudaram: 3 (a conta de cada um continua fechando igual), mandados no chat com os links.
+- As lives que você já rodou também ganham isso: o lado pela cor sai dos recortes do kills_linhas.npz que já estão nas pastas.
+
+### Versão 0.17.43
+
 - **Kills e mortes pelos nicks aprendidos da própria live (grade).** O programa decide como sempre e depois usa as mortes que decidiu (pelo feed e pelos ícones da barra) para aprender o nick de cada um de vocês naquela live, tela por tela (Kason.SSG, Hotancold.M80, nick borrado). Com 4 mortes ou mais de um jogador numa tela, o nick dele vira um molde dessa tela.
 - Com esses moldes o feed é lido de novo, e essa 2ª leitura **só completa** a de sempre: entra a kill que ela acha sem nenhuma kill nossa a até 1,5 s (de quem estava vivo, sem passar de 5 no round, e lida pelo nick aprendido de quem matou) e a morte de quem ainda não tinha morrido (essa não vira o 1º duelo). Nada do que já estava decidido sai ou muda de nome.
 - **Tela que escurece inteira não dá morte pelo ícone do dono:** com 3 ou mais ícones nossos da mesma tela apagando a até 1 s, é a tela escurecendo (Tryout 5/5 Consulate r11, tela 2).

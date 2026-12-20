@@ -224,10 +224,25 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    molde da tela, e quem matou por esse molde só é procurado logo antes da vítima. Essa
    leitura com os nicks aprendidos só completa a de sempre: a kill que ela acha sem
    nenhuma kill nossa a até 1,5 s (de quem estava vivo, sem passar de 5 no round) e a
-   morte de quem ainda não tinha morrido (que não vira o 1º duelo). Nada do que a
-   leitura de sempre decidiu sai nem muda de nome. Ela vai para o `leituras.json.gz`
-   ("leitura_rotulada"); as leituras antigas a ganham pelos recortes do
-   `kills_linhas.npz`.
+   morte de quem ainda não tinha morrido. Nada do que a leitura de sempre decidiu sai.
+   Ela vai para o `leituras.json.gz` ("leitura_rotulada"); as leituras antigas a ganham
+   pelos recortes do `kills_linhas.npz`. **Desde a 0.17.44** ela também troca o nome de
+   um evento da leitura de sempre, quando dá o mesmo tipo (kill ou morte) a até 1 s com
+   outro nome, num evento só, e: não tem também o nome de antes nessa hora; em nenhuma
+   tela a linha dela é outra linha (2 kills juntas); o nome novo tem nota 0,70 ou mais
+   nas linhas dela e 0,08 de folga sobre o de antes; a morte tem o nick aprendido em
+   alguma tela; quem matou estava vivo e a vítima nova ainda não tinha morrido.
+   **O lado de cada linha pela cor (grade, desde a 0.17.44):** na tela com a cor do
+   time medida (regra das cores, abaixo), a diferença entre a caixinha de quem matou e
+   a da vítima, na direção do nosso time, dá o lado da linha: perto de +1, kill nossa;
+   de -1, morte nossa; de 0, os dois do mesmo time (o adversário matando o adversário).
+   Com ele, a kill da conta do round (lida numa tela só) e a morte que só a leitura
+   com os nicks aprendidos deu podem ser o 1º duelo: muitas vezes elas são a 1ª linha
+   do round com o nick mal lido nas outras telas. A kill só com a linha física na cor
+   de kill nossa (mediana entre as telas de 0,5 para cima); a morte só na cor de morte
+   nossa (-0,5 para baixo) e sem ícone de outro nosso apagando de 3 s antes até meio
+   segundo depois dela. Se uma delas mais cedo ficou de fora, o 1º duelo fica o de
+   antes. A kill que valeu pela linha física noutra tela também pode ser o 1º duelo.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -371,7 +386,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    se caiu de uma vez (os 3 s depois até 85% dos 3 s antes): o que vai apagando devagar
    não é morte. Com 4 das 5 telas com dono conhecido, a 5ª é do nosso que sobra (esse
    nome só vale sozinho na morte). A tela que escurece inteira (3 ou mais ícones nossos
-   dela apagando a até 1 s) não dá o nome pelo ícone do dono. O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
+   dela apagando a até 1 s) não dá o nome pelo ícone do dono. Quando o feed e os ícones
+   dão OPD com nomes diferentes, vale o do ícone do dono (desde a 0.17.44: um nome só,
+   não achado por eliminação, o ícone do dono apagando numa tela só e a até meio segundo
+   depois da 1ª linha do feed). O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
    round perdido em que a última morte nossa no feed nasce junto com o banner
    (até 1 s antes) também é time eliminado, a não ser que o banner diga outro
    motivo: nas 3 lives de dezembro com gabarito, os 24 rounds perdidos assim

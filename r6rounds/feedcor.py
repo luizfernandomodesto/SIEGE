@@ -136,7 +136,8 @@ def _verdict(d: np.ndarray, direction: np.ndarray) -> str:
 def color_vetoes(kills: dict, crops: dict | None) -> dict | None:
     """A direção do nosso time em cada tela e os vetos de cada linha: ``{"telas": {tela: {"direcao": [a, b],
     "tamanho", "amostras", "usa"}}, "linhas": {índice da linha: [[nome, papel], ...]}}``. None sem recortes em cores
-    (leitura de antes da 0.17.30) ou sem tela com perfil."""
+    (leitura de antes da 0.17.30) ou sem tela com perfil. Desde a 0.17.44, também "lados": {índice da linha: lado pela
+    cor} (``_sides``)."""
     if crops is None or "cores" not in crops or not len(crops.get("recortes", ())):
         return None
     cands = _templates(kills, crops)
@@ -193,7 +194,23 @@ def color_vetoes(kills: dict, crops: dict | None) -> dict | None:
         bad = sorted([w, side] for (w, side), v in d.items() if "eles" in v and "nos" not in v)
         if bad:
             lines_out[str(i)] = bad
-    return {"telas": tiles, "linhas": lines_out}
+    return {"telas": tiles, "linhas": lines_out, "lados": _sides(scans, col, tela, linha, direction)}
+
+
+def _sides(scans: dict, col, tela, linha, direction: dict) -> dict[str, float]:
+    """O lado de cada linha pela cor (``killfeed.Line.side``, desde a 0.17.44): a mediana, nos recortes da fileira de
+    baixo das telas com a direção do time medida, da projeção de (caixinha de quem matou - caixinha da vítima) nessa
+    direção. Perto de +1: quem matou é nosso e a vítima é deles; de -1: o contrário; de 0: os dois do mesmo time."""
+    got: dict[int, list] = {}
+    for j, sc in scans.items():
+        t = int(tela[j])
+        if t not in direction:
+            continue
+        d = _diff(col[j], _best(sc, "k"), _best(sc, "v"))
+        if d is not None:
+            dt = direction[t]
+            got.setdefault(int(linha[j]), []).append(float(d @ dt / (dt @ dt)))
+    return {str(i): round(float(np.median(v)), 3) for i, v in sorted(got.items())}
 
 
 def _apply(ln: kf.Line, bad: list) -> None:
@@ -208,8 +225,8 @@ def _apply(ln: kf.Line, bad: list) -> None:
 
 
 def attach(lines: list[kf.Line], cv: dict | None) -> list[kf.Line]:
-    """Tira a nota dos nomes vetados (``color_vetoes``) no papel vetado, em todas as observações da linha (as de
-    sempre e as da segunda leitura, ``Line.alt``).
+    """Põe o lado pela cor em cada linha (``Line.side``, de "lados") e tira a nota dos nomes vetados (``color_vetoes``)
+    no papel vetado, em todas as observações da linha (as de sempre e as da segunda leitura, ``Line.alt``).
 
     A linha lida com dois nomes nossos (``killfeed.label``: vítima e quem matou) em que a vítima é vetada: tirar só a
     vítima faria do nome de quem matou uma kill que a linha não dava (antes ela era a morte da vítima). O molde que
@@ -218,6 +235,9 @@ def attach(lines: list[kf.Line], cv: dict | None) -> list[kf.Line]:
     como quem matou. Senão a linha fica sem nome nosso (JJ 12/9 Villa r11, tela 4 do Kason: "Spiritz matou Spiritz",
     com as telas 1 e 2 lendo a kill do Kason; CAG 12/4 Kafe r3, tela 8: "Spiritz matou Spiritz", com a tela 6 lendo
     Atom: o Spiritz não matou nesses rounds)."""
+    for i, p in ((cv or {}).get("lados") or {}).items():
+        if 0 <= int(i) < len(lines):
+            lines[int(i)].side = p
     if not cv or not cv.get("linhas"):
         return lines
     owners = kf.you_owners(lines)
@@ -262,10 +282,16 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
     vetos como a análise de agora faria (depois da segunda leitura, ``feedalt.add_to_readings``). Devolve ``data``."""
     kills = data.get("kills")
     if (kills and kills.get("linhas") and not kills.get("nota") and "ocr" not in kills
-            and KEY not in kills and crops is not None):
-        cv = color_vetoes(kills, crops)
-        if cv is not None:
-            kills[KEY] = cv
+            and crops is not None):
+        if KEY not in kills:
+            cv = color_vetoes(kills, crops)
+            if cv is not None:
+                kills[KEY] = cv
+        elif "lados" not in kills[KEY]:
+            # (leitura da 0.17.36 à 0.17.43: os vetos já estão nela; falta o lado de cada linha)
+            cv = color_vetoes(kills, crops)
+            if cv is not None:
+                kills[KEY]["lados"] = cv["lados"]
     return data
 
 

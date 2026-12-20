@@ -757,12 +757,13 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         decide(first, feedcor.attach(feedalt.attach(from_readings(data), alt), colors), *pos, **args)
         labeled = feedalt.labeled_reading(data, crops, first)
         data[feedalt.LBL_KEY] = labeled
-        extra = None
+        extra = renames = None
         if labeled:
             first = scratch_maps(maps)
             decide(first, feedcor.attach(feedalt.attach(from_readings(data), labeled), colors), *pos, **args)
             extra = feedalt.extra_events(first, labeled)
-        decide(maps, lines, *pos, labeled=extra, **args)
+            renames = feedalt.rename_events(first, labeled)
+        decide(maps, lines, *pos, labeled=extra, renames=renames, **args)
         # o card WATCHING do replay lido nas telas da grade dá o nome de quem desativou (a desativação
         # nossa sem dono, com o lado DEF firme)
         replaycard.apply_grid(maps, data.get("replay_grade"))

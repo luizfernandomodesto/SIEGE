@@ -752,8 +752,9 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     """A análise de um vídeo novo e a refação das leituras decidem com as mesmas chaves: na grade,
     o plant/desativação ("objetivo", "desarme", "dono"), o aviso "(F) DEFUSE" ("plant_aviso"), os
     cards e os trechos ("dono_card", "presenca"), as linhas de mensagem do feed ("mensagens", que
-    não viram kill) e os 10 ícones da barra de cima ("icones", 0.17.41); na live de uma tela só, o fogo amigo
-    deles (``their_tk``). Uma chave esquecida num dos caminhos desligaria a parte nova só nele."""
+    não viram kill) e os 10 ícones da barra de cima ("icones", 0.17.41); a leitura com os nicks aprendidos
+    ("labeled" e, desde a 0.17.44, "renames": nenhuma sem a "leitura_rotulada"); na live de uma tela só, o fogo
+    amigo deles (``their_tk``). Uma chave esquecida num dos caminhos desligaria a parte nova só nele."""
     data = _jj_12_11()
     data["kills"]["plant_aviso"] = [[612.0, 3, 0.9, 4, 0.5, 0.7]]
     data["kills"]["dono_card"] = _reads(3, "Kason", 3, 612.0, 626)
@@ -763,7 +764,7 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     assert analysis == replayed == ((k["objetivo"], k["desarme"], k["dono"]),
                                     {"prompts": k["plant_aviso"], "cards": k["dono_card"], "presence": k["presenca"],
                                      "messages": [], "profiles": KF.tile_profiles(k["telas"]), "icons": None,
-                                     "labeled": None})
+                                     "labeled": None, "renames": None})
     assert analysis[1]["profiles"]          # o perfil de moldes de cada tela (a kill pela linha física)
     data["kills"]["icones"] = {"formato": 1, "quadros": [[612.0, 3, 1, "x" * 40]], "geometria": [], "miniaturas": []}
     analysis, replayed, _ = _decide_calls(monkeypatch, data, single=False)

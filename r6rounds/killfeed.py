@@ -691,6 +691,10 @@ class Line:
     # a regra das cores (``feedcor``) tirou o rótulo da linha (o nome lido era o nick do adversário): no empate do
     # consenso das telas, o voto fraco dela sai da conta (``_by_consensus``)
     color_off: bool = field(default=False, repr=False, compare=False)
+    # o lado da linha pela cor das caixinhas (``feedcor``, "lados"): a projeção de (caixinha de quem matou - caixinha
+    # da vítima) na direção do nosso time na tela. Perto de +1: kill nossa; de -1: morte nossa; de 0: os dois nomes
+    # do mesmo time (o adversário matando o adversário). None sem a cor
+    side: float | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -1942,6 +1946,11 @@ class FeedEvent:
     # as linhas do feed do evento (as do grupo que o deu, em todas as telas): a ÚLTIMA-F não olha a linha
     # física que tem linha de evento contado (``_banner_candidates``)
     lines: tuple = field(default=(), compare=False, repr=False)
+    # a morte que só a leitura com os nicks aprendidos deu (``_add_extra``)
+    extra: bool = field(default=False, compare=False)
+    # o lado da linha física do evento pela cor (``_event_side``), na kill da CONTA-F e na morte extra: elas só são o
+    # primeiro duelo com a cor confirmando (``RoundKills.first_event``)
+    side: float | None = field(default=None, compare=False)
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -2620,26 +2629,43 @@ class RoundKills:
         na grade, as linhas do evento vistas só 1 s) não é o primeiro duelo se o round tem outro
         evento: no WC 7/1 Bank round 11, uma "kill do Spiritz" lida 1 s em 2 telas, 40 s antes da
         kill do Hotancold (lida em 5 telas), dava "Spiritz OPK". Ela continua contando como kill.
-        Do mesmo jeito, a kill que só valeu pela linha física (``FeedEvent.by_line``: lida numa
-        tela só) conta como kill mas não é o primeiro duelo se o round tem outro evento: a hora
-        dela vem de uma tela só, e o primeiro duelo fica o que as outras linhas já davam.
+        A kill que só valeu pela linha física (``FeedEvent.by_line``: lida numa tela só, com a mesma
+        linha na outra tela) entra (desde a 0.17.44).
 
         O evento achado de novo depois do banner (``FeedEvent.late``) não entra: o primeiro duelo é o
         mesmo de quando ele ficava fora do round. Nem a última kill dada pelo voto com fundo na linha do
-        banner (``FeedEvent.last``, ÚLTIMA-F), nem a kill da conta do round (``FeedEvent.filled``, CONTA-F): elas
-        só completam a conta."""
-        evs = sorted((e for e in self.events + self.order_only if not (e.late or e.last or e.filled)),
-                     key=lambda e: (e.t, e.kind, e.who))
+        banner (``FeedEvent.last``, ÚLTIMA-F). A kill da conta do round (``FeedEvent.filled``, CONTA-F) e a morte que
+        só a leitura com os nicks aprendidos deu (``FeedEvent.extra``) entram quando a cor das caixinhas da linha
+        física confirma o lado (``_opens``): muitas vezes elas são a 1ª linha do round com o nick mal lido nas outras
+        telas (Kason.SSG, Hotancold.M80, o Kason.100T borrado de junho). Se uma delas mais cedo ficou de fora (a cor
+        não confirmou), o primeiro duelo fica o de antes: a linha mais cedo pode ser a 1ª de verdade."""
+        evs = sorted((e for e in self.events + self.order_only if self._opens(e)), key=lambda e: (e.t, e.kind, e.who))
+        if evs and _by_color(evs[0]) and any(_by_color(e) and not self._opens(e) and e.t < evs[0].t
+                                              for e in self.events):
+            evs = [e for e in evs if not _by_color(e)]
         if not evs:
             return None
-        if any(not e.by_line for e in evs):
-            evs = [e for e in evs if not e.by_line]
         if any(not e.short for e in evs):
             evs = [e for e in evs if not e.short]
         near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
         return next((a for i, a in enumerate(near)
                      if all(_came_first(a, b) is not False if j > i else _came_first(a, b) is True
                             for j, b in enumerate(near) if j != i)), evs[0])
+
+    def _opens(self, e: FeedEvent) -> bool:
+        """``e`` pode ser o primeiro duelo (``first_event``)? A kill da CONTA-F só com a linha física na cor de kill
+        nossa (``FeedEvent.side`` de ``SIDE_CUT`` para cima: no SSG 6/16 pt 2 Border round 11, a linha
+        "Raid.SSG -> Dream.SSG", com as duas caixinhas da mesma cor, lida "GMZ" numa tela, ficava antes da kill do
+        Hotancold); a morte extra só na cor de morte nossa e sem ícone de outro nosso apagando de
+        ``EXTRA_ICON_BEFORE_S`` antes até ``EXTRA_ICON_AFTER_S`` depois dela (``icon_seen``: no SSG 5/4 Bank round 6,
+        da prova cega, o ícone dava o Kason morrendo 1 s antes da "morte do Hotancold" lida pelos nicks aprendidos)."""
+        if e.last:
+            return False
+        if e.late:
+            return (e.extra and e.side is not None and e.side <= -SIDE_CUT
+                    and not any(w != e.who and e.t - EXTRA_ICON_BEFORE_S <= t <= e.t + EXTRA_ICON_AFTER_S
+                                for w, t in self.icon_seen))
+        return not e.filled or (e.side is not None and e.side >= SIDE_CUT)
 
     def text(self) -> str:
         parts = []
@@ -3130,9 +3156,9 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent]) -> bool:
     - a kill sem nenhuma kill nossa contada a até ``EXTRA_GAP_S`` (senão é a mesma linha, lida com outro nome), com
       quem matou vivo antes dela (``_alive_at``) e sem passar das ``ROUND_KILLS`` do round. Ela pode ser o primeiro
       duelo;
-    - a morte de quem ainda não morreu no round e não tem kill contada depois dela. Ela não é o primeiro duelo
-      (``FeedEvent.late``): a vítima com o nick aprendido troca às vezes um dos nossos por outro, e o 1º duelo de
-      antes continua.
+    - a morte de quem ainda não morreu no round e não tem kill contada depois dela (``FeedEvent.late`` e ``extra``).
+      A vítima com o nick aprendido troca às vezes um dos nossos por outro: ela só é o primeiro duelo com a cor
+      confirmando morte nossa e sem ícone de outro nosso apagando perto (``RoundKills._opens``).
 
     Medido em 20/12 (espelho do dia), contra a 0.17.42: icones_parte_1 treino Kills +11, Died +3, 1º duelo +1, prova
     cega Kills +20, Died +5, 1º duelo +3; os 10 conjuntos de antes, treino Kills +10, Died +15, 1º duelo +2, prova
@@ -3152,10 +3178,122 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent]) -> bool:
             if fe.who in rk.died or any(e.kind == "kill" and e.who == fe.who and e.t > fe.t + ULTIMA_DEAD_S
                                         for e in rk.events):
                 continue
-            rk.events.append(replace(fe, late=True))
+            rk.events.append(replace(fe, late=True, extra=True))
             rk.died.add(fe.who)
         put = True
     return put
+
+
+# o lado pela cor (``feedcor``, ``Line.side``) que confirma a kill da CONTA-F (de +SIDE_CUT para cima) e a morte extra
+# (de -SIDE_CUT para baixo) como primeiro duelo (``RoundKills._opens``)
+SIDE_CUT = 0.5
+EXTRA_ICON_BEFORE_S = 3.0   # a morte extra não é o 1º duelo com ícone de outro nosso apagando de tanto antes dela
+EXTRA_ICON_AFTER_S = 0.5    # até tanto depois
+
+
+def _by_color(e: FeedEvent) -> bool:
+    """A kill da CONTA-F ou a morte extra: só é o primeiro duelo com a cor confirmando (``RoundKills._opens``)."""
+    return e.filled or (e.late and e.extra)
+
+
+def _side_index(feed: list[Line]) -> tuple[list[float], list[Line]]:
+    """As linhas com o lado pela cor (``Line.side``) vistas ``MIN_OBS`` vezes ou mais, por nascimento."""
+    by = sorted((m.birth, i) for i, m in enumerate(feed) if m.side is not None and m.seen >= MIN_OBS)
+    return [b for b, _ in by], [feed[i] for _, i in by]
+
+
+def _event_side(fe: FeedEvent, index: tuple[list[float], list[Line]]) -> float | None:
+    """A mediana, entre as telas, do lado (``Line.side``) da linha física do evento: em cada tela, a linha nascida na
+    mesma posição mais perto (a até LINE_GAP_S) de uma linha do evento. None sem cor em nenhuma tela.
+
+    Medido nas lives conferidas (20/12): nas kills da CONTA-F certas como 1º duelo, perto de +1 em quase todas as
+    telas; na linha do adversário matando o adversário (SSG 6/16 pt 2 Border round 11), perto de 0 nas 4 telas com a
+    cor; nas mortes extras certas, perto de -1."""
+    import bisect
+
+    births, cand = index
+    vals: dict[int, tuple[float, float]] = {}
+    for ln in fe.lines:
+        pos = ln.obs[0].pos if ln.obs else None
+        a = bisect.bisect_left(births, ln.birth - LINE_GAP_S)
+        b = bisect.bisect_right(births, ln.birth + LINE_GAP_S)
+        for m in cand[a:b]:
+            if (m.obs[0].pos if m.obs else None) != pos:
+                continue
+            d = abs(m.birth - ln.birth)
+            if m.tile not in vals or d < vals[m.tile][0]:
+                vals[m.tile] = (d, m.side)
+    return float(np.median([x for _, x in vals.values()])) if vals else None
+
+
+# a troca de nome pela leitura com os nicks aprendidos (``_rename``)
+RENAME_GAP_S = 1.0      # o evento da leitura rotulada e o de sempre: mesmo tipo, a até isto
+RENAME_MIN = 0.70       # nota do nome novo no papel (quem matou na kill, a vítima na morte), nas linhas rotuladas
+RENAME_MARGIN = 0.08    # e a folga dele sobre o nome de antes, nas mesmas linhas
+
+
+def _role_score(lines, who: str, kind: str) -> float:
+    """A melhor (entre as linhas) mediana da nota de ``who`` no papel do evento (quem matou na kill, a vítima na morte)
+    na leitura das linhas rotuladas (``Line.alt``), com 3 casas."""
+    i = NAMES.index(who)
+    k = 2 if kind == "kill" else 0
+    best = 0.0
+    for ln in lines:
+        if ln.alt:
+            best = max(best, float(np.median([o.names[i][k] for o in ln.alt])))
+    return round(best, 3)
+
+
+def _rename(rk: RoundKills, cands: list) -> bool:
+    """Troca o nome do evento que a leitura com os nicks aprendidos (``feedalt.rename_events``: (evento, telas com o
+    nick aprendido de quem o evento dá, todos os eventos do round nela)) dá com outro nome na mesma hora (o mesmo tipo,
+    a até ``RENAME_GAP_S``, um evento só no round, sem o nome novo já contado ali). Só quando:
+
+    - a leitura rotulada não tem também o nome de antes nessa hora (são 2 eventos, não um nome trocado);
+    - em nenhuma tela do evento a linha rotulada é outra linha (nascida noutra hora): podem ser 2 kills juntas (no SSG
+      5/4 Fortress round 12, da prova cega, o Spiritz em 6375,0 e o Kason em 6375,5 na mesma tela);
+    - a morte tem o nick aprendido em pelo menos uma tela (a kill já vem assim de ``rename_events``);
+    - nas linhas rotuladas, o nome novo tem ``RENAME_MIN`` ou mais no papel e ``RENAME_MARGIN`` sobre o de antes;
+    - quem matou estava vivo (``_alive_at``), e a vítima nova ainda não morreu no round.
+
+    É o nick com outra tag (maio: Kason.SSG, Hotancold.M80) lido como outro dos nossos pela leitura de sempre. Medido
+    nas lives conferidas (20/12): treino Kills +2 nos 10 conjuntos e na icones_parte_1, nenhuma pior. Devolve se trocou
+    algum."""
+    changed = False
+    for fe, nlearn, every in cands:
+        same = [e for e in rk.events if e.kind == fe.kind and abs(e.t - fe.t) <= RENAME_GAP_S and not e.late]
+        if len(same) != 1 or same[0].who == fe.who:
+            continue
+        if any(e.kind == fe.kind and e.who == fe.who and abs(e.t - fe.t) <= EXTRA_GAP_S for e in rk.events):
+            continue
+        e = same[0]
+        if fe.kind == "morte" and nlearn < 1:
+            continue
+        if any(k == e.kind and w == e.who and abs(t - fe.t) <= RENAME_GAP_S for k, w, t in every):
+            continue
+        mine = {(x.tile, round(x.birth, 2)) for x in e.lines}
+        tiles = {x.tile for x in e.lines}
+        if any(x.tile in tiles and (x.tile, round(x.birth, 2)) not in mine for x in fe.lines):
+            continue
+        new, old = _role_score(fe.lines, fe.who, fe.kind), _role_score(fe.lines, e.who, fe.kind)
+        if new < RENAME_MIN or new - old < RENAME_MARGIN:
+            continue
+        if fe.kind == "kill" and not _alive_at(rk, fe.who, e.t):
+            continue
+        if fe.kind == "morte" and fe.who in rk.died:
+            continue
+        if e.kind == "kill":
+            rk.kills[e.who] = rk.kills.get(e.who, 0) - e.count
+            if rk.kills[e.who] <= 0:
+                del rk.kills[e.who]
+            rk.kills[fe.who] = rk.kills.get(fe.who, 0) + e.count
+        else:
+            if not any(x is not e and x.kind == "morte" and x.who == e.who for x in rk.events):
+                rk.died.discard(e.who)
+            rk.died.add(fe.who)
+        rk.events[rk.events.index(e)] = replace(e, who=fe.who)
+        changed = True
+    return changed
 
 
 def _alive_at(rk: RoundKills, who: str, t: float) -> bool:
@@ -3328,7 +3466,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
            presence: list | None = None, messages: list[int] | None = None,
            profiles: dict[int, int] | None = None, icons: dict | None = None,
-           labeled: list[FeedEvent] | None = None) -> None:
+           labeled: list[FeedEvent] | None = None, renames: list | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -3381,7 +3519,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     kills lidas numa tela só, que também não são o primeiro duelo.
 
     ``labeled`` (grade): os eventos da leitura com os nicks aprendidos (``feedalt.extra_events``). Eles só completam o
-    round, depois de tudo o mais (``_add_extra``): nada do que esta leitura decidiu sai nem muda de nome."""
+    round, depois de tudo o mais (``_add_extra``): nada do que esta leitura decidiu sai. ``renames`` (grade,
+    ``feedalt.rename_events``): os eventos dela que trocam o nome de um evento desta (``_rename``)."""
     owners = you_owners(lines_)
     calibrated = None if single else calibrate_names(lines_)
     feed = lines_
@@ -3403,6 +3542,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     late = {} if single else _late_events(evs, windows)
     fresh = {} if single else _fresh_late_events(evs, windows)
     banner = None if single else _BannerLines(feed, owners, said)
+    side_index = None
     for ev, lo, hi, quiet in windows:
         if single:
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
@@ -3498,8 +3638,16 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None
+        if renames and _rename(rk, [x for x in renames if start <= x[0].t < hi]):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if labeled and _add_extra(rk, [fe for fe in labeled if start <= fe.t < hi]):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        # o lado pela cor da kill da CONTA-F e da morte extra (elas só são o 1º duelo com a cor confirmando)
+        for i, e in enumerate(rk.events):
+            if _by_color(e) and e.side is None:
+                if side_index is None:
+                    side_index = _side_index(feed)
+                rk.events[i] = replace(e, side=_event_side(e, side_index))
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
         theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
@@ -3532,6 +3680,7 @@ ICON_MIN_TILES = 3        # morte vista em pelo menos 3 telas
 ICON_TIE_S = 1.0          # 1º duelo: a 1ª morte do outro lado a menos de 1 s = empate, fica o do feed
 ICON_EARLY_S = 0.5        # ... e ela tem que vir pelo menos meio segundo antes da 1ª linha do feed
 ICON_NEAR_S = 3.0         # o nome de quem matou (OPK) ou morreu (OPD, sem o ícone do dono) na linha do feed a até 3 s
+ICON_OWNER_LAG_S = 0.5    # OPD dos dois lados: o ícone do dono vale até meio segundo depois da 1ª linha do feed
 ICON_BURST = 3            # 3 ou mais mortes no mesmo meio segundo: a barra mudou (a grade trocou de telas)
 ICON_BURST_S = 0.5
 
@@ -3561,8 +3710,13 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
       certos.
     - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas.
     - A tela sem dono conhecido, com as outras 4 da janela conhecidas, é do nosso que sobra
-      (``_owners_by_elimination``). Medido nas 6 lives de treino da icones_parte_1: Died +6, 1º duelo +1, nenhum pior."""
-    from .icones import tile_series
+      (``_owners_by_elimination``). Medido nas 6 lives de treino da icones_parte_1: Died +6, 1º duelo +1, nenhum pior.
+    - Primeiro duelo OPD dos dois lados (feed e ícones) com nomes diferentes: vale o do ícone do dono (um nome só, não
+      achado por eliminação, com o ícone do dono apagando numa tela só e a até ``ICON_OWNER_LAG_S`` depois da 1ª
+      linha do feed), que também morreu. O feed troca o nome do nick com outra tag (FaZe 5/3 Chalet rounds 9 e 11,
+      Nighthaven Labs round 8); o ícone do dono apagando em 2 telas na mesma morte é contradição e não vale (SESH
+      6/16 Fortress round 12, da prova cega)."""
+    from .icones import OWNER_SLOT, tile_series
 
     series = tile_series(icons["quadros"])
     for ev, lo, hi, quiet in windows:
@@ -3587,6 +3741,15 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
         kind = OPK if first.side == "deles" else OPD
         feed = rk.first_event()
         if feed is not None and (OPK if feed.kind == "kill" else OPD) == kind:
+            if kind == OPD:
+                named = [w for w in dict.fromkeys(_FROM_OPENING.get(w, w) for w in first.owners if w) if w in NAMES]
+                if (len(named) == 1 and named[0] != feed.who and first.t <= feed.t + ICON_OWNER_LAG_S
+                        and sum(1 for x in first.slots.values() if x == OWNER_SLOT) == 1
+                        and not (guessed and named[0] in guessed)):
+                    rk.icon_opening = (OPENING_NAMES.get(named[0], named[0]), OPD)
+                    if named[0] not in rk.died:
+                        rk.died.add(named[0])
+                        rk.icon_deaths.append((named[0], first.t))
             continue
         other = next((d for d in found[1:] if d.side != first.side), None)
         if other is not None and other.t - first.t < ICON_TIE_S:

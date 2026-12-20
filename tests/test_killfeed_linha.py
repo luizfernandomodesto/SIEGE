@@ -165,13 +165,14 @@ def test_a_tile_that_only_flashed_the_line_does_not_veto():
     assert _by_line(KF.events(lines, owners={}, grid=True, profiles=PROFILES)) == []
 
 
-def test_a_kill_counted_by_the_line_is_not_the_opening_when_the_round_has_another_event():
-    """A hora da kill que só valeu pela linha vem de uma tela só: ela conta como kill, mas o primeiro
-    duelo fica o das outras linhas (como o relâmpago). Sozinha no round, ela é o primeiro duelo."""
+def test_a_kill_counted_by_the_line_can_be_the_opening():
+    """A kill que só valeu pela linha (lida numa tela só, com a mesma linha física noutra tela) é o primeiro duelo
+    quando vem antes (desde a 0.17.44; até a 0.17.43 o primeiro duelo ficava o das outras linhas, como o relâmpago:
+    nas lives conferidas, deixá-la entrar deu 2 rounds de treino certos a mais e nenhum pior)."""
     line_kill = KF.FeedEvent(200.0, "kill", "Atom", 1, 1, {4: (200.0, 0)}, by_line=True)
     death = KF.FeedEvent(210.0, "morte", "Kason", 1, 3, {1: (210.0, 0), 2: (210.0, 0), 3: (210.0, 0)})
     rk = KF.RoundKills(kills={"Atom": 1}, died={"Kason"}, events=[line_kill, death])
-    assert rk.opening == ("Kason", "OPD")
+    assert rk.opening == ("Atom", "OPK")
     rk = KF.RoundKills(kills={"Atom": 1}, events=[line_kill])
     assert rk.opening == ("Atom", "OPK")
     plain = KF.FeedEvent(200.0, "kill", "Atom", 1, 2, {4: (200.0, 0), 3: (200.0, 0)})
