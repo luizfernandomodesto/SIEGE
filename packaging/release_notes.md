@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **Kills na grade: a conta do round.** No round ganho por eliminação os 5 adversários morreram, então o time fez 5 kills. Quando o programa contava menos, a kill que só uma tela lia ficava de fora; agora ela completa a conta.
+- Só vale leitura firme: a linha vista pelo menos 4,5 s, o nome com folga sobre o 2º nome e a mesma linha nascendo em pelo menos 2 outras telas. Quem matou não pode ter morrido antes, e a conta nunca passa de 5.
+- Essa kill conta, mas não vira o 1º duelo (a hora dela vem de uma tela só).
+- **Nos 10 conjuntos conferidos (as partes de maio/junho, dezembro e kills_0.17.36 parte 1), treino:** células de Kills +16 certas, nenhuma pior. Rounds de kills inteiros certos: 337 → 342 de 441.
+- **Prova cega** (só medida, nada ajustado nela): células de Kills +15, nenhuma pior; rounds de kills inteiros certos 71 → 74 de 143.
+- 1º duelo, Died, W/L, placar, bans e objetivo: iguais à 0.17.38. FearX 11/3 (kills_0.17.36 parte 2): igual.
+- Um round sem gabarito que você conferiu (SSG 6/16 parte 2 Bank r3, GMZ 2 kills) fica certo: a kill achada de novo depois do banner não conta de novo.
+- Rounds de treino sem gabarito de kills que mudaram: 42, todos ganhos por eliminação, com a conta subindo e nunca passando de 5 (22 fecham em 5). Na prova cega, 6.
+- Nas lives já rodadas, o resultado só muda rodando o vídeo de novo.
+- **Novo: o programa grava os 10 ícones da barra de cima de cada tela (ideia sua).** Os 5 nossos e os 5 deles, quadro a quadro: quem morre fica com o ícone apagado em todas as telas no mesmo instante. A próxima versão vai usar isso para o 1º duelo (OPK/OPD) e a conta das kills. Por enquanto só grava, e nenhum resultado muda por isso.
+- Para isso, as lives precisam ser rodadas de novo nesta versão (a lista vai junto).
+
+### Versão 0.17.38
+
 - **A fila de vídeos abre vazia (pedido seu).** Até a 0.17.37 o programa guardava o 1º link da última fila e o punha de volta na linha 1 ao abrir, inclusive depois de atualizar (o Shopify 6/4 que apareceu na fila do kills_0.17.36). Agora a fila sempre começa vazia.
 - Nada muda na análise: os resultados são os mesmos da 0.17.36.
 

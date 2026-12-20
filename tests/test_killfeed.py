@@ -1539,7 +1539,9 @@ def _reborn_case(case: str) -> list:
 
 def _feed_kills(case: str) -> list[tuple[float, str, int, bool, int]]:
     evs = KF.events(_reborn_case(case), owners={}, grid=True)
-    return [(e.t, e.who, e.count, e.reborn, e.copies) for e in evs if e.kind == "kill" and not e.order_only]
+    # as kills de uma tela só que ficam para a conta do round (``needed_only``, CONTA-F) não contam aqui
+    return [(e.t, e.who, e.count, e.reborn, e.copies) for e in evs
+            if e.kind == "kill" and not e.order_only and not e.needed_only]
 
 
 def test_a_reborn_line_is_the_same_kill():

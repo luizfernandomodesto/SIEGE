@@ -1,0 +1,203 @@
+"""Os 10 ícones da barra de cima de cada tela (leitura gravada a partir da 0.17.39; ideia do analista, 20/12).
+
+Na barra de cima de cada tela ficam, da esquerda para a direita: o nosso time (5 ícones, o do dono da tela
+sempre o mais à direita, ao lado do placar), o ícone do lado, o nosso placar, o relógio, o placar deles,
+um X e o time deles (5 ícones). Os nossos 5 são de qualquer cor e de qualquer tela; a ordem dos 4 de fora
+muda de tela para tela. Os deles começam como "?" na caixa colorida (a cor que o jogador escolheu para o
+inimigo) e viram o ícone do operador quando aparecem. Quem morre (nosso ou deles) fica com o ícone
+apagado, o fundo escuro e um x pequeno embaixo (trechos Shopify 6/4 Border round 4 e JJ 12/11 Labs
+round 3, mandados pelo analista).
+
+Uma morte apaga o ícone do mesmo jogador em todas as telas no mesmo quadro: o lado dá se foi kill
+nossa ou morte nossa (o 1º duelo), quantas mortes o time deles teve no round (a conta das kills), e
+a tela em que o ícone do dono (o 5º) apagou dá quem morreu.
+
+Esta leitura só GRAVA (``kills.icones`` em ``leituras.json.gz``); nenhuma decisão usa ela ainda.
+
+Geometria (medida nos dois trechos, 11 telas, 4 cores de time):
+- a região é mais alta e mais larga que a do ícone do dono (``objective.TOP``): em algumas telas da
+  grade a barra fica mais baixa (a imagem do jogador começa abaixo do topo da tela) e a ``TOP`` corta
+  os números; em outras ela fica até 20 px fora do meio;
+- muitos jogadores usam a resolução esticada (4:3 na tela 16:9): a largura da barra não acompanha a
+  altura do número. Por isso o passo entre os ícones é medido pela distância entre os meios dos
+  dois números do placar (G): o 1º ícone deles a 0,64 G do meio do número deles, um ícone a cada
+  0,294 G; o nosso lado é o espelho, a partir do nosso número;
+- os dois números: o par de brancos de mesma altura com o relógio no meio (os brancos entre eles,
+  todos mais baixos que os dois, com o meio deles no meio do par). O ícone do lado (a torre branca,
+  da altura do número) e os números do relógio não fecham esse par. O "1" fino tem área pequena:
+  entra com ``DIGIT_MIN_AREA`` 8.
+"""
+from __future__ import annotations
+
+import base64
+from collections import deque
+
+import cv2
+import numpy as np
+
+REGION = (0.2, 0.8, 0.0, 0.3)          # frações x0, x1, y0, y1 da tela
+REGION_W = 374                         # a região levada para essa largura (a mesma escala da ``TOP``)
+DIGIT_H = (7, 22)                      # altura do número (px da região)
+DIGIT_W = (2, 14)
+DIGIT_MIN_AREA = 8
+DIGIT_DY = 2                           # os dois números na mesma altura e do mesmo tamanho (px)
+DIGIT_GAP = (2.6, 6.0)                 # o espaço entre eles (o relógio), em alturas do número
+DIGIT_MID = 0.15                       # o meio do par a até 15% da largura da região do meio dela
+INNER_SYM = 3                          # o meio dos brancos de dentro (o relógio) a até 3 px do meio do par
+INNER_PAD = 0.4                        # ... e afastados dos dois números (em alturas do número)
+SLOT0, PITCH, HALF = 0.64, 0.294, 0.12  # 1º ícone, passo e meia largura, em G
+SLOT_Y = (-0.45, 1.45)                 # o ícone: de 0,45 acima do topo do número a 1,45 abaixo (em alturas)
+BOTTOM = 0.3                           # a faixa de baixo do ícone (o x de quem morreu, o traço de quem vive)
+GEO_KEEP, GEO_MIN = 15, 5              # pares achados guardados por tela; mínimo para ler os ícones
+COLOR_S, COLOR_V = 90, 90              # pixel colorido (fundo do ícone vivo)
+THUMB_S = 60.0                         # miniatura dos nossos 5 ícones de cada tela a cada 60 s (quem é quem)
+THUMB = 8                              # 8 x 8 px, BGR
+CODE = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"   # 64 níveis por caractere
+
+
+def region(tile: np.ndarray) -> np.ndarray | None:
+    th, tw = tile.shape[:2]
+    reg = tile[int(REGION[2] * th):int(REGION[3] * th), int(REGION[0] * tw):int(REGION[1] * tw)]
+    if reg.shape[0] < 4 or reg.shape[1] < 16:
+        return None
+    h = max(1, int(round(REGION_W * reg.shape[0] / reg.shape[1])))
+    # INTER_AREA só quando a região encolhe bastante (a tela cheia): perto do tamanho dela, INTER_LINEAR basta
+    return cv2.resize(reg, (REGION_W, h), interpolation=cv2.INTER_AREA if reg.shape[1] > 1.5 * REGION_W else cv2.INTER_LINEAR)
+
+
+def score_pair(top: np.ndarray, hsv: np.ndarray | None = None) -> tuple[float, float, int, int] | None:
+    """(meio do nosso número, meio do número deles, topo, altura) na região, ou None."""
+    if hsv is None:
+        hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
+    mask = ((hsv[..., 2] > 180) & (hsv[..., 1] < 70)).astype(np.uint8)
+    _, _, st, _ = cv2.connectedComponentsWithStats(mask)
+    st = st[1:]
+    blobs = [tuple(b) for b in st[st[:, 4] >= 6, :5].tolist()]
+    digits = [b for b in blobs if DIGIT_H[0] <= b[3] <= DIGIT_H[1] and DIGIT_W[0] <= b[2] <= DIGIT_W[1]
+              and b[4] >= DIGIT_MIN_AREA]
+    w, mid = top.shape[1], top.shape[1] / 2
+    best = None
+    for a in digits:
+        for b in digits:
+            if b[0] <= a[0] + a[2] or abs(a[1] - b[1]) > DIGIT_DY or abs(a[3] - b[3]) > DIGIT_DY:
+                continue
+            h = max(a[3], b[3])
+            gap = b[0] - (a[0] + a[2])
+            if not DIGIT_GAP[0] * h <= gap <= DIGIT_GAP[1] * h:
+                continue
+            m = (a[0] + a[2] + b[0]) / 2
+            if abs(m - mid) > DIGIT_MID * w:
+                continue
+            inner = [c for c in blobs if c[0] > a[0] + a[2] and c[0] + c[2] < b[0]
+                     and c[1] + c[3] > a[1] and c[1] < a[1] + a[3]]
+            if not inner or any(c[3] >= min(a[3], b[3]) for c in inner):
+                continue
+            left, right = min(c[0] for c in inner), max(c[0] + c[2] for c in inner)
+            sym = abs((left + right) / 2 - m)
+            if sym > INNER_SYM or left - (a[0] + a[2]) < INNER_PAD * h or b[0] - right < INNER_PAD * h:
+                continue
+            key = (-min(a[3], b[3]), sym)
+            if best is None or key < best[0]:
+                best = (key, (a[0] + a[2] / 2, b[0] + b[2] / 2, a[1], h))
+    return None if best is None else best[1]
+
+
+def slot_boxes(geo, height: int) -> list[tuple[int, int, int, int]]:
+    """Os 10 ícones (x0, y0, x1, y1): os nossos 5 da esquerda para a direita (o 5º é o do dono), depois
+    os 5 deles."""
+    ours, theirs, y, h = geo
+    g = theirs - ours
+    y0, y1 = max(0, int(round(y + SLOT_Y[0] * h))), min(height, int(round(y + SLOT_Y[1] * h)))
+    xs = [ours - g * (SLOT0 + PITCH * (4 - k)) for k in range(5)] + [theirs + g * (SLOT0 + PITCH * k) for k in range(5)]
+    hw = HALF * g
+    return [(int(round(x - hw)), y0, int(round(x + hw)), y1) for x in xs]
+
+
+def _q(v: float, scale: float) -> str:
+    return CODE[min(63, max(0, int(v * scale)))]
+
+
+def slot_code(hsv: np.ndarray, boxes) -> str | None:
+    """4 caracteres por ícone (``CODE``, 64 níveis): brilho médio (V/4), saturação média (S/4), parte
+    colorida (``COLOR_S``/``COLOR_V``, 0 a 63) e brilho médio da faixa de baixo (V/4). As médias saem das
+    imagens integrais (uma conta por caixa)."""
+    h, w = hsv.shape[:2]
+    colored = ((hsv[..., 1] > COLOR_S) & (hsv[..., 2] > COLOR_V)).astype(np.uint8)
+    sv = cv2.integral(np.dstack([hsv[..., 2], hsv[..., 1], colored]))     # (h+1, w+1, 3)
+    out = []
+    for x0, y0, x1, y1 in boxes:
+        x0, x1 = max(0, x0), min(w, x1)
+        if y1 - y0 < 3 or x1 - x0 < 2:
+            return None
+        yb = y0 + int(round((1 - BOTTOM) * (y1 - y0)))
+        tot = sv[y1, x1] - sv[y0, x1] - sv[y1, x0] + sv[y0, x0]
+        bot = sv[y1, x1, 0] - sv[yb, x1, 0] - sv[y1, x0, 0] + sv[yb, x0, 0]
+        area, barea = (y1 - y0) * (x1 - x0), (y1 - yb) * (x1 - x0)
+        out.append(_q(tot[0] / area, 0.25) + _q(tot[1] / area, 0.25) + _q(tot[2] / area, 63.999)
+                   + _q(bot / barea, 0.25))
+    return "".join(out)
+
+
+def decode(code: str) -> np.ndarray:
+    """``slot_code`` de volta para números: 10 x 4 (V, S, colorido 0-1, V de baixo; V e S de 0 a 255)."""
+    vals = np.array([CODE.index(c) for c in code], float).reshape(10, 4)
+    vals[:, [0, 1, 3]] *= 4
+    vals[:, 2] /= 63
+    return vals
+
+
+def thumbs(top: np.ndarray, boxes) -> str:
+    """Os nossos 5 ícones em ``THUMB`` x ``THUMB`` px (BGR), em base64: a ordem deles muda de tela para tela, e
+    o mesmo ícone noutra tela diz quem é quem (o 5º de cada tela é o do dono)."""
+    w = top.shape[1]
+    out = []
+    for x0, y0, x1, y1 in boxes[:5]:
+        reg = top[y0:y1, max(0, x0):min(w, x1)]
+        out.append(cv2.resize(reg, (THUMB, THUMB), interpolation=cv2.INTER_AREA))
+    return base64.b64encode(np.ascontiguousarray(np.stack(out)).tobytes()).decode("ascii")
+
+
+class IconWatcher:
+    """Lê os 10 ícones de cada tela, quadro a quadro, na passada do kill feed. ``rows``: [tempo, tela,
+    1 se o placar foi achado no quadro, ``slot_code``]; ``geo``: [tempo, tela, meio do nosso número,
+    meio do deles, topo, altura] a cada mudança da geometria usada (na escala da região); ``thumbs``:
+    [tempo, tela, ``thumbs``] a cada ``THUMB_S`` por tela, num quadro em que o placar foi achado."""
+
+    def __init__(self):
+        self.rows: list[list] = []
+        self.geo: list[list] = []
+        self.thumbs: list[list] = []
+        self.seen: dict[int, deque] = {}
+        self.shape: dict[int, tuple] = {}
+        self.used: dict[int, tuple] = {}
+        self.last_thumb: dict[int, float] = {}
+
+    def look(self, t: float, tile: np.ndarray, index: int) -> None:
+        if self.shape.get(index) != tile.shape[:2]:          # a tela mudou de tamanho: geometria nova
+            self.shape[index] = tile.shape[:2]
+            self.seen[index] = deque(maxlen=GEO_KEEP)
+        top = region(tile)
+        if top is None:
+            return
+        hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
+        found = score_pair(top, hsv)
+        seen = self.seen[index]
+        if found is not None:
+            seen.append(found)
+        if len(seen) < GEO_MIN:
+            return
+        geo = tuple(round(float(v), 1) for v in np.median(np.array(seen), axis=0))
+        if self.used.get(index) != geo:
+            self.used[index] = geo
+            self.geo.append([round(float(t), 2), index, *geo])
+        boxes = slot_boxes(geo, top.shape[0])
+        code = slot_code(hsv, boxes)
+        if code is None:
+            return
+        self.rows.append([round(float(t), 2), index, int(found is not None), code])
+        if found is not None and t - self.last_thumb.get(index, -1e9) >= THUMB_S:
+            self.last_thumb[index] = t
+            self.thumbs.append([round(float(t), 2), index, thumbs(top, boxes)])
+
+    def to_dict(self) -> dict:
+        return {"formato": 1, "quadros": self.rows, "geometria": self.geo, "miniaturas": self.thumbs}

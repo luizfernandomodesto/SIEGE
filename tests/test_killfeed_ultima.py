@@ -220,9 +220,15 @@ def test_the_last_kill_in_real_rounds(name, kills, who):
 def test_the_tail_case_stays_without_the_last_kill():
     """Outlast 6/4 Consulate r12 (banner 8867; a última kill é do Spiritz): o TAIL (18/12, tirado) dava a kill
     ao GMZ por uma tela só, com a linha vista 2 quadros. As linhas do banner aparecem 2 a 4 quadros em 2 ou 3
-    telas: nenhuma chega ao voto, e o round fica com a kill que já tinha (sem a do GMZ)."""
+    telas: nenhuma chega ao voto, e o round fica com a kill que já tinha (sem a do GMZ).
+
+    A CONTA-F (0.17.39) completa a conta deste trecho (sem a segunda leitura dos nomes) com duas linhas bem lidas
+    numa tela só, 10 a 20 s antes do banner (8847 e 8857,5); na live de verdade, com a segunda leitura, essas
+    duas já contam (Hotancold 8847, Atom 8857) e o round 12 fica igual. Nenhuma kill sai das linhas do banner."""
     rk = _real("outlast_6_4_consulate_r12")
-    assert rk.kills == {"Hotancold": 1}
+    assert rk.kills["Hotancold"] == 1
+    assert [(e.t, e.who) for e in rk.events if e.kind == "kill" and e.t >= 8860] == [(8862.5, "Hotancold")]
+    assert [e.t for e in rk.events if e.filled] == [8847.0, 8857.5]
     assert not any(e.last for e in rk.events)
 
 
