@@ -197,3 +197,40 @@ def test_outlast_has_no_rare_message(outlast):
     """O Outlast 6/4 (fixture das mensagens comuns) não tem "has left the game" nem "Squad Leader"."""
     got = FM.rare_lines({k: outlast[k] for k in ("recortes", "linha", "obs", "t", "tela")})
     assert got["linhas"] == []
+
+
+FAZE = Path(__file__).parent / "data" / "feedmsg_ff_faze_5_3.npz"
+
+
+@pytest.fixture(scope="module")
+def faze():
+    """FaZe 5/3 (live de treino de maio, leitura da 0.17.39): 50 linhas da frase "Friendly Fire turned off until Action
+    Phase" (com a caixa escura atrás, o desenho de maio), 80 de "has found the bombs", as 5 linhas da kill do Kason de
+    4631 ("Kason.SSG -> cyber.FaZe", Chalet round 7) e 260 linhas comuns sorteadas; a parte da esquerda apagada."""
+    with np.load(FAZE) as z:
+        return {k: z[k] for k in z.files}
+
+
+def test_a_message_the_general_mold_misses_is_found_by_the_fallback(faze, monkeypatch):
+    """No desenho de maio o molde geral da frase FF dá 0,55-0,69: nenhum candidato acima de ``CAND``, e a frase virava
+    kill (a CONTA-F do FaZe 5/3 Chalet round 7 contava a de 4526,5, na fase de preparação, como kill do Kason). Desde a
+    0.17.45 os ``FALLBACK_N`` recortes de maior nota acima de ``FALLBACK_FLOOR``, fora das outras mensagens, procuram o
+    grupo semente; nenhuma linha comum nem a kill do Kason vira mensagem."""
+    count, got = _found(faze)
+    assert got["tipos"]["ff"]["candidatos"] == 0 and got["tipos"]["ff"]["recurso"] == FM.FALLBACK_N
+    assert count[FF] > 0 and count[HARD] == 0 and count[PLAIN] == 0
+    monkeypatch.setattr(FM, "FALLBACK_N", 0)
+    count, got = _found(faze)
+    assert count[FF] == 0 and got["tipos"]["ff"]["linhas"] == 0
+
+
+def test_old_readings_without_enough_candidates_get_the_messages_again(faze):
+    crops = {k: faze[k] for k in ("recortes", "linha", "obs", "t", "tela")}
+    before = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {
+        "bombs": {"candidatos": 99, "linhas": 0}, "ff": {"candidatos": 0, "linhas": 0}}}}}
+    after = FM.add_to_readings(before, crops)["kills"]["mensagens"]
+    assert "recurso" in after["tipos"]["ff"] and after["linhas"]
+    # já com o recurso (0.17.45 em diante), ou com candidatos bastantes: fica como estava
+    done = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {
+        "ff": {"candidatos": 0, "recurso": 120, "linhas": 0}}}}}
+    assert FM.add_to_readings(done, crops)["kills"]["mensagens"]["linhas"] == []

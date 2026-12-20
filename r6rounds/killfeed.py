@@ -3671,7 +3671,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         if icons and icons.get("quadros") and not single:
             # os 10 ícones da barra (0.17.39 em diante): mortes nossas que faltam e o primeiro duelo (depois do
             # Objetivo: ele continua o de antes)
-            _icon_rules(windows, icons, tile_owners or owners)
+            _icon_rules(windows, icons, tile_owners or owners,
+                        maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows])
     else:
         _objective_by_icon(maps, single)
 
@@ -3695,7 +3696,7 @@ def _icon_deaths(icons: dict, owners: dict[int, str], start: float, banner: floa
     return [d for i, d in enumerate(found) if i not in burst]
 
 
-def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
+def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None) -> None:
     """Os 10 ícones da barra de cima (``icones.IconWatcher``, leituras da 0.17.39 em diante; ideia do analista): o
     ícone de quem morre apaga em todas as telas no mesmo meio segundo; o 5º dos nossos é o do dono da tela, e a tela
     de quem morre perde a barra (a câmera da morte).
@@ -3715,28 +3716,62 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
       achado por eliminação, com o ícone do dono apagando numa tela só e a até ``ICON_OWNER_LAG_S`` depois da 1ª
       linha do feed), que também morreu. O feed troca o nome do nick com outra tag (FaZe 5/3 Chalet rounds 9 e 11,
       Nighthaven Labs round 8); o ícone do dono apagando em 2 telas na mesma morte é contradição e não vale (SESH
-      6/16 Fortress round 12, da prova cega)."""
+      6/16 Fortress round 12, da prova cega).
+    - A morte nossa sem nome (nem dono, nem tela que perdeu a barra) ganha o nome pela ordem dos ícones no mapa
+      (``_icon_order``, ``_order_name``; ``maps``: o mapa de cada janela), se quem morreu não tem kill contada depois
+      dela; vale para as mortes e para o OPD da regra do tipo, mas não vira rótulo do nick aprendido (``icon_seen``).
+      Medido nas lives da icones_parte_1 e _2 (20/12, contra a 0.17.44): treino Died +7, 1º duelo +2; prova cega
+      Died +2, 1º duelo +1; nenhuma célula pior. Como rótulo, as notas do nick aprendido mudavam e a prova cega
+      perdia 1 kill e 1 primeiro duelo (SSG 5/4)."""
     from .icones import OWNER_SLOT, tile_series
 
     series = tile_series(icons["quadros"])
+    pre: list = []
     for ev, lo, hi, quiet in windows:
         rk = getattr(ev, "kills", None)
         if rk is None or getattr(rk, "start_missing", False):
+            pre.append(None)
             continue
         own, guessed = _owners_by_elimination(owners, series, lo + quiet, ev.t_start)
-        found = _icon_deaths(icons, own, lo + quiet, ev.t_start, series)
+        pre.append((own, guessed, _icon_deaths(icons, own, lo + quiet, ev.t_start, series)))
+    # a ordem dos ícones de cada mapa, com as mortes nossas dos ícones e as do feed
+    by_map: dict[int, list] = {}
+    for k, (ev, *_rest) in enumerate(windows):
+        if pre[k] is None or maps is None:
+            continue
+        feed_deaths = [e for e in ev.kills.events if e.kind == "morte" and not e.late]
+        for d in pre[k][2]:
+            if d.side == "nosso":
+                near = {e.who for e in feed_deaths if abs(e.t - d.t) <= ICON_ORDER_NEAR_S}
+                by_map.setdefault(maps[k], []).append((d, near))
+    order = {m: _icon_order(items) for m, items in by_map.items()}
+    for k, (ev, lo, hi, quiet) in enumerate(windows):
+        if pre[k] is None:
+            continue
+        rk = ev.kills
+        own, guessed, found = pre[k]
         if not found:
             continue
+        by_order: dict[int, str] = {}
         for d in found:
             if d.side != "nosso":
                 continue
             if guessed and len(d.owners) > 1:
                 d.owners = [w for w in d.owners if w not in guessed]
-            for who in _icon_victims(d):
+            victims = _icon_victims(d)
+            if not victims and maps is not None:
+                w = _order_name(d, order.get(maps[k], {}))
+                if w is not None and not any(e.kind == "kill" and e.who == w and e.t > d.t + ULTIMA_DEAD_S
+                                             for e in rk.events):
+                    by_order[id(d)] = w
+            for who in victims:
                 rk.icon_seen.append((who, d.t))
                 if who not in rk.died:
                     rk.died.add(who)
                     rk.icon_deaths.append((who, d.t))
+            if id(d) in by_order and by_order[id(d)] not in rk.died:
+                rk.died.add(by_order[id(d)])
+                rk.icon_deaths.append((by_order[id(d)], d.t))
         first = found[0]
         kind = OPK if first.side == "deles" else OPD
         feed = rk.first_event()
@@ -3757,7 +3792,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
         if feed is not None and first.t > feed.t - ICON_EARLY_S:
             continue
         if kind == OPD:
-            who = next(iter(_icon_victims(first)), None)
+            who = next(iter(_icon_victims(first)), by_order.get(id(first)))
             if who is None:
                 who = next((e.who for e in rk.events if e.kind == "morte" and abs(e.t - first.t) <= ICON_NEAR_S), None)
         else:
@@ -3791,6 +3826,78 @@ def _owners_by_elimination(owners: dict[int, str], series: dict, start: float,
 
 
 _FROM_OPENING = {v: k for k, v in OPENING_NAMES.items()}
+
+
+# a ordem dos ícones dos nossos na barra (``_icon_order``): o dono é sempre o da direita, os outros 4 mudam de tela
+# para tela e às vezes de round para round (analista, 20/12); medido, o mesmo jogador fica no mesmo lugar da tela em
+# 88-94% das mortes nas lives de novembro e dezembro
+ICON_ORDER_NEAR_S = 1.0   # o voto: uma morte só do feed a até 1 s do apagão
+ICON_ORDER_LINK = 2       # dois (tela, lugar) são do mesmo jogador se apagaram juntos pelo menos 2 vezes no mapa
+ICON_ORDER_MIN = 2        # o nome pela ordem: pelo menos 2 telas com o lugar do mesmo jogador ...
+ICON_ORDER_FRAC = 2 / 3   # ... e 2/3 das telas da morte
+
+
+def _icon_order(items) -> dict:
+    """Quem é quem na barra de cima, num mapa: os (tela, lugar do ícone) que apagam juntos nas mortes nossas dos
+    ícones (``items``: [(morte, {nomes das mortes do feed a até ``ICON_ORDER_NEAR_S``})]) são do mesmo jogador.
+    Grupos por aglomeração dos pares que mais apagam juntos (pelo menos ``ICON_ORDER_LINK`` vezes, no máximo um
+    lugar por tela em cada grupo, e com pelo menos metade dos pares entre dois grupos ligados assim); o nome dos 5
+    maiores grupos sai dos votos das mortes do feed (a morte com um nome só a até ``ICON_ORDER_NEAR_S``), na
+    atribuição de 5 nomes diferentes com mais votos: o grupo de um nick que o feed lê mal (o Kason.SSG de maio, lido
+    "Atom") fica com o nome que sobra. {grupo: nome}."""
+    import itertools
+    from collections import Counter
+
+    pairs: Counter = Counter()
+    nodes: set = set()
+    votes: dict = {}
+    for d, near in items:
+        nd = sorted(d.slots.items())
+        nodes.update(nd)
+        for a, b in itertools.combinations(nd, 2):
+            pairs[a, b] += 1
+        if len(near) == 1:
+            who = next(iter(near))
+            for a in nd:
+                votes.setdefault(a, Counter())[who] += 1
+    group = {x: frozenset([x]) for x in nodes}
+    for (a, b), n in sorted(pairs.items(), key=lambda kv: (-kv[1], kv[0])):
+        if n < ICON_ORDER_LINK:
+            break
+        ga, gb = group[a], group[b]
+        if ga is gb or {t for t, _ in ga} & {t for t, _ in gb}:
+            continue
+        links = [pairs.get((x, y), 0) + pairs.get((y, x), 0) for x in ga for y in gb]
+        if 2 * sum(1 for v in links if v >= ICON_ORDER_LINK) < len(links):
+            continue
+        g = ga | gb
+        for x in g:
+            group[x] = g
+    comps = sorted({g for g in group.values() if len(g) >= 2}, key=lambda g: (-len(g), sorted(g)))[:5]
+    cv = [sum((votes.get(x, Counter()) for x in g), Counter()) for g in comps]
+    best: dict = {}
+    best_v = -1
+    for perm in itertools.permutations(NAMES, len(comps)):
+        v = sum(cv[i][perm[i]] for i in range(len(comps)))
+        if v > best_v:
+            best_v, best = v, {comps[i]: perm[i] for i in range(len(comps))}
+    return best
+
+
+def _order_name(d, order: dict) -> str | None:
+    """Quem morreu (morte nossa dos ícones) pela ordem dos ícones do mapa (``_icon_order``): o nome do grupo de pelo
+    menos ``ICON_ORDER_MIN`` telas e ``ICON_ORDER_FRAC`` das telas da morte; None sem ele."""
+    from collections import Counter
+
+    got: Counter = Counter()
+    for x in d.slots.items():
+        for g, w in order.items():
+            if x in g:
+                got[w] += 1
+    if not got:
+        return None
+    (w, k), = got.most_common(1)
+    return w if k >= ICON_ORDER_MIN and k >= ICON_ORDER_FRAC * len(d.slots) else None
 
 
 def _icon_victims(d) -> list[str]:

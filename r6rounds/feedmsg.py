@@ -27,9 +27,12 @@ o texto tem uns 4 px de altura), então nenhum molde fixo serve para todas. O je
    grupo mais denso delas, como no passo 2, e as voltas do passo 3 só com os recortes da tela). A
    linha que for mensagem pelo molde da tela ou pelo da live inteira fica de fora.
 
-Tipo de mensagem com menos de ``MIN_CAND`` candidatos na live, ou sem um grupo semente de pelo menos
-``MIN_GROUP`` recortes parecidos, não é filtrado (fica como era); tela sem grupo semente de
-``MIN_GROUP`` fica só com o molde da live inteira.
+Tipo de mensagem com menos de ``MIN_CAND`` candidatos na live (o molde geral não serve para o desenho dela: nas lives
+de maio a frase "Friendly Fire turned off" tem uma caixa escura atrás e dá 0,55-0,69) procura o grupo semente nos
+``FALLBACK_N`` recortes de maior nota acima de ``FALLBACK_FLOOR``, fora das linhas que já são outra mensagem (no FaZe
+5/3 o grupo pegava as "has found the bombs"), desde a 0.17.45: FaZe 5/3 +198 linhas, SSG 5/21 +128, Tryout 5/7 +104,
+todas a frase. Sem um grupo semente de pelo menos ``MIN_GROUP`` recortes parecidos, o tipo não é filtrado (fica como
+era); tela sem grupo semente de ``MIN_GROUP`` fica só com o molde da live inteira.
 
 Mensagens raras (``assets/killfeed_mensagens_raras.npz``): "X has left the game" e "X is the new Squad
 Leader" aparecem poucas vezes numa live (o jogador que cai e volta), e a leitura dos nomes também acha o
@@ -69,6 +72,11 @@ MAX_SEEDS = 400         # no máximo esses recortes (os de maior nota) entram no
 GAP = 0.20              # o corte: percentil 95 das notas comuns da live + GAP ...
 MIN_CUT = 0.60          # ... e no mínimo isto
 OTHER = 0.15            # o outro recorte da linha precisa de corte - OTHER
+# o recurso do tipo com menos de MIN_CAND candidatos (0.17.45): "Friendly Fire turned off until Action Phase" nas
+# lives de maio dá 0,55-0,69 no molde geral (FaZe 5/3: nenhum candidato; SSG 5/21 e Tryout 5/7: 17) e virava kill (a
+# CONTA-F do FaZe 5/3 Chalet round 7 contava a frase de 4526,5 como kill do Kason, na fase de preparação)
+FALLBACK_FLOOR = 0.55
+FALLBACK_N = 120
 DT = 1.5                # s: a mesma mensagem nasce no feed de todas as telas nesse intervalo
 TILE_INIT = 80          # linhas da tela nascidas nos momentos das mensagens olhadas para o grupo semente
 RARE_STRONG = 0.85      # mensagem rara: nota (o menor dos recortes da linha) que só a frase dá ...
@@ -219,6 +227,14 @@ def message_lines(crops: dict | None) -> dict | None:
         scores = np.zeros(len(tops), np.float32)
         if len(cand) >= MIN_CAND:
             info.update(_learn(cand[:INIT], list(range(len(tops))), loc, letters, ok, mold.shape, scores))
+        else:
+            # poucos candidatos: o molde geral não serve para o desenho desta live (as de maio: caixa escura atrás da
+            # frase). Os FALLBACK_N de maior nota acima de FALLBACK_FLOOR, fora das linhas que já são outra
+            # mensagem, procuram o grupo semente do mesmo jeito
+            low = [int(i) for i in order if general[i] >= FALLBACK_FLOOR and line[i] not in found][:FALLBACK_N]
+            info["recurso"] = len(low)
+            if len(low) >= MIN_GROUP:
+                info.update(_learn(low, list(range(len(tops))), loc, letters, ok, mold.shape, scores))
         hits = set(_hits(per_line, scores, info["corte"]))
         if hits and tiles is not None and born:
             # cada tela com o seu molde: sementes nas linhas dela nascidas junto com as mensagens achadas
@@ -311,11 +327,14 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
     """Leituras de antes da 0.17.27 (sem "mensagens"), de live em grade, com os recortes do
     kills_linhas.npz: marca as linhas que são mensagem do jogo, como a análise de agora faria (para
     refazer e conferir as lives já rodadas); nas da 0.17.27 à 0.17.32, só as mensagens raras
-    (``rare_lines``), que ainda não eram procuradas. Devolve ``data``."""
+    (``rare_lines``), que ainda não eram procuradas; e as de antes da 0.17.45 com um tipo de mensagem
+    com menos de ``MIN_CAND`` candidatos (sem o recurso, ``FALLBACK_N``) são refeitas. Devolve ``data``."""
     kills = data.get("kills")
     if not (kills and kills.get("linhas") and not kills.get("nota") and "ocr" not in kills and crops is not None):
         return data
-    if "mensagens" not in kills:
+    if "mensagens" not in kills or any(v.get("candidatos", MIN_CAND) < MIN_CAND and "recurso" not in v
+                                       for v in kills["mensagens"].get("tipos", {}).values()):
+        # (de antes da 0.17.45, com um tipo de mensagem sem candidatos bastantes: refeito com o recurso)
         messages = message_lines(crops)
         if messages is not None:
             kills["mensagens"] = messages

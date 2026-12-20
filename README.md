@@ -243,6 +243,13 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    nossa (-0,5 para baixo) e sem ícone de outro nosso apagando de 3 s antes até meio
    segundo depois dela. Se uma delas mais cedo ficou de fora, o 1º duelo fica o de
    antes. A kill que valeu pela linha física noutra tela também pode ser o 1º duelo.
+   **A mensagem "Friendly Fire" das lives de maio (grade, desde a 0.17.45):** o molde
+   geral das mensagens não pega a frase "Friendly Fire turned off until Action Phase"
+   do desenho de maio (caixa escura atrás, nota 0,55-0,69), e ela virava kill e 1º duelo
+   (FaZe 5/3 Chalet round 7, ainda na dronagem, quase 2 minutos antes da 1ª kill).
+   Quando um tipo de mensagem tem poucos candidatos na live, o molde da live sai dos
+   120 recortes de maior nota acima de 0,55, fora das linhas que já são outra mensagem
+   (FaZe 5/3 +198 linhas, SSG 5/21 +128, Tryout 5/7 +104, todas a frase).
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -389,7 +396,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    dela apagando a até 1 s) não dá o nome pelo ícone do dono. Quando o feed e os ícones
    dão OPD com nomes diferentes, vale o do ícone do dono (desde a 0.17.44: um nome só,
    não achado por eliminação, o ícone do dono apagando numa tela só e a até meio segundo
-   depois da 1ª linha do feed). O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
+   depois da 1ª linha do feed). **A ordem dos ícones de cada tela (desde a 0.17.45):**
+   a ordem não é fixa (o dono fica sempre à direita e os outros mudam de lugar), mas
+   dentro de um mapa ela costuma se repetir. Os lugares (tela, ícone) que apagam juntos
+   nas mortes nossas do mapa formam um grupo por jogador (lugares de telas diferentes,
+   vistos juntos pelo menos 2 vezes), e cada grupo leva o nome que as mortes do feed
+   dele mais votam. A morte nossa pelos ícones sem nome ganha o do grupo (com pelo menos
+   2 telas e 2/3 dos lugares apagando no mesmo grupo), se ele não tem kill depois no
+   round, e vale também para o OPD; esse nome não ensina o nick da tela. O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
    round perdido em que a última morte nossa no feed nasce junto com o banner
    (até 1 s antes) também é time eliminado, a não ser que o banner diga outro
    motivo: nas 3 lives de dezembro com gabarito, os 24 rounds perdidos assim

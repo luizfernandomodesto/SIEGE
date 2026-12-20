@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **A mensagem "Friendly Fire" nas lives de maio (grade).** No FaZe 5/3 Chalet round 7, a frase "Friendly Fire turned off until Action Phase" (1:15:26, ainda na dronagem) virava kill e 1º duelo. O molde geral das mensagens não pegava a frase no desenho de maio (caixa escura atrás).
+- Agora, quando um tipo de mensagem tem poucos candidatos na live, o molde da live sai dos recortes de maior nota, fora das linhas que já são outra mensagem: FaZe 5/3 +198 linhas filtradas, SSG 5/21 +128, Tryout 5/7 +104, todas a frase. O Chalet round 7 do FaZe passa a ter o OPK do Kason, como você conferiu (1:17:13).
+- Isso também tirou uma kill a mais do Hotancold no CAG 11/4 Villa round 1 (a conta do round tinha 6 kills e agora tem 5).
+- **A ordem dos ícones de cada tela (grade).** Como você explicou, a ordem não é fixa (o dono sempre à direita), mas num mapa ela costuma se repetir. O programa aprende, mapa a mapa, quais lugares da barra apagam juntos nas mortes nossas, e cada grupo leva o nome que as mortes do feed mais votam (o nick mal lido, como o Kason.SSG lido "Atom", fica com o nome que sobra).
+- A morte nossa dos ícones que ficava sem nome ganha o nome do grupo (pelo menos 2 telas, e 2/3 delas no mesmo grupo), se o jogador não tem kill depois no round; vale também para o 1º duelo. Esse nome não ensina o nick da tela: ensinar mudava os nicks aprendidos e piorava a leitura.
+- **icones_parte_1 (espelho de hoje), contra a 0.17.44:** treino 1º duelo 199 → 202 de 240, Died +5 células, rounds de kills inteiros certos 48 → 50 de 96. **icones_parte_2_aaa:** treino Died +2 células, rounds de kills inteiros certos 113 → 115 de 132. **icones_parte_2 parte 1:** igual.
+- **Nos 10 conjuntos conferidos antes:** treino 1º duelo 852 → 853 de 947; o resto igual.
+- **Prova cega** (separada): icones_parte_1 1º duelo 63 → 64 de 72, Died +2 células; icones_parte_2 parte 1 e os 10 conjuntos iguais. Nenhuma célula de certa para errada em nenhum conjunto.
+- W/L, placar, bans e objetivo iguais em todos os conjuntos. Rounds sem gabarito de kills que mudaram: 26 com uma morte nova pela ordem dos ícones (1 da prova cega) e o CAG 11/4 Villa round 1 (que passou a fechar a conta); nenhuma conta de round piorou. Lista na planilha que mandei no chat, com o link de cada morte nova.
+- As lives que você já rodou também ganham isso: as mensagens saem dos recortes do kills_linhas.npz e a ordem dos ícones das leituras que já estão nas pastas.
+
+### Versão 0.17.44
+
 - **1º duelo pela cor das caixinhas (grade).** Muitas vezes o 1º duelo de verdade era uma linha que o programa já tinha, mas fora do 1º duelo: a kill da conta do round (lida numa tela só) ou a morte achada pelos nicks aprendidos, com o nick mal lido nas outras telas (Kason.SSG, Hotancold.M80, o Kason.100T borrado de junho).
 - Agora cada linha ganha o seu "lado" pela cor: a caixinha de quem matou comparada com a da vítima, na cor do nosso time naquela tela. Essa linha vira o 1º duelo só com a cor de kill nossa (ou de morte nossa), e a morte só sem ícone de outro nosso apagando junto.
 - A linha do adversário matando o próprio time tem as duas caixinhas da mesma cor e não passa: no SSG 6/16 pt 2 Border r11, "Raid.SSG → Dream.SSG" lida "GMZ" numa tela não tira o 1º duelo do Hotancold.
