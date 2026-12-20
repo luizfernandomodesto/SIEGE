@@ -92,8 +92,9 @@
 - **Planilha dos links dos rounds** (pedido do analista, 20/12, "para nunca ser esquecido"): no
   repositório privado (`links_rounds/` da memória), uma linha por round com Oponente, Data, Mapa,
   Round e o link do YouTube no início do round. Toda live que ele mandar entra nela, na ordem em
-  que for processada, sem prioridade (como fazer: `links_rounds/README.md` da memória). Nada dela
-  vem para este repositório.
+  que for processada, sem prioridade e **sem repetição**: o mesmo round (mesmo dia, oponente, mapa
+  e número) entra uma vez só, mesmo com a partida em grade e em tela única (como fazer:
+  `links_rounds/README.md` da memória). Nada dela vem para este repositório.
 - Enviar ao GitHub com uma rodada do CI em andamento não a cancela (desde a 0.17.17): a
   nova espera ela terminar. Mas não envie de novo enquanto uma já espera: das que esperam,
   só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
