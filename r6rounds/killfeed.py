@@ -3497,7 +3497,9 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
       quem morreu (como acima, ou a morte do feed a até ``ICON_NEAR_S``), OPK de quem matou (a kill do feed a até
       ``ICON_NEAR_S``). Sem o nome, fica o do feed. Medido nas 4 lives da icones_parte_1 parte 1: 8 rounds, os 8
       certos.
-    - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas."""
+    - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas.
+    - A tela sem dono conhecido, com as outras 4 da janela conhecidas, é do nosso que sobra
+      (``_owners_by_elimination``). Medido nas 6 lives de treino da icones_parte_1: Died +6, 1º duelo +1, nenhum pior."""
     from .icones import tile_series
 
     series = tile_series(icons["quadros"])
@@ -3505,12 +3507,15 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
         rk = getattr(ev, "kills", None)
         if rk is None or getattr(rk, "start_missing", False):
             continue
-        found = _icon_deaths(icons, owners, lo + quiet, ev.t_start, series)
+        own, guessed = _owners_by_elimination(owners, series, lo + quiet, ev.t_start)
+        found = _icon_deaths(icons, own, lo + quiet, ev.t_start, series)
         if not found:
             continue
         for d in found:
             if d.side != "nosso":
                 continue
+            if guessed and len(d.owners) > 1:
+                d.owners = [w for w in d.owners if w not in guessed]
             for who in _icon_victims(d):
                 if who not in rk.died:
                     rk.died.add(who)
@@ -3537,6 +3542,26 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
         if kind == OPD and who not in rk.died:
             rk.died.add(who)
             rk.icon_deaths.append((who, first.t))
+
+
+def _owners_by_elimination(owners: dict[int, str], series: dict, start: float,
+                           banner: float) -> tuple[dict[int, str], set[str]]:
+    """Os donos das telas na janela, com o que falta por eliminação: com 5 telas com a barra e o dono de 4 delas
+    (4 dos nossos, diferentes), a 5ª é do que sobra. Devolve (donos, nomes achados assim). O nome achado assim só vale
+    sozinho: na morte em que outro dono também apagou o ícone, ele sai (Tryout 5/5 Consulate r11: o do Hotancold e o da
+    5ª tela na mesma morte, e só o Hotancold morreu)."""
+    from .icones import MIN_FRAMES
+
+    active = [t for t, (ts, _a, _f) in series.items() if ((ts >= start) & (ts < banner)).sum() >= MIN_FRAMES]
+    if len(active) != 5:
+        return owners, set()
+    known = {t: _FROM_OPENING.get(owners[t], owners[t]) for t in active if owners.get(t)}
+    left = [w for w in NAMES if w not in set(known.values())]
+    if len(known) != 4 or len(set(known.values())) != 4 or len(left) != 1:
+        return owners, set()
+    out = dict(owners)
+    out[next(t for t in active if t not in known)] = left[0]
+    return out, {left[0]}
 
 
 _FROM_OPENING = {v: k for k, v in OPENING_NAMES.items()}

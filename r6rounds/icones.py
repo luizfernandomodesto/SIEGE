@@ -223,6 +223,10 @@ MIN_FRAMES = 12      # quadros da tela na janela
 CLUSTER_S = 1.5      # as quedas das telas a até 1,5 s são a mesma morte
 END_PAD_S = 0.5      # a janela acaba meio segundo antes do banner (a barra muda no fim do round)
 OWNER_SLOT = 4       # o 5º dos nossos (o mais à direita) é o do dono da tela
+SHARP, SHARP_S = 0.85, 3.0   # o ícone do dono só dá o nome de quem morreu se caiu de verdade: os 3 s depois até 85%
+                             # dos 3 s antes (no brilho ou na cor). O ícone mais claro na preparação que vai apagando
+                             # devagar passa dos 72% sem queda nenhuma (Tryout 5/5 Border r7: o Spiritz só foi
+                             # nocauteado, conferido pelo analista em 20/12)
 LOST_PRE_S, LOST_POST_S = 5.0, 3.0   # a tela de quem morre perde a barra (câmera da morte)
 LOST_PRE_MIN, LOST_POST_MAX = 0.6, 0.3
 
@@ -237,6 +241,18 @@ def tile_series(rows) -> dict:
         out[tile] = (np.array([x[0] for x in items], float), np.array([decode(x[2]) for x in items]),
                      np.array([1.0 if x[1] else 0.0 for x in items]))
     return out
+
+
+def sharp(ser, slot: int, t0: float) -> bool:
+    """O ícone ``slot`` da tela caiu de verdade em ``t0``: a mediana dos ``SHARP_S`` s depois é no máximo ``SHARP``
+    vezes a dos ``SHARP_S`` s antes, no brilho (V) ou na cor (V x S / 255). ``ser``: (horas, ícones) de
+    ``tile_series``."""
+    ts, a = ser[0], ser[1]
+    v, c = a[:, slot, 0], a[:, slot, 0] * a[:, slot, 1] / 255
+    pre, post = (ts >= t0 - SHARP_S) & (ts < t0), (ts >= t0) & (ts < t0 + SHARP_S)
+    if not pre.any() or not post.any():
+        return True
+    return bool(np.median(v[post]) <= SHARP * np.median(v[pre]) or np.median(c[post]) <= SHARP * np.median(c[pre]))
 
 
 def drops(ts: np.ndarray, icons: np.ndarray, lo: float, hi: float) -> dict[int, float]:
@@ -274,7 +290,7 @@ class IconDeath:
     t: float
     side: str                                   # "nosso" ou "deles"
     slots: dict[int, int]                       # tela -> ícone que apagou
-    owners: list[str] = field(default_factory=list)   # dono das telas em que o ícone do dono apagou
+    owners: list[str] = field(default_factory=list)   # dono das telas em que o ícone do dono apagou (``sharp``)
     lost: list[str] = field(default_factory=list)     # dono das telas que perderam a barra logo depois
 
 
@@ -306,7 +322,8 @@ def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = N
             when = min(g[0] for g in grp)
             got = {g[1]: g[2] for g in grp}
             out.append(IconDeath(when, side, got,
-                                 [owners.get(k) for k, v in got.items() if side == "nosso" and v == OWNER_SLOT],
+                                 [owners.get(k) for k, v in got.items() if side == "nosso" and v == OWNER_SLOT
+                                  and sharp(series[k], v, next(g[0] for g in grp if g[1] == k))],
                                  _lost_bar(series, when, owners)))
     out.sort(key=lambda d: (d.t, d.side))
     return out

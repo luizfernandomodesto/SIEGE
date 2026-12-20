@@ -356,8 +356,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    barra), conta mesmo sem a linha no feed; e quando a 1ª morte pelos ícones vem pelo
    menos meio segundo antes da 1ª linha do feed, do outro lado, ela dá o 1º duelo (OPD
    de quem morreu; OPK de quem tem a kill no feed a até 3 s). 3 ou mais mortes no mesmo
-   meio segundo são a grade trocando de telas e não valem. O resumo do round diz o que
-   veio dos ícones. **Na live de uma tela só**, o
+   meio segundo são a grade trocando de telas e não valem. O ícone do dono só dá o nome
+   se caiu de uma vez (os 3 s depois até 85% dos 3 s antes): o que vai apagando devagar
+   não é morte. Com 4 das 5 telas com dono conhecido, a 5ª é do nosso que sobra (esse
+   nome só vale sozinho na morte). O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
    round perdido em que a última morte nossa no feed nasce junto com o banner
    (até 1 s antes) também é time eliminado, a não ser que o banner diga outro
    motivo: nas 3 lives de dezembro com gabarito, os 24 rounds perdidos assim

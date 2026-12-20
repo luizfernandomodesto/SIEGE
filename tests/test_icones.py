@@ -127,6 +127,29 @@ def test_an_icon_dark_since_the_start_or_back_alive_is_no_death():
     assert I.deaths(I.tile_series(rows), 80.0, 499.5) == []
 
 
+def test_the_owner_icon_that_fades_slowly_names_no_one():
+    """O ícone do dono mais claro na preparação que vai apagando devagar passa dos 72% sem cair de verdade: a morte
+    das outras telas nessa hora fica sem o nome dele (Tryout 5/5 Border r7: o Spiritz só foi nocauteado)."""
+    def code(v):
+        return I.CODE[v // 4] + I.CODE[37] + I.CODE[63] + I.CODE[v // 4]
+    ours = {0: 1, 1: 3, 3: 0, 4: 2}
+    rows = []
+    for tile in range(5):
+        for i in range(850):
+            t = 80.0 + 0.5 * i
+            if tile == 2:
+                v = 200 if t < 200.0 else 152 if t < 300.0 else 140
+                rows.append([t, tile, 1, "".join(code(v) if k == I.OWNER_SLOT else ALIVE_CODE for k in range(10))])
+            else:
+                rows.append([t, tile, 1, _code({ours[tile]} if t >= 300.0 else set())])
+    found = I.deaths(I.tile_series(rows), 80.0, 499.5, owners={2: "Kason"})
+    assert [(d.t, d.side) for d in found] == [(300.0, "nosso")]
+    assert found[0].slots == {**ours, 2: I.OWNER_SLOT} and found[0].owners == []
+    assert KF._icon_victims(found[0]) == []
+    sharp = _icon_rows([(300.0, {**ours, 2: I.OWNER_SLOT})])
+    assert I.deaths(I.tile_series(sharp), 80.0, 499.5, owners={2: "Kason"})[0].owners == ["Kason"]
+
+
 def _icon_round(lines_, icons, owners=None, result="W"):
     ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result=result, how="", confidence=1.0, cause="kills")
     maps = [MatchMap(1, [ev], name="Clubhouse")]
@@ -161,6 +184,21 @@ def test_the_icons_give_our_death_the_feed_missed():
     rk = _icon_round(feed, {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2})], lost=(3, 302.5))},
                      owners={3: "GMZ"})
     assert rk.icon_deaths == [("GMZ", 302.0)]
+
+
+def test_the_owner_of_the_last_tile_by_elimination():
+    """Com 5 telas e o dono de 4 conhecido, a 5ª é do nosso que sobra: o ícone do dono dela apagou, e o Kason
+    morreu (SSG 5/21, tela 9; Tryout 5/5, tela 2). O nome achado assim não vale junto com outro dono na mesma morte."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)]
+    four = {0: "Atom", 1: "GMZ", 3: "Hotancold", 4: "Spiritz"}
+    ours = {0: 1, 1: 3, 2: 4, 3: 0, 4: 2}
+    rk = _icon_round(feed, {"quadros": _icon_rows([(302.0, ours)])}, owners=four)
+    assert rk.icon_deaths == [("Kason", 302.0)]
+    rk = _icon_round(feed, {"quadros": _icon_rows([(302.0, ours)])}, owners={0: "Atom", 1: "GMZ", 3: "Hotancold"})
+    assert rk.icon_deaths == []                                  # 2 telas sem dono: nada por eliminação
+    both = {0: 4, 1: 3, 2: 4, 3: 0, 4: 2}                        # o ícone do dono da tela 0 (Atom) e o da tela 2
+    rk = _icon_round(feed, {"quadros": _icon_rows([(302.0, both)])}, owners=four)
+    assert rk.icon_deaths == [("Atom", 302.0)]
 
 
 def test_the_icons_give_the_first_duel_when_the_feed_line_came_late():

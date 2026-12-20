@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Morte pelos ícones só com queda de verdade do ícone do dono.** No Tryout 5/5 Border r7 a 0.17.41 dava o Spiritz morto em 20161, e você conferiu que ele só foi nocauteado. Na tela dele, o ícone dele estava mais claro na preparação e foi apagando devagar: passou do limite sem cair. A morte de verdade cai de uma vez (a do Hotancold, na mesma hora, foi de 116 para 60 de brilho).
+- Agora o ícone do dono só dá o nome de quem morreu se os 3 s depois ficarem até 85% dos 3 s antes (no brilho ou na cor).
+- **O dono da 5ª tela por eliminação.** Quando 4 das 5 telas têm dono conhecido, a 5ª é do nosso que sobra. Assim o ícone dele também dá o nome de quem morreu (no SSG 5/21 e no Tryout 5/5 era o Kason). Esse nome só vale sozinho: se outro dono apagou o ícone na mesma morte, fica só o outro.
+- **Nas 6 lives de treino com os ícones (icones_parte_1, partes 1 e 2):** células de Died +6 certas, 1º duelo +1, nenhuma pior; rounds de kills inteiros certos 37 → 39 de 96. O Border r7 do Tryout 5/5 fica certo, e as 9 mortes novas da 0.17.41 que você confirmou continuam.
+- Sem gabarito de kills, mudou 1 round: Tryout 5/5 Nighthaven Labs r11, o Kason passa a morrer (em 13794, junto com a última kill do GMZ). A conta fecha: 5 kills, round ganho por eliminação.
+- **Prova cega** (SSG 5/4 e SSG 5/20): igual à 0.17.41.
+- Nos 10 conjuntos conferidos antes: igual, byte a byte.
+- A lista icones_parte_2 que você está rodando na 0.17.41 vale do mesmo jeito: as leituras são as mesmas, e eu refaço as contas com elas.
+
+### Versão 0.17.41
+
 - **Kills e 1º duelo na grade pelos 10 ícones da barra de cima (ideia sua).** Quem morre fica com o ícone apagado em todas as telas no mesmo meio segundo. Nas lives rodadas na 0.17.39 ou depois (que gravam os ícones), o programa usa isso em duas coisas:
 - **Mortes nossas que o feed não deu** (o nick com outra tag em maio, a linha não lida): o 5º ícone nosso de cada tela é o do dono dela. Se ele apagou, quem morreu foi o dono; sem dono conhecido, vale a única tela que perdeu a barra (a câmera da morte). Só vale morte vista em pelo menos 3 telas.
 - **1º duelo (OPK/OPD):** quando a 1ª morte pelos ícones vem pelo menos meio segundo antes da 1ª linha do feed, e o lado dela é outro, vale ela. OPD de quem morreu (como acima, ou a morte do feed a até 3 s), OPK de quem tem a kill no feed a até 3 s. Morte do outro lado a menos de 1 s é empate e fica o do feed; sem o nome, também fica o do feed.
