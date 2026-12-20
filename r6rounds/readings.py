@@ -267,7 +267,8 @@ def replay(data: dict) -> list[MatchMap]:
                    kills.get("objetivo"),
                    kills.get("desarme"), kills.get("dono"), prompts=kills.get("plant_aviso"),
                    cards=kills.get("dono_card"), presence=kills.get("presenca"),
-                   messages=indices(kills.get("mensagens")), profiles=tile_profiles(kills.get("telas")))
+                   messages=indices(kills.get("mensagens")), profiles=tile_profiles(kills.get("telas")),
+                   icons=kills.get("icones"))
             # "replay_grade" (o card WATCHING do replay do fim do round lido nas telas da grade,
             # replaycard), a partir da 0.17.33: o nome de quem desativou; sem a chave, tudo como antes
             if kills.get("replay_grade"):

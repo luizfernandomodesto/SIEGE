@@ -1371,7 +1371,7 @@ class KillFeedSearch:
         self.fixed = False              # a tela marcada à mão (não muda de lugar: sem âncora)
         self.quick_grids: list[float] = []  # quando a grade nova foi vista num quadro só (``layout.QUICK_*``)
         self.objective = ObjectiveTracker()
-        # os 10 ícones da barra de cima de cada tela (``icones``, a partir da 0.17.39): só gravados
+        # os 10 ícones da barra de cima de cada tela (``icones``, gravados a partir da 0.17.39; ``_icon_rules``)
         self.icons = IconWatcher()
 
     def _feed(self, rect, t: float = 0.0, frame=None) -> _TileFeed | None:
@@ -2580,6 +2580,12 @@ class RoundKills:
     # grade: o round ganho por eliminação ficou com 4 kills e a linha do banner tem candidata a última kill abaixo da
     # folga da ÚLTIMA-F (``_last_hint``): (jogador, hora), para o aviso de ``round_doubts``; None se não
     last_hint: tuple | None = None
+    # grade, leituras da 0.17.39 em diante (os 10 ícones da barra, ``icones``): o primeiro duelo pelos ícones,
+    # quando a 1ª morte do round (nossa ou deles) veio antes da 1ª linha do feed (``_icon_rules``): (jogador, OPK/OPD);
+    # None = o do feed
+    icon_opening: tuple | None = None
+    # grade: as mortes nossas que só os ícones deram (o ícone do dono apagou ou a tela perdeu a barra): (jogador, hora)
+    icon_deaths: list = field(default_factory=list)
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -2594,7 +2600,12 @@ class RoundKills:
         telas que mostram as duas (``_came_first``). No C9 29/06 Chalet round 9, a morte do
         Kason e a do Spiritz nasciam no mesmo segundo em telas diferentes; nas telas com as
         duas, a do Spiritz estava em cima (a mais velha), como no gabarito.
-        As linhas de ``order_only`` também entram nessa ordem."""
+        As linhas de ``order_only`` também entram nessa ordem.
+
+        Na grade com os 10 ícones da barra lidos (``icon_opening``), a 1ª morte vista pelos ícones vale quando veio
+        antes da 1ª linha do feed (``_icon_rules``)."""
+        if self.icon_opening is not None:
+            return self.icon_opening
         first = self.first_event()
         if first is None:
             return None
@@ -2639,6 +2650,10 @@ class RoundKills:
                 text += f" ({self.objective_note})"
         if self.wiped:
             text += f"; mortes só pelo {self.wiped_by} (time eliminado): {', '.join(self.wiped)}"
+        if self.icon_deaths or self.icon_opening:
+            bits = (["mortes de " + ", ".join(w for w, _t in self.icon_deaths)] if self.icon_deaths else []) + (
+                ["o primeiro duelo"] if self.icon_opening else [])
+            text += f"; pelos ícones da barra de cima: {' e '.join(bits)}"
         if self.feed_kills is not None:
             from .tabkd import fix_text
 
@@ -3256,7 +3271,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
            slots: list | None = None, single: bool = False, prompts: list | None = None,
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
            presence: list | None = None, messages: list[int] | None = None,
-           profiles: dict[int, int] | None = None) -> None:
+           profiles: dict[int, int] | None = None, icons: dict | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -3441,10 +3456,107 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     if objective is not None:
         from .objective import decide as decide_objective
 
-        decide_objective(maps, objective, owners, NAMES, devices, slots, prompts,
-                         cards=cards, presence=presence)
+        tile_owners = decide_objective(maps, objective, owners, NAMES, devices, slots, prompts,
+                                       cards=cards, presence=presence)
+        if icons and icons.get("quadros") and not single:
+            # os 10 ícones da barra (0.17.39 em diante): mortes nossas que faltam e o primeiro duelo (depois do
+            # Objetivo: ele continua o de antes)
+            _icon_rules(windows, icons, tile_owners or owners)
     else:
         _objective_by_icon(maps, single)
+
+
+ICON_MIN_TILES = 3        # morte vista em pelo menos 3 telas
+ICON_TIE_S = 1.0          # 1º duelo: a 1ª morte do outro lado a menos de 1 s = empate, fica o do feed
+ICON_EARLY_S = 0.5        # ... e ela tem que vir pelo menos meio segundo antes da 1ª linha do feed
+ICON_NEAR_S = 3.0         # o nome de quem matou (OPK) ou morreu (OPD, sem o ícone do dono) na linha do feed a até 3 s
+ICON_BURST = 3            # 3 ou mais mortes no mesmo meio segundo: a barra mudou (a grade trocou de telas)
+ICON_BURST_S = 0.5
+
+
+def _icon_deaths(icons: dict, owners: dict[int, str], start: float, banner: float, series=None):
+    from .icones import END_PAD_S, deaths, tile_series
+
+    series = series if series is not None else tile_series(icons["quadros"])
+    found = [d for d in deaths(series, start, banner - END_PAD_S, owners) if len(d.slots) >= ICON_MIN_TILES]
+    burst = {i for i, d in enumerate(found)
+             if sum(1 for e in found if abs(e.t - d.t) <= ICON_BURST_S) >= ICON_BURST}
+    return [d for i, d in enumerate(found) if i not in burst]
+
+
+def _icon_rules(windows, icons: dict, owners: dict[int, str]) -> None:
+    """Os 10 ícones da barra de cima (``icones.IconWatcher``, leituras da 0.17.39 em diante; ideia do analista): o
+    ícone de quem morre apaga em todas as telas no mesmo meio segundo; o 5º dos nossos é o do dono da tela, e a tela
+    de quem morre perde a barra (a câmera da morte).
+
+    - Morte nossa que o feed não deu (nick com outra tag, linha não lida): o dono da tela em que o ícone do dono
+      apagou, ou, sem ele, o da única tela que perdeu a barra; vista em pelo menos ``ICON_MIN_TILES`` telas
+      (``RoundKills.icon_deaths``). Medido no FaZe 5/3 e no SSG 5/21: +21 células de Died, nenhuma pior.
+    - Primeiro duelo: a 1ª morte pelos ícones, quando ela vem pelo menos ``ICON_EARLY_S`` antes da 1ª linha do feed
+      e sem morte do outro lado a menos de ``ICON_TIE_S``, e o tipo dela (nossa: OPD; deles: OPK) é outro: OPD de
+      quem morreu (como acima, ou a morte do feed a até ``ICON_NEAR_S``), OPK de quem matou (a kill do feed a até
+      ``ICON_NEAR_S``). Sem o nome, fica o do feed. Medido nas 4 lives da icones_parte_1 parte 1: 8 rounds, os 8
+      certos.
+    - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas."""
+    from .icones import tile_series
+
+    series = tile_series(icons["quadros"])
+    for ev, lo, hi, quiet in windows:
+        rk = getattr(ev, "kills", None)
+        if rk is None or getattr(rk, "start_missing", False):
+            continue
+        found = _icon_deaths(icons, owners, lo + quiet, ev.t_start, series)
+        if not found:
+            continue
+        for d in found:
+            if d.side != "nosso":
+                continue
+            for who in _icon_victims(d):
+                if who not in rk.died:
+                    rk.died.add(who)
+                    rk.icon_deaths.append((who, d.t))
+        first = found[0]
+        kind = OPK if first.side == "deles" else OPD
+        feed = rk.first_event()
+        if feed is not None and (OPK if feed.kind == "kill" else OPD) == kind:
+            continue
+        other = next((d for d in found[1:] if d.side != first.side), None)
+        if other is not None and other.t - first.t < ICON_TIE_S:
+            continue
+        if feed is not None and first.t > feed.t - ICON_EARLY_S:
+            continue
+        if kind == OPD:
+            who = next(iter(_icon_victims(first)), None)
+            if who is None:
+                who = next((e.who for e in rk.events if e.kind == "morte" and abs(e.t - first.t) <= ICON_NEAR_S), None)
+        else:
+            who = next((e.who for e in rk.events if e.kind == "kill" and abs(e.t - first.t) <= ICON_NEAR_S), None)
+        if who is None:
+            continue
+        rk.icon_opening = (OPENING_NAMES.get(who, who), kind)
+        if kind == OPD and who not in rk.died:
+            rk.died.add(who)
+            rk.icon_deaths.append((who, first.t))
+
+
+_FROM_OPENING = {v: k for k, v in OPENING_NAMES.items()}
+
+
+def _icon_victims(d) -> list[str]:
+    """Quem morreu numa morte nossa dos ícones: o dono das telas em que o ícone do dono apagou, ou, sem nenhuma, o da
+    única tela que perdeu a barra (só os nossos 5, na ordem em que vieram)."""
+    def ours(names):
+        out = []
+        for w in names:
+            w = _FROM_OPENING.get(w, w)
+            if w in NAMES and w not in out:
+                out.append(w)
+        return out
+
+    named = ours(w for w in d.owners if w)
+    if named:
+        return named
+    return ours(d.lost) if len(d.lost) == 1 else []
 
 
 def _objective_by_icon(maps, single: bool = False) -> None:

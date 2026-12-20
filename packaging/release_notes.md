@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Kills e 1º duelo na grade pelos 10 ícones da barra de cima (ideia sua).** Quem morre fica com o ícone apagado em todas as telas no mesmo meio segundo. Nas lives rodadas na 0.17.39 ou depois (que gravam os ícones), o programa usa isso em duas coisas:
+- **Mortes nossas que o feed não deu** (o nick com outra tag em maio, a linha não lida): o 5º ícone nosso de cada tela é o do dono dela. Se ele apagou, quem morreu foi o dono; sem dono conhecido, vale a única tela que perdeu a barra (a câmera da morte). Só vale morte vista em pelo menos 3 telas.
+- **1º duelo (OPK/OPD):** quando a 1ª morte pelos ícones vem pelo menos meio segundo antes da 1ª linha do feed, e o lado dela é outro, vale ela. OPD de quem morreu (como acima, ou a morte do feed a até 3 s), OPK de quem tem a kill no feed a até 3 s. Morte do outro lado a menos de 1 s é empate e fica o do feed; sem o nome, também fica o do feed.
+- 3 ou mais mortes no mesmo meio segundo não valem: é a grade trocando de telas.
+- No texto do round aparece "pelos ícones da barra de cima: mortes de ..." ou "o primeiro duelo", para você saber de onde veio.
+- **Nas 4 lives da icones_parte_1 (parte 1), todas de treino:** células de Died +21 certas, nenhuma pior; rounds de kills inteiros certos 20 → 24 de 72; 1º duelo 86 → 94 de 132, nenhum pior. W/L, placar, bans e objetivo: iguais.
+- Rounds sem gabarito de kills que mudaram (Shopify 6/4 e Tryout 5/7): 8. Em 4 deles o 1º duelo mudou e bate com o gabarito do 1º duelo; nos outros, mortes novas pelos ícones, com a conta do round fechando.
+- **Prova cega:** nenhuma live cega com os ícones gravados chegou ainda (as cegas das listas icones_parte_1/2 vêm nas próximas partes), então os números da prova cega são os da 0.17.40. Vão ser medidos quando chegarem, sem ajustar nada nelas.
+- Nos 10 conjuntos conferidos antes (rodados antes da 0.17.39, sem os ícones), nada muda.
+- Lives rodadas antes da 0.17.39 não têm os ícones: para usar isso nelas, é preciso rodar o vídeo de novo.
+
+### Versão 0.17.40
+
 - **Menos opções na janela (pedido seu).** Saíram "Vídeo privado?", "Qualidade" e "Máx. rounds por partida".
 - **Login automático:** o programa tenta baixar sem login e, se o YouTube pedir login (ou não der para ler o login de um navegador), tenta o próximo jeito: login do Firefox, o arquivo cookies.txt, e o login do Chrome, do Edge, do Brave e do Opera (só os navegadores instalados). Outro erro (um pedaço do vídeo que não veio, vídeo indisponível) vai direto para a tela, como antes.
 - O jeito que funcionou vai primeiro no próximo vídeo e fica guardado para a próxima vez. A escolha que você tinha em "Vídeo privado?" é o primeiro jeito tentado até lá.

@@ -349,7 +349,15 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    não mostrou (na grade e na tela cheia). O motivo só é lido em alguns rounds;
    no M80 12/10, completou a morte do Spiritz no round 12 do Fortress. O resumo do
    round diz quais mortes vieram só do banner (ou só do ícone do placar,
-   abaixo). **Na live de uma tela só**, o
+   abaixo). **Pelos 10 ícones da barra de cima (grade, lives rodadas na 0.17.39 ou depois):**
+   quem morre fica com o ícone apagado em todas as telas no mesmo meio segundo; o 5º
+   ícone nosso de cada tela é o do dono dela. Morte nossa vista assim em pelo menos 3
+   telas, com o ícone do dono apagado (ou, sem dono conhecido, a única tela que perdeu a
+   barra), conta mesmo sem a linha no feed; e quando a 1ª morte pelos ícones vem pelo
+   menos meio segundo antes da 1ª linha do feed, do outro lado, ela dá o 1º duelo (OPD
+   de quem morreu; OPK de quem tem a kill no feed a até 3 s). 3 ou mais mortes no mesmo
+   meio segundo são a grade trocando de telas e não valem. O resumo do round diz o que
+   veio dos ícones. **Na live de uma tela só**, o
    round perdido em que a última morte nossa no feed nasce junto com o banner
    (até 1 s antes) também é time eliminado, a não ser que o banner diga outro
    motivo: nas 3 lives de dezembro com gabarito, os 24 rounds perdidos assim

@@ -1,10 +1,13 @@
-"""Leitura dos 10 ícones da barra de cima (``r6rounds.icones``, 0.17.39): só grava, nenhuma decisão usa."""
+"""Os 10 ícones da barra de cima (``r6rounds.icones``): a leitura (0.17.39, só grava) e as mortes por eles (0.17.41:
+mortes nossas que o feed não deu e o primeiro duelo, ``killfeed._icon_rules``)."""
 import base64
 
 import cv2
 import numpy as np
 
 from r6rounds import icones as I
+from r6rounds import killfeed as KF
+from r6rounds.rounds import MatchMap, RoundEvent
 
 ALIVE_OURS = (200, 140, 40)      # BGR: fundo colorido do ícone vivo
 ALIVE_THEIRS = (40, 60, 210)
@@ -76,3 +79,125 @@ def test_the_watcher_records_each_frame_after_the_geometry_settles():
     assert len(w.rows) == 4
     out = w.to_dict()
     assert out["formato"] == 1 and len(out["quadros"]) == 4 and out["geometria"][0][1] == 3
+
+
+# ---- As mortes pelos ícones (0.17.41) ----
+
+ALIVE_CODE = I.CODE[50] + I.CODE[37] + I.CODE[63] + I.CODE[50]      # V 200, S 150, colorido, V de baixo 200
+DEAD_CODE = I.CODE[11] + I.CODE[2] + I.CODE[0] + I.CODE[11]         # V 44: apagado
+
+
+def _code(dead=()):
+    return "".join(DEAD_CODE if k in dead else ALIVE_CODE for k in range(10))
+
+
+def _icon_rows(deaths, tiles=range(5), t0=80.0, t1=505.0, lost=None):
+    """As linhas [hora, tela, achou, código] das telas de ``t0`` a ``t1``, um quadro a cada 0,5 s. ``deaths``:
+    [(hora, {tela: ícone})]: o ícone apaga nessa hora e fica apagado. ``lost``: (tela, hora) em que a tela perde a
+    barra (a câmera da morte)."""
+    rows = []
+    for tile in tiles:
+        for i in range(int((t1 - t0) / 0.5)):
+            t = t0 + 0.5 * i
+            dead = {by[tile] for when, by in deaths if t >= when and tile in by}
+            found = 0 if lost and lost[0] == tile and t >= lost[1] else 1
+            rows.append([t, tile, found, _code(dead)])
+    return rows
+
+
+def test_a_death_darkens_the_icon_in_every_tile_at_the_same_time():
+    """Uma morte deles apaga o mesmo ícone (o 3º deles) nas 5 telas; uma nossa apaga um ícone diferente em cada tela
+    (a ordem dos nossos 4 de fora muda), o 5º na tela do dono. A tela de quem morreu perde a barra."""
+    ours = {0: 1, 1: 3, 2: 4, 3: 0, 4: 2}            # o Kason, dono da tela 2
+    rows = _icon_rows([(300.0, {k: 7 for k in range(5)}), (302.0, ours)], lost=(2, 302.5))
+    found = I.deaths(I.tile_series(rows), 80.0, 499.5, owners={2: "Kason", 0: "Atom"})
+    assert [(d.t, d.side) for d in found] == [(300.0, "deles"), (302.0, "nosso")]
+    assert found[0].slots == {k: 7 for k in range(5)} and found[0].owners == []
+    assert found[1].slots == ours and found[1].owners == ["Kason"] and found[1].lost == ["Kason"]
+
+
+def test_an_icon_dark_since_the_start_or_back_alive_is_no_death():
+    """O ícone escuro desde o começo (quem já não estava) e o que apaga e volta (a barra piscando) não são morte."""
+    rows = []
+    for tile in range(5):
+        for i in range(850):
+            t = 80.0 + 0.5 * i
+            dark = {0} | ({5} if 300.0 <= t < 304.0 else set())
+            rows.append([t, tile, 1, _code(dark)])
+    assert I.deaths(I.tile_series(rows), 80.0, 499.5) == []
+
+
+def _icon_round(lines_, icons, owners=None, result="W"):
+    ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result=result, how="", confidence=1.0, cause="kills")
+    maps = [MatchMap(1, [ev], name="Clubhouse")]
+    KF.decide(maps, lines_)
+    KF._icon_rules(KF._windows(maps), icons, owners or {})
+    return ev.kills
+
+
+def _feed(tile, t, victim=None, killer=None):
+    names = []
+    for w in KF.NAMES:
+        a = [0.30, False, 0.35, False]
+        if w == victim:
+            a[0], a[1] = 0.92, True
+        if w == killer:
+            a[2], a[3] = 0.90, True
+        names.append(tuple(a))
+    obs = [KF.Obs(t + 0.5 * i, 0, names, (0.2, False, 0.2, False)) for i in range(min(4, KF.KEEP_OBS))]
+    return KF.Line(tile, t, 4, obs)
+
+
+def test_the_icons_give_our_death_the_feed_missed():
+    """Morte nossa que o feed não deu (nick com outra tag em maio): o ícone do dono (o 5º) apagou na tela do Kason, e
+    o mesmo jogador apagou nas outras telas no mesmo meio segundo: o Kason morreu (FaZe 5/3 e SSG 5/21: +21 células
+    de Died, nenhuma pior). Sem dono conhecido, vale a única tela que perdeu a barra."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)]
+    ours = {0: 1, 1: 3, 2: 4, 3: 0, 4: 2}
+    rk = _icon_round(feed, {"quadros": _icon_rows([(302.0, ours)])}, owners={2: "Kason"})
+    assert "Kason" in rk.died and rk.icon_deaths == [("Kason", 302.0)]
+    assert rk.opening == ("Atom", "OPK")                         # o feed já deu o primeiro duelo antes
+    assert "pelos ícones da barra de cima: mortes de Kason" in rk.text()
+    rk = _icon_round(feed, {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2})], lost=(3, 302.5))},
+                     owners={3: "GMZ"})
+    assert rk.icon_deaths == [("GMZ", 302.0)]
+
+
+def test_the_icons_give_the_first_duel_when_the_feed_line_came_late():
+    """O 1º duelo pelos ícones: a 1ª morte do round (deles, em 300) veio antes da 1ª linha do feed (a morte do
+    Kason em 301,5), sem morte nossa a menos de 1 s: OPK de quem tem a kill no feed a até 3 s (o Atom, 302,5; a
+    linha dele demorou a ser lida). Nas 4 lives da icones_parte_1 (parte 1), 8 rounds, os 8 como no gabarito."""
+    feed = [_feed(k, 301.5, victim="Kason") for k in range(3)] + [_feed(k, 302.5, killer="Atom") for k in range(3)]
+    them = (300.0, {k: 6 for k in range(5)})
+    rk = _icon_round(feed, {"quadros": _icon_rows([them, (301.5, {0: 1, 1: 3, 2: 2, 3: 0, 4: 4})])})
+    assert rk.icon_opening == ("Atom", "OPK") and rk.opening == ("Atom", "OPK")
+    assert "o primeiro duelo" in rk.text()
+    # a nossa a menos de 1 s da deles: empate, fica o do feed
+    rk = _icon_round(feed, {"quadros": _icon_rows([them, (300.5, {0: 1, 1: 3, 2: 2, 3: 0, 4: 4})])})
+    assert rk.icon_opening is None and rk.opening == ("Kason", "OPD")
+    # a linha do feed a menos de meio segundo depois: fica o do feed
+    late = [_feed(k, 300.3, victim="Kason") for k in range(3)] + [_feed(k, 302.5, killer="Atom") for k in range(3)]
+    rk = _icon_round(late, {"quadros": _icon_rows([them])})
+    assert rk.icon_opening is None and rk.opening == ("Kason", "OPD")
+
+
+def test_many_deaths_at_once_are_the_grid_changing():
+    """3 ou mais mortes no mesmo meio segundo não valem: é a barra mudando (a grade trocou de telas). No SSG 5/21
+    Border round 2, a troca dava a morte do Kason, que estava vivo."""
+    at = 302.0
+    deaths = [(at, {0: 4, 1: 1, 2: 1, 3: 1, 4: 1}), (at + 0.2, {0: 2, 1: 2, 2: 2, 3: 2, 4: 2}),
+              (at + 0.3, {k: 8 for k in range(5)})]
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)]
+    rk = _icon_round(feed, {"quadros": _icon_rows(deaths)}, owners={0: "Kason"})
+    assert rk.icon_deaths == [] and "Kason" not in rk.died
+
+
+def test_decide_uses_the_icons_only_in_the_grid():
+    """``decide`` com os ícones gravados (``icons``) aplica as regras na grade, depois do Objetivo; na live de uma tela
+    só, não."""
+    feed = [_feed(k, 301.5, victim="Kason") for k in range(3)] + [_feed(k, 302.5, killer="Atom") for k in range(3)]
+    icons = {"quadros": _icon_rows([(300.0, {k: 6 for k in range(5)})])}
+    for single, want in ((False, ("Atom", "OPK")), (True, None)):
+        ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result="W", how="", confidence=1.0, cause="kills")
+        KF.decide([MatchMap(1, [ev], name="Clubhouse")], feed, [], single=single, icons=icons)
+        assert ev.kills.icon_opening == want

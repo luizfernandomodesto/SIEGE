@@ -12,7 +12,8 @@ Uma morte apaga o ícone do mesmo jogador em todas as telas no mesmo quadro: o l
 nossa ou morte nossa (o 1º duelo), quantas mortes o time deles teve no round (a conta das kills), e
 a tela em que o ícone do dono (o 5º) apagou dá quem morreu.
 
-Esta leitura só GRAVA (``kills.icones`` em ``leituras.json.gz``); nenhuma decisão usa ela ainda.
+A leitura vai para ``kills.icones`` em ``leituras.json.gz``. Desde a 0.17.41 as mortes por ela (``deaths``) dão, na
+grade, as mortes nossas que o feed não deu e o 1º duelo quando a linha do feed veio tarde (``killfeed._icon_rules``).
 
 Geometria (medida nos dois trechos, 11 telas, 4 cores de time):
 - a região é mais alta e mais larga que a do ícone do dono (``objective.TOP``): em algumas telas da
@@ -30,6 +31,7 @@ Geometria (medida nos dois trechos, 11 telas, 4 cores de time):
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass, field
 from collections import deque
 
 import cv2
@@ -201,3 +203,121 @@ class IconWatcher:
 
     def to_dict(self) -> dict:
         return {"formato": 1, "quadros": self.rows, "geometria": self.geo, "miniaturas": self.thumbs}
+
+
+# ---- As mortes pelos ícones (0.17.41) ----
+# Medido nas lives rodadas de novo na 0.17.39 (icones_parte_1). Por tela e por ícone, a queda de brilho (ou de cor)
+# que fica até o fim da janela do round; depois o consenso entre as telas: a mesma morte apaga o ícone do jogador
+# em todas as telas no mesmo meio segundo. As nossas: qualquer ícone de cada tela (a ordem dos nossos 4 de fora muda
+# de tela para tela); as deles: o mesmo ícone em todas.
+DARK = 0.72          # escuro: V abaixo de 72% do V de vivo do ícone...
+DARK_C = 0.55        # ... ou a cor (V x S / 255) abaixo de 55% da de vivo (o "?" deles numa cor escura)
+BASE_Q = 80          # V de vivo: percentil 80 do começo da janela...
+BASE_PART = 0.35     # ... no primeiro terço dela (pelo menos BASE_MIN quadros)
+BASE_MIN = 6
+BASE_LOW = 40        # ícone sem V de vivo (a tela não mostrava a barra): fica de fora
+STAY = 0.8           # da queda até o fim, 80% dos quadros escuros
+BEFORE_S, BEFORE_MAX = 6.0, 0.3   # nos 6 s antes da queda, no máximo 30% escuros
+MIN_AFTER = 4        # quadros escuros depois da queda; perto do fim da janela, todos escuros até o fim
+MIN_FRAMES = 12      # quadros da tela na janela
+CLUSTER_S = 1.5      # as quedas das telas a até 1,5 s são a mesma morte
+END_PAD_S = 0.5      # a janela acaba meio segundo antes do banner (a barra muda no fim do round)
+OWNER_SLOT = 4       # o 5º dos nossos (o mais à direita) é o do dono da tela
+LOST_PRE_S, LOST_POST_S = 5.0, 3.0   # a tela de quem morre perde a barra (câmera da morte)
+LOST_PRE_MIN, LOST_POST_MAX = 0.6, 0.3
+
+
+def tile_series(rows) -> dict:
+    """{tela: (horas, ícones (n, 10, 4), achou (n,))} das linhas gravadas [hora, tela, achou, código]."""
+    by: dict[int, list] = {}
+    for t, tile, found, code in rows:
+        by.setdefault(tile, []).append((t, found, code))
+    out = {}
+    for tile, items in by.items():
+        out[tile] = (np.array([x[0] for x in items], float), np.array([decode(x[2]) for x in items]),
+                     np.array([1.0 if x[1] else 0.0 for x in items]))
+    return out
+
+
+def drops(ts: np.ndarray, icons: np.ndarray, lo: float, hi: float) -> dict[int, float]:
+    """{ícone: hora da queda} numa tela, na janela [lo, hi)."""
+    k = (ts >= lo) & (ts < hi)
+    if k.sum() < MIN_FRAMES:
+        return {}
+    t, a = ts[k], icons[k]
+    n0 = max(BASE_MIN, int(BASE_PART * len(t)))
+    out = {}
+    for s in range(10):
+        v = a[:, s, 0]
+        c = a[:, s, 0] * a[:, s, 1] / 255
+        base = np.percentile(v[:n0], BASE_Q)
+        cbase = np.percentile(c[:n0], BASE_Q)
+        if base < BASE_LOW:
+            continue
+        dark = (v < DARK * base) | (c < DARK_C * cbase)
+        stay = np.cumsum(dark[::-1])[::-1] / np.arange(len(t), 0, -1)
+        for i in range(len(t) - 1):
+            if not dark[i] or stay[i] < STAY:
+                continue
+            if len(t) - i < MIN_AFTER and stay[i] < 1.0:
+                continue
+            before = dark[(t >= t[i] - BEFORE_S) & (t < t[i])]
+            if len(before) and before.mean() > BEFORE_MAX:
+                continue
+            out[s] = float(t[i])
+            break
+    return out
+
+
+@dataclass
+class IconDeath:
+    t: float
+    side: str                                   # "nosso" ou "deles"
+    slots: dict[int, int]                       # tela -> ícone que apagou
+    owners: list[str] = field(default_factory=list)   # dono das telas em que o ícone do dono apagou
+    lost: list[str] = field(default_factory=list)     # dono das telas que perderam a barra logo depois
+
+
+def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = None) -> list[IconDeath]:
+    """As mortes da janela [lo, hi) em ordem, cada uma vista em pelo menos 2 telas quando 3 ou mais telas têm a barra
+    (senão 1)."""
+    owners = owners or {}
+    per = {tile: drops(ts, a, lo, hi) for tile, (ts, a, _f) in series.items()}
+    shown = sum(1 for ts, _a, _f in series.values() if ((ts >= lo) & (ts < hi + END_PAD_S)).sum() >= MIN_FRAMES)
+    need = 2 if shown >= 3 else 1
+    out: list[IconDeath] = []
+    for side, slots in (("nosso", range(5)), ("deles", range(5, 10))):
+        pts = sorted((t, tile, s) for tile, d in per.items() for s, t in d.items() if s in slots)
+        used: set[int] = set()
+        for i, (t, tile, s) in enumerate(pts):
+            if i in used:
+                continue
+            grp = [(t, tile, s)]
+            used.add(i)
+            for j in range(i + 1, len(pts)):
+                if j in used or pts[j][0] - t > CLUSTER_S or pts[j][1] in {g[1] for g in grp}:
+                    continue
+                if side == "deles" and pts[j][2] != s:
+                    continue
+                grp.append(pts[j])
+                used.add(j)
+            if len(grp) < need:
+                continue
+            when = min(g[0] for g in grp)
+            got = {g[1]: g[2] for g in grp}
+            out.append(IconDeath(when, side, got,
+                                 [owners.get(k) for k, v in got.items() if side == "nosso" and v == OWNER_SLOT],
+                                 _lost_bar(series, when, owners)))
+    out.sort(key=lambda d: (d.t, d.side))
+    return out
+
+
+def _lost_bar(series: dict, t: float, owners: dict[int, str]) -> list[str]:
+    """Dono das telas que tinham a barra e a perderam logo depois de ``t`` (a câmera da morte de quem morreu)."""
+    out = []
+    for tile, (ts, _a, found) in series.items():
+        pre = found[(ts >= t - LOST_PRE_S) & (ts < t)]
+        post = found[(ts >= t) & (ts < t + LOST_POST_S)]
+        if len(pre) >= 4 and len(post) >= 3 and pre.mean() >= LOST_PRE_MIN and post.mean() < LOST_POST_MAX:
+            out.append(owners.get(tile, f"tela{tile}"))
+    return out

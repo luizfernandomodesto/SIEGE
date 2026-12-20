@@ -749,7 +749,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             feedcor.attach(lines, colors)
         decide(maps, lines, data["objetivo"], data["desarme"], data["dono"],
                prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
-               messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]))
+               messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]), icons=data.get("icones"))
         # o card WATCHING do replay lido nas telas da grade dá o nome de quem desativou (a desativação
         # nossa sem dono, com o lado DEF firme)
         replaycard.apply_grid(maps, data.get("replay_grade"))
