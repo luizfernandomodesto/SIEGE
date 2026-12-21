@@ -1573,6 +1573,29 @@ def test_a_tile_seeing_the_line_late_is_a_copy_unless_its_own_line_was_already_t
                                                      (5718.5, "Spiritz", 1, False, 0)]
 
 
+def test_the_same_kill_on_tiles_that_lag_behind_is_one_kill():
+    """Telas atrasadas (0.17.46): cada tela é a transmissão de um jogador, e as telas 3 e 4 chegam 2,5 s depois
+    das outras (SSG 6/16 pt 2 Lair round 5, "Kason.100T -> Dream.SSG" às 7541 nas telas 11 e 12 e às 7543,5 nas
+    10 e 13). A kill igual a uma contada até LAG_MAX_S antes, só em outras telas, com as telas da contada olhando o
+    feed sem linha nova na hora dela, é a mesma linha atrasada (``reborn``: volta só no round que precisa dela).
+    Uma 2ª kill de verdade entra também nas telas da 1ª, e as telas que já mostravam a 1ª têm as duas linhas."""
+    def kills(lines):
+        return [(e.t, e.who, e.reborn) for e in KF.events(lines, owners={}, grid=True) if e.kind == "kill"]
+
+    first = [_line(tile, 100.0, killer="Kason", n=11) for tile in (0, 1, 2)]
+    late = [_line(tile, 102.5, killer="Kason", n=11) for tile in (3, 4)]
+    assert kills(first + late) == [(100.0, "Kason", False), (102.5, "Kason", True)]
+    # a 2ª kill também nas telas da 1ª: duas kills
+    again = [_line(tile, 102.5, killer="Kason", n=11) for tile in (0, 1, 2)]
+    assert kills(first + late + again) == [(100.0, "Kason", False), (102.5, "Kason", False)]
+    # as telas atrasadas já mostravam a 1ª kill (mesmo rótulo antes): a linha delas é outra kill
+    shown = [_line(tile, 99.5, killer="Kason", n=11) for tile in (3, 4)]
+    assert [r for _, _, r in kills(first + late + shown)] == [False, False]
+    # depois de LAG_MAX_S, outra kill
+    assert kills(first + [_line(tile, 104.5, killer="Kason", n=11) for tile in (3, 4)]) == [
+        (100.0, "Kason", False), (104.5, "Kason", False)]
+
+
 def test_reborn_kills_count_again_only_where_the_won_round_needs_them():
     """SSG 6/16 parte 2 Bank round 4 (ganho, sem motivo lido no banner nem ícone no placar): a kill do
     Spiritz de 693,5 renasceu numa tela, mas estava no lugar de outra kill dele que o feed só mostrou na

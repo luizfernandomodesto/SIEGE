@@ -250,6 +250,21 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    Quando um tipo de mensagem tem poucos candidatos na live, o molde da live sai dos
    120 recortes de maior nota acima de 0,55, fora das linhas que já são outra mensagem
    (FaZe 5/3 +198 linhas, SSG 5/21 +128, Tryout 5/7 +104, todas a frase).
+   **Leitor de nomes por rede neural (grade, desde a 0.17.46):** uma rede pequena
+   (`r6rounds/assets/leitor_linhas.onnx`, ONNX Runtime na CPU) lê a fileira inteira do
+   feed e dá quem matou e a vítima (os 5 nomes nossos ou "outro"); treinada só com lives
+   de treino e os rótulos que o programa já dava com segurança (nunca o gabarito, nenhuma
+   live da prova cega). Ela entra na segunda leitura da tela quando dá bem mais leituras
+   seguras que os moldes, e só fala com 0,70 na linha. O rótulo que só ela deu precisa de
+   outra tela na mesma linha (o mesmo rótulo, ou a rede dando o nome ali com 0,40), e não
+   vale na linha velha da mesma tela achada de novo, no relâmpago (vista 2 vezes), na
+   linha que as telas olhando o feed não viram nascer, nem como kill de quem já morreu no
+   round. Com 0,70 de "outro" como quem matou, ela tira o nome nosso dos moldes.
+   **Telas atrasadas (desde a 0.17.46):** algumas telas chegam 2 a 4 s depois das outras,
+   e a mesma kill nascia em dois grupos de telas. A kill igual a uma contada até 4 s
+   antes, sem tela em comum, com as telas da contada olhando o feed sem linha nova sem
+   rótulo ou com o mesmo rótulo na hora dela, e sem linha com o mesmo rótulo antes nas
+   telas dela, é a mesma linha atrasada (volta a contar só no round que precisa dela).
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -403,7 +418,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    vistos juntos pelo menos 2 vezes), e cada grupo leva o nome que as mortes do feed
    dele mais votam. A morte nossa pelos ícones sem nome ganha o do grupo (com pelo menos
    2 telas e 2/3 dos lugares apagando no mesmo grupo), se ele não tem kill depois no
-   round, e vale também para o OPD; esse nome não ensina o nick da tela. O resumo do round diz o que veio dos ícones. **Na live de uma tela só**, o
+   round, e vale também para o OPD; esse nome não ensina o nick da tela. O resumo do round diz o que veio dos ícones. **A vítima dos ícones que o feed não tem (desde a 0.17.46):** quando a única vítima da
+   1ª morte pelos ícones vem pelo menos meio segundo antes da 1ª linha do feed e não aparece
+   em nenhum evento do feed do round, ela dá o OPD. **Na live de uma tela só**, o
    round perdido em que a última morte nossa no feed nasce junto com o banner
    (até 1 s antes) também é time eliminado, a não ser que o banner diga outro
    motivo: nas 3 lives de dezembro com gabarito, os 24 rounds perdidos assim

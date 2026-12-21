@@ -342,6 +342,18 @@ REBORN_END_S = 1.0
 # linha que viveu a vida inteira sumiu sozinha, e a do mesmo rótulo que nasce logo depois é outra kill
 # (JJ 12/11 Border round 12: o Spiritz matou de novo 5,5 s depois da kill anterior)
 REBORN_LIFE = 13
+# Telas com atraso (grade): cada tela é a transmissão de um jogador, e umas chegam 2 a 4 s depois das outras.
+# A mesma linha do feed nasce então em dois grupos de telas, mais longe que GROUP_GAP_S, e virava duas kills
+# (SSG 6/16 pt 2: as telas 10 e 13 atrasam ~2,5 s; Lair round 5, "Kason.100T -> Dream.SSG" às 7541 nas telas
+# 11 e 12 e às 7543,5 nas 10 e 13, e "Spiritz.100T -> Aiden.SSG" às 7560 e 7562,5; Bank round 11, o Hotancold
+# às 2316,5 e 2319; DZ ACAD 6/11 Bank round 10, "Kason.100T -> Kingkonk.DZ" às 5825,5 nas telas 17 e 19 e às
+# 5829 nas 16 e 20). A kill com o mesmo rótulo de uma contada até LAG_MAX_S antes, sem tela em comum com ela, é a
+# mesma linha vista atrasada (``FeedEvent.reborn``: volta a contar só no round que precisa dela) se as telas da
+# contada olhavam o feed e estavam caladas na hora dela: nenhuma linha nova (fileira de baixo) sem rótulo ou com o
+# mesmo rótulo a até GROUP_GAP_S, e as telas dela não tinham linha com o mesmo rótulo desde pouco antes da contada
+# (``_lagged``). Uma 2ª kill de verdade do mesmo jogador entra no feed de todas as telas, e as que já mostravam a
+# 1ª têm as duas linhas.
+LAG_MAX_S = 4.0
 # Kill lida numa tela só, sem nota nítida (SINGLE_KILLER), que outra tela de outro perfil de moldes
 # (``tile_profiles``: os moldes de um perfil erram igual em todas as telas dele) também mostra na mesma
 # linha física do feed: vale pela linha física (``_line_support``). Os nicks normais .100T (JJ 12/11,
@@ -2500,6 +2512,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
     by_tile: dict[int, list[Line]] | None = None     # todas as linhas de cada tela (``_continues``)
     alone: list[tuple[int, str, list]] = []     # kill lida numa tela só: ``_line_support``
     kill_lines: list[tuple[Line, str]] = []     # as linhas das kills aceitas, com o nome (``_tile_recall``)
+    done: dict[str, list[list[Line]]] = {}      # as linhas de cada kill aceita, por nome (``_lagged``)
     for (kind, who), items in by.items():
         items.sort(key=lambda x: x[0].birth)
         groups: list[list] = []
@@ -2544,6 +2557,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                     g = rest
                 elif not reborn and any(copy):
                     reborn = True
+                if not reborn and g and _lagged(g, done.get(who, ()), by_tile, keyof, (kind, who)):
+                    reborn = True
             tiles: dict[int, list[Line]] = {}
             for ln, _ in g:
                 tiles.setdefault(ln.tile, []).append(ln)
@@ -2583,6 +2598,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             counted += [ln for ln, _ in g]
             if kind == "kill":
                 kill_lines += [(ln, who) for ln, _ in g]
+                if grid:
+                    done.setdefault(who, []).append([ln for ln, _ in g])
     if alone:
         where = {id(x[0]): j for j, x in enumerate(final)}
         line_order = sorted(range(len(final)), key=lambda j: final[j][0].birth)
@@ -2626,6 +2643,37 @@ def _last_seen(ln: Line) -> float:
     if not ln.obs:
         return ln.birth + (ln.seen - 1) / FPS
     return ln.obs[-1].t + max(0, ln.seen - len(ln.obs)) / FPS
+
+
+def _lagged(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: tuple[str, str]) -> bool:
+    """O grupo ``g`` (linhas, nota) é a linha de uma kill já aceita (``done``: as linhas de cada uma) vista atrasada
+    noutras telas (LAG_MAX_S)? Sem tela em comum, as telas da aceita, olhando o feed, sem linha nova sem rótulo ou
+    com o mesmo rótulo a até GROUP_GAP_S do grupo, e as do grupo sem linha com o mesmo rótulo desde pouco antes da
+    aceita."""
+    lines_g = [ln for ln, _ in g]
+    tiles_g = {ln.tile for ln in lines_g}
+    b_g = min(ln.birth for ln in lines_g)
+
+    def quiet(tiles: set[int], t: float, own: list[Line]) -> bool:
+        mine = {id(m) for m in own}
+        return not any(id(o) not in mine and o.obs and o.obs[0].pos == 0 and abs(o.birth - t) <= GROUP_GAP_S
+                       and id(o) in keyof and keyof[id(o)] in (None, key)
+                       for tile in tiles for o in by_tile.get(tile, ()))
+    for h in done:
+        tiles_h = {ln.tile for ln in h}
+        b_h = min(ln.birth for ln in h)
+        # (as telas da aceita olhavam o feed: uma linha delas vista desde antes até depois do grupo)
+        watching = any(o.birth < b_g - LINE_GAP_S and _last_seen(o) >= b_g + LINE_GAP_S
+                       for tile in tiles_h for o in by_tile.get(tile, ()))
+        # (e as telas do grupo não tinham antes dele uma linha com o mesmo rótulo: aí elas já mostravam a 1ª kill, e o
+        # grupo é a 2ª; SSG 6/16 pt 1 Fortress round 9, o Spiritz na tela 4. A linha sem rótulo de antes não trava: no
+        # Tryout 5/5 Lair round 9 era a morte do Hotancold, atrasada nas telas 1 e 3 como a kill do Atom)
+        before = any(b_h - LAG_MAX_S <= o.birth < b_g - LINE_GAP_S and keyof.get(id(o)) == key
+                     for tile in tiles_g for o in by_tile.get(tile, ()))
+        if 0 < b_g - b_h <= LAG_MAX_S and not tiles_g & tiles_h and watching and not before \
+                and quiet(tiles_h, b_g, h):
+            return True
+    return False
 
 
 def _together(lines_: list[Line]) -> int:

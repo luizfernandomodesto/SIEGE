@@ -1,5 +1,22 @@
 ## Novidades nesta versão
 
+- **Leitor de nomes por rede neural (grade).** Uma rede pequena lê a linha inteira do feed (quem matou e a vítima: os 5 nomes nossos ou "outro"). Ela lê o que os moldes não leem: nick com outra tag (Kason.SSG, Hotancold.M80), a caixa escura de maio e as lives borradas de junho.
+- Ela foi treinada só com lives de treino, com os rótulos que o próprio programa já dava com segurança (nunca o gabarito e nenhuma live da prova cega). Vai dentro do programa e roda na CPU, em poucos segundos por live.
+- A rede só fala quando tem certeza (0,70 na linha); senão fica a leitura de sempre. O nome que só ela leu precisa de outra tela confirmando a mesma linha (com o mesmo nome ou com a própria rede dando o nome naquela tela).
+- Não valem: a linha velha da mesma tela achada de novo, a linha de relâmpago (vista 2 vezes), a linha que as telas olhando o feed não viram nascer, a kill só da rede de quem já morreu no round. Quando a rede tem certeza de que quem matou é do adversário, o nome nosso que os moldes davam sai.
+- **Telas atrasadas.** Cada tela é a transmissão de um jogador, e algumas chegam 2 a 4 s depois das outras. A mesma kill nascia em dois grupos de telas e contava duas vezes (SSG 6/16 pt 2 Lair r5: Kason e Spiritz). Agora a kill igual a uma contada até 4 s antes, só em outras telas, sem linha nova nas telas da 1ª, é a mesma.
+- **1º duelo pelos ícones:** quando a única vítima dos ícones vem pelo menos meio segundo antes do feed e não aparece em nenhuma linha do feed do round, ela dá o OPD. Ela nasceu de uma piora da prova cega com a rede (SSG 5/4 Bank r6) e, como manda a regra, virou regra geral conferida no treino.
+- **Contra a 0.17.45, nos mesmos espelhos, treino:** icones_parte_1: Kills +34 células, Died +10, 1º duelo 202 → 233 de 240, rounds de kills inteiros 50 → 76 de 96. 10 conjuntos: Kills +50, Died +31, 1º duelo 853 → 928 de 947, rounds de kills inteiros 384 → 433 de 477.
+- icones_parte_2_aaa: Kills +6, Died +1, 1º duelo 128 → 129 de 132, rounds de kills inteiros 115 → 120. icones_parte_2 parte 1: 1º duelo 52 → 56 de 60. icones_parte_3: 1º duelo 224 → 237 de 240.
+- **Prova cega** (separada, nada ajustado nela): icones_parte_1: Kills +22, Died +3, 1º duelo 64 → 70 de 72, rounds de kills inteiros 33 → 46 de 72. 10 conjuntos: Kills +26, Died +12, 1º duelo 189 → 204 de 215, rounds 85 → 102 de 143. icones_parte_2 parte 1: Kills +7, 1º duelo 62 → 68 de 72, rounds 26 → 31 de 36. icones_parte_3: 1º duelo 34 → 35 de 36.
+- **Duas células saem de certas para erradas, e as duas eram certas por acaso** (mando os links para você conferir): LIQUID 11/3 Lair r1, Kason (a kill que contava era a linha da morte dele lida como kill numa tela; a de verdade nasce depois da janela do round) e SSG 5/20 Fortress r3, Hotancold (prova cega: contava o fogo amigo dele).
+- W/L, placar, bans e objetivo iguais em todos os conjuntos. Rounds sem gabarito que mudaram: 212 (35 da prova cega), na planilha que mando no chat, com o link de cada um.
+- Em 2 desses rounds a conta passou de 5 kills: SSG 6/16 pt 2 Bank r11 (o Hotancold passa de 1 para 2, certo nos recortes; a 3ª do Spiritz já vinha errada) e DZ Acad 6/11 Bank r6 (o fogo amigo do Atom no Spiritz, no fim do round, contado como kill do Atom).
+- Os 2 rounds da prova cega que a regra dos ícones acerta (SSG 5/4 Bank r6 e Fortress r7) estão na nota da cega acima.
+- As lives que você já rodou também ganham isso: a rede lê os recortes do kills_linhas.npz que já estão nas pastas.
+
+### Versão 0.17.45
+
 - **A mensagem "Friendly Fire" nas lives de maio (grade).** No FaZe 5/3 Chalet round 7, a frase "Friendly Fire turned off until Action Phase" (1:15:26, ainda na dronagem) virava kill e 1º duelo. O molde geral das mensagens não pegava a frase no desenho de maio (caixa escura atrás).
 - Agora, quando um tipo de mensagem tem poucos candidatos na live, o molde da live sai dos recortes de maior nota, fora das linhas que já são outra mensagem: FaZe 5/3 +198 linhas filtradas, SSG 5/21 +128, Tryout 5/7 +104, todas a frase. O Chalet round 7 do FaZe passa a ter o OPK do Kason, como você conferiu (1:17:13).
 - Isso também tirou uma kill a mais do Hotancold no CAG 11/4 Villa round 1 (a conta do round tinha 6 kills e agora tem 5).
