@@ -95,6 +95,14 @@
   que for processada, sem prioridade e **sem repetição**: o mesmo round (mesmo dia, oponente, mapa
   e número) entra uma vez só; só lives de grade, as de tela única ficam fora (como fazer:
   `links_rounds/README.md` da memória). Nada dela vem para este repositório.
+- **Planilha dos rounds com TK deles na abertura** (pedido do analista, 21/12, "deve virar regra"): no
+  repositório privado (`tk_abertura/` da memória), como a planilha dos links, uma linha por round em que a
+  abertura (o 1º duelo, a 1ª linha do kill feed do round) foi um adversário matando outro adversário. Toda live
+  que ele mandar entra nela, sem repetir round (como fazer: `tk_abertura/README.md` da memória). Nada dela vem
+  para este repositório.
+- **Registro das tentativas** (pedido do analista, 21/12, "para que meu chefe entenda"): toda tentativa, teste e
+  mudança (o que se tentou, por quê, os números, o que se decidiu) entra no `historico/registro_de_tentativas.md`
+  da memória, escrito para quem não acompanha o dia a dia, junto com o progresso salvo de cada etapa.
 - Enviar ao GitHub com uma rodada do CI em andamento não a cancela (desde a 0.17.17): a
   nova espera ela terminar. Mas não envie de novo enquanto uma já espera: das que esperam,
   só a última roda, e a versão do meio fica sem publicação. Versão já publicada nunca é
