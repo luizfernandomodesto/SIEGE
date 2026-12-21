@@ -1806,3 +1806,124 @@ def test_the_labeled_reading_only_completes_the_round():
     assert rk.opening == ("Atom", "OPK")         # a morte do GMZ em 90 não é o primeiro duelo
     full = KF.RoundKills(kills={w: 1 for w in KF.NAMES}, events=[fe(10.0 * k, "kill", w) for k, w in enumerate(KF.NAMES)])
     assert not KF._add_extra(full, [fe(200.0, "kill", "Atom")])      # já tem as 5 kills do round
+
+
+# ---------------------------------------------------------------- 0.17.47: kill dupla, fogo amigo, pausa, morte dos ícones
+
+def _net(line, killer=None, victim=None, k=0.6, v=0.6):
+    """A média da rede na linha (``Line.net_p``: quem matou e vítima, na ordem de NAMES)."""
+    p = [0.02] * (2 * len(KF.NAMES))
+    if killer:
+        p[KF.NAMES.index(killer)] = k
+    if victim:
+        p[len(KF.NAMES) + KF.NAMES.index(victim)] = v
+    line.net_p = p
+    return line
+
+
+def test_two_kills_of_the_same_player_in_one_group_count_two():
+    """WC 5/22 Labs round 11: "GMZ -> kanzen" e, 1,5 s depois, "GMZ -> Bad04". As duas linhas caem no mesmo grupo e
+    o rastreio das outras telas toma a 2ª pela 1ª: o grupo dava 1 kill. Duas telas mostrando as duas linhas vivas
+    juntas (a 2ª sem rótulo, com a rede dando o GMZ) fazem 2 kills (``_double``)."""
+    def kills(lines):
+        return [(e.who, e.count) for e in KF.events(lines, owners={}, grid=True) if e.kind == "kill"]
+
+    first = [_line(tile, 100.0, killer="GMZ", n=11) for tile in range(3)]
+    second = [_line(0, 101.5, killer="GMZ", n=11), _net(_line(1, 101.5, n=11), killer="GMZ")]
+    assert kills(first + second) == [("GMZ", 2)]
+    # uma tela só mostrando as duas: 1 kill
+    assert kills(first + second[:1]) == [("GMZ", 1)]
+    # a rede não dá o GMZ na 2ª linha da tela 1: 1 kill
+    assert kills(first + second[:1] + [_net(_line(1, 101.5, n=11), killer="GMZ", k=0.30)]) == [("GMZ", 1)]
+
+
+def test_the_older_kill_pushed_up_is_not_a_second_kill():
+    """FaZe 5/3 Labs round 10: a kill do Kason de 8585,5, subida para a fileira 1 quando a nova entrou (8588,5), foi
+    vista pelo rastreio como linha nova e fazia a nova (8589,0) contar 2 (``_pushed``)."""
+    def kills(lines):
+        return [(e.t, e.who, e.count) for e in KF.events(lines, owners={}, grid=True) if e.kind == "kill"]
+
+    old = [_line(tile, 95.0, killer="Kason", n=10) for tile in range(3)]          # vista até 99,5
+    new = [_line(tile, 100.0, killer="Kason", n=11) for tile in range(3)]
+    pushed = []
+    for tile in (0, 1):
+        ln = _net(_line(tile, 99.5, n=11), killer="Kason", k=0.5)
+        ln.obs = [KF.Obs(o.t, 1, o.names, o.you) for o in ln.obs]                  # nasce na fileira 1
+        pushed.append(ln)
+    assert kills(old + new + pushed) == [(95.0, "Kason", 1), (100.0, "Kason", 1)]
+    # nascida na fileira de baixo, ela é outra linha: 2 kills
+    below = [_net(_line(tile, 99.5, n=11), killer="Kason", k=0.5) for tile in (0, 1)]
+    assert [c for _, _, c in kills(old + new + below)] == [1, 2]
+
+
+def test_the_friendly_fire_side_is_read_on_the_line_with_most_tiles():
+    """O lado pela cor da kill (``_event_sides``) vem da linha física do evento com mais linhas dele, não da 1ª:
+    no CAG 11/4 Villa round 12, a kill do Spiritz (5 telas, lado +1) tinha numa tela a morte do Hotancold de 1,5 s
+    antes lida "Spiritz" (lado perto de 0), e a kill caía como fogo amigo."""
+    early = _line(0, 100.0, killer="Spiritz", n=11)
+    early.side_apart = 0.02
+    kill = [_line(tile, 101.5, killer="Spiritz", n=11) for tile in range(5)]
+    for ln in kill:
+        ln.side_apart = 1.0
+    fe = KF.FeedEvent(100.0, "kill", "Spiritz", 1, 5, lines=tuple([early] + kill))
+    sd = KF._event_sides(fe, KF._apart_index([early] + kill))
+    assert len(sd) == 5 and min(sd) > 0.9
+    # todas as linhas na mesma hora e com as duas caixinhas da mesma cor: fogo amigo
+    tk = [_line(tile, 100.0, killer="Atom", n=11) for tile in range(3)]
+    for ln in tk:
+        ln.side_apart = 0.03
+    sd = KF._event_sides(KF.FeedEvent(100.0, "kill", "Atom", 1, 3, lines=tuple(tk)), KF._apart_index(tk))
+    assert len(sd) >= KF.SAME_TEAM_TILES and max(abs(x) for x in sd) < KF.SAME_TEAM_CUT
+
+
+def test_a_long_pause_between_rounds_starts_the_window_at_the_intro():
+    """WC 5/22 Clubhouse round 3: banner do round 2 em 540, pausa, tela de abertura do round 3 em 1167. A linha de
+    641,0, no meio da pausa, virava o 1º duelo do round 3. A janela começa na abertura quando ela dá o começo mais
+    tarde que os 75 s depois do banner; sem pausa, nada muda."""
+    rounds = [_round(1, 300.0), _round(2, 540.0), _round(3, 1379.0), _round(4, 1604.0)]
+    match = MatchMap(1, rounds, name="Clubhouse", intro_times={3: 1167.0, 4: 1392.5})
+    win = {ev.round_no: (lo, q) for ev, lo, _, q in KF._windows([match])}
+    assert win[3] == (1162.0, KF.QUIET_INTRO_S)
+    assert win[4] == (1382.0, KF.QUIET_S)            # abertura 13 s depois do banner: os 75 s do banner valem
+    lines = [_line(tile, 641.0, victim="GMZ") for tile in range(3)]
+    lines += [_line(tile, 1257.0, killer="Hotancold") for tile in range(3)]
+    KF.decide([match], lines)
+    assert match.rounds[2].kills.opening == ("Hotancold", "OPK")
+
+
+def test_a_death_known_only_from_the_icon_takes_its_line_from_the_net():
+    """Round perdido por eliminação com a morte do Kason só pelo ícone (``wiped``): (a) Tryout 5/7 Fortress round 11,
+    a linha "-> Kason" lida "Atom" pelos moldes, com a rede dando o Kason (0,92/0,67/0,59), vira a morte do Kason;
+    (b) FaZe 5/3 Labs round 8, a linha "soulz1.FaZe -> Kason.SSG" (rede 0,43 e 0,69) fora de evento, meio segundo
+    antes da kill do Spiritz, só ordena o 1º duelo. As mortes do round não mudam."""
+    def fe(t, kind, who, lines):
+        return KF.FeedEvent(t, kind, who, 1, len(lines), lines=tuple(lines))
+
+    lines = [_net(_line(tile, 100.0, n=11), victim="Kason", v=0.75) for tile in range(3)]
+    rk = KF.RoundKills(died=set(KF.NAMES), events=[fe(100.0, "morte", "Atom", lines[:2]),
+                                                   fe(150.0, "morte", "Atom", [_line(0, 150.0, n=11)])])
+    rk.wiped = ["Kason"]
+    KF._wiped_lines(rk, lines)
+    assert [(e.t, e.who) for e in rk.events] == [(100.0, "Kason"), (150.0, "Atom")] and rk.wiped == []
+    assert rk.opening == ("Kason", "OPD")
+    # a rede sem folga sobre o nome do evento: fica
+    weak = [_net(_line(tile, 100.0, n=11), victim="Kason", v=0.55) for tile in range(3)]
+    for ln in weak:
+        ln.net_p[len(KF.NAMES) + KF.NAMES.index("Atom")] = 0.40
+    rk = KF.RoundKills(died=set(KF.NAMES), events=[fe(100.0, "morte", "Atom", weak[:2])])
+    rk.wiped = ["Kason"]
+    KF._wiped_lines(rk, weak)
+    assert rk.events[0].who == "Atom"
+    # (b) a linha antes do 1º evento
+    early = [_net(_line(tile, 100.0, n=11), victim="Kason", v=0.55) for tile in (0, 3)]
+    kill = [_line(tile, 100.5, killer="Spiritz", n=11) for tile in range(5)]
+    rk = KF.RoundKills(kills={"Spiritz": 1}, died=set(KF.NAMES), events=[fe(100.5, "kill", "Spiritz", kill)])
+    rk.wiped = ["Kason"]
+    KF._wiped_lines(rk, early + kill)
+    assert rk.opening == ("Kason", "OPD") and rk.kills == {"Spiritz": 1}
+    # com um nosso como quem matou na rede (fogo amigo ou outra kill nossa), não
+    ff = [_net(_line(tile, 100.0, n=11), killer="GMZ", victim="Kason", k=0.5, v=0.55) for tile in (0, 3)]
+    rk = KF.RoundKills(kills={"Spiritz": 1}, died=set(KF.NAMES), events=[fe(100.5, "kill", "Spiritz", kill)])
+    rk.wiped = ["Kason"]
+    KF._wiped_lines(rk, ff + kill)
+    assert rk.opening == ("Spiritz", "OPK")

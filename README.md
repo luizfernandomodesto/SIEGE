@@ -265,6 +265,18 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    antes, sem tela em comum, com as telas da contada olhando o feed sem linha nova sem
    rótulo ou com o mesmo rótulo na hora dela, e sem linha com o mesmo rótulo antes nas
    telas dela, é a mesma linha atrasada (volta a contar só no round que precisa dela).
+   **Kill dupla (grade, desde a 0.17.47):** duas kills do mesmo jogador em menos de 1,5 s
+   caem no mesmo grupo; contam duas se 2 telas ou mais mostram duas linhas dele vivas
+   juntas, nascidas a 0,5 s ou mais uma da outra, fora a linha velha empurrada para a 2ª
+   fileira no instante em que some outra da mesma tela. **Fogo amigo nosso (desde a
+   0.17.47):** a kill com as duas caixinhas da mesma cor (lado abaixo de 0,25) em 2 telas
+   ou mais, medidas na linha física com mais linhas do evento, não conta. **Pausa longa
+   (desde a 0.17.47):** quando a tela de abertura do round vem bem depois do fim da pausa
+   de 75 s, a janela do round começa nela. **Morte só pelo ícone, round perdido por
+   eliminação (desde a 0.17.47):** a morte do evento que a rede lê como de quem só tem o
+   ícone (0,50 com 0,25 de folga, 3 telas) troca de nome; a linha fora de eventos antes do
+   1º evento, com a vítima ausente pela rede (0,40, 2 telas, vista 5 vezes, sem quem matou
+   nosso), ordena o 1º duelo.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar

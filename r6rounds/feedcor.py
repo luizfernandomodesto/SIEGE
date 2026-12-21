@@ -43,6 +43,7 @@ from . import feedalt as fa
 from . import killfeed as kf
 
 KEY = "cores_dos_nomes"
+APART = "lados_separados"   # o lado só dos recortes com as caixinhas em nomes separados (``_apart``)
 READ_MIN = 0.45             # nota do molde a partir da qual a caixinha dele é olhada (abaixo, o nome não foi lido ali)
 P_CUT = 0.5                 # projeção na direção da tela: -P_CUT ou menos = caixinha do adversário; P_CUT ou mais = nossa
 SEP_MIN = 12.0              # tamanho mínimo (a*, b*) da direção do nosso time para a tela usar a regra
@@ -194,10 +195,18 @@ def color_vetoes(kills: dict, crops: dict | None) -> dict | None:
         bad = sorted([w, side] for (w, side), v in d.items() if "eles" in v and "nos" not in v)
         if bad:
             lines_out[str(i)] = bad
-    return {"telas": tiles, "linhas": lines_out, "lados": _sides(scans, col, tela, linha, direction)}
+    return {"telas": tiles, "linhas": lines_out, "lados": _sides(scans, col, tela, linha, direction),
+            APART: _sides(scans, col, tela, linha, direction, apart=True)}
 
 
-def _sides(scans: dict, col, tela, linha, direction: dict) -> dict[str, float]:
+def _apart(k: tuple, v: tuple) -> bool:
+    """As caixinhas de quem matou e da vítima em nomes separados, os dois moldes lidos (READ_MIN): na vítima de nome
+    curto o molde da vítima casa em cima do nome de quem matou (Tryout 5/7 Fortress round 1, "Spiritz.100T ->
+    PD.5F": as duas caixinhas no "Spiritz", o lado 0)."""
+    return k[0] >= READ_MIN and v[0] >= READ_MIN and (k[2] <= v[1] or v[2] <= k[1])
+
+
+def _sides(scans: dict, col, tela, linha, direction: dict, apart: bool = False) -> dict[str, float]:
     """O lado de cada linha pela cor (``killfeed.Line.side``, desde a 0.17.44): a mediana, nos recortes da fileira de
     baixo das telas com a direção do time medida, da projeção de (caixinha de quem matou - caixinha da vítima) nessa
     direção. Perto de +1: quem matou é nosso e a vítima é deles; de -1: o contrário; de 0: os dois do mesmo time."""
@@ -206,7 +215,10 @@ def _sides(scans: dict, col, tela, linha, direction: dict) -> dict[str, float]:
         t = int(tela[j])
         if t not in direction:
             continue
-        d = _diff(col[j], _best(sc, "k"), _best(sc, "v"))
+        kb, vb = _best(sc, "k"), _best(sc, "v")
+        if apart and not _apart(kb, vb):
+            continue
+        d = _diff(col[j], kb, vb)
         if d is not None:
             dt = direction[t]
             got.setdefault(int(linha[j]), []).append(float(d @ dt / (dt @ dt)))
@@ -238,6 +250,9 @@ def attach(lines: list[kf.Line], cv: dict | None) -> list[kf.Line]:
     for i, p in ((cv or {}).get("lados") or {}).items():
         if 0 <= int(i) < len(lines):
             lines[int(i)].side = p
+    for i, p in ((cv or {}).get(APART) or {}).items():
+        if 0 <= int(i) < len(lines):
+            lines[int(i)].side_apart = p
     if not cv or not cv.get("linhas"):
         return lines
     owners = kf.you_owners(lines)
@@ -287,11 +302,13 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
             cv = color_vetoes(kills, crops)
             if cv is not None:
                 kills[KEY] = cv
-        elif "lados" not in kills[KEY]:
-            # (leitura da 0.17.36 à 0.17.43: os vetos já estão nela; falta o lado de cada linha)
+        elif "lados" not in kills[KEY] or APART not in kills[KEY]:
+            # (leitura da 0.17.36 à 0.17.43: os vetos já estão nela; falta o lado de cada linha; até a 0.17.46, falta
+            # o lado das caixinhas separadas)
             cv = color_vetoes(kills, crops)
             if cv is not None:
-                kills[KEY]["lados"] = cv["lados"]
+                kills[KEY].setdefault("lados", cv["lados"])
+                kills[KEY][APART] = cv[APART]
     return data
 
 

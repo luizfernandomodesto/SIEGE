@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **Kill dupla (grade).** Quando o mesmo jogador mata duas vezes em menos de 1,5 s, as duas linhas caíam no mesmo grupo e contavam uma kill só (WC 5/22 Labs r11, GMZ; SSG 5/21 Kafe r4, Atom). Agora contam duas se em 2 telas ou mais aparecem duas linhas dele vivas ao mesmo tempo, nascidas a meio segundo ou mais uma da outra.
+- A kill anterior do mesmo jogador, empurrada para a 2ª fileira do feed quando a nova chega, não conta como a 2ª kill: o rastreio às vezes abre outra faixa para ela (FaZe 5/3 Labs r10, Kason).
+- **Fogo amigo nosso não vira kill (grade).** A kill cuja linha tem as duas caixinhas (quem matou e a vítima) da mesma cor em 2 telas ou mais não conta. A cor é medida na linha física com mais linhas do evento, não na 1ª que nasceu (DZ Acad 6/11 Bank r6: o fogo amigo do Atom no Spiritz saiu, e o round volta a ter 5 kills).
+- **Pausa longa entre rounds.** Quando a transmissão para entre dois rounds, a janela do round começa na tela de abertura dele, e não 75 s depois do banner anterior: uma linha da pausa virava o 1º duelo (WC 5/22 Clubhouse r3, agora o OPK do Hotancold).
+- **Morte só pelo ícone no round perdido por eliminação (grade).** Quando um de vocês só tem a morte pelo ícone da barra e a linha da morte dele no feed foi lida com outro nome (Kason.SSG de maio), a linha passa a ser dele se a rede dá a vítima ausente em 3 telas.
+- E a linha da morte dele que ficou fora dos eventos, antes do 1º evento, ordena o 1º duelo (FaZe 5/3 Labs r8 e Tryout 5/7 Fortress r11: OPD do Kason).
+- **Contra a 0.17.46, nos mesmos espelhos, treino:** icones_parte_1: rounds de kills inteiros 76 → 77 de 96, 1º duelo 233 → 234 de 240. 10 conjuntos: rounds 433 → 436 de 477, 1º duelo 928 → 930 de 947. icones_parte_2_aaa: rounds 120 → 121 de 132, 1º duelo 129 → 130 de 132. icones_parte_2 parte 1 e icones_parte_3: iguais.
+- **Prova cega** (separada, nada ajustado nela): icones_parte_1: rounds de kills inteiros 46 → 47 de 72 (1º duelo igual, 70 de 72). 10 conjuntos: rounds 102 → 104 de 143, 1º duelo 204 → 206 de 215. icones_parte_2 parte 1: rounds 31 → 32 de 36, 1º duelo 68 → 69 de 72. icones_parte_3: igual.
+- **Nenhuma célula saiu de certa para errada** em nenhum conjunto, treino ou cega. W/L, placar, bans e objetivo iguais em todos.
+- Rounds sem gabarito que mudaram: 4, na planilha que mando no chat, com o link de cada um (a conta de todos fecha; o DZ Acad Bank r6 passou a fechar).
+- As lives que você já rodou também ganham isso: tudo sai das leituras e dos recortes que já estão nas pastas.
+
+### Versão 0.17.46
+
 - **Leitor de nomes por rede neural (grade).** Uma rede pequena lê a linha inteira do feed (quem matou e a vítima: os 5 nomes nossos ou "outro"). Ela lê o que os moldes não leem: nick com outra tag (Kason.SSG, Hotancold.M80), a caixa escura de maio e as lives borradas de junho.
 - Ela foi treinada só com lives de treino, com os rótulos que o próprio programa já dava com segurança (nunca o gabarito e nenhuma live da prova cega). Vai dentro do programa e roda na CPU, em poucos segundos por live.
 - A rede só fala quando tem certeza (0,70 na linha); senão fica a leitura de sempre. O nome que só ela leu precisa de outra tela confirmando a mesma linha (com o mesmo nome ou com a própria rede dando o nome naquela tela).
