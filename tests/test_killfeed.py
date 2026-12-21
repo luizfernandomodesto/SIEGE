@@ -1673,8 +1673,10 @@ def test_the_lines_found_again_after_the_banner_confirmed_by_the_analyst():
     faz 2 kills (a 2ª só achada de novo depois do banner; a 0.17.32 dava 1) e no round 10 o GMZ morre (a
     0.17.32 o dava vivo)."""
     rk = _decided(_end_case("ssg_bank_r3"), [(2, 244.5, "L"), (3, 462.5, "W")])
-    assert rk.kills.get("GMZ") == 2
-    assert [(e.who, e.kind) for e in rk.events if e.late] == [("GMZ", "kill")]
+    assert rk.kills == {"GMZ": 2, "Kason": 1, "Atom": 1} and rk.opening == ("Spiritz", "OPD")
+    # a 2ª do GMZ vem da linha do banner: achada de novo depois dele (LATE) ou, desde a 0.17.48 (a kill numa tela só
+    # nascida acima da fileira de baixo não conta sozinha, R1), pela ÚLTIMA-F; o resultado é o mesmo
+    assert [(e.who, e.kind) for e in rk.events if e.late or e.last] == [("GMZ", "kill")]
     rk = _decided(_end_case("ssg_bank_r10"), [(9, 1830.5, "L"), (10, 2037.0, "W")])
     assert "GMZ" in rk.died
     assert ("GMZ", "morte") in [(e.who, e.kind) for e in rk.events if e.late]
@@ -1927,3 +1929,60 @@ def test_a_death_known_only_from_the_icon_takes_its_line_from_the_net():
     rk.wiped = ["Kason"]
     KF._wiped_lines(rk, ff + kill)
     assert rk.opening == ("Spiritz", "OPK")
+
+
+def _up(ln, pos=1):
+    """A linha nascida acima da fileira de baixo (``pos``)."""
+    ln.obs = [KF.Obs(o.t, pos, o.names, o.you) for o in ln.obs]
+    return ln
+
+
+def test_the_net_reading_our_death_or_another_killer_vetoes_a_weak_kill():
+    """F1/F3/F4: a leitura fraca "fulano matou" dos moldes não vale numa linha que a rede lê como morte nossa (FaZe 5/3
+    Labs round 12: a morte do Kason subida para a fileira 1 lida "Spiritz matou") nem numa em que a rede dá, com folga,
+    outro nosso como quem matou (FaZe 5/3 Chalet round 11: a kill do Kason lida "GMZ")."""
+    death = _net(_line(0, 100.0, n=11), victim="Atom", v=0.8)
+    assert KF._net_says_death(death, ("kill", "Spiritz"))
+    other = _net(_line(0, 100.0, n=11), killer="Kason", k=0.85)
+    assert KF._net_says_death(other, ("kill", "GMZ"))
+    same = _net(_line(0, 100.0, n=11), killer="GMZ", k=0.85)
+    assert not KF._net_says_death(same, ("kill", "GMZ"))
+    assert not KF._net_says_death(_line(0, 100.0, n=11), ("kill", "GMZ"))        # sem a rede, nada muda
+
+
+def test_a_sharp_kill_on_one_tile_also_needs_the_net_on_the_same_name():
+    """G1: a kill numa tela só, com os moldes em SINGLE_KILLER sem a folga, vale com a rede dando o mesmo nome na frente
+    com feedalt.NET_LINE_SURE (SSG 5/20 Clubhouse round 3: Atom 0,786 com folga 0,1497, rede 0,85)."""
+    assert KF._net_names(_net(_line(0, 100.0, n=11), killer="Atom", k=0.85), "Atom")
+    assert not KF._net_names(_net(_line(0, 100.0, n=11), killer="Atom", k=0.60), "Atom")
+    assert not KF._net_names(_net(_line(0, 100.0, n=11), killer="GMZ", k=0.85), "Atom")
+
+
+def test_a_kill_on_one_tile_born_above_the_bottom_row_only_completes_the_round():
+    """R1: a kill numa tela só com todas as linhas nascidas acima da fileira de baixo não é linha nova (a velha achada de
+    novo, ou um recorte fora do feed: Tryout 5/5 Fortress round 11, retratos da escolha de operador lidos "Hotancold"):
+    fica só para completar a conta (``needed_only``). Entrando junto com uma linha nova embaixo, na mesma tela, é linha
+    nova (FaZe 5/3 Labs round 9: a kill do Kason na fileira 1 junto com a do Atom)."""
+    def hot(lines):
+        return [e.needed_only for e in KF.events(lines, owners={}, grid=True) if e.who == "Hotancold" and e.kind == "kill"]
+
+    base = [_line(tile, 100.0, killer="Atom", n=11) for tile in range(3)]
+    old = _up(_line(3, 130.0, killer="Hotancold", n=11))
+    assert hot(base + [old]) == [True]
+    # entrou junto com a kill do Spiritz embaixo, na mesma tela
+    new = [_line(tile, 130.0, killer="Spiritz", n=11) for tile in range(4)]
+    assert hot(base + new + [_up(_line(3, 130.0, killer="Hotancold", n=11))]) == [False]
+    # a kill numa tela só de quem tem a morte lida em 2 telas na mesma hora: a morte lida ao contrário
+    dead = [_line(tile, 130.0, victim="Hotancold", n=11) for tile in range(2)]
+    assert hot(base + dead + [_line(3, 130.0, killer="Hotancold", n=11)]) in ([], [True])
+    assert KF._death_seen([(_line(3, 130.0, killer="Hotancold", n=11), None)], [(ln, None) for ln in dead])
+
+
+def test_a_track_following_the_bottom_row_is_not_a_second_kill_line():
+    """R6: a trilha vista mais que a vida de uma linha, com a rede lendo mal o nome, seguiu a fileira de baixo com
+    outras linhas passando e não conta como 2ª linha da kill (DZ 12/10 Kafe round 9: GMZ 0,55 em 15 quadros)."""
+    zombie = _net(_line(0, 100.0, killer="GMZ", n=15), killer="GMZ", k=0.55)
+    real = _net(_up(_line(0, 102.0, killer="GMZ", n=10)), killer="GMZ", k=0.94)
+    assert KF._tile_lines([zombie, real], "GMZ") == 1
+    sure = _net(_line(0, 100.0, killer="GMZ", n=15), killer="GMZ", k=0.95)
+    assert KF._tile_lines([sure, real], "GMZ") == 2
