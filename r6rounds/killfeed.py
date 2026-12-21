@@ -1799,6 +1799,19 @@ def label(ln: Line, you: str | None = None) -> tuple[str | None, str | None, tup
     O rótulo só da segunda que não é leitura segura ainda pode perder para as outras telas (``_alt_outvoted``,
     em ``events``)."""
     base = _label_one(ln, you)
+    if getattr(ln, "net_p", None) is not None and getattr(ln, "alt_net", False):
+        # a rede com certeza de que o papel é do adversário ("outro" com NET_LINE_SURE) veta o nome
+        # nosso que a leitura de sempre deu nele (SSG 5/21 Labs round 8, tela 6, 1806,5: "... -> Hotancold.M80" lida
+        # pelos moldes como kill do GMZ; a rede: quem matou "outro" 0,78)
+        from .feedalt import NET_LINE_SURE
+
+        bv, bk, bvq, bkq = base
+        p = ln.net_p
+        if bk is not None and 1 - sum(p[:len(NAMES)]) >= NET_LINE_SURE:
+            bk = None
+        # (só quem matou: a vítima nossa a rede lê mal no fogo amigo, SSG 5/20 Fortress round 9, "Atom.100T ->
+        # Hotancold.M80" com a vítima "outro" 0,77; vetá-la fazia do fogo amigo uma kill do Atom)
+        base = (bv, bk, bvq, bkq)
     if not ln.alt:
         return base
     from .feedalt import ALT_MARGIN
@@ -1875,6 +1888,128 @@ def _alt_outvoted(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, 
                 votes[k] = votes.get(k, 0) + 1
         if any(k != keys[n] and c >= ALT_OUTVOTED and c > votes.get(keys[n], 0) for k, c in votes.items()):
             labs[n] = base
+
+
+NET_CONFIRM = 0.40   # (0.17.46) a nota média da rede que confirma, em outra tela, o nome que ela leu com certeza
+
+
+def _net_alone(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, str], keep: set[int] = frozenset()) -> None:
+    """O rótulo que só a leitura da rede deu (0.17.46: ``Line.alt`` de tela com a rede, ``feedalt``; a leitura de
+    sempre, ``_label_one``, dá outro ou nenhum) só vale se outra tela, a até LINE_GAP_S, dá o mesmo rótulo (a fileira
+    pode ser outra: SSG 5/21 Kafe round 3, a kill do Hotancold de 8080 está na fileira 1 da tela 7 e na 0 da tela 9),
+    ou a rede, na linha da outra tela, dá o mesmo nome na frente no mesmo papel com NET_CONFIRM: a rede lê nome nosso
+    até em recorte de cenário que o detector de linhas pegou (SSG 5/21 Kafe round 6, tela 9: "Hotancold" 0,93 numa
+    fileira sem texto). Senão a linha fica com a leitura de sempre. Também ficam com ela:
+
+    - a linha velha da mesma tela achada de novo (``_refound``), que também não confirma nenhuma outra;
+    - a linha vista só MIN_OBS vezes (um relâmpago: a linha entrando ou saindo);
+    - a linha velha achada de novo em várias telas (todas nascidas acima da fileira de baixo, com o mesmo rótulo nos
+      REBORN_WINDOW_S antes);
+    - a linha que mais telas olhando o feed não viram nascer (``_silent``).
+
+    A linha que a outra tela lê de sempre com o mesmo rótulo não confirma se a rede, lendo a tela dela, não dá o nome
+    (NET_CONFIRM). Muda ``labs`` no lugar; as linhas de ``keep`` ficam como estão."""
+    idx = sorted(labs, key=lambda n: lines_[n].birth)
+    births = [lines_[n].birth for n in idx]
+    keys = {n: _key_of(*labs[n][:2]) for n in idx}
+    first = dict(keys)
+    refound: dict[int, bool] = {}
+
+    def is_refound(n: int) -> bool:
+        if n not in refound:
+            ln = lines_[n]
+            refound[n] = first[n] is not None and _refound(ln, [
+                lines_[m] for m in idx[bisect_left(births, ln.birth - REBORN_WINDOW_S):bisect_left(births, ln.birth)]
+                if first[m] == first[n]])
+        return refound[n]
+
+    # antes de tudo, a linha velha da mesma tela achada de novo (``_refound``) fica com a leitura de sempre, e não
+    # confirma nenhuma outra
+    for n in idx:
+        ln = lines_[n]
+        if not getattr(ln, "alt_net", False) or not ln.obs or n in keep or first[n] is None:
+            continue
+        base = _label_one(ln, owners.get(ln.tile))
+        if first[n] == _key_of(*base[:2]):
+            continue
+        if is_refound(n):
+            labs[n] = base
+            keys[n] = _key_of(*base[:2])
+    for n in idx:
+        ln = lines_[n]
+        if not getattr(ln, "alt_net", False) or not ln.obs or n in keep or keys[n] is None:
+            continue
+        base = _label_one(ln, owners.get(ln.tile))
+        if keys[n] == _key_of(*base[:2]):
+            continue
+        if ln.seen <= MIN_OBS:
+            # a linha de um relâmpago (vista só MIN_OBS vezes) fica com a leitura de sempre: é a linha
+            # entrando ou saindo, deslocada (vs JJ 12/11 Border round 5, 1021,0, telas 5 e 6: a kill do Hotancold de
+            # 1022,0 entrando, lida pela rede como a morte dele)
+            labs[n] = base
+            continue
+        near = [m for m in idx[bisect_left(births, ln.birth - LINE_GAP_S):bisect_right(births, ln.birth + LINE_GAP_S)]
+                if lines_[m].tile != ln.tile and lines_[m].obs]
+        # (nem a linha de outra tela que é a velha achada de novo, lida igual pelos moldes: WC 5/22 Fortress round 6,
+        # tela 2, 8522,5, a kill do Spiritz de 8520,0 achada de novo na fileira 1)
+        same = [lines_[m] for m in near if keys[m] == keys[n] and not is_refound(m)]
+        # nem a linha que a rede, lendo a tela dela, não dá ao mesmo nome no mesmo papel (NET_CONFIRM):
+        # a leitura de sempre dela pode estar errada (5F 6/3 Border round 7, 4701,0: "Kason" dos moldes numa tela
+        # que a rede lê "outro", confirmando a rede em 0,71 noutra tela, numa hora sem nenhuma linha legível)
+        w = NAMES.index(keys[n][1]); off = 0 if keys[n][0] == "kill" else len(NAMES)
+        same = [o for o in same if getattr(o, "net_p", None) is None or o.net_p[off + w] >= NET_CONFIRM]
+        # ou a rede, na linha da outra tela, com o mesmo nome na frente no mesmo papel, mesmo sem a certeza de
+        # falar sozinha (NET_CONFIRM; FaZe 5/3 Bank round 11: "Kason.SSG -> ..." lida Kason 0,77 na tela 2 e
+        # 0,42 a 0,50 nas telas 0, 1 e 3)
+        for m in near:
+            p = getattr(lines_[m], "net_p", None)
+            # (a linha que a outra tela lê como o outro tipo, morte nossa contra kill nossa, não confirma: SSG 5/20
+            # Fortress round 9, "Atom.100T -> Hotancold.M80" é fogo amigo, lido como a morte do Hotancold na tela 6)
+            if (p is not None and lines_[m] not in same and (keys[m] is None or keys[m][0] == keys[n][0])
+                    and not is_refound(m)):
+                q = p[off:off + len(NAMES)]
+                if q[w] >= NET_CONFIRM and q[w] == max(q):
+                    same.append(lines_[m])
+        # e, com todas nascidas acima da fileira de baixo, sem o mesmo rótulo nos REBORN_WINDOW_S antes: é a linha velha
+        # achada de novo (SSG 5/21 Labs round 9: "GMZ.100T -> ..." de 1989,5 achada de novo 4 s depois nas telas 5 e 8,
+        # fileira 1, virava outra kill; a kill do Atom de 7616 no Kafe round 1 nasce na fileira 1 das telas 6 e 7)
+        old = (all(o.obs[0].pos >= 1 for o in same + [ln])
+               and any(keys[m] == keys[n] and ln.birth - REBORN_WINDOW_S <= lines_[m].birth < ln.birth - LINE_GAP_S
+                       for m in idx[bisect_left(births, ln.birth - REBORN_WINDOW_S):bisect_left(births, ln.birth)]))
+        if not same or old or _silent(lines_, idx, births, ln):
+            labs[n] = base
+
+
+def _silent(lines_: list[Line], idx: list[int], births: list[float], ln: Line) -> bool:
+    """Mais telas que olhavam o feed na hora (uma linha delas vista desde antes até depois) sem
+    nenhuma linha nova perto (LINE_GAP_S) do que telas com linha nova: a linha não é nova, é a velha que algumas telas
+    perderam e acharam de novo (vs DZ 12/10 Border round 5, 1319,0: as telas 3 e 7 acham de novo a kill do Hotancold de
+    1317,0 e as telas 4, 5 e 6 seguem com ela na fileira de baixo, sem linha nova)."""
+    lo, hi = ln.birth - LINE_GAP_S, ln.birth + LINE_GAP_S
+    fresh = {lines_[m].tile for m in idx[bisect_left(births, lo):bisect_right(births, hi)]} | {ln.tile}
+    watch = {lines_[m].tile for m in idx[bisect_left(births, ln.birth - REBORN_WINDOW_S * 5):bisect_left(births, lo)]
+             if _last_seen(lines_[m]) >= hi}
+    return len(watch - fresh) > len(fresh)
+
+
+def _refound(ln: Line, before: list[Line]) -> bool:
+    """A linha é outra, da mesma tela, com o mesmo rótulo e nascida antes (``before``), que o rastreio
+    perdeu e achou de novo: ou ela nasce num quadro que a velha, ainda vista antes e depois, não tem (as duas se
+    alternam: vs C9 12/6 Clubhouse round 6, tela 4, 1302,5), ou ela nasce acima da fileira de baixo, no quadro seguinte
+    ao último da velha, que acabou ali, numa fileira igual ou acima da última da velha (vs CAG 12/4 Clubhouse round 8,
+    tela 7, 8239,0). Duas linhas de verdade com o mesmo nome (duas kills) aparecem juntas no feed."""
+    if not ln.obs:
+        return False
+    t0, p0 = ln.obs[0].t, ln.obs[0].pos
+    for m in before:
+        if m.tile != ln.tile or not m.obs or m is ln:
+            continue
+        ts = [o.t for o in m.obs]
+        if ts[0] < t0 < ts[-1] and all(abs(t - t0) > 0.01 for t in ts):
+            return True
+        if m.seen == len(m.obs) and 0 < t0 - ts[-1] <= 1 / FPS + 0.01 and p0 >= 1:
+            return True
+    return False
 
 
 def _alt_view(ln: Line) -> Line:
@@ -2333,6 +2468,12 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
     labs = {n: redo[n] if n in redo else label(ln, owners.get(ln.tile))
             for n, ln in enumerate(lines_) if ln.seen >= MIN_OBS}
     _alt_outvoted(lines_, labs, owners, set(redo))
+    _net_alone(lines_, labs, owners, set(redo))
+    # a linha com o rótulo que só a rede deu (``decide``: a kill dela não conta de quem já morreu)
+    for n, lab in labs.items():
+        ln = lines_[n]
+        ln.net_only = bool(getattr(ln, "alt_net", False) and n not in redo and _key_of(*lab[:2]) is not None
+                           and _key_of(*lab[:2]) != _key_of(*_label_one(ln, owners.get(ln.tile))[:2]))
     labeled = []
     pairs: dict[int, tuple[str, str, tuple, tuple]] = {}      # linha nosso->nosso (``_teamkills``)
     for n, (victim, killer, vq, kq) in labs.items():
@@ -3168,7 +3309,19 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent]) -> bool:
     put = False
     for fe in extra:
         if fe.kind == "kill":
-            if any(e.kind == "kill" and abs(e.t - fe.t) <= EXTRA_GAP_S for e in rk.events):
+            near = [e for e in rk.events if e.kind == "kill" and abs(e.t - fe.t) <= EXTRA_GAP_S]
+            if (near and all(e.who == fe.who and e.count == fe.count and e.lines
+                                              and all(getattr(x, "net_only", False) for x in e.lines) for e in near)
+                    and sum(rk.kills.values()) - sum(e.count for e in near) + fe.count <= ROUND_KILLS
+                    and _alive_at(rk, fe.who, fe.t)):
+                # a kill de perto é a mesma, do mesmo jogador, e só a rede a leu: a da leitura com os
+                # nicks aprendidos fica no lugar dela, como sem a rede (SSG 5/4 Bank round 7: a kill do Kason de 8256
+                # lida pela rede numa tela só, conta do round, tirava a dos nicks aprendidos em 2 telas)
+                for e in near:
+                    rk.events.remove(e)
+                    rk.kills[e.who] -= e.count
+                near = []
+            if near and not _two_kills(fe, near, extra):
                 continue
             if sum(rk.kills.values()) + fe.count > ROUND_KILLS or not _alive_at(rk, fe.who, fe.t):
                 continue
@@ -3182,6 +3335,32 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent]) -> bool:
             rk.died.add(fe.who)
         put = True
     return put
+
+
+def _two_kills(fe: FeedEvent, near: list[FeedEvent], extra: list[FeedEvent] = ()) -> bool:
+    """A kill da leitura rotulada perto de outra kill nossa é outra kill: numa tela, a linha dela e
+    outra linha do evento perto nascem em horas diferentes e ficam na tela juntas (2 linhas físicas), e nas linhas
+    dela o nome novo tem RENAME_MIN e RENAME_MARGIN sobre o do evento perto."""
+    if len(near) != 1:
+        return False
+    e = near[0]
+    if e.who == fe.who or e.late or e.last or e.filled:
+        return False
+    mine = {(x.tile, round(x.birth, 2)) for x in fe.lines}
+    two = False
+    for a in fe.lines:
+        for b in e.lines:
+            if b.tile != a.tile or (b.tile, round(b.birth, 2)) in mine or abs(b.birth - a.birth) < 0.25:
+                continue
+            if abs(b.birth - a.birth) > EXTRA_GAP_S:
+                continue
+            lo, hi = (a, b) if a.birth < b.birth else (b, a)
+            if hi.birth <= _last_seen(lo) + 0.25:
+                two = True
+    if not two:
+        return False
+    new, old = _role_score(fe.lines, fe.who, "kill"), _role_score(fe.lines, e.who, "kill")
+    return new >= RENAME_MIN and new - old >= RENAME_MARGIN
 
 
 # o lado pela cor (``feedcor``, ``Line.side``) que confirma a kill da CONTA-F (de +SIDE_CUT para cima) e a morte extra
@@ -3567,6 +3746,11 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 continue
             if fe.by_line and fe.who in rk.died:
                 continue
+            if (fe.kind == "kill" and fe.who in rk.died and fe.lines
+                    and all(getattr(x, "net_only", False) for x in fe.lines)):
+                # a kill que só a rede leu, de quem já morreu no round (vs JJ 12/9 Villa round 6: a
+                # linha de 1336,5 lida "Hotancold" 0,71 pela rede, com ele morto desde 1294,5)
+                continue
             rk.events.append(fe)
             if fe.kind == "kill":
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
@@ -3780,11 +3964,28 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                 named = [w for w in dict.fromkeys(_FROM_OPENING.get(w, w) for w in first.owners if w) if w in NAMES]
                 if (len(named) == 1 and named[0] != feed.who and first.t <= feed.t + ICON_OWNER_LAG_S
                         and sum(1 for x in first.slots.values() if x == OWNER_SLOT) == 1
-                        and not (guessed and named[0] in guessed)):
+                        and not (guessed and named[0] in guessed)
+                        and not any(d is not first and d.side == "nosso" and abs(d.t - first.t) <= ICON_TIE_S
+                                    for d in found)):
                     rk.icon_opening = (OPENING_NAMES.get(named[0], named[0]), OPD)
                     if named[0] not in rk.died:
                         rk.died.add(named[0])
                         rk.icon_deaths.append((named[0], first.t))
+                else:
+                    # a morte dos ícones bem antes (ICON_EARLY_S) da 1ª do feed, com outro nome (o dono
+                    # da tela que perdeu a barra, um só): a linha dela não foi lida (SSG 5/4 Bank round 6: o Kason
+                    # morre 1 s antes do Hotancold e a linha "... -> Kason.SSG" não é lida em nenhuma tela)
+                    vs = _icon_victims(first)
+                    # (e sem ela em nenhum evento do feed: com a morte dela lida mais tarde, ou uma kill dela depois, os
+                    # ícones é que erram quem morreu; SSG 5/21
+                    # Nighthaven round 5, SSG 6/16 Bank round 5, Shopify 6/4 Bank round 12)
+                    if (len(vs) == 1 and vs[0] != feed.who and first.t <= feed.t - ICON_EARLY_S
+                            and not (guessed and vs[0] in guessed)
+                            and not any(e.who == vs[0] for e in rk.events)):
+                        rk.icon_opening = (OPENING_NAMES.get(vs[0], vs[0]), OPD)
+                        if vs[0] not in rk.died:
+                            rk.died.add(vs[0])
+                            rk.icon_deaths.append((vs[0], first.t))
             continue
         other = next((d for d in found[1:] if d.side != first.side), None)
         if other is not None and other.t - first.t < ICON_TIE_S:

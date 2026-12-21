@@ -260,7 +260,8 @@ def replay(data: dict) -> list[MatchMap]:
             # da 0.17.36
             # "leitura_rotulada" (a leitura com os nicks aprendidos, feedalt.labeled_reading), a partir da 0.17.43: o
             # que ela decide completa a decisão (killfeed._add_extra) e, desde a 0.17.44, troca o nome de um evento
-            # (killfeed._rename); sem a chave, tudo como antes
+            # (killfeed._rename); sem a chave, tudo como antes. Desde a 0.17.46 a "segunda_leitura" vem com a rede
+            # ("rede", feedalt.NET_TAG) e a "leitura_rotulada" sai da leitura de moldes (feedalt.add_to_readings)
             from .feedalt import KEY as ALT_KEY, LBL_KEY, attach, extra_events, rename_events
             from .feedcor import KEY as COR_KEY, attach as color_attach
             from .feedmsg import indices

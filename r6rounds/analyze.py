@@ -763,6 +763,18 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             decide(first, feedcor.attach(feedalt.attach(from_readings(data), labeled), colors), *pos, **args)
             extra = feedalt.extra_events(first, labeled)
             renames = feedalt.rename_events(first, labeled)
+        # a leitura com a rede (feedalt.second_reading com net, desde a 0.17.46) fica no lugar da segunda leitura só
+        # na decisão final: a leitura com os nicks aprendidos acima sai da leitura de moldes, como na refação
+        # (feedalt.add_to_readings)
+        net_alt = feedalt.second_reading(data, crops, net=True) if alt is not None else None
+        if net_alt is not None and net_alt.get("rede"):
+            alt = net_alt
+            data[feedalt.KEY] = alt
+            for ln in lines:
+                ln.alt = None
+                ln.__dict__.pop("net_p", None)
+                ln.__dict__.pop("alt_net", None)
+            feedalt.attach(lines, alt)
         decide(maps, lines, *pos, labeled=extra, renames=renames, **args)
         # o card WATCHING do replay lido nas telas da grade dá o nome de quem desativou (a desativação
         # nossa sem dono, com o lado DEF firme)

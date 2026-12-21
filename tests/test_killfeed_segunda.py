@@ -258,7 +258,7 @@ def _analysis(monkeypatch, native, alt=None, single=False, labeled=None):
     monkeypatch.setattr(KF, "line_crops", lambda search: {"recortes": []})
     monkeypatch.setattr(feedmsg, "message_lines", lambda crops: None)
     monkeypatch.setattr(feedalt, "second_reading",
-                        lambda kills, crops, labels=None: alt if labels is None else (labeled or None))
+                        lambda kills, crops, labels=None, net=False: alt if labels is None else (labeled or None))
     if single:
         from r6rounds import feedocr, replaycard, tabkd
 

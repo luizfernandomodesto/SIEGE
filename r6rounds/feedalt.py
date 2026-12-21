@@ -44,11 +44,77 @@ a ganham pelos recortes (``add_to_readings``).
 from __future__ import annotations
 
 import copy
+import functools
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from . import killfeed as kf
+
+# a leitura pela rede (0.17.46): a fileira inteira (NET_H x NET_W na escala 11/passo, alinhada no fim da fileira) dá as
+# probabilidades de quem matou e da vítima (5 nomes + outro)
+NET_FILE = Path(__file__).resolve().parent / "assets" / "leitor_linhas.onnx"
+NET_TAG = "rede-c2"     # a rede que leu a KEY ("rede" da segunda leitura): a KEY sem ela é refeita (``add_to_readings``)
+NET_H, NET_W = 17, 216
+NET_SURE_V, NET_SURE_K, NET_MARGIN = 0.75, 0.70, 0.08
+NET_LINE_SURE = 0.70   # a linha que a rede não lê com isto (quem matou e vítima, média dos recortes) fica com a leitura de moldes da tela
+NET_NAMES = ("Atom", "GMZ", "Hotancold", "Kason", "Spiritz")   # as 5 primeiras saídas da rede (a 6ª é "outro")
+NET_THREADS = 2        # núcleos do ONNX Runtime (a saída é a mesma, bit a bit, com 1, 2, 4 ou todos)
+
+
+@functools.lru_cache(maxsize=1)
+def _net():
+    """A sessão do ONNX Runtime com a rede; None sem o arquivo ou sem o ONNX Runtime (a leitura fica só com os
+    moldes)."""
+    try:
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = NET_THREADS
+        options.inter_op_num_threads = 1
+        return ort.InferenceSession(str(NET_FILE), options, providers=["CPUExecutionProvider"])
+    except Exception:
+        return None
+
+
+def _net_input(crop: np.ndarray, pitch: float) -> np.ndarray:
+    """O recorte como a rede o lê: na escala 11/passo, NET_H x NET_W alinhado no fim da fileira (``_X0 + ROW_LEFT``),
+    com a borda repetida onde o recorte acaba, normalizado (média 0, desvio 1)."""
+    f = 11.0 / pitch if pitch else 1.0
+    im = crop
+    if abs(f - 1) > 0.02:
+        im = cv2.resize(im, None, fx=f, fy=f, interpolation=cv2.INTER_AREA if f < 1 else cv2.INTER_LINEAR)
+    cy = int(round((CROP_SHAPE[0] / 2) * f)); xr = int(round((_X0 + kf.ROW_LEFT) * f))
+    pad = 40
+    big = cv2.copyMakeBorder(im, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    y0, x0 = cy - 8 + pad, xr - (NET_W - 4) + pad
+    x = big[y0:y0 + NET_H, x0:x0 + NET_W].astype(np.float32)
+    return (x - x.mean()) / (x.std() + 1e-3)
+
+
+def net_probs(crops: list, pitch: float) -> tuple[np.ndarray, np.ndarray] | None:
+    """(quem matou, vítima): probabilidades (n, 6) da rede nos recortes; None sem a rede."""
+    sess = _net()
+    if sess is None or not crops:
+        return None
+    x = np.stack([_net_input(c, pitch) for c in crops])[:, None].astype(np.float32)
+    ks, vs = [], []
+    for a in range(0, len(x), 256):
+        k, v = sess.run(None, {"x": x[a:a + 256]})
+        ks.append(k); vs.append(v)
+    def soft(z):
+        z = np.concatenate(z); z = np.exp(z - z.max(axis=1, keepdims=True)); return z / z.sum(axis=1, keepdims=True)
+    return soft(ks), soft(vs)
+
+
+def net_sure(pk: np.ndarray, pv: np.ndarray) -> int:
+    """Leituras seguras da rede: o nome da frente (sem o 'outro') com NET_SURE_* e NET_MARGIN acima de todo o resto."""
+    def sure(p, need):
+        top = p[:, :5].max(axis=1); arg = p[:, :5].argmax(axis=1)
+        rest = p.copy(); rest[np.arange(len(p)), arg] = -1
+        return (top >= need) & (top - rest.max(axis=1) >= NET_MARGIN)
+    return int(sure(pv, NET_SURE_V).sum() + sure(pk, NET_SURE_K).sum())
 
 KEY = "segunda_leitura"
 # a leitura com os nicks aprendidos dos rótulos (``labeled_reading``), a partir da 0.17.43 (None: sem recortes ou
@@ -319,7 +385,7 @@ def _flat(names: list[tuple], you: tuple, t: float, pos: int) -> list:
     return vals + [round(float(v), 3), int(vw), round(float(k), 3), int(kw)]
 
 
-def second_reading(kills: dict, crops: dict | None, labels: list | None = None) -> dict | None:
+def second_reading(kills: dict, crops: dict | None, labels: list | None = None, net: bool = False) -> dict | None:
     """A segunda leitura de uma live em grade: ``{"telas": {tela: {"perfil", "escala", "seguras":
     [do perfil, da segunda], "usa"}}, "linhas": {índice da linha: [observações]}}`` (só as linhas
     recortadas das telas que a usam). None sem recortes ou sem tela com perfil.
@@ -329,7 +395,16 @@ def second_reading(kills: dict, crops: dict | None, labels: list | None = None) 
     inteiros na escala dela) ganha os nicks (``with_learned``) e a tela passa a usá-lo se ele dá bem mais leituras
     seguras que a melhor das duas leituras de antes (``SWITCH_RATIO`` vezes mais ``SWITCH_PLUS``, e
     ``SWITCH_MIN_FRAC`` das fileiras); a tela ganha "rotulados" e "seguras_rot". As linhas são lidas com ``gap`` em
-    ``obs_scores``."""
+    ``obs_scores``.
+
+    Com ``net`` (a leitura de ``KEY`` desde a 0.17.46), a tela também pode passar a usar a rede (``net_probs``):
+    com ``SWITCH_RATIO`` vezes mais ``SWITCH_PLUS`` leituras seguras dela (``net_sure``) que a melhor das leituras de
+    moldes, e ``SWITCH_MIN_FRAC`` das fileiras (a tela ganha "seguras_rede" e "usa_rede"). Cada linha dessa tela fica
+    com a rede no papel que ela lê com ``NET_LINE_SURE`` (média dos recortes) e sem nome no outro; com nenhum nome
+    nosso lido com isso, ou com um dos papéis sem leitura, a linha fica com a leitura de moldes que a tela tinha (sem
+    ela, a linha que a rede não lê em nenhum papel fica sem a segunda leitura). A saída ganha "rede" (``NET_TAG``),
+    "linhas_rede" (as linhas lidas pela rede) e "rede_media" (as probabilidades médias de cada linha das telas com a
+    rede: quem matou e vítima, na ordem de ``killfeed.NAMES``)."""
     if crops is None or not len(crops.get("recortes", ())):
         return None
     prof = {int(t["tela"]): int(t["perfil"]) for t in kills.get("telas", []) if t.get("perfil") is not None}
@@ -376,24 +451,95 @@ def second_reading(kills: dict, crops: dict | None, labels: list | None = None) 
             if sure >= SWITCH_RATIO * max(info["seguras"]) + SWITCH_PLUS and sure >= SWITCH_MIN_FRAC * len(idx):
                 info["usa"] = info["usa_rot"] = True
                 use[t] = p
+    pitch = {int(t["tela"]): float(t["geometria"][2]) for t in kills.get("telas", []) if t.get("geometria")}
+    netp: dict[int, tuple] = {}
+    prev: dict[int, object] = {}       # a segunda leitura de moldes que a tela tinha antes da rede
+    net_lines: list[int] = []
+    if net and _net() is not None:
+        for t in tiles:
+            info = out_tiles.get(str(t))
+            if info is None or t not in pitch:
+                continue
+            idx = [j for j in range(len(rec)) if tela[j] == t and obs[j] == 1]
+            idx = idx[::max(1, len(idx) // SAMPLE)]
+            pr = net_probs([rec[j] for j in idx], pitch[t])
+            if pr is None:
+                continue
+            sure = net_sure(*pr)
+            info["seguras_rede"] = sure
+            before = max(info["seguras"] + [info.get("seguras_rot", 0)])
+            if sure >= SWITCH_RATIO * before + SWITCH_PLUS and sure >= SWITCH_MIN_FRAC * len(idx):
+                info["usa"] = info["usa_rede"] = True
+                prev[t] = use.get(t)
+                use[t] = "rede"
+        for t in [t for t, p in use.items() if p == "rede"]:
+            js = [j for j in range(len(rec)) if tela[j] == t]
+            pk, pv = net_probs([rec[j] for j in js], pitch[t])
+            for n, j in enumerate(js):
+                netp[j] = (pk[n], pv[n])
     by_line: dict[int, dict[int, int]] = {}
     for j in range(len(rec)):
         by_line.setdefault(int(linha[j]), {})[int(obs[j])] = j
     out_lines: dict[str, list] = {}
+    net_mean: dict[str, list] = {}
     for i, ln in enumerate(kills.get("linhas", [])):
         p = use.get(ln.get("tela"))
+        if p == "rede" and i in by_line:
+            js = [j for k, j in sorted(by_line[i].items()) if k < len(ln.get("obs") or [])]
+            if js:
+                mk = np.mean([netp[j][0] for j in js], axis=0); mv = np.mean([netp[j][1] for j in js], axis=0)
+                net_mean[str(i)] = [round(float(mk[NET_NAMES.index(n)]), 3) for n in kf.NAMES] + \
+                                   [round(float(mv[NET_NAMES.index(n)]), 3) for n in kf.NAMES]
         if p is None or i not in by_line or not ln.get("obs"):
             continue
+        mute = (False, False)
+        if p == "rede":
+            js = [j for k, j in sorted(by_line[i].items()) if k < len(ln["obs"])]
+            ck = float(np.mean([netp[j][0].max() for j in js])) if js else 0.0
+            cv = float(np.mean([netp[j][1].max() for j in js])) if js else 0.0
+            # o papel que a rede não lê com certeza fica sem nome nosso (quem matou: a vítima de uma kill nossa é o
+            # nick do adversário, que ela lê com menos certeza, e isso não tira a kill)
+            mute = (ck < NET_LINE_SURE, cv < NET_LINE_SURE)
+            # nome nosso que a rede lê na linha (média dos recortes, sem o "outro"): sem nenhum, a linha fica com a
+            # leitura de moldes que a tela tinha (a rede só soma: SSG 5/4 Chalet round 3, "Hotancold.M80 -> ..." na
+            # tela 5 lida pelos moldes e não pela rede)
+            named = max(float(np.mean([netp[j][0][:5].max() for j in js])) if js else 0.0,
+                        float(np.mean([netp[j][1][:5].max() for j in js])) if js else 0.0) >= NET_LINE_SURE
+            if not named and prev.get(ln.get("tela")) is not None:
+                mute = (True, True)
+            # a rede só fala com certeza: a linha que ela não lê inteira fica com a leitura de moldes que a tela tinha;
+            # sem ela, o papel que a rede não lê fica sem nome, e a linha que ela não lê em nenhum papel fica sem a
+            # segunda leitura (a mensagem "Friendly Fire is now active" lida como "Hotancold" 0,61 na Tryout 5/5
+            # Fortress round 12)
+            if any(mute) and prev.get(ln.get("tela")) is not None:
+                p = prev[ln.get("tela")]
+            elif all(mute):
+                continue
+            else:
+                net_lines.append(i)
         new = []
         for k, j in sorted(by_line[i].items()):
             if k >= len(ln["obs"]):
                 continue
             o = ln["obs"][k]
-            names, you = obs_scores(_row(rec[j]), p, gap=labels is not None)
+            if p == "rede":
+                pk, pv = netp[j]
+                names = [(0.0 if mute[1] else float(pv[q]), True, 0.0 if mute[0] else float(pk[q]), True)
+                         for q in (NET_NAMES.index(n) for n in kf.NAMES)]
+                you = (0.0, False, 0.0, False)
+            else:
+                names, you = obs_scores(_row(rec[j]), p, gap=labels is not None)
             new.append(_flat(names, you, o[0], o[1]))
         if new:
             out_lines[str(i)] = new
-    return {"telas": out_tiles, "linhas": out_lines}
+    out = {"telas": out_tiles, "linhas": out_lines}
+    if net and _net() is not None:
+        out["rede"] = NET_TAG
+    if net_lines:
+        out["linhas_rede"] = net_lines
+    if net_mean:
+        out["rede_media"] = net_mean
+    return out
 
 
 def labels_of(maps) -> list[tuple[str, float]]:
@@ -473,11 +619,17 @@ def labeled_reading(kills: dict, crops: dict | None, decided) -> dict | None:
 def attach(lines: list[kf.Line], alt: dict | None) -> list[kf.Line]:
     """Põe a segunda leitura (``second_reading``) em cada linha que a tem (``Line.alt``)."""
     if alt:
+        net = set(alt.get("linhas_rede") or ())
+        for i, vals in (alt.get("rede_media") or {}).items():
+            i = int(i)
+            if 0 <= i < len(lines):
+                lines[i].net_p = vals
         for i, vals in alt.get("linhas", {}).items():
             i = int(i)
             if 0 <= i < len(lines):
                 lines[i].alt = kf.Line.from_dict({"tela": lines[i].tile, "t": lines[i].birth,
                                                   "n": lines[i].seen, "obs": vals}).obs
+                lines[i].alt_net = i in net
     return lines
 
 
@@ -486,7 +638,9 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
     kills_linhas.npz: monta a segunda leitura como a análise de agora faria (para refazer e
     conferir as lives já rodadas); e as de antes da 0.17.43 ganham a leitura com os nicks aprendidos
     (``LBL_KEY``, ``labeled_reading``), com os rótulos da refação com a leitura de sempre (e a regra das cores,
-    ``feedcor``, como a análise faz). Devolve ``data``."""
+    ``feedcor``, como a análise faz). As de antes da 0.17.46 (a segunda leitura sem a marca ``NET_TAG`` em "rede")
+    ganham a leitura com a rede no lugar da segunda leitura, depois da leitura com os nicks aprendidos, que sai da
+    leitura de moldes. Devolve ``data``."""
     kills = data.get("kills")
     if (kills and kills.get("linhas") and not kills.get("nota") and "ocr" not in kills
             and crops is not None):
@@ -499,9 +653,20 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
             from . import feedcor, readings
 
             first = copy.deepcopy(data)
+            if (first["kills"].get(KEY) or {}).get("rede"):
+                # (a leitura com os nicks aprendidos sai da leitura de moldes, sem a rede, como na análise)
+                alt = second_reading(kills, crops)
+                if alt is None:
+                    first["kills"].pop(KEY, None)
+                else:
+                    first["kills"][KEY] = alt
             feedcor.add_to_readings(first, crops)
             lab = labeled_reading(kills, crops, readings.replay(first))
             kills[LBL_KEY] = lab
+        if kills.get(KEY) is not None and kills[KEY].get("rede") != NET_TAG and _net() is not None:
+            alt = second_reading(kills, crops, net=True)
+            if alt is not None:
+                kills[KEY] = alt
     return data
 
 
@@ -511,6 +676,7 @@ def summary(alt: dict | None) -> str:
     on = sorted((int(t), v) for t, v in alt["telas"].items() if v["usa"])
     if not on:
         return "segunda leitura dos nomes: nenhuma tela precisou (os moldes de sempre leem bem)"
-    parts = [f"tela {t} (escala {v['escala']:.2f}, {v['seguras'][0]} -> {v['seguras'][1]} leituras seguras)"
+    parts = [f"tela {t} (rede, {v['seguras_rede']} leituras seguras)" if v.get("usa_rede") else
+             f"tela {t} (escala {v['escala']:.2f}, {v['seguras'][0]} -> {v['seguras'][1]} leituras seguras)"
              for t, v in on]
     return f"segunda leitura dos nomes em {len(on)} tela(s): {', '.join(parts)}; {len(alt['linhas'])} linha(s)"

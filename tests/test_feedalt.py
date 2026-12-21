@@ -163,9 +163,14 @@ def test_add_to_readings(live):
     d = FA.add_to_readings(data(), crops)
     assert d["kills"][FA.KEY]["telas"]["0"]["usa"]
     assert FA.LBL_KEY not in d["kills"]          # sem os rounds (o leituras.json.gz inteiro), sem os rótulos
-    # não mexe: sem recortes, leitura que já tem, live de uma tela só (OCR), kills com nota
+    assert d["kills"][FA.KEY]["rede"] == FA.NET_TAG
+    # não mexe: sem recortes, leitura que já tem com a rede (0.17.46), live de uma tela só (OCR), kills com nota
     assert FA.KEY not in FA.add_to_readings(data(), None)["kills"]
-    assert FA.add_to_readings(data(**{FA.KEY: {"x": 1}}), crops)["kills"][FA.KEY] == {"x": 1}
+    kept = {"x": 1, "rede": FA.NET_TAG}
+    assert FA.add_to_readings(data(**{FA.KEY: kept}), crops)["kills"][FA.KEY] == kept
+    # a de antes da 0.17.46 (sem a marca da rede) é refeita, com a rede
+    redo = FA.add_to_readings(data(**{FA.KEY: {"x": 1}}), crops)["kills"][FA.KEY]
+    assert redo["rede"] == FA.NET_TAG and redo["telas"]["0"]["usa"]
     assert FA.KEY not in FA.add_to_readings(data(ocr=True), crops)["kills"]
     assert FA.KEY not in FA.add_to_readings(data(nota="sem kill feed"), crops)["kills"]
     assert FA.add_to_readings({}, crops) == {}
