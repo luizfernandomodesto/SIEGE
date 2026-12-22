@@ -353,8 +353,8 @@ def test_sheet_has_kills_and_died_per_player(tmp_path):
     # do lado do Died de cada um, o Objetivo (plantou ou desativou no round)
     assert KILL_HEADER[:6] == ("Atom Kills", "Atom Died", "Atom Objetivo", "GMZ Kills", "GMZ Died", "GMZ Objetivo")
     # (OPK OR OPD antes do Nome, como na planilha do analista)
-    assert SHEET_HEADER[-21:] == KILL_HEADER + ("Gabarito kills", "OPK OR OPD", "Nome", "Gabarito OP",
-                                                "Gabarito objetivo", "Conferir kills")
+    assert SHEET_HEADER[-22:] == KILL_HEADER + ("Gabarito kills", "OPK OR OPD", "Nome", "Gabarito OP",
+                                                "Gabarito objetivo", "Conferir kills", "Bomb")
     match = MatchMap(1, [_round(1, 300.0), _round(2, 600.0), _round(3, 900.0)], name="Lair")
     match.rounds[0].kills = KF.RoundKills({"Atom": 2}, {"GMZ", "Kason"},
                                           [KF.FeedEvent(250.0, "morte", "GMZ", 1, 4),
@@ -1085,7 +1085,7 @@ def test_round_doubts_go_to_the_summary_and_to_the_sheet(tmp_path):
     assert tail[1:] == ["  Mapa 1 round 1 (o round acaba em 5:00): 6 kills do time no round (o máximo é 5)"]
     assert "Conferir os kills" not in summary_text(VideoSource(path=tmp_path / "v.mp4", title="x"),
                                                    [MatchMap(1, match.rounds[1:], name="Villa")])
-    assert SHEET_HEADER[-1] == "Conferir kills"
+    assert SHEET_HEADER[-2:] == ("Conferir kills", "Bomb")
     rows = sheet_rows([match])
     assert [r.kill_doubt for r in rows] == ["6 kills do time no round (o máximo é 5)", ""]
     write_sheet([match], tmp_path / "planilha.xlsx")

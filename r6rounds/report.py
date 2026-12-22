@@ -203,6 +203,7 @@ class SheetRow(NamedTuple):
     side: str = ""        # o nosso lado no round: Ataque / Defesa ("" = o placar não deu)
     score_check: str = "" # ACERTOU / "ERROU: gabarito 7x5" (gabarito do placar final), só na última linha
     kill_doubt: str = ""  # "6 kills do time no round (o máximo é 5)": a conta dos kills do round não fecha
+    bomb: str = ""        # a bomb do round, como na coluna Bomb da planilha do analista: "(Chalet) Bar" ("" = não lida)
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -239,8 +240,10 @@ OBJ_CHECK_COLUMNS = (("Gabarito objetivo", "obj_check", 30),)
 # ... e, depois dele (0.17.12), o aviso do round em que a conta dos kills não fecha
 # (``killfeed.round_doubts``): vazio quando fecha.
 KILL_DOUBT_COLUMNS = (("Conferir kills", "kill_doubt", 44),)
+# ... e a bomb do round (0.17.48, ``bombsite``), vazia quando a tela não a mostrou.
+BOMB_COLUMNS = (("Bomb", "bomb", 20),)
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
-                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS)
+                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS + BOMB_COLUMNS)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
@@ -459,7 +462,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
                           kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""),
                           objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
                           score_check=score_checks.get(m.number, "") if i == last else "",
-                          kill_doubt=kill_doubt(ev))
+                          kill_doubt=kill_doubt(ev), bomb=ev.bomb)
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -495,7 +498,7 @@ _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "side": "side", "
                    "gabarito": "mark", "gabaritoplacar": "score_check",
                    "gabaritobans": "ban_check", "gabaritokills": "kill_check", "nome": "op_name",
                    "opkoropd": "op_kind", "gabaritoop": "op_check", "gabaritoobjetivo": "obj_check",
-                   "conferirkills": "kill_doubt"}
+                   "conferirkills": "kill_doubt", "bomb": "bomb"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
 
@@ -568,7 +571,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             kill_check=values["kill_check"], op_name=values["op_name"], op_kind=values["op_kind"],
                             op_check=values["op_check"], obj=tuple(obj) if any(obj) else (),
                             obj_check=values["obj_check"], side=values["side"],
-                            score_check=values["score_check"], kill_doubt=values["kill_doubt"]))
+                            score_check=values["score_check"], kill_doubt=values["kill_doubt"],
+                            bomb=values["bomb"]))
     return with_scores(out)
 
 

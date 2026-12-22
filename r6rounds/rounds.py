@@ -414,6 +414,9 @@ class RoundEvent:
     # Kills e mortes do nosso time pelo kill feed (killfeed.RoundKills), lidos depois
     # da montagem dos rounds; None = não lidos (sem 1080p, round sem banner...).
     kills: object = None
+    # A bomb do round como na coluna Bomb da planilha do analista ("(Chalet) Bar"), lida na tela
+    # (bombsite.py); "" = não lida ou em dúvida.
+    bomb: str = ""
     # Como o round acabou, pelo ícone da linha do tempo do placar: "kills", "objetivo",
     # "tempo" ou None (não lido), com (placares que leram isso, placares que leram
     # algum ícone); e o nosso lado no round ("ATK"/"DEF"/None). Ver cause.py.

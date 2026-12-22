@@ -224,6 +224,12 @@ def replay(data: dict) -> list[MatchMap]:
                    [Reveal.from_dict(d) for d in data.get("revelacoes", [])])
     # "kills" (notas das linhas do kill feed) só existe a partir da 0.15.0, e só com os kills pedidos
     kills = data.get("kills")
+    # "bomba" (a bomb do round lida nas telas, bombsite), a partir da 0.17.48; vale mesmo sem nenhuma linha do feed.
+    # Antes das decisões dos kills, como na análise (as janelas dos rounds são as mesmas dela)
+    if kills and kills.get("bomba"):
+        from .bombsite import decide as decide_bombs
+
+        decide_bombs(maps, kills["bomba"])
     if kills and kills.get("linhas") and not kills.get("nota"):
         from .killfeed import decide, from_readings
 

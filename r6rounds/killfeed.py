@@ -1369,7 +1369,7 @@ class KillFeedSearch:
 
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
                  tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0,
-                 replay=None, cards=None, grid_replay=None):
+                 replay=None, cards=None, grid_replay=None, bombs=None):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
@@ -1389,6 +1389,8 @@ class KillFeedSearch:
         # (``donocard.CardWatcher``; None = ninguém), e os quadros em que cada tela foi lida
         # (``donocard.Presence``): o dono de cada tela, verificado em cada trecho da grade
         self.cards = cards
+        # quem lê a bomb do round em todas as telas, a cheia também (``bombsite.BombWatcher``; None = ninguém)
+        self.bombs = bombs
         self.presence = None
         if cards is not None:
             from .donocard import Presence
@@ -1535,6 +1537,8 @@ class KillFeedSearch:
             self.cards.look(t, tile, feed.index, self.frame_w)
         if self.grid_replay is not None and not self._full(feed.rect):
             self.grid_replay.look(t, tile, feed.index)
+        if self.bombs is not None:
+            self.bombs.look(t, tile, feed.index)
         got = _roi(tile)
         if got is None:
             return
@@ -5265,6 +5269,11 @@ def to_readings(search: KillFeedSearch) -> dict:
     grid_replay = getattr(search, "grid_replay", None)
     if grid_replay is not None and not single_screen(out["telas"], search.frame_w):
         out["replay_grade"] = grid_replay.to_dict()
+    # a bomb do round lida nas telas (``bombsite``, a partir da 0.17.48), na grade e na tela única, mesmo sem nenhuma
+    # leitura (a chave diz que ela foi procurada)
+    bombs = getattr(search, "bombs", None)
+    if bombs is not None:
+        out["bomba"] = bombs.to_dict()
     return out
 
 

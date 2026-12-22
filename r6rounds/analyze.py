@@ -659,7 +659,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import donocard, feedalt, feedcor, feedmsg, replaycard, tabkd
+    from . import bombsite, donocard, feedalt, feedcor, feedmsg, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -674,12 +674,17 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             # em que ele pode dar o nome de quem desativou
                             grid_replay=replaycard.GridReplayWatcher(reader, banners, replaycard.grid_candidates(maps)),
                             # na grade: o nick do card da direita na escolha de operador (o dono da tela)
-                            cards=donocard.CardWatcher(reader, donocard.select_spans(_windows(maps))))
+                            cards=donocard.CardWatcher(reader, donocard.select_spans(_windows(maps))),
+                            # a bomb de cada round: a faixa da escolha de operador (defesa) e o "BOMBS FOUND" (ataque)
+                            bombs=bombsite.BombWatcher())
     mark = stage_mark()
     lines = search.run(todo)
     add_stage(stats.stages, "kills", mark)
     stats.t_kills += search.seconds
     data = to_readings(search)
+    if data.get("bomba"):
+        bombsite.decide(maps, data["bomba"])
+        log(f"  Bomb: {bombsite.summary(maps, search.bombs)}")
     # a decisão sai das linhas como o leituras.json.gz as guarda (``Line.to_dict``: notas com 3 casas, horas com 2), as
     # mesmas da refação (``readings.replay``). Com as notas cheias, uma folga ou um empate no limite saía diferente na
     # análise e na refação (Shopify 6/4 Bank round 1: folga de quem matou 0,02975 gravada x KILLER_MARGIN 0,03; e a
