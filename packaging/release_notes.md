@@ -9,6 +9,7 @@
 - Placar com round faltando ou sem o lado fica em branco, com aviso: melhor você digitar o certo do que corrigir um errado.
 - Time que nunca apareceu na Homepage ou dúvida sobre a linha: a janela pergunta antes de gravar. Vídeo sem data e mapa sem nome não vão, e ela diz o motivo.
 - **Se você já ligou o programa à planilha, atualize o código uma vez:** no ⚙, Copiar o código e Abrir o Google Apps Script; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve; depois Implantar > Gerenciar implantações > lápis > Nova versão > Implantar. O endereço é o mesmo. Até lá, o "Enviar para a oficial" continua funcionando.
+- **Enviar para a oficial, mesmo mapa duas vezes no vídeo:** quando a janela diz "bloco novo" e você marca "Enviar este mapa", ele vai para esse bloco. Antes podia ir para o bloco do outro mapa igual.
 - W/L, placar, bans, kills, 1º duelo, objetivo e bomb não mudam em nenhuma live.
 
 ### Versão 0.17.50
