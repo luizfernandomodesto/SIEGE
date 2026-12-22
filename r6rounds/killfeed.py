@@ -2012,6 +2012,59 @@ def _net_alone(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, str
             labs[n] = base
 
 
+# (0.17.48) ``_net_other``: a folga dos moldes abaixo da qual o nome é duvidoso; a rede (``Line.net_all``) com outro
+# nome nosso na frente (OTHER_NET), confirmada pela linha nítida de outra tela (OTHER_SHARP) ou com certeza sozinha
+OTHER_MARGIN = 0.15
+OTHER_NET = 0.60
+OTHER_SHARP = 0.80
+
+
+def _net_other(lines_: list[Line], labs: dict[int, tuple], keep: set[int] = frozenset()) -> None:
+    """A linha com um nome nosso lido com folga menor que OTHER_MARGIN, em que a rede lê outro nome nosso no mesmo papel
+    (OTHER_NET ou mais), fica com o nome da rede quando a linha de outra tela, a até LINE_GAP_S, tem esse nome com os
+    dois de acordo (a rede com OTHER_SHARP), ou quando a rede tem OTHER_SHARP nela mesma; e nenhuma outra tela tem o
+    nome de antes assim. Uma morte lida com dois nomes matava dois dos nossos (Tryout 5/5 Labs round 7: a do Kason,
+    "Atom" 0,73 com folga 0,14 na tela 1, e a kill do Atom que fechou o round, 1 minuto depois, não contava).
+
+    No censo das lives de treino (22/12), com as linhas nítidas das outras telas como prova, a rede tinha razão em 122
+    linhas assim e os moldes em 6. Muda ``labs`` no lugar; as linhas de ``keep`` ficam como estão."""
+    idx = sorted(labs, key=lambda n: lines_[n].birth)
+    births = [lines_[n].birth for n in idx]
+    keys = {n: _key_of(*labs[n][:2]) for n in idx}
+
+    def net(n: int, kind: str) -> tuple | None:
+        p = getattr(lines_[n], "net_all", None)
+        if p is None:
+            return None
+        return tuple(p[:len(NAMES)] if kind == "kill" else p[len(NAMES):2 * len(NAMES)])
+
+    out: dict[int, tuple] = {}
+    for n in idx:
+        victim, killer, vq, kq = labs[n]
+        if n in keep or keys[n] is None or (victim is not None and killer is not None):
+            continue
+        kind, who = keys[n]
+        p = net(n, kind)
+        if p is None or (vq if kind == "morte" else kq)[1] >= OTHER_MARGIN:
+            continue
+        new = NAMES[max(range(len(NAMES)), key=lambda i: p[i])]
+        top, second = sorted(p, reverse=True)[:2]
+        if new == who or top < OTHER_NET:
+            continue
+        ln = lines_[n]
+        sharp = set()
+        for m in idx[bisect_left(births, ln.birth - LINE_GAP_S):bisect_right(births, ln.birth + LINE_GAP_S)]:
+            if lines_[m].tile != ln.tile and keys[m] is not None and keys[m][0] == kind:
+                q = net(m, kind)
+                if q is not None and q[NAMES.index(keys[m][1])] >= OTHER_SHARP:
+                    sharp.add(keys[m][1])
+        if who in sharp or not (new in sharp or top >= OTHER_SHARP):
+            continue
+        q = (round(top, 3), round(top - second, 3))
+        out[n] = (new, None, q, kq) if kind == "morte" else (None, new, vq, q)
+    labs.update(out)
+
+
 def _silent(lines_: list[Line], idx: list[int], births: list[float], ln: Line) -> bool:
     """Mais telas que olhavam o feed na hora (uma linha delas vista desde antes até depois) sem
     nenhuma linha nova perto (LINE_GAP_S) do que telas com linha nova: a linha não é nova, é a velha que algumas telas
@@ -2575,6 +2628,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             for n, ln in enumerate(lines_) if ln.seen >= MIN_OBS}
     _alt_outvoted(lines_, labs, owners, set(redo))
     _net_alone(lines_, labs, owners, set(redo))
+    _net_other(lines_, labs, set(redo))
     _net_death(lines_, labs, set(redo))
     # a linha com o rótulo que só a rede deu (``decide``: a kill dela não conta de quem já morreu)
     for n, lab in labs.items():

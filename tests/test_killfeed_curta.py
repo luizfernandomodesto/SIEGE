@@ -136,3 +136,34 @@ def test_a_new_line_in_many_tiles_just_after_the_window_belongs_to_the_round():
     assert _round(base + _edge(BANNER + 1.0, pos=1), result="W").kills == {"Kason": 1}      # a velha achada de novo (LATE)
     # a kill dele já contada pouco antes é a mesma linha
     assert _round(base + _edge(BANNER - 3.0) + _edge(BANNER + 1.0), result="L").kills == {"Kason": 1}
+
+
+def _death(tile, t, who, score, second=None, net=None, p=0.9):
+    """A morte de ``who`` lida pelos moldes com ``score`` (e outro nome logo atrás: ``second`` = (nome, nota)) e a rede
+    lendo ``net`` com ``p``."""
+    names = {who: score}
+    if second:
+        names[second[0]] = second[1]
+    ln = _line(tile, t, victim=names)
+    ln.net_all = _net(victim=net or who, p=p)
+    return ln
+
+
+def _victims(lines_):
+    labs = {n: KF.label(ln, None) for n, ln in enumerate(lines_)}
+    KF._net_other(lines_, labs)
+    return [labs[n][0] for n in range(len(lines_))]
+
+
+def test_the_net_and_another_tile_correct_a_doubtful_name():
+    """(0.17.48) Tryout 5/5 Labs round 7: a morte do Kason, lida "Atom" 0,82 com folga 0,04 numa tela, matava os dois."""
+    doubt = _death(1, 100.0, "Atom", 0.82, ("Kason", 0.78), net="Kason", p=0.66)
+    assert KF.label(doubt, None)[0] == "Atom"
+    assert _victims([doubt, _death(2, 100.0, "Kason", 0.95)]) == ["Kason", "Kason"]
+    assert _victims([doubt]) == ["Atom"]                                             # sem outra tela, 0,66 não basta
+    assert _victims([doubt, _death(2, 102.0, "Kason", 0.95)])[0] == "Atom"           # longe no tempo
+    assert _victims([doubt, _death(2, 100.0, "Kason", 0.95), _death(3, 100.0, "Atom", 0.95)])[0] == "Atom"
+    sure = _death(1, 100.0, "Atom", 0.82, ("Kason", 0.78), net="Kason", p=0.92)
+    assert _victims([sure]) == ["Kason"]
+    # com folga nos moldes, fica o nome deles
+    assert _victims([_death(1, 100.0, "Atom", 0.95, net="Kason", p=0.92)]) == ["Atom"]
