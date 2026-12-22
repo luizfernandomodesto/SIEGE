@@ -12,11 +12,12 @@ from dataclasses import replace
 
 import pytest
 from test_answers import _maps
-from test_oficial import HEADER, WLS, block, link, map_out, reply
+from test_oficial import HEADER, WLS, block, link, map_out, reply, who
 
 from r6rounds import oficial_envio as E
 from r6rounds import oficial_rede
 from r6rounds.job import JobResult
+from r6rounds.oficial import MARKED, PLAYERS
 from r6rounds.report import write_sheet
 from r6rounds.video import VideoSource
 
@@ -273,6 +274,47 @@ def test_a_video_the_sheet_refuses_does_not_hold_the_others(tmp_path, refusal):
     assert [m.plan.rows[0] for m in s.maps[1:]] == [14, 26] and not (tmp_path / "Border" / E.SENT_FILE).exists()
     s.send()                                                  # ele arrumou a lista: o "Tentar de novo" da janela
     assert not s.maps[0].refused and s.maps[0].plan.rows[0] == 38 and s.left == 0 and s.error == ""
+
+
+@pytest.mark.parametrize("refusal", [("valor", 'a lista da célula H14 não tem "?"'),
+                                     ("interno", "a planilha recusou a gravação e nada ficou gravado", True)])
+def test_a_sheet_that_refuses_the_question_mark_gets_everything_else(tmp_path, refusal):
+    """Uma caixinha que só aceita sim ou não: a célula em dúvida fica vazia, e o resto do vídeo vai."""
+    script = FakeScript(shopify())
+    script.refuse = [refusal]
+    nobody = {"obj": None, "unsure": frozenset({"obj"})}
+    grid = map_out(team="SHOPIFY", video="grade", changes={2: nobody, 3: {"kills": None, "died": None}})
+    solo = map_out(team="SHOPIFY", video="tela única")        # (a mesma partida: completa o que a grade não soube)
+    s = sending(script, grid, solo, folder=tmp_path)
+    s.send()
+    assert (s.error, s.left, [m.refused for m in s.maps]) == ("", 0, ["", ""])
+    assert len(s.warnings) == 1 and s.warnings[0].startswith('a planilha não aceitou o "?" nas células em dúvida')
+    assert script.get(14, "Atom Kills") == script.get(16, "Atom Kills") == 2 and script.get(16, "Kason Died") is True
+    assert "?" not in [v for row in script.rows for v in row]
+    assert not any(row[6] == "?" for m in ("grade", "tela única") for row in sent_file(tmp_path / m))
+    # o "?" era a única coisa que faltava: a janela também diz
+    script = FakeScript(shopify())
+    for first in (True, False):
+        script.refuse = [refusal]
+        s = sending(script, grid)
+        s.send()
+        assert (s.error, s.left, s.filled > 0, s.maps[0].refused, len(s.warnings)) == ("", 0, first, "", 1)
+    # recusado também sem o "?", o motivo era outro: o "?" continua valendo para os outros vídeos
+    script = FakeScript(shopify())
+    script.refuse = [("interno", "a planilha recusou a gravação e nada ficou gravado", True)] * 2
+    s = sending(script, map_out(team="SHOPIFY", changes={2: nobody}),
+                map_out("Kafe", team="SHOPIFY", video="live 2", changes={2: nobody}))
+    s.send()
+    assert [bool(m.refused) for m in s.maps] == [True, False] and not s.warnings and not s.error
+    assert (script.get(14, "Map"), script.get(15, "Atom Objetive")) == ("Kafe", "?")
+    # ela aceitando, o "?" fica, e a leitura certa do outro vídeo entra no lugar dele
+    script = FakeScript(shopify())
+    s = sending(script, grid)
+    s.send()
+    assert script.get(15, "Atom Objetive") == script.get(16, "GMZ Kills") == "?" and not s.warnings
+    s = sending(script, solo)
+    s.send()
+    assert s.error == "" and script.get(16, "GMZ Kills") == 1
 
 
 def test_a_refused_replacement_does_not_hold_the_others(tmp_path):
@@ -599,6 +641,186 @@ def test_maps_left_unmarked_keep_waiting(tmp_path):
     assert (s.error, s.waiting) == ("", [0]) and [script.get(n, "Map") for n in (14, 26)] == ["Kafe", ""]
     s.confirm([0])
     assert (s.error, s.waiting) == ("", []) and script.get(26, "Map") == "Border"
+
+
+def boxes(script, row):
+    return [who for who, word in zip(PLAYERS, ("Objetive", "Objetive", "Objetivo", "Objetivo", "Objetivo"), strict=True)
+            if script.get(row, f"{who} {word}") is True]
+
+
+def test_an_objective_marked_in_the_middle_is_never_joined_by_another():
+    """Ele marca a bola laranja na planilha com a janela aberta (ou durante o envio): ninguém mais é marcado no round."""
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, {3: {"Atom Kills": 2}}))
+    s = sending(script, map_out(changes={3: {"obj": who("Atom")}, 5: {"obj": who("GMZ")}}))
+    script.before_write = [lambda: script.put(18, "Spiritz Objetivo", True)]
+    s.send()
+    assert boxes(script, 18) == ["Spiritz"] and not s.error
+    assert {x.what: (x.sheet, x.program) for _, x in s.clashes if x.round == 5} == {MARKED: ("Spiritz", "GMZ")}
+    [asked] = [t for t in s.clashes if t[1].round == 3 and t[1].what == "Objetivo"]
+    script.put(16, "Kason Objetivo", True)
+    s.replace([asked])
+    assert boxes(script, 16) == ["Kason"] and len(s.changed) == 1
+    assert [(x.sheet, x.program) for _, x in s.clashes if x.round == 3 and x.what == MARKED] == [("Kason", "Atom")]
+
+
+def test_two_videos_with_another_objective_mark_only_one_player():
+    kills = {3: {"Atom Kills": 2, "GMZ Kills": 1, "Kason Died": True}}
+    maps = [map_out(video="grade", changes={3: {"obj": who("Kason")}}), map_out(video="tela", changes={3: {"obj": who("Atom")}})]
+    for pick in (slice(None), slice(0, 1), slice(1, 2)):
+        script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, kills))
+        s = sending(script, *maps)
+        s.send()
+        asked = [t for t in s.clashes if t[1].what == "Objetivo"]
+        assert [(x.sheet, x.program) for _, x in asked] == [("ninguém", "Kason"), ("ninguém", "Atom")]
+        s.replace(asked[pick])
+        assert not s.error and len(boxes(script, 16)) == 1
+        # a outra volta dizendo quem está marcado, e fora do "Marcar todas"
+        [x] = [x for _, x in s.clashes if x.round == 3]
+        assert (x.what, x.sheet, {x.program}) == (MARKED, *boxes(script, 16), {"Atom", "Kason"} - set(boxes(script, 16)))
+        s.replace(s.clashes)
+        assert boxes(script, 16) == [x.program] and not s.error
+
+
+NOBODY = dict.fromkeys(PLAYERS, 0)
+
+
+def border(**round_3):
+    """A planilha com o Border do pedido e, se vier, o round 3 (a linha 16) já preenchido por ele."""
+    return FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        3: {name.replace("_", " "): value for name, value in round_3.items()}}))
+
+
+def dead(script, line):
+    return [w for w in PLAYERS if script.get(line, f"{w} Died") is True]
+
+
+def test_a_death_marked_in_the_middle_makes_the_round_his():
+    """Ele começa a preencher o round (uma morte) enquanto o programa grava: as kills viram pergunta."""
+    script = border()
+    script.before_write = [lambda: script.put(16, "Spiritz Died", True)]
+    s = sending(script, map_out())
+    s.send()
+    assert kills_in(script, 16) == NOBODY and dead(script, 16) == ["Spiritz"] and not s.error
+    assert [(x.what, x.sheet, x.program) for _, x in s.clashes] == [
+        ("Kills", "nenhuma", "Atom 2, GMZ 1"), ("Spiritz Died", "morreu", "não morreu"), ("Kason Died", "não morreu", "morreu")]
+
+
+def test_a_write_cut_in_the_middle_finishes_the_round():
+    """O Google corta o script no meio: o que ele deixou pela metade é do programa, que termina o que começou."""
+    kills = {**NOBODY, "Atom": 3, "GMZ": 2}
+    for cut in (1, 2, 3):
+        script = border(Atom_Kills=2, Kason_Kills=3, Kason_Died=True)
+        s = sending(script, map_out(changes={3: {"kills": kills}}))
+        s.send()
+        script.lost = [cut]
+        s.replace(s.clashes)
+        assert (kills_in(script, 16), s.replaced, s.changed, s.clashes, s.error) == (kills, 1, [], [], "")
+    # no preenchimento, a kill de um jogador não faz do round um round dele
+    for cut in range(1, 200, 7):
+        script = border()
+        s = sending(script, map_out(), map_out(video="tela unica"))
+        script.lost = [cut]
+        s.send()
+        assert not s.clashes and not s.error and s.filled == len({
+            (r, c) for r, row in enumerate(script.rows) for c, v in enumerate(row) if v != border().rows[r][c] or v is True})
+        assert all(kills_in(script, n) == {**NOBODY, "Atom": 2, "GMZ": 1} and dead(script, n) == ["Kason"] for n in range(14, 26))
+
+
+def test_a_cut_write_does_not_hide_what_the_other_video_says():
+    script = border()
+    s = sending(script, map_out(), map_out(video="tela unica", changes={1: {"kills": {**NOBODY, "Spiritz": 1}}}))
+    script.lost = [60]
+    s.send()
+    assert kills_in(script, 14) == {**NOBODY, "Atom": 2, "GMZ": 1} and not s.error
+    assert [(i, x.round, x.sheet, x.program) for i, x in s.clashes] == [(1, 1, "Atom 2, GMZ 1", "Spiritz 1")]
+
+
+def test_the_question_is_about_what_he_saw(tmp_path):
+    """A planilha mudou depois da pergunta (uma leitura no meio não a refaz): a troca não mistura as kills dos dois."""
+    for typed in (1, 3):
+        script = border(Atom_Kills=1, GMZ_Kills=1, Kason_Died=True)
+        script.before_write = [lambda: script.put(16, "Spiritz Kills", typed)]     # noqa: B023 - usada já
+        script.refuse = [("valor", "a lista da célula F14 não tem isso")]
+        s = sending(script, map_out())
+        s.send()
+        s.replace(s.clashes)
+        assert kills_in(script, 16)["Spiritz"] == typed and kills_in(script, 16)["Atom"] == 1 and not s.error
+        assert not s.replaced and [x.sheet for _, x in s.clashes] == [f"Atom 1, GMZ 1, Spiritz {typed}"]
+        s.replace(s.clashes)
+        assert kills_in(script, 16) == {"Atom": 2, "GMZ": 1, "Hotancold": "", "Spiritz": 0, "Kason": ""} and not s.error
+
+
+def test_a_yes_to_another_map_does_not_stop_the_replacement():
+    """Ele apagou uma kill entre o envio e o sim de outro mapa: o 0 dela não foi gravado, e a troca sabe disso."""
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS), spare=2)
+    s = sending(script, map_out(), map_out("Kafe", team="ACME", video="live 2"))
+    s.send()
+    script.put(15, "GMZ Kills", "")
+    script.put(15, "Atom Kills", 3)
+    s.confirm([1])
+    assert [(i, x.sheet, x.program) for i, x in s.clashes] == [(0, "Atom 3", "Atom 2, GMZ 1")]
+    s.replace(s.clashes)
+    assert (s.error, s.replaced, s.changed) == ("", 1, []) and kills_in(script, 15) == {**NOBODY, "Atom": 2, "GMZ": 1}
+
+
+def test_the_other_video_is_compared_again_after_a_replacement():
+    """O segundo vídeo sabe que não viu todas as kills: depois da troca pelo primeiro, ele só acrescenta."""
+    script = border(Kason_Died=True)
+    s = sending(script, map_out(video="grade", changes={3: {"kills": {**NOBODY, "Atom": 1, "Kason": 2}}}),
+                map_out(video="tela", changes={3: {"kills": {**NOBODY, "Hotancold": 1}, "doubt": "faltam 4 kills"}}))
+    s.send()
+    s.replace([t for t in s.clashes if t[0] == 0])
+    assert [(x.sheet, x.program) for _, x in s.clashes] == [("Atom 1, Kason 2", "Atom 1, Hotancold 1, Kason 2")]
+    s.replace(s.clashes)
+    assert kills_in(script, 16) == {**NOBODY, "Atom": 1, "Hotancold": 1, "Kason": 2} and not s.clashes and not s.error
+
+
+def test_the_opening_of_the_other_video_never_mixes_the_pair():
+    """OPK/OPD e Nome são um par: um vídeo troca só o OPK, o outro só o nome."""
+    script = border(OPK_OR_OPD="OPK", Nome="Atom", Atom_Kills=2, GMZ_Kills=1, Kason_Died=True)
+    s = sending(script, map_out(video="grade", changes={3: {"op": ("OPD", "Atom")}}),
+                map_out(video="tela", changes={3: {"op": ("OPK", "Gomez")}}))
+    s.send()
+    s.replace(s.clashes)
+    assert (script.get(16, "OPK OR OPD"), script.get(16, "Nome")) == ("OPD", "Atom")
+    assert [(x.sheet, x.program) for _, x in s.clashes] == [("OPD Atom", "OPK Gomez")] and s.changed == s.clashes
+    s.replace(s.clashes)
+    assert (script.get(16, "OPK OR OPD"), script.get(16, "Nome")) == ("OPK", "Gomez") and not s.clashes
+
+
+def test_two_videos_that_do_not_know_the_planter_agree():
+    """Um diz que ninguém plantou, o outro viu o plant sem saber de quem (ou nem leu): o segundo envio não muda nada."""
+    nobody, seen, unread = {}, {"obj": None, "unsure": frozenset({"obj"})}, {"obj": None}
+    for one, two, mark in ((nobody, seen, "?"), (seen, nobody, "?"), (nobody, unread, False), (unread, nobody, False),
+                           (seen, {"obj": who("Atom")}, True), ({"obj": who("Atom")}, seen, True)):
+        script = border()
+        maps = [map_out(video="grade", changes={3: one}), map_out(video="tela", changes={3: two})]
+        s = sending(script, *maps)
+        s.send()
+        assert script.get(16, "Atom Objetive") == mark and not s.clashes and not s.error
+        writes = script.log.count("gravar")
+        sending(script, *maps).send()
+        assert script.log.count("gravar") == writes
+
+
+def test_lost_replies_in_a_row_count_once(tmp_path):
+    script = border(Atom_Kills=1, GMZ_Kills=1, Kason_Died=True)
+    script.lost = ["nada", "gravou"]
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    lines = sent_file(tmp_path / "live")
+    assert not s.error and s.filled == len(lines) == len({(x[1], x[4]) for x in lines})
+    script.lost = ["nada", "gravou"]
+    s.replace(s.clashes)
+    assert (s.replaced, s.clashes, s.error) == (1, [], "") and len(sent_file(tmp_path / "live")) == len(lines) + 1
+
+
+def test_what_the_other_video_filled_is_not_missing():
+    script = border()
+    script.refuse = [("valor", "a lista da célula F14 não tem isso")]
+    s = sending(script, map_out(video="grade"), map_out(video="tela unica", changes={3: {"kills": {**NOBODY, "Atom": 2}}}))
+    s.send()
+    assert s.maps[0].refused and s.maps[1].filled and s.left == 0
 
 
 def test_only_the_last_notice_of_the_script_stays(tmp_path):

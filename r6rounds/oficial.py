@@ -70,6 +70,10 @@ _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spi
 # adversário saiu do jogo em 1:53:59", com 4 kills: ele pode ter morrido antes de sair, numa kill que o programa não viu
 _MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo|adversário saiu do jogo")
 TEAM_KILLS = 5                           # nenhum round tem mais kills nossas que isso (``killfeed.ROUND_KILLS``)
+# O programa sabe que não sabe: falta kill na conta do round (nos 9 com gabarito, os kills estavam mesmo errados). "O TAB
+# consertou" e "um adversário saiu do jogo" são só informação
+_UNSURE_RE = re.compile(r"\bfaltam? \d|perdido por eliminação com \d|o máximo é \d")
+UNSURE = "?"                             # o que vai para a célula na dúvida, para ele achar e conferir (analista, 22/12)
 MARKED = "Objetivo já marcado"           # a sobreposição do Objetivo que ele já marcou: o "Marcar todas" não a marca
 _KEY_FIELDS = ("team", "map", "date")                 # os que valem para o bloco todo
 _ROUND_FIELDS = ("map", "date", "side", "result", "op_kind", "op_name")
@@ -99,6 +103,8 @@ class RoundOut:
     in_video: bool = True                    # False = NOT IN THE VOD
     doubt: str = ""                          # a coluna "Conferir kills": a conta dos kills não fecha
     bomb: str = ""                           # "(Border) Armory", como na lista da coluna Bomb; "" = não lida
+    # o que o programa viu e não sabe qual é ("result", "bomb", "kills", "obj"): vai "?" para a planilha
+    unsure: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -213,13 +219,17 @@ def _round_out(row, url: str, position: int) -> RoundOut:
     opening = opening_value(row.op_name, row.op_kind)          # (Nome, OPK/OPD), só o que é um duelo
     objective = row_objective(row)
     obj = None
-    if objective is not None and not (objective and objective[0] is None):
+    nobody = bool(objective) and objective[0] is None          # (plantaram ou desativaram, sem saber quem)
+    if objective is not None and not nobody:
         obj = {who: bool(objective) and who == objective[0] for who in PLAYERS}
+    bomb = getattr(row, "bomb", "") or ""
+    unsure = frozenset(what for what, doubtful in (("result", row.result == UNSURE), ("bomb", bomb == UNSURE),
+                                                   ("kills", _UNSURE_RE.search(doubt)), ("obj", nobody)) if doubtful)
     return RoundOut(row.round if row.round is not None else position,
                     row.result if row.result in ("W", "L") else "",
                     row.side if row.side in ("Ataque", "Defesa") else "", url,
                     (opening[1], opening[0]) if opening else None, kills, died, obj,
-                    NOT_IN_VOD not in (row.note or ""), doubt, bomb=_bomb(getattr(row, "bomb", ""), row.map))
+                    NOT_IN_VOD not in (row.note or ""), doubt, bomb=_bomb(bomb, row.map), unsure=unsure)
 
 
 def _bomb(value: str, name: str) -> str:
@@ -279,6 +289,7 @@ class MapPlan:
     notes: list[str] = field(default_factory=list)
     confirm: str = ""                        # o motivo da dúvida: só grava se ele disser sim
     agreed: str = ""                         # a dúvida a que ele já disse sim
+    check: set[int] = field(default_factory=set)       # as linhas em que o programa não mexeu nem perguntou, para ele conferir
 
 
 def titles(cells) -> dict[int, str]:
@@ -302,6 +313,11 @@ def _has(value) -> bool:
     if value is None or value is False:
         return False
     return not isinstance(value, str) or value.strip().upper() not in ("", "FALSE", "FALSO")
+
+
+def _asked(value) -> bool:
+    """O "?" que o programa (ou ele) pôs: ninguém sabe ainda."""
+    return isinstance(value, str) and value.strip() == UNSURE
 
 
 def _ticked(value) -> bool:
@@ -438,7 +454,11 @@ def _common(values: list[str], key) -> tuple[str, bool]:
 
 class Sheet:
     """A leitura da aba (a resposta "ler" do script), com os valores com tipo: data "AAAA-MM-DD",
-    caixinha True/False, número, texto e "" no vazio. Não muda: ``apply`` devolve outra."""
+    caixinha True/False, número, texto e "" no vazio. Não muda: ``apply`` devolve outra.
+
+    ``ours``: as células (linha, coluna) que este envio gravou numa gravação cortada no meio: não são dele."""
+
+    ours: frozenset = frozenset()
 
     def __init__(self, header: list, rows: list[list], first: int = 2, max_row: int | None = None, formulas=()):
         self.header = ["" if h is None else str(h) for h in header]
@@ -637,7 +657,40 @@ def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None, around=()) -> list
     Gravar primeiro os ``fills`` e depois as sobreposições marcadas: o ``before`` delas já conta com os
     ``fills``. ``SheetProblem`` se nenhum mapa coube na planilha; se só alguns não couberam, eles saem
     como "fora"."""
-    return _Planner(sheet, list(maps), set(yes), hold, around).run()
+    return _Planner(sheet, _with_other_video(list(maps)), set(yes), hold, around).run()
+
+
+def _with_other_video(maps: list[MapOut]) -> list[MapOut]:
+    """O Objetivo que nenhum dos vídeos da mesma partida sabe de quem é. "Ninguém plantou" não deixa nada na planilha: sem
+    isto, um vídeo limparia o "?" do outro a cada envio. O nome que um sabe serve para o que não sabe. Sem nome, o que viu o
+    plant vale mais que o "ninguém" do outro ("?"), e o "ninguém" vale mais que o que não leu."""
+    out = list(maps)
+    for i, m in enumerate(maps):
+        others = [o for o in maps if o is not m and _other_video_of(m, o)]
+        rounds = []
+        for r in m.rounds if others else ():
+            told = [x for o in others for x in o.rounds if x.round == r.round and x.in_video and r.in_video]
+            named = [x.obj for x in (r, *told) if any((x.obj or {}).values())]
+            if named:
+                r = replace(r, obj=named[0], unsure=r.unsure - {"obj"}) if r.obj is None else r
+            elif any("obj" in x.unsure for x in (r, *told)):
+                r = replace(r, obj=None, unsure=r.unsure | {"obj"})
+            elif r.obj is None:
+                r = replace(r, obj=next((x.obj for x in told if x.obj is not None), None))
+            rounds.append(r)
+        if others:
+            out[i] = replace(m, rounds=tuple(rounds))
+    return out
+
+
+def _other_video_of(m: MapOut, o: MapOut) -> bool:
+    """Os dois mapas são a mesma partida, em dois vídeos? O mesmo nome, o mesmo dia (ou o vizinho) e os mesmos W/L."""
+    if m.map != o.map or m.video == o.video or not m.date or not o.date:
+        return False
+    theirs = {r.round: r.result for r in o.rounds}
+    pairs = [(r.result, theirs.get(r.round)) for r in m.rounds if r.result and theirs.get(r.round)]
+    return (abs((dt.date.fromisoformat(m.date) - dt.date.fromisoformat(o.date)).days) <= 1 and len(pairs) >= 3
+            and sum(a != b for a, b in pairs) <= 1)
 
 
 class _Planner:
@@ -1126,7 +1179,7 @@ class _Writer:
 
     def write(self) -> None:
         start = self.p.rows[0]
-        rounds = {r.round: r for r in self.p.out.rounds}
+        rounds = {r.round: _with_unread(r, self.p.out.rounds) for r in self.p.out.rounds}
         for n in range(1, BLOCK + 1):
             row, r = start + n - 1, rounds.get(n)
             held = next((_text(v) for f in _ROUND_FIELDS if _placeholder(v := self.sheet.get(row, f))), "")
@@ -1176,30 +1229,37 @@ class _Writer:
     # ---------------------------------------------------------------- um round
 
     def _round(self, row: int, r: RoundOut) -> None:
+        with_kills = self._with_kills(row, r)    # (antes de o programa preencher)
         self._simple(row, r, "side", "Lado", r.side)
-        self._simple(row, r, "result", "W/L", r.result)
+        self._simple(row, r, "result", "W/L", r.result, mark=not with_kills)
         if not r.in_video:
             return                               # jogado antes da gravação: só o W/L e o lado, que vêm do placar
-        if r.bomb or r.side == "Defesa":         # (no ataque ela só aparece quando o time a acha: o vazio é o normal)
-            self._simple(row, r, "bomb", "Bomb", r.bomb)
+        if r.bomb or r.side == "Defesa" or "bomb" in r.unsure:       # (no ataque só aparece quando o time a acha)
+            self._simple(row, r, "bomb", "Bomb", r.bomb, mark=not with_kills)
         self._url(row, r)
         before = len(self.p.fills) + len(self.p.clashes)
-        with_kills = self._with_kills(row)       # (antes de o programa preencher)
         self._opening(row, r)
         kept = self._kills(row, r, with_kills)
         self._objective(row, r, with_kills)
         if r.doubt and (kept or len(self.p.fills) + len(self.p.clashes) > before):
+            marked = "kills" in r.unsure and not with_kills and _kills_read(r)
             self.p.notes.append(f"round {r.round}: {r.doubt}"
-                                + ("; o que a planilha tem a mais ficou como está" if kept else ""))
+                                + ("; o que a planilha tem a mais ficou como está" if kept else "")
+                                + (f'; pus "?" nas kills (o programa leu {_kills_text(r.kills)}): confira no vídeo'
+                                   if marked else ""))
 
-    def _simple(self, row: int, r: RoundOut, name: str, what: str, ours: str) -> None:
-        """W/L, lado e bomb: vazio preenche; diferente, sem contar maiúsculas, é sobreposição."""
+    def _simple(self, row: int, r: RoundOut, name: str, what: str, ours: str, mark: bool = False) -> None:
+        """W/L, lado e bomb: vazio (ou "?") preenche; diferente, sem contar maiúsculas, é sobreposição. ``mark``: na
+        dúvida, põe "?" na célula vazia."""
         value = self.sheet.get(row, name)
         if not ours:
             if not _has(value):
-                self.unread.setdefault(what, []).append(r.round)
+                unsure = mark and name in r.unsure
+                self.unread.setdefault(what + UNSURE if unsure else what, []).append(r.round)
+                if unsure:
+                    self._fill(row, name, UNSURE)
             return
-        if not _has(value):
+        if not _has(value) or _asked(value):
             self._fill(row, name, ours)
         elif (_letter(value) or _plain(_text(value))) != (ours if name == "result" else _plain(ours)):
             self._clash(r, what, _text(value), ours, [self._cell(row, name, ours)])
@@ -1256,45 +1316,69 @@ class _Writer:
                 self._fill(row, "op_name", r.op[1])
             return
         theirs = f"{_text(kind) or '(sem OPK/OPD)'} {_text(name) or '(sem nome)'}"
-        cells = ([] if same_kind else [self._cell(row, "op_kind", r.op[0])]) + (
-            [] if same_name else [self._cell(row, "op_name", r.op[1])])
-        self._clash(r, "Primeiro duelo", theirs, " ".join(r.op), cells)
+        pair = [(self._cell(row, "op_kind", kind if same_kind else r.op[0]), same_kind),
+                (self._cell(row, "op_name", name if same_name else r.op[1]), same_name)]
+        self._clash(r, "Primeiro duelo", theirs, " ".join(r.op), [c for c, same in pair if not same],
+                    same=tuple(c for c, same in pair if same))
 
-    def _with_kills(self, row: int) -> bool:
-        """Os kills do round já foram preenchidos? Só com 0 e sem nenhuma morte, o round está vazio: é o programa que o
-        preenche (analista, 22/12)."""
-        cells = [self.sheet.get(row, f"{what}:{who}") for what in ("kills", "died") for who in PLAYERS]
-        return any(_has(v) and not _same_value(v, 0) for v in cells)
+    def _with_kills(self, row: int, r: RoundOut) -> bool:
+        """Os kills do round já foram preenchidos? Só com 0 (ou "?") e sem nenhuma morte, o round está vazio: é o programa
+        que o preenche (analista, 22/12). O que uma gravação cortada no meio deixou dele não conta."""
+        wanted = {f"kills:{who}": (r.kills or {}).get(who, 0) for who in PLAYERS} | {
+            f"died:{who}": bool((r.died or {}).get(who)) for who in PLAYERS}
+        return any(_has(v) and not _same_value(v, 0) and not _asked(v) and not _placeholder(v)
+                   and not ((row, self.sheet.columns[name]) in self.sheet.ours and _same_value(v, ours))
+                   for name, ours in wanted.items() for v in [self.sheet.get(row, name)])
+
+    def _kills_locked(self, row: int, r: RoundOut) -> bool:
+        """Uma das kills do round é uma fórmula? Então nenhuma kill nem morte dele é gravada: pela metade, o round ficaria
+        com 0 para quem matou."""
+        locked = [who for who in PLAYERS if self.sheet.locked(row, self.sheet.columns[f"kills:{who}"])]
+        if locked:
+            self.locked.update({self._cell(row, f"kills:{who}", 0).column: None for who in locked})
+            self.unread.setdefault("kills=", []).append(r.round)
+        return bool(locked)
 
     def _kills(self, row: int, r: RoundOut, with_kills: bool) -> bool:
         """Kills e mortes. Quem não matou leva 0 (pedido do analista, 22/12), também no round que ele preencheu e deixou
         em branco. As kills de um round são uma pergunta só: trocar a de um jogador sem a do outro deixaria o round com
         kills demais. No round em que o programa sabe que não viu todos os kills, ter menos do que a planilha não quer
-        dizer nada: isso não vira sobreposição (e o resultado é True)."""
-        blank = self._zeros(row) if with_kills else {}
+        dizer nada: isso não vira sobreposição (e o resultado é True). Nesse round, se ele ainda não o preencheu, as 5
+        kills ficam com "?", para ele conferir."""
+        if self._kills_locked(row, r):
+            return False
+        zeros = self._zeros(row) if with_kills else []
+        self.p.fills += zeros
+        blank = {c.col: 0 for c in zeros}
+        unsure = "kills" in r.unsure
+        marks = self._free([self._cell(row, f"kills:{who}", UNSURE) for who in PLAYERS]) if unsure and not with_kills else []
+        self.p.fills += marks
         if not _kills_read(r):
-            if not with_kills:
-                self.unread.setdefault("kills", []).append(r.round)
+            if not with_kills and (marks or not unsure):
+                self.unread.setdefault("kills?" if marks else "kills", []).append(r.round)
             return False
         missing, kept = with_kills and _MISSING_RE.search(r.doubt) is not None, False
         ours = {who: r.kills.get(who, 0) for who in PLAYERS}
         theirs = {who: _whole(v) if _has(v := self.sheet.get(row, f"kills:{who}")) else 0 for who in PLAYERS}
-        if missing:
-            more = {who for who in PLAYERS if not ours[who] or (theirs[who] or 0) > ours[who]}
-            kept = any(theirs[who] != ours[who] for who in more)
-            ours |= {who: theirs[who] for who in more}
+        if missing:                              # (o "?" não diz que alguém matou)
+            his = {who: 0 if _asked(self.sheet.get(row, f"kills:{who}")) else n for who, n in theirs.items()}
+            more = {who for who in PLAYERS if not ours[who] or (his[who] or 0) > ours[who]}
+            kept = any(his[who] != ours[who] for who in more)
+            ours |= {who: his[who] for who in more}
         cells = [replace(c, before=blank.get(c.col, c.before)) for c in self._kill_cells(row, ours)]
         changed = [c for c in cells if not _same_value(c.before, c.after)]
-        if len(self._free(changed)) < len(changed):
-            pass                                               # (uma das colunas é uma fórmula: nada pela metade)
+        if unsure and (not with_kills or any(_asked(c.before) for c in cells)):
+            pass                                               # (o "?" já está lá: ele é que vai conferir)
         elif not with_kills:
             self.p.fills += changed
         elif theirs != ours and sum(n or 0 for n in ours.values()) > TEAM_KILLS:
+            self.p.check.add(row)
             self.p.notes.append(f"round {r.round}: o programa tem kills que a planilha não tem, mas com elas o time "
                                 f"passaria de {TEAM_KILLS} no round ({_kills_text(ours)}): não mexi, confira no vídeo")
         elif theirs != ours:
             shown = {who: _text(self.sheet.get(row, f"kills:{who}")) if n is None else n for who, n in theirs.items()}
-            self._clash(r, "Kills", _kills_text(shown), _kills_text(ours), changed, r.doubt,
+            self._clash(r, "Kills", UNSURE if {*shown.values()} == {UNSURE} else _kills_text(shown), _kills_text(ours),
+                        changed, r.doubt,
                         same=tuple(c for c in cells if c not in changed))
         for who in PLAYERS:
             for cell, was, now in self._died_cell(row, bool((r.died or {}).get(who)), who):
@@ -1306,16 +1390,13 @@ class _Writer:
                     self._clash(r, f"{who} Died", was, now, [cell], r.doubt)
         return kept
 
-    def _zeros(self, row: int) -> dict[int, int]:
-        """O round em que ele já pôs alguma kill ou alguma morte: quem ficou em branco não matou ninguém, e ganha o 0.
-        Devolve {coluna: 0} das preenchidas."""
+    def _zeros(self, row: int) -> list[Cell]:
+        """O round em que ele já pôs alguma kill ou alguma morte: quem ficou em branco não matou ninguém, e ganha o 0."""
         if not any((_whole(self.sheet.get(row, f"kills:{who}")) or 0) > 0 or _ticked(self.sheet.get(row, f"died:{who}"))
                    for who in PLAYERS):
-            return {}
-        zeros = self._free([self._cell(row, f"kills:{who}", 0) for who in PLAYERS
-                            if not _has(self.sheet.get(row, f"kills:{who}"))])
-        self.p.fills += zeros
-        return {c.col: 0 for c in zeros}
+            return []
+        return self._free([self._cell(row, f"kills:{who}", 0) for who in PLAYERS
+                           if not _has(self.sheet.get(row, f"kills:{who}"))])
 
     def _kill_cells(self, row: int, kills: dict[str, int | None]) -> list[Cell]:
         """As células das kills dos cinco, com o 0 de quem não matou (None: fica como está)."""
@@ -1333,31 +1414,49 @@ class _Writer:
         return [(self._cell(row, f"died:{who}", died), _text(value) if odd else words[_ticked(value)], words[died])]
 
     def _objective(self, row: int, r: RoundOut, with_kills: bool) -> None:
-        theirs = [who for who in PLAYERS if _has(self.sheet.get(row, f"obj:{who}"))]
+        """O Objetivo de um round é um só: a sobreposição leva em ``same`` as caixinhas dos outros, para dois vídeos da
+        mesma partida não marcarem dois jogadores."""
+        values = {who: self.sheet.get(row, f"obj:{who}") for who in PLAYERS}
+        asked = {who for who in PLAYERS if _asked(values[who]) or _placeholder(values[who])}
+        theirs = [who for who in PLAYERS if _has(values[who]) and who not in asked]
         if r.obj is None:
-            if not theirs:
-                self.unread.setdefault("Objetivo", []).append(r.round)
+            unsure = "obj" in r.unsure and not with_kills
+            if not theirs and not asked:
+                self.unread.setdefault("Objetivo?" if unsure else "Objetivo", []).append(r.round)
+                if unsure:
+                    self.p.fills += self._free([self._cell(row, f"obj:{who}", UNSURE) for who in PLAYERS])
             return
         ours = [who for who in PLAYERS if r.obj.get(who)]
         if theirs and not ours:                  # (as bolas laranjas, que ele conferiu no vídeo: não há o que trocar)
             self.unread.setdefault("Objetivo dele", []).append(r.round)
             return
-        cells = [self._cell(row, f"obj:{who}", who in ours) for who in PLAYERS if (who in ours) != (who in theirs)]
+        cells = [self._cell(row, f"obj:{who}", who in ours) for who in PLAYERS
+                 if (who in ours) != (who in theirs) or who in asked]
         if not cells:
             return
-        if not theirs and not with_kills:
+        if not theirs and not with_kills or theirs == ours:    # (o mesmo nome: só limpa o "?" dos outros)
             self.p.fills += self._free(cells)
             return
-        self._clash(r, MARKED if theirs else "Objetivo", ", ".join(theirs) or "ninguém", ", ".join(ours), cells)
+        self._clash(r, MARKED if theirs else "Objetivo", ", ".join(theirs) or (UNSURE if asked else "ninguém"),
+                    ", ".join(ours) or "ninguém", cells, same=self._other_boxes(row, cells))
+
+    def _other_boxes(self, row: int, cells: list[Cell]) -> tuple[Cell, ...]:
+        """As caixinhas do Objetivo do round que não estão em ``cells``, como estão na planilha."""
+        mine = {c.col for c in cells}
+        return tuple(c for who in PLAYERS for c in [self._cell(row, f"obj:{who}", self.sheet.get(row, f"obj:{who}"))]
+                     if c.col not in mine)
 
     def _whole_round(self, row: int, r: RoundOut, held: str) -> None:
         """Linha "Not Played" ou "Not in the VOD" de um round que o programa tem: uma sobreposição só, com as
-        células do round todo (o Strat e o Tier ficam como estão)."""
+        células do round todo (o Strat e o Tier ficam como estão). As kills e as mortes que ele pôs só mudam se o
+        programa as leu, e o Objetivo que ele marcou é outra pergunta."""
         if not r.in_video and _plain(held).startswith("notin"):
             return                               # os dois dizem que o round não está no vídeo
         wanted = dict(self.keys, side=r.side, result=r.result)
         op = r.op if r.in_video and r.op else ("", "")
         wanted.update(op_kind=op[0], op_name=op[1], url=r.url if r.in_video else "", bomb=r.bomb if r.in_video else "")
+        if r.in_video:
+            wanted.update({name: UNSURE for name in ("result", "bomb") if name in r.unsure})
         cells = []
         for name, after in wanted.items():
             value = self.sheet.get(row, name)
@@ -1367,24 +1466,36 @@ class _Writer:
             elif _placeholder(value):
                 cells.append(self._cell(row, name, ""))
         words = [r.result or "W/L não lido", r.side, " ".join(op).strip()]
-        same = []
-        if r.in_video and r.kills is not None:
-            died, read = r.died or {}, _kills_read(r)
-            kills = self._kill_cells(row, {who: r.kills.get(who, 0) if read else "" for who in PLAYERS})
+        same, read, unsure = [], _kills_read(r), "kills" in r.unsure
+        if not r.in_video or self._kills_locked(row, r):
+            pass
+        elif self._with_kills(row, r) and (unsure or not read):
+            cells += self._zeros(row)
+        else:
+            died = r.died or {} if read else {}
+            kills = self._kill_cells(row, {who: UNSURE if unsure else r.kills.get(who, 0) if read else "" for who in PLAYERS})
             same = [c for c in kills if _same_value(c.before, c.after)]
             cells += [c for c in kills if c not in same]
             cells += [c for who in PLAYERS for c, *_ in self._died_cell(row, bool(died.get(who)), who)]
-            words.append(_kills_text(r.kills) if read else "kills não lidos")
-        if r.in_video and any((r.obj or {}).values()):         # (sem ninguém do programa, o que ele marcou fica)
-            for who in PLAYERS:
-                if _ticked(self.sheet.get(row, f"obj:{who}")) != bool(r.obj.get(who)):
-                    cells.append(self._cell(row, f"obj:{who}", bool(r.obj.get(who))))
+            words.append('kills "?"' if "kills" in r.unsure else _kills_text(r.kills) if read else "kills não lidos")
+        boxes = {who: self.sheet.get(row, f"obj:{who}") for who in PLAYERS}
+        if r.in_video and any(map(_ticked, boxes.values())):
+            self._objective(row, r, True)
+        elif r.in_video:
+            for who, value in boxes.items():
+                after = UNSURE if "obj" in r.unsure else bool((r.obj or {}).get(who))
+                if _has(value) or _has(after):
+                    cells.append(self._cell(row, f"obj:{who}", after))
         self._clash(r, "Round inteiro", held, "; ".join(w for w in words if w), cells,
                     "troca o round todo; o Strat e o Tier ficam como estão", same=tuple(same))
 
     def _note_unread(self) -> None:
         """O que o programa não leu e a planilha também não tem: nunca é preenchido, só avisado."""
-        texts = {"W/L": "W/L {} não lido", "Lado": "lado {} não lido", "Bomb": "Bomb {} não lida",
+        texts = {"W/L?": 'pus "?" no W/L {}: confira no vídeo', "Bomb?": 'pus "?" na Bomb {}: confira no vídeo',
+                 "kills?": 'pus "?" nas kills {}, que não foram lidas: confira no vídeo',
+                 "kills=": "kills e mortes {} ficaram como estão: uma das kills é uma fórmula",
+                 "Objetivo?": 'pus "?" no Objetivo {} (não lido, ou visto sem saber de quem): confira no vídeo',
+                 "W/L": "W/L {} não lido", "Lado": "lado {} não lido", "Bomb": "Bomb {} não lida",
                  "Round URL": "sem o link do começo {}",
                  "primeiro duelo": "primeiro duelo {} não lido", "kills": "kills {} não lidos",
                  "Objetivo": "Objetivo {} não lido, ou visto sem saber de quem",
@@ -1399,6 +1510,17 @@ def _kills_read(r: RoundOut) -> bool:
     return r.kills is not None and any((*r.kills.values(), *(r.died or {}).values()))
 
 
+def _with_unread(r: RoundOut, rounds: tuple[RoundOut, ...]) -> RoundOut:
+    """O round do vídeo com o que o programa devia ter lido e não leu entre as dúvidas dele: os kills, o Objetivo ou a
+    bomb da defesa, quando outro round do mapa os tem (sem nenhum, a pasta é de uma versão que não os lia)."""
+    if not r.in_video:
+        return replace(r, unsure=frozenset())
+    unread = {"kills": not _kills_read(r) and any(map(_kills_read, rounds)),
+              "obj": r.obj is None and any(o.obj is not None for o in rounds),
+              "bomb": not r.bomb and r.side == "Defesa" and any(o.bomb for o in rounds)}
+    return replace(r, unsure=r.unsure | {what for what, missing in unread.items() if missing})
+
+
 def _kills_text(kills: dict) -> str:
     """"Atom 1, GMZ 2": quem matou, na ordem das colunas."""
     return ", ".join(f"{who} {n}" for who, n in kills.items() if n) or "nenhuma"
@@ -1407,7 +1529,7 @@ def _kills_text(kills: dict) -> str:
 def _check_cells(sheet, p: MapPlan, allowed: set[int]) -> None:
     """A última conferência do plano: só colunas permitidas, só linhas do bloco, nenhuma célula duas vezes (a não ser a
     que é preenchida e depois perguntada) e o preenchimento automático só em célula vazia (o 0 do round sem kill e sem
-    morte também é vazio). Um erro aqui é do programa: nada é gravado."""
+    morte e o "?" também são vazio). Um erro aqui é do programa: nada é gravado."""
     asked = [c for clash in p.clashes for c in clash.cells]
     filled = {(c.row, c.col): c.after for c in p.fills}
     cells = [(c, sheet.cell(c.row, c.col)) for c in p.fills] + [
@@ -1418,5 +1540,5 @@ def _check_cells(sheet, p: MapPlan, allowed: set[int]) -> None:
            or (isinstance(c.after, str) and (len(c.after) > MAX_TEXT or c.after[:1] in tuple("=+-@")
                                             and c.after != "-"))]
     twice = len(filled) < len(p.fills) or len({(c.row, c.col) for c in asked}) < len(asked)
-    if bad or twice or any(_has(c.before) and not _same_value(c.before, 0) for c in p.fills):
+    if bad or twice or any(_has(c.before) and not _same_value(c.before, 0) and not _asked(c.before) for c in p.fills):
         raise SheetProblem(f"erro do programa no plano de {p.label}: nada foi gravado")

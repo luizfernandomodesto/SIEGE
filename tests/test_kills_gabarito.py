@@ -9,8 +9,8 @@ from test_answers import _maps
 from test_links import _xlsx
 
 from r6rounds import killfeed as KF
-from r6rounds.answers import (HIT, MISS, UNSURE, WARN, AnswerKey, compare, load_kill_keys, objective_marks,
-                              read_answer_file)
+from r6rounds.answers import (HIT, MISS, UNSURE, WARN, AnswerKey, _kill_keys_from, compare, load_kill_keys,
+                              objective_marks, read_answer_file, read_tables)
 from r6rounds.video import VideoSource
 
 PLAYERS = (("Atom", "Atom", "Atom"), ("GMZ", "GMZ", "Gomez"), ("Hotancold", "Hot", "Hot"),
@@ -87,6 +87,22 @@ def test_reads_the_kills_tab(tmp_path):
     assert bank.rounds[3].opening is None and bank.rounds[3].kills is None
     # mapa só com o primeiro duelo: os kills não entram (as caixinhas estão só desmarcadas)
     assert chalet.rounds[1].kills is None and chalet.rounds[2].opening == ("Kason", "OPK")
+
+
+def test_a_question_mark_is_not_an_answer(tmp_path):
+    """O botão "Enviar para a oficial" põe "?" no que o programa não soube: até o analista conferir, aquele round não tem
+    kills nem Objetivo para comparar, e os outros continuam."""
+    _kill_sheet(tmp_path / "kills.xlsx", objective={2: {"GMZ"}})
+    table = [[*row, *[""] * 40] for row in read_tables(tmp_path / "kills.xlsx")[0]]
+    kills, boxes = [8 + 5 * i for i in range(5)], [12 + 5 * i for i in range(5)]
+    first, second = (next(r for r in table if r[2] == n and r[4] == "Bank") for n in ("1.0", "2.0"))
+    first[kills[0]] = first[boxes[0]] = "?"                    # (uma só já basta: a conta do round não se sabe)
+    for col in boxes[2:]:
+        second[col] = "?"
+    bank = _kill_keys_from([table])[0]
+    assert bank.rounds[1].kills is None and bank.rounds[1].objective is None
+    assert bank.rounds[1].opening == ("Spiritz", "OPK")
+    assert bank.rounds[2].kills["Atom"] == 1 and bank.rounds[2].objective == {"GMZ"}      # (o nome marcado vale)
 
 
 def _bank_and_chalet():

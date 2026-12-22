@@ -166,10 +166,15 @@ def headline(s: Sending) -> str:
     outside = sum(m.outside for m in s.maps)
     if outside:
         parts.append(f"{count(outside, 'mapa não foi', 'mapas não foram')} para a planilha.")
+    check = sum(m.to_check for m in s.maps)
     if not parts and not s.error:
         if not s.maps:
             return "Não há nenhum mapa para enviar."
-        parts.append("Tudo o que o programa leu já está na planilha.")
+        parts.append("Nada a preencher." if check else "Tudo o que o programa leu já está na planilha.")
+    if check:
+        parts.append(f"{count(check, 'round', 'rounds')} para você conferir no vídeo: "
+                     + ('a planilha está com "?" no que o programa não soube.' if any(m.asked for m in s.maps) else
+                        "o motivo está embaixo."))
     if any(m.plan is not None and m.plan.rows for m in s.maps):
         parts.append(target_of(s).left)
     return "\n".join(parts)
@@ -209,7 +214,9 @@ def map_text(m) -> str:
     if m.left:
         done.append(f"{count(len(m.left), 'célula', 'células')} por preencher")
     if not done:
-        done.append("nenhuma célula vazia para preencher" if m.clashes else "já estava tudo na planilha")
+        done.append("nenhuma célula vazia para preencher" if m.clashes or m.to_check else "já estava tudo na planilha")
+    if m.to_check:
+        done.append(f"{count(m.to_check, 'round', 'rounds')} para conferir")
     return text + ", ".join(done)
 
 
@@ -569,7 +576,7 @@ class SendWindow(_Window):
     inteira para a Homepage começa com ele escolhendo os mapas (``choose``)."""
 
     def __init__(self, panel: OficialPanel, key, name: str, load, folder: bool, target: Target = TO_DADOS, only=None):
-        super().__init__(panel, target.title, 1040, 300, (760, 260))
+        super().__init__(panel, target.title, 1180, 300, (760, 260))
         self.target, self.only = target, only
         self.choose = folder and target.tab.homepage
         self.height = 0                                    # a que ``_fit`` pôs por último
@@ -636,11 +643,12 @@ class SendWindow(_Window):
         self.table_box = ttk.LabelFrame(self.box, text="Já estava preenchido com outra coisa", padding=(8, 6))
         self.table_box.columnconfigure(0, weight=1)
         self.table_box.rowconfigure(0, weight=1)
-        columns = (("round", "Round", 55), ("what", "O quê", 150), ("sheet", "Na planilha", 190),
-                   ("program", "No programa", 220), ("note", "Observação", 220))
+        # (as kills dos cinco, "Atom 1, GMZ 1, Hotancold 1, Spiritz 1, Kason 1", cabem inteiras)
+        columns = (("round", "Round", 55), ("what", "O quê", 150), ("sheet", "Na planilha", 275),
+                   ("program", "No programa", 275), ("note", "Observação", 200))
         self.tree = ttk.Treeview(self.table_box, columns=[c for c, _, _ in columns], selectmode="extended", height=8)
         self.tree.heading("#0", text="Mapa", anchor="w")
-        self.tree.column("#0", width=self.app._px(230), minwidth=self.app._px(160), stretch=True)
+        self.tree.column("#0", width=self.app._px(200), minwidth=self.app._px(160), stretch=True)
         for name, title, width in columns:
             self.tree.heading(name, text=title, anchor="w" if name != "round" else "center")
             self.tree.column(name, width=self.app._px(width), minwidth=self.app._px(50),

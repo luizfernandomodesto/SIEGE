@@ -1,10 +1,14 @@
 ## Novidades nesta versão
 
-- **As kills de um round viraram uma pergunta só no "Enviar para a oficial".** Antes era uma pergunta por jogador, e marcar só uma podia deixar o round com 6. Agora a janela mostra o round dos dois jeitos (na planilha "Kason 2, GMZ 2, Spiritz 1"; no programa "Atom 1, Kason 1, GMZ 2, Spiritz 1") e troca o round inteiro ou não troca nada.
-- **Nenhum round fica com mais de 5 kills nossas na planilha.** É uma trava na hora de gravar: se a conta passar de 5, nada é gravado, e a janela diz por quê.
+- **As kills de um round viraram uma pergunta só no "Enviar para a oficial".** Antes era uma pergunta por jogador, e marcar só uma podia deixar o round com 6. Agora a janela mostra o round dos dois jeitos (na planilha "GMZ 2, Spiritz 1, Kason 2"; no programa "Atom 1, GMZ 2, Spiritz 1, Kason 1") e troca o round inteiro ou não troca nada.
+- **O programa nunca grava kills que façam um round passar de 5.** É uma trava na hora de gravar. Se você já tinha digitado mais que isso, ele não aumenta.
 - **Quem não matou leva 0**, em vez de ficar vazio. Vale também para o round que você preencheu e deixou alguém em branco.
 - **Round sem kill e sem morte é vazio, e o programa preenche.** O Objetivo que você já marcou nele (as bolas laranjas) não sai do lugar: se o programa não achou ninguém, ele nem pergunta. Se viu outro jogador, aparece separado, em "Objetivo já marcado", e o "Marcar todas" não o marca.
-- Round em que o programa não leu nenhuma kill nem morte continua em branco, com aviso.
+- **O que o programa não soube vai como "?"**, para você achar e conferir: as kills do round em que a conta não fecha ou que não foram lidas, o Objetivo sem saber de quem, a Bomb da defesa e o W/L não lidos. As kills e o Objetivo só ganham "?" em round vazio, nunca no que você já preencheu.
+- **Para achar os "?":** Ctrl+H (Localizar e substituir), procure `?` e marque "Corresponder todo o conteúdo da célula". Sem isso ele para também nos links do YouTube, que têm "?". Não aperte "Substituir".
+- O 1º duelo não lido fica em branco, com aviso: as listas de OPK/OPD e Nome da planilha não aceitam "?".
+- Se alguém mexer num round da planilha enquanto o programa grava, ele não grava por cima: lê de novo e pergunta.
+- **Dois vídeos da mesma partida (grade e tela única)** nunca marcam dois jogadores no Objetivo do mesmo round.
 - O código que está no Google é o mesmo da 0.17.51: não precisa colar de novo.
 - W/L, placar, bans, kills, 1º duelo, objetivo e bomb não mudam em nenhuma live.
 

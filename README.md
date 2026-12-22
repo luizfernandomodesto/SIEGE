@@ -310,8 +310,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    bombs do mapa daquele round; sem folga entre a 1ª e a 2ª, fica vazia.
    **Bomb em dúvida (desde a 0.17.50):** sai "?" quando a faixa da defesa foi vista e não dá para
    saber qual bomb ficou: uma tela só da grade no fim da escolha, telas que discordam, ou "RANDOM"
-   até o fim. O "?" nunca vai para a oficial. O round com as kills do refeito no remake também usa
-   a bomb do refeito.
+   até o fim. Desde a 0.17.52 o "?" vai para a oficial, para você achar e conferir. O round com as
+   kills do refeito no remake também usa a bomb do refeito.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -1206,11 +1206,23 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   round. "Marcar todas" deixa de fora os links, os rounds "Not Played" e o Objetivo que você já marcou: esses
   se marcam pela caixinha do grupo.
 - **Kills** (desde a 0.17.52): quem não matou leva **0**, também no round que você preencheu e deixou em branco. O que é
-  diferente do que está na planilha é uma pergunta só por round ("Kason 2, GMZ 2, Spiritz 1" ou "Atom 1, Kason 1, GMZ 2,
-  Spiritz 1"): troca o round inteiro ou não troca nada. Nenhuma gravação deixa um round com mais de 5 kills do time.
+  diferente do que está na planilha é uma pergunta só por round (na planilha "GMZ 2, Spiritz 1, Kason 2"; no programa
+  "Atom 1, GMZ 2, Spiritz 1, Kason 1"): troca o round inteiro ou não troca nada. O programa nunca grava kills que façam o
+  round passar de 5. Se você já tinha digitado mais que isso, ele não aumenta.
 - **Round sem nenhuma kill e nenhuma morte** está vazio, e o programa o preenche. O **Objetivo** que você já marcou nele
-  fica: se o programa não achou ninguém, não pergunta nada; se viu outro jogador, aparece em "Objetivo já marcado". O
-  round em que o programa não leu nenhuma kill nem morte continua em branco, sem 0.
+  fica: se o programa não achou ninguém, não pergunta nada; se viu outro jogador, aparece em "Objetivo já marcado".
+- **"?" no que o programa não soube** (desde a 0.17.52), para você achar e conferir no vídeo:
+  - as **5 kills** do round em que a conta não fecha ("falta 1 kill", "perdido por eliminação com 5 kills") ou em que
+    nenhuma foi lida. A janela diz o que ele leu;
+  - o **Objetivo** dos 5 quando houve um plant ou uma desativação sem saber de quem, ou quando ele não foi lido;
+  - a **Bomb** da defesa e o **W/L** que não foram lidos.
+
+  O "?" das kills e do Objetivo só entra no round vazio: onde você já pôs alguma kill ou morte, nada seu é trocado por "?".
+  Para achar, use Editar > Localizar e substituir (Ctrl+H) com `?` e marque "Corresponder todo o conteúdo da
+  célula": sem isso, a busca para também nos links do YouTube, que têm "?" no endereço. Não aperte "Substituir". O
+  Objetivo volta a ser caixinha quando você apaga o "?". Se depois você enviar uma leitura em que o programa já sabe,
+  ela entra no lugar do "?".
+- **1º duelo não lido** fica em branco, com aviso: as listas da planilha não aceitam "?" em OPK/OPD e Nome.
 - **Dúvida sobre qual é o mapa na planilha** (outro dia, time que nunca apareceu, W/L, lados, duelos ou
   links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes de você marcar
   "Enviar este mapa".

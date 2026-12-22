@@ -42,6 +42,8 @@ _SCRIPT_RE = re.compile(r"https://script\.google\.com/(?:macros|a/macros/[A-Za-z
 _ROW_KEYS = ("teamname", "roundnumber", "map", "date")
 _HOME_KEYS = ("day", "team", "map")                    # na tabela da Homepage
 _KILL_KEYS = tuple(f"{who.lower()}kills" for who in PLAYERS)
+_PEOPLE_KEYS = _KILL_KEYS + tuple(f"{who.lower()}{word}" for who in PLAYERS
+                                 for word in ("died", "objetivo", "objetive", "objective"))
 _OLD_SCRIPT = "este script é de uma versão antiga"     # como a resposta do script começa quando ele não conhece o pedido
 UPDATE_STEPS = ("clique em Copiar o código e em Abrir o Google Apps Script; abra o projeto que você já criou (e não um "
                 "novo), apague tudo, cole e salve; depois, em Implantar > Gerenciar implantações, clique no lápis, escolha "
@@ -194,7 +196,9 @@ class Oficial:
         self._homepage = homepage
         self._post = post or _post
         self._titles: dict[int, str] = {}
-        self._kills: dict[int, str] = {}     # as colunas das kills: (coluna, título)
+        # as colunas das kills e as de kills, mortes e Objetivo ({coluna: título}): quem grava uma num round confere as outras
+        self._kills: dict[int, str] = {}
+        self._people: dict[int, str] = {}
         self._seen: dict[tuple[int, int], object] = {}
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
         self.unverified: list[tuple[int, int, object]] = []
@@ -209,28 +213,35 @@ class Oficial:
         if not isinstance(reply.get("cabecalho"), list) or not isinstance(reply.get("linhas"), list):
             raise OficialError("resposta", "o script do Google respondeu sem as linhas da planilha")
         self._titles = {i: str(t) for i, t in enumerate(reply["cabecalho"], 1) if _norm(t) in (_HOME_KEYS if self._homepage else _ROW_KEYS)}
-        self._kills = {} if self._homepage else {i: str(t) for i, t in enumerate(reply["cabecalho"], 1)
-                                                 if _norm(t) in _KILL_KEYS}
+        self._kills, self._people = ({} if self._homepage else {i: str(t) for i, t in enumerate(reply["cabecalho"], 1)
+                                                                if _norm(t) in keys} for keys in (_KILL_KEYS, _PEOPLE_KEYS))
         first = int(reply.get("primeira") or 2)
         self._last = first + len(reply["linhas"]) - 1
         self._seen = {(first + r, col): row[col - 1] for r, row in enumerate(reply["linhas"])
-                      for col in (*self._titles, *self._kills) if col <= len(row)}
+                      for col in (*self._titles, *self._people) if col <= len(row)}
         return reply
 
-    def write(self, titles: dict[int, str], cells: list[tuple[int, int, object, object]]) -> int:
+    def write(self, titles: dict[int, str], cells: list[tuple[int, int, object, object]], same=()) -> int:
         """Grava as células (linha, coluna, antes, depois) e devolve quantas. É tudo ou nada: se alguma não
-        está como o programa viu (``code`` "mudou"), nada é gravado."""
+        está como o programa viu (``code`` "mudou"), nada é gravado. ``same``: células (linha, coluna, valor) em que não
+        se escreve e que também têm que estar assim. O round em que se grava uma kill, uma morte ou um Objetivo tem que
+        estar inteiro como na última leitura: o que alguém digitou nele no meio do caminho muda a conta do round."""
         self.unverified, self.notice = [], ""
         if not cells:
             return 0
         sent = [[int(row), int(col), _plain(before), _plain(after)] for row, col, before, after in cells]
         written = {(row, col) for row, col, _, _ in sent}
-        columns = {**self._titles, **self._kills}
-        killed = {row for row, col in written if col in self._kills}
-        guard = [[row, col, _plain(self._seen[row, col])] for row in sorted({c[0] for c in sent}) for col in columns
-                 if (col in self._titles or row in killed) and (row, col) in self._seen and (row, col) not in written]
-        self._check_kills(sent, killed)
-        names = {**{col: columns[col] for _, col, _ in guard}, **titles}
+        columns = {**self._titles, **self._people}
+        rounds = {row for row, col in written if col in self._people}
+        expected = {(row, col): _plain(self._seen[row, col]) for row in sorted({c[0] for c in sent}) for col in columns
+                    if (col in self._titles or row in rounds) and (row, col) in self._seen}
+        expected.update({(int(row), int(col)): _plain(value) for row, col, value in same})
+        guard = [[row, col, value] for (row, col), value in expected.items() if (row, col) not in written]
+        if any(at in self._seen and _plain(self._seen[at]) != value for at, value in (
+                *(((row, col), before) for row, col, before, _ in sent), *expected.items())):
+            raise OficialError("mudou", "a planilha mudou depois que o programa mostrou o que ia trocar")
+        self._check_kills(sent, rounds)
+        names = {**{col: columns[col] for _, col, _ in guard if col in columns}, **titles}
         used = written | {(row, col) for row, col, _ in guard}
         request = {"acao": "gravar", "titulos": {str(col): str(names.get(col, "")) for col in
                                                  sorted({col for _, col in used})},

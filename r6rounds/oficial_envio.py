@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import homepage, oficial
-from .oficial import (CHOOSE, Cell, Clash, MapOut, MapPlan, SheetProblem, _same_value, maps_from_folder,
+from .oficial import (CHOOSE, UNSURE, Cell, Clash, MapOut, MapPlan, SheetProblem, _same_value, maps_from_folder,
                       maps_from_result, titles)
 from .oficial_rede import OficialError
 
@@ -104,6 +104,7 @@ class MapState:
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)   # o que não saiu como devia
     refused: str = ""                        # por que a planilha não aceitou a última gravação do vídeo dele
+    asked: set[tuple[int, int]] = field(default_factory=set)     # as células do mapa que estão com "?" na planilha
 
     @property
     def label(self) -> str:
@@ -118,6 +119,11 @@ class MapState:
     def waiting(self) -> str:
         """Por que o mapa espera a confirmação dele ("" se não espera)."""
         return self.plan.confirm if self.plan is not None and not self.outside else ""
+
+    @property
+    def to_check(self) -> int:
+        """Quantos rounds esperam que ele confira no vídeo: os com "?" na planilha e os em que o programa não mexeu."""
+        return len({row for row, _ in self.asked} | (self.plan.check if self.plan is not None else set()))
 
     @property
     def choice(self) -> bool:
@@ -137,6 +143,8 @@ class _Batch:
     video: object
     cells: list[tuple[int, Cell]]            # (posição do mapa, célula)
     clashes: list[tuple[int, Clash]] = field(default_factory=list)       # as sobreposições que ela resolve
+    same: list[Cell] = field(default_factory=list)       # o que elas mostravam e não muda: tem que continuar igual
+    wrote: set[tuple[int, int]] = field(default_factory=set)     # o que entrou, se o Google a cortou no meio
     in_file: bool = False                    # já está no enviado_oficial.csv como "sem resposta"
 
 
@@ -175,6 +183,10 @@ class Sending:
         self._recorded = 0                   # células que com certeza foram gravadas
         self._todo: list[tuple[int, Clash]] = []         # sobreposições marcadas ainda não trocadas
         self._refused: set = set()           # vídeos que a planilha não aceitou nesta operação
+        self._marks = True                   # a planilha aceita o "?" nas células em dúvida?
+        self._bare: dict[object, str] = {}   # vídeo que ela recusou com um "?", agora sem ele -> o que ela disse
+        self._sheet = None                   # a planilha como está agora: a última leitura e o que foi gravado depois
+        self._unsaved: dict[tuple[int, int], object] = {}     # o que o plano já conta e não foi gravado -> o que há lá
 
     # ---------------------------------------------------------------- o que ele pode mandar fazer
 
@@ -256,6 +268,8 @@ class Sending:
             s.refused = ""
         try:
             work()
+            for video in list(self._bare):       # (sem o "?" não sobrou nada dele para gravar)
+                self._no_marks(video)
         except (OficialError, SheetProblem) as exc:
             self.error, self.code = str(exc), getattr(exc, "code", "planilha")
         finally:
@@ -265,8 +279,10 @@ class Sending:
         """Lê a planilha, vê o que das gravações sem resposta está nela e planeja tudo de novo."""
         self._check_stop()
         self._say("Lendo a planilha...")
-        sheet = self.tab.read(self._reply())
+        sheet = self._sheet = self.tab.read(self._reply())
         self._settle(sheet)
+        if not self.tab.homepage:
+            sheet.ours = frozenset().union(*(b.wrote for b in self._doubtful if not b.clashes))
         self._say("Comparando com o que o programa leu...")
         if self._yes:
             self._check_yes(sheet)
@@ -282,7 +298,18 @@ class Sending:
             touched = bool(s.filled or s.replaced)
             s.notes = list(dict.fromkeys(s.notes + p.notes)) if touched else list(p.notes)
             s.kind = s.kind if touched else p.kind
+            if p.rows and not self.tab.homepage:
+                s.asked = {(row, col) for row in range(p.rows[0], p.rows[1] + 1) for name, col in sheet.columns.items()
+                           if name.startswith(("result", "bomb", "kills:", "obj:")) and sheet.cell(row, col) == UNSURE}
             s.plan, s.left = p, list(p.fills) if self._only is None or i in self._only or p.confirm else []
+        self._unsaved = {}
+        self._count_on(s.plan for s in self.maps if s.plan is not None)
+
+    def _count_on(self, plans) -> None:
+        """Os planos contam uns com o que os outros preenchem: guarda o que a planilha tem nessas células até a gravação."""
+        for p in plans:
+            for c in p.fills:
+                self._unsaved.setdefault((c.row, c.col), c.before)
 
     def _check_yes(self, sheet) -> None:
         """O sim vale para a dúvida que ele leu: se agora é outra, pergunta de novo (e o mapa volta a esperar)."""
@@ -315,7 +342,12 @@ class Sending:
         plans = self.tab.plan(sheet, [out for _, out in outs], {at[i] for i in yes if i in at},
                               {at[i]: why for i, why in {**self._hold, **dict(held)}.items() if i in at},
                               [n for n, (i, _) in enumerate(outs) if i is None])
-        return dict(zip(at, plans))
+        plans = dict(zip(at, plans))
+        for i, p in plans.items():
+            if not self._marks or self._video(i) in self._bare:      # (o "?" recusado: a célula fica como está)
+                p.fills = _without_marks(p.fills, sheet)
+                p.clashes = [replace(x, cells=tuple(cells)) for x in p.clashes if (cells := _without_marks(x.cells, sheet))]
+        return plans
 
     def _reply(self) -> dict:
         """A leitura. "ocupado" é outra gravação que não terminou (talvez a daqui, de que a resposta se perdeu):
@@ -337,8 +369,9 @@ class Sending:
             self._check_stop()
             problem = None
             try:
-                self.client.write(titles(c for _, c in batch.cells),
-                                  [(c.row, c.col, c.before, c.after) for _, c in batch.cells])
+                self.client.write(titles([*(c for _, c in batch.cells), *batch.same]),
+                                  [(c.row, c.col, c.before, c.after) for _, c in batch.cells],
+                                  [(c.row, c.col, c.before) for c in batch.same])
             except OficialError as exc:
                 problem = exc
             if problem is None:
@@ -348,7 +381,8 @@ class Sending:
             if problem.unsure:
                 self._doubtful.append(batch)
             elif problem.code == "valor" or problem.undone:
-                self._refuse(batch, str(problem))
+                if not self._without_marks(batch, problem):
+                    self._refuse(batch, str(problem))
                 fails = -1                   # (não conta contra os outros vídeos)
             elif problem.code not in READ_AGAIN:
                 raise problem
@@ -367,10 +401,29 @@ class Sending:
             if self._recorded > before:
                 fails = 0                    # a gravação sem resposta tinha sido feita
 
+    def _without_marks(self, batch: _Batch, problem: OficialError) -> bool:
+        """A planilha não aceitou a gravação e havia um "?" nela (uma caixinha que só aceita sim ou não): o "?" não pode
+        segurar o resto, e o vídeo vai de novo sem ele. Aceito assim, o "?" não vai mais em nenhum (``_marks``)."""
+        marks = {(c.row, c.col) for _, c in batch.cells if c.after == UNSURE}
+        cited = {(row, col) for row, col, _ in problem.changed}
+        if not marks or batch.video in self._bare or cited and not cited & marks:
+            return False
+        self._bare[batch.video] = str(problem)
+        return True
+
+    def _no_marks(self, video) -> None:
+        """Se a planilha só aceitou o vídeo sem o "?", ele não vai mais em nenhum, e a janela diz."""
+        if why := self._bare.pop(video, ""):
+            self._marks = False
+            self._warn(f'a planilha não aceitou o "?" nas células em dúvida, e elas ficaram vazias ({why})')
+            for s in self.maps:
+                s.left = _without_marks(s.left, self._sheet)
+
     def _refuse(self, batch: _Batch, why: str) -> None:
         """A planilha não aceita uma célula deste vídeo, e nada dele foi gravado: ler de novo não resolve, e ele
         não pode segurar os outros. Fica de fora até ele mandar de novo."""
         self._refused.add(batch.video)
+        self._bare.pop(batch.video, None)        # (o "?" não era o motivo)
         for i in {i for i, _ in batch.cells}:
             self.maps[i].refused = why
         self._todo = [t for t in self._todo if self._video(t[0]) != batch.video]
@@ -425,7 +478,7 @@ class Sending:
         video = self._video(self._todo[0][0])
         cells: dict[tuple[int, int], tuple[int, Cell]] = {}
         wanted: dict[tuple[int, int], object] = {}       # (com as kills que já estão certas: o round é um só)
-        clashes, rest = [], []
+        clashes, rest, same = [], [], []
         for i, x in self._todo:
             if self._video(i) != video:
                 rest.append((i, x))
@@ -435,13 +488,15 @@ class Sending:
             else:
                 wanted |= {(c.row, c.col): c.after for c in (*x.cells, *x.same)}
                 # (o 0 que ainda não foi gravado: a célula continua vazia)
-                blank = {(c.row, c.col): c.before for c in self.maps[i].left}
-                for c in x.cells:
-                    cells.setdefault((c.row, c.col), (i, replace(c, before=blank.get((c.row, c.col), c.before))))
+                now, alike = ([replace(c, before=self._unsaved.get((c.row, c.col), c.before)) for c in group]
+                              for group in (x.cells, x.same))
+                for c in now:
+                    cells.setdefault((c.row, c.col), (i, c))
+                same += alike
                 clashes.append((i, x))
         self._todo = clashes + rest
         self._say(f"Trocando na planilha: {self.maps[clashes[0][0]].label}...")
-        return _Batch(video, list(cells.values()), clashes)
+        return _Batch(video, list(cells.values()), clashes, same)
 
     # ---------------------------------------------------------------- depois de gravar
 
@@ -455,8 +510,11 @@ class Sending:
             if (c.row, c.col) in odd:
                 self.maps[i].warnings.append(f"a célula da linha {c.row}, coluna {c.column}, ficou com "
                                              f'"{odd[c.row, c.col]}" em vez de "{c.after}": confira na planilha')
+        self._sheet = self._sheet.apply(replace(c, before=self._sheet.cell(c.row, c.col), after=odd.get((c.row, c.col), c.after))
+                                        for _, c in batch.cells)
         self._count(batch, lambda c: f'a planilha ficou com "{odd[c.row, c.col]}"' if (c.row, c.col) in odd
                     else WRITTEN)
+        self._no_marks(batch.video)
         done = {(c.row, c.col) for _, c in batch.cells}
         for old in self._doubtful:                       # era a mesma gravação, agora com resposta
             old.cells = [(i, c) for i, c in old.cells if (c.row, c.col) not in done]
@@ -466,60 +524,68 @@ class Sending:
         self._recorded += len(batch.cells)
         self._free = max(self._free, *(c.row + 1 for _, c in batch.cells))
         done = {(c.row, c.col): c for _, c in batch.cells}
+        self._unsaved = {at: value for at, value in self._unsaved.items() if at not in done}
+        for s in self.maps:
+            if s.plan is not None and s.plan.rows and not self.tab.homepage:
+                here = {at: c.after for at, c in done.items() if s.plan.rows[0] <= at[0] <= s.plan.rows[1]}
+                s.asked = s.asked - here.keys() | {at for at, after in here.items() if after == UNSURE}
         if batch.clashes:
             for i, _ in batch.clashes:
                 self.maps[i].replaced += 1
-            self._after_replace(batch, done)
-            for s in self.maps:
-                s.left = [c for c in s.left if (c.row, c.col) not in done]
-        else:
-            for i in {i for i, _ in batch.cells}:
-                s = self.maps[i]
-                rest = [c for c in s.left if (c.row, c.col) not in done]
-                s.filled += len(s.left) - len(rest)
+            self._after_replace(batch)
+        mine = {i for i, _ in batch.clashes or batch.cells}
+        match = {(self.maps[i].plan.rows, self.maps[i].item.out.map) for i in mine}
+        for i, s in enumerate(self.maps):        # (o outro vídeo da mesma partida só ainda muda o que contava com estas)
+            if s.plan is not None and (s.plan.rows, s.item.out.map) in match:
+                rest = [c for c in s.left if (c.row, c.col) not in done
+                        or i not in mine and _same_value(done[c.row, c.col].after, c.before)]
+                s.filled += len(s.left) - len(rest) if i in mine and not batch.clashes else 0
                 s.left = rest
         self._save(batch, status)
 
-    def _after_replace(self, batch: _Batch, done: dict[tuple[int, int], Cell]) -> None:
-        """As trocadas saem da lista. A de outro vídeo que mexe nas mesmas células acompanha: some se queria a
-        mesma coisa, ou passa a mostrar o que a planilha tem agora."""
+    def _after_replace(self, batch: _Batch) -> None:
+        """As trocadas saem da lista. A de outro vídeo que mexe nas mesmas células é comparada de novo com o que a planilha
+        tem agora: some se queria a mesma coisa, ou mostra o que a troca pôs lá."""
         gone = set(batch.clashes)
-        texts = {(c.row, c.col): (x, self.maps[i].item.out.video) for i, x in batch.clashes for c in x.cells}
+        videos = {(c.row, c.col): self.maps[i].item.out.video for i, x in batch.clashes for c in x.cells}
         self._todo = [t for t in self._todo if t not in gone]
+        plans = None
         for i, s in enumerate(self.maps):
             if s.plan is None:
                 continue
-            kept = []
-            for x in s.plan.clashes:
-                if (i, x) in gone:
+            kept, old = [], [x for x in s.plan.clashes if (i, x) not in gone]
+            untouched = {at for x in old if videos.keys().isdisjoint(_places(x)) for at in _places(x)}
+            for x in old:
+                here = _places(x)
+                video = next((videos[at] for at in here if at in videos), None)
+                if video is None:
+                    kept.append(x)
                     continue
-                touched = [texts[c.row, c.col] for c in (*x.cells, *x.same) if (c.row, c.col) in texts]
-                if touched:
-                    other, video = touched[0]
-                    now = [replace(c, before=done[c.row, c.col].after) if (c.row, c.col) in done else c
-                           for c in (*x.cells, *x.same)]
-                    cells = tuple(c for c in now if not _same_value(c.before, c.after))
-                    marked = (i, x) in self._todo
-                    self._todo = [t for t in self._todo if t != (i, x)]
-                    if not cells:
-                        continue
-                    x = replace(x, cells=cells, same=tuple(c for c in now if c not in cells),
-                                sheet=other.program if other.what == x.what else x.sheet,
-                                note="; ".join(n for n in (x.note, f'trocado agora pelo vídeo "{video}"') if n))
-                    if marked:
-                        self.changed.append((i, x))
-                kept.append(x)
+                if plans is None:
+                    plans = self._plans(self._sheet, self._yes)
+                    self._count_on(plans.values())
+                fresh = plans[i].clashes if i in plans and plans[i].rows == s.plan.rows else []
+                new = [replace(y, note="; ".join(n for n in (y.note, f'trocado agora pelo vídeo "{video}"') if n))
+                       for y in fresh if here & {(c.row, c.col) for c in y.cells} and _places(y).isdisjoint(untouched)]
+                untouched.update(at for y in new for at in _places(y))
+                if (i, x) in self._todo:
+                    self._todo.remove((i, x))
+                    self.changed += [(i, y) for y in new]
+                kept += new
             s.plan.clashes = kept
 
     def _find_again(self, todo: list[tuple[int, Clash]]) -> list[tuple[int, Clash]]:
         """Depois de ler de novo: as marcadas que continuam sendo o que ele viu (o mesmo round, a mesma coisa na
         planilha e no programa). As outras voltam para ele olhar."""
         out = []
+        halfway = {t for b in self._doubtful for t in b.clashes}
         for i, old in todo:
             s = self.maps[i]
             new = next((x for x in s.clashes if (x.round, x.what, x.sheet, x.program)
-                        == (old.round, old.what, old.sheet, old.program)), None)
-            blank = {(c.row, c.col) for m in self.maps if m is not s for c in m.left}
+                        == (old.round, old.what, old.sheet, old.program)
+                        or (i, old) in halfway and _rest_of(old, x)), None)
+            # (o que o outro vídeo ainda vai preencher ele não viu na planilha; o 0 de quem não matou não muda nada)
+            blank = {(c.row, c.col) for m in self.maps if m is not s for c in m.left if c.after is False or c.after != 0}
             if new is not None and not any((c.row, c.col) in blank for c in new.cells):
                 out.append((i, new))
             else:
@@ -530,12 +596,16 @@ class Sending:
 
     def _settle(self, sheet) -> None:
         """Das gravações de que não veio resposta, o que está na planilha agora foi gravado por aqui."""
-        kept = []
-        for batch in self._doubtful:
-            here = [(i, c) for i, c in batch.cells if _same_value(sheet.cell(c.row, c.col), c.after)]
+        kept, found, counted = [], set(), set()
+        for batch in reversed(self._doubtful):           # (a mesma célula em duas gravações: conta a última)
+            cells = [(i, c) for i, c in batch.cells if (c.row, c.col) not in found]
+            here = [(i, c) for i, c in cells if _same_value(sheet.cell(c.row, c.col), c.after)]
             if here:
                 places = {(c.row, c.col) for _, c in here}
-                whole = [t for t in batch.clashes if all((c.row, c.col) in places for c in t[1].cells)]
+                found |= places
+                batch.wrote |= places
+                whole = [t for t in batch.clashes if t not in counted and all((c.row, c.col) in batch.wrote for c in t[1].cells)]
+                counted.update(whole)
                 self._todo = [t for t in self._todo if t not in whole]
                 self._recorded += len(here)
                 if not batch.clashes:
@@ -544,10 +614,10 @@ class Sending:
                 for i, _ in whole:
                     self.maps[i].replaced += 1
                 self._save(replace(batch, cells=here), lambda c: WRITTEN)
-                batch = replace(batch, cells=[(i, c) for i, c in batch.cells if (c.row, c.col) not in places])
+            batch = replace(batch, cells=[(i, c) for i, c in cells if (c.row, c.col) not in found])
             if batch.cells:
                 kept.append(batch)
-        self._doubtful = kept
+        self._doubtful = kept[::-1]
 
     def _note_doubtful(self) -> None:
         """A operação acabou sem saber de alguma gravação: fica escrito no arquivo e na janela."""
@@ -576,6 +646,26 @@ class Sending:
                          _shown(c.before), _shown(c.after), status(c)))
         if not append_sent(folder, rows, self.tab.sent_file):
             self._warn(f"não consegui gravar o {self.tab.sent_file} na pasta {Path(folder).name} (a pasta mudou de lugar?)")
+
+
+def _places(x: Clash) -> set[tuple[int, int]]:
+    """As células de que uma sobreposição fala: as que ela troca e as que ficam como estão."""
+    return {(c.row, c.col) for c in (*x.cells, *x.same)}
+
+
+def _rest_of(old: Clash, new: Clash) -> bool:
+    """``new`` é o que falta de ``old``, que o Google cortou no meio? Cada célula está como estava ou como ia ficar."""
+    was = {(c.row, c.col): c for c in (*old.cells, *old.same)}
+    return (new.round, new.what, new.program) == (old.round, old.what, old.program) and all(
+        (c.row, c.col) in was and _same_value(c.after, was[c.row, c.col].after)
+        and any(_same_value(c.before, v) for v in (was[c.row, c.col].before, was[c.row, c.col].after))
+        for c in (*new.cells, *new.same))
+
+
+def _without_marks(cells, sheet) -> list[Cell]:
+    """As células sem as de "?": a que outro vídeo resolveria depois parte do que a planilha tem agora."""
+    now = [replace(c, before=sheet.cell(c.row, c.col)) if c.before == UNSURE else c for c in cells if c.after != UNSURE]
+    return [c for c in now if not _same_value(c.before, c.after)]
 
 
 def _numberless(text: str) -> str:

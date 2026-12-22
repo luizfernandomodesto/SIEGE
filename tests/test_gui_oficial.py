@@ -252,6 +252,20 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
 
 
+def test_the_window_says_how_many_rounds_have_a_question_mark(app, monkeypatch, tmp_path):
+    """O que o programa não soube vai "?", e a janela diz quantos rounds conferir, também quando já não há nada a gravar."""
+    script = FakeScript(shopify())
+    connect(monkeypatch, script)
+    nobody = {"obj": None, "unsure": frozenset({"obj"})}
+    found = items(tmp_path, map_out(team="SHOPIFY", changes={2: nobody, 5: nobody}))
+    window = open_send(app, found)
+    asks = '2 rounds para você conferir no vídeo: a planilha está com "?" no que o programa não soube.'
+    assert script.get(15, "Atom Objetive") == "?" and asks in window.head.cget("text")
+    assert "2 rounds para conferir" in text_of(window)
+    again = open_send(app, found, key="de novo")
+    assert "Nada a preencher." in again.head.cget("text") and asks in again.head.cget("text")
+
+
 def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
     script = FakeScript(shopify(), overlapping())
     connect(monkeypatch, script)

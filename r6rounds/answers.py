@@ -694,7 +694,10 @@ def _kill_keys_from(tables: list[list[list[str]]], listed: list | None = None) -
     dos dois lados é acerto, e o plant ou a desativação que só o programa tem é "conferir"
     (``WARN``, a bola laranja), não erro (``objective_marks``). O round sem nada preenchido
     ("Not in the VOD", ou a linha que o analista ainda não assistiu) fica com o Objetivo None
-    aqui; desde a 0.17.14 a conferência conta ele como "ninguém" (``objective_marks``)."""
+    aqui; desde a 0.17.14 a conferência conta ele como "ninguém" (``objective_marks``).
+
+    "?" numa célula (o botão "Enviar para a oficial" o põe no que o programa não soube) é "ninguém sabe ainda": os
+    kills do round não são conferidos, nem o Objetivo sem nome."""
     from .killfeed import OPENING_NAMES
 
     player_of = {v: k for k, v in OPENING_NAMES.items()}     # "Gomez" (primeiro duelo) -> "GMZ"
@@ -747,6 +750,8 @@ def _kill_keys_from(tables: list[list[list[str]]], listed: list | None = None) -
                 round_no = last_round + 1
             last_round = round_no
             kills, died = {}, set()
+            # ("?": o botão "Enviar para a oficial" ou o analista ainda não sabe; não há o que conferir)
+            asked = {what for what in ("kills", "obj") for who in KILL_PLAYERS if get(row, (what, who)) == UNSURE}
             for who in KILL_PLAYERS:
                 text = get(row, ("kills", who))
                 kills[who] = int(float(text)) if re.fullmatch(r"\d+(\.0+)?", text) else 0
@@ -754,6 +759,8 @@ def _kill_keys_from(tables: list[list[list[str]]], listed: list | None = None) -
                     died.add(who)
             objective = (frozenset(who for who in KILL_PLAYERS if get(row, ("obj", who)).upper() in _TRUE)
                          if with_boxes else None)
+            if not objective and "obj" in asked:
+                objective = None
             rk = KillRound(kills, died, opening_value(get(row, "op_name"), get(row, "op_kind")), objective)
             current.rounds[round_no] = rk
             if any(kills.values()) or died:
@@ -762,7 +769,7 @@ def _kill_keys_from(tables: list[list[list[str]]], listed: list | None = None) -
                 with_objective.setdefault(id(current), set()).add(round_no)
             if max(kills.values()) > ROUND_MAX_KILLS:
                 totals.add(id(current))
-            elif sum(kills.values()) > ROUND_MAX_KILLS:
+            elif sum(kills.values()) > ROUND_MAX_KILLS or "kills" in asked:
                 unfinished.add((id(current), round_no))
             if rk.opening is not None:
                 who = player_of.get(rk.opening[0], rk.opening[0])

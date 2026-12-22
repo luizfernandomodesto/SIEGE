@@ -810,10 +810,10 @@ def test_the_yes_works_when_the_other_video_was_refused():
     assert s.waiting == [0, 1, 2]
     write = s.client.write
 
-    def refuse(head, cells):
+    def refuse(head, cells, same=()):
         if any(c[3] == "Labs" for c in cells):
             raise OficialError("valor", "a célula E10 não aceita Labs")
-        return write(head, cells)
+        return write(head, cells, same)
 
     s.client.write = refuse
     s.confirm([0, 1, 2])
@@ -830,13 +830,13 @@ def test_the_other_video_takes_the_place_of_a_refused_one():
     s = sending(script, of(ours(), "grade000001"), of(ours(), "telaunica01"), of(ours("Labs", team="ACME"), "videodaacme"))
     write = s.client.write
 
-    def offline(head, cells):
+    def offline(head, cells, same=()):
         raise OficialError("rede", "sem internet")
 
-    def refuse(head, cells):
+    def refuse(head, cells, same=()):
         if any("grade000001" in str(c[3]) for c in cells):
             raise OficialError("valor", "a célula não aceita")
-        return write(head, cells)
+        return write(head, cells, same)
 
     s.client.write = offline
     s.send()

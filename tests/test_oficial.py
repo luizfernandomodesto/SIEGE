@@ -90,7 +90,7 @@ def the_plan(sheet, *maps, **kw):
     after, seen = sheet, set()
     for p in plans:
         for c in p.fills:
-            assert sheet.cell(c.row, c.col) in ("", False) and (c.row, c.col) not in seen
+            assert sheet.cell(c.row, c.col) in ("", False, 0, "?") and ((c.row, c.col) not in seen or c.before == "?")
             seen.add((c.row, c.col))
         assert all(c.column in allowed and p.rows[0] <= c.row <= p.rows[1]
                    for c in itertools.chain(p.fills, *(x.cells for x in p.clashes)))
@@ -209,14 +209,14 @@ def test_side_and_result_that_differ_are_shown_and_not_changed():
 
 
 def test_bomb_goes_where_it_is_blank():
-    """No ataque sem o aviso ela fica vazia e nem é avisada; na defesa, a que faltou é avisada."""
+    """No ataque sem o aviso ela fica vazia e nem é avisada; na defesa, a que faltou ganha o "?" para ele conferir."""
     held = {1: {"Bomb": BOMB.lower()}, 2: {"Bomb": "(Border) Vents"}, 3: {"Bomb": "(Border) Vents"}}
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, held))
     p = the_plan(sheet, map_out(changes={n: {"bomb": ""} for n in (3, 4, 8)} | {5: {"in_video": False}}))
     assert {k: v for k, v in written(p.fills).items() if k[1] == "Bomb"} == {
-        (n + 1, "Bomb"): BOMB for n in (6, 7, 9, 10, 11, 12)}
+        (n + 1, "Bomb"): BOMB for n in (6, 7, 9, 10, 11, 12)} | {(9, "Bomb"): "?"}
     assert [(x.round, x.what, x.sheet, x.program) for x in p.clashes] == [(2, "Bomb", "(Border) Vents", BOMB)]
-    assert p.notes == ["Bomb do round 8 não lida"]
+    assert p.notes == ['pus "?" na Bomb do round 8: confira no vídeo']
 
 
 def test_round_url_same_video_and_close_is_the_same_link():
@@ -345,12 +345,14 @@ def test_objective():
     p = the_plan(sheet, map_out(changes={1: kason, 2: {"obj": who("Atom")}, 3: kason, 5: kason, 7: kason,
                                          8: {"obj": None}, 9: {"obj": None}}))
     marks = {k: v for k, v in written(p.fills).items() if "Objeti" in k[1]}
-    assert marks == {(2, "Kason Objetivo"): True}             # só o round 1, sem kills e sem ninguém marcado
+    # só o round 1, sem kills e sem ninguém marcado; e o "?" no 9, que não foi lido (no 8, o Atom que ele marcou fica)
+    assert marks == {(2, "Kason Objetivo"): True} | {(10, t): "?" for t in (
+        "Atom Objetive", "GMZ Objetive", "Hotancold Objetivo", "Spiritz Objetivo", "Kason Objetivo")}
     assert [(x.round, x.what, x.sheet, x.program, written(x.cells)) for x in p.clashes] == [
         (3, O.MARKED, "Atom", "Kason", {(4, "Atom Objetive"): False, (4, "Kason Objetivo"): True}),
         (5, "Objetivo", "ninguém", "Kason", {(6, "Kason Objetivo"): True})]
     assert "o programa não achou o Objetivo do round 4 que a planilha tem: ficou como está" in p.notes
-    assert "Objetivo do round 9 não lido, ou visto sem saber de quem" in p.notes
+    assert 'pus "?" no Objetivo do round 9 (não lido, ou visto sem saber de quem): confira no vídeo' in p.notes
 
 
 @pytest.mark.parametrize("obj", [who("GMZ"), who(""), None, who("Atom")])
@@ -368,12 +370,14 @@ def test_a_round_without_kills_and_deaths_is_empty_but_the_objective_he_marked_s
         [(O.MARKED, "GMZ", "Atom")] if obj == who("Atom") else [])
 
 
-def test_a_round_the_program_did_not_read_stays_blank():
-    """0 kill e ninguém morto é o feed que não apareceu: o 0 escrito nele contaria um round que ninguém preencheu."""
+def test_a_round_the_program_did_not_read_gets_a_question_mark():
+    """0 kill e ninguém morto é o feed que não apareceu: não vai 0, vai "?" para ele conferir. No round que ele já
+    preencheu, nada além do 0 de quem não matou."""
     nothing = {"kills": dict.fromkeys(O.PLAYERS, 0), "died": dict.fromkeys(O.PLAYERS, False)}
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {5: {"Atom Kills": 2}}))
     p = the_plan(sheet, map_out(changes={2: nothing, 5: nothing}))
-    assert not kills_of(p, 2) and "kills do round 2 não lidos" in p.notes
+    assert kills_of(p, 2) == dict.fromkeys(O.PLAYERS, "?") and not kills_of(p, 2, "Died")
+    assert 'pus "?" nas kills do round 2, que não foram lidas: confira no vídeo' in p.notes
     assert kills_of(p, 5) == dict.fromkeys(O.PLAYERS[1:], 0) and not p.clashes
     # (round em que só o nosso time morreu: foi lido)
     p = the_plan(sheet, map_out(changes={2: {"kills": nothing["kills"]}}))
@@ -391,10 +395,71 @@ def test_what_was_not_read_is_only_a_note():
     results = [*"WWWWWW", "", "W", "", *"WWW"]
     out = map_out(results=results, changes={2: {"kills": None, "died": None, "obj": None, "url": ""}, 3: {"side": ""}})
     p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1)), out)
-    assert not {(8, "W OR L"), (10, "W OR L"), (4, "Side"), (3, "Round URL"), (3, "Atom Kills")} & set(written(p.fills))
+    assert not {(8, "W OR L"), (10, "W OR L"), (4, "Side"), (3, "Round URL"), (3, "Atom Died")} & set(written(p.fills))
     assert p.notes == ["as linhas 2 a 13 não tinham nenhum W/L para conferir se é mesmo esta partida",
-                       "W/L dos rounds 7 e 9 não lido", "lado do round 3 não lido", "sem o link do começo do round 2",
-                       "kills do round 2 não lidos", "Objetivo do round 2 não lido, ou visto sem saber de quem"]
+                       'pus "?" nas kills do round 2, que não foram lidas: confira no vídeo',
+                       'pus "?" no Objetivo do round 2 (não lido, ou visto sem saber de quem): confira no vídeo',
+                       "W/L dos rounds 7 e 9 não lido", "lado do round 3 não lido", "sem o link do começo do round 2"]
+    # (a pasta de uma versão que não lia nem kills, nem Objetivo, nem bomb: nada de "?" no mapa todo)
+    old = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1)), map_out(kills=None, died=None, obj=None, bomb=""))
+    assert "?" not in written(old.fills).values() and "kills dos rounds 1 a 12 não lidos" in old.notes
+
+
+DOUBT = "round ganho por eliminação com 3 kills (faltam 2)"
+MISSING = {"doubt": DOUBT, "unsure": frozenset({"kills"})}
+
+
+def test_what_is_in_doubt_gets_a_question_mark():
+    """Pedido do analista (22/12): o que o programa não sabe vai "?", para ele achar e conferir no vídeo."""
+    nobody = {"obj": None, "unsure": frozenset({"obj"})}
+    out = map_out(results=[*WLS[:2], "", *WLS[3:]], changes={
+        1: MISSING, 2: nobody, 3: {"unsure": frozenset({"result"})}, 4: {"bomb": "", "unsure": frozenset({"bomb"})},
+        5: {**MISSING, "in_video": False}})
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1))
+    p = the_plan(sheet, out)
+    marks = {k for k, v in written(p.fills).items() if v == "?"}
+    assert marks == {(2, f"{w} Kills") for w in O.PLAYERS} | {(4, "W OR L"), (5, "Bomb")} | {
+        (3, f"{w} {'Objetive' if w in ('Atom', 'GMZ') else 'Objetivo'}") for w in O.PLAYERS}
+    assert kills_of(p, 1, "Died") == {"Kason": True} and not kills_of(p, 5)     # (a morte lida vai; fora do vídeo, nada)
+    assert f'round 1: {DOUBT}; pus "?" nas kills (o programa leu Atom 2, GMZ 1): confira no vídeo' in p.notes
+    # o envio repetido não muda nem pergunta nada
+    again = O.plan(sheet.apply(p.fills), [out])[0]
+    assert not again.fills and not again.clashes and not [n for n in again.notes if "?" in n]
+
+
+def test_the_question_mark_never_enters_a_round_he_filled():
+    """No round com kills dele, a dúvida do programa não escreve nem pergunta."""
+    his = {"Atom Kills": 2, "GMZ Kills": 1, "Spiritz Kills": 2, "Kason Died": True}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {1: his, 2: his, 3: {"Atom Kills": 0}}))
+    p = the_plan(sheet, map_out(changes={1: {**MISSING, "obj": None, "bomb": ""}, 2: {"kills": None, "died": None},
+                                         3: MISSING}))
+    assert kills_of(p, 1) == kills_of(p, 2) == {"Hotancold": 0, "Kason": 0} and not p.clashes
+    assert "?" not in {v for (r, _), v in written(p.fills).items() if r in (2, 3)}
+    assert kills_of(p, 3) == dict.fromkeys(O.PLAYERS, "?")                     # (só com 0 ainda é um round vazio)
+
+
+def test_a_sure_reading_solves_the_question_mark():
+    """O "?" não é um valor: a leitura certa entra sozinha onde nada mais foi preenchido, e vira pergunta (sem perder o
+    que ele pôs) no round que já tem alguma coisa."""
+    marks = {f"{w} Kills": "?" for w in O.PLAYERS}
+    boxes = {f"{w} {'Objetive' if w in ('Atom', 'GMZ') else 'Objetivo'}": "?" for w in O.PLAYERS}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        1: {**marks, "Bomb": "?"}, 2: {**marks, "Kason Died": True}, 3: {**marks, "Atom Kills": 1, "Kason Died": True},
+        4: boxes, 5: {**boxes, "GMZ Objetive": True}, 6: {"W OR L": "?"}, 7: {**marks, "Kason Died": True}}))
+    p = the_plan(sheet, map_out(changes={4: {"obj": who("Atom")}, 5: {"obj": who("GMZ")}, 7: {"doubt": "faltam 2 kills"}}))
+    fills = written(p.fills)
+    assert kills_of(p, 1) == {"Atom": 2, "GMZ": 1, "Hotancold": 0, "Spiritz": 0, "Kason": 0}
+    assert fills[2, "Bomb"] == BOMB and fills[7, "W OR L"] == WLS[5]
+    assert {k[1]: v for k, v in fills.items() if k[0] == 5 and "Objeti" in k[1]} == {
+        t: t == "Atom Objetive" for t in boxes}
+    assert {k[1]: v for k, v in fills.items() if k[0] == 6 and "Objeti" in k[1]} == {
+        t: False for t in boxes if t != "GMZ Objetive"}
+    assert [(x.round, x.what, x.sheet, x.program) for x in p.clashes] == [
+        (2, "Kills", "?", "Atom 2, GMZ 1"),
+        (3, "Kills", "Atom 1, GMZ ?, Hotancold ?, Spiritz ?, Kason ?", "Atom 2, GMZ 1"),
+        (7, "Kills", "?", "Atom 2, GMZ 1")]
+    # trocado, o round não fica metade "?" e metade número, nem quando o programa sabe que faltam kills
+    assert all([c.after for c in x.cells] == [2, 1, 0, 0, 0] for x in p.clashes if x.sheet == "?")
 
 
 def test_round_before_the_recording_gets_only_the_result_and_the_side():
@@ -411,6 +476,19 @@ def test_formula_cells_are_never_written():
     fills = written(p.fills)
     assert not [k for k in fills if k[1] == "Nome"] and (5, "Round URL") not in fills and (6, "Round URL") in fills
     assert "não escrevi em Nome, Round URL: a célula tem uma fórmula" in p.notes
+
+
+def test_a_formula_in_one_of_the_kills_leaves_the_kills_of_the_round_alone():
+    """Nada pela metade: com a morte gravada e as kills não, o próximo envio poria 0 em quem matou."""
+    rows = block("Five Fears", "2027-03-05", "Border", 1, WLS, {3: {"Atom Kills": 1}, 4: _held("Not Played")})
+    data = reply(rows)
+    data["formulas"] = [[n, COL["Hotancold\nKills"] + 1] for n in (3, 4, 5)]
+    [p] = O.plan(O.Sheet.from_reply(data), [map_out(changes={4: {"obj": who("Atom")}})])
+    [whole] = p.clashes
+    assert whole.what == "Round inteiro" and (5, "Atom Objetive") in written(whole.cells)
+    done = {**written(p.fills), **written(whole.cells)}
+    assert not [k for k in done if k[0] in (3, 4, 5) and k[1].endswith(("Kills", "Died"))]
+    assert "kills e mortes dos rounds 2 a 4 ficaram como estão: uma das kills é uma fórmula" in p.notes
 
 
 # --------------------------------------------------------------------------
@@ -439,6 +517,23 @@ def test_not_played_lines_do_not_hide_the_block_and_are_one_clash():
         (11, "GMZ Kills"): 1, (11, "Kason Died"): True, (11, "Atom Objetive"): True}
     assert "o Strat e o Tier ficam como estão" in x.note
     assert not {r for r, _ in written(p.fills)} & {11, 12, 13}
+
+
+def test_the_whole_round_keeps_the_marked_objective_and_the_kills_that_were_not_read():
+    held = {**_held("Not Played"), "Kason Objetivo": True, "Atom Kills": 2, "GMZ Died": True}
+    sheet = sheet_of(block("Shopify", "2027-03-05", "Border", 1, WLS, {12: held}))
+    nobody = {"kills": dict.fromkeys(O.PLAYERS, 0), "died": dict.fromkeys(O.PLAYERS, False)}
+    p = the_plan(sheet, map_out(team="SHOPIFY", changes={12: {**nobody, "obj": who("Atom")}}))
+    marked, whole = p.clashes
+    assert (marked.what, marked.sheet, marked.program) == (O.MARKED, "Kason", "Atom")
+    assert whole.what == "Round inteiro" and "kills" not in whole.program
+    assert {t: v for (_, t), v in written(whole.cells).items() if t.endswith(("Kills", "Died", "Objetive", "Objetivo"))} == {
+        f"{w} Kills": 0 for w in O.PLAYERS[1:]}          # (só o 0 de quem ele deixou em branco)
+    # lidas, as kills e as mortes entram na troca
+    p = the_plan(sheet, map_out(team="SHOPIFY"))
+    [whole] = p.clashes
+    assert written(whole.cells)[13, "Kason Kills"] == 0 and written(whole.cells)[13, "GMZ Died"] is False
+    assert "Atom 2, GMZ 1" in whole.program and (13, "Kason Objetivo") not in written(whole.cells)
 
 
 def test_not_in_the_vod_on_both_sides_is_nothing_to_do():
@@ -675,6 +770,8 @@ def test_two_videos_of_the_same_match():
     assert written(second.fills) == {
         (15, "OPK OR OPD"): "OPK", (15, "Nome"): "Gomez", **{(16, f"{w} Kills"): 0 for w in O.PLAYERS},
         (16, "Atom Kills"): 2, (16, "GMZ Kills"): 1, (16, "Kason Died"): True}
+    # (o Objetivo do round 3, que a grade não leu, é o "ninguém" da tela única: não ganha "?")
+    assert not [k for k in written(first.fills) if k[0] == 16 and k[1].endswith(("Objetive", "Objetivo"))]
     assert [(x.round, x.what, x.note) for x in second.clashes] == [
         (1, "Kills", 'preenchido agora pelo vídeo "grade"'),
         (4, "Round URL", 'preenchido agora pelo vídeo "grade"')]
@@ -840,8 +937,25 @@ def test_an_old_folder_with_six_kills_in_a_round_does_not_reach_the_sheet():
     assert bad.doubt == "6 kills do time no round (o máximo é 5): kills e mortes não enviados"
 
 
-def test_the_bomb_in_doubt_never_goes_to_the_sheet():
-    """O "?" da bomb (``bombsite.DOUBT``) é só para a planilha de resultados: no envio, é como não lida."""
+@pytest.mark.parametrize("doubt, unsure", [
+    (DOUBT, True), ("round ganho por eliminação com 4 kills (falta 1; o feed ficou sem leitura de 12:03 a 12:09)", True),
+    ("round perdido por eliminação com 5 kills do time", True), ("", False),
+    ("kills pelo TAB: Atom 2 (o feed leu 1)", False),
+    ("round ganho por eliminação com 4 kills: um adversário saiu do jogo em 1:53:59", False),
+    ("o começo do round não está no vídeo (a gravação começou no meio dele): kills e primeiro duelo só do que aparece",
+     False)])
+def test_only_a_count_that_does_not_close_puts_the_kills_in_doubt(doubt, unsure):
+    from r6rounds.report import SheetRow
+
+    row = SheetRow(1, "Border", "?", "Five Fears", "2027-03-05", kills=("2", "FALSE", "1", "TRUE") + ("0", "FALSE") * 3,
+                   kill_doubt=doubt, obj=("?",) * 5, bomb="?")
+    r = O._round_out(row, "", 1)
+    assert r.unsure == {"result", "bomb", "obj"} | ({"kills"} if unsure else set())
+    assert (r.result, r.bomb, r.obj, r.kills["Atom"]) == ("", "", None, 2)
+
+
+def test_the_bomb_in_doubt_is_not_a_bomb():
+    """O "?" da bomb (``bombsite.DOUBT``) é como não lida: vira o "?" de quem vai conferir, nunca o nome de um lugar."""
     from r6rounds.bombsite import DOUBT
 
     assert O._bomb(DOUBT, "Border") == O._bomb("", "Border") == ""
