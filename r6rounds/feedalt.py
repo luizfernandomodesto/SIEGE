@@ -539,6 +539,28 @@ def second_reading(kills: dict, crops: dict | None, labels: list | None = None, 
         out["linhas_rede"] = net_lines
     if net_mean:
         out["rede_media"] = net_mean
+    if net and _net() is not None:
+        # a rede em todas as telas com a régua (0.17.48): uma leitura à parte, que só confirma (ÚLTIMA-C)
+        every: dict[str, list] = {}
+        for t in sorted({int(x) for x in tela}):
+            if t not in pitch:
+                continue
+            js = [j for j in range(len(rec)) if tela[j] == t]
+            if use.get(t) == "rede" and all(j in netp for j in js):
+                pk, pv = np.array([netp[j][0] for j in js]), np.array([netp[j][1] for j in js])
+            else:
+                pr = net_probs([rec[j] for j in js], pitch[t])
+                if pr is None:
+                    continue
+                pk, pv = pr
+            of: dict[int, list[int]] = {}
+            for n, j in enumerate(js):
+                of.setdefault(int(linha[j]), []).append(n)
+            for i, ns in of.items():
+                mk, mv = pk[ns].mean(axis=0), pv[ns].mean(axis=0)
+                every[str(i)] = [round(float(mk[NET_NAMES.index(n)]), 3) for n in kf.NAMES] +                                 [round(float(mv[NET_NAMES.index(n)]), 3) for n in kf.NAMES]
+        if every:
+            out["rede_todas"] = every
     return out
 
 
@@ -624,6 +646,10 @@ def attach(lines: list[kf.Line], alt: dict | None) -> list[kf.Line]:
             i = int(i)
             if 0 <= i < len(lines):
                 lines[i].net_p = vals
+        for i, vals in (alt.get("rede_todas") or {}).items():
+            i = int(i)
+            if 0 <= i < len(lines):
+                lines[i].net_all = vals
         for i, vals in alt.get("linhas", {}).items():
             i = int(i)
             if 0 <= i < len(lines):

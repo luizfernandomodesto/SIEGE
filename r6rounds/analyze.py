@@ -773,6 +773,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             for ln in lines:
                 ln.alt = None
                 ln.__dict__.pop("net_p", None)
+                ln.__dict__.pop("net_all", None)
                 ln.__dict__.pop("alt_net", None)
             feedalt.attach(lines, alt)
         decide(maps, lines, *pos, labeled=extra, renames=renames, **args)

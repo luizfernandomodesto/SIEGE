@@ -3478,6 +3478,76 @@ def _needs_last_kill(ev, rk: RoundKills) -> bool:
                    for e in rk.events)
 
 
+# ÚLTIMA-C (``_short_last``): a última kill do round que o feed mostra só ~1 s, em 1 a 3 telas (no fim do mapa o vídeo
+# corta para o placar logo depois do banner). A tela vota no nome que os moldes (a leitura de ``label``) e a rede
+# (``Line.net_all``, em todas as telas) leem os dois como quem matou
+SHORT_BEFORE_S, SHORT_AFTER_S = 1.0, 0.5    # a linha nasce com o banner
+SHORT_NET = 0.80        # a rede: quem matou
+SHORT_NET_OTHER = 0.70  # a rede: a vítima é do adversário ("outro")
+SHORT_ALONE = (0.90, 0.50, 0.90)   # numa tela só: nota e folga dos moldes, e a rede
+SHORT_CLOSE_S = 0.5     # as linhas da mesma kill nas telas
+
+
+def _short_votes(rk: RoundKills, tb: float, banner: "_BannerLines") -> list[dict]:
+    """As kills curtas do banner: {"t", "who", "lines"} por nome, das linhas novas da fileira de baixo nascidas de
+    SHORT_BEFORE_S antes a SHORT_AFTER_S depois do banner, fora dos eventos do round, em que os moldes e a rede leem o
+    mesmo nome nosso como quem matou e ninguém nosso como vítima."""
+    counted = {id(ln) for fe in rk.events for ln in fe.lines}
+    out: list[dict] = []
+    for ln in banner.lines[bisect_left(banner.births, tb - SHORT_BEFORE_S):bisect_right(banner.births, tb + SHORT_AFTER_S)]:
+        p = getattr(ln, "net_all", None)
+        if p is None or id(ln) in counted or not ln.obs or ln.obs[0].pos != 0 or banner.message_near(ln.birth):
+            continue
+        v, k, _, kq = label(ln, banner.owners.get(ln.tile))
+        n = len(NAMES)
+        if k is None or v is not None or p[NAMES.index(k)] < SHORT_NET or 1 - sum(p[n:2 * n]) < SHORT_NET_OTHER:
+            continue
+        mine = next((c for c in out if c["who"] == k and abs(c["t"] - ln.birth) <= SHORT_CLOSE_S
+                     and ln.tile not in {m.tile for m in c["lines"]}), None)
+        if mine is None:
+            mine = {"t": ln.birth, "who": k, "lines": [], "alone": False}
+            out.append(mine)
+        mine["lines"].append(ln)
+        mine["alone"] |= (kq[0] >= SHORT_ALONE[0] and kq[1] >= SHORT_ALONE[1]
+                          and p[NAMES.index(k)] >= SHORT_ALONE[2])
+    return out
+
+
+def _short_last(ev, rk: RoundKills, banner: "_BannerLines") -> int:
+    """ÚLTIMA-C: o round ganho com menos de ``ROUND_KILLS`` kills, sem kill no banner, ganha a kill curta lida em 2 telas
+    ou mais, ou numa só com leitura nítida (SHORT_ALONE). No round que acabou por eliminação (``_by_elimination``)
+    entram as que couberem nas 5; no que nada diz como acabou (o último round do mapa não tem placar depois dele,
+    sem motivo lido no banner), só se elas fecham as 5 (a última kill junto com o banner é a eliminação). Nunca é o
+    primeiro duelo (``FeedEvent.last``). Quantas entraram.
+
+    Censo de 22/12 (lives de treino): 14 rounds, 13 deles o último do mapa, com 3 ou 4 kills lidas; nos 3 com gabarito
+    de kills (JJ 12/9 Bank r10 e Clubhouse r12), o nome é o que falta."""
+    from .objective import banner_objective
+
+    result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
+    total = sum(rk.kills.values())
+    if result != WIN or not 0 < total < ROUND_KILLS:
+        return 0
+    tb = ev.t_start
+    if any(e.kind == "kill" and (e.late or tb - ULTIMA_BEFORE_S <= e.t <= tb + ULTIMA_AFTER_S) for e in rk.events):
+        return 0
+    over = _by_elimination(ev)
+    if not over:
+        reason = getattr(ev, "reason_text", "") or ""
+        if (reason_side(reason) is not None or banner_objective(ev) is not None or "FAIL" in normalize(reason)
+                or for_decision(ev)[0] is not None):
+            return 0
+    good = [c for c in _short_votes(rk, tb, banner)
+            if (len(c["lines"]) >= 2 or c["alone"]) and _alive_at(rk, c["who"], c["t"])]
+    if not good or total + len(good) > ROUND_KILLS or (not over and total + len(good) != ROUND_KILLS):
+        return 0
+    for c in good:
+        order = {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in c["lines"]}
+        rk.events.append(FeedEvent(c["t"], "kill", c["who"], 1, len(order), order, last=True, lines=tuple(c["lines"])))
+        rk.kills[c["who"]] = rk.kills.get(c["who"], 0) + 1
+    return len(good)
+
+
 # CONTA-F (``_fill_kills``): a kill lida numa tela só que completa a conta do round ganho por eliminação
 FILL_SEEN = 9           # a linha vista pelo menos isso (a linha de verdade fica ~5 s; o relâmpago, 1-2 s)
 FILL_MARGIN = 0.05      # folga do nome de quem matou sobre o 2º nome, na tela que leu
@@ -4159,6 +4229,10 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             elif sum(rk.kills.values()) == ROUND_KILLS - 1:
                 rk.last_hint = _last_hint(ev, rk, start, banner, evs)
+        if banner is not None and _short_last(ev, rk, banner):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+            if sum(rk.kills.values()) >= ROUND_KILLS:
+                rk.last_hint = None
         if need and _fill_kills(ev, rk, need, feed):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
