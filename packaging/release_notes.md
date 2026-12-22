@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **O programa agora lê com que personagem cada jogador nosso jogou, na defesa.** Sai da escolha de operador: o nome do personagem e o nick na plaquinha de baixo. Vale a última escolha, quem troca no fim sai com o personagem certo.
+- Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem". No ataque elas ficam vazias por enquanto.
+- "?" quer dizer que o card apareceu, mas não dá para saber com qual ele ficou (uma tela só no fim da escolha, telas que discordam, ou ninguém escolhido até o fim).
+- Os personagens ainda não vão para a planilha oficial, e as lives já rodadas não ganham a coluna: é preciso rodar o vídeo de novo.
+- **Link do round:** numa pasta de versão antiga, o round que não está no vídeo não repete mais o link do round seguinte. Fica vazio.
+- O código que está no Google é o mesmo da 0.17.51: não precisa colar de novo.
+- W/L, placar, bans, kills, 1º duelo, objetivo e bomb não mudam em nenhuma live.
+
+### Versão 0.17.52
+
 - **As kills de um round viraram uma pergunta só no "Enviar para a oficial".** Antes era uma pergunta por jogador, e marcar só uma podia deixar o round com 6. Agora a janela mostra o round dos dois jeitos (na planilha "GMZ 2, Spiritz 1, Kason 2"; no programa "Atom 1, GMZ 2, Spiritz 1, Kason 1") e troca o round inteiro ou não troca nada.
 - **O programa nunca grava kills que façam um round passar de 5.** É uma trava na hora de gravar. Se você já tinha digitado mais que isso, ele não aumenta.
 - **Quem não matou leva 0**, em vez de ficar vazio. Vale também para o round que você preencheu e deixou alguém em branco.
