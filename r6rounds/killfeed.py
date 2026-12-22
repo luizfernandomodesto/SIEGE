@@ -422,6 +422,11 @@ ULTIMA_VICTIM = (VICTIM_WEAK, VICTIM_WEAK_MARGIN)
 # censo, 7 kills assim nascidas 1 a 4,5 s depois do banner, 6 delas a última que faltava (Tryout 5/5 Labs r7 o
 # Atom, SSG 6/16 pt 2 Bank r10 e Border r1 o Spiritz, conferidas nos recortes).
 LATE_NEW_S = 4.5
+# (0.17.48) E, em qualquer round (também no perdido), a kill com linha nova em EDGE_TILES telas ou mais a até EDGE_S do
+# banner: ela entrou no feed junto com o banner, que uma tela mostrou antes das outras (LIQUID 11/3 Lair round 1: a kill
+# do Kason nasce em 4 telas 1,0 s depois do banner, um quadro fora da janela do round; conferida pelo analista no vídeo).
+EDGE_S = 1.5
+EDGE_TILES = 3
 # O aviso do round ganho por eliminação com 4 kills que ficou com 4 (``round_doubts``): "provável X às m:ss" quando a
 # linha do banner tem candidata (``_banner_candidates``) que passa nas guardas com folga desta para cima, abaixo
 # da ULTIMA_MARGIN (senão já valia). No censo (19/12), com folga > 0,10 na linha do banner o nome bateu em todas as
@@ -4251,6 +4256,9 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 extra = fe.count if fe.reborn else fe.copies
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + extra
                 rk.events.append(replace(fe, count=fe.count + (0 if fe.reborn else fe.copies), reborn=False, copies=0))
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        edge = [fe for fe in fresh.get(id(ev), []) if fe.t <= ev.t_start + EDGE_S and fe.tiles >= EDGE_TILES]
+        if edge and _fresh_kills(rk, edge):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if banner is not None and _needs_last_kill(ev, rk):
             # a última kill do round ganho por eliminação: a linha nova logo depois do banner (R4, LATE_NEW_S) ou,

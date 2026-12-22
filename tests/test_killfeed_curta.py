@@ -119,3 +119,20 @@ def test_an_upper_line_confirms_the_upper_line_of_another_tile():
     # outro nome, ou a linha que já tinha saído do feed, não confirma
     assert _labels([_upper(2, 100.0), _upper(5, 101.0, who="Kason")]) == [None, None]
     assert _labels([_upper(2, 100.0, n=2), _upper(5, 101.4)]) == [None, None]
+
+
+def _edge(t, tiles=range(4), who="Kason", pos=0):
+    return [_line(tile, t, pos=pos, kill={who: 0.95}) for tile in tiles]
+
+
+def test_a_new_line_in_many_tiles_just_after_the_window_belongs_to_the_round():
+    """(0.17.48) LIQUID 11/3 Lair round 1: a kill do Kason entra no feed com o banner do round perdido, 1,0 s depois da
+    1ª tela que mostrou o banner (um quadro fora da janela). Conta, e não é o primeiro duelo."""
+    base = _background()
+    rk = _round(base + _edge(BANNER + 1.0), result="L")
+    assert rk.kills == {"Kason": 1} and rk.events[0].late and rk.first_event() is None
+    assert _round(base + _edge(BANNER + 1.0, tiles=range(2)), result="L").kills == {}      # poucas telas
+    assert _round(base + _edge(BANNER + 2.5), result="L").kills == {}                      # longe do banner
+    assert _round(base + _edge(BANNER + 1.0, pos=1), result="W").kills == {"Kason": 1}      # a velha achada de novo (LATE)
+    # a kill dele já contada pouco antes é a mesma linha
+    assert _round(base + _edge(BANNER - 3.0) + _edge(BANNER + 1.0), result="L").kills == {"Kason": 1}
