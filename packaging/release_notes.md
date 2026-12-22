@@ -1,5 +1,22 @@
 ## Novidades nesta versão
 
+- **Botão "Enviar para a oficial".** Em cada vídeo pronto, e "Enviar uma pasta para a oficial" embaixo da planilha geral. O que está vazio na aba "Dados das Taticas" é preenchido sozinho, na coluna e na linha certas. O que já tem outra coisa aparece numa lista, com o que está na planilha e o que o programa leu, e só troca o que você marcar. Mapa que ainda não está lá entra no espaço reservado do dia ou no primeiro bloco livre.
+- Na primeira vez são uns 5 minutos para ligar com a planilha (a janela mostra os passos). Ela continua privada: quem escreve é um script do Google na sua conta, que só responde ao seu programa. O teste do final só lê.
+- Na dúvida sobre qual é o mapa (outro dia, time que nunca apareceu, W/L que não batem), nada dele é gravado antes de você dizer sim. Fórmulas, bans, Strat, HIGHLIGHT, "OP" e "1vX" nunca são tocados.
+- **Coluna Bomb.** Na defesa, lida embaixo da escolha de operador. No ataque, só pelo aviso "BOMBS FOUND"; sem o aviso fica vazia, como você decidiu. Sai na planilha de resultados e vai para a oficial pelo botão. Live já rodada precisa rodar de novo para ganhar a Bomb.
+- Bomb contra a sua planilha: treino 282 certas, 3 diferentes e 2 sem leitura; prova cega 78 certas, nenhuma diferente e 1 sem leitura (rounds de defesa). No ataque, 8 de 8 certas nos 12 rounds de 2 vídeos conferidos; os outros 4 não têm o aviso.
+- **Coluna "Link do round"**, no fim da planilha de resultados: o vídeo no começo de cada round.
+- **Kills: rede nova e regras gerais.** A rede que lê as linhas do kill feed foi treinada de novo, só com lives de treino. Regras novas: a linha com pouca certeza fica com o nome que as outras telas leem; quem mata e quem morre trocados são corrigidos; a mesma linha achada de novo não vira outra kill; um round não passa de 5 kills; quem sai do jogo com o round valendo conta como morto; round sem o aviso do resultado é separado do seguinte.
+- **Contra a 0.17.47, 63 lives recentes, treino:** rounds de kills inteiros 586 → 609 de 625, 1º duelo 1448 → 1460 de 1476, Kills +20 células, Died +5.
+- **Prova cega** (separada): rounds de kills inteiros 192 → 220 de 239, 1º duelo 366 → 372 de 383, Kills +26 células, Died +9.
+- **Lives antigas (105):** 1º duelo no treino 449 → 450 de 483; cega igual, 262 de 300.
+- **Uma célula saiu de certa para errada**, no treino: SSG 5/21 Labs r3, morte do GMZ. A versão antiga acertava por acaso: lia como morte dele a mensagem "Hotancold.M80 has left the game", e o feed não mostra o GMZ morrendo. Mando o link para conferirmos. Na prova cega, nenhuma.
+- Rounds com mais de 5 kills, que são impossíveis: 55 → 4, nas 168 lives. W/L, placar, bans e objetivo iguais em todas.
+- Rounds sem gabarito que mudaram: 143, na planilha que mando no chat, com o link de cada um.
+- As lives que você já rodou também ganham as kills novas: elas saem dos recortes e das leituras que já estão nas pastas.
+
+### Versão 0.17.47
+
 - **Kill dupla (grade).** Quando o mesmo jogador mata duas vezes em menos de 1,5 s, as duas linhas caíam no mesmo grupo e contavam uma kill só (WC 5/22 Labs r11, GMZ; SSG 5/21 Kafe r4, Atom). Agora contam duas se em 2 telas ou mais aparecem duas linhas dele vivas ao mesmo tempo, nascidas a meio segundo ou mais uma da outra.
 - A kill anterior do mesmo jogador, empurrada para a 2ª fileira do feed quando a nova chega, não conta como a 2ª kill: o rastreio às vezes abre outra faixa para ela (FaZe 5/3 Labs r10, Kason).
 - **Fogo amigo nosso não vira kill (grade).** A kill cuja linha tem as duas caixinhas (quem matou e a vítima) da mesma cor em 2 telas ou mais não conta. A cor é medida na linha física com mais linhas do evento, não na 1ª que nasceu (DZ Acad 6/11 Bank r6: o fogo amigo do Atom no Spiritz saiu, e o round volta a ter 5 kills).
