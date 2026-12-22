@@ -91,6 +91,17 @@ def test_the_dead_do_not_get_the_short_kill():
     assert rk.kills == {"Kason": 4}
 
 
+@pytest.mark.parametrize("both, kasons", [(False, 1), (True, 2)])
+def test_his_last_kill_seen_late_in_another_tile_is_not_one_more(both, kasons):
+    """A 4ª kill, do Kason, 2,5 s antes do banner; a tela 3 só mostra a linha dele no banner. É a mesma, atrasada, a
+    não ser que a tela mostre as duas ao mesmo tempo (JJ 12/9 Bank round 10)."""
+    kills = [_line(tile, t, kill={who: 0.90}) for who, t in (("GMZ", 200.0), ("Atom", 220.0), ("Spiritz", 240.0))
+             for tile in range(3)]
+    kills += [_line(tile, BANNER - 2.5, kill={"Kason": 0.90}) for tile in range(4 if both else 3)]
+    late = _short(3, who="Kason")
+    assert _round(_background() + kills + [late]).kills == {"GMZ": 1, "Atom": 1, "Spiritz": 1, "Kason": kasons}
+
+
 def test_a_kill_already_counted_at_the_banner_stops_it():
     normal = [_line(tile, BANNER - 1.0, kill={"GMZ": 0.90}) for tile in range(3)]
     rk = _round(_background() + _four_kills(n=3) + normal + [_short(4)])
@@ -289,6 +300,10 @@ def test_the_same_line_read_with_the_role_flipped_is_not_a_second_event(kind, ot
     # as telas contra com a linha emendada (vista 22 vezes: Tryout 5/5 Border round 1, "SpiriTz -> GMZ") não provam nada
     fused = [_netted(tile, 246.0, "Atom", other, 0.95, n=22) for tile in (2, 3)]
     assert count(_round(base + fused + wrong, result="L")) == (1, True)
+    # a emendada de outro jogador não diz nada do Atom: a prova das telas vale (Consulate round 6 de L8YYPY3J4Iw)
+    others = [_netted(tile, 246.0, "Kason", "kill", 0.95, n=22) for tile in (2, 3, 4)]
+    early = [_netted(tile, 249.0, "Atom", other, 0.95) for tile in (2, 3, 4)]
+    assert count(_round(base + others + early + wrong, result="L")) == only
 
 
 def _four_deaths(last=BANNER, tiles=range(3)):

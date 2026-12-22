@@ -2890,8 +2890,9 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
     """Os eventos (``id``) que são outra linha do mesmo jogador lida com o papel trocado: nenhuma tela dele tem a rede
     certa (``Line.net_all``, AGAINST_SHARP), e AGAINST_TILES ou mais outras telas mostram com certeza, viva na hora, a
     linha dele no papel contrário (contada em outro evento) e nenhuma linha dele no papel deste. O feed é o mesmo para
-    todos: a kill de verdade apareceria também nelas. A linha emendada (vista mais que uma vida, REBORN_LIFE) não prova
-    nada: a segunda metade dela pode ser a outra linha.
+    todos: a kill de verdade apareceria também nelas. A tela com uma linha emendada (vista mais que uma vida, REBORN_LIFE)
+    do mesmo jogador no papel contrário não prova nada: a segunda metade dela pode ser a linha do evento. A emendada de
+    outro nome não atrapalha (Consulate round 6 de L8YYPY3J4Iw).
 
     Nas lives de treino (22/12), vistos um a um nos recortes, os que saem eram falsos: M80 5/26 Fortress round 1 e
     Packer 6/5 Border round 4 (a morte do GMZ contada também como kill dele), Consulate round 6 e Kafe round 2 de
@@ -2917,7 +2918,7 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
             continue                    # a rede (ou os moldes) vê outro dos nossos matando: é fogo amigo, a morte vale
         around = seen[bisect_left(births, t - AGAINST_LIFE_S):bisect_right(births, t + GROUP_GAP_S)]
         fused = {ln.tile for ln in seen[bisect_left(births, t - AGAINST_FUSED_S):bisect_right(births, t + LINE_GAP_S)]
-                 if ln.seen > REBORN_LIFE and _last_seen(ln) >= t - LINE_GAP_S}
+                 if ln.seen > REBORN_LIFE and _last_seen(ln) >= t - LINE_GAP_S and ln.net_all[other] >= OTHER_ROLE}
         shows = {ln.tile for ln in around if abs(ln.birth - t) <= GROUP_GAP_S and ln.net_all[mine] >= AGAINST_HINT}
         against = {ln.tile for ln in around if ln.tile not in tiles | shows | fused and ln.birth <= t + LINE_GAP_S
                    and _last_seen(ln) >= t - LINE_GAP_S and ln.net_all[other] >= AGAINST_SHARP}
@@ -3800,6 +3801,11 @@ def _short_votes(rk: RoundKills, tb: float, banner: "_BannerLines") -> list[dict
         v, k, _, kq = label(ln, banner.owners.get(ln.tile))
         n = len(NAMES)
         if k is None or v is not None or p[NAMES.index(k)] < SHORT_NET or 1 - sum(p[n:2 * n]) < SHORT_NET_OTHER:
+            continue
+        # a kill dele de até LAG_MAX_S antes, vista atrasada nesta tela: só é outra se a tela mostra as duas ao mesmo
+        # tempo (JJ 12/9 Bank round 10: as do Kason de 5806,0 e 5809,0 na tela 0)
+        last = [e for e in rk.events if e.kind == "kill" and e.who == k and 0 <= ln.birth - e.t <= LAG_MAX_S]
+        if last and not any(m.tile == ln.tile and _last_seen(m) >= ln.birth for e in last for m in e.lines):
             continue
         mine = next((c for c in out if c["who"] == k and abs(c["t"] - ln.birth) <= SHORT_CLOSE_S
                      and ln.tile not in {m.tile for m in c["lines"]}), None)
