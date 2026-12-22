@@ -122,3 +122,63 @@ def test_the_sixth_kill_of_a_single_screen_leaves_when_the_line_is_found_above(p
     ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result="W", how="", confidence=1.0, cause="kills")
     KF.decide([MatchMap(1, [ev], name="Bank")], kills + [again], single=True)
     assert ev.kills.kills == {"Kason": 6 if kept else 5}
+
+
+def _capped(rk, result="W"):
+    ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result=result, how="", confidence=1.0, cause="kills")
+    ev.kills = rk
+    KF.cap_kills([MatchMap(1, [ev], name="Bank")])
+    return ev
+
+
+def _event(t, who, tiles, **kw):
+    return KF.FeedEvent(t, "kill", who, kw.pop("count", 1), tiles, **kw)
+
+
+def test_no_round_ends_with_more_than_five_kills_of_the_team():
+    """Regra do analista (22/12): são 5 adversários, então 6 kills nossas é impossível. No fim de tudo, sai a mais fraca
+    (menos telas; entre as iguais, a que pode ser a mesma linha achada de novo) e o round ganha o aviso."""
+    evs = [_event(100.0, "Atom", 1), _event(120.0, "Kason", 5), _event(130.0, "GMZ", 4), _event(140.0, "Spiritz", 5),
+           _event(143.0, "Spiritz", 3), _event(160.0, "Hotancold", 3)]
+    ev = _capped(KF.RoundKills({"Atom": 1, "Kason": 1, "GMZ": 1, "Spiritz": 2, "Hotancold": 1}, events=list(evs)))
+    # a do primeiro duelo (Atom, 1 tela) não sai enquanto há outra; das de 3 telas, a cópia do Spiritz
+    assert ev.kills.kills == {"Atom": 1, "Kason": 1, "GMZ": 1, "Spiritz": 1, "Hotancold": 1}
+    assert ev.kills.opening == ("Atom", "OPK") and ev.kills.over == [("Spiritz", 143.0)]
+    assert KF.round_doubts(ev) == ["o feed deu 6 kills do time no round e o máximo é 5: saiu a mais fraca "
+                                   "(Spiritz às 2:23)"]
+
+
+def test_the_kill_that_only_completed_the_count_leaves_first():
+    evs = [_event(100.0 + 10 * i, "Kason", 2) for i in range(5)] + [_event(170.0, "Atom", 5, filled=True)]
+    assert _capped(KF.RoundKills({"Kason": 5, "Atom": 1}, events=evs)).kills.kills == {"Kason": 5}
+
+
+@pytest.mark.parametrize("kills, events, expected", [
+    ({"Kason": 7}, [_event(100.0, "Kason", 5, count=7)], {"Kason": 5}),      # um evento só, com kills juntas
+    ({"Kason": 4, "Atom": 4}, [], {"Kason": 3, "Atom": 2}),                  # soma sem eventos
+    ({"Kason": 5}, [_event(100.0, "Kason", 5, count=5)], {"Kason": 5})])     # 5 é possível: nada muda
+def test_the_limit_holds_whatever_gave_the_kills(kills, events, expected):
+    ev = _capped(KF.RoundKills(dict(kills), events=events))
+    assert ev.kills.kills == expected and bool(ev.kills.over) == (sum(kills.values()) > 5)
+
+
+def test_the_limit_is_the_last_step_of_the_single_screen_reading():
+    """Na tela única o ``decide`` deixa as 6 (o TAB decide qual sai); se ele não decide, o limite tira a mais fraca."""
+    one = [ln for ln in _kills(n=5) + [_line(0, 145.0, kill={"Atom": 0.90})] if ln.tile == 0]
+    ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result="W", how="", confidence=1.0, cause="kills")
+    maps = [MatchMap(1, [ev], name="Bank")]
+    KF.decide(maps, one, single=True)
+    assert sum(ev.kills.kills.values()) == 6
+    KF.cap_kills(maps)
+    assert sum(ev.kills.kills.values()) == 5 and len(ev.kills.over) == 1
+
+
+def test_of_two_kills_together_the_second_has_only_the_tiles_with_both_lines():
+    """5F 6/3 Bank round 1: a kill dobrada do Spiritz (2 das 5 telas com as duas linhas) é mais fraca que a do Atom, lida
+    em 4 telas."""
+    lines = [_line(tile, 140.0, kill={"Spiritz": 0.9}) for tile in range(5)]
+    lines += [_line(tile, 140.5, kill={"Spiritz": 0.9}) for tile in range(2)]
+    evs = [_event(100.0 + i, "Kason", 5) for i in range(3)] + [
+        _event(139.5, "Atom", 4), _event(140.0, "Spiritz", 5, count=2, lines=tuple(lines))]
+    ev = _capped(KF.RoundKills({"Kason": 3, "Atom": 1, "Spiritz": 2}, events=evs))
+    assert ev.kills.kills == {"Kason": 3, "Atom": 1, "Spiritz": 1}

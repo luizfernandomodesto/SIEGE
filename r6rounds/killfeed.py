@@ -3254,6 +3254,8 @@ class RoundKills:
     # grade: todas as mortes nossas com o nome pelos ícones (as que o feed também deu, ou não): (jogador, hora). Dão os
     # rótulos dos nicks aprendidos (``feedalt.labels_of``)
     icon_seen: list = field(default_factory=list)
+    # as kills lidas a mais que as 5 possíveis no round, que saíram no fim (``cap_kills``): (jogador, hora ou None)
+    over: list = field(default_factory=list)
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -3459,6 +3461,8 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
     out = []
     if total > ROUND_KILLS:
         out.append(f"{total} kills do time no round (o máximo é {ROUND_KILLS})")
+    elif rk.over:
+        out.append(_over_text(rk))
     result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
     eliminated = _by_elimination(ev)
     if eliminated and result == WIN and total < ROUND_KILLS:
@@ -5371,3 +5375,57 @@ def line_crops(search: KillFeedSearch) -> dict | None:
 
 def from_readings(data: dict) -> list[Line]:
     return [Line.from_dict(d) for d in data.get("linhas", [])]
+
+
+def cap_kills(maps) -> None:
+    """Nenhum round sai com mais de ROUND_KILLS (5) kills do time: são 5 adversários (regra do analista, 22/12: "é
+    inadmissível um round ter mais de 5 kills por parte do nosso time"). É a última coisa da análise e da refação, depois
+    de todas as regras e do TAB, na grade e na tela única: se ainda sobra kill, sai a de prova mais fraca, uma de cada
+    vez, e o round ganha o aviso com o nome e a hora dela (``RoundKills.over``, ``round_doubts``).
+
+    Da mais fraca para a mais forte: a que só completava a conta (CONTA-F, ÚLTIMA-F, achada depois do banner, pela linha
+    física ou só pelos nicks aprendidos), a vista em menos telas (de duas kills juntas do mesmo jogador, a 2ª só tem as
+    telas que mostram as duas linhas: no 5F 6/3 Bank round 1, 2 das 5), a que pode ser a mesma linha achada de novo, a
+    linha vista menos vezes e, no empate, a mais tarde. A do primeiro duelo só sai se não há outra."""
+    for match in maps:
+        for ev in match.rounds:
+            rk = getattr(ev, "kills", None)
+            if rk is None:
+                continue
+            while sum(rk.kills.values()) > ROUND_KILLS:
+                lead = rk.first_event()
+                evs = [fe for fe in rk.events if fe.kind == "kill" and rk.kills.get(fe.who, 0) > 0]
+                if evs:
+                    fe = min(evs, key=lambda e: (e is lead and e.count == 1,
+                                                 not (e.filled or e.last or e.late or e.by_line or e.extra),
+                                                 _last_unit(e)[0], e.count == 1 and not _is_copy(e, evs),
+                                                 _last_unit(e)[1], -e.t))
+                    i = next(k for k, e in enumerate(rk.events) if e is fe)
+                    if fe.count > 1:
+                        rk.events[i] = replace(fe, count=fe.count - 1)
+                    else:
+                        del rk.events[i]
+                    who, t = fe.who, fe.t
+                else:                            # (a soma não veio de eventos: a do TAB)
+                    who, t = max(rk.kills, key=lambda w: (rk.kills[w], -NAMES.index(w))), None
+                rk.kills[who] -= 1
+                if not rk.kills[who]:
+                    del rk.kills[who]
+                rk.over.append((who, t))
+
+
+def _last_unit(fe: FeedEvent) -> tuple[int, int]:
+    """A prova da kill mais fraca do evento: (telas que a mostram, vezes que a linha dela foi vista). Com 2 kills juntas
+    (``count``), a 2ª é a das telas com 2 linhas, e a linha é a menos vista."""
+    if fe.count == 1 or not fe.lines:
+        return fe.tiles, max((ln.seen for ln in fe.lines), default=0)
+    tiles = [ln.tile for ln in fe.lines]
+    return sum(tiles.count(t) >= fe.count for t in set(tiles)), min(ln.seen for ln in fe.lines)
+
+
+def _over_text(rk: RoundKills) -> str:
+    from .video import format_time
+
+    gone = ", ".join(who + (f" às {format_time(t)}" if t is not None else "") for who, t in rk.over)
+    return (f"o feed deu {sum(rk.kills.values()) + len(rk.over)} kills do time no round e o máximo é {ROUND_KILLS}: "
+            f"saiu a mais fraca ({gone})")

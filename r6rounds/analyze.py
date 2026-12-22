@@ -638,8 +638,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
-    from .killfeed import (GRID_TAIL_S, SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, decide, from_readings, line_crops,
-                           reading_windows, scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles,
+    from .killfeed import (GRID_TAIL_S, SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, cap_kills, decide,
+                           from_readings, line_crops, reading_windows, scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles,
                            to_readings)
 
     _, height, _ = probe(source.path)
@@ -722,6 +722,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             tabkd.apply(maps, data.get("tab"))
             # o card WATCHING do replay dá o nome de quem desativou (a desativação nossa sem dono)
             replaycard.apply(maps, data.get("replay"))
+            cap_kills(maps)
             for match in maps:
                 read = sum(ev.kills is not None for ev in match.rounds)
                 log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
@@ -790,6 +791,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         if left is not None:
             data[feedalt.LEFT_KEY] = left
             apply_left(maps, left["lista"])
+        cap_kills(maps)
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")

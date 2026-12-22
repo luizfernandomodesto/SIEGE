@@ -356,7 +356,8 @@ def test_the_picture_of_the_round_is_the_most_advanced_read_after_the_banner():
 def test_real_round_with_six_kills_is_fixed_by_the_tab_in_the_replay():
     """CAG 12/4 Villa round 1 (trecho 3:33-4:50 da live): o leituras.json.gz do trecho na
     0.17.13. O feed lê 6 kills (o Spiritz com 2); o TAB aberto depois do banner, 5, com 1 do
-    Spiritz. Sem o TAB gravado (análise antiga), fica como o feed leu, com o aviso."""
+    Spiritz. Sem o TAB gravado (análise antiga), sai a kill mais fraca (``killfeed.cap_kills``: 6 é
+    impossível), que é a mesma: a 2ª linha do Spiritz, vista 3 vezes, com o aviso."""
     data = json.load(gzip.open(DATA / "tab_cag_12_4_villa_round1_leituras.json.gz"))
     (villa,) = readings.replay(data)
     ev = villa.rounds[0]
@@ -367,8 +368,8 @@ def test_real_round_with_six_kills_is_fixed_by_the_tab_in_the_replay():
     data["kills"].pop("tab")
     (villa,) = readings.replay(data)
     ev = villa.rounds[0]
-    assert ev.kills.kills["Spiritz"] == 2 and ev.kills.tab is None
-    assert KF.round_doubts(ev) == ["6 kills do time no round (o máximo é 5)"]
+    assert ev.kills.kills == {"GMZ": 2, "Hotancold": 1, "Spiritz": 1, "Kason": 1} and ev.kills.tab is None
+    assert KF.round_doubts(ev) == ["o feed deu 6 kills do time no round e o máximo é 5: saiu a mais fraca (Spiritz às 0:57)"]
 
 
 # --- Na passada do kill feed ---------------------------------------------------------------------

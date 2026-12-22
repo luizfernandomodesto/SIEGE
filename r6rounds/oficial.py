@@ -65,6 +65,7 @@ _NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "tie
 _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spiritz|kas|kason)op")
 # "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos
 _MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo")
+TEAM_KILLS = 5                           # nenhum round tem mais kills nossas que isso (``killfeed.ROUND_KILLS``)
 _KEY_FIELDS = ("team", "tier", "map", "date")                 # os que valem para o bloco todo
 _ROUND_FIELDS = ("tier", "map", "date", "side", "result", "op_kind", "op_name")
 
@@ -197,6 +198,11 @@ def _round_out(row, url: str, position: int) -> RoundOut:
     if row.kills:
         kills = {who: _whole(row.kills[2 * i]) or 0 for i, who in enumerate(PLAYERS)}
         died = {who: _ticked(row.kills[2 * i + 1]) for i, who in enumerate(PLAYERS)}
+    doubt = getattr(row, "kill_doubt", "") or ""
+    if kills is not None and sum(kills.values()) > TEAM_KILLS:
+        # impossível (são 5 adversários): uma pasta de versão antiga. Nada dos kills dela vai para a planilha
+        doubt = f"{sum(kills.values())} kills do time no round (o máximo é {TEAM_KILLS}): kills e mortes não enviados"
+        kills = died = None
     opening = opening_value(row.op_name, row.op_kind)          # (Nome, OPK/OPD), só o que é um duelo
     objective = row_objective(row)
     obj = None
@@ -206,8 +212,7 @@ def _round_out(row, url: str, position: int) -> RoundOut:
                     row.result if row.result in ("W", "L") else "",
                     row.side if row.side in ("Ataque", "Defesa") else "", url,
                     (opening[1], opening[0]) if opening else None, kills, died, obj,
-                    NOT_IN_VOD not in (row.note or ""), getattr(row, "kill_doubt", "") or "",
-                    bomb=_bomb(getattr(row, "bomb", ""), row.map))
+                    NOT_IN_VOD not in (row.note or ""), doubt, bomb=_bomb(getattr(row, "bomb", ""), row.map))
 
 
 def _bomb(value: str, name: str) -> str:

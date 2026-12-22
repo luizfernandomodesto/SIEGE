@@ -760,3 +760,19 @@ def test_old_folder_gets_the_links_from_what_is_saved(tmp_path, monkeypatch):
 
     monkeypatch.setattr(inicio_round, "folder_links", broken)
     assert [r.url for r in O.maps_from_folder(folder)[0].rounds] == ["", "", ""]
+
+
+def test_an_old_folder_with_six_kills_in_a_round_does_not_reach_the_sheet():
+    """Regra do analista (22/12): nenhum round tem mais de 5 kills do time. A pasta de uma versão antiga com 6 não manda
+    nem os kills nem as mortes daquele round; o resto dele vai, com o aviso."""
+    from r6rounds.report import SheetRow
+
+    def out(atom):
+        row = SheetRow(1, "Border", "W", "Five Fears", "2027-03-05", kills=(str(atom), "FALSE", "2", "TRUE", "1", "FALSE",
+                       "0", "FALSE", "1", "FALSE"), op_name="Atom", op_kind="OPK")
+        return O._round_out(row, "", 1)
+
+    ok, bad = out(1), out(2)
+    assert sum(ok.kills.values()) == 5 and ok.died["GMZ"] and not ok.doubt
+    assert bad.kills is None and bad.died is None and bad.op == ("OPK", "Atom")
+    assert bad.doubt == "6 kills do time no round (o máximo é 5): kills e mortes não enviados"
