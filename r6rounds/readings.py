@@ -250,6 +250,12 @@ def replay(data: dict) -> list[MatchMap]:
                 from .tabkd import apply
 
                 apply(maps, kills["tab"])
+            # "barra_icones" (os 10 ícones nas fotos da barra de cima, icones.read_photos), a partir da 0.17.49: o
+            # primeiro duelo de antes da 1ª linha do feed
+            if kills.get("barra_icones"):
+                from .killfeed import photo_opening
+
+                photo_opening(maps, kills["barra_icones"])
             # "replay" (o card WATCHING do replay do fim do round, replaycard), a partir da 0.17.15:
             # o nome de quem desativou
             if kills.get("replay"):

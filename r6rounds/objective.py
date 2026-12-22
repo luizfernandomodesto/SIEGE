@@ -993,6 +993,19 @@ def device_seen(devices: list | None, lo: float, hi: float) -> bool:
     return any(len(ts) >= DEVICE_MIN_FRAMES for ts in frames.values())
 
 
+def defuse_prompt_seen(prompts: list | None, lo: float, hi: float) -> bool:
+    """O aviso amarelo de desativar ("(F)", azul em ``DEFUSE_PROMPT_CORNERS`` cantos; o de plantar tem 3 ou 4)
+    apareceu numa tela só, em ``PROMPT_MIN_FRAMES`` quadros ou mais, entre ``lo`` e ``hi``? Só a tela de quem está no
+    desativador mostra o aviso (``prompted_defuser``). WC 5/22 Clubhouse round 1: plant deles em 274,5, ganhamos em
+    310,5 com o motivo e o ícone não lidos; as telas dos mortos com o aparelho em 0,52 a 0,61, e o aviso na do Kason
+    de 307,5 a 310,0."""
+    frames: dict[int, set] = {}
+    for tf, tile, nota, corners, *_ in prompts or []:
+        if lo <= tf <= hi and nota >= plantprompt.KEEP and corners == DEFUSE_PROMPT_CORNERS:
+            frames.setdefault(int(tile), set()).add(tf)
+    return len(frames) == 1 and all(len(ts) >= PROMPT_MIN_FRAMES for ts in frames.values())
+
+
 def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, ...],
            devices: list | None = None, slots: list | None = None, prompts: list | None = None,
            cards: list | None = None, presence: list | None = None) -> dict[int, str]:
@@ -1026,7 +1039,9 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
     um round ganho depois do plant deles (o retângulo em todas as telas, sem quadradinho nosso,
     ``DEFUSE_S`` antes do fim) com o aparelho de desativar em alguma tela: depois do plant a
     defesa só ganha desativando (SSG 6/16 Labs round 6; nos trechos CAG 28/06 round 5 e M80 23/06
-    round 3, conferidos, o motivo também não foi lido)."""
+    round 3, conferidos, o motivo também não foi lido). Vale também com o aviso amarelo de desativar
+    nos últimos segundos (``defuse_prompt_seen``), quando a nota do aparelho não chega ao mínimo em
+    nenhuma tela."""
     from .killfeed import _windows
 
     full = _windows(maps)
@@ -1064,7 +1079,8 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
         if not defused and ev.result == "W" and rec is None and not re.sub(r"[^A-Z]", "", reason):
             theirs = next((r for r in action if r["apoio"] >= PLANT_MIN_SUPPORT and not carried(r)
                            and r["t"] <= ev.t_start - DEFUSE_S), None)
-            defused = theirs is not None and device_seen(devices, theirs["t"], hi)
+            defused = theirs is not None and (device_seen(devices, theirs["t"], hi)
+                                              or defuse_prompt_seen(prompts, max(theirs["t"], hi - WATCHED_LOOK_S), hi))
         if icon is not None:
             defused = icon == OUR_DEFUSE
         if defused:

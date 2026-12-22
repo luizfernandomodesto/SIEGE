@@ -413,6 +413,28 @@ def test_the_upper_row_is_the_older_line():
     assert KF._came_first(kill, late) is True
 
 
+def test_a_death_seen_first_by_one_screen_ahead_does_not_open_the_round():
+    """(0.17.49) WC 6/14 Consulate round 12: a tela 6, 2,5 s adiantada, mostra a morte do Hotancold às 6274; as telas 4 e
+    3 a mostram às 6276,5, embaixo da do Kason, que é a 1ª do round. Ninguém morre duas vezes: vale a ordem das telas
+    que mostram as duas."""
+    rows = lambda t0, pos, n=6: [(t0 + 0.5 * i, pos) for i in range(n)]
+    ahead = _row_event("morte", "Hotancold", {6: rows(6274.0, 0)})
+    hota = _row_event("morte", "Hotancold", {4: rows(6276.5, 0), 3: rows(6277.0, 0), 7: rows(6278.5, 1)})
+    kason = _row_event("morte", "Kason", {4: rows(6276.5, 1), 3: rows(6277.0, 1)})
+    rounds = lambda *evs: KF.RoundKills({}, {"Hotancold", "Kason"}, list(evs))
+    assert rounds(ahead, hota, kason).opening == ("Kason", "OPD")
+    # vista antes por duas telas, ou depois por menos de 3, ou mais de LAG_MAX_S depois: vale a primeira
+    two = _row_event("morte", "Hotancold", {6: rows(6274.0, 0), 5: rows(6274.0, 0)})
+    assert rounds(two, hota, kason).opening == ("Hotancold", "OPD")
+    few = _row_event("morte", "Hotancold", {4: rows(6276.5, 0), 3: rows(6277.0, 0)})
+    assert rounds(ahead, few, kason).opening == ("Hotancold", "OPD")
+    far = _row_event("morte", "Hotancold", {t: rows(6274.5 + KF.LAG_MAX_S, 0) for t in (3, 4, 7)})
+    assert rounds(ahead, far, kason).opening == ("Hotancold", "OPD")
+    # a kill não: o mesmo jogador mata mais de uma vez
+    kills = [_row_event("kill", "Hotancold", {6: rows(6274.0, 0)}), _row_event("kill", "Hotancold", {t: rows(6277.0, 0) for t in (3, 4, 7)})]
+    assert rounds(*kills, kason).opening == ("Hotancold", "OPK")
+
+
 def test_a_line_coming_back_right_after_the_banner_is_not_the_next_round():
     """Liquid 03/11, round 10: a morte do GMZ e do Hotancold no fim do round 9 reapareceu
     3 s depois do banner. Nos QUIET_S segundos depois do fim de um round ninguém morre (escolha

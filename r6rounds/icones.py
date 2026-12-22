@@ -205,6 +205,69 @@ class IconWatcher:
         return {"formato": 1, "quadros": self.rows, "geometria": self.geo, "miniaturas": self.thumbs}
 
 
+# ---- Os 10 ícones nas fotos da barra (live de uma tela só, 0.17.49) ----
+# As leituras de uma tela só guardam uma foto da barra de cima por linha do feed ("barras" do kills_linhas.npz,
+# ``killfeed.top_bar``: na 3ª observação da linha, uns 1 s depois de ela nascer). Nelas dá para ler os 10 ícones sem o
+# vídeo: na faixa de baixo do ícone, quem vive tem o traço claro e quem morreu tem o x no fundo escuro. Medido nas
+# 4.366 fotos das 10 lives de uma tela só de treino: os dois montes ficam longe um do outro (nossos: mortos por volta de 80,
+# vivos de 128 a 150; deles: 92 e 155). Foto com algum ícone no meio dos dois (a tela escurecendo, o clarão) não vale.
+PHOTOS_KEY = "barra_icones"
+DEAD_MAX, LIVE_MIN = (100, 108), (112, 132)      # (nossos, deles): o V da faixa de baixo de quem morreu e de quem vive
+
+
+def photo_code(bar: np.ndarray) -> str | None:
+    """``slot_code`` da foto da barra (``killfeed.top_bar``); None sem os dois números do placar nela."""
+    from .killfeed import BAR
+
+    h, w = bar.shape[:2]
+    # a foto de volta no lugar dela numa tela preta: a região e a geometria são as de sempre
+    th, tw = int(round(h / (BAR[3] - BAR[2]))), int(round(w / (BAR[1] - BAR[0])))
+    tile = np.zeros((th, tw, 3), np.uint8)
+    x0, y0 = int(BAR[0] * tw), int(BAR[2] * th)
+    part = bar[:th - y0, :tw - x0]
+    tile[y0:y0 + part.shape[0], x0:x0 + part.shape[1]] = part
+    top = region(tile)
+    if top is None:
+        return None
+    hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
+    geo = score_pair(top, hsv)
+    return None if geo is None else slot_code(hsv, slot_boxes(geo, top.shape[0]))
+
+
+def read_photos(crops: dict | None) -> list[list] | None:
+    """[hora, ``slot_code``] de cada foto da barra em que os ícones foram lidos; None sem as fotos."""
+    if not crops or "barras" not in crops:
+        return None
+    out = []
+    for t, bar in zip(crops["barra_t"], crops["barras"]):
+        code = photo_code(bar)
+        if code is not None:
+            out.append([round(float(t), 2), code])
+    return sorted(out)
+
+
+def photo_dead(code: str) -> tuple[int, int] | None:
+    """Quantos (nossos, deles) estão mortos na foto; None se algum ícone não é claramente vivo nem morto."""
+    low = decode(code)[:, 3]
+    out = []
+    for vals, dead, live in zip((low[:5], low[5:]), DEAD_MAX, LIVE_MIN):
+        if any(dead < v < live for v in vals):
+            return None
+        out.append(int(sum(v <= dead for v in vals)))
+    return out[0], out[1]
+
+
+def add_to_readings(data: dict, crops: dict | None) -> dict:
+    """As leituras de uma tela só de antes da 0.17.49, com as fotos da barra do kills_linhas.npz: os ícones delas
+    (``PHOTOS_KEY``), como a análise de agora faz. Devolve ``data``."""
+    kills = data.get("kills")
+    if kills and "ocr" in kills and PHOTOS_KEY not in kills and crops is not None:
+        photos = read_photos(crops)
+        if photos is not None:
+            kills[PHOTOS_KEY] = photos
+    return data
+
+
 # ---- As mortes pelos ícones (0.17.41) ----
 # Medido nas lives rodadas de novo na 0.17.39 (icones_parte_1). Por tela e por ícone, a queda de brilho (ou de cor)
 # que fica até o fim da janela do round; depois o consenso entre as telas: a mesma morte apaga o ícone do jogador

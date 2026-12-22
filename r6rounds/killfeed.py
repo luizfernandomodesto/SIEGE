@@ -365,6 +365,8 @@ REBORN_LIFE = 13
 # (``_lagged``). Uma 2ª kill de verdade do mesmo jogador entra no feed de todas as telas, e as que já mostravam a
 # 1ª têm as duas linhas.
 LAG_MAX_S = 4.0
+# As telas com a morte que tiram do 1º duelo a mesma morte vista antes por uma tela adiantada (``RoundKills._seen_ahead``)
+AHEAD_TILES = 3
 # Kill lida numa tela só, sem nota nítida (SINGLE_KILLER), que outra tela de outro perfil de moldes
 # (``tile_profiles``: os moldes de um perfil erram igual em todas as telas dele) também mostra na mesma
 # linha física do feed: vale pela linha física (``_line_support``). Os nicks normais .100T (JJ 12/11,
@@ -3300,8 +3302,11 @@ class RoundKills:
         só a leitura com os nicks aprendidos deu (``FeedEvent.extra``) entram quando a cor das caixinhas da linha
         física confirma o lado (``_opens``): muitas vezes elas são a 1ª linha do round com o nick mal lido nas outras
         telas (Kason.SSG, Hotancold.M80, o Kason.100T borrado de junho). Se uma delas mais cedo ficou de fora (a cor
-        não confirmou), o primeiro duelo fica o de antes: a linha mais cedo pode ser a 1ª de verdade."""
-        evs = sorted((e for e in self.events + self.order_only if self._opens(e)), key=lambda e: (e.t, e.kind, e.who))
+        não confirmou), o primeiro duelo fica o de antes: a linha mais cedo pode ser a 1ª de verdade.
+
+        A morte vista antes por uma tela adiantada (``_seen_ahead``) entra na hora das outras telas (0.17.49)."""
+        evs = sorted((e for e in self.events + self.order_only if self._opens(e) and not self._seen_ahead(e)),
+                     key=lambda e: (e.t, e.kind, e.who))
         if evs and _by_color(evs[0]) and any(_by_color(e) and not self._opens(e) and e.t < evs[0].t
                                               for e in self.events):
             evs = [e for e in evs if not _by_color(e)]
@@ -3328,6 +3333,16 @@ class RoundKills:
                     and not any(w != e.who and e.t - EXTRA_ICON_BEFORE_S <= t <= e.t + EXTRA_ICON_AFTER_S
                                 for w, t in self.icon_seen))
         return not e.filled or (e.side is not None and e.side >= SIDE_CUT)
+
+    def _seen_ahead(self, e: FeedEvent) -> bool:
+        """``e`` é a morte que uma tela só mostra até ``LAG_MAX_S`` antes de as outras mostrarem a mesma? Ninguém morre
+        duas vezes no round, e umas telas da grade chegam segundos antes das outras: a hora dessa tela não se compara
+        com a das linhas das outras telas, e a ordem sai das ``AHEAD_TILES`` (ou mais) que mostram a morte depois, com
+        as linhas vizinhas junto. No WC 6/14 Consulate round 12, a tela 6 mostra a morte do Hotancold às 6274, e as
+        telas 4 e 3 às 6276,5, embaixo da do Kason, que é a 1ª do round."""
+        return e.kind == "morte" and e.tiles == 1 and any(
+            o.kind == "morte" and o.who == e.who and o.tiles >= AHEAD_TILES and 0 < o.t - e.t <= LAG_MAX_S
+            for o in self.events)
 
     def text(self) -> str:
         parts = []
@@ -3688,9 +3703,18 @@ def _marker(fe: FeedEvent, round_events: list[FeedEvent]) -> bool:
     que, mais de ``REBORN_S`` depois no mesmo round, mata alguém ou morre numa linha com o nick de
     quem matou: ninguém morre duas vezes, e a primeira era o marcador do jogador no mapa ou o
     cartão do jogador assistido, não uma linha do feed. (A morte sem quem matou que fica é a do
-    jogador que morreu sozinho.)"""
-    return fe.bare and any(o.who == fe.who and o.t - fe.t > REBORN_S and (o.kind == "kill" or not o.bare)
-                           for o in round_events)
+    jogador que morreu sozinho.)
+
+    A qualquer distância, quando o jogador ainda mata e depois disso morre numa linha com o nick de quem matou: a
+    "morte" era a linha da kill dele entrando no feed (ela desliza da direita, e no recorte só cabia o nick de quem
+    matou). Packer 6/5 Lair round 5: "GMZ matou Beeno" lida só "GMZ" em 1340,0, a morte dele de verdade em 1343,5, e
+    o primeiro duelo dava o OPD do GMZ no lugar do OPK."""
+    if not fe.bare:
+        return False
+    mine = [o for o in round_events if o.who == fe.who]
+    real = max((o.t for o in mine if o.kind == "morte" and not o.bare), default=None)
+    return (any(o.t - fe.t > REBORN_S and (o.kind == "kill" or not o.bare) for o in mine)
+            or real is not None and any(o.kind == "kill" and fe.t <= o.t < real for o in mine))
 
 
 def _eliminated_at_banner(rk: RoundKills, t_banner: float, reason: str) -> bool:
@@ -5105,6 +5129,62 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         if kind == OPD and who not in rk.died:
             rk.died.add(who)
             rk.icon_deaths.append((who, first.t))
+
+
+# Live de uma tela só: a morte de antes da 1ª linha do feed, pelas fotos da barra de cima (``photo_opening``)
+PHOTO_FIRST_S = 5.0      # a 1ª foto a até 5 s da 1ª linha (a linha fica uns 5 s no feed: a de antes já saiu dele)
+PHOTO_MIN = 2            # fotos lidas no round, todas com a mesma morte a mais
+PHOTO_LATE_S = 2.0       # ... e numa delas sem nenhuma linha nossa nos 2 s seguintes (a linha achada atrasada)
+
+
+def photo_opening(maps, photos: list | None) -> None:
+    """Live de uma tela só: o primeiro duelo que o feed não mostrou (``RoundKills.icon_opening``), pelas fotos da barra
+    de cima (``icones.read_photos``: uma por linha do feed, com os 10 ícones; quem morreu fica apagado).
+
+    O feed é da tela de um jogador só: quando ele morre (ou está na câmera, no drone), o HUD some por uns segundos e a
+    kill dessa hora não é vista. A barra de cima não perde nenhuma: se na foto da 1ª linha do round há um morto a mais
+    que as linhas lidas até ali, e em todas as fotos do round continua havendo um a mais, a morte que falta foi antes
+    da 1ª linha, e é ela o primeiro duelo. Só quando a conta dá um nome só:
+
+    - morto nosso: o único que morreu só pelo banner ou pelo ícone do placar (``RoundKills.wiped``) -> OPD (M80 10/12
+      Fortress round 1: Spiritz em 295,0 é a 1ª linha, com dois nossos já mortos; o outro era o Hotancold);
+    - morto deles: o único a quem o TAB deu uma kill a mais que o feed (``RoundKills.feed_kills``) -> OPK (JJ 12/9
+      Villa round 1: a 1ª linha é a morte do Spiritz, o dono da tela; 2,5 s depois a barra tem dois deles mortos e o
+      feed só tinha mostrado a kill do GMZ; o TAB dá 2 kills ao Kason e o feed, 1).
+
+    Depois de ``tabkd.apply``. Medido nas 10 lives de uma tela só de treino: vale nesses 2 rounds e em nenhum outro."""
+    from .icones import photo_dead
+
+    read = [(float(t), dead) for t, code in photos or () if (dead := photo_dead(code)) is not None]
+    if not read:
+        return
+    for match in maps:
+        for ev in match.rounds:
+            rk = getattr(ev, "kills", None)
+            first = rk.first_event() if rk is not None and not rk.start_missing and not ev.placeholder else None
+            if first is None:
+                continue
+            shots = [(t, dead) for t, dead in read if first.t <= t < ev.t_start]
+            if len(shots) < PHOTO_MIN or shots[0][0] - first.t > PHOTO_FIRST_S:
+                continue
+            extra = [_photo_extra(rk, t, dead) for t, dead in shots]
+            settled = [_photo_extra(rk, t, dead, PHOTO_LATE_S) for t, dead in shots]
+            ours, theirs = extra[0]
+            if (ours, theirs) == (1, 0) and all(x[0] == 1 for x in extra) and any(x[0] == 1 for x in settled):
+                if len(rk.wiped) == 1:
+                    rk.icon_opening = (OPENING_NAMES.get(rk.wiped[0], rk.wiped[0]), OPD)
+            elif (ours, theirs) == (0, 1) and all(x[1] == 1 for x in extra) and any(x[1] == 1 for x in settled):
+                more = {w: rk.kills_of(w) - rk.feed_kills.get(w, 0) for w in NAMES} if rk.feed_kills is not None else {}
+                named = [w for w, n in more.items() if n]
+                if len(named) == 1 and more[named[0]] == 1:
+                    rk.icon_opening = (OPENING_NAMES.get(named[0], named[0]), OPK)
+
+
+def _photo_extra(rk: RoundKills, t: float, dead: tuple[int, int], late: float = 0.0) -> tuple[int, int]:
+    """Quantos mortos (nossos, deles) a foto de ``t`` tem a mais que as linhas nascidas até ``t`` + ``late``."""
+    lines = [e for e in rk.events if e.t <= t + late]
+    return (dead[0] - len({e.who for e in lines if e.kind == "morte"}),
+            dead[1] - sum(e.count for e in lines if e.kind == "kill"))
 
 
 # Round perdido por eliminação com morte nossa só pelo ícone do placar ou pelo banner (``RoundKills.wiped``): a linha

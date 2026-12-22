@@ -639,7 +639,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
     from .killfeed import (GRID_TAIL_S, SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, cap_kills, decide,
-                           from_readings, line_crops, reading_windows, scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles,
+                           from_readings, line_crops, photo_opening, reading_windows, scratch_maps, segments,
+                           silent_players, silent_text, single_screen, tile_profiles,
                            to_readings)
 
     _, height, _ = probe(source.path)
@@ -659,7 +660,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (cada trecho é lido até SINGLE_TAIL_S depois do fim numa tela só e GRID_TAIL_S na grade, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import bombsite, donocard, feedalt, feedcor, feedmsg, replaycard, tabkd
+    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -720,6 +721,12 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                    their_tk=their_teamkills(lines, data["ocr"]))
             # o TAB (placar aberto pelo jogador) conserta o round em que a conta do feed não fecha
             tabkd.apply(maps, data.get("tab"))
+            # os 10 ícones nas fotos da barra de cima: o primeiro duelo de antes da 1ª linha do feed (a refação lê a
+            # mesma chave, readings.replay)
+            photos = icones.read_photos(crops)
+            if photos is not None:
+                data[icones.PHOTOS_KEY] = photos
+                photo_opening(maps, photos)
             # o card WATCHING do replay dá o nome de quem desativou (a desativação nossa sem dono)
             replaycard.apply(maps, data.get("replay"))
             cap_kills(maps)

@@ -543,6 +543,31 @@ def test_won_round_after_their_plant_with_the_device_seen_is_our_defuse():
     assert decided(records=[ours_not_seen]) == ()                            # o quadradinho nosso está lá: atacamos
 
 
+def test_won_round_after_their_plant_with_the_yellow_defuse_prompt_is_our_defuse():
+    """WC 5/22 Clubhouse round 1: plant deles em 274,5, ganhamos em 310,5 (8 s depois da última kill) sem o motivo no
+    banner nem o ícone do placar. O aparelho ficou de 0,52 a 0,61 nas telas dos mortos, abaixo de ``DEVICE_MIN``, mas o
+    aviso amarelo de desativar estava na tela do Kason, o único vivo, até o banner."""
+    owners = {7: "Atom", 2: "GMZ", 3: "Hotancold", 4: "Kason", 5: "Spiritz"}
+    weak = [[307.5 + 0.5 * i, k, 0.57] for i in range(6) for k in (2, 3, 5, 7)]
+    prompt = [[307.5 + 0.5 * i, 4, 36, 2, 0.5, 0.666] for i in range(6)]
+
+    def decided(prompts=prompt, result="W", reason="", records=(_their_plant(274.5),), devices=weak):
+        rounds = [_round(1, 310.5, result, reason)]
+        rounds[0].kills = KF.RoundKills()
+        rounds[0].kills.died = {"Atom", "GMZ", "Hotancold", "Spiritz"}
+        OBJ.decide([MatchMap(1, rounds, name="Clubhouse")], list(records), owners, KF.NAMES, devices, prompts=prompts)
+        return rounds[0].kills.objective
+
+    assert decided() == ("Kason", "defuse")
+    assert decided(None) == () and decided([]) == () and decided(prompt[:1]) == ()          # sem o aviso, ou 1 quadro
+    assert decided([[t - 12, *rest] for t, *rest in prompt]) == ()                          # a tentativa largada antes
+    assert decided([[t, k, n, 3, x, y] for t, k, n, _, x, y in prompt]) == ()               # o aviso de plantar
+    assert decided(prompt + [[t, 5, *rest] for t, _, *rest in prompt]) == ()                # em duas telas
+    assert decided([[t, k, 10 ** -3, *rest] for t, k, _, *rest in prompt]) == ()            # o amarelo fraco
+    assert decided(records=[]) == () and decided(records=[_their_plant(306.0)]) == ()       # sem plant, sem tempo
+    assert decided(result="L") == () and decided(reason="ENEMIES ELIMINATED") == ()
+
+
 DEVICE = Path(__file__).parent / "data" / "objetivo_desarme.npz"
 # Telas (em cinza, já reduzidas para 312x175) dos trechos que o analista baixou, com o desativador
 # plantado: "com_" mostra o aparelho de desativar (de quem desativa, ou de quem assiste quem
