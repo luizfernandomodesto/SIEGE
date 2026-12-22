@@ -93,3 +93,29 @@ def test_a_kill_already_counted_at_the_banner_stops_it():
     normal = [_line(tile, BANNER - 1.0, kill={"GMZ": 0.90}) for tile in range(3)]
     rk = _round(_background() + _four_kills(n=3) + normal + [_short(4)])
     assert rk.kills == {"Kason": 3, "GMZ": 1}
+
+
+def _upper(tile, t, who="GMZ", pos=1, n=4):
+    """A linha que só a rede lê (os moldes ficam abaixo do limiar), já nascida na fileira ``pos``."""
+    ln = _line(tile, t, n=n, pos=pos, kill={who: 0.50})
+    ln.alt = _line(tile, t, n=n, pos=pos, kill={who: 0.90}).obs
+    ln.alt_net = True
+    ln.net_p = ln.net_all = _net(who)
+    return ln
+
+
+def _labels(lines_):
+    labs = {n: KF.label(ln, None) for n, ln in enumerate(lines_)}
+    KF._net_alone(lines_, labs, {})
+    return [labs[n][1] for n in range(len(lines_))]
+
+
+def test_an_upper_line_confirms_the_upper_line_of_another_tile():
+    """(0.17.48) A linha que já nasce na 2ª fileira foi achada depois de entrar, em horas diferentes em cada tela: 1 s
+    entre as duas não a tira (Shopify 6/4 Border round 1 e Tryout 5/5 Labs round 2, a kill que abre o round)."""
+    assert _labels([_upper(2, 100.0), _upper(5, 101.0)])[0] == "GMZ"
+    # a linha nova (fileira de baixo) entra em todas as telas quase juntas: a 1 s de distância não é a mesma
+    assert _labels([_upper(2, 100.0, pos=0), _upper(5, 101.0, pos=0)]) == [None, None]
+    # outro nome, ou a linha que já tinha saído do feed, não confirma
+    assert _labels([_upper(2, 100.0), _upper(5, 101.0, who="Kason")]) == [None, None]
+    assert _labels([_upper(2, 100.0, n=2), _upper(5, 101.4)]) == [None, None]
