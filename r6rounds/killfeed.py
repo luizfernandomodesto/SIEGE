@@ -3493,6 +3493,7 @@ def _windows(maps) -> list[tuple[object, float, float, float]]:
 HOLE_MAX_S = 900.0
 HOLE_GAP_S = 80.0
 HOLE_FIRST_S = 240.0
+HOLE_OPEN_S = 10.0       # da tela do banner à de abertura do round seguinte passam pelo menos 10 s (1% dos rounds; mediana 12)
 
 
 def _holes(maps) -> list[tuple[object, object, float, float]]:
@@ -3537,10 +3538,11 @@ def _hidden_banners(maps, evs: list[FeedEvent]) -> list[tuple[object, float]]:
     inventa um corte. Medido escondendo o banner em 1.467 pares de rounds das lives de treino (22/12): 1.449 cortes
     certos, 2 errados, 16 sem corte, nenhum corte onde só um dos rounds tem kill ou morte.
 
-    Com a tela de abertura do round seguinte lida (``intro_times``, 991 de 1.071 pares), o corte é ela: o que vem antes
-    é do round sem banner. Os 4 cortes errados de um censo com ela eram todos dentro do round seguinte, que a abertura
-    já separava. A leitura de antes da 0.17.48 não tem o trecho de antes da abertura (``round_windows`` começa
-    INTRO_PAD_S antes dela): aí o round sem banner continua não lido."""
+    Com a tela de abertura do round seguinte lida (``intro_times``, 991 de 1.071 pares), o corte é ela: o que vem até
+    HOLE_OPEN_S antes dela (onde ficava o banner) é do round sem banner. Os 4 cortes errados de um censo sem isso eram
+    todos dentro do round seguinte, que a abertura já separava; com isso, nenhum em 1.260. A leitura de antes da 0.17.48
+    não tem o trecho de antes da abertura (``round_windows`` começa INTRO_PAD_S antes dela): aí o round sem banner
+    continua não lido."""
     out = []
     opening = {id(ev): match.intro_times.get(ev.round_no) for match in maps for ev in match.rounds
                if ev.round_no is not None}
@@ -3549,7 +3551,7 @@ def _hidden_banners(maps, evs: list[FeedEvent]) -> list[tuple[object, float]]:
                          and not e.reborn), key=lambda e: e.t)
         intro = opening.get(id(after))
         if intro is not None and lo < intro < after.t_start:
-            own = [e for e in inside if e.t < intro]
+            own = [e for e in inside if e.t <= intro - HOLE_OPEN_S]
             if own and own[0].t < intro - INTRO_PAD_S:
                 out.append((ev, own[-1].t))
             continue
@@ -4229,8 +4231,8 @@ def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, st
 def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[Line],
               owners: dict[int, str] | None = None, opener: FeedEvent | None = None,
               friendly: list[FeedEvent] | tuple = ()) -> bool:
-    """Põe no round a kill e a morte que só uma tela leu, mas que os moldes e a rede leem iguais e com certeza
-    (``_solo_lines``), quando nada diz o contrário:
+    """Põe no round a kill e a morte que só uma tela leu, mas que a rede lê com certeza, de acordo com o rótulo da linha
+    (``_solo_lines``; na tela que a rede lê, o rótulo já é o dela: 9 das 17 do censo), quando nada diz o contrário:
 
     - a kill de quem está vivo (ou com a linha da kill em cima da linha da morte dele, na mesma tela: matou antes de
       morrer), sem outra kill dele a até REBORN_S (a mesma linha achada de novo), sem passar de ROUND_KILLS;
