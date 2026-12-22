@@ -2931,6 +2931,15 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
     return out
 
 
+def _found_above(fe: FeedEvent, evs: list[FeedEvent]) -> bool:
+    """A kill cujas linhas já aparecem acima da fileira de baixo (a linha nova sempre entra embaixo), até uma vida
+    depois de outra kill do mesmo jogador: é a linha velha achada de novo (JJ 12/9 tela única, Bank round 12: a do
+    Spiritz de 6331,5 vista outra vez em 6335,0, na 3ª fileira, por 1 s)."""
+    return (bool(fe.lines) and all(ln.obs and ln.obs[0].pos > 0 for ln in fe.lines)
+            and any(o is not fe and o.kind == "kill" and o.who == fe.who and 0 < fe.t - o.t <= AGAINST_LIFE_S
+                    for o in evs))
+
+
 def _last_seen(ln: Line) -> float:
     """A última vez que a linha foi vista (por baixo: as observações guardadas e, depois delas, um quadro a
     cada 1/FPS)."""
@@ -4637,16 +4646,17 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.kills[fe.who] -= fe.count
                 if not rk.kills[fe.who]:
                     del rk.kills[fe.who]
-        if not single and sum(rk.kills.values()) > ROUND_KILLS:
+        if sum(rk.kills.values()) > ROUND_KILLS:
             # (R5, CONTA-6) ainda mais de 5 kills do time (impossível: são 5 adversários): saem as kills mais fracas,
             # das lidas em até OVER_TILES telas (menos telas, menos linhas, a linha vista menos vezes), até voltar a 5.
             # A kill a mais vem da linha velha vista de novo numa tela (WC 5/22 Clubhouse round 11: a 2ª kill do
             # Spiritz de 3407 achada de novo na tela 5 em 3411,0) ou atrasada noutra (Fortress round 9: a do Atom de
             # 9328 nas telas 5 e 2 em 9331)
-            # Só na grade: na live de uma tela só toda kill é lida numa tela, e sairia uma verdadeira
-            # antes de o TAB decidir (CAG 12/4 Villa round 1: 6 kills lidas, saía a 1ª, do Kason, e a repetida era a
-            # do Spiritz)
-            weak_k = sorted((fe for fe in rk.events if fe.kind == "kill" and not fe.order_only and fe.tiles <= OVER_TILES),
+            # Na live de uma tela só toda kill é lida numa tela, e sairia uma verdadeira antes de o TAB decidir (CAG
+            # 12/4 Villa round 1: 6 kills lidas, saía a 1ª, do Kason, e a repetida era a do Spiritz): lá só sai a
+            # linha velha achada de novo (``_found_above``)
+            weak_k = sorted((fe for fe in rk.events if fe.kind == "kill" and not fe.order_only and fe.tiles <= OVER_TILES
+                             and (not single or _found_above(fe, rk.events))),
                             key=lambda e: (e.tiles, len(e.lines), max((m.seen for m in e.lines), default=0), e.t))
             for fe in weak_k:
                 if sum(rk.kills.values()) <= ROUND_KILLS:

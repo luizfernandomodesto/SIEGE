@@ -4,6 +4,8 @@ linha é bem vista, tem folga sobre o 2º nome e nasce junto com linhas de outra
 
 from __future__ import annotations
 
+import pytest
+
 from r6rounds import killfeed as KF
 from r6rounds.cause import OBJECTIVE
 from r6rounds.rounds import MatchMap, RoundEvent
@@ -108,3 +110,15 @@ def test_the_sixth_kill_leaves_only_in_the_grid():
     KF.decide([MatchMap(1, [ev], name="Bank")], one, single=True)
     assert ev.kills.kills == {"Kason": 5, "Atom": 1}
     assert KF.round_doubts(ev) == ["6 kills do time no round (o máximo é 5)"]
+
+
+@pytest.mark.parametrize("pos, gap, kept", [(2, 3.5, False), (0, 3.5, True), (2, 12.0, True)])
+def test_the_sixth_kill_of_a_single_screen_leaves_when_the_line_is_found_above(pos, gap, kept):
+    """JJ 12/9 tela única, Bank round 12: a linha da última kill, já na 3ª fileira, é achada de novo 3,5 s depois.
+    A que nasce embaixo, ou longe da outra kill do mesmo jogador, fica (o TAB decide)."""
+    kills = [ln for ln in _kills(n=5) if ln.tile == 0]
+    last = max(ln.birth for ln in kills)
+    again = _line(0, last + gap, n=2, pos=pos, kill={"Kason": 0.90})
+    ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result="W", how="", confidence=1.0, cause="kills")
+    KF.decide([MatchMap(1, [ev], name="Bank")], kills + [again], single=True)
+    assert ev.kills.kills == {"Kason": 6 if kept else 5}
