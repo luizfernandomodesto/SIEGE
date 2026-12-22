@@ -274,10 +274,12 @@ def test_replaced_date_in_a_text_column():
 @needs_node
 def test_columns_have_to_be_allowed_and_in_the_same_place():
     google = Google(sheet())
-    for title in ("Strat", "Tier", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "AtomOP", ""):
+    for title in ("Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "AtomOP", ""):
         reply = google.write([[14, 3, "", "x"], [14, COL[title], "", "x"]])
         assert reply["erro"] == "coluna", title
         assert reply["diferentes"] == [[14, COL[title], ""]]
+    # (o Tier só a versão 0.17.50 manda: com o código novo, ela tem que continuar funcionando)
+    assert Google(sheet()).write([[14, 3, "", "x"], [14, COL["Tier"], "", 2]])["ok"]
     # o pedido diz um título permitido, mas na planilha a coluna é outra
     assert google.write([[14, COL["Strat"], "", "x"]], {str(COL["Strat"]): "Bomb"})["erro"] == "cabecalho"
     assert google.write([[14, 3, "", "x"]], {"9": "Side"})["erro"] == "coluna"           # sem o título da coluna

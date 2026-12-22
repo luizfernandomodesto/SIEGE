@@ -28,7 +28,8 @@ const FORMATO_DE_DATA = 'mm/dd/yy';
 // As únicas colunas em que o script escreve (títulos só com letras e números, minúsculos, sem acento).
 const JOGADORES = ['atom', 'gmz', 'hotancold', 'spiritz', 'kason'];
 const COLUNAS_PERMITIDAS = new Set(
-  ['teamname', 'roundurl', 'map', 'bomb', 'side', 'worl', 'date', 'opkoropd', 'nome'].concat(
+  // (o Tier: o programa não escreve mais nele, mas a versão 0.17.50 ainda manda, e tem que continuar funcionando)
+  ['teamname', 'roundurl', 'tier', 'map', 'bomb', 'side', 'worl', 'date', 'opkoropd', 'nome'].concat(
     ...JOGADORES.map((j) => ['kills', 'died', 'objetive', 'objetivo'].map((t) => j + t))));
 // Na Homepage, os títulos da tabela; os bans têm um título só para cada três ("100T BANS", com o ícone ao lado de cada um).
 const TITULOS_HOMEPAGE = ['day', 'team', 'map', 'atk', 'def', 'result', 'vodlink'];
@@ -270,7 +271,7 @@ function lerHomepage_() {
 }
 
 function colunasUsadas_(p) {
-  return p.titulos.map((t) => p.permitidas.has(titulo_(t)) || titulo_(t) === 'tier');
+  return p.titulos.map((t) => p.permitidas.has(titulo_(t)) || titulo_(t) === 'tier');     // (na Homepage ele não é permitido)
 }
 
 function linhasDaTabela_(p) {

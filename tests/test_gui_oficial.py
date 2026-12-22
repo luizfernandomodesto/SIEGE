@@ -704,3 +704,65 @@ def test_a_folder_to_the_homepage_waits_for_his_choice(app, monkeypatch, tmp_pat
     window.confirm_button.invoke()
     pump(app)
     assert (rows[-1][0], rows[-1][3], len(rows)) == ("2027-03-10", "Bank", 4)
+
+
+def test_trying_again_on_the_list_sends_what_is_marked_now(app, monkeypatch, tmp_path):
+    root = tmp_path / "conjunto"
+    for n in (10, 12, 14):
+        video_result(root / f"vs SR - 3-{n}", date=f"2027-03-{n}", maps=((WLS, "Bank"),), video_id=f"videodia_{n}")
+    script = FakeScript(known_team())
+    script.home = homepage(HIS)
+    down = []
+
+    def post(*args):
+        if down:
+            raise OSError("sem internet")
+        return script(*args)
+
+    connect(monkeypatch, post)
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(root))
+    button(app.root, gui_oficial.HOME_FOLDER_TEXT).invoke()
+    pump(app)
+    [window] = app.oficial.windows.values()
+    window.yes[0].set(True)
+    window._show_yes()
+    down.append(1)
+    window.confirm_button.invoke()
+    pump(app)
+    assert "Não enviei" in window.trouble.cget("text") and window.yes[0].get() and window.again_button.winfo_ismapped()
+    down.clear()
+    window.yes[0].set(False)                                  # mudou de ideia: não é este, é o do dia 12
+    window.yes[1].set(True)
+    window._show_yes()
+    window.again_button.invoke()
+    pump(app)
+    assert [r[0] for r in script.home["linhas"][1:]] == ["2027-03-12"] and list(window.yes) == [0, 2]
+
+
+def test_a_question_that_changed_comes_back_unmarked(app, monkeypatch, tmp_path):
+    root = tmp_path / "conjunto"
+    video_result(root / "vs SR - 3-10", date="2027-03-10", maps=((WLS, "Bank"),), video_id="videodia_10")
+    video_result(root / "vs SR - 3-12", date="2027-03-12", maps=((WLS, "Bank"),), video_id="videodia_12")
+    video_result(root / "vs ACME - 3-25", "vs ACME - 3/25", "2027-03-25", ((WLS, "Labs"),), "videodaacme")
+    script = FakeScript(known_team())
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(root))
+    button(app.root, gui_oficial.HOME_FOLDER_TEXT).invoke()
+    pump(app)
+    [window] = app.oficial.windows.values()
+    window.choose_button.invoke()                             # os dois sem dúvida; o do time novo, à mão
+    window.yes[2].set(True)
+    window._show_yes()
+    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (3)"
+    window.choose_button.invoke()                             # "Desmarcar todos" desmarca todos
+    assert off(window.confirm_button) and not any(var.get() for var in window.yes.values())
+    window.yes[0].set(True)
+    window._show_yes()
+    # alguém escreve o Bank do dia anterior antes do clique
+    script.home["linhas"].append([*homepage(["2027-03-09", *HIS[1:3], "Bank", *HIS[4:]])["linhas"][-1]])
+    window.confirm_button.invoke()
+    pump(app)
+    assert len(script.home["linhas"]) == 2 and not window.yes[0].get() and off(window.confirm_button)
+    assert "A pergunta de 1 mapa marcado mudou" in window.trouble.cget("text")
+    assert "um dia de diferença: é outra partida?" in text_of(window)

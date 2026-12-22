@@ -820,7 +820,8 @@ def test_wide_line_below_the_maps_does_not_push_the_copy_buttons(tmp_path, monke
             result = types.SimpleNamespace(
                 source=VideoSource(path=tmp_path / "x.mp4", title="vs SR - 8/31", date="2026-08-31"), maps=maps,
                 out_dir=tmp_path / "out", checks=[], kills_note=kills_note, answers_error=answers_error)
-            box = _result_box(app, root, result)
+            # (na largura mínima, com o "*" e o botão da Homepage, eles descem para a linha de baixo)
+            box = _result_box(app, root, result, width=1000)
             frames = _copy_frames(gui, box)
             assert len(frames) == 2
             copy_col = int(frames[0].grid_info()["column"])

@@ -632,7 +632,6 @@ def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None, around=()) -> list
 
 class _Planner:
     SAME_PLACE = "no mesmo bloco"
-    YES_LAST = False                     # os confirmados só pegam lugar depois dos mapas sem dúvida, como ele viu
 
     def __init__(self, sheet: Sheet, maps: list[MapOut], yes: set[int], hold: dict[int, str] | None = None, around=()):
         self.original = sheet
@@ -645,38 +644,38 @@ class _Planner:
         self.origin: dict[tuple[int, int], str] = {}     # célula preenchida agora -> o vídeo dela
         self.pending: dict[int, str] = {}                # bloco usado por um mapa ainda sem confirmação -> vídeo
         self.used: dict[int, list[MapOut]] = {}          # bloco -> os mapas que já foram para ele
+        self.later: set[int] = set()                     # os confirmados que pegam lugar depois dos mapas sem dúvida
         self.no_room = ""
         self._opponents: dict[tuple, dict[str, str]] = {}     # vídeo -> o time de cada mapa pelo dia
 
     def run(self) -> list[MapPlan]:
         order = sorted(range(len(self.maps)), key=lambda i: (self.maps[i].date is None, self.maps[i].date or ""))
         plans: dict[int, MapPlan] = {}
-        waiting: dict[int, str] = {}
-        later = {i for i in self.yes if self._one(self.maps[i]).confirm} if self.YES_LAST else ()
-        for i in sorted(order, key=lambda i: i in later):
+        waiting: dict[int, tuple[str, MapPlan]] = {}     # o mapa que espera -> (a dúvida, o plano sem os outros que esperam)
+        for i in sorted(order, key=lambda i: i in self.later):
             p = self._one(self.maps[i])
             if i in self.around:
                 if p.kind == "existente" and not p.confirm:
                     self.used.setdefault(p.rows[0], []).append(p.out)
                 continue
             if p.confirm and i in self.yes:
-                p.notes.insert(0, f"confirmado por você: {p.confirm}")
-                p.agreed, p.confirm = p.confirm, ""
+                p.agreed, p.confirm = self._read_by_him(i, p.confirm), ""
+                p.notes.insert(0, f"confirmado por você: {p.agreed}")
             held = self.hold.get(i, "")
             why = p.confirm or (held if p.fills or p.clashes and held != CHOOSE else "")
             if why and p.kind != "fora":
-                waiting[i] = why
+                waiting[i] = why, p
             else:
                 plans[i] = p
                 self._commit(p)
-        for i, why in waiting.items():
+        for i, (why, alone) in waiting.items():
             p = self._one(self.maps[i])
             if why == CHOOSE and not (p.confirm or p.fills) and p.rows and p.rows[0] not in self.pending:
                 plans[i] = p                     # (o outro vídeo da partida, que ele escolheu, já preenche tudo)
                 self._commit(p)
                 continue
             if p.kind != "fora":
-                p.confirm = p.confirm or why
+                p.confirm = p.confirm or self._still(why, alone, p)
                 if p.confirm == CHOOSE and p.rows[0] in self.pending:
                     p.notes.append(f'vai {self.SAME_PLACE} do vídeo "{self.pending[p.rows[0]]}": é a mesma partida')
                 elif p.rows and p.rows[0] in self.pending:
@@ -687,6 +686,14 @@ class _Planner:
         if self.no_room and not any(p.rows for p in plans.values()):
             raise SheetProblem(self.no_room)
         return [plans[i] for i in range(len(self.maps)) if i not in self.around]
+
+    def _read_by_him(self, i: int, why: str) -> str:
+        """A pergunta a que ele disse sim (``why``: a do mapa agora)."""
+        return why
+
+    def _still(self, why: str, alone: MapPlan, p: MapPlan) -> str:
+        """A dúvida do mapa (a de ``alone``, ou a que ele leu), agora que os outros já têm lugar."""
+        return why
 
     def _commit(self, p: MapPlan, pending: bool = False) -> None:
         if p.rows is None:

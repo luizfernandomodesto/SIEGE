@@ -27,7 +27,7 @@ from tkinter import font as tkfont
 from . import oficial_rede, theme
 from .homepage import Home
 from .oficial import Sheet, SheetProblem
-from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items
+from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, doubt_of, folder_items, result_items
 from .oficial_rede import OficialError
 
 SEND_TEXT = "Enviar para a oficial"
@@ -578,6 +578,7 @@ class SendWindow(_Window):
         self.items: dict[str, tuple] = {}                  # linha da tabela -> (posição do mapa, Clash)
         self.groups: dict[str, tuple[str, list[str]]] = {}     # grupo da tabela -> (nome, as linhas dele)
         self.yes: dict[int, tk.BooleanVar] = {}            # mapa à espera -> a caixinha dele
+        self.asked: dict[int, str] = {}                    # mapa à espera -> a pergunta que estava com a caixinha
         self.waiting_widgets: list = []
         self._holding = False                              # ``_hold_check`` já marcado para daqui a pouco
         self._scrolled = False                             # ``_hold_check`` rolou o texto até a caixinha
@@ -722,7 +723,7 @@ class SendWindow(_Window):
     def _choose_all(self) -> None:
         choices = self._choices()
         on = not all(self.yes[i].get() for i in choices)
-        for i in choices:
+        for i in choices if on else self.yes:              # (desmarcar é desmarcar todos, também os com pergunta)
             self.yes[i].set(on)
         self._show_yes()
 
@@ -808,10 +809,14 @@ class SendWindow(_Window):
             self.start()
             return
         self.sending.client = self.panel.client(self.target)     # a ligação pode ter sido refeita
-        self._work(self.sending.send, self._done, "Lendo a planilha...")
+        chosen = self._chosen()                                  # (vale o que está marcado agora)
+        self._work(lambda: self.sending.retry(chosen), self._done, "Lendo a planilha...")
+
+    def _chosen(self) -> list[int]:
+        return [i for i, var in self.yes.items() if var.get()]
 
     def confirm_marked(self) -> None:
-        chosen = [i for i, var in self.yes.items() if var.get()]
+        chosen = self._chosen()
         if chosen and not self.panel.running:
             self._work(lambda: self.sending.confirm(chosen), self._done, "Lendo a planilha...")
 
@@ -850,6 +855,9 @@ class SendWindow(_Window):
         if code in SETUP_CODES:
             lines.append("Se precisar mexer na ligação, o botão é o \"Ligação com a planilha...\", embaixo.")
         lines += [capital(w) + "." for w in (s.warnings if s else [])]
+        if changed := sum(self._other_question(i) for i in self._chosen()):
+            lines.append(f"A pergunta de {count(changed, 'mapa marcado', 'mapas marcados')} mudou: leia de novo e, se for "
+                         "isso, marque outra vez.")
         self.trouble.configure(text="\n".join(line.replace("..", ".") for line in lines))
         self._place()
         self._fill_maps()
@@ -938,12 +946,12 @@ class SendWindow(_Window):
 
     def _fill_maps(self) -> None:
         text, s = self.text, self.sending
-        keep = {i for i, var in self.yes.items() if var.get()}
+        keep = {i for i in self._chosen() if not self._other_question(i)}
         text.configure(state="normal")
         text.delete("1.0", "end")
         for widget in self.waiting_widgets:
             widget.destroy()
-        self.waiting_widgets, self.yes = [], {}
+        self.waiting_widgets, self.yes, self.asked = [], {}, {}
         maps = list(enumerate(s.maps)) if s else []
         sections = ((f"Marque os que vão para a {self.target.log}", [x for x in maps if x[1].choice]),
                     ("Precisam da sua confirmação (nada deles foi gravado)",
@@ -964,11 +972,17 @@ class SendWindow(_Window):
         text.delete("end-2c", "end-1c")                     # sem uma linha vazia no fim
         text.configure(state="disabled")
 
+    def _other_question(self, i: int) -> bool:
+        """O mapa ainda espera, mas a pergunta já não é a que estava com a caixinha dele."""
+        now = doubt_of(self.sending.maps[i].waiting)
+        return bool(now) and now != self.asked.get(i, now)
+
     def _write_map(self, i: int, m, marked: bool) -> None:
         text = self.text
         check = None
         if m.waiting:
             var = self.yes[i] = tk.BooleanVar(value=marked)
+            self.asked[i] = doubt_of(m.waiting)
             check = ttk.Checkbutton(text, text=m.label if m.choice else "Enviar este mapa", variable=var,
                                     command=self._show_yes)
             self.waiting_widgets.append(check)

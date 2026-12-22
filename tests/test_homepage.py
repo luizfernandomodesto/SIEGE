@@ -129,9 +129,9 @@ def sending(script, *maps, folder=None, **kw):
                      tab=E.HOMEPAGE, pause=0, now=lambda: dt.datetime(2027, 3, 6, 21, 30), **kw)
 
 
-def later(out, **kw):
-    """O mapa uma hora depois no vídeo."""
-    return replace(out, rounds=tuple(replace(r, url=link(r.round, slip=3600)) for r in out.rounds), **kw)
+def later(out, by=3600, **kw):
+    """O mapa uma hora (ou ``by`` segundos) depois no vídeo."""
+    return replace(out, rounds=tuple(replace(r, url=link(r.round, slip=by)) for r in out.rounds), **kw)
 
 
 def of(out, video):
@@ -695,7 +695,7 @@ def test_nothing_goes_before_he_chooses():
     s.confirm([4])
     assert s.error and not script.touched
     script.faults = {}
-    s.send()                                                  # "Tentar de novo": vale o que ele escolheu
+    s.retry([4])                                              # "Tentar de novo": vale o que está marcado agora
     assert not s.error and script.value(FIRST + 3, "map") == "Labs" and script.value(FIRST + 4, "map") == ""
     assert s.waiting == [1, 3]                                # (o Labs do outro vídeo já está todo lá)
     script.home["linhas"][FIRST + 1][NAMES["atk"] - 1] = ""   # apagou uma célula do que não esperava: não vai sozinha
@@ -757,7 +757,7 @@ def test_a_yes_does_not_take_the_place_of_another_map(down):
     s.send()
     if down:
         script.faults = {"copia": {"PASTE_FORMULA": "Service Spreadsheets failed"}, "gravacoes": {"1": "falhou"}}
-        s.send()
+        s.retry()
         assert s.left and not script.touched
         script.faults = {}
     assert s.waiting == [0] and "entra na linha dele" in s.maps[0].waiting and s.maps[0].plan.rows[0] == FIRST + 2
@@ -855,6 +855,153 @@ def test_a_line_with_the_link_of_another_video():
     assert p.rows[0] == FIRST + 1 and "tem o link de outro vídeo" in p.confirm and "é a mesma partida?" in p.confirm
     [p] = H.plan(read(book(SSG, his(**line))), [ours()])                 # (o placar é o mesmo)
     assert (p.rows[0], p.confirm) == (FIRST + 1, "")
+
+
+@needs_node
+def test_trying_again_sends_what_is_marked_now():
+    """A internet caiu no envio de um mapa, e ele mudou de ideia: vai o que está marcado na hora do "Tentar de novo"."""
+    script = Script(book(SSG, FEARS))
+    s = sending(script, of(ours("Bank"), "video000001"), of(ours("Kafe", bans=OTHER), "video000002"),
+                of(ours("Labs", bans=tuple(reversed(BANS))), "video000003"), choose=True)
+    script.faults = {"abrir": "sem rede"}
+    s.retry()                                                 # (nem a 1ª leitura deu certo)
+    assert s.error and not s.waiting
+    script.faults = {}
+    s.retry()
+    assert s.waiting == [0, 1, 2]
+    script.faults = {"abrir": "sem rede"}
+    s.confirm([0, 1])
+    assert s.error and s.waiting == [0, 1, 2] and not script.touched
+    script.faults = {}
+    s.retry([1])
+    assert not s.error and s.waiting == [0, 2] and [x[1] for x in teams(script)[2:]] == ["Kafe"]
+    # e o que ele apagou não volta: nem com a falha, nem com a pergunta de um mapa que ele nunca mandou
+    script.home["linhas"][FIRST + 1] = [""] * WIDTH
+    script.faults = {"abrir": "sem rede"}
+    s.confirm([2])
+    script.faults = {}
+    s.retry([2])
+    assert not s.error and [x[1] for x in teams(script)[2:]] == ["Labs"]
+    assert s.waiting == [0, 1] and s.maps[0].choice and s.maps[1].waiting == E.GONE
+    s.retry()
+    assert s.waiting == [0, 1] and [x[1] for x in teams(script)[2:]] == ["Labs"]
+
+
+@needs_node
+@pytest.mark.parametrize("choose", [False, True])
+def test_the_line_he_saw_is_the_line_that_is_filled(choose):
+    """Uma linha começada com o link do outro vídeo da partida: ele marca só o 2º mapa, que a janela diz ir para a linha
+    nova. Ele não pode cair na começada, que a janela dava ao 1º."""
+    begun = played(when="2027-03-05", team="Five Fears", url=vod(10, "gradegrade1"))
+    maps = [ours(), later(ours("Kafe", bans=OTHER)), later(ours("Labs", bans=tuple(reversed(BANS))), by=7200)]
+    script = Script(book(SSG, begun))
+    s = sending(script, *maps, choose=choose)
+    s.send()
+    assert s.waiting == [0, 1, 2] and [m.plan.rows[0] for m in s.maps] == [FIRST + 1, FIRST + 2, FIRST + 3]
+    assert s.maps[0].waiting == f"a linha {FIRST + 1} está começada com o link de outro vídeo: é deste mapa?"
+    assert s.maps[1].waiting == s.maps[2].waiting == \
+        f"a linha {FIRST + 1} ficou para o Border: este mapa entra numa linha nova?"
+    s.confirm([1])
+    assert not s.error and s.waiting == [0, 2] and s.maps[1].plan.rows[0] == FIRST + 2
+    assert [x[1] for x in teams(script)[1:]] == ["", "Kafe"] and s.maps[0].plan.rows[0] == FIRST + 1
+    s.confirm([0, 2])
+    assert not s.waiting and [x[1:] for x in teams(script)[1:]] == [
+        ("Border", BANS[0]), ("Kafe", OTHER[0]), ("Labs", BANS[-1])]
+
+
+@needs_node
+def test_the_second_of_two_equal_maps_does_not_take_the_line_of_the_first():
+    script = Script(book(SSG, his(bans=(), result="", atk="", dfs="")))
+    s = sending(script, ours(), later(ours(bans=OTHER, results="WWWWLLWWWWLL")), choose=True)
+    s.send()
+    assert [(m.plan.rows[0], m.kind) for m in s.maps] == [(FIRST + 1, "existente"), (FIRST + 2, "novo")]
+    s.confirm([1])
+    assert not s.error and [x[2] for x in teams(script)[1:]] == ["", OTHER[0]]
+    s.confirm([0])
+    assert not s.error and [x[2] for x in teams(script)[1:]] == [BANS[0], OTHER[0]]
+
+
+@needs_node
+@pytest.mark.parametrize("line", [dict(result="", atk="", dfs=""), dict(result="7x5"), dict(result="6x6")])
+def test_a_line_with_other_bans_is_never_filled_without_asking(line):
+    """A linha da outra partida do dia, ainda sem o link: o placar e o link deste mapa não são dela."""
+    for others in ([], [later(ours(bans=OTHER, results="WWWWLLWWWWLL"))]):      # (a outra pode ser deste vídeo ou não)
+        script = Script(book(SSG, his(bans=OTHER, **line)))
+        s = sending(script, ours(), *others, only=0)
+        s.send()
+        assert not script.touched and "é outra partida?" in s.maps[0].waiting and s.maps[0].kind == "novo"
+        assert others or "com outros bans" in s.maps[0].waiting
+        s.confirm([0])
+        assert [x[2] for x in teams(script)[1:]] == [OTHER[0], BANS[0]] and script.value(FIRST + 1, "link") == ""
+
+
+@needs_node
+def test_two_days_in_a_row_marked_together():
+    """O mesmo mapa em dois dias seguidos: a pergunta não pode mudar só porque a linha nova andou uma para cima."""
+    script = Script(book(SSG, FEARS))
+    s = sending(script, of(ours("Labs", date="2027-03-08"), "video000001"),
+                of(ours("Bank", bans=(), date="2027-03-09"), "video000002"),
+                of(ours("Bank", bans=OTHER, date="2027-03-10"), "video000003"), choose=True)
+    s.send()
+    assert s.maps[2].waiting == "você também está enviando Bank contra Five Fears em 03/09, um dia de diferença: é outra partida?"
+    s.confirm([1, 2])
+    assert not s.error and s.waiting == [0] and [x[1] for x in teams(script)[2:]] == ["Bank", "Bank"]
+    script = Script(book(SSG, FEARS))                         # o do dia 9 já foi quando ele responde: é a mesma pergunta
+    s = sending(script, of(ours("Bank", bans=(), date="2027-03-09"), "video000002"),
+                of(ours("Bank", bans=OTHER, date="2027-03-10"), "video000003"))
+    s.send()
+    assert s.waiting == [1] and [x[1] for x in teams(script)[2:]] == ["Bank"]
+    s.confirm([1])
+    assert not s.error and not s.waiting and [x[1] for x in teams(script)[2:]] == ["Bank", "Bank"]
+
+
+@needs_node
+def test_the_yes_takes_even_with_a_refused_video_in_the_middle():
+    """O sim é conferido com o plano que ele viu: os outros marcados esperam nele como esperavam na janela."""
+    begun = played(when="2027-03-05", team="ACME", url=vod(10, "outrovideo8"))
+    script = Script(book(SSG, begun))
+    s = sending(script, ours(team="ACME"), later(ours("Kafe", team="ACME", bans=OTHER)),
+                of(ours("Labs", team="ACME", bans=tuple(reversed(BANS))), "video000002"))
+    s.send()
+    assert s.waiting == [0, 1, 2]
+    s.confirm([0, 1, 2])
+    assert not s.error and not s.waiting
+    assert [x[1:] for x in teams(script)[1:]] == [("Border", BANS[0]), ("Kafe", OTHER[0]), ("Labs", BANS[-1])]
+
+
+@needs_node
+@pytest.mark.parametrize("when, said", [("2027-03-06", ""), (None, "sem o dia: é esta partida?")])
+def test_the_same_bans_win_over_the_line_of_that_day(when, said):
+    """Dois jogos do mesmo mapa e time: a linha dele com os bans deste, no dia errado ou sem dia, é a certa."""
+    other = his(bans=OTHER, result="8x4", url=vod(10, "outrovideo3"))
+    [p] = H.plan(read(book(SSG, other, his(when=when, result="", atk="", dfs="", url=""))), [ours()])
+    assert (p.kind, p.rows[0]) == ("existente", FIRST + 2) and (said in p.confirm if said else not p.confirm)
+
+
+@needs_node
+def test_a_yes_to_a_new_line_never_fills_another_one():
+    """A janela dizia "linha nova" (o 1º Border do dia já foi): o sim não leva o mapa à linha sem o dia."""
+    first = of(ours(bans=OTHER, results="WWWWLLWWWWLL"), "video000009")
+    script = Script(book(SSG, his(when=None, bans=(), result="", atk="", dfs="", url="")))
+    s = sending(script, ours(), first)
+    s.send()
+    s.confirm([1])
+    where = s.maps[0].plan.rows[0]
+    assert s.waiting == [0]
+    s.confirm([0])
+    assert not s.error and not s.waiting and script.value(where, "ban:0") == BANS[0]
+    assert [r[2] for r in teams(script)].count(BANS[0]) == 1
+
+
+@needs_node
+def test_a_match_already_in_another_line_is_said():
+    """A linha começada com o link do 2º vídeo da scrim, sem o mapa: a partida já foi pelo 1º."""
+    begun = his(when=None, name="", bans=(), result="", atk="", dfs="", url=vod(300, "video000002"))
+    script = Script(book(SSG, begun))
+    s = sending(script, ours(), of(ours(), "video000002"))
+    s.send()
+    assert s.waiting == [1] and "já está em outra linha, com os mesmos bans" in s.maps[1].waiting
+    assert [r[2] for r in teams(script)].count(BANS[0]) == 1
 
 
 @needs_node
