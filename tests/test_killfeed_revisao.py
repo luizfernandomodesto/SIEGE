@@ -46,6 +46,26 @@ def test_two_kills_with_a_teammate_death_between_open_with_the_first_kill(death,
     assert (first.kind, first.who) == ("kill", "GMZ") and rk.kills == {"GMZ": 2} and rk.died == {"Kason"}
 
 
+def test_a_death_read_the_other_way_does_not_open_the_round():
+    """A morte do Spiritz lida ao contrário numa tela, com outra linha embaixo dela, não conta e também não ordena."""
+    turned = _feed([(150.0, None, "Spiritz"), (150.0, "Atom", None)], [0])
+    right = _feed([(150.0, "Spiritz", None), (150.0, "Atom", None)], (1, 2, 3))
+    rk = _decide(turned + right)
+    first = rk.first_event()
+    assert first.kind == "morte" and "Spiritz" not in rk.kills and rk.died == {"Atom", "Spiritz"}
+
+
+def test_an_old_line_found_again_is_not_one_more_kill():
+    """O Atom mata em 150,0 e em 153,0; duas telas perdem a 1ª linha e a acham de novo em 152,5: são 2 kills, não 3."""
+    whole = _feed([(150.0, None, "Atom"), (153.0, None, "Atom")], (3, 4))
+    lost = _feed([(150.0, None, "Atom")], (1, 2), life=5)
+    again = _feed([(152.5, None, "Atom"), (153.0, None, "Atom")], (1, 2))
+    for ln in again:
+        if ln.birth == 152.5:           # some junto com a das telas 3 e 4 (155,0)
+            ln.seen, ln.obs = 6, ln.obs[:6]
+    assert _decide(whole + lost + again).kills == {"Atom": 2}
+
+
 def test_the_line_that_became_the_first_duel_is_not_counted_again():
     """A linha de cima, com pouca folga nos moldes, só ordenava e virou o 1º duelo (já conta): ``_net_solo`` não a conta
     de novo."""

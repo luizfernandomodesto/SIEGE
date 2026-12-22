@@ -2757,7 +2757,9 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 # round 1, WC 6/14 Consulate round 7: ganhos por eliminação, a kill nova caía e faltava uma). Menos
                 # quando a linha que sobra é nítida (SINGLE_KILLER): numa tela só ela já contava sozinha, e como cópia
                 # a kill nova e verdadeira sumia no round perdido ou ganho por objetivo
-                copy = [c and bool(ln.obs) and ln.obs[0].pos >= 1 for (ln, _), c in zip(g, cont)]
+                # A achada de novo na fileira de baixo também é cópia quando some junto com a velha (``_found_again``)
+                copy = [c and bool(ln.obs) and (ln.obs[0].pos >= 1 or _found_again(ln, counted))
+                        for (ln, _), c in zip(g, cont)]
                 rest = [x for x, c in zip(g, copy) if not c]
                 if not reborn and any(copy) and (len({ln.tile for ln, _ in rest}) >= 2
                                                  or len({ln.tile for ln, _ in g}) < 2
@@ -2780,11 +2782,12 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             # é a velha achada de novo (outra tela, outra hora) ou um recorte fora do feed (a escolha de operador entre
             # os rounds: Tryout 5/5 Fortress round 11, 6222,0, e Chalet round 9, 8814,5, retratos lidos "Hotancold"
             # pela rede). Fica só para completar a conta do round (CONTA-F, ``needed_only``)
+            turned = grid and kind == "kill" and len(per) < 2 and _death_seen(g, by.get(("morte", who), ()))
             if (grid and kind == "kill" and len(per) < 2 and not reborn
-                    and (all(ln.obs and ln.obs[0].pos >= 1 and not _entered_with(ln, by_tile.get(ln.tile, ()))
-                             for ln, _ in g)
-                         or _death_seen(g, by.get(("morte", who), ())))):
-                pending.append((kind, who, g))
+                    and (turned or all(ln.obs and ln.obs[0].pos >= 1
+                                       and not _entered_with(ln, by_tile.get(ln.tile, ())) for ln, _ in g))):
+                if not turned:              # (a morte lida ao contrário também não ordena o 1º duelo)
+                    pending.append((kind, who, g))
                 ln0, q0 = max(g, key=lambda x: x[1][0])
                 out.append(FeedEvent(g[0][0].birth, "kill", who, 1, 1,
                                      {ln0.tile: (ln0.birth, -ln0.obs[0].pos)},
@@ -3060,11 +3063,13 @@ def _double(g, who: str, by_tile: dict[int, list[Line]] | None, keyof: dict) -> 
         p = getattr(o, "net_p", None)
         return p is not None and p[w] >= DOUBLE_NET and max(p[5:]) < DOUBLE_NET
 
+    earlier = [o for lns in by_tile.values() for o in lns if o.birth < t_lo and keyof.get(id(o)) == key]
     shows = 0
     for lns in by_tile.values():
         if any(t_lo <= o.birth <= t_hi and keyof.get(id(o)) not in (None, key) for o in lns if id(o) in keyof):
             return False
-        c = [o for o in lns if t_lo <= o.birth <= t_hi and ok(o) and not _pushed(o, lns, t_lo)]
+        c = [o for o in lns if t_lo <= o.birth <= t_hi and ok(o) and not _pushed(o, lns, t_lo)
+             and not _found_again(o, earlier)]
         if any(b.birth - a.birth >= DOUBLE_GAP_S and b.birth <= _last_seen(a) for a in c for b in c):
             shows += 1
     return shows >= 2
@@ -3080,7 +3085,16 @@ def _pushed(o: Line, lns: list[Line], t_lo: float) -> bool:
     return any(p is not o and p.birth < t_lo and abs(_last_seen(p) - o.birth) <= PUSHED_S for p in lns)
 
 
+def _found_again(o: Line, earlier: list[Line]) -> bool:
+    """A linha ``o`` some no mesmo instante que uma linha inteira do mesmo jogador, nascida antes noutra tela: é a linha
+    velha que esta tela perdeu e achou de novo. SECRET 5/28 Border round 9: a kill do Atom de 4686,5 some em 4691,5
+    nas telas 3 e 4; as linhas de 4689,0 das telas 1 e 2 somem junto, e contavam como outra kill ao lado da de 4689,5."""
+    return any(_last_seen(p) - p.birth >= WHOLE_S and _last_seen(o) - o.birth < WHOLE_S
+               and abs(_last_seen(p) - _last_seen(o)) <= PUSHED_S for p in earlier)
+
+
 PUSHED_S = 0.5          # a linha subida nasce a até isto do último quadro da velha (``_pushed``)
+WHOLE_S = 4.0           # a linha vista por pelo menos isto viveu inteira (o feed segura cada uma por 5 s)
 
 
 def _together(lines_: list[Line]) -> int:
