@@ -3914,7 +3914,8 @@ FILL_MARGIN = 0.05      # folga do nome de quem matou sobre o 2º nome, na tela 
 FILL_NEAR = 2           # outras telas com uma linha nascida junto (a até LINE_GAP_S): a linha física existe
 
 
-def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], opener: FeedEvent | None = None) -> int:
+def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], opener: FeedEvent | None = None,
+                apart: tuple[list[float], list[Line]] | None = None) -> int:
     """CONTA-F: no round ganho por eliminação (``_by_elimination``) que, depois da ÚLTIMA-F, ainda tem menos de
     ``ROUND_KILLS`` kills, os 5 adversários morreram e falta kill nossa: as kills lidas numa tela só (``need``,
     ``FeedEvent.needed_only``: abaixo de SINGLE_KILLER e sem o apoio da linha física) completam a conta, das de nota
@@ -3925,6 +3926,11 @@ def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], ope
     fileira acima: SSG 6/16 pt 2 Bank round 3, GMZ 2 kills confirmadas pelo analista; uma kill comum do mesmo
     jogador logo depois não trava: LIQUID 11/3 Villa round 1 e SSG 5/21 Border round 7, duas kills em 5 s); e
     nenhum evento contado tem a mesma linha física noutra tela sem linha nesta (a tela leu outro nome nela).
+
+    A linha com as duas caixinhas da mesma cor (``apart``, o ``_apart_index`` do feed; SAME_TEAM_CUT, a mesma trava das
+    kills comuns) não completa: é o adversário matando o adversário (SSG 6/16 pt 2 Border round 11: "Raid.SSG ->
+    Dream.SSG", lado -0,05 a 0,12 em 4 telas, contava como a 5ª kill, do GMZ; nas kills completadas certas da mesma
+    live o lado fica de 0,75 a 1,13).
 
     Nas lives conferidas (10 lotes, 20/12): kills completadas certas FaZe 5/3, SSG 5/21, Tryout 5/5 (Kason.SSG,
     Hotancold.M80: o nick com outra tag mal lido nas outras telas), JJ 12/11, Liquid 11/3, WC 5/22; sem as travas, a
@@ -3955,6 +3961,8 @@ def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], ope
         if any(any(m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S for m in e.lines)
                and not any(m.tile == ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S for m in e.lines)
                for e in rk.events):
+            continue
+        if apart is not None and _same_team(fe, apart):
             continue
         rk.events.append(replace(fe, needed_only=False, filled=True))
         rk.kills[fe.who] = rk.kills.get(fe.who, 0) + 1
@@ -4158,6 +4166,13 @@ def _event_sides(fe: FeedEvent, index: tuple[list[float], list[Line]]) -> list[f
                 near[m.tile] = (d, m.side_apart)
     vals.update({t: x for t, (_, x) in near.items()})
     return list(vals.values())
+
+
+def _same_team(fe: FeedEvent, index: tuple[list[float], list[Line]]) -> bool:
+    """As duas caixinhas da linha do evento têm a mesma cor (lado perto de 0, SAME_TEAM_CUT) em SAME_TEAM_TILES telas ou
+    mais, e em todas as que têm a cor? É fogo amigo nosso ou o adversário matando o adversário."""
+    sd = _event_sides(fe, index)
+    return len(sd) >= SAME_TEAM_TILES and max(abs(x) for x in sd) < SAME_TEAM_CUT
 
 
 # a troca de nome pela leitura com os nicks aprendidos (``_rename``)
@@ -4745,8 +4760,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 # round 6: "Atom.100T -> Spiritz.100T", lado -0,02, 0,05 e -0,01, lida como kill do Atom)
                 if apart_index is None:
                     apart_index = _apart_index(feed)
-                sd = _event_sides(fe, apart_index)
-                if len(sd) >= SAME_TEAM_TILES and max(abs(x) for x in sd) < SAME_TEAM_CUT:
+                if _same_team(fe, apart_index):
                     friendly.append(fe)
                     continue
             rk.events.append(fe)
@@ -4852,7 +4866,9 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None
-        if need and _fill_kills(ev, rk, need, feed, opener):
+        if need and apart_index is None:
+            apart_index = _apart_index(feed)
+        if need and _fill_kills(ev, rk, need, feed, opener, apart_index):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None

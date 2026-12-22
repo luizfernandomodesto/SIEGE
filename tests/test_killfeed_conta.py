@@ -182,3 +182,18 @@ def test_of_two_kills_together_the_second_has_only_the_tiles_with_both_lines():
         _event(139.5, "Atom", 4), _event(140.0, "Spiritz", 5, count=2, lines=tuple(lines))]
     ev = _capped(KF.RoundKills({"Kason": 3, "Atom": 1, "Spiritz": 2}, events=evs))
     assert ev.kills.kills == {"Kason": 3, "Atom": 1, "Spiritz": 1}
+
+
+def test_the_line_of_their_team_kill_never_completes_the_round():
+    """SSG 6/16 pt 2 Border round 11: o round abre com "Raid.SSG -> Dream.SSG" (o adversário matando o adversário), lida
+    "GMZ" 0,63 numa tela só. As duas caixinhas têm a mesma cor (lado perto de 0 em 4 telas): não é a 5ª kill, que
+    ninguém fez. Com a cor da kill nossa (perto de 1), a mesma linha completa a conta."""
+    for side, kills in ((0.06, {"Kason": 4}), (0.95, {"Kason": 4, "GMZ": 1})):
+        opening = _single(who="GMZ", score=0.63, t=120.0, others=(0, 1, 2))
+        for i, ln in enumerate(opening):
+            ln.side_apart = side + (0.05 if i % 2 else -0.05)
+        assert _decided(_kills() + opening).kills == kills
+    # a cor de uma tela só não basta para tirar
+    opening = _single(who="GMZ", score=0.63, t=120.0)
+    opening[0].side_apart = 0.02
+    assert _decided(_kills() + opening).kills == {"Kason": 4, "GMZ": 1}
