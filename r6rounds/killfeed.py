@@ -312,6 +312,11 @@ START = "início"
 # 1 e 3, Villa round 5) faltava uma morte no feed. Perdido sem ser eliminado (acabou o tempo), a
 # última morte veio 2 s antes do banner (Liquid 03/11 Lair round 3) ou bem antes.
 LAST_DEATH_S = 1.0
+# (0.17.49) Grade: o round que acaba a menos disto do banner do round anterior não acabou pelo tempo. Entre os dois
+# passam a escolha de operador, a preparação (45 s) e os 3 minutos do relógio: nas lives de treino, os 47 rounds perdidos
+# com a ampulheta no placar vieram 257 s ou mais depois do banner anterior (dos 34 ganhos, um só aos 240 s). Sem plant
+# visto, sobra a eliminação: a mira no placar em 458 de 459 rounds de treino acabados antes disso (``_wiped_at_banner``).
+EARLY_END_S = 235.0
 # A linha de uma morte ainda na tela "renasce" uma fileira abaixo quando entra uma linha nova (o
 # rastreador perde a velha): a mesma morte de novo, 2 a 4 s depois. Em 7 rounds das lives de
 # dezembro ela renasceu junto com o banner (DZ 10/12 Border round 6: o Hotancold, 4 s depois).
@@ -3374,7 +3379,8 @@ def unkilled_deaths(ev, tab: dict | None = None) -> int:
 
 def _by_elimination(ev) -> bool | None:
     """O round acabou pela eliminação de um dos times (o motivo lido no banner do lado do
-    resultado, ou a mira no placar sem outro motivo lido no banner), como ``round_doubts`` decide."""
+    resultado, ou a mira no placar sem outro motivo lido no banner), como ``round_doubts`` decide.
+    (0.17.49) Sem o ícone, também o round acabado antes de o tempo poder acabar, sem plant (``RoundEvent.early_end``)."""
     from .objective import banner_objective
 
     result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
@@ -3383,7 +3389,8 @@ def _by_elimination(ev) -> bool | None:
     if by_reason is not None:
         return by_reason == result
     other = banner_objective(ev) is not None or "FAIL" in normalize(reason)
-    return not other and for_decision(ev)[0] == KILLS
+    cause = for_decision(ev)[0]
+    return not other and (cause == KILLS or cause is None and getattr(ev, "early_end", False))
 
 
 def round_notes(ev, total: int | None = None) -> list[str]:
@@ -4301,31 +4308,68 @@ def _older_kill(m: Line, ln: Line, who: str, rk: RoundKills) -> bool:
                     or not any(x.tile == m.tile and _last_seen(x) >= m.birth for x in e.lines)) for e in rk.events)
 
 
-def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, str, str]]:
-    """As linhas da grade que podem valer sozinhas (``_net_solo``): (linha, "kill" ou "morte", nome), por nascimento."""
+def _first_piece(ln: Line, tile_lines: list[Line]) -> Line:
+    """(0.17.49) A linha que o rastreio perdeu e achou de novo no quadro seguinte, na mesma fileira da mesma tela, é uma só:
+    ela nasceu quando o primeiro pedaço nasceu. As duas juntas não passam da vida de uma linha (REBORN_LIFE), e nenhuma
+    linha nova entrou embaixo nessa hora (ela empurraria a velha para cima, e a de baixo é que estaria na fileira). SSG
+    5/21 Kafe round 10, tela 9: "Dream.SSG -> Kason.100T" entra com o banner (9758,0), some atrás do aviso e volta em
+    9760,0, quando a rede a lê com 0,90. Devolve o primeiro pedaço, ou a própria ``ln``."""
+    if not ln.obs:
+        return ln
+    for m in tile_lines:
+        if (m is not ln and m.obs and m.seen == len(m.obs) and m.birth < ln.birth
+                and 0 < ln.birth - _last_seen(m) <= 1 / FPS + 0.01 and m.obs[-1].pos == ln.obs[0].pos
+                and m.seen + ln.seen <= REBORN_LIFE
+                and not any(o is not ln and o.obs and o.obs[0].pos < ln.obs[0].pos
+                            and abs(o.birth - ln.birth) <= DOUBLE_GAP_S for o in tile_lines)):
+            return m
+    return ln
+
+
+def _outlived(ln: Line, e: FeedEvent) -> bool:
+    """(0.17.49) A trilha ``ln`` mostra duas linhas do feed, a dela e a da kill ``e`` do mesmo jogador, contada em outras
+    telas: ela durou mais que a vida de uma linha (REBORN_LIFE quadros, mesmo tapada em parte deles) e acaba junto
+    (PUSHED_S) com uma linha inteira de ``e`` (ANOTHER_LIFE), nascida depois dela na fileira de baixo, onde entra a linha
+    nova. SSG 5/21 Kafe round 3: "Kason.100T -> Gity.SSG" e, 2,5 s depois, "Kason.100T -> fhited.SSG"; a tela 7 seguiu
+    as duas numa trilha só, de 8100,0 a 8107,0, e a 2ª vai de 8102,5 a 8107,5 na tela 5."""
+    end = _last_seen(ln)
+    return (end - ln.birth) * FPS >= REBORN_LIFE and any(
+        m.tile != ln.tile and m.obs and m.obs[0].pos == 0 and ANOTHER_LIFE <= m.seen <= REBORN_LIFE
+        and m.birth - ln.birth > GROUP_GAP_S and abs(_last_seen(m) - end) <= PUSHED_S for m in e.lines)
+
+
+def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, str, str, Line]]:
+    """As linhas da grade que podem valer sozinhas (``_net_solo``): (linha, "kill" ou "morte", nome, o primeiro pedaço dela,
+    ``_first_piece``), por nascimento."""
     out = []
+    by_tile: dict[int, list[Line]] = {}
+    for ln in feed:
+        by_tile.setdefault(ln.tile, []).append(ln)
     for ln in feed:
         p = getattr(ln, "net_all", None)
         if p is None or not ln.obs or not SOLO_SEEN <= ln.seen <= REBORN_LIFE:
             continue
         k, v = p[:len(NAMES)], p[len(NAMES):2 * len(NAMES)]
         kind, mine, other = ("kill", k, v) if max(k) >= max(v) else ("morte", v, k)
-        if max(mine) < SOLO_NET or 1 - sum(other) < SOLO_OTHER:
+        at = max(range(len(NAMES)), key=lambda i: mine[i])
+        # (o mesmo nome no outro papel é a sombra dele, não outro dos nossos: ninguém mata a si mesmo com duas caixinhas)
+        if mine[at] < SOLO_NET or 1 - sum(other) + other[at] < SOLO_OTHER:
             continue
-        who = NAMES[max(range(len(NAMES)), key=lambda i: mine[i])]
+        who = NAMES[at]
         if _key_of(*label(ln, owners.get(ln.tile))[:2]) == (kind, who):
-            out.append((ln, kind, who))
+            out.append((ln, kind, who, _first_piece(ln, by_tile[ln.tile])))
     return sorted(out, key=lambda x: (x[0].birth, x[0].tile))
 
 
-def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[Line],
+def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str, Line]], feed: list[Line],
               owners: dict[int, str] | None = None, opener: FeedEvent | None = None,
               friendly: list[FeedEvent] | tuple = ()) -> bool:
     """Põe no round a kill e a morte que só uma tela leu, mas que a rede lê com certeza, de acordo com o rótulo da linha
     (``_solo_lines``; na tela que a rede lê, o rótulo já é o dela: 9 das 17 do censo), quando nada diz o contrário:
 
     - a kill de quem está vivo (ou com a linha da kill em cima da linha da morte dele, na mesma tela: matou antes de
-      morrer), sem outra kill dele a até REBORN_S (a mesma linha achada de novo), sem passar de ROUND_KILLS;
+      morrer), sem outra kill dele a até REBORN_S (a mesma linha achada de novo, a não ser que a trilha mostre as duas,
+      ``_outlived``), sem passar de ROUND_KILLS;
     - a morte de quem ainda não morreu no round e não mata depois dela, sem matar o time inteiro num round ganho;
     - nenhuma outra tela lê, a até LINE_GAP_S, o mesmo nome no papel contrário (SSG 5/21 Kafe round 3: a morte do
       Spiritz lida "Spiritz matou" numa tela), a não ser que seja a linha de uma kill dele já contada, ainda no feed
@@ -4336,24 +4380,29 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[
       (``friendly``, SAME_TEAM_CUT);
     - não é a linha que só ordenava e virou o primeiro duelo (``opener``): ela já conta.
 
+    A linha que o rastreio perdeu e achou de novo vale pela hora em que nasceu o primeiro pedaço (``_first_piece``).
+
     Nos recortes das lives de treino (22/12), as 17 linhas assim que não contavam estavam certas, e 5 delas eram a 5ª
     kill de um round ganho com 4 (ELI 5/28 Kafe round 7, SSG 6/16 pt 2 Bank round 7, Shopify 6/4 Bank round 5)."""
     put = False
     owners = owners or {}
     won = (getattr(ev, "fixed_from", None) or getattr(ev, "result", None)) == WIN
-    for ln, kind, who in solo:
+    for piece, kind, who, head in solo:
         if kind == "kill" and sum(rk.kills.values()) >= ROUND_KILLS:
             continue
         if kind == "morte" and (who in rk.died or won and len(rk.died) >= len(NAMES) - 1):
             continue
-        if any(x is ln for e in rk.events for x in e.lines):
+        if any(x is piece or x is head for e in rk.events for x in e.lines):
             continue
+        ln = piece if head is piece else replace(piece, birth=head.birth)
         if any(e.kind == kind and e.who == who and abs(e.t - ln.birth) <= REBORN_S
                for e in (*friendly, *((opener,) if opener is not None else ()))):
             continue
-        fe = FeedEvent(ln.birth, kind, who, 1, 1, {ln.tile: (ln.birth, -ln.obs[0].pos)}, solo=True, lines=(ln,))
+        fe = FeedEvent(ln.birth, kind, who, 1, 1, {ln.tile: (ln.birth, -ln.obs[0].pos)}, solo=True,
+                       lines=(piece,))
         if kind == "kill":
-            if any(e.kind == "kill" and e.who == who and abs(e.t - ln.birth) <= REBORN_S for e in rk.events):
+            if any(e.kind == "kill" and e.who == who and abs(e.t - ln.birth) <= REBORN_S
+                   and not (e.t > ln.birth and _outlived(ln, e)) for e in rk.events):
                 continue
             if any(e.kind == "morte" and e.who == who and e.t < ln.birth - ULTIMA_DEAD_S
                    and not (ln.tile in e.order and _tile_order(fe, e, ln.tile) == 1) for e in rk.events):
@@ -4381,15 +4430,30 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[
     return put
 
 
+def _since_banner(maps) -> dict[int, float]:
+    """Round (``id``) -> os segundos desde o banner do round anterior, nos rounds seguidos do mesmo mapa com o banner
+    dos dois lido."""
+    return {id(ev): ev.t_start - before.t_start for match in maps for before, ev in zip(match.rounds, match.rounds[1:])
+            if not before.placeholder and not ev.placeholder and before.round_no is not None
+            and ev.round_no == before.round_no + 1 and ev.t_start > before.t_start}
+
+
 def _wiped_at_banner(ev, rk: RoundKills, reason: str, planted: bool) -> bool:
     """(0.17.48) Grade: o round perdido sem nada que diga como acabou (sem motivo lido no banner, sem ícone no placar) e
     sem plant visto, com 4 mortes nossas lidas e a última delas junto com o banner, em 2 telas ou mais: foi o time
     eliminado, e o 5º também morreu (DZ 12/14 Villa round 12, Packer 5/24 Bank round 8, WC 5/22 Fortress round 12, os
     últimos rounds do mapa, sem o placar do round seguinte). Nas lives de treino a última morte de um round perdido por
     eliminação sai a até 1 s do banner em 97% das vezes; nos outros rounds perdidos, só quando a bomba explode ou, no
-    FaZe 5/3 Labs round 9, quando o tempo acaba (3 mortes, e o placar mostra a ampulheta)."""
+    FaZe 5/3 Labs round 9, quando o tempo acaba (3 mortes, e o placar mostra a ampulheta).
+
+    (0.17.49) O round que acaba a menos de EARLY_END_S do banner anterior (``early_end``) não acabou pelo tempo: sem plant, só
+    a eliminação dá a derrota, e a 4ª morte não precisa ser junto com o banner. SSG 5/21 Border round 12: o Atom morre
+    2 s antes do banner, e o Hotancold, o último, com ele, quando a leitura do mapa já tinha acabado."""
     if planted or len(rk.died) != len(NAMES) - 1 or for_decision(ev)[0] is not None:
         return False
+    if getattr(ev, "early_end", False):
+        text = normalize(reason)
+        return len(text) < 8 or "ELIM" in text
     if not _eliminated_at_banner(rk, ev.t_start, reason):
         return False
     return any(e.kind == "morte" and e.tiles >= 2 and e.t >= ev.t_start - LAST_DEATH_S for e in rk.events)
@@ -4629,6 +4693,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     # as kills que só valem para a conta do round (CONTA-F) ficam de fora de tudo o mais, também da ÚLTIMA-F
     needed = [fe for fe in evs if fe.needed_only]
     evs = [fe for fe in evs if not fe.needed_only]
+    # (antes dos banners estimados, que não têm hora certa; sem a passada do Objetivo não se sabe se teve plant)
+    since = {} if single or objective is None else _since_banner(maps)
     for ev, t in _hidden_banners(maps, evs):
         moved.append((ev, ev.t_start, ev.t_end))
         ev.t_start, ev.t_end, ev.placeholder = t, t, False
@@ -4646,6 +4712,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
         rk = RoundKills(start_missing=id(ev) in missing)
         start = lo + quiet
+        ev.early_end = since.get(id(ev), EARLY_END_S) < EARLY_END_S and not any(
+            start <= rec["t"] <= ev.t_start + LAST_DEATH_S for rec in objective or ())
         inside = [fe for fe in evs if start <= fe.t < hi]
         friendly: list[FeedEvent] = []
         if single:
@@ -4770,7 +4838,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         if edge and _fresh_kills(rk, edge):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         opener = first if first is not None and first.order_only else None
-        if solo and _net_solo(ev, rk, [x for x in solo if start <= x[0].birth <= ev.t_start + EDGE_S], feed,
+        if solo and _net_solo(ev, rk, [x for x in solo if start <= x[3].birth <= ev.t_start + EDGE_S], feed,
                               owners, opener, friendly):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if banner is not None and _needs_last_kill(ev, rk):

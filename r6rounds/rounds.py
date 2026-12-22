@@ -432,6 +432,8 @@ class RoundEvent:
     # Round de resultado fixado pelo analista para a live (``video.ROUND_FIXES``): a letra que o
     # vídeo mostrou; ``result`` passa a ser a que vale. None = round normal (quase todos).
     fixed_from: str | None = None
+    # (0.17.49) O round acabou antes de o tempo poder acabar e sem plant visto (``killfeed.EARLY_END_S``): foi eliminação
+    early_end: bool = False
 
     @property
     def main_text(self) -> str:
