@@ -55,7 +55,7 @@ from . import killfeed as kf
 # a leitura pela rede (0.17.46): a fileira inteira (NET_H x NET_W na escala 11/passo, alinhada no fim da fileira) dá as
 # probabilidades de quem matou e da vítima (5 nomes + outro)
 NET_FILE = Path(__file__).resolve().parent / "assets" / "leitor_linhas.onnx"
-NET_TAG = "rede-c2"     # a rede que leu a KEY ("rede" da segunda leitura): a KEY sem ela é refeita (``add_to_readings``)
+NET_TAG = "rede-048"    # a rede que leu a KEY ("rede" da segunda leitura): a KEY sem ela é refeita (``add_to_readings``)
 NET_H, NET_W = 17, 216
 NET_SURE_V, NET_SURE_K, NET_MARGIN = 0.75, 0.70, 0.08
 NET_LINE_SURE = 0.70   # a linha que a rede não lê com isto (quem matou e vítima, média dos recortes) fica com a leitura de moldes da tela
