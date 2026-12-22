@@ -2931,6 +2931,11 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
     return out
 
 
+def _is_copy(fe: FeedEvent, evs: list[FeedEvent]) -> bool:
+    """Há outra kill do mesmo jogador até REBORN_S antes desta (pode ser a mesma linha, achada de novo)."""
+    return any(o is not fe and o.kind == "kill" and o.who == fe.who and 0 <= fe.t - o.t <= REBORN_S for o in evs)
+
+
 def _found_above(fe: FeedEvent, evs: list[FeedEvent]) -> bool:
     """A kill cujas linhas já aparecem acima da fileira de baixo (a linha nova sempre entra embaixo), até uma vida
     depois de outra kill do mesmo jogador: é a linha velha achada de novo (JJ 12/9 tela única, Bank round 12: a do
@@ -3868,7 +3873,7 @@ FILL_MARGIN = 0.05      # folga do nome de quem matou sobre o 2º nome, na tela 
 FILL_NEAR = 2           # outras telas com uma linha nascida junto (a até LINE_GAP_S): a linha física existe
 
 
-def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line]) -> int:
+def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], opener: FeedEvent | None = None) -> int:
     """CONTA-F: no round ganho por eliminação (``_by_elimination``) que, depois da ÚLTIMA-F, ainda tem menos de
     ``ROUND_KILLS`` kills, os 5 adversários morreram e falta kill nossa: as kills lidas numa tela só (``need``,
     ``FeedEvent.needed_only``: abaixo de SINGLE_KILLER e sem o apoio da linha física) completam a conta, das de nota
@@ -3891,6 +3896,9 @@ def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line]) -> 
     for fe in sorted(need, key=lambda e: -e.score):
         if sum(rk.kills.values()) >= ROUND_KILLS:
             break
+        # a linha que só ordenava e virou o primeiro duelo (``opener``) já conta: é a mesma, lida de novo
+        if opener is not None and opener.kind == "kill" and opener.who == fe.who and abs(fe.t - opener.t) <= REBORN_S:
+            continue
         if any(e.kind == "kill" and e.who == fe.who and (0 <= fe.t - e.t <= REBORN_S
                                                          or (e.late or e.solo) and 0 <= e.t - fe.t <= REBORN_S)
                for e in rk.events):
@@ -4655,9 +4663,13 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             # Na live de uma tela só toda kill é lida numa tela, e sairia uma verdadeira antes de o TAB decidir (CAG
             # 12/4 Villa round 1: 6 kills lidas, saía a 1ª, do Kason, e a repetida era a do Spiritz): lá só sai a
             # linha velha achada de novo (``_found_above``)
+            # No empate sai a cópia (a kill do mesmo jogador até REBORN_S depois de outra) e, sem cópia, a mais tarde;
+            # a 1ª linha do round, lida em 2 telas, não sai: é ela que dá o OPK
+            lead = rk.first_event()
             weak_k = sorted((fe for fe in rk.events if fe.kind == "kill" and not fe.order_only and fe.tiles <= OVER_TILES
-                             and (not single or _found_above(fe, rk.events))),
-                            key=lambda e: (e.tiles, len(e.lines), max((m.seen for m in e.lines), default=0), e.t))
+                             and (fe is not lead or fe.tiles < 2) and (not single or _found_above(fe, rk.events))),
+                            key=lambda e: (e.tiles, len(e.lines), max((m.seen for m in e.lines), default=0),
+                                           not _is_copy(e, rk.events), -e.t))
             for fe in weak_k:
                 if sum(rk.kills.values()) <= ROUND_KILLS:
                     break
@@ -4703,8 +4715,9 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         edge = [fe for fe in fresh.get(id(ev), []) if fe.t <= ev.t_start + EDGE_S and fe.tiles >= EDGE_TILES]
         if edge and _fresh_kills(rk, edge):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        opener = first if first is not None and first.order_only else None
         if solo and _net_solo(ev, rk, [x for x in solo if start <= x[0].birth <= ev.t_start + EDGE_S], feed,
-                              owners, first if first is not None and first.order_only else None, friendly):
+                              owners, opener, friendly):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if banner is not None and _needs_last_kill(ev, rk):
             # a última kill do round ganho por eliminação: a linha nova logo depois do banner (R4, LATE_NEW_S) ou,
@@ -4717,7 +4730,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None
-        if need and _fill_kills(ev, rk, need, feed):
+        if need and _fill_kills(ev, rk, need, feed, opener):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None

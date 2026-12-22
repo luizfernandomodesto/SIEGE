@@ -66,16 +66,30 @@ def test_an_old_line_found_again_is_not_one_more_kill():
     assert _decide(whole + lost + again).kills == {"Atom": 2}
 
 
-def test_the_line_that_became_the_first_duel_is_not_counted_again():
-    """A linha de cima, com pouca folga nos moldes, só ordenava e virou o 1º duelo (já conta): ``_net_solo`` não a conta
-    de novo."""
+@pytest.mark.parametrize("result, cause", [("L", None), ("W", "kills")])
+def test_the_line_that_became_the_first_duel_is_not_counted_again(result, cause):
+    """A linha de cima, com pouca folga nos moldes, só ordenava e virou o 1º duelo (já conta): ``_net_solo`` e, no
+    round ganho por eliminação, ``_fill_kills`` não a contam de novo."""
     top = _feed([(150.0, None, "GMZ"), (150.0, "Spiritz", None)], [0])
     top[0].obs = [_obs(o.t, o.pos, None, "GMZ", k=0.72) for o in top[0].obs]
     rest = _feed([(150.0, None, None), (150.0, "Spiritz", None)], (1, 2, 3))
     for ln in rest[::2]:
         ln.net_all = None
-    rk = _decide(top + rest)
+    rk = _decide(top + rest, result, cause)
     assert rk.kills.get("GMZ", 0) <= 1
+
+
+@pytest.mark.parametrize("again", [240.0, 234.0])
+def test_the_sixth_kill_that_leaves_is_the_copy_and_not_the_first_duel(again):
+    """6 kills lidas, a 1ª do GMZ em 2 telas e a do Hotancold achada de novo noutras 2: sai a cópia (ou, longe da
+    original, a mais tarde), e o OPK continua do GMZ."""
+    lines_ = _feed([(150.0, None, "GMZ")], (1, 2))
+    for n, who in enumerate(("Atom", "Kason", "Spiritz", "Hotancold")):
+        lines_ += _feed([(170.0 + 20 * n, None, who)], (1, 2, 3, 4))
+    lines_ += _feed([(again, None, "Hotancold")], (5, 6))
+    rk = _decide(lines_)
+    assert rk.kills == {"GMZ": 1, "Atom": 1, "Kason": 1, "Spiritz": 1, "Hotancold": 1}
+    assert rk.first_event().who == "GMZ"
 
 
 def test_a_swap_read_in_one_tile_that_shows_both_lines_is_a_kill_and_a_death():
