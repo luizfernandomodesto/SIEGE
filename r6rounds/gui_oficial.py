@@ -36,7 +36,8 @@ SETUP_CODES = frozenset({"chave", "login", "endereco", "resposta", "aba"})
 
 # Os grupos da tabela das sobreposições, do que mais importa para o que costuma vir em quantidade
 GROUPS = (("Round inteiro", lambda what: what == "Round inteiro"), ("W/L", lambda what: what == "W/L"),
-          ("Lado", lambda what: what == "Lado"), ("Primeiro duelo", lambda what: what == "Primeiro duelo"),
+          ("Lado", lambda what: what == "Lado"), ("Bomb", lambda what: what == "Bomb"),
+          ("Primeiro duelo", lambda what: what == "Primeiro duelo"),
           ("Kills", lambda what: what.endswith(" Kills")), ("Mortes", lambda what: what.endswith(" Died")),
           ("Objetivo", lambda what: what == "Objetivo"), ("Link do round", lambda what: what == "Round URL"),
           ("Outros", lambda what: True))
@@ -131,7 +132,8 @@ def headline(s: Sending) -> str:
             return "Não há nenhum mapa para enviar."
         parts.append("Tudo o que o programa leu já está na planilha.")
     if any(m.plan is not None and m.plan.rows for m in s.maps):
-        parts.append("Bomb e Strat o programa não lê: ficam para você preencher.")
+        parts.append("O Strat o programa não lê, e a Bomb do ataque só quando ela aparece na tela: esses ficam "
+                     "para você preencher.")
     return "\n".join(parts)
 
 

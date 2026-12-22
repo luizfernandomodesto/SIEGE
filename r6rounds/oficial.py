@@ -12,8 +12,8 @@ os mapas do programa (``MapOut``) e sai o plano de cada mapa (``plan`` -> ``MapP
   motivo e nada daquele mapa é gravado sem ele dizer sim.
 
 A aba tem um bloco de 12 linhas seguidas por mapa (Round Number de 1 a 12, já digitado). As colunas são
-achadas sempre pelo título, nunca pela letra. O programa nunca escreve o Bomb nem o Strat (não lê
-nenhum dos dois), nem as colunas de fórmula (bans, "1vX", "OP").
+achadas sempre pelo título, nunca pela letra. O programa nunca escreve o Strat (não lê), nem as colunas de
+fórmula (bans, "1vX", "OP").
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ SHOWN_TEXT = 60              # o texto de uma célula, cortado, na tabela das so
 
 # Títulos das colunas (só letras e números, minúsculas) -> campo. Os mesmos que o script deixa gravar.
 _TITLES = {"teamname": "team", "roundurl": "url", "roundnumber": "round", "tier": "tier", "map": "map",
-           "side": "side", "worl": "result", "date": "date", "opkoropd": "op_kind", "nome": "op_name"}
+           "bomb": "bomb", "side": "side", "worl": "result", "date": "date", "opkoropd": "op_kind", "nome": "op_name"}
 for _who in PLAYERS:
     _TITLES[f"{_who.lower()}kills"] = f"kills:{_who}"
     _TITLES[f"{_who.lower()}died"] = f"died:{_who}"
@@ -59,8 +59,8 @@ for _who in PLAYERS:
 FIELDS = tuple(dict.fromkeys(_TITLES.values()))
 WRITABLE = frozenset(FIELDS) - {"round"}
 _NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "tier": "Tier", "map": "Map",
-          "side": "Side", "result": "W OR L", "date": "Date", "op_kind": "OPK OR OPD", "op_name": "Nome",
-          "kills": "Kills", "died": "Died", "obj": "Objetivo"}
+          "bomb": "Bomb", "side": "Side", "result": "W OR L", "date": "Date", "op_kind": "OPK OR OPD",
+          "op_name": "Nome", "kills": "Kills", "died": "Died", "obj": "Objetivo"}
 # Colunas de fórmula ("Ban 1 Nosso", "Atom 1vX", "Gomez OP"): não contam como linha preenchida
 _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spiritz|kas|kason)op")
 # "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos
@@ -92,6 +92,7 @@ class RoundOut:
     obj: dict[str, bool] | None = None       # quem plantou/desativou; None = não lido, ou visto sem saber de quem
     in_video: bool = True                    # False = NOT IN THE VOD
     doubt: str = ""                          # a coluna "Conferir kills": a conta dos kills não fecha
+    bomb: str = ""                           # "(Border) Armory", como na lista da coluna Bomb; "" = não lida
 
 
 @dataclass(frozen=True)
@@ -205,7 +206,16 @@ def _round_out(row, url: str, position: int) -> RoundOut:
                     row.result if row.result in ("W", "L") else "",
                     row.side if row.side in ("Ataque", "Defesa") else "", url,
                     (opening[1], opening[0]) if opening else None, kills, died, obj,
-                    NOT_IN_VOD not in (row.note or ""), getattr(row, "kill_doubt", "") or "")
+                    NOT_IN_VOD not in (row.note or ""), getattr(row, "kill_doubt", "") or "",
+                    bomb=_bomb(getattr(row, "bomb", ""), row.map))
+
+
+def _bomb(value: str, name: str) -> str:
+    """A bomb como a lista da planilha a escreve; "" para a que não é deste mapa."""
+    from .bombsite import SITES, labels_of
+
+    ours = [label for game in SITES if canonical_map(game) == canonical_map(name) for label in labels_of(game)]
+    return value if value in ours else ""
 
 
 # --------------------------------------------------------------------------
@@ -234,7 +244,7 @@ class Clash:
 
     map_label: str
     round: int | str         # (texto, "1 a 12", quando é uma só para vários rounds: o link de outro vídeo)
-    what: str                # "W/L", "Lado", "Round URL", "Primeiro duelo", "Atom Kills", "Objetivo", "Round inteiro"
+    what: str                # "W/L", "Lado", "Bomb", "Round URL", "Primeiro duelo", "Atom Kills", "Objetivo"...
     sheet: str               # o que está na planilha
     program: str             # o que o programa leu
     cells: tuple[Cell, ...]  # o que gravar para trocar
@@ -1096,6 +1106,8 @@ class _Writer:
         self._simple(row, r, "result", "W/L", r.result)
         if not r.in_video:
             return                               # jogado antes da gravação: só o W/L e o lado, que vêm do placar
+        if r.bomb or r.side == "Defesa":         # (no ataque ela só aparece quando o time a acha: o vazio é o normal)
+            self._simple(row, r, "bomb", "Bomb", r.bomb)
         self._url(row, r)
         before = len(self.p.fills) + len(self.p.clashes)
         with_kills = self._with_kills(row)       # (antes de o programa preencher)
@@ -1107,7 +1119,7 @@ class _Writer:
                                 + ("; o que a planilha tem a mais ficou como está" if kept else ""))
 
     def _simple(self, row: int, r: RoundOut, name: str, what: str, ours: str) -> None:
-        """W/L e lado: vazio preenche; diferente, sem contar maiúsculas, é sobreposição."""
+        """W/L, lado e bomb: vazio preenche; diferente, sem contar maiúsculas, é sobreposição."""
         value = self.sheet.get(row, name)
         if not ours:
             if not _has(value):
@@ -1231,12 +1243,12 @@ class _Writer:
 
     def _whole_round(self, row: int, r: RoundOut, held: str) -> None:
         """Linha "Not Played" ou "Not in the VOD" de um round que o programa tem: uma sobreposição só, com as
-        células do round todo (o Bomb e o Strat ficam como estão)."""
+        células do round todo (o Strat fica como está)."""
         if not r.in_video and _plain(held).startswith("notin"):
             return                               # os dois dizem que o round não está no vídeo
         wanted = dict(self.keys, side=r.side, result=r.result)
         op = r.op if r.in_video and r.op else ("", "")
-        wanted.update(op_kind=op[0], op_name=op[1], url=r.url if r.in_video else "")
+        wanted.update(op_kind=op[0], op_name=op[1], url=r.url if r.in_video else "", bomb=r.bomb if r.in_video else "")
         cells = []
         for name, after in wanted.items():
             value = self.sheet.get(row, name)
@@ -1256,11 +1268,12 @@ class _Writer:
                 if _ticked(self.sheet.get(row, f"obj:{who}")) != bool(r.obj.get(who)):
                     cells.append(self._cell(row, f"obj:{who}", bool(r.obj.get(who))))
         self._clash(r, "Round inteiro", held, "; ".join(w for w in words if w), cells,
-                    "troca o round todo; Bomb e Strat ficam como estão")
+                    "troca o round todo; o Strat fica como está")
 
     def _note_unread(self) -> None:
         """O que o programa não leu e a planilha também não tem: nunca é preenchido, só avisado."""
-        texts = {"W/L": "W/L {} não lido", "Lado": "lado {} não lido", "Round URL": "sem o link do começo {}",
+        texts = {"W/L": "W/L {} não lido", "Lado": "lado {} não lido", "Bomb": "Bomb {} não lida",
+                 "Round URL": "sem o link do começo {}",
                  "primeiro duelo": "primeiro duelo {} não lido", "kills": "kills {} não lidos",
                  "Objetivo": "Objetivo {} não lido, ou visto sem saber de quem"}
         for what, text in texts.items():

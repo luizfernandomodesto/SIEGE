@@ -21,7 +21,7 @@ from r6rounds.video import VideoSource
 
 URL = "https://script.google.com/macros/s/AKfycb_endereco_de_teste/exec"
 KEY = "chave-de-teste_" + "k" * 28
-FORBIDDEN = {"Bomb", "Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "Ban 1 Inimigo", "Atom OP", "Atom 1vX", ""}
+FORBIDDEN = {"Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "Ban 1 Inimigo", "Atom OP", "Atom 1vX", ""}
 
 
 class FakeScript:

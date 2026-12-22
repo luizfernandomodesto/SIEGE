@@ -22,6 +22,7 @@ HEADER += ["", "Atom\nOP", "Atom\n1vX"]
 COL = {title: i for i, title in enumerate(HEADER)}
 VIDEO = "abcdefghijk"
 WLS = "WLWWLLWLWLWW"
+BOMB = "(Border) Armory"
 
 
 def link(n, video=VIDEO, slip=0):
@@ -60,7 +61,7 @@ def sheet_of(*blocks, **kw):
 
 def round_out(n, result="W", **kw):
     """Um round lido por inteiro: Gomez abriu, o Atom matou 2 e o GMZ 1, o Kason morreu, ninguém plantou."""
-    base = dict(side="Ataque" if n <= 6 else "Defesa", url=link(n), op=("OPK", "Gomez"),
+    base = dict(side="Ataque" if n <= 6 else "Defesa", url=link(n), op=("OPK", "Gomez"), bomb=BOMB,
                 kills={"Atom": 2, "GMZ": 1, "Hotancold": 0, "Spiritz": 0, "Kason": 0},
                 died={w: w == "Kason" for w in O.PLAYERS}, obj=dict.fromkeys(O.PLAYERS, False))
     return O.RoundOut(n, result, **{**base, **kw})
@@ -84,7 +85,7 @@ def the_plan(sheet, *maps, **kw):
     """O plano, com o que vale para qualquer um: só enche célula vazia, só nas colunas permitidas, nada
     repetido; gravado, o envio repetido não tem nada a preencher; trocadas as sobreposições, nada sobra."""
     plans = O.plan(sheet, list(maps), **kw)
-    allowed = {"Team Name", "Round URL", "Tier", "Map", "Side", "W OR L", "Date", "OPK OR OPD", "Nome"} | {
+    allowed = {"Team Name", "Round URL", "Tier", "Map", "Bomb", "Side", "W OR L", "Date", "OPK OR OPD", "Nome"} | {
         f"{w} {t}" for w in O.PLAYERS for t in ("Kills", "Died", "Objetive", "Objetivo")}
     after, seen = sheet, set()
     for p in plans:
@@ -156,7 +157,7 @@ def test_what_the_connection_test_shows():
 
 def test_half_filled_block_gets_only_what_is_blank():
     """O pedido do analista: rounds 7 a 12 só com time, mapa, lado, W/L e data (e um Objetivo marcado)."""
-    done = {n: {"Bomb": "(Border) Sala", "Strat": "Padrão", "OPK OR OPD": "OPK", "Nome": "Gomez"} for n in range(1, 7)}
+    done = {n: {"Bomb": BOMB, "Strat": "Padrão", "OPK OR OPD": "OPK", "Nome": "Gomez"} for n in range(1, 7)}
     done[8] = {"Hotancold Objetivo": True}
     sheet = sheet_of(block("Shopify", "2027-03-01", "Bank", 1, WLS),
                      block("Five Fears", "2027-03-05", "Border", 1, WLS.lower(), done))
@@ -167,14 +168,14 @@ def test_half_filled_block_gets_only_what_is_blank():
     for n in range(1, 13):
         wanted |= {(13 + n, "Atom Kills"): 2, (13 + n, "GMZ Kills"): 1, (13 + n, "Kason Died"): True}
     for n in range(7, 13):
-        wanted |= {(13 + n, "OPK OR OPD"): "OPK", (13 + n, "Nome"): "Gomez"}
+        wanted |= {(13 + n, "Bomb"): BOMB, (13 + n, "OPK OR OPD"): "OPK", (13 + n, "Nome"): "Gomez"}
     assert written(p.fills) == wanted | {(22, "Spiritz Objetivo"): True}
 
 
 def test_team_date_map_and_tier_only_complete_the_block():
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 2, WLS, {
         3: {"Team Name": "", "Tier": ""}, 4: {"Date": "", "Map": ""}, 5: {"Tier": 9}}))
-    p = the_plan(sheet, map_out(url="", op=None, kills=None, obj=None))
+    p = the_plan(sheet, map_out(url="", op=None, kills=None, obj=None, bomb=""))
     assert written(p.fills) == {(4, "Team Name"): "Five Fears", (4, "Tier"): 2, (5, "Date"): "2027-03-05",
                                 (5, "Map"): "Border"}
     assert not p.clashes and not p.confirm
@@ -199,6 +200,17 @@ def test_side_and_result_that_differ_are_shown_and_not_changed():
         (1, "W/L", "l", "W", {(2, "W OR L"): "W"}), (2, "Lado", "Defesa", "Ataque", {(3, "Side"): "Ataque"})]
     assert p.clashes[0].url == link(1) and p.clashes[0].map_label == "Five Fears 03/05 Border"
     assert not p.confirm
+
+
+def test_bomb_goes_where_it_is_blank():
+    """No ataque sem o aviso ela fica vazia e nem é avisada; na defesa, a que faltou é avisada."""
+    held = {1: {"Bomb": BOMB.lower()}, 2: {"Bomb": "(Border) Vents"}, 3: {"Bomb": "(Border) Vents"}}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, held))
+    p = the_plan(sheet, map_out(changes={n: {"bomb": ""} for n in (3, 4, 8)} | {5: {"in_video": False}}))
+    assert {k: v for k, v in written(p.fills).items() if k[1] == "Bomb"} == {
+        (n + 1, "Bomb"): BOMB for n in (6, 7, 9, 10, 11, 12)}
+    assert [(x.round, x.what, x.sheet, x.program) for x in p.clashes] == [(2, "Bomb", "(Border) Vents", BOMB)]
+    assert p.notes == ["Bomb do round 8 não lida"]
 
 
 def test_round_url_same_video_and_close_is_the_same_link():
@@ -356,10 +368,11 @@ def test_not_played_lines_do_not_hide_the_block_and_are_one_clash():
     assert (x.round, x.what, x.sheet) == (10, "Round inteiro", "Not Played")
     assert x.program == "L; Defesa; OPK Gomez; Atom 2, GMZ 1"
     assert written(x.cells) == {
-        (11, "Tier"): 1, (11, "Map"): "Border", (11, "Date"): "2027-03-05", (11, "Side"): "Defesa", (11, "W OR L"): "L",
+        (11, "Tier"): 1, (11, "Map"): "Border", (11, "Date"): "2027-03-05", (11, "Bomb"): BOMB,
+        (11, "Side"): "Defesa", (11, "W OR L"): "L",
         (11, "OPK OR OPD"): "OPK", (11, "Nome"): "Gomez", (11, "Round URL"): link(10), (11, "Atom Kills"): 2,
         (11, "GMZ Kills"): 1, (11, "Kason Died"): True, (11, "Atom Objetive"): True}
-    assert "Bomb e Strat ficam como estão" in x.note
+    assert "o Strat fica como está" in x.note
     assert not {r for r, _ in written(p.fills)} & {11, 12, 13}
 
 
@@ -369,9 +382,9 @@ def test_not_in_the_vod_on_both_sides_is_nothing_to_do():
     p = the_plan(sheet, map_out("Chalet", "SSG", changes=before))
     assert not p.clashes and not p.confirm and min(r for r, _ in written(p.fills)) == 8
     # o vídeo tem o round, mas nem tudo foi lido: o que não foi lido fica em branco, não "Not in the VOD"
-    p = the_plan(sheet, map_out("Chalet", "SSG", changes={**before, 6: {"op": None, "side": ""}}))
+    p = the_plan(sheet, map_out("Chalet", "SSG", changes={**before, 6: {"op": None, "side": "", "bomb": ""}}))
     [x] = p.clashes
-    wanted = {(7, "Nome"): "", (7, "OPK OR OPD"): "", (7, "Side"): "", (7, "W OR L"): "L"}
+    wanted = {(7, "Nome"): "", (7, "Bomb"): "", (7, "OPK OR OPD"): "", (7, "Side"): "", (7, "W OR L"): "L"}
     assert wanted.items() <= written(x.cells).items()
 
 
@@ -688,6 +701,7 @@ def _played():
                                          ("GMZ", "plant"))
     labs.rounds[1].kills = KF.RoundKills({}, set(), [], (None, "defuse"))
     labs.rounds[2].before_recording = True
+    labs.rounds[0].bomb, labs.rounds[1].bomb = "(Labs) CCTV", "(Lair) Lab"        # (a 2ª não é do mapa: não vai)
     return maps
 
 
@@ -697,6 +711,7 @@ def _check_labs(labs):
     assert (first.round, first.result, first.op, first.in_video) == (1, "W", ("OPK", "Gomez"), True)
     assert first.kills == {"Atom": 0, "GMZ": 2, "Hotancold": 0, "Spiritz": 0, "Kason": 0}
     assert first.died == who("Atom") and first.obj == who("GMZ")
+    assert [r.bomb for r in labs.rounds] == ["(Labs) CCTV", "", ""]
     assert second.op is None and second.obj is None and second.kills == dict.fromkeys(O.PLAYERS, 0)
     assert (third.result, third.in_video, third.kills, third.obj) == ("", False, None, None)
 

@@ -212,8 +212,9 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     pump(app)
     window = app.oficial.windows[app.rows[0].id]
     # (o que o programa não lê é dito sempre: "pronto" não quer dizer que a planilha está completa)
-    assert window.head.cget("text").splitlines() == ["Tudo o que o programa leu já está na planilha.",
-                                                     "Bomb e Strat o programa não lê: ficam para você preencher."]
+    assert window.head.cget("text").splitlines() == [
+        "Tudo o que o programa leu já está na planilha.",
+        "O Strat o programa não lê, e a Bomb do ataque só quando ela aparece na tela: esses ficam para você preencher."]
     assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
 
 
@@ -327,7 +328,7 @@ def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypat
     script.offline = False
     window.again_button.invoke()
     pump(app)
-    assert "72 células vazias preenchidas em 1 mapa" in window.head.cget("text")
+    assert "84 células vazias preenchidas em 1 mapa" in window.head.cget("text")
     assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
 
     def broken():
@@ -498,4 +499,4 @@ def test_closing_the_program_finishes_the_write_and_stops(app, monkeypatch, tmp_
     closed.set()
     thread.join(10)
     assert not thread.is_alive() and script.log == ["ler", "gravar"]
-    assert len(sent_file(tmp_path / "live 1")) == 72 and script.get(26, "Map") == ""
+    assert len(sent_file(tmp_path / "live 1")) == 84 and script.get(26, "Map") == ""
