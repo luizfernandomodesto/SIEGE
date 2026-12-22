@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Botão "Enviar para a Homepage".** É separado do "Enviar para a oficial" e só mexe na aba "(Scrim) Homepage". Está em cada vídeo pronto, e há o "Enviar uma pasta para a Homepage".
+- Cada mapa entra na primeira linha livre, do jeito que você escreve: data, time, mapa, ATK, DEF, os 12 bans, RESULT e o Link no começo do mapa. Os ícones dos bans aparecem na linha nova.
+- Mapa que já está lá só ganha o que estiver vazio. O que tem outra coisa aparece na lista, e só troca o que você marcar.
+- Ban que não deu para ler vai como "?", e a janela diz qual. Quem não baniu vai como "-".
+- **O Tier não é mais preenchido**, nem na Homepage nem na "Dados das Taticas". As caixinhas (OPK & OPD, Bomb Stats...) também ficam para você: a linha nova entra com elas desmarcadas.
+- Placar com round faltando ou sem o lado fica em branco, com aviso: melhor você digitar o certo do que corrigir um errado.
+- Time que nunca apareceu na Homepage ou dúvida sobre a linha: a janela pergunta antes de gravar. Vídeo sem data e mapa sem nome não vão, e ela diz o motivo.
+- **Se você já ligou o programa à planilha, atualize o código uma vez:** no ⚙, Copiar o código e Abrir o Google Apps Script; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve; depois Implantar > Gerenciar implantações > lápis > Nova versão > Implantar. O endereço é o mesmo. Até lá, o "Enviar para a oficial" continua funcionando.
+- W/L, placar, bans, kills, 1º duelo, objetivo e bomb não mudam em nenhuma live.
+
+### Versão 0.17.50
+
 - **Bomb em dúvida sai "?".** Na defesa, se só uma tela da grade ainda mostrava a bomb no fim da escolha, o time pode ter trocado depois, e o programa não chuta mais (CAG 11/4 Villa r10). Vale o mesmo quando as telas discordam ou quando fica em "RANDOM" até o fim. O "?" nunca é enviado para a oficial.
 - Medido nos 23 rounds de defesa de treino que tenho em vídeo: todos continuam com a bomb, nenhum virou "?".
 - **Troca da bomb nos últimos segundos:** vale a que aparece depois, mesmo se mais telas mostraram a antiga.

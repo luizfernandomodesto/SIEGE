@@ -27,6 +27,7 @@ from pathlib import Path
 
 SCRIPT_FILE = Path(__file__).resolve().parent / "assets" / "oficial.gs"
 CREATE_URL = "https://script.google.com/create"       # abre um projeto novo do Apps Script
+PROJECTS_URL = "https://script.google.com/home"       # a lista dos projetos: quem já ligou atualiza o que criou
 TIMEOUT_S = 90
 CONFIG_KEY = "oficial"
 
@@ -37,6 +38,13 @@ _SCRIPT_RE = re.compile(r"https://script\.google\.com/(?:macros|a/macros/[A-Za-z
                         r"/s/[A-Za-z0-9_-]{10,}/exec")
 # O que identifica a linha: o script confere que continua igual antes de gravar qualquer coisa nela.
 _ROW_KEYS = ("teamname", "roundnumber", "map", "date")
+_HOME_KEYS = ("day", "team", "map")                    # na tabela da Homepage
+_OLD_SCRIPT = "este script é de uma versão antiga"     # como a resposta do script começa quando ele não conhece o pedido
+UPDATE_STEPS = ("clique em Copiar o código e em Abrir o Google Apps Script; abra o projeto que você já criou (e não um "
+                "novo), apague tudo, cole e salve; depois, em Implantar > Gerenciar implantações, clique no lápis, escolha "
+                "\"Nova versão\" e Implantar. O endereço continua o mesmo")
+UPDATE_SCRIPT = ("o código que está no Google é de uma versão antiga, que não conhece a Homepage. Em \"Ligação com a "
+                 f"planilha...\", {UPDATE_STEPS}")
 
 _WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode acessar\" tem que estar como "
         "\"Qualquer pessoa\" (e não \"Qualquer pessoa com Conta do Google\") e \"Executar como\" como \"Eu\"")
@@ -46,7 +54,7 @@ class OficialError(RuntimeError):
     """O que deu errado, com a mensagem pronta para mostrar (sem a chave e sem o endereço).
 
     ``code``: os do script ("chave", "aba", "cabecalho", "coluna", "linha", "formula", "valor", "mudou",
-    "ocupado", "interno") e os daqui: "login" (o script não está aberto para o programa), "endereco" (não há
+    "ocupado", "interno") e os daqui: "versao" (o script colado é de antes da Homepage), "login" (o script não está aberto para o programa), "endereco" (não há
     script nele), "rede", "tempo", "resposta" (não veio a resposta do script).
     ``changed``: as células citadas pelo script, com o valor de agora.
     ``unsure``: era uma gravação e não dá para saber se foi feita: leia a planilha de novo.
@@ -173,25 +181,31 @@ class Oficial:
     """Conversa com o script. Use o mesmo objeto para ler e gravar: ele lembra o time, o dia, o mapa e o
     número do round de cada linha lida, e o script só grava se a linha continuar sendo a mesma.
 
-    ``unverified``: as células da última gravação que o script leu de volta com outro valor."""
+    ``homepage``: a conversa é sobre a tabela da Homepage, e não sobre a "Dados das Taticas". São pedidos próprios: o
+    script antigo os recusa, em vez de escrever na aba errada. ``unverified``: as células da última gravação que o
+    script leu de volta com outro valor. ``notice``: o que o script avisou sobre ela ("" se nada)."""
 
-    def __init__(self, url: str, key: str, *, post=None) -> None:
+    def __init__(self, url: str, key: str, *, homepage: bool = False, post=None) -> None:
         self._url, self._key = clean_script_url(url), (key or "").strip()
+        self._homepage = homepage
         self._post = post or _post
         self._titles: dict[int, str] = {}
         self._seen: dict[tuple[int, int], object] = {}
+        self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
         self.unverified: list[tuple[int, int, object]] = []
+        self.notice = ""
 
     def __repr__(self) -> str:
         return "Oficial(endereço e chave escondidos)"
 
     def read(self) -> dict:
         """A resposta de "ler": cabeçalho, linhas (da 2 em diante), "maximo" e "formulas"."""
-        reply = self._call({"acao": "ler"}, writing=False)
+        reply = self._call({"acao": "ler_homepage" if self._homepage else "ler"}, writing=False)
         if not isinstance(reply.get("cabecalho"), list) or not isinstance(reply.get("linhas"), list):
             raise OficialError("resposta", "o script do Google respondeu sem as linhas da planilha")
-        self._titles = {i: str(t) for i, t in enumerate(reply["cabecalho"], 1) if _norm(t) in _ROW_KEYS}
+        self._titles = {i: str(t) for i, t in enumerate(reply["cabecalho"], 1) if _norm(t) in (_HOME_KEYS if self._homepage else _ROW_KEYS)}
         first = int(reply.get("primeira") or 2)
+        self._last = first + len(reply["linhas"]) - 1
         self._seen = {(first + r, col): row[col - 1] for r, row in enumerate(reply["linhas"])
                       for col in self._titles if col <= len(row)}
         return reply
@@ -199,7 +213,7 @@ class Oficial:
     def write(self, titles: dict[int, str], cells: list[tuple[int, int, object, object]]) -> int:
         """Grava as células (linha, coluna, antes, depois) e devolve quantas. É tudo ou nada: se alguma não
         está como o programa viu (``code`` "mudou"), nada é gravado."""
-        self.unverified = []
+        self.unverified, self.notice = [], ""
         if not cells:
             return 0
         sent = [[int(row), int(col), _plain(before), _plain(after)] for row, col, before, after in cells]
@@ -208,9 +222,14 @@ class Oficial:
                  for col in self._titles if (row, col) in self._seen and (row, col) not in written]
         names = {**{col: self._titles[col] for _, col, _ in guard}, **titles}
         used = written | {(row, col) for row, col, _ in guard}
-        reply = self._call({"acao": "gravar", "titulos": {str(col): str(names.get(col, "")) for col in
-                                                          sorted({col for _, col in used})},
-                            "celulas": sent, "conferir": guard}, writing=True)
+        request = {"acao": "gravar", "titulos": {str(col): str(names.get(col, "")) for col in
+                                                 sorted({col for _, col in used})},
+                   "celulas": sent, "conferir": guard}
+        if self._homepage:
+            request.update(acao="gravar_homepage", novas=sorted({row for row, _ in written if row > self._last}))
+        reply = self._call(request, writing=True)
+        self._last = max(self._last, *(row for row, _ in written))
+        self.notice = str(reply.get("aviso") or "")
         self.unverified = _cells(reply.get("nao_conferidas"))
         now = {(row, col): after for row, col, _, after in sent} | {(row, col): v for row, col, v in self.unverified}
         self._seen.update({cell: value for cell, value in now.items() if cell[1] in self._titles})
@@ -242,6 +261,8 @@ class Oficial:
             return OficialError("chave", "a chave do programa não é a do script do Google: copie o código de novo na "
                                          "janela, cole no projeto do Apps Script, salve e, em Implantar > Gerenciar "
                                          "implantações, edite e escolha \"Nova versão\"")
+        if code == "interno" and str(reply.get("mensagem") or "").startswith(_OLD_SCRIPT):
+            return OficialError("versao", UPDATE_SCRIPT)
         message = str(reply.get("mensagem") or f"o script do Google recusou o pedido ({code})")
         for secret in (self._key, self._url):
             message = message.replace(secret, "...") if secret else message

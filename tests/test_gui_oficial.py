@@ -94,12 +94,29 @@ def off(widget) -> bool:
     return widget.instate(["disabled"])
 
 
+def labels(widget) -> str:
+    """Todos os textos da janela."""
+    own = str(widget.cget("text")) if isinstance(widget, gui_oficial.ttk.Label) else ""
+    return "\n".join([own, *(labels(child) for child in widget.winfo_children())])
+
+
 def text_of(window) -> str:
     return window.text.get("1.0", "end")
 
 
 def known_team():
     return block("Shopify", "2027-01-05", "Kafe", 1, WLS)
+
+
+HOME = ["DAY", "TEAM", "Tier", "MAP", "ATK", "DEF", "RESULT", "VOD LINK", "OPK & OPD",
+        *(f"{side} {group} {n}" for side in ("ATK", "DEF") for group in ("100T BANS", "ENEMY BANS") for n in (1, 2, 3))]
+HIS = ["2027-01-05", "Shopify", 1, "Kafe", "3x3", "4x2", "7x5", link(1, "outrovideo1"), True, *["iq"] * 12]
+
+
+def homepage(*rows) -> dict:
+    """A resposta de "ler_homepage" do script."""
+    return {"ok": True, "versao": 2, "cabecalho": HOME, "titulo": 6, "primeira": 7, "linhas": [list(r) for r in rows],
+            "maximo": 60, "formulas": []}
 
 
 def overlapping():
@@ -143,7 +160,23 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     assert off(w.test_button) and off(button(app.results, gui_oficial.SEND_TEXT))
     pump(app)
     assert "24 rounds preenchidos" in w.message.cget("text") and "linha 26" in w.message.cget("text")
-    assert script.log == ["ler"] and oficial_rede.configured() and not off(w.test_button)
+    assert script.log == ["ler", "ler_homepage"] and oficial_rede.configured() and not off(w.test_button)
+    # o código colado no Google é o de antes da Homepage: a ligação vale, e ele fica sabendo como atualizar
+    said = w.message.cget("text")
+    assert "\"Enviar para a Homepage\" ainda não" in said and "Nova versão" in said and "o projeto que você já criou" in said
+    assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
+    script.home = homepage(HIS)
+    w.test()
+    pump(app)
+    assert "A Homepage tem 1 mapa, e o próximo entra na linha 8" in w.message.cget("text")
+    # quem já ligou atualiza o projeto que criou: o botão abre a lista dos projetos, e não um projeto novo
+    assert "Abra o projeto que você criou da outra vez" not in labels(w.win)
+    w.close()
+    app.oficial.open_setup()
+    w = app.oficial.setup
+    button(w.win, "Abrir o Google Apps Script").invoke()
+    assert app.opened[1:] == ["https://script.google.com/home"]
+    assert "Abra o projeto que você criou da outra vez" in labels(w.win)
     assert oficial_rede.load_settings().key == key and not gui_oficial._pending()
     w.close()
     assert app.oficial.setup is None
@@ -214,7 +247,7 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     # (o que o programa não lê é dito sempre: "pronto" não quer dizer que a planilha está completa)
     assert window.head.cget("text").splitlines() == [
         "Tudo o que o programa leu já está na planilha.",
-        "O Strat o programa não lê, e a Bomb do ataque só quando ela aparece na tela: esses ficam para você preencher."]
+        "O Strat e o Tier ficam para você preencher, e também a Bomb do ataque quando ela não aparece na tela."]
     assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
 
 
@@ -537,3 +570,72 @@ def test_closing_the_program_finishes_the_write_and_stops(app, monkeypatch, tmp_
     thread.join(10)
     assert not thread.is_alive() and script.log == ["ler", "gravar"]
     assert len(sent_file(tmp_path / "live 1")) == 84 and script.get(26, "Map") == ""
+
+
+# ------------------------------------------------------------------ o outro botão: a Homepage
+
+def test_the_homepage_button_only_touches_the_homepage(app, monkeypatch, tmp_path):
+    folder = tmp_path / "vs SR - 3-5"
+    show_video(app, folder)
+    script = FakeScript(known_team(), spare=30)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    button(app.results, gui_oficial.HOME_TEXT).invoke()
+    pump(app)
+    [window] = app.oficial.windows.values()
+    assert window.win.title() == "Enviar para a Homepage"
+    assert script.log == ["ler_homepage", "gravar_homepage"] and script.fresh == [[8, 9]]
+    rows = script.home["linhas"]
+    assert [r[:4] for r in rows[1:]] == [["2027-03-05", "Shopify", "", "Bank"], ["2027-03-05", "Shopify", "", "Border"]]
+    assert all(r[HOME.index("RESULT")] and r[HOME.index("VOD LINK")] and r[HOME.index("OPK & OPD")] == "" for r in rows[1:])
+    assert "linha nova 8: " in text_of(window) and "linha nova 9: " in text_of(window)
+    assert window.head.cget("text").splitlines()[-1] == "O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você."
+    assert len(sent_file(folder, "enviado_homepage.csv")) == window.sending.filled
+    assert not (folder / "enviado_oficial.csv").exists()
+    assert "Homepage (" in app.log_box.get("1.0", "end")
+    # os dois envios do mesmo vídeo têm cada um a sua janela
+    button(app.results, gui_oficial.SEND_TEXT).invoke()
+    pump(app)
+    assert len(app.oficial.windows) == 2 and script.log[2:] == ["ler", "gravar"]
+
+
+def test_homepage_differences_are_marked_like_the_others(app, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    script = FakeScript(known_team())
+    bans = ("grim", "iq", "bb", "ash", "-", "zof", "mira", "jag", "azm", "kai", "ban", "smo")
+    his = ["2027-03-05", "Five Fears", 1, "Border", "3x3", "4x2", "6x6", link(1, slip=9000), False, "dok", *bans[1:]]
+    script.home = homepage(HIS, his)
+    connect(monkeypatch, script)
+    out = replace(map_out(), bans=bans)
+    app.oficial._open("video", "vs Five Fears - 3/5", lambda: items(tmp_path, out), gui_oficial.TO_HOME)
+    pump(app)
+    window = app.oficial.windows["homepage", "video"]
+    assert [name for name, _ in window.groups.values()] == ["Placar", "Bans", "Link do mapa"]
+    assert "round" not in window.tree.cget("displaycolumns") and "linha 8: " in text_of(window)
+    line = window.groups[window.tree.get_children()[1]][1][0]
+    window.tree.selection_set(line)
+    app.root.update()
+    assert window.detail.cget("text") == "Five Fears 03/05 Border, Ban 1 nosso (ATK): na planilha dok; no programa grim."
+    window.mark_all.invoke()                                  # o link ele marca à mão
+    window.replace_button.invoke()
+    pump(app)
+    row = script.home["linhas"][1]
+    assert (row[HOME.index("RESULT")], row[9], row[7]) == ("7x5", "grim", link(1, slip=9000))
+    assert [x.what for _, x in window.sending.clashes] == ["VOD LINK"]
+
+
+def test_a_folder_to_the_homepage_and_an_old_script(app, monkeypatch, tmp_path):
+    show_video(app, tmp_path / "conjunto" / "vs SR - 3-5")
+    script = FakeScript(known_team())
+    connect(monkeypatch, script)
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(tmp_path / "conjunto"))
+    button(app.root, gui_oficial.HOME_FOLDER_TEXT).invoke()
+    pump(app)
+    [window] = app.oficial.windows.values()
+    said = window.trouble.cget("text")
+    assert "Não enviei: o código que está no Google é de uma versão antiga" in said and "Ligação com a planilha" in said
+    script.home = homepage(HIS)                               # atualizou o código e tentou de novo
+    window.again_button.invoke()
+    pump(app)
+    assert not window.trouble.cget("text") and len(script.home["linhas"]) == 3

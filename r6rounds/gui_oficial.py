@@ -1,5 +1,8 @@
 """As janelas da planilha oficial: ligar o programa com ela e enviar os resultados.
 
+São dois envios, cada um com o seu botão (``Target``): um preenche a aba "Dados das Taticas", round por round, e o
+outro (pedido do analista, 22/12) só mexe na Homepage, uma linha por mapa.
+
 A lógica está em ``oficial_envio.py`` (e ela usa ``oficial.py`` e ``oficial_rede.py``). Aqui só se mostra e se
 pergunta. A conversa com a planilha roda numa thread, uma operação de cada vez; ela só fala com a janela pela
 fila de mensagens do programa (``App.queue``, lida em ``App.poll``): as mensagens que começam com "oficial"
@@ -14,6 +17,7 @@ import base64
 import threading
 import traceback
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
 
 import tkinter as tk
@@ -21,19 +25,39 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
 from . import oficial_rede, theme
+from .homepage import Home
 from .oficial import Sheet, SheetProblem
-from .oficial_envio import Sending, folder_items, result_items
+from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items
 from .oficial_rede import OficialError
 
 SEND_TEXT = "Enviar para a oficial"
 FOLDER_TEXT = "Enviar uma pasta para a oficial"
+HOME_TEXT = "Enviar para a Homepage"
+HOME_FOLDER_TEXT = "Enviar uma pasta para a Homepage"
 SETUP_TITLE = "Ligar com a planilha oficial"
 PENDING_KEY = "oficial_novo"      # no config.json: a chave do código já copiado e ainda não testado
 ASK_FROM = 5                      # pasta com tantos vídeos ou mais: confirma antes de enviar
 OPEN_GROUP = 15                   # grupo de sobreposições com até tantas linhas já aparece aberto
 PADDING = 14                      # a borda da janela do envio
 # Erros que se resolvem na janela da ligação
-SETUP_CODES = frozenset({"chave", "login", "endereco", "resposta", "aba"})
+SETUP_CODES = frozenset({"chave", "login", "endereco", "resposta", "aba", "versao"})
+
+
+@dataclass(frozen=True)
+class Target:
+    """Um dos dois envios: a aba e as palavras dela."""
+
+    tab: Tab
+    title: str                       # o botão de um vídeo e o título da janela
+    log: str                         # como ele aparece no registro
+    where: str                       # "enviar todos para ..."
+    left: str                        # o que fica para ele preencher
+
+
+TO_DADOS = Target(DADOS, SEND_TEXT, "Planilha oficial", "a planilha oficial",
+                  "O Strat e o Tier ficam para você preencher, e também a Bomb do ataque quando ela não aparece na tela.")
+TO_HOME = Target(HOMEPAGE, HOME_TEXT, "Homepage", "a Homepage da planilha oficial",
+                 "O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você.")
 
 # Os grupos da tabela das sobreposições, do que mais importa para o que costuma vir em quantidade
 GROUPS = (("Round inteiro", lambda what: what == "Round inteiro"), ("W/L", lambda what: what == "W/L"),
@@ -41,9 +65,11 @@ GROUPS = (("Round inteiro", lambda what: what == "Round inteiro"), ("W/L", lambd
           ("Primeiro duelo", lambda what: what == "Primeiro duelo"),
           ("Kills", lambda what: what.endswith(" Kills")), ("Mortes", lambda what: what.endswith(" Died")),
           ("Objetivo", lambda what: what == "Objetivo"), ("Link do round", lambda what: what == "Round URL"),
+          ("Placar", lambda what: what in ("ATK", "DEF", "RESULT")), ("Bans", lambda what: what.startswith("Ban ")),
+          ("Link do mapa", lambda what: what == "VOD LINK"),
           ("Outros", lambda what: True))
 # Estes o "Marcar todas" não marca: apagam um round que ele deixou de fora e trocam links que também abrem
-BY_HAND = ("Round inteiro", "Link do round")
+BY_HAND = ("Round inteiro", "Link do round", "Link do mapa")
 
 
 def count(n: int, one: str, many: str) -> str:
@@ -98,6 +124,10 @@ def key_for(link: str, create: bool = False) -> str:
 # Textos do resultado
 # --------------------------------------------------------------------------
 
+def target_of(s: Sending) -> Target:
+    return TO_HOME if s.tab.homepage else TO_DADOS
+
+
 def headline(s: Sending) -> str:
     """O resumo do envio, uma frase por linha."""
     parts = []
@@ -133,14 +163,13 @@ def headline(s: Sending) -> str:
             return "Não há nenhum mapa para enviar."
         parts.append("Tudo o que o programa leu já está na planilha.")
     if any(m.plan is not None and m.plan.rows for m in s.maps):
-        parts.append("O Strat o programa não lê, e a Bomb do ataque só quando ela aparece na tela: esses ficam "
-                     "para você preencher.")
+        parts.append(target_of(s).left)
     return "\n".join(parts)
 
 
 def summary(s: Sending, name: str) -> str:
     """A linha do registro."""
-    text = (f"Planilha oficial ({name}): {s.filled} célula(s) preenchida(s) em {sum(1 for m in s.maps if m.filled)} de "
+    text = (f"{target_of(s).log} ({name}): {s.filled} célula(s) preenchida(s) em {sum(1 for m in s.maps if m.filled)} de "
             f"{len(s.maps)} mapa(s)")
     for n, what in ((s.replaced, "troca(s) feita(s)"), (len(s.clashes), "coisa(s) já preenchida(s) com outro valor"),
                     (len(s.waiting), "mapa(s) à espera de confirmação"),
@@ -156,8 +185,11 @@ def map_text(m) -> str:
     if m.plan is None or m.outside:
         return ""
     first, last = m.plan.rows
-    where = {"novo": "bloco novo, linhas", "reservado": "espaço reservado, linhas"}.get(m.kind, "linhas")
-    text = f"{where} {first} a {last}: "
+    if first == last:                        # na Homepage
+        text = f"{'linha nova' if m.kind == 'novo' else 'linha'} {first}: "
+    else:
+        where = {"novo": "bloco novo, linhas", "reservado": "espaço reservado, linhas"}.get(m.kind, "linhas")
+        text = f"{where} {first} a {last}: "
     if m.waiting:
         n = len(m.plan.clashes)
         blank = count(len(m.left), "célula vazia", "células vazias") if m.left else "nada"
@@ -213,20 +245,21 @@ class OficialPanel:
 
     # ---------------------------------------------------------------- pedidos dele
 
-    def send_result(self, key, result) -> None:
-        """O botão de um vídeo pronto."""
-        self._open(key, result.source.title or Path(result.out_dir).name, lambda: result_items(result))
+    def send_result(self, key, result, target: Target = TO_DADOS) -> None:
+        """Os botões de um vídeo pronto."""
+        self._open(key, result.source.title or Path(result.out_dir).name, lambda: result_items(result), target)
 
-    def send_folder(self) -> None:
+    def send_folder(self, target: Target = TO_DADOS) -> None:
         """Escolhe uma pasta de resultados e envia os vídeos dela e das subpastas."""
         if self.running or not self._ready():
             return
         start = self.app.results_folder()
-        chosen = filedialog.askdirectory(parent=self.app.root, mustexist=True, title="Pasta de resultados para enviar",
+        chosen = filedialog.askdirectory(parent=self.app.root, mustexist=True,
+                                         title=f"Pasta de resultados para enviar para {target.where}",
                                          initialdir=str(start) if start.is_dir() else None)
         if chosen:
             folder = Path(chosen)
-            self._open(folder, f"pasta {folder.name}", lambda: folder_items(folder), folder=True)
+            self._open(folder, f"pasta {folder.name}", lambda: folder_items(folder), target, folder=True)
 
     def open_setup(self) -> None:
         if self.setup is None:
@@ -239,18 +272,20 @@ class OficialPanel:
         self.open_setup()
         return False
 
-    def _open(self, key, name: str, load, folder: bool = False) -> None:
+    def _open(self, key, name: str, load, target: Target = TO_DADOS, folder: bool = False) -> None:
         if self.running or not self._ready():
             return
+        if target is TO_HOME:                # (cada envio tem a janela dele)
+            key = ("homepage", key)
         old = self.windows.pop(key, None)
         if old is not None:
             old.destroy()
-        window = self.windows[key] = SendWindow(self, key, name, load, folder)
+        window = self.windows[key] = SendWindow(self, key, name, load, folder, target)
         window.start()
 
-    def client(self) -> oficial_rede.Oficial:
+    def client(self, target: Target = TO_DADOS) -> oficial_rede.Oficial:
         saved = oficial_rede.load_settings()
-        return oficial_rede.Oficial(saved.url, saved.key)
+        return oficial_rede.Oficial(saved.url, saved.key, homepage=target.tab.homepage)
 
     # ---------------------------------------------------------------- a thread
 
@@ -281,7 +316,7 @@ class OficialPanel:
                 window, text = data
                 window.progress(text)
                 if not self.app.busy():
-                    self.app.status.set(f"Planilha oficial: {text[:1].lower()}{text[1:]}")
+                    self.app.status.set(f"{window.target.log}: {text[:1].lower()}{text[1:]}")
             elif kind == "oficial_done":
                 done, value, problem = data
                 self.set_running(False)
@@ -383,13 +418,20 @@ class SetupWindow(_Window):
         buttons = ttk.Frame(box)
         buttons.grid(row=next(rows), column=0, sticky="w")
         ttk.Button(buttons, text="Copiar o código", command=self.copy_code).pack(side="left")
+        site = oficial_rede.PROJECTS_URL if saved.ready else oficial_rede.CREATE_URL
         ttk.Button(buttons, text="Abrir o Google Apps Script",
-                   command=lambda: webbrowser.open(oficial_rede.CREATE_URL)).pack(side="left", padx=(8, 0))
+                   command=lambda: webbrowser.open(site)).pack(side="left", padx=(8, 0))
         text("O código tem uma chave que vale como senha: não mande para ninguém nem cole em outro lugar.",
              "Muted.TLabel", (4, 0))
+        if saved.ready:
+            text("Já estava ligado? Abra o projeto que você criou da outra vez, e não um novo (o nome dele pode ser "
+                 "\"Projeto sem título\").", "Muted.TLabel", (4, 0))
         text("3. No Apps Script, apague tudo o que está no editor, cole o código (Ctrl+V) e salve (Ctrl+S).")
         text("4. Clique em Implantar > Nova implantação. Na engrenagem, escolha App da Web. Em \"Executar como\", "
              "deixe Eu. Em \"Quem pode acessar\", escolha Qualquer pessoa. Clique em Implantar.")
+        if saved.ready:
+            text("Se já estava ligado e só o código mudou: em Implantar > Gerenciar implantações, clique no lápis, "
+                 "escolha Nova versão e Implantar. O endereço do passo 6 continua o mesmo.", "Muted.TLabel", (4, 0))
         text("5. Clique em Autorizar acesso e escolha a sua conta. O Google avisa que o app não foi verificado (é o "
              "seu próprio script): clique em Avançado e em Acessar (não seguro). Se aparecer uma caixinha, marque; "
              "depois, Continuar ou Permitir. A tela fala de todas as suas planilhas porque o Google não tem permissão "
@@ -429,6 +471,10 @@ class SetupWindow(_Window):
 
     def _say(self, text: str, style: str) -> None:
         self.message.configure(text=text, style=style)
+        self.win.update_idletasks()              # um texto comprido não pode empurrar os botões para fora da janela
+        need = min(self.win.winfo_reqheight(), self.win.winfo_screenheight() - 100)
+        if self.win.winfo_height() < need:
+            self.win.geometry(f"{self.win.winfo_width()}x{need}")
 
     def copy_code(self) -> None:
         link = self.link.get().strip()
@@ -461,7 +507,11 @@ class SetupWindow(_Window):
 
         def work():
             sheet = Sheet.from_reply(oficial_rede.Oficial(url, key).read())
-            return sheet.filled_rounds, sheet.next_free()
+            try:
+                home = Home.from_reply(oficial_rede.Oficial(url, key, homepage=True).read())
+            except (OficialError, SheetProblem) as exc:
+                home = exc                       # o outro botão funciona assim mesmo
+            return sheet.filled_rounds, sheet.next_free(), home
 
         self.panel.run(work, lambda value, problem: self._tested(value, problem, (url, key, link)))
 
@@ -479,11 +529,18 @@ class SetupWindow(_Window):
         if problem:
             self._say(f"Não deu certo: {problem}", "Err.TLabel")
             return
-        rounds, free = value
+        rounds, free, home = value
         place = (f"o próximo mapa novo entra na linha {free}" if free else
                  "não há mais linha livre para mapa novo (crie mais no fim da aba)")
-        self._say(f"Ligado! A planilha tem {count(rounds, 'round preenchido', 'rounds preenchidos')}, e {place}. "
-                  f"Agora é só fechar esta janela e clicar em \"{SEND_TEXT}\".", "Ok.TLabel")
+        text = f"Ligado! A planilha tem {count(rounds, 'round preenchido', 'rounds preenchidos')}, e {place}. "
+        if isinstance(home, Exception):
+            if getattr(home, "code", "") == "versao":
+                home = f"o código que está no Google é de antes dele. Aqui mesmo, {oficial_rede.UPDATE_STEPS}"
+            self._say(f"{text}O botão \"{SEND_TEXT}\" já funciona. O \"{HOME_TEXT}\" ainda não: {home}.", "Err.TLabel")
+        else:
+            self._say(f"{text}A Homepage tem {count(home.filled, 'mapa', 'mapas')}, e o próximo entra na linha "
+                      f"{home.next_free}. Agora é só fechar esta janela e clicar em \"{SEND_TEXT}\" ou em "
+                      f"\"{HOME_TEXT}\".", "Ok.TLabel")
         self.app.status.set("O programa está ligado com a planilha oficial.")
 
 
@@ -495,8 +552,9 @@ class SendWindow(_Window):
     """O envio de um vídeo ou de uma pasta: o andamento e, no fim, o que foi preenchido, o que espera a
     confirmação dele e o que já estava preenchido com outra coisa."""
 
-    def __init__(self, panel: OficialPanel, key, name: str, load, folder: bool):
-        super().__init__(panel, SEND_TEXT, 1040, 300, (760, 260))
+    def __init__(self, panel: OficialPanel, key, name: str, load, folder: bool, target: Target = TO_DADOS):
+        super().__init__(panel, target.title, 1040, 300, (760, 260))
+        self.target = target
         self.height = 0                                    # a que ``_fit`` pôs por último
         self.key, self.name, self.load, self.folder = key, name, load, folder
         self.sending: Sending | None = None
@@ -556,7 +614,7 @@ class SendWindow(_Window):
         self.table_box = ttk.LabelFrame(self.box, text="Já estava preenchido com outra coisa", padding=(8, 6))
         self.table_box.columnconfigure(0, weight=1)
         self.table_box.rowconfigure(0, weight=1)
-        columns = (("round", "Round", 55), ("what", "O quê", 120), ("sheet", "Na planilha", 190),
+        columns = (("round", "Round", 55), ("what", "O quê", 150), ("sheet", "Na planilha", 190),
                    ("program", "No programa", 220), ("note", "Observação", 220))
         self.tree = ttk.Treeview(self.table_box, columns=[c for c, _, _ in columns], selectmode="extended", height=8)
         self.tree.heading("#0", text="Mapa", anchor="w")
@@ -565,6 +623,8 @@ class SendWindow(_Window):
             self.tree.heading(name, text=title, anchor="w" if name != "round" else "center")
             self.tree.column(name, width=self.app._px(width), minwidth=self.app._px(50),
                              anchor="w" if name != "round" else "center", stretch=name in ("sheet", "program", "note"))
+        if self.target.tab.homepage:                       # (lá é uma linha por mapa)
+            self.tree.configure(displaycolumns=[c for c, _, _ in columns if c != "round"])
         self.tree.tag_configure("group", font=self.fonts["bold"])
         scroll = ttk.Scrollbar(self.table_box, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
@@ -672,8 +732,9 @@ class SendWindow(_Window):
         """Pasta com muitos vídeos: pergunta antes de enviar."""
         try:
             yes = messagebox.askyesno(
-                SEND_TEXT, f"A {self.name} tem {videos} vídeos analisados ({len(items)} mapas).\n\nEnviar todos para a "
-                           f"planilha oficial? O que estiver vazio é preenchido sozinho.", parent=self.win)
+                self.target.title,
+                f"A {self.name} tem {videos} vídeos analisados ({len(items)} mapas).\n\nEnviar todos para "
+                f"{self.target.where}? O que estiver vazio é preenchido sozinho.", parent=self.win)
         finally:
             self.working = False
             self.panel.set_running(False)
@@ -683,7 +744,8 @@ class SendWindow(_Window):
             self._forget()
 
     def _send(self, items) -> None:
-        self.sending = Sending(self.panel.client(), items, say=self._tell, stop=self.panel.stop)
+        self.sending = Sending(self.panel.client(self.target), items, tab=self.target.tab, say=self._tell,
+                               stop=self.panel.stop)
         if not items:
             self.refresh()
             return
@@ -695,7 +757,7 @@ class SendWindow(_Window):
         text = summary(self.sending, self.name)
         self.app.log(text + (f". {capital(self.problem)}" if self.problem else ""))
         if not self.app.busy():
-            self.app.status.set("Planilha oficial: " + ("o envio parou no meio, veja na janela dele."
+            self.app.status.set(f"{self.target.log}: " + ("o envio parou no meio, veja na janela dele."
                                                         if self.sending.error or self.problem else "pronto."))
         hidden = not self.win.winfo_viewable()
         self.refresh()
@@ -709,7 +771,7 @@ class SendWindow(_Window):
         if self.sending is None or not self.sending.maps:
             self.start()
             return
-        self.sending.client = self.panel.client()           # a ligação pode ter sido refeita
+        self.sending.client = self.panel.client(self.target)     # a ligação pode ter sido refeita
         self._work(self.sending.send, self._done, "Lendo a planilha...")
 
     def confirm_marked(self) -> None:
@@ -973,14 +1035,17 @@ class SendWindow(_Window):
         chosen = [self.items[line][1] for line in self.tree.selection() if line in self.items]
         if len(chosen) == 1:
             x = chosen[0]
-            text = f"{x.map_label}, round {x.round}, {x.what}: na planilha {x.sheet}; no programa {x.program}."
+            where = f"{x.map_label}, round {x.round}" if x.round != "" else x.map_label
+            text = f"{where}, {x.what}: na planilha {x.sheet}; no programa {x.program}."
             self.detail.configure(text=text + (f" {capital(x.note)}." if x.note else ""))
         else:
             by_hand = any(name in BY_HAND for name, _ in self.groups.values())
+            home = self.target.tab.homepage
             text = ("Clique na caixinha (ou aperte espaço) para marcar. Dois cliques na linha abrem o vídeo no começo "
-                    "do round.")
+                    f"do {'mapa' if home else 'round'}.")
             if by_hand:
-                text += " \"Marcar todas\" não marca rounds inteiros nem links: marque pela caixinha do grupo."
+                text += (f" \"Marcar todas\" não marca {'os links' if home else 'rounds inteiros nem links'}: marque pela "
+                         "caixinha do grupo.")
             self.detail.configure(text=text)
 
     # ---------------------------------------------------------------- cores

@@ -42,6 +42,8 @@ class FakeScript:
         self.refuse: list[tuple[str, str]] = []       # (código, mensagem) das próximas gravações
         self.by_column = True                         # a ordem da gravação que o Google corta no meio
         self.busy = 0                                 # tantas leituras seguidas pegam outra gravação em andamento
+        self.home: dict | None = None                 # a resposta de "ler_homepage"; None: o script é o de antes dela
+        self.fresh: list = []                         # as linhas novas de cada gravação da Homepage
 
     @property
     def rows(self):
@@ -61,6 +63,8 @@ class FakeScript:
         if ask["chave"] != KEY:
             return json.dumps({"ok": False, "erro": "chave", "mensagem": "a chave não é a deste script"}).encode()
         self.log.append(ask["acao"])
+        if ask["acao"].endswith("_homepage"):
+            return json.dumps(self._homepage(ask)).encode()
         if ask["acao"] == "ler":
             if self.busy:
                 self.busy -= 1
@@ -82,6 +86,20 @@ class FakeScript:
             self.offline = lost == "caiu"
             raise TimeoutError("demorou")
         return json.dumps(answer).encode()
+
+    def _homepage(self, ask):
+        if self.home is None:
+            return {"ok": False, "erro": "interno",
+                    "mensagem": "este script é de uma versão antiga e não conhece o pedido do programa"}
+        if ask["acao"] == "ler_homepage":
+            return self.home
+        rows, first = self.home["linhas"], self.home["primeira"]
+        self.fresh.append(ask["novas"])
+        rows += [[""] * len(self.home["cabecalho"]) for _ in ask["novas"]]
+        for r, c, before, after in ask["celulas"]:
+            assert rows[r - first][c - 1] == before and self.home["cabecalho"][c - 1] not in ("", "Tier", "OPK & OPD")
+            rows[r - first][c - 1] = after
+        return {"ok": True, "gravadas": len(ask["celulas"]), "nao_conferidas": [], "aviso": ""}
 
     def _write(self, ask):
         for col, title in ask["titulos"].items():
@@ -216,6 +234,7 @@ def test_sheet_that_never_stops_changing_stops_the_sending(tmp_path):
     s = sending(script, map_out(), folder=tmp_path)
     s.send()
     assert s.code == "mudou" and "alguém está editando" in s.error and script.log == ["ler", "gravar"] * 3
+    assert s.error.endswith("O script do Google disse: a planilha mudou")
     assert s.filled == 0 and s.left > 0 and not (tmp_path / "live" / E.SENT_FILE).exists()
     script.before_write = []
     s.send()                                                  # o "Tentar de novo" da janela
@@ -492,3 +511,40 @@ def test_maps_of_the_window_and_of_a_folder(tmp_path):
         ("b/estragada", None), *[("a/a_parte_1/live 1", "2027-03-02")] * 2, *[("a/a_parte_1/live 2", "2027-03-05")] * 2,
         *[("b/live 1", "2027-03-09")] * 2]
     assert len(E.folder_sheets(root)) == 4 and E.folder_items(tmp_path / "resultados" / "a" / "nada") == []
+
+
+def test_maps_left_unmarked_keep_waiting(tmp_path):
+    """Os dois mapas são de um time novo, e ele marca só o segundo. Gravado, o time passa a existir na planilha, e a
+    dúvida do primeiro some: nem por isso ele vai junto."""
+    script = FakeScript(shopify(), spare=30)
+    s = sending(script, map_out(team="ACME"), map_out("Kafe", team="ACME", video="live 2"), folder=tmp_path)
+    s.send()
+    assert s.waiting == [0, 1] and "nunca apareceu" in s.maps[0].waiting
+    s.confirm([1])
+    assert (s.error, s.waiting) == ("", [0]) and [script.get(n, "Map") for n in (14, 26)] == ["Kafe", ""]
+    s.confirm([0])
+    assert (s.error, s.waiting) == ("", []) and script.get(26, "Map") == "Border"
+
+
+def test_only_the_last_notice_of_the_script_stays(tmp_path):
+    notices = iter(["o filtro vai só até a linha 7", "o filtro vai só até a linha 8"])
+
+    class Client:
+        unverified = ()
+        notice = ""
+
+        def __init__(self, script):
+            self.real = oficial_rede.Oficial(URL, KEY, post=script)
+
+        def read(self):
+            return self.real.read()
+
+        def write(self, *args):
+            self.notice = next(notices)
+            return self.real.write(*args)
+
+    script = FakeScript(shopify(), spare=30)
+    s = E.Sending(Client(script), [E.Item(map_out(team="SHOPIFY"), None),
+                                   E.Item(map_out("Kafe", team="SHOPIFY", video="live 2"), None)], pause=0)
+    s.send()
+    assert not s.error and s.warnings == ["o filtro vai só até a linha 8"]

@@ -5,7 +5,9 @@
 //  - a gravação fica numa fila e só vai para a planilha no flush (ou na leitura seguinte): é ali que um valor
 //    recusado pela validação vira exceção, com o que veio antes na fila já gravado;
 //  - o texto é entendido como se fosse digitado ("=..." vira fórmula, "12" vira número, "2026-07-01" vira data);
-//  - data é um número de série com formato de data; getValues devolve um Date na meia-noite do fuso da PLANILHA.
+//  - data é um número de série com formato de data; getValues devolve um Date na meia-noite do fuso da PLANILHA;
+//  - o texto com link (RichTextValue) perde o link quando alguém escreve por cima; a cópia de uma fórmula muda as linhas
+//    dela; o filtro não cresce sozinho quando o script escreve embaixo dele, e a linha que ele esconde não é copiada.
 'use strict';
 const vm = require('vm');
 
@@ -18,11 +20,12 @@ const ordem = [];
 const contar = (nome) => {
   chamadas[nome] = (chamadas[nome] || 0) + 1;
   ordem.push(nome);
-  const e = falhas.edicao;             // {antes_da, l, c, v}: outra pessoa digita antes da n-ésima chamada
-  if (e && e.antes_da === ordem.length) planilha.abas[1].linhas[e.l - 1][e.c - 1].v = e.v;
+  const e = falhas.edicao;             // {antes_da, l, c, v, aba}: outra pessoa digita antes da n-ésima chamada
+  if (e && e.antes_da === ordem.length) planilha.abas[e.aba || 1].linhas[e.l - 1][e.c - 1].v = e.v;
 };
 
-// célula: valor simples, ou {v, f (fórmula), n (formato), regra: {tipo, valores, avisa}, protegida}
+// célula: valor simples, ou {v, f (fórmula), n (formato), regra: {tipo, valores, avisa}, protegida, link (endereço ou
+// [[texto, endereço], ...]), estilo (do texto), cor (qualquer outra coisa do formato)}
 const celula = (c) => (c !== null && typeof c === 'object' ? c : { v: c === null ? '' : c });
 for (const aba of planilha.abas) aba.linhas = aba.linhas.map((l) => l.map(celula));
 
@@ -67,6 +70,8 @@ function endereco(l, c) {
 
 function digitar(alvo, valor) {
   delete alvo.f;
+  delete alvo.link;
+  delete alvo.estilo;
   if (typeof valor !== 'string') { alvo.v = valor; return; }
   if (valor.startsWith('=')) { alvo.f = valor; alvo.v = '#FORMULA'; return; }
   if (valor.startsWith("'")) { alvo.v = valor.slice(1); return; }
@@ -98,13 +103,50 @@ function flush() {
     let erro = null;
     if (passo.falha) erro = passo.falha;
     else if (alvo.protegida) erro = 'You are trying to edit a protected cell or object. (' + onde + ')';
-    else if (passo.formato === undefined && recusa(alvo, passo.valor)) {
+    else if (passo.formato === undefined && !passo.fazer && recusa(alvo, passo.valor)) {
       erro = 'The data you entered in cell ' + onde + ' violates the data validation rules set on this cell.';
     }
     if (erro) { fila.length = 0; throw new Error(erro); }
     tocadas.push([passo.l, passo.c]);
-    if (passo.formato !== undefined) alvo.n = passo.formato; else digitar(alvo, passo.valor);
+    if (passo.fazer) passo.fazer(alvo);
+    else if (passo.formato !== undefined) alvo.n = passo.formato; else digitar(alvo, passo.valor);
   }
+}
+
+class Rico {
+  constructor(texto, partes, estilo) { Object.assign(this, { texto, partes, estilo }); }
+  getText() { return this.texto; }
+  getTextStyle() { return this.estilo || 'comum'; }
+  getLinkUrl() { return this.partes.length === 1 ? this.partes[0][1] || null : null; }
+  getRuns() { return this.partes.map(([t, u]) => new Rico(t, [[t, u]], this.estilo)); }
+}
+
+function ricoDe(c) {
+  if (typeof c.v !== 'string') return null;            // (número, data e caixinha não têm texto com link)
+  return new Rico(c.v, Array.isArray(c.link) ? c.link : [[c.v, c.link || null]], c.estilo);
+}
+
+const novoRico = () => ({
+  setText(texto) { this.texto = texto; return this; },
+  setLinkUrl(url) { this.url = url; this.estilo = 'azul do Google'; return this; },
+  setTextStyle(estilo) { this.estilo = estilo; return this; },
+  build() { return new Rico(this.texto, [[this.texto, this.url]], this.estilo); },
+});
+
+/** Copiar uma fórmula N linhas para baixo muda as linhas sem "$" dela. */
+const descer = (f, n) => f.replace(/(\$?\b[A-Z]{1,3})(\$?)(\d+)\b/g, (tudo, col, preso, l) => (preso ? tudo : col + (Number(l) + n)));
+
+class Filtro {
+  constructor(aba) { this.aba = aba; }
+  getRange() { const f = this.aba.filtro; return new Intervalo(this.aba, f.l, f.c, f.nl, f.nc); }
+  getColumnFilterCriteria(c) { contar('getColumnFilterCriteria'); return (this.aba.filtro.criterios || {})[c] || null; }
+  setColumnFilterCriteria(c, e) {
+    contar('setColumnFilterCriteria');
+    if (falhas.escolha > 0) { falhas.escolha--; throw new Error('Service error: Spreadsheets'); }
+    this.aba.filtro.criterios[c] = e;
+    return this;
+  }
+  remove() { contar('removeFilter'); this.aba.filtro = null; }
 }
 
 class Intervalo {
@@ -117,6 +159,68 @@ class Intervalo {
     return Array.from({ length: this.nl }, (_, i) => Array.from({ length: this.nc },
       (_, j) => fazer(this.aba.linhas[this.l - 1 + i][this.c - 1 + j], this.l + i, this.c + j)));
   }
+  getRow() { return this.l; }
+  getColumn() { return this.c; }
+  getLastRow() { return this.l + this.nl - 1; }
+  getNumColumns() { return this.nc; }
+  getRichTextValues() { contar('getRichTextValues'); flush(); return this.mapa(ricoDe); }
+  getRichTextValue() { return this.getRichTextValues()[0][0]; }
+  setRichTextValue(rico) {
+    contar('setRichTextValue');
+    if (!(rico instanceof Rico)) throw new Error('The parameters (null) do not match the method signature.');
+    fila.push({ aba: this.aba, l: this.l, c: this.c, falha: falhas.link, fazer: (alvo) => {
+      delete alvo.f;
+      alvo.v = rico.texto;
+      alvo.estilo = rico.estilo;
+      alvo.link = rico.partes.length === 1 ? rico.partes[0][1] || undefined : rico.partes;
+    } });
+    return this;
+  }
+  copyTo(para, tipo, transposto) {
+    contar('copyTo ' + tipo);
+    if (transposto !== false || this.nl !== 1 || para.nc !== this.nc) throw new Error('cópia não imitada');
+    if (escondida(this.aba, this.l)) return;
+    para.mapa((_, l, c) => {
+      const de = this.aba.linhas[this.l - 1][this.c - 1 + c - para.c];
+      fila.push({ aba: para.aba, l, c, falha: (falhas.copia || {})[tipo], fazer: (alvo) => {
+        const troca = (nome) => { if (de[nome] === undefined) delete alvo[nome]; else alvo[nome] = de[nome]; };
+        if (tipo === 'PASTE_FORMAT') ['n', 'cor'].forEach(troca);
+        else if (tipo === 'PASTE_DATA_VALIDATION') troca('regra');
+        else if (tipo === 'PASTE_FORMULA') { digitar(alvo, de.f ? descer(de.f, l - this.l) : de.v); }
+      } });
+    });
+  }
+  clearContent() {
+    contar('clearContent');
+    this.mapa((_, l, c) => fila.push({ aba: this.aba, l, c, fazer: (alvo) => digitar(alvo, '') }));
+    return this;
+  }
+  clearDataValidations() {
+    contar('clearDataValidations');
+    this.mapa((_, l, c) => fila.push({ aba: this.aba, l, c, fazer: (alvo) => { delete alvo.regra; } }));
+    return this;
+  }
+  setDataValidations(regras) {
+    contar('setDataValidations');
+    this.mapa((_, l, c) => fila.push({ aba: this.aba, l, c, fazer: (alvo) => {
+      const regra = regras[l - this.l][c - this.c];
+      if (regra) alvo.regra = regra.crua; else delete alvo.regra;
+    } }));
+    return this;
+  }
+  setFormula(f) {
+    contar('setFormula');
+    fila.push({ aba: this.aba, l: this.l, c: this.c, fazer: (alvo) => digitar(alvo, f) });
+    return this;
+  }
+  createFilter() {
+    contar('createFilter');
+    if (this.aba.filtro) throw new Error("You can't create a filter in a sheet that already has a filter.");
+    if (falhas.filtro > 0) { falhas.filtro--; throw new Error('Service error: Spreadsheets'); }
+    this.aba.filtro = { l: this.l, c: this.c, nl: this.nl, nc: this.nc, criterios: {} };
+    return new Filtro(this.aba);
+  }
+  getValue() { return this.getValues()[0][0]; }
   getValues() {
     contar('getValues'); flush();
     return this.mapa((c) => (typeof c.v === 'number' && ehFormatoDeData(c.n) ? novaData(instante(c.v)) : c.v));
@@ -145,6 +249,7 @@ class Intervalo {
   getDataValidations() {
     contar('getDataValidations'); flush();
     return this.mapa((c) => (c.regra ? {
+      crua: c.regra,
       getAllowInvalid: () => !!c.regra.avisa,
       getCriteriaType: () => ({ toString: () => c.regra.tipo }),
       getCriteriaValues: () => (c.regra.tipo === 'VALUE_IN_RANGE' ? [{
@@ -155,12 +260,30 @@ class Intervalo {
   }
 }
 
+const escondida = (aba, l) => !!aba.filtro && (aba.escondidas || []).includes(l);
+
 const abaFalsa = (aba) => ({
   getName: () => aba.nome,
   getMaxRows: () => aba.linhas.length,
   getMaxColumns: () => aba.linhas[0].length,
   getLastColumn: () => Math.max(0, ...aba.linhas.map((l) => l.reduce((m, c, j) => (c.v !== '' || c.f ? j + 1 : m), 0))),
   getRange: (l, c, nl, nc) => new Intervalo(aba, l, c, nl, nc),
+  getFilter: () => {
+    contar('getFilter');
+    if (falhas.getFilter && ordem.includes('setValues')) throw new Error('Service Spreadsheets failed while accessing document');
+    return aba.filtro ? new Filtro(aba) : null;
+  },
+  isRowHiddenByFilter: (l) => { contar('isRowHiddenByFilter'); return escondida(aba, l); },
+  getRowHeight: (l) => (aba.alturas || {})[l] || 21,
+  setRowHeights: (l, n, altura) => {
+    contar('setRowHeights');
+    aba.alturas = aba.alturas || {};
+    for (let i = 0; i < n; i++) aba.alturas[l + i] = altura;
+  },
+  insertRowsAfter: (depois, n) => {
+    contar('insertRowsAfter');
+    aba.linhas.splice(depois, 0, ...Array.from({ length: n }, () => aba.linhas[0].map(() => ({ v: '' }))));
+  },
 });
 
 const contexto = vm.createContext({
@@ -175,6 +298,8 @@ const contexto = vm.createContext({
       };
     },
     flush: flush,
+    newRichTextValue: novoRico,
+    CopyPasteType: { PASTE_FORMAT: 'PASTE_FORMAT', PASTE_FORMULA: 'PASTE_FORMULA', PASTE_DATA_VALIDATION: 'PASTE_DATA_VALIDATION' },
   },
   Utilities: { formatDate: (d, fuso, formato) => { contar('formatDate'); return formatar(d, fuso, formato); } },
   Session: { getScriptTimeZone: () => 'Etc/GMT' },

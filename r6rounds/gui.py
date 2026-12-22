@@ -312,6 +312,8 @@ class App:
         official = ttk.Frame(overall)
         official.grid(row=1, column=0, columnspan=2, sticky="nw", pady=(6, 0))
         self.oficial.button(official, gui_oficial.FOLDER_TEXT, self.oficial.send_folder).pack(side="left")
+        self.oficial.button(official, gui_oficial.HOME_FOLDER_TEXT,
+                            lambda: self.oficial.send_folder(gui_oficial.TO_HOME)).pack(side="left", padx=(8, 0))
         gear = ttk.Button(official, text="⚙", width=3, style="Icon.TButton", command=self.oficial.open_setup)
         gear.pack(side="left", fill="y", padx=(4, 0))
         Tooltip(gear, "Ligação com a planilha oficial", self)
@@ -1357,6 +1359,9 @@ class App:
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(0, 8))
             self.oficial.button(buttons, gui_oficial.SEND_TEXT,
                                 lambda: self.oficial.send_result(row.id, result)).pack(side="left", padx=(0, 8))
+            self.oficial.button(buttons, gui_oficial.HOME_TEXT,
+                                lambda: self.oficial.send_result(row.id, result, gui_oficial.TO_HOME)).pack(
+                                    side="left", padx=(0, 8))
         ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))

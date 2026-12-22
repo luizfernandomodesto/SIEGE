@@ -12,8 +12,8 @@ os mapas do programa (``MapOut``) e sai o plano de cada mapa (``plan`` -> ``MapP
   motivo e nada daquele mapa é gravado sem ele dizer sim.
 
 A aba tem um bloco de 12 linhas seguidas por mapa (Round Number de 1 a 12, já digitado). As colunas são
-achadas sempre pelo título, nunca pela letra. O programa nunca escreve o Strat (não lê), nem as colunas de
-fórmula (bans, "1vX", "OP").
+achadas sempre pelo título, nunca pela letra. O programa nunca escreve o Strat (não lê), o Tier (pedido do
+analista, 22/12), nem as colunas de fórmula (bans, "1vX", "OP"). Os bans vão para a outra aba: ``homepage.py``.
 """
 
 from __future__ import annotations
@@ -56,9 +56,9 @@ for _who in PLAYERS:
     _TITLES[f"{_who.lower()}died"] = f"died:{_who}"
     for _word in ("objetivo", "objetive", "objective"):
         _TITLES[f"{_who.lower()}{_word}"] = f"obj:{_who}"
-FIELDS = tuple(dict.fromkeys(_TITLES.values()))
+FIELDS = tuple(f for f in dict.fromkeys(_TITLES.values()) if f != "tier")      # (o Tier é dele: nem lido, nem escrito)
 WRITABLE = frozenset(FIELDS) - {"round"}
-_NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "tier": "Tier", "map": "Map",
+_NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "map": "Map",
           "bomb": "Bomb", "side": "Side", "result": "W OR L", "date": "Date", "op_kind": "OPK OR OPD",
           "op_name": "Nome", "kills": "Kills", "died": "Died", "obj": "Objetivo"}
 # Colunas de fórmula ("Ban 1 Nosso", "Atom 1vX", "Gomez OP"): não contam como linha preenchida
@@ -67,8 +67,8 @@ _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spi
 # adversário saiu do jogo em 1:53:59", com 4 kills: ele pode ter morrido antes de sair, numa kill que o programa não viu
 _MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo|adversário saiu do jogo")
 TEAM_KILLS = 5                           # nenhum round tem mais kills nossas que isso (``killfeed.ROUND_KILLS``)
-_KEY_FIELDS = ("team", "tier", "map", "date")                 # os que valem para o bloco todo
-_ROUND_FIELDS = ("tier", "map", "date", "side", "result", "op_kind", "op_name")
+_KEY_FIELDS = ("team", "map", "date")                 # os que valem para o bloco todo
+_ROUND_FIELDS = ("map", "date", "side", "result", "op_kind", "op_name")
 
 
 class SheetProblem(ValueError):
@@ -106,6 +106,7 @@ class MapOut:
     map: str                                 # "Border", "Labs"... ou "Mapa 3" (sem nome lido)
     rounds: tuple[RoundOut, ...]
     video: str = ""                          # título do vídeo ou nome da pasta dele
+    bans: tuple[str, ...] = ()               # os 12, na ordem de ``bans.SHEET_TITLES``; () = não lidos
     problem: str = ""                        # por que o mapa não pôde ser lido (planilha.xlsx corrompida...)
 
 
@@ -144,8 +145,8 @@ def maps_from_folder(folder) -> list[MapOut]:
             read_sheet(sheet)                    # (combined_rows pula sem avisar a que não abre)
             rows = combined_rows(_OneSheet(sheet))
         except Exception as exc:  # noqa: BLE001 - planilha corrompida ou aberta: as outras seguem
-            out.append((("", n_video), MapOut("", None, "", (), video,
-                                              f"a {SHEET_FILE} da pasta {video} não abriu ({type(exc).__name__})")))
+            why = f"a {SHEET_FILE} da pasta {video} não abriu ({type(exc).__name__})"
+            out.append((("", n_video), MapOut("", None, "", (), video, problem=why)))
             continue
         groups: list[list] = []
         for row in rows:
@@ -187,7 +188,8 @@ def _map_out(rows, links: dict, video: str) -> MapOut:
     first = rows[0]
     rounds = tuple(_round_out(row, getattr(row, "link", "") or links.get((canonical_map(row.map), row.round), ""), i)
                    for i, row in enumerate(rows, start=1))
-    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video)
+    bans = next((tuple(row.bans) for row in reversed(rows) if any(getattr(row, "bans", ()) or ())), ())
+    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans)
 
 
 def _round_out(row, url: str, position: int) -> RoundOut:
@@ -397,7 +399,6 @@ class Block:
     date: dt.date | None = None
     map: str = ""
     key: str = ""                            # o mapa com o nome do programa ("Club" -> "Clubhouse")
-    tier: object = ""
     results: tuple[tuple[int, str], ...] = ()   # (round, W/L) dos preenchidos
     mixed: str = ""                          # linhas do bloco com mais de um time, dia ou mapa
     bare: bool = False                       # só time/data/tier (e talvez o link): espaço reservado
@@ -566,13 +567,11 @@ class Sheet:
         days = [d for d in map(_day, values("date")) if d]
         day = Counter(days).most_common(1)[0][0] if days else None
         mixed = [what for what, bad in (("time", teams), ("dia", len(set(days)) > 1), ("mapa", names)) if bad]
-        tiers = values("tier")
         results = tuple((n, letter) for n, r in enumerate(rows, start=1) if (letter := _letter(self.get(r, "result"))))
-        allowed = {self.columns[f] - 1 for f in ("team", "date", "tier", "url")}
+        allowed = {self.columns[f] - 1 for f in ("team", "date", "tier", "url") if f in self.columns}
         bare = bool(team) and not name and not any(
             self._counts(i, v) for r in rows for i, v in enumerate(self.rows[r - self.first]) if i not in allowed)
-        return Block(start, team, day, name, canonical_map(name) if name else "", tiers[0] if tiers else "",
-                     results, " e ".join(mixed), bare)
+        return Block(start, team, day, name, canonical_map(name) if name else "", results, " e ".join(mixed), bare)
 
     # ---------------------------------------------------------------- mudança virtual
 
@@ -606,7 +605,7 @@ class Sheet:
 # Qual bloco é o do mapa
 # --------------------------------------------------------------------------
 
-def plan(sheet: Sheet, maps: list[MapOut], yes=()) -> list[MapPlan]:
+def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None) -> list[MapPlan]:
     """O plano de cada mapa, na ordem de ``maps``.
 
     Os mapas são planejados do dia mais antigo para o mais novo, cada um sobre a planilha já com os
@@ -616,20 +615,24 @@ def plan(sheet: Sheet, maps: list[MapOut], yes=()) -> list[MapPlan]:
 
     ``yes``: as posições (em ``maps``) dos mapas que ele confirmou. Depois do sim, leia a planilha de novo e
     chame ``plan`` com os MESMOS mapas e com ``yes``: o mapa confirmado sai sem ``confirm``, no lugar certo
-    (o que já foi gravado não aparece mais em ``fills``).
+    (o que já foi gravado não aparece mais em ``fills``). ``hold``: os que esperavam e ele não marcou (posição -> a
+    dúvida que ele leu). Continuam esperando mesmo que a dúvida tenha sumido (o time novo que outro sim já gravou).
 
     Gravar primeiro os ``fills`` e depois as sobreposições marcadas: o ``before`` delas já conta com os
     ``fills``. ``SheetProblem`` se nenhum mapa coube na planilha; se só alguns não couberam, eles saem
     como "fora"."""
-    return _Planner(sheet, list(maps), set(yes)).run()
+    return _Planner(sheet, list(maps), set(yes), hold).run()
 
 
 class _Planner:
-    def __init__(self, sheet: Sheet, maps: list[MapOut], yes: set[int]):
+    SAME_PLACE = "no mesmo bloco"
+
+    def __init__(self, sheet: Sheet, maps: list[MapOut], yes: set[int], hold: dict[int, str] | None = None):
         self.original = sheet
         self.sheet = sheet                               # com o que já foi planejado
         self.maps = maps
         self.yes = yes
+        self.hold = hold or {}
         self.teams = self._sheet_teams()                 # como estava antes deste envio
         self.origin: dict[tuple[int, int], str] = {}     # célula preenchida agora -> o vídeo dela
         self.pending: dict[int, str] = {}                # bloco usado por um mapa ainda sem confirmação -> vídeo
@@ -646,8 +649,9 @@ class _Planner:
             if p.confirm and i in self.yes:
                 p.notes.insert(0, f"confirmado por você: {p.confirm}")
                 p.confirm = ""
-            if p.confirm and p.kind != "fora":
-                waiting[i] = p.confirm
+            why = p.confirm or (self.hold.get(i, "") if p.fills or p.clashes else "")
+            if why and p.kind != "fora":
+                waiting[i] = why
             else:
                 plans[i] = p
                 self._commit(p)
@@ -656,7 +660,7 @@ class _Planner:
             if p.kind != "fora":
                 p.confirm = p.confirm or why
                 if p.rows and p.rows[0] in self.pending:
-                    p.confirm += (f'; vai no mesmo bloco do vídeo "{self.pending[p.rows[0]]}", que também espera a '
+                    p.confirm += (f'; vai {self.SAME_PLACE} do vídeo "{self.pending[p.rows[0]]}", que também espera a '
                                   f"confirmação: confirme os dois")
             plans[i] = p
             self._commit(p, pending=True)
@@ -667,7 +671,7 @@ class _Planner:
     def _commit(self, p: MapPlan, pending: bool = False) -> None:
         if p.rows is None:
             return
-        _check_cells(self.sheet, p)
+        _check_cells(self.sheet, p, self._writable())
         self.sheet = self.sheet.apply(p.fills)
         for c in p.fills:
             for col in self._group(c.col):
@@ -675,6 +679,9 @@ class _Planner:
         self.used.setdefault(p.rows[0], []).append(p.out)
         if pending:
             self.pending.setdefault(p.rows[0], p.out.video)
+
+    def _writable(self) -> set[int]:
+        return {self.sheet.columns[f] for f in WRITABLE}
 
     def _group(self, col: int) -> list[int]:
         """As colunas preenchidas junto com esta: um kill (ou uma morte) preenchido agora diz que os 0 e as
@@ -688,7 +695,7 @@ class _Planner:
     # ---------------------------------------------------------------- time
 
     def _sheet_teams(self) -> list[Block]:
-        """Um bloco por time da planilha, o mais recente dele: a grafia e o Tier de um bloco novo."""
+        """Um bloco por time da planilha, o mais recente dele: a grafia de um bloco novo."""
         latest: list[Block] = []
         blocks = [b for b in self.original.blocks if b.team]
         for b in sorted(blocks, key=lambda b: (b.date or dt.date.min, b.start), reverse=True):
@@ -698,13 +705,6 @@ class _Planner:
 
     def _latest(self, team: str) -> Block | None:
         return next((b for b in self.teams if _same(team, b.team)), None)
-
-    def _tier(self, team: str, day: dt.date):
-        """O Tier do bloco contra o time mais perto do dia ("" sem nenhum): numa partida de agora, o do mais
-        recente; numa antiga, o que o time tinha na época."""
-        blocks = [b for b in self.original.blocks if _has(b.tier) and _same(team, b.team)]
-        nearest = min(blocks, key=lambda b: (abs((b.date - day).days) if b.date else 99999, -b.start), default=None)
-        return nearest.tier if nearest else ""
 
     def _day_opponents(self, out: MapOut) -> dict[str, str]:
         """``answers.video_opponents``: o time do dia, quando o do título não está na planilha e todos os
@@ -786,11 +786,8 @@ class _Planner:
         p = MapPlan(out, _label(team, block.date or out.date, name), (block.start, block.end), kind, notes=notes)
         p.confirm = "; ".join(dict.fromkeys(doubts))
         day = block.date or dt.date.fromisoformat(out.date)
-        tier = block.tier if _has(block.tier) else self._tier(team, day)
-        _Writer(self.sheet, p, self.origin, {"team": _safe_text(team), "tier": tier, "map": _safe_text(name),
+        _Writer(self.sheet, p, self.origin, {"team": _safe_text(team), "map": _safe_text(name),
                                              "date": day.isoformat()}).write()
-        if not _has(tier):
-            p.notes.append(f'Tier em branco: a planilha não tem o Tier de "{team}"')
         if p.confirm and not p.fills and not p.clashes:
             p.notes.insert(0, p.confirm)         # não há o que gravar: nada a perguntar
             p.confirm = ""
@@ -1051,7 +1048,7 @@ class _Writer:
         self.sheet = sheet
         self.p = p
         self.origin = origin
-        self.keys = keys                         # time, tier, mapa e data do bloco, como a planilha escreve
+        self.keys = keys                         # time, mapa e data do bloco, como a planilha escreve
         self.unread: dict[str, list[int]] = {}
         self.locked: dict[str, None] = {}        # colunas com fórmula em que o programa teria o que escrever
         self.elsewhere: list[RoundOut] = []      # rounds com o link de outro vídeo na planilha
@@ -1249,7 +1246,7 @@ class _Writer:
 
     def _whole_round(self, row: int, r: RoundOut, held: str) -> None:
         """Linha "Not Played" ou "Not in the VOD" de um round que o programa tem: uma sobreposição só, com as
-        células do round todo (o Strat fica como está)."""
+        células do round todo (o Strat e o Tier ficam como estão)."""
         if not r.in_video and _plain(held).startswith("notin"):
             return                               # os dois dizem que o round não está no vídeo
         wanted = dict(self.keys, side=r.side, result=r.result)
@@ -1274,7 +1271,7 @@ class _Writer:
                 if _ticked(self.sheet.get(row, f"obj:{who}")) != bool(r.obj.get(who)):
                     cells.append(self._cell(row, f"obj:{who}", bool(r.obj.get(who))))
         self._clash(r, "Round inteiro", held, "; ".join(w for w in words if w), cells,
-                    "troca o round todo; o Strat fica como está")
+                    "troca o round todo; o Strat e o Tier ficam como estão")
 
     def _note_unread(self) -> None:
         """O que o programa não leu e a planilha também não tem: nunca é preenchido, só avisado."""
@@ -1287,15 +1284,15 @@ class _Writer:
                 self.p.notes.append(text.format(_of_rounds(self.unread[what])))
 
 
-def _check_cells(sheet: Sheet, p: MapPlan) -> None:
+def _check_cells(sheet, p: MapPlan, allowed: set[int]) -> None:
     """A última conferência do plano: só colunas permitidas, só linhas do bloco, nenhuma célula duas vezes e
     o preenchimento automático só em célula vazia. Um erro aqui é do programa: nada é gravado."""
-    allowed = {sheet.columns[f] for f in WRITABLE}
     cells = [*p.fills, *(c for clash in p.clashes for c in clash.cells)]
     places = [(c.row, c.col) for c in cells]
     bad = [c for c in cells if c.col not in allowed or not p.rows[0] <= c.row <= p.rows[1]
            or sheet.locked(c.row, c.col)
            or not _same_value(c.before, sheet.cell(c.row, c.col)) or _same_value(c.before, c.after)
-           or (isinstance(c.after, str) and (len(c.after) > MAX_TEXT or c.after[:1] in tuple("=+-@")))]
+           or (isinstance(c.after, str) and (len(c.after) > MAX_TEXT or c.after[:1] in tuple("=+-@")
+                                            and c.after != "-"))]
     if bad or len(set(places)) < len(places) or any(_has(c.before) for c in p.fills):
         raise SheetProblem(f"erro do programa no plano de {p.label}: nada foi gravado")

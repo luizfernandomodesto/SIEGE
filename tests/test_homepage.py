@@ -1,0 +1,615 @@
+"""Enviar para a Homepage: uma linha por mapa, escrita como o analista escreve. A planilha, os times e os vídeos são
+inventados; o script do Google é o de verdade, rodado em Node contra uma planilha de mentira (``oficial_falso.js``)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from dataclasses import replace
+
+import pytest
+from test_oficial import VIDEO, WLS, link, map_out
+from test_oficial_envio import sent_file
+from test_oficial_rede import KEY, URL, Google, day, needs_node, sheet
+
+from r6rounds import homepage as H
+from r6rounds import oficial_envio as E
+from r6rounds import oficial_rede
+from r6rounds.oficial import titles
+from r6rounds.oficial_rede import Oficial, OficialError
+
+BANS = ("grim", "iq", "bb", "ash", "-", "zof", "mira", "jag", "azm", "kai", "ban", "smo")
+OTHER = ("nok", "dok", "ace", "tha", "yin", "cap", "val", "mel", "wam", "leg", "ela", "goy")
+TITLE_ROW = 6                                  # a linha dos títulos na planilha inventada
+FIRST = TITLE_ROW + 1
+WIDTH = 60
+# coluna (1 = A) de cada coisa, e os títulos crus da linha
+NAMES = {"day": 2, "team": 3, "tier": 4, "map": 5, "atk": 8, "def": 23, "result": 36, "link": 38, "check": 41}
+BAN_COLS = [9, 11, 13, 15, 17, 19, 24, 26, 28, 30, 32, 34]
+TITLES = {2: "DAY ", 3: "TEAM", 4: "Tier", 5: " MAP", 6: "Win ATK", 7: "Loss ATK", 8: "ATK", 9: "100T BANS",
+          15: "ENEMY BANS", 21: "Win DEF", 22: "Loss DEF", 23: "DEF", 24: "100T BANS", 30: "ENEMY BANS", 36: "RESULT",
+          37: "W", 38: "VOD LINK", 41: "OPK & OPD", 46: "Others Ind. Stats", 48: "Strats Stats", 49: "Bomb Stats",
+          50: "Homepage Info", 52: "ATK", 54: "DEF"}                       # (52 e 54: as listas dos ícones)
+CHECKS = (41, 46, 48, 49, 50)
+
+
+def vod(second, video=VIDEO):
+    return f"https://www.youtube.com/live/{video}?si=compartilhado&t={second}"
+
+
+def line(when=None, team="", name="", atk="", dfs="", result="", bans=(), url="", icons=True, row=FIRST) -> list:
+    """Uma linha como ele deixa: o texto "Link", as fórmulas dos ícones e as caixinhas."""
+    cells: list = [""] * WIDTH
+    cells[NAMES["day"] - 1] = {**(day(when, "mm/dd/yy") if when else {"v": ""}), "cor": "dele"}
+    for key, value in (("team", team), ("map", name), ("atk", atk), ("def", dfs), ("result", result)):
+        cells[NAMES[key] - 1] = {"v": value, "cor": "dele"}
+    cells[NAMES["link"] - 1] = {"v": "Link", "link": url, "estilo": "branco"} if url else ""
+    for col in CHECKS:
+        cells[col - 1] = {"v": bool(url), "regra": {"tipo": "CHECKBOX"}, "cor": "dele"}
+    for col, value in zip(BAN_COLS, [*bans, *[""] * 12]):
+        cells[col - 1] = {"v": value, "cor": "dele"}
+        if icons:
+            cells[col] = {"v": "", "f": f"=ICONE({'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[col - 1] if col <= 26 else 'A' + chr(38 + col)}"
+                                        f"{row};$AZ:$AZ)"}
+    return cells
+
+
+def book(*lines, blank=3, titles=TITLES, filtro=True) -> dict:
+    """A planilha de mentira com as duas abas; ``lines``: funções da linha -> as células dela."""
+    rows: list = [[""] * WIDTH for _ in range(TITLE_ROW - 1)]
+    rows[1][3] = "Time contra todos"
+    head: list = [""] * WIDTH
+    for col, text in titles.items():
+        head[col - 1] = text
+    head[5] = {"v": head[5], "f": '={"Win ATK"; ARRAYFORMULA(H7:H)}'}
+    rows.append(head)
+    rows += [make(FIRST + i) for i, make in enumerate(lines)]
+    rows += [[""] * WIDTH for _ in range(blank)]
+    data = sheet()
+    home = {"nome": "(Scrim) Homepage", "linhas": rows, "alturas": {str(FIRST + len(lines) - 1): 33}}
+    if filtro:
+        home["filtro"] = {"l": TITLE_ROW, "c": 2, "nl": len(lines) + 1, "nc": 49, "criterios": {"4": "só os 2"}}
+    data["abas"].append(home)
+    return data
+
+
+def played(**kw):
+    return lambda row: line(row=row, **kw)
+
+
+SSG = played(when="2027-03-01", team="Shopify", name="Bank", atk="3x3", dfs="4x2", result="7x5", bans=OTHER,
+             url=vod(10, "outrovideo1"))
+FEARS = played(when="2027-02-01", team="Five Fears", name="Kafe", atk="1x5", dfs="2x4", result="3x9", bans=OTHER,
+               url=vod(10, "outrovideo2"))
+
+
+class Script(Google):
+    """O script de verdade; ``home``: a aba da Homepage."""
+
+    @property
+    def home(self):
+        return self.sheet["abas"][2]
+
+    def at(self, row, name):
+        """A célula por extenso; ``name``: o nome da coluna ou o número dela."""
+        col = BAN_COLS[int(name[4:])] if str(name).startswith("ban:") else NAMES.get(name, name)
+        cell = self.home["linhas"][row - 1][col - 1]
+        return cell if isinstance(cell, dict) else {"v": cell}
+
+    def value(self, row, name):
+        return self.at(row, name)["v"]
+
+
+def shape(script) -> list:
+    """O que se vê na aba: os valores (ou a fórmula), os links e as caixinhas (célula vazia por extenso ou não)."""
+    return [[(c.get("f") or c["v"], c.get("link")) if isinstance(c, dict) else (c, None) for c in row]
+            for row in script.home["linhas"]]
+
+
+def read(data) -> H.Home:
+    return H.Home.from_reply(Script(data).ask(acao="ler_homepage"))
+
+
+def ours(name="Border", team="FIVE FEARS", bans=BANS, **kw):
+    """O mapa que o programa leu: 7x5 (3x3 no ATK, 4x2 na DEF), com o round 1 em 5:00 do vídeo."""
+    return replace(map_out(name, team, **kw), bans=tuple(bans))
+
+
+def values(p) -> dict:
+    names = {col: name for name, col in NAMES.items()} | {col: f"ban:{i}" for i, col in enumerate(BAN_COLS)}
+    return {names[c.col]: c.after for c in p.fills}
+
+
+def sending(script, *maps, folder=None, **kw):
+    folders = {m.video: folder / m.video for m in maps} if folder else {}
+    for path in folders.values():
+        path.mkdir(exist_ok=True)
+    return E.Sending(Oficial(URL, KEY, homepage=True, post=script), [E.Item(m, folders.get(m.video)) for m in maps],
+                     tab=E.HOMEPAGE, pause=0, now=lambda: dt.datetime(2027, 3, 6, 21, 30), **kw)
+
+
+def later(out, **kw):
+    """O mapa uma hora depois no vídeo."""
+    return replace(out, rounds=tuple(replace(r, url=link(r.round, slip=3600)) for r in out.rounds), **kw)
+
+
+def of(out, video):
+    """O mapa em outro vídeo."""
+    return replace(out, video=video, rounds=tuple(replace(r, url=r.url.replace(VIDEO, video)) for r in out.rounds))
+
+
+def his(when="2027-03-05", team="Five Fears", name="Border", atk="3x3", dfs="4x2", result="7x5", bans=BANS, **kw):
+    """A linha que ele já escreveu para ``ours()``."""
+    return played(when=when, team=team, name=name, atk=atk, dfs=dfs, result=result, bans=bans, **kw)
+
+
+FULL = {"day": "2027-03-05", "team": "Five Fears", "map": "Border", "atk": "3x3", "def": "4x2", "result": "7x5",
+        "link": link(1), **{f"ban:{i}": b for i, b in enumerate(BANS)}}
+
+
+# --------------------------------------------------------------------------
+# O plano
+# --------------------------------------------------------------------------
+
+@needs_node
+def test_reads_the_table_by_the_titles_and_stops_at_the_last_filled_line():
+    home = read(book(SSG, FEARS, played(), blank=4))
+    assert (home.first, home.next_free, home.filled) == (FIRST, FIRST + 2, 2)      # (a 3ª só tem fórmulas e caixinhas)
+    first = home.blocks[0]
+    assert (first.team, first.date, first.key, first.bans, first.result) == ("Shopify", dt.date(2027, 3, 1), "Bank", OTHER,
+                                                                            "7x5")
+    assert first.links == (("outrovideo1", 10),)
+    assert home.columns["ban:11"] == BAN_COLS[11] and home.columns["def"] == NAMES["def"]
+    moved = {(c + 1 if c > 7 else c): t for c, t in TITLES.items()}
+    data = book()
+    data["abas"][2]["linhas"][TITLE_ROW - 1] = [moved.get(c, "") for c in range(1, WIDTH + 1)]
+    assert read(data).columns["atk"] == NAMES["atk"] + 1                           # uma coluna a mais no meio
+
+
+@needs_node
+@pytest.mark.parametrize("change", [{8: "Ataque"}, {15: "BANS"}, {10: "ícone"}, {39: "RESULT", 38: "", 40: "VOD LINK"}])
+def test_a_table_that_changed_is_refused(change):
+    reply = Script(book(SSG, titles={**TITLES, **change})).ask(acao="ler_homepage")
+    assert (reply["ok"], reply["erro"]) == (False, "cabecalho")
+    with pytest.raises(H.SheetProblem):
+        H.Home.from_reply(reply)
+
+
+@needs_node
+def test_a_new_map_goes_to_the_first_free_line_written_like_his():
+    home = read(book(SSG, FEARS))
+    [p] = H.plan(home, [ours()])
+    assert (p.kind, p.rows, p.confirm, p.clashes, p.notes) == ("novo", (FIRST + 2,) * 2, "", [], [])
+    assert values(p) == FULL                                # sem o Tier e sem as caixinhas
+    after = home.apply(p.fills)
+    [again] = H.plan(after, [ours()])
+    assert (again.kind, again.rows, again.fills, again.clashes) == ("existente", p.rows, [], [])
+
+
+@needs_node
+def test_the_line_he_already_wrote_gets_only_what_is_missing():
+    begun = played(when="2027-03-05", team="Five Fears", name="Border", result="7X5", bans=("GRIM ", "", "bb"))
+    home = read(book(SSG, begun))
+    [p] = H.plan(home, [ours()])
+    assert (p.kind, p.rows, p.clashes, p.confirm) == ("existente", (FIRST + 1,) * 2, [], "")
+    assert values(p) == {k: v for k, v in FULL.items() if k not in ("day", "team", "map", "result", "ban:0", "ban:2")}
+    # reservado só com o dia e o time: ganha o mapa também
+    home = read(book(SSG, played(when="2027-03-05", team="Five Fears")))
+    [p] = H.plan(home, [ours()])
+    assert (p.kind, p.rows) == ("reservado", (FIRST + 1,) * 2) and values(p)["map"] == "Border"
+
+
+@needs_node
+def test_what_is_different_is_asked_and_never_overwritten():
+    [p] = H.plan(read(book(his(result="6x6", bans=("grim", "iq", "dok", *BANS[3:]), url=vod(340)))), [ours()])
+    assert not p.fills and [(x.what, x.sheet, x.program) for x in p.clashes] == [
+        ("RESULT", "6x6", "7x5"), ("Ban 3 nosso (ATK)", "dok", "bb")]
+    assert p.clashes[0].url == link(1)
+    # o link dele abre outro ponto do mesmo mapa, ou outro vídeo da partida: fica
+    for url in (vod(720), vod(3, "outrovideo3")):
+        [p] = H.plan(read(book(his(url=url))), [ours()])
+        assert not p.clashes and not p.fills and p.rows == (FIRST, FIRST)
+    # sem o tempo, num mapa do meio do vídeo: oferece o certo
+    [p] = H.plan(read(book(his(url=vod(0)))), [later(ours())])
+    assert [(x.what, x.sheet, x.program) for x in p.clashes] == [("VOD LINK", "0:00:00", "1:05:00")]
+
+
+@needs_node
+def test_bans_the_program_did_not_see():
+    [p] = H.plan(read(book(SSG)), [ours(bans=("?", *BANS[1:11], "?"))])
+    assert values(p)["ban:0"] == values(p)["ban:11"] == "?"
+    assert p.notes == ['não deu para ver 2 bans, que vão como "?": Ban 1 nosso (ATK), Ban 3 deles (DEF)']
+    # numa linha que já tem os dele, o "?" não discute
+    [p] = H.plan(read(book(his(url=vod(340)))), [ours(bans=("?",) * 12)])
+    assert not p.fills and not p.clashes
+    for none in ((), ("?",) * 12):
+        [p] = H.plan(read(book(SSG)), [ours(bans=none)])
+        assert not any(k.startswith("ban") for k in values(p)) and "os bans deste mapa não foram lidos" in p.notes
+
+
+@needs_node
+def test_a_score_that_is_not_sure_stays_blank():
+    home = read(book(SSG))
+    for kw, note in ((dict(results=[*WLS[:3], "", *WLS[4:]]), "placar em branco: W/L do round 4 não lido"),
+                     (dict(changes={7: {"side": ""}}), "ATK e DEF em branco: lado do round 7 não lido")):
+        [p] = H.plan(home, [ours(**kw)])
+        got = values(p)
+        assert "atk" not in got and "def" not in got and ("result" in got) == ("ATK" in note) and note in p.notes
+    out = ours()
+    [p] = H.plan(home, [replace(out, rounds=out.rounds[:4] + out.rounds[5:])])
+    assert "result" not in values(p) and "placar em branco: o programa não tem o resultado do round 5" in p.notes
+    # menos de 12 rounds: ou acabou ali, ou o vídeo não tem o fim. Só vale o lado que está inteiro
+    [p] = H.plan(home, [ours(results="WWWWWW")])
+    assert values(p)["atk"] == "6x0" and not {"def", "result"} & set(values(p))
+    assert "RESULT em branco: o programa só tem 6 rounds (6x0); confira se o mapa acabou aí" in p.notes
+    [p] = H.plan(home, [ours(results=WLS[:11])])
+    assert values(p)["atk"] == "3x3" and not {"def", "result"} & set(values(p))
+    assert "DEF em branco: o programa tem 5 rounds desse lado (3x2), e não 6" in p.notes
+    # a linha que já tem o placar dele não discute com o pedaço do programa
+    [p] = H.plan(read(book(his(url=vod(340)))), [ours(results=WLS[:11])])
+    assert not p.fills and not p.clashes and not p.notes
+
+
+@needs_node
+def test_doubts_ask_first():
+    home = read(book(SSG, FEARS))
+    team, place = H.plan(home, [ours(team="ACME"), later(ours("Oregon"))])
+    assert team.confirm == 'o time "ACME" nunca apareceu na Homepage, e é com esse nome que ele entra'
+    assert 'o mapa "Oregon" não está na lista' in place.confirm
+    # os que esperam ficam depois dos certos, sem buraco
+    sure, doubt = H.plan(home, [ours("Bank"), later(ours("Labs", team="ACME", date="2027-03-02"))])
+    assert (sure.rows[0], doubt.rows[0]) == (FIRST + 2, FIRST + 3) and doubt.confirm and not sure.confirm
+    # o time do título não é o da linha com os mesmos bans
+    [p] = H.plan(read(book(SSG, FEARS, his(team="Outlast"))), [ours()])
+    assert (p.kind, p.rows[0]) == ("existente", FIRST + 2) and 'não é o da planilha ("Outlast")' in p.confirm
+    # a mesma partida com outro dia na planilha
+    [p] = H.plan(read(book(SSG, his(when="2027-02-20"))), [ours()])
+    assert p.kind == "novo" and "pode ser a mesma partida" in p.confirm
+    # sem o adversário no título
+    known, unknown = H.plan(read(book(his(team="Outlast"))), [ours(team=""), later(ours("Labs", team=""))])
+    assert (known.kind, known.confirm) == ("existente", "") and unknown.kind == "fora" and unknown.rows is None
+
+
+@needs_node
+def test_the_next_day_and_the_same_link_are_the_same_match():
+    [p] = H.plan(read(book(his(when="2027-03-04"))), [ours()])
+    assert (p.kind, p.confirm) == ("existente", "") and "os bans batem" in p.notes[0]
+    [p] = H.plan(read(book(his(when="2027-03-09", team="5F", bans=(), url=vod(330)))), [ours()])
+    assert (p.kind, p.confirm) == ("existente", "") and "o link é o mesmo" in " ".join(p.notes)
+    [p] = H.plan(read(book(his(name="Lair", bans=(), url=vod(330)))), [ours()])
+    assert p.kind == "existente" and "o nome do mapa está certo?" in p.confirm
+
+
+@needs_node
+def test_the_same_map_twice_in_a_video_is_two_lines():
+    first, second = ours(), later(ours(bans=OTHER))
+    a, b = H.plan(read(book(SSG, FEARS)), [first, second])
+    assert (a.kind, b.kind, a.rows[0], b.rows[0]) == ("novo", "novo", FIRST + 2, FIRST + 3)
+    # só o primeiro já está lá, com o link: o outro é uma linha nova, e pergunta
+    a, b = H.plan(read(book(his(url=vod(320)))), [first, second])
+    assert (a.kind, b.kind) == ("existente", "novo") and "é outra partida?" in b.confirm
+    # o link longe, mas com os mesmos bans, é a mesma partida
+    [p] = H.plan(read(book(his(url=vod(5000)))), [first])
+    assert (p.kind, p.confirm, [x.what for x in p.clashes]) == ("existente", "", ["VOD LINK"])
+    # o mesmo vídeo analisado em dois conjuntos, com a linha dele já lá e o link longe: não são duas partidas
+    a, b = H.plan(read(book(his(url=vod(5000)))), [first, replace(first, video="de novo")])
+    assert (a.kind, b.kind, a.rows, b.rows) == ("existente", "existente", (FIRST, FIRST), (FIRST, FIRST))
+    # as duas versões da mesma partida (grade e tela única) são uma linha só
+    a, b = H.plan(read(book(SSG, FEARS)), [first, ours(video="tela unica")])
+    assert a.rows == b.rows and b.kind == "existente" and not b.fills
+
+
+@needs_node
+def test_a_reserved_line_with_the_link_of_another_map():
+    begun = played(when="2027-03-05", team="Five Fears", url=vod(3900))              # (o 2º mapa do vídeo)
+    first, second = H.plan(read(book(SSG, begun)), [ours(), later(ours("Labs", bans=OTHER))])
+    assert (second.kind, second.rows[0], first.kind, first.rows[0]) == ("existente", FIRST + 1, "novo", FIRST + 2)
+    [p] = H.plan(read(book(SSG, begun)), [ours()])
+    assert (p.kind, p.rows[0]) == ("novo", FIRST + 2)
+    # o link sem o tempo não diz de qual mapa é: a linha do Labs não vira a do Border
+    labs = his(name="Labs", bans=OTHER, url=vod(0))
+    [p] = H.plan(read(book(SSG, labs)), [ours()])
+    assert (p.kind, p.rows[0], p.confirm) == ("novo", FIRST + 2, "")
+
+
+@needs_node
+def test_a_line_that_may_be_the_same_match_is_asked():
+    def one(*lines, **kw):
+        [p] = H.plan(read(book(SSG, *lines)), [ours(**kw)])
+        return p
+
+    p = one(his(bans=OTHER, result="8x4", url=vod(10, "outrovideo3")))               # o mesmo time e mapa duas vezes no dia
+    assert (p.kind, p.rows[0]) == ("novo", FIRST + 2) and "com outros bans: é outra partida?" in p.confirm
+    p = one(his(when="2027-03-04", bans=()))                                         # do dia vizinho, sem os bans
+    assert p.kind == "novo" and "um dia de diferença: é outra partida?" in p.confirm
+    p = one(his(when="2027-03-04", bans=OTHER))
+    assert (p.kind, p.confirm) == ("novo", "")
+    p = one(his(when="2027-03-04", result="8x4", url=vod(10, "outrovideo3")))        # os bans de sempre, outro jogo
+    assert p.kind == "novo" and "um dia de diferença" in p.confirm
+    p = one(his(when="", bans=()))                                                   # sem o dia
+    assert (p.kind, p.rows[0]) == ("existente", FIRST + 1) and "sem o dia: é esta partida?" in p.confirm
+    p = one(his(team="Outlast", bans=()))                                            # outro time, sem bans para comparar
+    assert p.kind == "novo" and "o adversário do título está certo?" in p.confirm
+    p = one(played(when="2027-03-05"), team="SHOPIFY")                               # só o dia
+    assert (p.kind, p.rows[0], p.confirm) == ("reservado", FIRST + 1, "") and values(p)["map"] == "Border"
+    p = one(played(when="2027-03-05"), team="ACME")
+    assert p.kind == "reservado" and "nunca apareceu na Homepage" in p.confirm
+    p = one(played(name="anotação"))
+    assert p.rows[0] == FIRST + 2 and f"embaixo do último mapa (até a linha {FIRST + 1})" in p.notes[0]
+
+
+# --------------------------------------------------------------------------
+# Gravar, com o script de verdade
+# --------------------------------------------------------------------------
+
+@needs_node
+def test_the_new_line_looks_like_his(tmp_path):
+    script = Script(book(SSG, FEARS))
+    old = shape(script)
+    s = sending(script, ours(), later(ours("Labs", date="2027-03-06", video="live 2")), folder=tmp_path)
+    s.send()
+    assert (s.error, s.warnings, s.waiting, s.clashes, s.left, s.filled) == ("", [], [], [], 0, 38)
+    row = FIRST + 2
+    assert [m.plan.rows[0] for m in s.maps] == [row, row + 1]
+    assert script.at(row, "day") == {"v": 46451, "n": "mm/dd/yy", "cor": "dele"}
+    assert {k: script.value(row, k) for k in FULL if k not in ("day", "link")} == {
+        k: v for k, v in FULL.items() if k not in ("day", "link")}
+    assert (script.value(row, "link"), script.at(row, "link")["link"], script.at(row, "link")["estilo"]) == (
+        "Link", FULL["link"], "branco")
+    assert script.value(row, "tier") == ""
+    for new in (row, row + 1):
+        assert all(script.at(new, c) == {"v": False, "regra": {"tipo": "CHECKBOX"}, "cor": "dele"} for c in CHECKS)
+        assert script.value(new, 52) == script.value(new, 54) == ""
+    for i, col in enumerate(BAN_COLS):
+        assert script.at(row, f"ban:{i}")["cor"] == "dele"
+        assert script.at(row, col + 1)["f"] == script.at(FIRST, col + 1)["f"].replace(str(FIRST), str(row))
+    assert script.home["alturas"][str(row)] == script.home["alturas"][str(row + 1)] == 33
+    assert script.home["filtro"] == {"l": TITLE_ROW, "c": 2, "nl": 5, "nc": 49, "criterios": {"4": "só os 2"}}
+    now = shape(script)                                     # o resto da aba fica como estava
+    assert now[:row - 1] == old[:row - 1] and now[row + 1:] == old[row + 1:]
+    lines = sent_file(tmp_path / "live", "enviado_homepage.csv")
+    assert len(lines) == 19 and not (tmp_path / "live" / E.SENT_FILE).exists()
+    # de novo: nada a fazer
+    again = sending(script, ours(), folder=tmp_path)
+    again.send()
+    assert (again.error, again.filled, again.clashes) == ("", 0, [])
+
+
+@needs_node
+def test_a_full_tab_gets_more_lines_and_a_missing_model_is_no_problem():
+    script = Script(book(SSG, FEARS, blank=0))
+    s = sending(script, ours(), later(ours("Labs")))
+    s.send()
+    assert not s.error and len(script.home["linhas"]) == FIRST + 3 and script.value(FIRST + 3, "map") == "Labs"
+    script = Script(book(filtro=False))                    # a tabela vazia
+    s = sending(script, ours("Border", team="ACME"))
+    s.send()
+    assert s.waiting == [0]
+    s.confirm([0])
+    assert not s.error and script.value(FIRST, "team") == "ACME" and script.at(FIRST, "day")["n"] == "mm/dd/yy"
+    assert script.at(FIRST, "link")["link"] == FULL["link"]
+
+
+@needs_node
+def test_a_line_begun_by_hand_gets_the_icons():
+    begun = played(when="2027-03-05", team="Five Fears", name="Border", icons=False)
+    script = Script(book(SSG, begun))
+    s = sending(script, ours())
+    s.send()
+    assert not s.error and script.value(FIRST + 1, "ban:0") == "grim"
+    assert all(script.at(FIRST + 1, col + 1).get("f") for col in BAN_COLS)
+    assert script.home["filtro"]["nl"] == 3
+
+
+@needs_node
+def test_replacing_a_ban_a_score_and_the_link():
+    script = Script(book(his(result="6x6", bans=("grim", "iq", "dok", *BANS[3:]))))
+    script.home["linhas"][FIRST - 1][NAMES["link"] - 1] = "sem link"
+    s = sending(script, ours())
+    s.send()
+    assert [x.what for _, x in s.clashes] == ["RESULT", "Ban 3 nosso (ATK)", "VOD LINK"] and not s.filled
+    s.replace(s.clashes)
+    assert (s.error, s.replaced, s.clashes) == ("", 3, [])
+    assert (script.value(FIRST, "result"), script.value(FIRST, "ban:2"), script.value(FIRST, "link")) == ("7x5", "bb", "Link")
+    assert script.at(FIRST, "link")["link"] == FULL["link"]
+
+
+def request(script, cells, novas=(), titles=None) -> dict:
+    head = script.ask(acao="ler_homepage")["cabecalho"]
+    titles = titles or {str(c[1]): head[c[1] - 1] for c in cells}
+    return script.ask(acao="gravar_homepage", titulos=titles, celulas=cells, novas=list(novas))
+
+
+@needs_node
+def test_the_script_refuses_what_is_not_its_job():
+    script = Script(book(SSG, FEARS))
+    row, d = FIRST + 2, NAMES["day"]
+    dated = [row, d, "", "2027-03-05"]
+    for cells, novas, code in (
+            ([dated, [row, NAMES["tier"], "", 2]], [row], "coluna"),                  # o Tier é dele
+            *(([dated, [row, c, "", True]], [row], "coluna") for c in CHECKS),
+            ([dated, [row, BAN_COLS[0] + 1, "", "x"]], [row], "coluna"),              # a fórmula do ícone
+            ([[row + 1, d, "", "2027-03-05"]], [row + 1], "mudou"),                   # deixaria um buraco
+            ([dated, [row + 2, d, "", "2027-03-05"]], [row, row + 2], "mudou"),
+            ([[FIRST, NAMES["atk"], "3x3", "2x4"]], [FIRST], "mudou"),                # linha dele não é nova
+            ([[row, NAMES["team"], "", "X"]], [row], "valor"),                        # sem o dia
+            ([dated, [row, NAMES["team"], "", "=1+1"]], [row], "valor"),
+            ([dated, [row, NAMES["team"], "", "x" * 61]], [row], "valor"),
+            ([dated, [row, NAMES["link"], "", "https://exemplo.com/x"]], [row], "valor"),
+            ([dated, [row, NAMES["link"], "", "Link"]], [row], "valor"),
+            ([dated], "x", "valor"),
+            ([[FIRST - 1, d, "DAY ", "2027-03-05"]], [], "linha")):
+        reply = request(script, cells, novas)
+        assert (reply["ok"], reply["erro"]) == (False, code), (cells, novas, reply)
+        assert not script.touched
+    assert script.ask(acao="gravar", titulos={}, celulas=[], novas=[FIRST])["ok"]     # (nada a gravar)
+    assert script.ask(acao="gravar", titulos={"3": "Round URL"}, celulas=[[14, 3, "", "x"]], novas=[14])["erro"] == "valor"
+
+
+@needs_node
+def test_a_copy_that_updates_itself_is_refused():
+    data = book(SSG)
+    data["abas"][2]["linhas"][TITLE_ROW - 1][0] = {"v": "", "f": '=IMPORTRANGE("x";"y")'}
+    reply = Script(data).ask(acao="ler_homepage")
+    assert reply["erro"] == "formula" and "cópia" in reply["mensagem"]
+
+
+@needs_node
+@pytest.mark.parametrize("faults", [
+    {"link": "Service Spreadsheets failed"}, {"copia": {"PASTE_FORMULA": "Service Spreadsheets failed"}},
+    {"gravacoes": {"4": "Service Spreadsheets failed"}}])
+def test_a_failure_leaves_no_half_line(faults):
+    script = Script(book(SSG, FEARS, played(when="2027-03-05", team="Five Fears", name="Border", icons=False), played()))
+    script.home["linhas"][FIRST + 2][45] = {"v": False, "regra": {"tipo": "CHECKBOX"}}   # (a livre que ele já preparou)
+    before, rules = shape(script), [script.at(FIRST + 3, c).get("regra") for c in range(1, WIDTH + 1)]
+    script.faults = faults
+    client = Oficial(URL, KEY, homepage=True, post=script)
+    home = H.Home.from_reply(client.read())
+    plans = H.plan(home, [ours(), later(ours("Labs"))])
+    cells = [(c.row, c.col, c.before, c.after) for p in plans for c in p.fills]
+    with pytest.raises(OficialError) as err:
+        client.write(titles(c for p in plans for c in p.fills), cells)
+    assert err.value.undone and not err.value.unsure, str(err.value)
+    script.faults = {}
+    assert shape(script) == before and script.home["filtro"]["nl"] == 5
+    assert [script.at(FIRST + 3, c).get("regra") for c in range(1, WIDTH + 1)] == rules
+    assert client.write(titles(c for p in plans for c in p.fills), cells) == len(cells)
+
+
+@needs_node
+def test_a_filter_that_cannot_be_redone_is_said():
+    script = Script(book(SSG), falhas={"filtro": 9})
+    s = sending(script, ours("Border", team="SHOPIFY"))
+    s.send()
+    assert not s.error and s.filled == 19 and any("filtro da Homepage" in w for w in s.warnings)
+    script = Script(book(SSG), falhas={"filtro": 1})       # falhou uma vez: o de antes volta
+    s = sending(script, ours("Border", team="SHOPIFY"))
+    s.send()
+    assert any("só até a linha" in w for w in s.warnings) and script.home["filtro"]["criterios"] == {"4": "só os 2"}
+    script = Script(book(SSG), falhas={"escolha": 1})      # só a escolha de uma coluna se perdeu
+    s = sending(script, ours("Border", team="SHOPIFY"))
+    s.send()
+    assert s.warnings == ["o filtro da Homepage perdeu a escolha da coluna Tier: escolha de novo"]
+    assert script.home["filtro"]["nl"] == 3
+    script = Script(book(SSG), falhas={"getFilter": True})     # nem deu para olhar: está tudo gravado do mesmo jeito
+    s = sending(script, ours("Border", team="SHOPIFY"))
+    s.send()
+    assert not s.error and s.filled == 19 and any("não consegui ver se o filtro" in w for w in s.warnings)
+
+
+@needs_node
+def test_a_filter_that_hides_lines():
+    script = Script(book(SSG, FEARS))
+    script.home["escondidas"] = [FIRST + 1]                # o modelo é a linha de cima dela
+    s = sending(script, ours())
+    s.send()
+    row = FIRST + 2
+    assert (s.error, s.warnings) == ("", []) and script.at(row, BAN_COLS[0] + 1)["f"] == f"=ICONE(I{row};$AZ:$AZ)"
+    script = Script(book(SSG, FEARS))
+    script.home["escondidas"] = [FIRST, FIRST + 1]         # todas: o mapa entra, e a janela diz o que faltou
+    s = sending(script, ours())
+    s.send()
+    assert not s.error and s.filled == 19 and script.value(row, "map") == "Border"
+    assert len(s.warnings) == 1 and "sem os ícones dos bans e sem as caixinhas" in s.warnings[0]
+
+
+@needs_node
+def test_someone_typing_in_the_free_line_is_not_erased():
+    script = Script(book(SSG, FEARS))
+    client = Oficial(URL, KEY, homepage=True, post=script)
+    home = H.Home.from_reply(client.read())
+    [p] = H.plan(home, [ours()])
+    script.home["linhas"][FIRST + 1][NAMES["team"] - 1] = "G2"
+    with pytest.raises(OficialError) as err:
+        client.write(titles(p.fills), [(c.row, c.col, c.before, c.after) for c in p.fills])
+    assert err.value.code == "mudou" and not script.touched
+    s = sending(script, ours())                           # o envio lê de novo e usa a linha seguinte
+    s.send()
+    assert not s.error and s.maps[0].plan.rows[0] == FIRST + 3 and script.value(FIRST + 2, "team") == "G2"
+
+
+@needs_node
+def test_nothing_typed_during_the_checks_is_erased():
+    """O que a linha nova copia é lido antes da última conferência: em qualquer hora até a primeira gravação, o que
+    outra pessoa digitar nela é visto."""
+    def write(faults=None):
+        script = Script(book(SSG, FEARS))
+        client = Oficial(URL, KEY, homepage=True, post=script)
+        [p] = H.plan(H.Home.from_reply(client.read()), [ours()])
+        script.order, script.faults = [], faults or {}
+        return script, script.ask(acao="gravar_homepage", titulos=titles(p.fills), novas=[FIRST + 2],
+                                  celulas=[[c.row, c.col, c.before, c.after] for c in p.fills])
+
+    script, reply = write()
+    assert reply["ok"]
+    before = script.order[:next(n for n, call in enumerate(script.order) if call.startswith("copyTo"))]
+    assert len(before) > 12
+    for n in range(1, len(before) + 1):
+        for name in ("team", "tier"):
+            col = NAMES[name]
+            script, reply = write({"edicao": {"antes_da": n, "aba": 2, "l": FIRST + 2, "c": col, "v": "G2"}})
+            assert not reply["ok"] and not script.touched and script.value(FIRST + 2, name) == "G2", (n, before[n - 1])
+
+
+@needs_node
+@pytest.mark.parametrize("col, value, what", [(41, True, "desmarque a caixinha"), (50, True, "desmarque a caixinha"),
+                                              (NAMES["team"], " ", "apague"), (45, "obs", "apague")])
+def test_something_loose_in_the_free_line_is_said_once(col, value, what):
+    """Não é alguém editando agora: esperar não resolve, e o aviso diz a célula."""
+    script = Script(book(SSG, FEARS))
+    script.home["linhas"][FIRST + 1][col - 1] = value
+    s = sending(script, ours())
+    s.send()
+    assert not script.touched and s.filled == 0
+    said = " ".join([s.error, *(m.refused for m in s.maps)])
+    assert f"a linha {FIRST + 2} da Homepage, a primeira livre, tem alguma coisa na célula" in said and what in said
+    assert "editando" not in said
+
+
+@needs_node
+def test_a_folder_with_an_old_line_and_new_ones():
+    """O vídeo de um mapa que já tem linha lá em cima não pode passar na frente do que é dono da 1ª linha livre."""
+    script = Script(book(SSG, FEARS, his(when="2027-03-08", bans=(), url=vod(320, "videodia008"))))
+    old = of(ours("Bank", date="2027-03-05"), "videodia005")
+    begun = of(ours(date="2027-03-08"), "videodia008")
+    new = of(later(ours("Labs", date="2027-03-08")), "videodia008")
+    s = sending(script, old, begun, new)
+    s.send()
+    assert (s.error, s.left) == ("", 0)
+    assert [script.value(FIRST + n, "map") for n in range(2, 5)] == ["Border", "Bank", "Labs"]
+
+
+@needs_node
+def test_the_maps_left_unmarked_keep_waiting():
+    """Ele marca só o segundo: o primeiro não pode ir junto, nem segurar a primeira linha livre."""
+    script = Script(book(SSG, FEARS))
+    s = sending(script, ours("Bank", team="ACME"), later(ours("Labs", team="ACME")),
+                of(ours(team="XYZ", date="2027-03-08"), "videodoxyz1"))
+    s.send()
+    assert s.waiting == [0, 1, 2]
+    s.confirm([1])
+    assert (s.error, s.waiting) == ("", [0, 2]) and script.value(FIRST + 2, "map") == "Labs"
+    s.confirm([2])
+    assert (s.error, s.waiting) == ("", [0]) and script.value(FIRST + 3, "map") == "Border"
+    s.confirm([0])
+    assert (s.error, s.waiting) == ("", []) and script.value(FIRST + 4, "map") == "Bank"
+
+
+@needs_node
+def test_undoing_a_link_puts_back_what_was_there():
+    script = Script(book(SSG, played(when="2027-03-05", team="Five Fears", name="Border", icons=False)))
+    script.home["linhas"][FIRST][NAMES["link"] - 1] = "-"
+    before = shape(script)
+    script.faults = {"gravacoes": {"2": "Service Spreadsheets failed"}}
+    reply = request(script, [[FIRST + 1, NAMES["link"], "-", link(1)], [FIRST + 1, NAMES["atk"], "", "3x3"],
+                             [FIRST + 1, NAMES["result"], "", "7x5"]])
+    assert not reply["ok"] and shape(script) == before, reply
+
+
+def test_an_old_script_says_how_to_update():
+    old = {"ok": False, "erro": "interno", "diferentes": [],
+           "mensagem": "este script é de uma versão antiga e não conhece o pedido do programa"}
+    client = Oficial(URL, KEY, homepage=True, post=lambda *_: json.dumps(old).encode())
+    with pytest.raises(OficialError, match="Nova versão") as err:
+        client.read()
+    assert err.value.code == "versao" and str(err.value) == oficial_rede.UPDATE_SCRIPT

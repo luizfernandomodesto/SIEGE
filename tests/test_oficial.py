@@ -85,7 +85,7 @@ def the_plan(sheet, *maps, **kw):
     """O plano, com o que vale para qualquer um: só enche célula vazia, só nas colunas permitidas, nada
     repetido; gravado, o envio repetido não tem nada a preencher; trocadas as sobreposições, nada sobra."""
     plans = O.plan(sheet, list(maps), **kw)
-    allowed = {"Team Name", "Round URL", "Tier", "Map", "Bomb", "Side", "W OR L", "Date", "OPK OR OPD", "Nome"} | {
+    allowed = {"Team Name", "Round URL", "Map", "Bomb", "Side", "W OR L", "Date", "OPK OR OPD", "Nome"} | {
         f"{w} {t}" for w in O.PLAYERS for t in ("Kills", "Died", "Objetive", "Objetivo")}
     after, seen = sheet, set()
     for p in plans:
@@ -120,6 +120,12 @@ def test_columns_are_found_by_the_title_in_any_order():
         (r, c.lower()): v for (r, c), v in written(other.fills).items()}
     # o script confere o título da coluna de cada célula: vai o que está na planilha
     assert O.titles(plain.fills)[COL["OPK OR \nOPD"] + 1] == "OPK OR \nOPD"
+
+
+def test_the_tier_column_may_go_away():
+    data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS))
+    sheet = O.Sheet.from_reply(dict(data, cabecalho=[h if h != "Tier" else "Nível" for h in HEADER]))
+    assert O.plan(sheet, [map_out("Lair", "SHOPIFY")])[0].kind == "novo"
 
 
 def test_a_column_that_changed_its_title_stops_everything():
@@ -172,12 +178,11 @@ def test_half_filled_block_gets_only_what_is_blank():
     assert written(p.fills) == wanted | {(22, "Spiritz Objetivo"): True}
 
 
-def test_team_date_map_and_tier_only_complete_the_block():
+def test_team_date_and_map_only_complete_the_block_and_the_tier_is_his():
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 2, WLS, {
         3: {"Team Name": "", "Tier": ""}, 4: {"Date": "", "Map": ""}, 5: {"Tier": 9}}))
     p = the_plan(sheet, map_out(url="", op=None, kills=None, obj=None, bomb=""))
-    assert written(p.fills) == {(4, "Team Name"): "Five Fears", (4, "Tier"): 2, (5, "Date"): "2027-03-05",
-                                (5, "Map"): "Border"}
+    assert written(p.fills) == {(4, "Team Name"): "Five Fears", (5, "Date"): "2027-03-05", (5, "Map"): "Border"}
     assert not p.clashes and not p.confirm
 
 
@@ -370,11 +375,11 @@ def test_not_played_lines_do_not_hide_the_block_and_are_one_clash():
     assert (x.round, x.what, x.sheet) == (10, "Round inteiro", "Not Played")
     assert x.program == "L; Defesa; OPK Gomez; Atom 2, GMZ 1"
     assert written(x.cells) == {
-        (11, "Tier"): 1, (11, "Map"): "Border", (11, "Date"): "2027-03-05", (11, "Bomb"): BOMB,
+        (11, "Map"): "Border", (11, "Date"): "2027-03-05", (11, "Bomb"): BOMB,
         (11, "Side"): "Defesa", (11, "W OR L"): "L",
         (11, "OPK OR OPD"): "OPK", (11, "Nome"): "Gomez", (11, "Round URL"): link(10), (11, "Atom Kills"): 2,
         (11, "GMZ Kills"): 1, (11, "Kason Died"): True, (11, "Atom Objetive"): True}
-    assert "o Strat fica como está" in x.note
+    assert "o Strat e o Tier ficam como estão" in x.note
     assert not {r for r, _ in written(p.fills)} & {11, 12, 13}
 
 
@@ -410,7 +415,7 @@ def test_reserved_blocks_without_the_map_are_used_in_order():
         ("reservado", (14, 25), ""), ("existente", (2, 13), ""), ("reservado", (26, 37), ""), ("novo", (62, 73), "")]
     fills = written(club.fills)
     assert all(fills[r, "Map"] == "Club" for r in range(26, 38))
-    assert not {"Team Name", "Tier", "Date"} & {t for _, t in fills}
+    assert not {"Team Name", "Date"} & {t for _, t in fills}
     assert written(villa.fills)[62, "Team Name"] == "Cloud9"
 
 
@@ -422,19 +427,16 @@ def test_reserved_block_with_the_links_of_another_map():
     assert (p.kind, p.rows, p.confirm, p.clashes) == ("reservado", (14, 25), "", [])
 
 
-def test_new_block_goes_after_the_last_line_with_the_spelling_and_tier_of_the_sheet():
+def test_new_block_goes_after_the_last_line_with_the_spelling_of_the_sheet():
     sheet = sheet_of(block("WildCard", "2027-01-05", "Bank", 2, WLS), block("Wildcard", "2027-02-05", "Bank", 3, WLS),
                      block("Shopify", "2027-03-01", "Kafe", 1, WLS))
     p = the_plan(sheet, map_out("Nighthaven Labs", "WILDCARD", results=WLS[:8]))
     assert (p.kind, p.rows, p.confirm, p.label) == ("novo", (38, 49), "", "Wildcard 03/05 Labs")
     fills = written(p.fills)
     for row in range(38, 50):                            # a chave vai nas 12 linhas, mesmo com 8 rounds lidos
-        assert [fills[row, t] for t in ("Team Name", "Tier", "Map", "Date")] == ["Wildcard", 3, "Labs", "2027-03-05"]
+        assert [fills[row, t] for t in ("Team Name", "Map", "Date")] == ["Wildcard", "Labs", "2027-03-05"]
     assert (45, "W OR L") in fills and (46, "W OR L") not in fills
-    assert p.notes == ["o programa não tem os rounds 9 a 12"]
-    # partida antiga: o Tier que o time tinha perto daquele dia
-    old = the_plan(sheet, map_out("Labs", "WILDCARD", "2027-01-08"))
-    assert written(old.fills)[38, "Tier"] == 2
+    assert p.notes == ["o programa não tem os rounds 9 a 12"]        # (o Tier fica em branco, sem aviso: é dele)
 
 
 def test_new_blocks_go_in_the_order_of_the_day():
@@ -472,7 +474,6 @@ def test_new_team_and_map_out_of_the_list_ask_first():
     sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS))
     team, place = the_plan(sheet, map_out("Bank", "=ACME +GAMING"), map_out("Oregon", "SHOPIFY", video="outra"))
     assert team.confirm == 'o time "ACME +GAMING" nunca apareceu na planilha, e é com esse nome que ele entra'
-    assert any("Tier em branco" in n for n in team.notes)
     assert written(team.fills)[team.rows[0], "Team Name"] == "ACME +GAMING"         # nunca começa como fórmula
     assert 'o mapa "Oregon" não está na lista' in place.confirm
 

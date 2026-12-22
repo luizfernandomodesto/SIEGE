@@ -130,7 +130,7 @@ def test_read_gives_typed_values_and_the_day_of_the_sheet(sheet_zone, script_zon
     lines[4][COL["Ban 1 Nosso"] - 1] = {"v": "x", "f": "=ARRAYFORMULA(1)"}
     lines[0][COL["Tier"] - 1] = {"v": "Tier", "f": '={"Tier";1}'}
     reply = Google(book, script_zone).ask(acao="ler")
-    assert reply["ok"] and reply["versao"] == 1 and reply["aba"] == "Dados das Taticas" and reply["primeira"] == 2
+    assert reply["ok"] and reply["versao"] == 2 and reply["aba"] == "Dados das Taticas" and reply["primeira"] == 2
     assert reply["cabecalho"] == HEAD
     assert reply["maximo"] == 49 and len(reply["linhas"]) == 48     # menos que 360 linhas a mais: vai até o fim da aba
     first = reply["linhas"][0]
@@ -194,7 +194,7 @@ def new_block(first: int) -> list:
     cells = []
     for i in range(12):
         line = first + i
-        cells += [[line, COL["Team Name"], "", "Time Ã"], [line, COL["Map"], "", "Villa"], [line, COL["Tier"], "", 2],
+        cells += [[line, COL["Team Name"], "", "Time Ã"], [line, COL["Map"], "", "Villa"],
                   [line, COL["Date"], "", "2026-11-05"], [line, COL["W OR L"], "", "WL"[i % 2]],
                   [line, COL["Round URL"], "", f"https://www.youtube.com/watch?v=abcdefghijk&t={i * 200}s"],
                   [line, COL["AtomDied"], False, bool(i % 3)], [line, COL["KasonObjetivo"], False, i == 4]]
@@ -274,7 +274,7 @@ def test_replaced_date_in_a_text_column():
 @needs_node
 def test_columns_have_to_be_allowed_and_in_the_same_place():
     google = Google(sheet())
-    for title in ("Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "AtomOP", ""):
+    for title in ("Strat", "Tier", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "AtomOP", ""):
         reply = google.write([[14, 3, "", "x"], [14, COL[title], "", "x"]])
         assert reply["erro"] == "coluna", title
         assert reply["diferentes"] == [[14, COL[title], ""]]
@@ -311,8 +311,8 @@ def test_rows_formulas_and_repeated_cells_are_refused():
     # ARRAYFORMULA na linha 2 (ou no título) enche a coluna: as células de baixo não têm fórmula, mas não são livres
     for top in (0, 1):
         book = sheet()
-        book["abas"][1]["linhas"][top][COL["Tier"] - 1] = {"v": "Tier" if not top else 1, "f": "=ARRAYFORMULA(1)"}
-        assert Google(book).write([[14, COL["Tier"], "", 2]])["erro"] == "formula"
+        book["abas"][1]["linhas"][top][COL["Bomb"] - 1] = {"v": "Bomb" if not top else 1, "f": "=ARRAYFORMULA(1)"}
+        assert Google(book).write([[14, COL["Bomb"], "", "2F CEO"]])["erro"] == "formula"
 
 
 @needs_node
@@ -422,7 +422,7 @@ def test_one_write_at_a_time():
 def test_two_thousand_cells_in_few_calls():
     google = Google(sheet(blank=20))
     cells = [c for b in range(19) for c in new_block(14 + 12 * b)]
-    assert len(cells) > 1900
+    assert len(cells) > 1700
     start = time.monotonic()
     assert google.write(cells)["gravadas"] == len(cells)
     assert time.monotonic() - start < 30
