@@ -2882,7 +2882,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 elif not reborn and any(copy):
                     reborn = True
                 if not reborn and g and (_lagged(g, done.get(who, ()), by_tile, keyof, (kind, who))
-                                         or _held(g, done.get(who, ()), by_tile, keyof)):
+                                         or _held(g, done.get(who, ()), by_tile, keyof)
+                                         or _regridded(g, done.get(who, ()), by_tile)):
                     reborn = True
             tiles: dict[int, list[Line]] = {}
             for ln, _ in g:
@@ -3195,6 +3196,31 @@ def _lagged(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: tup
         before = any(b_h - LAG_MAX_S <= o.birth < b_g - LINE_GAP_S and keyof.get(id(o)) == key
                      for tile in tiles_g for o in by_tile.get(tile, ()))
         if watching and not before and quiet(tiles_h, b_g, h):
+            return True
+    return False
+
+
+REGRID_S = 10.0         # a grade de antes e a de depois da troca: as telas com linha a até isto da kill
+
+
+def _regridded(g: list, done, by_tile: dict[int, list[Line]]) -> bool:
+    """O grupo ``g`` (linhas, nota) é a linha de uma kill já aceita do mesmo jogador (``done``) que estava no feed quando a
+    grade trocou de tamanho (a lista de canais do Discord aberta ou fechada no meio do round): as telas da grade nova são
+    outras e a linha nasce de novo nelas. A grade trocou se nenhuma tela com linha de REGRID_S antes da kill aceita até o
+    fim dela tem linha do nascimento do grupo até REGRID_S depois. E as duas juntas não passam da vida de uma linha
+    (REBORN_LIFE): a de uma 2ª kill duraria os 5 s dela depois da troca.
+
+    Desde que a grade pequena é lida (MIN_TILE_W, 0.17.49): antes só a normal contava a kill."""
+    lines_g = [ln for ln, _ in g]
+    b_g = min(ln.birth for ln in lines_g)
+    end_g = max(_last_seen(ln) for ln in lines_g)
+
+    def seen(lo: float, hi: float) -> set[int]:
+        return {tile for tile, lns in by_tile.items() if any(o.birth <= hi and _last_seen(o) >= lo for o in lns)}
+    for h in done:
+        b_h, end_h = min(ln.birth for ln in h), max(_last_seen(ln) for ln in h)
+        if (b_h < b_g <= b_h + REBORN_WINDOW_S and end_h < b_g and end_g - b_h <= REBORN_LIFE / FPS
+                and not seen(b_h - REGRID_S, end_h) & seen(b_g, b_g + REGRID_S)):
             return True
     return False
 
@@ -4943,17 +4969,36 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
 
     run(maps)
     if not single:
-        _from_redone(maps, run, presence)
+        _from_redone(maps, lines_, run, presence)
 
 
-def _from_redone(maps, run, presence: list | None = None) -> None:
+# O original só dá lugar ao refeito se o feed dele foi lido na ação inteira: linhas nascidas em REDONE_TILES telas ou
+# mais em cada pedaço de REDONE_STEP_S, do banner até o fim da preparação (QUIET_S). Sem isso (tela cheia, telas
+# pequenas, trecho sem leitura), "nenhum duelo" pode ser só falta de leitura, e as kills do refeito não são as do round
+REDONE_TILES = 2
+REDONE_STEP_S = 30.0
+REDONE_END_S = 12.0      # e, no fim do round, também nestes últimos segundos (as mensagens de quem saiu)
+
+
+def _action_read(lines_, lo: float, t_end: float) -> bool:
+    """O feed foi lido na ação inteira do round que vai de ``lo`` (o fim do anterior) ao banner em ``t_end``?"""
+    begin, hi = lo + QUIET_S, t_end
+    spans = [(t_end - REDONE_END_S, t_end)]
+    while not spans[1:] or hi > begin:
+        spans.append((max(hi - REDONE_STEP_S, begin) - 5.0, hi))    # (a ação que mal começou: o fim da preparação também)
+        hi -= REDONE_STEP_S
+    return all(len({ln.tile for ln in lines_ if a <= ln.birth <= b + 1.0}) >= REDONE_TILES for a, b in spans)
+
+
+def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     """O round que acabou sem duelo nenhum nosso (nem kill, nem morte, nem Objetivo) e foi refeito no jogo recriado
     (``_redone_rounds``): as kills, as mortes, o primeiro duelo e o Objetivo são os do refeito, decididos (``run``) como
     se o banner dele fosse o do round. O W/L continua o do original (os dois são iguais).
 
     5F 5/25 Fortress round 7: os 5 adversários saíram do jogo ("X has left the game", de 1580 a 1584 s) e o "WON ROUND 7"
     de 1585 s é o da saída deles. O lobby veio em 1626 s, e o round foi jogado de novo no jogo novo (banner em 1902 s):
-    o duelo do round é o de lá. O round que teve kill ou morte nossa foi jogado, e fica como está.
+    o duelo do round é o de lá. O round que teve kill ou morte nossa foi jogado, e fica como está; o que ficou vazio por
+    falta de leitura (``_action_read``) também.
 
     Só quando a passada do feed leu o trecho do refeito (``presence``): as leituras de antes da 0.17.49 pulavam esse trecho
     e só têm as linhas que ainda estavam na tela depois do banner dele, as últimas do round. No mesmo 5F 5/25, lido na
@@ -4965,8 +5010,13 @@ def _from_redone(maps, run, presence: list | None = None) -> None:
         start, end = max(old.t_end, new.t_start - ROUND1_MAX_S) + QUIET_S, new.t_start
         return 2 * sum(b - a for a, b in _unread(presence, {int(t) for t, *_ in presence or ()}, start, end)) <= end - start
 
-    todo = [(n, i, k) for n, i, k in _redone_rounds(maps) if empty(maps[n].rounds[i].kills)
-            and was_read(maps[n].rounds[i], maps[n].discarded[k])]
+    begin = {id(ev): lo for ev, lo, _ in round_windows(maps)}
+    todo = []
+    for n, i, k in _redone_rounds(maps):
+        ev = maps[n].rounds[i]
+        if (empty(ev.kills) and id(ev) in begin and _action_read(lines_, begin[id(ev)], ev.t_start)
+                and was_read(ev, maps[n].discarded[k])):
+            todo.append((n, i, k))
     if not todo:
         return
     other = scratch_maps(maps)

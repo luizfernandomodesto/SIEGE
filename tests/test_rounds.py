@@ -1769,7 +1769,7 @@ def test_the_last_round_that_nobody_played_does_not_count():
     assert gone.round_no == 12 and "round 12 não jogado" in gone.notes[0]
 
 
-@pytest.mark.parametrize("gap", [105.5, 116.0, 250.0])
+@pytest.mark.parametrize("gap", [98.0, 105.5, 116.0, 250.0])
 def test_the_short_last_round_that_was_played_counts(gap):
     """O round jogado mais curto das lives de treino levou 116 s (HKM 10/13 Border round 3); o que o adversário largou já
     na ação, 105,5 s (5F 5/7 Fortress round 8, com o Spiritz morto)."""
@@ -1786,3 +1786,16 @@ def test_the_round_given_in_the_preparation_counts_when_the_match_went_on():
                 for tile in range(3)), [])
     (m,) = build_rounds(dets, [], max_rounds=12)
     assert m.letters == pattern and not m.discarded
+
+
+@pytest.mark.parametrize("result", ["W", "L"])
+def test_a_false_last_banner_in_the_preparation_does_not_erase_the_round_played_after(result):
+    """Um "ROUND 12" lido na hora em que a ação começaria (vídeo assistido, tela errada) e o de verdade quase dois minutos
+    depois: o segundo sai como repetido, e tirar o primeiro deixava a partida com 11 rounds. Fica como sempre."""
+    times = [300.0 + 230 * n for n in range(11)]
+    pattern = "WLWLWLWLWLW"
+    banners = [(t, n, res) for n, (t, res) in enumerate(zip(times, pattern), start=1)]
+    banners += [(times[-1] + 90.0, 12, "W"), (times[-1] + 200.0, 12, result)]
+    dets = sum((_banner(t, n, res, tile=tile) for t, n, res in banners for tile in range(3)), [])
+    (m,) = build_rounds(dets, [], max_rounds=12, lobbies=[times[-1] + 260.0])
+    assert m.letters == pattern + "W"

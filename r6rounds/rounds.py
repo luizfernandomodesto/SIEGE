@@ -1429,15 +1429,18 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
 # 90 s (banner, placar, escolha dos operadores e preparação). O adversário saiu do jogo na preparação do round 12, e o
 # jogo deu o round no segundo em que a ação começou, 90,3 s depois do banner do round 11. Nos 3423 rounds das lives de
 # treino só outro acabou assim (SSG 8/30 Villa round 7, 90,0 s, refeito no remake); o round jogado mais curto levou
-# 116 s, e o que o adversário largou já na ação, 105,5 s (5F 5/7 Fortress round 8, com uma morte nossa). Menos que
-# UNPLAYED_S[0] não é essa espera (banner de vídeo assistido e afins, que têm as suas regras).
-UNPLAYED_S = (80.0, 100.0)
+# 116 s, e o que o adversário largou já na ação, 105,5 s (5F 5/7 Fortress round 8, com uma morte nossa). Passando de
+# UNPLAYED_S[1] já houve uns segundos de ação (cabe uma kill): conta. Menos que UNPLAYED_S[0] não é essa espera (banner
+# de vídeo assistido e afins, que têm as suas regras). O banner do round anterior não engana a conta: a tela do round
+# seguinte vem de 7 a 13 s depois dele em 99% dos rounds, então ele nunca é lido mais que ~4 s atrasado.
+UNPLAYED_S = (84.0, 96.0)
 
 
 def _drop_unplayed_last(match: MatchMap) -> None:
     """O último round do mapa com o banner na hora em que a ação começaria (``UNPLAYED_S`` depois do banner do round
     anterior): ninguém jogou, o outro time saiu na preparação e ninguém recriou a partida. Não conta: vai para os
-    descartados. Se o mapa seguiu (o round foi refeito, ou há outro depois), o round fica."""
+    descartados. Se o mapa seguiu (o round foi refeito, há outro depois, ou o banner do mesmo round veio de novo, e o
+    primeiro é que era falso), o round fica."""
     if len(match.rounds) < 2:
         return
     before, last = match.rounds[-2:]
@@ -1445,8 +1448,9 @@ def _drop_unplayed_last(match: MatchMap) -> None:
         return
     if not UNPLAYED_S[0] <= last.t_start - before.t_start <= UNPLAYED_S[1]:
         return
-    if any(ev.redone == last.round_no for ev in match.discarded):
-        return
+    if any(ev.redone == last.round_no or ev.round_no == last.round_no and ev.t_start > last.t_start
+           for ev in match.discarded):
+        return                           # refeito, ou outro banner do mesmo round depois: a partida não acabou ali
     match.rounds.pop()
     last.notes.insert(0, f"descartado: round {last.round_no} não jogado, a partida acabou na preparação dele (o "
                          f"banner veio {last.t_start - before.t_start:.0f} s depois do anterior, na hora em que a ação "

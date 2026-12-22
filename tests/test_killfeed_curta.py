@@ -417,12 +417,13 @@ def test_the_hole_that_can_not_be_split_stays_unread(case):
 # --- o último round antes do remake, refeito no jogo novo ---
 
 
-def _redone(lines_, *, original="W", again="W", redone=2, decide=True):
+def _redone(lines_, *, original="W", again="W", redone=2, decide=True, action=55.0):
     """Round 1 em 300; round 2 em 430 (acabou com o outro time saindo do jogo) refeito no jogo novo em 760; round 3 em 1000."""
     def ev(t, n, result):
         return RoundEvent(t_start=t, t_end=t + 3.0, round_no=n, result=result, how="", confidence=1.0)
 
-    match = MatchMap(1, [ev(300.0, 1, "W"), ev(430.0, 2, original), ev(1000.0, 3, "L")], name="Fortress")
+    first = 430.0 - KF.QUIET_S - action
+    match = MatchMap(1, [ev(first, 1, "W"), ev(430.0, 2, original), ev(1000.0, 3, "L")], name="Fortress")
     new = ev(760.0, 1, again)
     new.redone = redone
     match.discarded = [new]
@@ -431,8 +432,10 @@ def _redone(lines_, *, original="W", again="W", redone=2, decide=True):
     return match
 
 
-def _redone_lines():
-    out = [_line(tile, 700.0, kill={"Atom": 0.90}) for tile in range(3)]
+def _redone_lines(original=(385.0, 410.0, 425.0)):
+    # o original lido: as linhas do outro time saindo do jogo, sem ninguém nosso
+    out = [_line(tile, t) for t in original for tile in range(3)]
+    out += [_line(tile, 700.0, kill={"Atom": 0.90}) for tile in range(3)]
     out += [_line(tile, 730.0, victim={"GMZ": 0.90}) for tile in range(3)]
     return out + [_line(tile, 930.0, victim={"Kason": 0.90}) for tile in range(3)]
 
@@ -488,9 +491,21 @@ def test_the_round_played_before_the_remake_keeps_its_own_kills(case):
     elif case == "não é o último de antes do remake":
         args = {"redone": None}
     else:
-        lines_ = lines_[6:]
+        lines_ = [ln for ln in lines_ if not 600.0 < ln.birth < 760.0]
     rk = _redone(lines_, **args).rounds[1].kills
     assert rk.redone is None and not rk.kills and rk.died == ({"Spiritz"} if case == "jogado" else set())
+
+
+@pytest.mark.parametrize("original, tiles", [((), 3), ((425.0,), 1), ((409.0,), 3), ((425.0,), 3), ((340.0, 380.0, 409.0), 3)])
+def test_the_original_without_feed_read_does_not_take_the_kills_of_the_round_played_again(original, tiles):
+    """O original "sem duelo" só porque o feed dele não foi lido (tela cheia, telas pequenas, trecho sem leitura): as kills
+    do refeito são de outro jogo, e ele fica vazio como sempre. A ação lida só no fim ou só no começo também não prova."""
+    lines_ = [ln for ln in _redone_lines(original) if ln.birth > 600.0 or ln.tile < tiles]
+    match = _redone(lines_, action=100.0)
+    rk = match.rounds[1].kills
+    assert rk.redone is None and not rk.kills and not rk.died and rk.opening is None
+    # com a ação inteira lida, vale o refeito
+    assert _redone(_redone_lines((340.0, 380.0, 409.0, 425.0)), action=100.0).rounds[1].kills.kills == {"Atom": 1}
 
 
 def test_the_round_played_again_is_read_from_the_video():
@@ -632,3 +647,28 @@ def test_the_grid_tail_stops_at_the_end_of_the_video_and_at_the_next_segment(mon
 def test_a_single_screen_keeps_its_own_tail(monkeypatch):
     search = _search(monkeypatch, [(0, 0, 1920, 1080)], tail_s=2.0, grid_tail_s=KF.GRID_TAIL_S)
     assert max(t for t, _ in search._frames([(50.0, 101.0)], 0)) < 103.0
+
+
+# --- a grade troca de tamanho com a linha da kill na tela ---
+
+
+def _regrid_round(kill_lines):
+    """Telas 10 a 14: a grade pequena (a lista de canais do Discord aberta); 0 a 4: a normal, de 203 s em diante."""
+    before = [_line(tile, 190.0, n=4, kill={"GMZ": 0.90}) for tile in range(10, 13)]
+    return _round(_background() + _background(range(10, 15)) + before + kill_lines, result="L").kills
+
+
+@pytest.mark.parametrize("gap", [0.5, 1.0, 2.0])
+def test_the_line_on_the_screen_when_the_grid_changes_size_is_one_kill(gap):
+    """Desde que a grade pequena é lida (0.17.49), a kill com a linha no feed na hora em que a lista de canais fecha (ou
+    abre) nascia de novo nas telas da outra grade e contava duas vezes (em 18 de 64 trocas simuladas com as leituras reais
+    do Lair do LIQUID 11/3 nos dois tamanhos). Com a pequena sem ler, só a normal contava."""
+    small = [_line(tile, 200.0, n=6, kill={"Atom": 0.90}) for tile in range(10, 13)]
+    again = [_line(tile, 202.5 + gap, n=int(6 - 2 * gap), kill={"Atom": 0.90}) for tile in range(5)]
+    assert _regrid_round(small + again) == {"GMZ": 1, "Atom": 1}
+    # a linha que vive os 5 s dela na grade nova é outra kill
+    second = [_line(tile, 202.5 + gap, n=11, kill={"Atom": 0.90}) for tile in range(5)]
+    assert _regrid_round(small + second) == {"GMZ": 1, "Atom": 2}
+    # e com uma tela que segue nas duas, a grade não trocou: fica como sempre
+    same = [_line(12, 206.0, victim={"Kason": 0.90})]
+    assert _regrid_round(small + again + same)["Atom"] == 2
