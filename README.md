@@ -295,6 +295,15 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    A que reaparece antes disso é a mesma (uma mensagem do jogo passou na frente, a tela
    piscou); a que nasce quando a anterior já viveu inteira é outra kill. **Mais de 5 kills
    (desde a 0.17.48):** o round que passa de 5 perde as kills com menos provas, até caber.
+   Desde a 0.17.49 isso é uma trava no fim de todos os caminhos (grade, tela única, TAB, envio
+   para a oficial): nenhum round sai com mais de 5 kills nossas, e o que perdeu uma leva aviso.
+   **Quem sai no último round (desde a 0.17.49):** no último round do mapa, quem estava vivo e
+   saiu continua vivo; nos outros conta como morto. **Mortes deles sem kill nossa (desde a
+   0.17.49, `r6rounds/feeddeles.py`):** fogo amigo, queda ou explosivo do outro time é achado
+   no feed, entra na conta do round e o aviso diz a hora. **Round refeito no remake (desde a
+   0.17.49):** o que acabou sem duelo porque o outro time saiu usa as kills do refeito.
+   **Grade que muda de tamanho (desde a 0.17.49):** as telas pequenas (até uns 450 px) também
+   são lidas, e a kill que está na tela na hora da troca conta uma vez só.
    **Bomb (desde a 0.17.48):** na defesa, a faixa embaixo dos cards da escolha de operador
    (vale a última escolha do time, vista em 2 leituras); no ataque, o aviso que aparece no
    meio de todas as telas quando alguém do time acha a bomb. O nome é comparado com os das 4

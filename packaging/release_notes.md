@@ -1,5 +1,18 @@
 ## Novidades nesta versão
 
+- **Nenhum round passa de 5 kills nossas.** É uma trava no fim de todos os caminhos: se a leitura der 6, sai a mais fraca e o round ganha um aviso. No envio para a oficial também: pasta antiga com mais de 5 não manda as kills nem as mortes daquele round.
+- **Quem sai da partida conta como morto**, menos no último round: ali, quem estava vivo e saiu fica vivo (regra do analista). O último round do mapa agora é lido até o fim.
+- **Grade pequena.** Com a lista de canais do Discord aberta, as telas ficam com uns 500 px, e o kill feed inteiro era pulado (CAG 11/4 Villa r9 e r10, FearX 11/3 Chalet r4). Agora é lido.
+- **Mortes deles sem kill nossa.** Fogo amigo, queda ou explosivo do outro time: o programa acha a linha no feed e avisa a hora, em vez de dizer "falta 1 kill". Se foi na abertura, o round vai para a planilha dos TKs deles.
+- **Tela única.** Linha emendada com duas kills, o TAB aberto no começo do round e as fotos da barra de cima (os 10 ícones) para o primeiro duelo que veio antes da primeira linha do feed.
+- **Bans na sala recriada.** Quando a partida é recriada no meio do mapa, vale a ordem dos bans do jogo novo, como na sua planilha. E os ícones são comparados também com 141 fotos tiradas das próprias lives.
+- **Último round que não foi jogado** (o outro time saiu na preparação) não entra no placar: SR 8/31 Fortress volta a 4x7.
+- **Round refeito no remake:** se o original acabou sem duelo porque o outro time saiu, as kills são as do refeito.
+- **Caixa-preta.** Cada live guarda pedaços pequenos do vídeo dos momentos que importam (uns 20 MB), em `<conjunto>/caixa_preta`, fora das subpastas de 4. Serve para consertar um erro depois sem rodar a live de novo. Não precisa mandar, só se eu pedir.
+@@MEDIDAS@@
+
+### Versão 0.17.48
+
 - **Botão "Enviar para a oficial".** Em cada vídeo pronto, e "Enviar uma pasta para a oficial" embaixo da planilha geral. O que está vazio na aba "Dados das Taticas" é preenchido sozinho, na coluna e na linha certas. Mapa que ainda não está lá entra no espaço reservado do dia ou no primeiro bloco livre.
 - O que já tem outra coisa aparece numa lista, com o que está na planilha e o que o programa leu, e só troca o que você marcar.
 - Na primeira vez são uns 5 minutos para ligar com a planilha (a janela mostra os passos). Ela continua privada: quem escreve é um script do Google na sua conta, que só responde ao seu programa. O teste do final só lê.
