@@ -277,6 +277,20 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    ícone (0,50 com 0,25 de folga, 3 telas) troca de nome; a linha fora de eventos antes do
    1º evento, com a vítima ausente pela rede (0,40, 2 telas, vista 5 vezes, sem quem matou
    nosso), ordena o 1º duelo.
+   **O feed é igual em todas as telas (desde a 0.17.48):** a rede passa a ler as linhas de
+   todas as telas, e a mesma linha vista em outra tela confirma ou corrige. O nome em que os
+   moldes têm pouca folga (0,15) vira o da rede quando a linha nítida de outra tela diz o
+   mesmo; a tela borrada que lê o papel trocado (quem matou no lugar da vítima) perde para
+   duas nítidas; a linha que só uma tela leu conta quando a rede tem certeza dos dois papéis
+   (0,85 e 0,75) e não conta quando 3 telas olhando o feed não viram linha nova nenhuma. A
+   linha que uma tela perde e acha de novo some junto com a velha das outras: é a mesma.
+   **Fim do round (desde a 0.17.48):** a kill com linha nova em 3 telas até 1,5 s depois do
+   banner conta, e a última do round que o feed mostra só por 1 s conta quando os moldes e a
+   rede leem os dois quem matou. **Round sem banner (desde a 0.17.48):** o trecho entre dois
+   banners é lido inteiro, e o round escondido acaba 10 s antes da tela de abertura do
+   seguinte (ou na maior pausa do feed, de 80 s ou mais, quando ela não foi lida). **Quem sai
+   do jogo (desde a 0.17.48):** "X has left the game" com o round valendo conta como morte do
+   X, e nunca como 1º duelo.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
