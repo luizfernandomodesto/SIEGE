@@ -90,6 +90,19 @@ def test_unreadable_number_is_inferred():
     assert [ev.round_no for ev in maps[0].rounds] == [1, 2, 3, 4]
 
 
+def test_text_without_number_right_after_a_round_is_not_the_next_round():
+    """Packer 6/1, Consulate round 6: um texto sem número, 42 s depois do banner do round 5 (um round não cabe aí),
+    ficava com o lugar do banner de verdade do round 6, lido em 3 telas 3 minutos depois."""
+    dets = _video("WLWLLWW")
+    fake = _banner(30 + 4 * ROUND_S + 42, None, WIN, frames=1, tile=6)
+    ev = build_rounds(dets + fake)[0].rounds[5]
+    assert ev.round_no == 6 and ev.t_start == 30 + 5 * ROUND_S
+    # sem outro banner para o round 6, o texto continua valendo por ele
+    rest = [d for d in dets if d.reading.round_no != 6]
+    ev = build_rounds(rest + fake)[0].rounds[5]
+    assert ev.round_no == 6 and ev.t_start == 30 + 4 * ROUND_S + 42
+
+
 def test_color_fallback_uses_the_same_tiles_colors():
     dets = _video("WLWL")  # brilho 190 nas vitórias, 25 nas derrotas
     # rounds sem WON/LOST nem motivo legíveis

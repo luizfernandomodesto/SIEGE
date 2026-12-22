@@ -660,6 +660,12 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12,
         if n is None and expected > max_rounds:
             maps.append(current)
             current, prev_no, expected = [], 0, 1
+        if (n is None and current and next_known(i) == expected
+                and ev.t_start - current[-1].t_end < LIVE_ROUND_MIN_GAP_S):
+            # Sem número, a menos de 1 minuto do round anterior (um round não cabe aí: só a preparação dura isso),
+            # e o round que falta vem depois, com o número lido: não é um round (Packer 6/1, Consulate round 6: um
+            # texto lido 42 s depois do round 5 ficava com o lugar do banner de verdade, 3 minutos depois).
+            continue
         if n is None:
             ev.round_no = expected
             ev.notes.append("número do round inferido pela sequência")

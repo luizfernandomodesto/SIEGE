@@ -393,6 +393,26 @@ def test_opening_duel_is_the_first_line_of_the_round():
     assert KF.RoundKills().opening is None
 
 
+def _row_event(kind, who, rows):
+    """Um evento com uma linha por tela: ``rows`` = {tela: [(hora, fileira), ...]}."""
+    lines_ = [KF.Line(t, obs[0][0], len(obs), [KF.Obs(tt, pos, [], (0.0, False, 0.0, False)) for tt, pos in obs])
+              for t, obs in rows.items()]
+    order = {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in lines_}
+    return KF.FeedEvent(min(ln.birth for ln in lines_), kind, who, 1, len(lines_), order, lines=tuple(lines_))
+
+
+def test_the_upper_row_is_the_older_line():
+    """(0.17.48) A linha nova entra sempre embaixo: a morte do Kason, na 2ª fileira, é mais velha que a kill do GMZ
+    embaixo dela, mesmo achada meio segundo depois na tela 8 (Tryout 5/6 G2 Bank round 6)."""
+    kill = _row_event("kill", "GMZ", {8: [(100.5, 0), (101.0, 0)], 9: [(100.5, 0), (101.0, 0)], 10: [(100.0, 0)]})
+    death = _row_event("morte", "Kason", {8: [(101.0, 1), (101.5, 1)], 9: [(100.5, 1), (101.0, 1)]})
+    assert KF._came_first(death, kill) is True and KF._came_first(kill, death) is False
+    assert KF.RoundKills({"GMZ": 1}, {"Kason"}, [kill, death]).opening == ("Kason", "OPD")
+    # sem quadro em comum, vale a que nasceu antes
+    late = _row_event("morte", "Kason", {8: [(103.0, 0)], 9: [(103.0, 0)]})
+    assert KF._came_first(kill, late) is True
+
+
 def test_a_line_coming_back_right_after_the_banner_is_not_the_next_round():
     """Liquid 03/11, round 10: a morte do GMZ e do Hotancold no fim do round 9 reapareceu
     3 s depois do banner. Nos QUIET_S segundos depois do fim de um round ninguém morre (escolha

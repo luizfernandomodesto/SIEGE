@@ -203,9 +203,10 @@ def test_the_owner_of_the_last_tile_by_elimination():
 
 def test_the_icons_give_the_first_duel_when_the_feed_line_came_late():
     """O 1º duelo pelos ícones: a 1ª morte do round (deles, em 300) veio antes da 1ª linha do feed (a morte do
-    Kason em 301,5), sem morte nossa a menos de 1 s: OPK de quem tem a kill no feed a até 3 s (o Atom, 302,5; a
-    linha dele demorou a ser lida). Nas 4 lives da icones_parte_1 (parte 1), 8 rounds, os 8 como no gabarito."""
-    feed = [_feed(k, 301.5, victim="Kason") for k in range(3)] + [_feed(k, 302.5, killer="Atom") for k in range(3)]
+    Kason em 301,0), sem morte nossa a menos de 1 s: OPK de quem tem a kill no feed a até 3 s (o Atom, 303,0; a
+    linha dele demorou a ser lida, e nenhuma tela mostra as duas). Nas 4 lives da icones_parte_1 (parte 1), 8
+    rounds, os 8 como no gabarito."""
+    feed = [_feed(k, 301.0, victim="Kason") for k in range(3)] + [_feed(k, 303.0, killer="Atom") for k in (3, 4)]
     them = (300.0, {k: 6 for k in range(5)})
     rk = _icon_round(feed, {"quadros": _icon_rows([them, (301.5, {0: 1, 1: 3, 2: 2, 3: 0, 4: 4})])})
     assert rk.icon_opening == ("Atom", "OPK") and rk.opening == ("Atom", "OPK")
@@ -214,8 +215,17 @@ def test_the_icons_give_the_first_duel_when_the_feed_line_came_late():
     rk = _icon_round(feed, {"quadros": _icon_rows([them, (300.5, {0: 1, 1: 3, 2: 2, 3: 0, 4: 4})])})
     assert rk.icon_opening is None and rk.opening == ("Kason", "OPD")
     # a linha do feed a menos de meio segundo depois: fica o do feed
-    late = [_feed(k, 300.3, victim="Kason") for k in range(3)] + [_feed(k, 302.5, killer="Atom") for k in range(3)]
+    late = [_feed(k, 300.3, victim="Kason") for k in range(3)] + [_feed(k, 303.0, killer="Atom") for k in (3, 4)]
     rk = _icon_round(late, {"quadros": _icon_rows([them])})
+    assert rk.icon_opening is None and rk.opening == ("Kason", "OPD")
+
+
+def test_the_icons_do_not_turn_around_the_order_of_the_feed():
+    """(0.17.48) A kill que daria o nome do OPK entra no feed embaixo da morte do Kason (depois dela): a morte deles que
+    os ícones viram antes não é essa, e o primeiro duelo fica o do feed (FaZe 5/3 Bank round 9)."""
+    feed = [_feed(k, 301.5, victim="Kason") for k in range(3)] + [_feed(k, 302.5, killer="Atom") for k in range(3)]
+    them = (300.0, {k: 6 for k in range(5)})
+    rk = _icon_round(feed, {"quadros": _icon_rows([them, (301.5, {0: 1, 1: 3, 2: 2, 3: 0, 4: 4})])})
     assert rk.icon_opening is None and rk.opening == ("Kason", "OPD")
 
 
@@ -233,7 +243,7 @@ def test_many_deaths_at_once_are_the_grid_changing():
 def test_decide_uses_the_icons_only_in_the_grid():
     """``decide`` com os ícones gravados (``icons``) aplica as regras na grade, depois do Objetivo; na live de uma tela
     só, não."""
-    feed = [_feed(k, 301.5, victim="Kason") for k in range(3)] + [_feed(k, 302.5, killer="Atom") for k in range(3)]
+    feed = [_feed(k, 301.0, victim="Kason") for k in range(3)] + [_feed(k, 303.0, killer="Atom") for k in (3, 4)]
     icons = {"quadros": _icon_rows([(300.0, {k: 6 for k in range(5)})])}
     for single, want in ((False, ("Atom", "OPK")), (True, None)):
         ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result="W", how="", confidence=1.0, cause="kills")
