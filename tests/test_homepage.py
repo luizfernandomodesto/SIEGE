@@ -1087,6 +1087,14 @@ def test_a_link_without_the_time_does_not_mix_two_equal_maps():
     assert not s.waiting and [r[2] for r in teams(script)[1:]] == [OTHER[0], BANS[0]]
 
 
+def test_a_begun_line_with_the_link_of_the_other_video_is_of_that_match():
+    """O Border foi jogado 2 vezes no dia, em 2 vídeos, e ele começou as 2 linhas: uma já tem o link do 2º vídeo."""
+    begun = [his(bans=(), **{**BLANK, "url": vod(310, "parte2aaaaa")}), his(bans=(), **BLANK)]
+    maps = [of(ours(), "parte1aaaaa"), of(ours(bans=OTHER), "parte2aaaaa")]
+    first, second = H.plan(read(book(SSG, *begun)), maps)
+    assert (first.rows[0], second.rows[0]) == (FIRST + 2, FIRST + 1) and not first.confirm and not second.confirm
+
+
 def test_the_yes_holds_when_one_of_the_doubts_is_gone():
     both = "a linha 9 tem Kafe sem o dia: é esta partida?; o time \"ACME\" nunca apareceu na Homepage"
     assert E.was_read(both, both) and E.was_read("", both)

@@ -225,10 +225,15 @@ def _same_bans(line: Line, bans) -> bool:
     return compared >= BANS_SURE and compared - agree <= BANS_WRONG
 
 
+def _differ(a, b) -> bool:
+    """São os bans de duas partidas diferentes?"""
+    agree, compared = _bans_agree(a, b)
+    return compared >= BANS_OTHER and 2 * agree < compared
+
+
 def _other_bans(line: Line, bans) -> bool:
     """Os bans dizem que é outra partida?"""
-    agree, compared = _bans_agree(line.bans, bans)
-    return compared >= BANS_OTHER and 2 * agree < compared
+    return _differ(line.bans, bans)
 
 
 # --------------------------------------------------------------------------
@@ -442,11 +447,16 @@ class _HomePlanner(_Planner):
             and x[0] == ours[0] and abs(x[1] - ours[1]) > LINK_FAR_S for m in self.maps)
 
     def _of_namesake(self, line: Line, out: MapOut, bans) -> bool:
-        """Os bans da linha são os de outro mapa deste envio com o mesmo nome (o mapa jogado duas vezes no dia)?"""
-        key = canonical_map(out.map)
-        return _other_bans(line, bans) and any(
-            m is not out and m.bans and canonical_map(m.map) == key and _same_bans(line, tuple(_ban(v) for v in m.bans))
-            for m in self.maps)
+        """A linha é de outro mapa deste envio com o mesmo nome (o mapa jogado duas vezes no dia)? Tem os bans dele, ou,
+        ainda sem os bans, o link do vídeo dele."""
+        others = [(tuple(_ban(v) for v in m.bans), start_of(m)) for m in self.maps
+                  if m is not out and m.bans and canonical_map(m.map) == canonical_map(out.map)]
+        others = [x for x in others if _differ(x[0], bans)]              # (a mesma partida em dois vídeos não conta)
+        if any(line.bans):
+            return _other_bans(line, bans) and any(_same_bans(line, theirs) for theirs, _ in others)
+        return self._from_other_video(line, out) and any(
+            start and v == start[0] and (not t or abs(t - start[1]) <= LINK_FAR_S)
+            for _, start in others for v, t in line.links)
 
     def _without_opponent(self, out: MapOut, today, bans, name: str) -> tuple[Line | None, str, list[str]]:
         sure = [x for x in today if _same_bans(x, bans)]

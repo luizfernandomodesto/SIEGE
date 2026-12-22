@@ -672,8 +672,8 @@ class _Planner:
                 del self.shown[id(p.out)]
                 p = self._one(self.maps[i])
                 p.confirm = p.confirm or self.asked.get(i) or CHOOSE
-            elif p.confirm and i in self.yes:
-                p.agreed, p.confirm = self.asked.get(i, p.confirm), ""
+            elif i in self.yes and p.kind != "fora" and (asked := self.asked.get(i, p.confirm)):
+                p.agreed, p.confirm = asked, ""
                 p.notes.insert(0, f"confirmado por você: {p.agreed}")
             held = self.hold.get(i, "")
             why = p.confirm or (held if p.fills or p.clashes and held != CHOOSE else "")

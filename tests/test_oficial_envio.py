@@ -410,6 +410,7 @@ def test_a_yes_to_a_new_block_never_goes_to_another_one(typed):
     new = next(i for i, m in enumerate(s.maps) if m.waiting and m.kind == "novo")
     s.confirm([new])
     assert not s.error and s.maps[new].plan.rows == shown[new] and not s.maps[new].clashes and not s.maps[new].waiting
+    assert s.maps[new].notes[0].startswith("confirmado por você: o vídeo tem mais de um Club, e o outro já ficou nas")
     while s.waiting:
         s.confirm(s.waiting)
     assert [m.plan.rows for m in s.maps] == shown
