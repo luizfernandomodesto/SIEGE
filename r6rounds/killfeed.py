@@ -84,7 +84,8 @@ CROP_OBS_LATE = (5, 7, 9)
 # que acabou de sair com um desenho parecido (o mesmo matador e a mesma arma, ou nomes do mesmo tamanho), e a linha dura
 # 7 a 11 s: a 2ª kill não conta (WC 5/22 Clubhouse round 7: a 5ª kill, a 4ª do Spiritz, em 3 telas). De quem é a 2ª só o
 # desenho dela diz (CAG 11/4 Villa round 2: a do Atom emendou na do Kason em 4 telas), e os recortes eram só do começo:
-# mais dois, da segunda metade, vão para o kills_linhas.npz ("emendas"). Nenhuma decisão usa ainda.
+# mais dois, da segunda metade, vão para o kills_linhas.npz ("emendas"). Na tela única o OCR os lê (0.17.49,
+# ``feedocr.split_joined``); na grade nenhuma decisão usa ainda.
 CROP_OBS_AGAIN = (13, 15)
 # Barra de cima (ícones dos operadores dos dois times, quem já morreu, o placar): o dono da tela é
 # o ícone mais à direita do time dele. Vai junto com cada linha (na última observação de CROP_OBS,
@@ -212,6 +213,17 @@ TOPHAT_K = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
 ENERGY = 60
 SAME_LINE = 0.6
 MAX_GAP_S = 1.0               # a linha sumiu por mais que isso: acabou
+# Uma linha nasce embaixo (fileira 0), ou na 1 quando duas entram no mesmo meio segundo. Na fileira 2 ela só nasce com o
+# feed vazio até ali (0.17.49): as duas de baixo nasceram a até BURST_S e nenhuma outra linha nasceu na tela na última
+# vida (BURST_EMPTY_S): são três linhas entrando juntas, e a de cima, a mais velha, nasce com a mais velha das duas. Sem
+# isso ela nunca era seguida (JJ 12/11 Labs round 3: "Hotancold.100T ATKRival.5F", "Kason.100T Spiff.EVX" e "JJBlaztful.5F
+# Hotancold.100T" em meio segundo: em 4 das 5 telas a 1ª, o 1º duelo do round, não tinha linha). Com outra linha viva há
+# pouco, a da fileira 2 pode ser ela achada de novo. O fundo da tela e as grades do placar também enchem as três fileiras de
+# uma vez (no Kafe do LIQUID 11/3, 10 em 12 rounds, 9 delas vistas menos de 3 s): a linha nascida ali só conta vista
+# BURST_MIN_OBS vezes (a do feed fica ~11).
+BURST_S = 1.0
+BURST_EMPTY_S = 6.0
+BURST_MIN_OBS = 6
 KEEP_OBS = 6                  # observações guardadas por linha (a regra usa as 6 primeiras)
 MIN_OBS = 2                   # linha vista uma vez só não conta
 
@@ -775,6 +787,7 @@ class _TileFeed:
         self.fit: list[float] | None = None     # nota de cada perfil na escolha
         self.top = 0
         self.active: list[dict] = []
+        self.births: list[float] = []       # as horas em que nasceram as linhas da última vida (``_burst``)
         self.frames = 0
         # (caixa nova, quadros seguidos nela, vale a regra solta?)
         self.moving: tuple[tuple, int, bool] | None = None
@@ -1120,7 +1133,14 @@ class _TileFeed:
                 e["obs"].append((t, j, r.copy()))
         for a, (j, r, core, big) in enumerate(rows):
             if a not in used_r and j <= 1:
+                self.births.append(t)
                 self.active.append({"birth": t, "pos": j, "core": core, "big": big, "last": t, "seen": 1,
+                                    "obs": [(t, j, r.copy())], "crops": [], "at": [], "colors": []})
+        self.births = [b for b in self.births if t - b <= BURST_EMPTY_S]
+        for a, (j, r, core, big) in enumerate(rows):
+            if a not in used_r and j == 2 and (birth := self._burst(t)) is not None:
+                self.births.append(t)
+                self.active.append({"birth": birth, "burst": True, "pos": j, "core": core, "big": big, "last": t, "seen": 1,
                                     "obs": [(t, j, r.copy())], "crops": [], "at": [], "colors": []})
         keep = []
         for e in self.active:
@@ -1130,13 +1150,21 @@ class _TileFeed:
                 self._done(e)
         self.active = keep
 
+    def _burst(self, t: float) -> float | None:
+        """A hora em que nasceram as três linhas que entraram juntas no feed vazio (a da mais velha das duas de baixo), com
+        uma linha na fileira 2 que ninguém segue; None se não é isso (BURST_S)."""
+        low = [e for e in self.active if e["last"] == t and e["pos"] < 2]
+        if {e["pos"] for e in low} != {0, 1} or len(self.births) != len(low) or any(t - e["birth"] > BURST_S for e in low):
+            return None
+        return min(e["birth"] for e in low)
+
     def _flush(self) -> None:
         for e in self.active:
             self._done(e)
         self.active = []
 
     def _done(self, e: dict) -> None:
-        if e["seen"] < MIN_OBS:
+        if e["seen"] < (BURST_MIN_OBS if e.get("burst") else MIN_OBS):
             return
         obs = []
         for t, j, r in e["obs"]:
@@ -3250,6 +3278,10 @@ class RoundKills:
     # round em que a conta do feed não fechava e o TAB consertou: os kills como o feed leu
     # (``kills`` passa a ser o do TAB)
     feed_kills: dict | None = None
+    # as mortes que só o TAB deu, já em ``died`` (só no 1º round do mapa: ``tabkd.apply``)
+    tab_died: list[str] = field(default_factory=list)
+    # o primeiro duelo aconteceu antes do começo do vídeo, e o TAB prova que faltam kills no feed (``tabkd.apply``)
+    start_cut: bool = False
     # o começo do round não está no vídeo (``_start_missing``): kills e primeiro duelo só do que
     # aparece nele
     start_missing: bool = False
@@ -3291,6 +3323,8 @@ class RoundKills:
         antes da 1ª linha do feed (``_icon_rules``)."""
         if self.icon_opening is not None:
             return self.icon_opening
+        if self.start_cut:
+            return None
         first = self.first_event()
         if first is None:
             return None

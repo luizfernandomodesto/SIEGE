@@ -20,7 +20,8 @@ Villa: Spiritz 14 e Kason 12 no feed e no gabarito do analista, 13 e 13 no TAB).
    repetida entre o banner dele e o começo do round seguinte; kills e mortes do round = retrato
    dele menos o do round anterior (no 1º round do mapa, menos zero). A diferença só vale se
    fecha por dentro (``_delta``): nenhum número diminui, no máximo 1 morte por jogador e 5
-   eliminações, e as eliminações de um lado batem com as mortes do outro.
+   eliminações, e as eliminações de um lado batem com as mortes do outro. Sem o TAB no fim do
+   round, serve o do round seguinte menos o que o feed leu nele (``_delta_back``).
 """
 
 from __future__ import annotations
@@ -69,6 +70,8 @@ NICK_MIN = 0.6          # semelhança mínima do nick lido com o do jogador
 LEARN_TRIES = 10
 LEARN_NEAR_S = 1.0
 MAX_REJECTED = 400      # leituras recusadas gravadas (só para diagnóstico)
+# A preparação dura 45 s: um round que acaba a menos disso do começo do vídeo já estava no meio (``apply``).
+CUT_START_S = 45.0
 MAX_STRIPS = 400        # faixas recortadas por vídeo (uma por abertura do TAB e por números novos)
 MAX_REJECTED_STRIPS = 60    # das leituras recusadas (para conferir por que foram recusadas)
 # Depois do fim de cada trecho, a passada do kill feed ainda olha o TAB por esse tempo (o TAB do
@@ -656,10 +659,33 @@ def _delta(prev: Shot | None, cur: Shot, between: list[Shot]) -> dict | None:
     return {"kills": kills, "died": [w for w in NAMES if deaths[w]], "mortes_deles": d_td}
 
 
+def _delta_back(prev: Shot | None, cur: Shot, ev, after) -> dict | None:
+    """Kills e mortes do round ``ev``, que acabou sem o TAB aberto, pelo retrato do fim do round seguinte (``after``):
+    ``cur`` menos ``prev`` (None = começo do mapa) menos o que o feed leu em ``after`` (0.17.49). Só quando a conta de
+    ``ev`` não fecha no feed e a de ``after`` fecha, e a dos dois rounds juntos também: as mortes de cada lado são as
+    eliminações do outro (nenhuma morte sem kill). Medido nos rounds das 10 telas únicas de treino em que o retrato
+    do seguinte existe (22/12): as mortes saem iguais às do feed em 126 de 126, e as kills em 107; nas outras 19 uma kill
+    muda de dono (quem derrubou e quem finalizou), e isso ``_fix`` recusa."""
+    ek, nk = getattr(ev, "kills", None), getattr(after, "kills", None)
+    if ek is None or nk is None or not round_doubts(ev) or round_doubts(after):
+        return None
+    base = prev.ours if prev is not None else {w: (0, 0) for w in NAMES}
+    kills = {w: cur.ours[w][0] - base[w][0] - nk.kills_of(w) for w in NAMES}
+    deaths = {w: cur.ours[w][1] - base[w][1] - (w in nk.died) for w in NAMES}
+    if min(kills.values()) < 0 or sum(kills.values()) > ROUND_KILLS or not all(d in (0, 1) for d in deaths.values()):
+        return None
+    d_ok, d_td, d_od, d_tk = (a - b for a, b in zip(cur.sums(), prev.sums() if prev is not None else (0, 0, 0, 0)))
+    if d_ok != d_td or d_od != d_tk:
+        return None
+    return {"kills": kills, "died": [w for w in NAMES if deaths[w]], "mortes_deles": sum(kills.values()),
+            "seguinte": True, "inicio": prev is None}
+
+
 def round_deltas(maps, tab: dict | None) -> dict[int, dict]:
     """{id(round): {"kills": {jogador: n}, "died": [jogadores], "mortes_deles": n, "t": hora do
     retrato}} dos rounds com o retrato do fim dele e o do round anterior (ou que são o 1º round do
-    mapa)."""
+    mapa). O round sem o retrato do fim dele em que a conta do feed não fecha sai pelo do round
+    seguinte (``_delta_back``)."""
     reads = shots(tab)
     if not reads:
         return {}
@@ -668,6 +694,7 @@ def round_deltas(maps, tab: dict | None) -> dict[int, dict]:
     out: dict[int, dict] = {}
     for match in maps:
         prev_ev, prev_shot = None, None
+        base, based = None, False       # o retrato de antes do round anterior; e se a conta dele começa ali (ou do zero)
         for n, ev in enumerate(match.rounds):
             shot, early = None, False
             if not ev.placeholder:
@@ -692,6 +719,11 @@ def round_deltas(maps, tab: dict | None) -> dict[int, dict]:
             if delta is not None:
                 delta["t"] = shot.t
                 out[id(ev)] = delta
+            if shot is not None and not early and based and prev_shot is None and not prev_ev.placeholder:
+                back = _delta_back(base, shot, prev_ev, ev)
+                if back is not None:
+                    out[id(prev_ev)] = dict(back, t=shot.t)
+            base, based = prev_shot, first or prev_shot is not None
             prev_ev, prev_shot = ev, shot
     return out
 
@@ -723,14 +755,18 @@ def _fix(ev, feed: dict, tab: dict) -> tuple[dict | None, str]:
     return {w: n for w, n in tab.items() if n}, ""
 
 
-def apply(maps, tab: dict | None) -> None:
+def apply(maps, tab: dict | None, start: float = 0.0) -> None:
     """Põe em cada round o que o TAB diz dele (``RoundKills.tab``) e, no round em que a conta do
     kill feed não fecha (``killfeed.round_doubts``), conserta os kills pelo TAB quando dá
     (``_fix``): ``RoundKills.kills`` passa a ser o do TAB e ``feed_kills`` guarda o que o feed leu.
     As mortes ficam as do feed (o TAB diferente só aparece na conferência, ``map_lines``): a conta
     que não fecha é a dos kills, e uma morte do round anterior que entrou no TAB depois do retrato
-    dele cairia neste. Round em que a conta do feed fecha fica como o feed leu, mesmo com o TAB
-    diferente."""
+    dele cairia neste. Menos no 1º round do mapa consertado pelo TAB do 2º (``_delta_back``): ali a
+    conta começa do zero, e as mortes que o feed não tem entram também (``RoundKills.tab_died``). E
+    se a 1ª linha do feed já estava na tela no começo do vídeo (a gravação começou no meio do round:
+    ``CUT_START_S``), o que faltava aconteceu antes dela, e o primeiro duelo não está no vídeo: fica
+    sem nome, em vez de errado (JJ 11/12 STATS Border round 1). Round em que a conta do feed fecha
+    fica como o feed leu, mesmo com o TAB diferente."""
     deltas = round_deltas(maps, tab)
     for match in maps:
         for ev in match.rounds:
@@ -747,6 +783,10 @@ def apply(maps, tab: dict | None) -> None:
                 rk.tab["motivo"] = why
                 continue
             rk.feed_kills, rk.kills = dict(rk.kills), fixed
+            if delta.get("seguinte") and delta["inicio"] and rk.died <= set(delta["died"]):
+                rk.tab_died = [w for w in delta["died"] if w not in rk.died]
+                rk.died |= set(rk.tab_died)
+                rk.start_cut = ev.t_start - start < CUT_START_S
 
 
 def kills_text(kills: dict, died=()) -> str:
@@ -757,8 +797,10 @@ def fix_text(rk) -> str:
     """O que o TAB mudou no round ("" se nada): "Spiritz 2 (o feed leu 1)"."""
     if getattr(rk, "feed_kills", None) is None:
         return ""
-    return "; ".join(f"{w} {rk.kills_of(w)} (o feed leu {rk.feed_kills.get(w, 0)})" for w in NAMES
-                     if rk.kills_of(w) != rk.feed_kills.get(w, 0))
+    return "; ".join([f"{w} {rk.kills_of(w)} (o feed leu {rk.feed_kills.get(w, 0)})" for w in NAMES
+                      if rk.kills_of(w) != rk.feed_kills.get(w, 0)]
+                     + [f"{w} morreu (no feed não)" for w in getattr(rk, "tab_died", [])]
+                     + (["o primeiro duelo foi antes do começo do vídeo"] if getattr(rk, "start_cut", False) else []))
 
 
 def differences(rk) -> list[str]:

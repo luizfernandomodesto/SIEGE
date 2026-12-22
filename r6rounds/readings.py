@@ -262,13 +262,14 @@ def replay(data: dict) -> list[MatchMap]:
             # a mensagem de entrada na partida no feed: o round que só a tela "ROUND N+1" tirava do
             # NOT IN THE VOD volta para lá se o jogador entrou na partida pouco antes dela
             match_entries(maps, entries(raw, kills["ocr"]), data.get("inicio", 0.0))
-            decide(maps, feed_lines(raw, kills["ocr"], kills.get("ocr_vizinhas")), single=True,
+            # "ocr_emendas" (a segunda metade das linhas emendadas), a partir da 0.17.49
+            decide(maps, feed_lines(raw, kills["ocr"], kills.get("ocr_vizinhas"), kills.get("ocr_emendas")), single=True,
                    their_tk=their_teamkills(raw, kills["ocr"]))
             # "tab" (o TAB aberto pelo jogador, tabkd), a partir da 0.17.13
             if kills.get("tab"):
                 from .tabkd import apply
 
-                apply(maps, kills["tab"])
+                apply(maps, kills["tab"], data.get("inicio", 0.0))
             # "barra_icones" (os 10 ícones nas fotos da barra de cima, icones.read_photos), a partir da 0.17.49: o
             # primeiro duelo de antes da 1ª linha do feed
             if kills.get("barra_icones"):

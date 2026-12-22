@@ -24,7 +24,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .killfeed import CROP_OBS, CROP_OBS_LATE, CROP_PAD, FPS, MIN_OBS, NAMES, ROW_H, Line, Obs
+from .killfeed import ANOTHER_LIFE, CROP_OBS, CROP_OBS_LATE, CROP_PAD, FPS, MIN_OBS, NAMES, REBORN_LIFE, ROW_H, Line, Obs
 
 CROP_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos", "cores")    # um valor por recorte (``killfeed.line_crops``)
 
@@ -46,6 +46,12 @@ NEIGHBOR_MIN_BRIGHT = 0.005
 # rastreada tem a mesma leitura a menos de DUP_S.
 NEIGHBOR_MIN_READS = 2
 NEIGHBOR_MIN_READS_DEATH = 1
+# ... ou em 1 só (0.17.49), quando o rastreio prova que ali entrou outra linha: a linha rastreada do lugar viveu mais que
+# uma vida (REBORN_LIFE) e a de cima, a do recorte, é ela mesma um lugar acima (a mesma leitura, nascida com a outra
+# viva): o rastreio ficou no lugar e emendou a kill nova na velha (``_took_place``). DZ 12/14 STATS Chalet round 7: "J9O.DZ
+# Hotancold.100T" vista 19 vezes, e aos 4 s ela sobe um lugar; a que entrou embaixo, "Kason.100T Nuers.DZ", só aparece num
+# recorte, e o Kason ficava sem a kill. A faixa cortada sai com letras trocadas (uma mensagem do feed pode passar por kill):
+# com uma leitura só, a vítima tem que ser um nick do elenco (``roster_nick``).
 # O 1º recorte da linha já mostrava a linha do feed se as últimas BORN_TAIL letras do texto dele
 # aparecem (com até BORN_TAIL_DIST diferenças) no texto do recorte que deu a kill (``_born_below``).
 BORN_TAIL, BORN_TAIL_DIST = 6, 2
@@ -132,6 +138,10 @@ ROSTER_JUNK = 2
 # Diferença no meio do nick pode ser outro jogador ("Nina.SCARZ" e "Nino.SCARZ"), e juntar os dois
 # tirava uma kill de quem matou um e outro em menos de ROSTER_S.
 ROSTER_TAG = 2
+# Duas linhas do mesmo jogador nosso com dois nicks do elenco diferentes (mais de DUP_DIST trocas entre os dois, com os
+# algarismos) são duas kills, mesmo com as letras parecidas (0.17.49): "J90.Dz" vira "jodz" e "njr.Dz", "njrdz", duas trocas,
+# e a 3ª kill do Atom no DZ 12/14 STATS Villa round 7 saía como repetição da de 10 s antes (``_other_enemy``). O elenco pode ter
+# o mesmo jogador com e sem a tag ("splffevx" e "splff"): um dentro do outro, ou com o mesmo começo, é o mesmo.
 # Fogo amigo nosso ("K [arma] V", os dois do nosso time) lido cortado em outro recorte da mesma linha,
 # antes do fim do nick da vítima ("Kason.100T Hota"), parece uma kill de K: o "adversário" com o começo
 # do nick de V, depois de até TEAMKILL_JUNK caracteres de lixo (o ícone da arma lido como letra), com
@@ -244,6 +254,16 @@ def read_neighbors(reader, crops: dict) -> list[list]:
                 continue
             text, score = reader.recognize(cv2.cvtColor(strip, cv2.COLOR_GRAY2BGR))
             out.append([int(crops["linha"][i]), int(crops["obs"][i]), side, text, round(float(score), 3)])
+    return out
+
+
+def read_joined(reader, crops: dict) -> list[list]:
+    """OCR dos recortes da segunda metade das linhas emendadas (``killfeed.CROP_OBS_AGAIN``): [linha, observação, t,
+    texto, nota]. Vazia sem nenhum (a live gravada antes da 0.17.48 não tem esses recortes)."""
+    out = []
+    for j, k, t, crop in zip(*(crops.get(f, ()) for f in ("emenda_linha", "emenda_obs", "emenda_t", "emendas"))):
+        text, score = reader.recognize(cv2.cvtColor(band(crop), cv2.COLOR_GRAY2BGR))
+        out.append([int(j), int(k), round(float(t), 2), text, round(float(score), 3)])
     return out
 
 
@@ -465,12 +485,74 @@ def entries(lines: list[Line], texts: list[list]) -> list[float]:
     return sorted(lines[j].birth for j in found)
 
 
-def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | None = None) -> list[Line]:
+def split_joined(lines: list[Line], texts: list[list], joined: list[list]) -> tuple[list[Line], list[list]]:
+    """As linhas e os textos com a segunda metade de cada linha emendada como uma linha a mais (0.17.49). Uma linha do feed
+    vive uns 5 s; quando a kill seguinte entra no lugar da que saiu com um desenho parecido (o mesmo matador e a mesma
+    arma), o rastreio segue como se fosse a mesma e a 2ª kill não conta: JJ 11/12 Border round 12, "SpiriTz.100T
+    JJBlaztful.5F" vista 22 vezes e, na segunda metade, "SpiriTz.100T ATKRival.5F" (a 5ª kill do round). A linha nova só
+    entra se um recorte da segunda metade tem uma kill de outro adversário (``_another_kill``) ou uma morte nossa que os do
+    começo não têm; a morte, só se todos os recortes da segunda metade dizem a mesma (um só pode ser a linha entrando,
+    cortada antes da vítima, ``_late_kill``). Nasce uma vida antes do fim da emendada, depois do último recorte do começo.
+    Repetida noutra linha rastreada, ela cai como qualquer repetição (``feed_lines``)."""
+    first: dict[int, list[tuple[int, FeedText]]] = {}
+    for j, k, text, _ in texts:
+        if (p := parse(text)) is not None:
+            first.setdefault(j, []).append((k, p))
+    nicks = roster([p.enemy for ps in first.values() for _, p in ps if p.victim is None])
+    late: dict[int, list[tuple[int, float, str, float]]] = {}
+    said: dict[int, list[FeedText | None]] = {}
+    for j, _, _, text, _ in joined:
+        said.setdefault(j, []).append(parse(text))
+    for j, k, t, text, score in joined:
+        p = parse(text)
+        if p is None or p.bare or not 0 <= j < len(lines) or lines[j].seen <= REBORN_LIFE:
+            continue
+        old = [q for _, q in first.get(j, [])]
+        if p.victim is None:
+            new = _another_kill(old, p, nicks)
+        else:
+            new = (len(said[j]) > 1 and all(q is not None and (q.killer, q.victim) == (p.killer, p.victim) for q in said[j])
+                   and not any(_same_read(q, p) for q in old))
+        if new:
+            late.setdefault(j, []).append((k, t, text, score))
+    if not late:
+        return lines, texts
+    lines, texts = list(lines), list(texts)
+    for j, reads in sorted(late.items()):
+        ln, (k, t, _, _) = lines[j], reads[0]
+        end = t + (ln.seen - 1 - k) / FPS
+        known = [ln.obs[k_].t for k_, _ in first.get(j, []) if k_ < len(ln.obs)]
+        birth = min(t, max(end - ANOTHER_LIFE / FPS, max(known, default=ln.birth) + 1.0 / FPS))
+        pos = ln.obs[-1].pos
+        texts += [[len(lines), n, text, score] for n, (_, _, text, score) in enumerate(reads)]
+        lines.append(Line(ln.tile, birth, int(round((end - birth) * FPS)) + 1,
+                          [Obs(t_, pos, [(0.0, False, 0.0, False)] * len(NAMES), (0.0, False, 0.0, False))
+                           for _, t_, _, _ in reads]))
+    return lines, texts
+
+
+def _another_kill(old: list[FeedText], p: FeedText, nicks: list[str]) -> bool:
+    """A kill ``p``, lida na segunda metade de uma linha emendada, é outra que não a das leituras do começo dela (``old``)? A
+    linha pode ser uma só, e o OCR trocar as letras na segunda metade: entre dois recortes da mesma linha (910 pares das 10
+    telas únicas de treino), 7 saem com um nick ilegível ("Fukz.DZ" por "Fultz.DZ", "TBIful5F" por "JJBlaztful.5F"). Então a
+    vítima tem que ser um nick do elenco e, com o mesmo nosso matando no começo, o começo tem que dar outro nick
+    (``_other_enemy``)."""
+    nick = roster_nick(p.enemy, nicks)
+    mine = [q for q in old if q.killer == p.killer and q.victim is None]
+    was = {n for q in mine if (n := roster_nick(q.enemy, nicks)) is not None}
+    return nick is not None and (not mine or bool(was) and all(_other_enemy(n, nick) for n in was))
+
+
+def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | None = None,
+               joined: list[list] | None = None) -> list[Line]:
     """As linhas do feed com as notas tiradas dos textos (``read``): cada recorte lido vira uma
     observação, com nota 1 para quem o texto diz que matou ou morreu. Recorte sem kill nossa no
     texto não conta; linha sem nenhum fica de fora. Com os textos das linhas vizinhas
     (``read_neighbors``), a leitura da vizinha vale como observação da linha rastreada que está
-    naquele lugar no mesmo quadro; sem nenhuma, vai para ``_neighbor_lines``."""
+    naquele lugar no mesmo quadro; sem nenhuma, vai para ``_neighbor_lines``. Com os da segunda metade das linhas
+    emendadas (``read_joined``), ela entra como uma linha a mais (``split_joined``)."""
+    if joined:
+        lines, texts = split_joined(lines, texts, joined)
     by: dict[int, list[tuple[int, FeedText, bool]]] = {}      # (observação, leitura, lida na faixa vizinha)
     unread: dict[tuple[int, int], str] = {}                   # (linha, observação) -> texto sem kill nossa
     first: dict[int, tuple[int, str]] = {}                    # linha -> (observação, texto) da 1ª leitura com kill
@@ -518,7 +600,9 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
     loose = []
     if neighbors:
         # (tela, quadro, posição) -> (linha, observação) das linhas rastreadas
-        slot = {(ln.tile, round(o.t * FPS), o.pos): (j, k) for j, ln in enumerate(lines) for k, o in enumerate(ln.obs)}
+        # (de trás para a frente: a linha a mais de ``split_joined``, no fim da lista, não toma o lugar de uma rastreada)
+        slot = {(ln.tile, round(o.t * FPS), o.pos): (j, k) for j, ln in reversed(list(enumerate(lines)))
+                for k, o in enumerate(ln.obs)}
         # linha rastreada com duas leituras diferentes no próprio texto (duas linhas do feed misturadas):
         # a vizinha não desempata
         mixed = {j for j, ps in by.items() if len({(p.killer, p.victim) for _, p, _ in ps}) > 1}
@@ -544,8 +628,9 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
                 # sem linha rastreada naquele lugar, ou a linha rastreada dali tem outra leitura no
                 # próprio texto (o rastreio ficou preso a um aviso grande do meio da tela e outra
                 # linha do feed passou pelo lugar dela: DZ 10/12 Fortress round 2)
-                loose.append((o.t, min(o.t, ln.birth - 1.0 / FPS) if side > 0 else o.t, (j, k), ln.tile,
-                              o.pos + side, p))
+                took = side < 0 and p.victim is None and any(_took_place(lines, own, i, j) for i in own)
+                loose.append((o.t, min(o.t, ln.birth - 1.0 / FPS) if side > 0 else ln.birth if took else o.t, (j, k),
+                              ln.tile, o.pos + side, p, took))
     out = []
     late: list[tuple[int, Line]] = []
     # (nascimento, leitura) das kills nossas já contadas: linha com todos os recortes concordando
@@ -555,6 +640,7 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
     turned = _turned(lines, by)
     nicks = roster([p.enemy for ps in by.values() for _, p, _ in ps if p.victim is None])
     known: dict[str, str | None] = {}
+    victims = {j: _victim_nick([p for _, p, neighbor in ps if not neighbor], nicks) for j, ps in by.items()}
 
     def same(q: FeedText, p: FeedText, neighbor: bool, dt: float) -> bool:
         """A kill ``p`` é a ``q`` já contada, nascida ``dt`` antes (ou depois)?"""
@@ -573,6 +659,7 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
         obs = []
         reads = {(p.killer, p.victim) for _, p, _ in by[j]}
         again = [p.victim is None and any(same(q, p, neighbor, abs(ln.birth - b)) and not _pushed_down(lines, turned, i, j, q)
+                                          and not _other_enemy(victims[i], victims[j])
                                           for (b, q), i in zip(kills, source))
                  for _, p, neighbor in by[j]]
         if len(reads) == 1 and any(a and not x[2] for a, x in zip(again, by[j])):
@@ -596,7 +683,24 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
             out.append(line)
             late.append((j, line))
     _born_below(lines, late, unread, first)
-    return out + _neighbor_lines(center, loose)
+    return out + _neighbor_lines(center, loose, nicks)
+
+
+def _victim_nick(reads: list[FeedText], nicks: list[str]) -> str | None:
+    """O nick do elenco adversário que os recortes da linha dão como a vítima do nosso; None se nenhum dá um, ou se dois
+    recortes dão nicks diferentes."""
+    found = {n for p in reads if p.killer is not None and p.victim is None and (n := roster_nick(p.enemy, nicks)) is not None}
+    return found.pop() if len(found) == 1 else None
+
+
+def _other_enemy(a: str | None, b: str | None) -> bool:
+    """Dois nicks do elenco que não são o mesmo jogador escrito de dois jeitos: mais de DUP_DIST trocas entre eles, também só
+    no começo, do tamanho do mais curto (a tag que o OCR não leu: "splff" e "splffevx"; num de 3 letras, "ald", mais de 1 já
+    são dois), e um não está dentro do outro."""
+    if a is None or b is None or a in b or b in a:
+        return False
+    n = min(len(a), len(b))
+    return _lev(a, b) > DUP_DIST and _lev(a[:n], b[:n]) > min(DUP_DIST, n // 2)
 
 
 def _drop_cut_deaths(reads: list[tuple[int, FeedText, bool]]) -> list[tuple[int, FeedText, bool]]:
@@ -652,6 +756,16 @@ def _pushed_down(lines: list[Line], turned: dict[int, tuple[float, float, FeedTe
         return False
     above = [o.pos for o in up.obs if abs(o.t - low.birth) < 0.5 / FPS]
     return bool(above) and low.obs[0].pos == above[0] + 1
+
+
+def _took_place(lines: list[Line], own: dict[int, set], i: int, j: int) -> bool:
+    """A linha ``j`` é a linha do feed que o rastreio ``i`` seguia, um lugar acima, e no lugar de ``i`` entrou uma linha
+    nova: ``i`` durou mais que uma vida (duas linhas emendadas), e ``j``, com a mesma leitura, nasce logo acima do lugar de
+    ``i`` antes de a primeira vida dela acabar."""
+    up, low = lines[j], lines[i]
+    return (low.seen > REBORN_LIFE and up.tile == low.tile and bool(own[i]) and own[i] == own.get(j)
+            and low.birth < up.birth <= low.birth + ANOTHER_LIFE / FPS
+            and up.obs[0].pos == 1 + max((o for o in low.obs if o.t <= up.birth), key=lambda o: o.t).pos)
 
 
 def _born_below(lines: list[Line], out: list[tuple[int, Line]], unread: dict[tuple[int, int], str],
@@ -821,12 +935,14 @@ def _names(p: FeedText) -> list[tuple]:
     return [(1.0 if p.victim == w else 0.0, p.victim == w, 1.0 if p.killer == w else 0.0, p.killer == w) for w in NAMES]
 
 
-def _neighbor_lines(center: list[tuple[float, FeedText]], loose: list[tuple]) -> list[Line]:
+def _neighbor_lines(center: list[tuple[float, FeedText]], loose: list[tuple], nicks: list[str]) -> list[Line]:
     """As linhas do feed que só aparecem nas faixas vizinhas dos recortes, num lugar sem linha
     rastreada: a mesma leitura (quem matou, quem morreu e, numa kill, o adversário) em
-    NEIGHBOR_MIN_READS recortes ou mais, a menos de DUP_S um do outro, que nenhuma linha rastreada
-    leu (a menos de DUP_S). A de cima é mais velha que a linha do recorte (nasce um quadro antes
-    dela); a de baixo, mais nova (nasce no primeiro recorte em que aparece)."""
+    NEIGHBOR_MIN_READS recortes ou mais, a menos de DUP_S um do outro, que nenhuma linha rastreada leu (a menos de
+    DUP_S). Uma leitura só vale se o rastreio prova que ali entrou outra linha (``_took_place``) e a vítima é um nick do
+    elenco adversário (``nicks``) que esse nosso não matou noutra linha rastreada (a menos de ROSTER_S). A de cima é mais
+    velha que a linha do recorte (nasce um quadro antes dela); a de baixo, mais nova (nasce no primeiro recorte em que
+    aparece)."""
     groups: list[list] = []
     for r in sorted(loose, key=lambda r_: r_[0]):
         g = next((g for g in groups if g[0][3] == r[3] and r[0] - g[0][0] <= DUP_S and _same_read(g[0][5], r[5])), None)
@@ -838,7 +954,10 @@ def _neighbor_lines(center: list[tuple[float, FeedText]], loose: list[tuple]) ->
     for g in groups:
         p = g[0][5]
         if len({r[2] for r in g}) < (NEIGHBOR_MIN_READS_DEATH if p.victim is not None and not p.bare else NEIGHBOR_MIN_READS):
-            continue
+            nick = roster_nick(p.enemy, nicks) if any(r[6] for r in g) else None
+            if nick is None or any(abs(b - g[0][0]) <= ROSTER_S and q.killer == p.killer and q.victim is None
+                                   and roster_nick(q.enemy, nicks) == nick for b, q in center):
+                continue
         if any(abs(b - g[0][0]) <= DUP_S and _same_read(q, p, True) for b, q in center):
             continue
         if p.bare and any(abs(b - g[0][0]) <= DUP_S and q.killer == p.victim for b, q in center):
@@ -850,7 +969,7 @@ def _neighbor_lines(center: list[tuple[float, FeedText]], loose: list[tuple]) ->
             # "K matou Hota", junto de uma linha rastreada "K [arma] Hotancold" (os dois nossos): é
             # essa linha de fogo amigo lida cortada na faixa vizinha, não uma kill de K
             continue
-        obs = [Obs(t, pos, _names(p), (0.0, False, 0.0, False)) for t, _, _, _, pos, _ in g]
+        obs = [Obs(r[0], r[4], _names(p), (0.0, False, 0.0, False)) for r in g]
         out.append(Line(g[0][3], min(r[1] for r in g), max(len(obs), MIN_OBS), obs))
         out[-1].bare = all(r[5].bare for r in g)
     return out

@@ -450,6 +450,52 @@ def test_the_second_half_of_a_long_line_goes_to_the_crops_file():
     assert diff[len(diff) // 2:].any() and not diff[:len(diff) // 2].any()           # só a vítima mudou
 
 
+# ---------------------------------------------------------------- três linhas entrando juntas (BURST_S, 0.17.49)
+
+def _stack_frame(rows):
+    """Uma tela cheia com o feed: ``rows`` de baixo para cima, cada uma (quem matou, quem morreu), ou None na fileira vazia."""
+    tile = np.full((1076, 1916, 3), 40, np.uint8)
+    f = 626 / 1916
+    for j, row in enumerate(rows):
+        for text, right in zip(row or (), (470, 556)):
+            w = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)[0][0]
+            cv2.putText(tile, text, (int(right / f) - w, int((114 - 8.7 * j) / f)), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                        (240, 240, 240), 2)
+    return KF._roi(tile)
+
+
+THREE = (("JJBlaztful.5F", "Hotancold.T"), ("Kason.100T", "Spiff.EVX"), ("Hotancold.T", "ATKRival.5F"))
+
+
+def _tracked(frames):
+    """As linhas rastreadas de uma sequência de quadros (meio segundo cada) numa tela cheia, por ordem de nascimento."""
+    feed = KF._TileFeed(0, (2, 2, 1916, 1076), [])
+    feed.geo, feed.top = (560, 110.75, 8.7), int(round(110.75 - 3 * 8.7 - 7))
+    feed.prof = KF.profiles()[0]
+    for i, rows in enumerate(frames):
+        roi, x0, y0, f, full = _stack_frame(rows)
+        feed._track(100.0 + i / 2, roi, x0, y0, (full, f, None))
+    feed._flush()
+    return sorted((ln.birth, ln.obs[0].pos) for ln in feed.out)
+
+
+def test_three_lines_entering_together_are_all_tracked():
+    """JJ 12/11 Labs round 3: três kills no mesmo meio segundo. A de cima, a 1ª (o 1º duelo do round), já aparece na
+    fileira 2, onde nenhuma linha nascia, e em 4 das 5 telas ela não era seguida."""
+    empty = [()] * 4
+    assert _tracked(empty + [THREE] * 10) == [(102.0, 0), (102.0, 1), (102.0, 2)]
+    # vista menos de BURST_MIN_OBS vezes, a de cima não conta (o fundo da tela também enche as três fileiras)
+    assert _tracked(empty + [THREE] * (KF.BURST_MIN_OBS - 1)) == [(102.0, 0), (102.0, 1)]
+    # duas num quadro e a terceira no outro: cada uma nasce embaixo, como sempre
+    assert _tracked(empty + [THREE[1:]] + [THREE] * 9) == [(102.0, 0), (102.0, 1), (102.5, 0)]
+    # uma linha nasceu na última vida: a da fileira 2 pode ser ela, achada de novo
+    old = [(THREE[2],)] * 2 + [()] * 4 + [THREE] * 8
+    assert _tracked(old) == [(100.0, 0), (103.0, 0), (103.0, 1)]
+    # sem as duas de baixo, o que está na fileira 2 não é linha entrando
+    assert _tracked(empty + [(None, None, THREE[2])] * 8) == []
+    assert _tracked(empty + [(THREE[0], None, THREE[2])] * 8) == [(102.0, 0)]
+
+
 # ---------------------------------------------------------------- o fim do trecho na grade (GRID_TAIL_S, 0.17.49)
 
 def _search(monkeypatch, rects, *, frame_w=1920, **kw):

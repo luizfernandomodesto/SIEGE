@@ -259,6 +259,56 @@ def test_the_feed_wins_when_its_count_closes_or_the_tab_moves_a_kill():
     assert "round ganho por eliminação com 4 kills" in KF.round_doubts(ev)[0]
 
 
+def _cut_round(banner=15.0, second=None):
+    """JJ 11/12 STATS Border: a gravação começa no meio do round 1 (banner aos 15 s; o feed só mostra 3 kills do Atom e a
+    morte do GMZ), e o TAB só abre depois do round 2, com o acumulado dos dois."""
+    one = _round(1, banner, "W", ELIMINATED)
+    one.kills = KF.RoundKills({"Atom": 3}, {"GMZ"}, [KF.FeedEvent(banner - 12.0, "kill", "Atom", 1, 1),
+                                                     KF.FeedEvent(banner - 8.5, "morte", "GMZ", 1, 1)])
+    two = _round(2, banner + 229.0, "W", ELIMINATED)
+    two.kills = KF.RoundKills(second or {"Kason": 2, "Spiritz": 2, "Atom": 1}, {"Hotancold"})
+    return MatchMap(1, [one, two])
+
+
+AFTER_TWO = {"Atom": (4, 0), "Spiritz": (2, 1), "Hotancold": (1, 1), "Kason": (2, 1), "GMZ": (1, 1)}
+
+
+def test_a_round_without_the_tab_comes_from_the_one_after_the_next_round():
+    """(0.17.49) O retrato do fim do round 2 menos o que o feed leu nele dá o round 1 inteiro: as kills do GMZ e do
+    Hotancold e as mortes do Spiritz e do Kason, de antes do vídeo. O primeiro duelo também foi antes: fica sem nome."""
+    match = _cut_round()
+    tab = {"leituras": [_rec(t, _ours(**AFTER_TWO), _theirs(10, 4)) for t in (252.0, 306.5)]}
+    assert match.rounds[0].kills.opening == ("Atom", "OPK")
+    tabkd.apply([match], tab)
+    one, two = (ev.kills for ev in match.rounds)
+    assert one.kills == {"Atom": 3, "GMZ": 1, "Hotancold": 1} and one.died == {"GMZ", "Spiritz", "Kason"}
+    assert KF.round_doubts(match.rounds[0]) == [] and one.opening is None
+    assert tabkd.fix_text(one) == ("GMZ 1 (o feed leu 0); Hotancold 1 (o feed leu 0); Spiritz morreu (no feed não); "
+                                   "Kason morreu (no feed não); o primeiro duelo foi antes do começo do vídeo")
+    assert two.kills == {"Kason": 2, "Spiritz": 2, "Atom": 1} and two.died == {"Hotancold"} and two.tab is None
+    # o round 1 inteiro no vídeo (o banner bem depois do começo): o primeiro duelo é o do feed
+    match = _cut_round(200.0)
+    tabkd.apply([match], {"leituras": [_rec(437.0, _ours(**AFTER_TWO), _theirs(10, 4))]})
+    assert match.rounds[0].kills.kills["GMZ"] == 1 and match.rounds[0].kills.opening == ("Atom", "OPK")
+
+
+def test_the_round_after_only_gives_the_one_before_when_both_counts_close():
+    """O round seguinte com a conta aberta no feed (não dá para saber de qual round é a kill), a kill que muda de dono
+    (quem derrubou e quem finalizou), a morte sem kill e a conta do round que já fecha: nada muda."""
+    full = [_rec(252.0, _ours(**AFTER_TWO), _theirs(10, 4))]
+    moved = dict(AFTER_TWO, Atom=(3, 0), Spiritz=(3, 1))                # uma kill do Atom no feed é do Spiritz no TAB
+    for match, reads in ((_cut_round(second={"Kason": 2, "Spiritz": 2}), full),
+                         (_cut_round(), [_rec(252.0, _ours(**moved), _theirs(10, 4))]),
+                         (_cut_round(), [_rec(252.0, _ours(**AFTER_TWO), _theirs(10, 3))])):
+        tabkd.apply([match], {"leituras": reads})
+        one = match.rounds[0].kills
+        assert one.kills == {"Atom": 3} and one.died == {"GMZ"} and one.opening == ("Atom", "OPK")
+    match = _cut_round()
+    match.rounds[0].kills.kills = {"Atom": 3, "GMZ": 2}
+    tabkd.apply([match], {"leituras": full})
+    assert match.rounds[0].kills.kills == {"Atom": 3, "GMZ": 2} and match.rounds[0].kills.tab is None
+
+
 def test_the_tab_does_not_fix_what_it_cannot_close():
     # o TAB também não fecha (4 no round ganho por eliminação, e só 4 mortes deles)
     ev = _round(1, 300.0, "W", ELIMINATED)
@@ -346,7 +396,9 @@ def test_the_picture_of_the_round_is_the_most_advanced_read_after_the_banner():
     r2.kills = KF.RoundKills({"Atom": 2}, set())
     match = MatchMap(1, [r1, r2])
     early = [_rec(299.5, _ours(Atom=(4, 0)), _theirs(4)), _rec(601.0, _ours(Atom=(7, 0)), _theirs(7))]
-    assert tabkd.round_deltas([match], {"leituras": early}) == {}
+    # (0.17.49: a conta do round 1 sai do retrato do round 2 menos o feed dele, que mostra o último kill)
+    deltas = tabkd.round_deltas([match], {"leituras": early})
+    assert list(deltas) == [id(r1)] and deltas[id(r1)]["kills"]["Atom"] == 5 and deltas[id(r1)]["seguinte"]
     # com a conta fechando (5), vale para os dois
     good = [_rec(299.5, _ours(Atom=(5, 0)), _theirs(5)), _rec(601.0, _ours(Atom=(7, 0)), _theirs(7))]
     deltas = tabkd.round_deltas([match], {"leituras": good})

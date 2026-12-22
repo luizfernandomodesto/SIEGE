@@ -332,7 +332,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    JJ 12/11 e M80 12/10, 66 rounds), os rounds com kills e mortes iguais ao
    gabarito foram de 49 para 54 com as leituras antigas, e para 57 com as linhas
    vizinhas (que só existem em live analisada a partir da 0.17.10). Os textos do OCR vão para o
-   `leituras.json.gz` ("ocr" e "ocr_vizinhas"), e a conta é refeita sem o vídeo; os dois mapas
+   `leituras.json.gz` ("ocr" e "ocr_vizinhas"; desde a 0.17.49, "ocr_emendas", a segunda metade da linha que o
+   rastreio emendou na kill seguinte), e a conta é refeita sem o vídeo; os dois mapas
    estão em `tests/kills_reais`. **Desde a 0.17.12:** (1) cada linha é recortada
    mais três vezes, 2,5 s, 3,5 s e 4,5 s depois de nascer, e esses recortes só
    são lidos, um de cada vez, quando os dois primeiros não deram texto (CAG 12/4
@@ -385,7 +386,11 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    completa ou só tira kills do feed. TAB que tira de um jogador e põe em outro
    pode ser finalização (o TAB dá a kill a quem derrubou, o feed a quem
    finalizou): fica o feed, com o aviso do que o TAB mostra. As mortes ficam
-   sempre as do feed (a diferença só aparece na conferência). **Fogo amigo e
+   as do feed (a diferença só aparece na conferência). Desde a 0.17.49, o round
+   que acabou sem o TAB aberto e com a conta aberta sai do TAB do round seguinte
+   menos o que o feed leu nele, se a conta do seguinte e a dos dois juntos
+   fecham; no 1º round do mapa entram também as mortes, e se a gravação começou
+   no meio dele o primeiro duelo fica sem nome (foi antes do vídeo). **Fogo amigo e
    suicídio deles:** o round ganho por eliminação pode ter menos de 5 kills nossas
    (o adversário morto pelo próprio time ou sozinho: queda, o próprio explosivo).
    Quando o TAB do round mostra as 5 mortes deles e só N eliminações nossas, as

@@ -735,7 +735,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["nota"] = stats.kills_note
             log(f"Kill feed: {stats.kills_note}")
         else:
-            from .feedocr import entries, feed_lines, keep_read, read as read_texts, read_neighbors, their_teamkills
+            from .feedocr import (entries, feed_lines, keep_read, read as read_texts, read_joined, read_neighbors,
+                                  their_teamkills)
             from .rounds import match_entries
 
             log(f"Kill feed: live de uma tela só: lendo {len(crops['recortes'])} recortes das linhas pelo OCR...")
@@ -744,16 +745,18 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["ocr"] = read_texts(reader, crops)
             crops = keep_read(crops, data["ocr"])
             data["ocr_vizinhas"] = read_neighbors(reader, crops)
+            if joined := read_joined(reader, crops):
+                data["ocr_emendas"] = joined
             stats.t_kills += time.time() - t0
             add_stage(stats.stages, "kills (OCR das linhas)", mark)
             # o jogador entrou na partida pouco antes da tela "ROUND N+1": o round N não passou no
             # vídeo (NOT IN THE VOD), mesmo com a tela vista bem depois do começo dele
             for ev in match_entries(maps, entries(lines, data["ocr"]), start):
                 log(f"  Mapa {ev.map_no} round {ev.round_no}: {ev.notes[1]}")
-            decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"]), single=True,
+            decide(maps, feed_lines(lines, data["ocr"], data["ocr_vizinhas"], data.get("ocr_emendas")), single=True,
                    their_tk=their_teamkills(lines, data["ocr"]))
             # o TAB (placar aberto pelo jogador) conserta o round em que a conta do feed não fecha
-            tabkd.apply(maps, data.get("tab"))
+            tabkd.apply(maps, data.get("tab"), start)
             # os 10 ícones nas fotos da barra de cima: o primeiro duelo de antes da 1ª linha do feed (a refação lê a
             # mesma chave, readings.replay)
             photos = icones.read_photos(crops)

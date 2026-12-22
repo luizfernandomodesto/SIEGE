@@ -835,3 +835,136 @@ def test_a_bare_death_read_once_on_a_line_never_at_the_bottom_is_the_player_mark
                          ([_line(100.0), _line(120.0)], [[0, 1, "", 0.0], [0, 3, "GMZOOT", 0.6]])):
         KF.decide([match], FO.feed_lines(lines, texts + kill), single=True)
         assert match.rounds[0].kills.died == {"GMZ"} and match.rounds[0].kills.opening[1] == "OPD"
+
+
+# ---------------------------------------------------------------- 0.17.49: dezembro, DZ 14/12 e JJ 11/12 (tela única)
+
+def _kills(match, lines, texts, *args):
+    KF.decide([match], FO.feed_lines(lines, texts, *args), single=True)
+    rk = match.rounds[0].kills
+    return rk.kills, rk.died
+
+
+def _roster(first, *names):
+    """Linhas de outros rounds (dos 2000 s em diante) que põem ``names`` no elenco adversário: (linhas, textos), da ``first``
+    em diante."""
+    lines = [_line(2000.0 + 100 * i) for i in range(2 * len(names))]
+    return lines, [[first + i, k, f"GMZ.100T {names[i // 2]}", 0.8] for i in range(len(lines)) for k in (1, 3)]
+
+
+def test_two_roster_nicks_of_three_letters_are_two_kills():
+    """DZ 14/12 STATS Villa round 7: o Atom mata o J9O, o Nuers e, 10 s depois do J9O, o njr. "J90.Dz" vira "jodz" e
+    "njr.Dz", "njrdz": duas trocas, e a 3ª kill caía como repetição da 1ª. Dois nicks do elenco adversário que não são um
+    a escrita trocada do outro são duas kills; o mesmo nick de duas escritas ("njr" e "nlr") continua uma."""
+    roster = [_line(1000.0 * i) for i in range(1, 10)]
+    names = ["J90.Dz"] * 3 + ["njr.Dz"] * 3 + ["nlr.Dz"] * 3
+    texts = [[j, k, f"Kason.1ooT{name}", 0.7] for j, name in enumerate(names) for k in (1, 3)]
+    lines = roster + [_line(100.0, 11), _line(106.0, 10), _line(110.0, 11)]
+    fed = texts + [[9, 1, "Atom.100TJ90.Dz7", 0.65], [9, 3, "Atom.100TJ90.Dz7", 0.65],
+                   [10, 1, "Atom.1ooTNuers.Dz", 0.75], [10, 3, "Atom.1ooTNuers.Dz", 0.69],
+                   [11, 1, "Atom.1ooT步nr.Dz", 0.68], [11, 3, "Atom.1ooT步njr.Dz", 0.64]]
+    assert _kills(_won_round(112.0), lines, fed)[0] == {"Atom": 3}
+    # o mesmo adversário escrito de dois jeitos: a linha achada de novo, uma kill só
+    fed[-6:] = [[9, 1, "Atom.100Tnlr.Dz7", 0.65], [9, 3, "Atom.100Tnlr.Dz7", 0.65],
+                [10, 1, "Atom.1ooTNuers.Dz", 0.75], [10, 3, "Atom.1ooTNuers.Dz", 0.69],
+                [11, 1, "Atom.1ooT步njr.Dz", 0.68], [11, 3, "Atom.1ooT步njr.Dz", 0.64]]
+    assert _kills(_won_round(112.0), lines, fed)[0] == {"Atom": 2}
+
+
+def test_the_same_enemy_with_and_without_the_tag_is_one_kill():
+    """O elenco lido pode ter o mesmo jogador duas vezes, com a tag e sem ela ("Spiff.EVX" e "Spiff": 3 letras a mais): a
+    linha achada de novo com o outro texto continua uma kill só."""
+    more, texts = _roster(2, *["Spiff.EVX", "Savage.M80"] * 2, "Spiff", "Savage")
+    assert FO.roster([FO.parse(t).enemy for _, _, t, _ in texts]) == ["savagem8o", "splffevx", "savage", "splff"]
+    for a, b in (("Spiff.EVX", "Spiff"), ("Savage", "Savage.M80")):
+        fed = [[j, k, f"SpiriTz.100T {name}", 0.8] for j, name in ((0, a), (1, b)) for k in (1, 3)]
+        assert _kills(_won_round(130.0), [_line(100.0), _line(103.0)] + more, fed + texts)[0] == {"Spiritz": 1}
+    # (as chaves lidas nas lives de tela única)
+    for a, b in (("j9odz", "njrdz"), ("ald", "atkrlval5f"), ("ald", "plffevx"), ("nuersdz", "njrdz")):
+        assert FO._other_enemy(a, b) and FO._other_enemy(b, a)
+    for a, b in (("njrdz", "nlrdz"), ("jodz", "j9odz"), ("baeg4sr", "bae94sr"), ("rald", "ald"), ("splff", "splffeyx7"), ("ald", None)):
+        assert not FO._other_enemy(a, b) and not FO._other_enemy(b, a)
+
+
+def test_the_kill_that_took_the_place_of_a_long_line_counts_with_one_read():
+    """DZ 14/12 STATS Chalet round 7: "J9O.DZ Hotancold.100T" vista 19 vezes na fileira de baixo; aos 4 s ela sobe um lugar
+    (outra linha rastreada, com a mesma leitura) e a que entrou embaixo, "Kason.100T Nuers.DZ", só se lê na faixa de baixo
+    de um recorte dela. O rastreio emendou a nova na velha: uma leitura basta. Com a de baixo de uma vida só, ou sem
+    ninguém ter subido, uma leitura continua não valendo."""
+    def track(t, pos, n):
+        return KF.Line(0, t, n, [KF.Obs(t + 0.5 * i, pos, [(0.3, False, 0.3, False)] * len(KF.NAMES), (0, False, 0, False))
+                                 for i in range(min(n, KF.KEEP_OBS))])
+
+    texts = [[0, 1, "nnnnEnTunccuIccnJ9o.DztHotancold.1ooT", 0.7], [0, 3, "nnonnEnTunEcucEnJ9o.DzHotancold.1ooT", 0.72],
+             [1, 1, "zJ9o.DzHotancold.10oT", 0.66]]
+    below = [[1, 1, -1, "KasonooTNuers.z", 0.75]]
+    more, nicks = _roster(2, "Nuers.DZ")
+    texts, joined = texts + nicks, [track(100.0, 0, 19), track(104.0, 1, 3)] + more
+    # (a kill nova nasce quando a de cima subiu)
+    assert [ln.birth for ln in FO.feed_lines(joined, texts, below) if ln.birth < 2000.0] == [100.0, 104.0, 104.0]
+    assert _kills(_won_round(130.0), joined, texts, below) == ({"Kason": 1}, {"Hotancold"})
+    assert _kills(_won_round(130.0), joined, texts) == ({}, {"Hotancold"})
+    # a de baixo durou uma vida: não há linha emendada, e uma leitura só não vale
+    assert _kills(_won_round(130.0), [track(100.0, 0, 11)] + joined[1:], texts, below)[0] == {}
+    # a de cima não é a que estava no lugar (outra leitura)
+    other = texts[:2] + [[1, 1, "Kyno.DzAtom.10oT", 0.66]] + nicks
+    assert _kills(_won_round(130.0), joined, other, below)[0] == {}
+    # a de cima nasceu depois de a primeira vida da de baixo acabar: não é a mesma linha do feed
+    assert _kills(_won_round(130.0), [joined[0], track(107.0, 1, 3)] + more, texts, below)[0] == {}
+    # a faixa cortada com uma mensagem do feed ("PLANTED A...") ou com um nick que ninguém leu: uma leitura só não vale
+    assert _kills(_won_round(130.0), joined, texts, [[1, 1, -1, "KasonooTPIANIEDA", 0.75]])[0] == {}
+    assert _kills(_won_round(130.0), joined, texts[:3], below)[0] == {}
+    # a mesma kill já contada noutra linha rastreada do round
+    twice = texts + [[len(joined), k, "Kason.100T步Nuers.Dz", 0.8] for k in (1, 3)]
+    assert _kills(_won_round(130.0), joined + [_line(117.0)], twice, below)[0] == {"Kason": 1}
+
+
+JOINED = ["SpiriTz.100T步ATKRival.5F7", "SpiriTz.1ooTATKRival.5F"]
+
+
+def test_the_second_half_of_a_joined_line_is_another_kill():
+    """JJ 11/12 STATS Border round 12: "SpiriTz.100T JJBlaztful.5F" vista 22 vezes, e na segunda metade a linha é
+    "SpiriTz.100T ATKRival.5F", a 5ª kill do round (o mesmo matador e a mesma arma, no mesmo lugar). Com os recortes da
+    segunda metade lidos (a partir da 0.17.49), ela conta; a mesma kill lida de novo, a linha de uma vida só e a leitura
+    de antes, sem eles, ficam como estavam."""
+    more, nicks = _roster(1, "ATKRival.5F", "JJBlaztful.5F")
+
+    def line(n):
+        return [KF.Line(0, 100.0, n, _line(100.0).obs)] + more
+
+    texts = [[0, 1, "SpiriTz.100TJJBlaztful.5F", 0.85], [0, 3, "SpiriTz.100T步JJBlaztful.5F7", 0.81]] + nicks
+    joined = [[0, 13, 106.5, JOINED[0], 0.8], [0, 15, 107.5, JOINED[1], 0.8]]
+    got = FO.feed_lines(line(22), texts, None, joined)
+    assert [ln.birth for ln in got if ln.birth < 2000.0] == [100.0, 105.5]
+    assert _kills(_won_round(130.0), line(22), texts, None, joined)[0] == {"Spiritz": 2}
+    assert _kills(_won_round(130.0), line(22), texts)[0] == {"Spiritz": 1}
+    assert _kills(_won_round(130.0), line(11), texts, None, joined)[0] == {"Spiritz": 1}
+    same = [[0, 13, 106.5, "SpiriTz.100T步JJBlaztfu1.5F7", 0.8], [0, 15, 107.5, "", 0.0]]
+    assert _kills(_won_round(130.0), line(22), texts, None, same)[0] == {"Spiritz": 1}
+    # a mesma linha com as letras trocadas na segunda metade ("TBIful5F": visto nas lives), ou um nick que ninguém leu
+    for bad in ("SpiriTz.1OOTTBIful5F", "SpiriTz.100TNobody.5F"):
+        bad = [[0, k, t, bad, 0.8] for k, t in ((13, 106.5), (15, 107.5))]
+        assert _kills(_won_round(130.0), line(22), texts, None, bad)[0] == {"Spiritz": 1}
+    # o começo com o nick ilegível: não dá para saber se é outro adversário
+    dim = [[0, 1, "SpiriTz.100TTBIful5F", 0.5]] + nicks
+    assert _kills(_won_round(130.0), line(22), dim, None, joined)[0] == {"Spiritz": 1}
+    # a morte só vale igual em todos os recortes da segunda metade
+    died = [[0, 13, 106.5, "ATKRival.5FAtom.100T", 0.8], [0, 15, 107.5, "ATKRival.5F Atom.1ooT", 0.8]]
+    assert _kills(_won_round(130.0), line(22), texts, None, died) == ({"Spiritz": 1}, {"Atom"})
+    assert _kills(_won_round(130.0), line(22), texts, None, died[:1]) == ({"Spiritz": 1}, set())
+    died[1][3] = "SpiriTz.100TJJBlaztful.5F"
+    assert _kills(_won_round(130.0), line(22), texts, None, died) == ({"Spiritz": 1}, set())
+    # a segunda metade também rastreada noutra linha (subiu um lugar): uma vez só
+    n = len(line(22))
+    again = texts + [[n, 1, JOINED[1], 0.8], [n, 3, JOINED[1], 0.8]]
+    assert _kills(_won_round(130.0), line(22) + [_line(106.0)], again, None, joined)[0] == {"Spiritz": 2}
+
+
+def test_the_crops_of_the_second_half_are_read_and_replayed():
+    """``read_joined`` lê as "emendas" do kills_linhas.npz (nada, nas lives de antes da 0.17.48), e a refação das leituras
+    usa o texto gravado ("ocr_emendas")."""
+    crops = {"recortes": np.full((1, 58, 875), 30, np.uint8), "emendas": np.full((2, 58, 875), 30, np.uint8),
+             "emenda_linha": np.array([0, 0]), "emenda_obs": np.array([13, 15]), "emenda_t": np.array([106.5, 107.5])}
+    reader = _FakeReader(JOINED)
+    assert FO.read_joined(reader, crops) == [[0, 13, 106.5, JOINED[0], 0.9], [0, 15, 107.5, JOINED[1], 0.9]]
+    assert FO.read_joined(reader, {"recortes": crops["recortes"]}) == [] and reader.calls == 2
