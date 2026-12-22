@@ -3572,9 +3572,10 @@ class RoundKills:
                 text += f" ({self.objective_note})"
         if self.wiped:
             text += f"; mortes só pelo {self.wiped_by} (time eliminado): {', '.join(self.wiped)}"
-        if self.icon_deaths or self.icon_opening:
+        by_icons = self.icon_opening is not None and self.fixed_opening is None
+        if self.icon_deaths or by_icons:
             bits = (["mortes de " + ", ".join(w for w, _t in self.icon_deaths)] if self.icon_deaths else []) + (
-                ["o primeiro duelo"] if self.icon_opening else [])
+                ["o primeiro duelo"] if by_icons else [])
             text += f"; pelos ícones da barra de cima: {' e '.join(bits)}"
         if self.feed_kills is not None:
             from .tabkd import fix_text
@@ -3876,6 +3877,21 @@ def _redone_rounds(maps) -> list[tuple[int, int, int]]:
             if not ev.placeholder and not again.placeholder and ev.result == again.result and ev.t_end < again.t_start:
                 out.append((n, i, k))
     return out
+
+
+def redone_intro(match, old, new) -> float | None:
+    """A tela de abertura do round refeito (``new``): a última lida entre o fim do original (``old``) e o banner do
+    refeito. None se não foi lida (a do round 1 não tem placar)."""
+    return max((o.t for o in getattr(match, "scores", []) if o.kind == "intro" and old.t_end < o.t < new.t_start),
+               default=None)
+
+
+def redone_start(match, old, new) -> float:
+    """Onde o round refeito começa: na tela de abertura dele, e sempre depois do original e do que foi jogado no meio
+    (Tryout 5/07 Fortress round 8: o primeiro jogo recriado foi abandonado no round 2, e o que vale é o do segundo)."""
+    intro = redone_intro(match, old, new)
+    return max([old.t_end, new.t_start - ROUND1_MAX_S] + ([intro - INTRO_PAD_S] if intro is not None else [])
+               + [ev.t_end for ev in match.discarded if not ev.placeholder and ev.t_end < new.t_start])
 
 
 def reading_windows(maps) -> list[tuple[object, float, float]]:
@@ -5010,8 +5026,8 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     def empty(rk) -> bool:
         return rk is not None and not (rk.kills or rk.died or rk.events or rk.order_only or rk.icon_opening or rk.objective)
 
-    def was_read(old, new) -> bool:
-        start, end = max(old.t_end, new.t_start - ROUND1_MAX_S) + QUIET_S, new.t_start
+    def was_read(match, old, new) -> bool:
+        start, end = redone_start(match, old, new) + QUIET_S, new.t_start
         return 2 * sum(b - a for a, b in _unread(presence, {int(t) for t, *_ in presence or ()}, start, end)) <= end - start
 
     begin = {id(ev): lo for ev, lo, _ in round_windows(maps)}
@@ -5019,7 +5035,7 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     for n, i, k in _redone_rounds(maps):
         ev = maps[n].rounds[i]
         if (empty(ev.kills) and id(ev) in begin and _action_read(lines_, begin[id(ev)], ev.t_start)
-                and was_read(ev, maps[n].discarded[k])):
+                and was_read(maps[n], ev, maps[n].discarded[k])):
             todo.append((n, i, k))
     if not todo:
         return
@@ -5028,7 +5044,10 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
         match = other[n]
         old, new = match.rounds[i], match.discarded[k]
         new.round_no, new.side, new.side_weak = old.round_no, old.side, old.side_weak
-        # (o original fica entre os descartados: a janela do refeito começa depois dele)
+        # (o original fica entre os descartados: a janela do refeito começa depois dele, ou na tela de abertura do refeito)
+        intro = redone_intro(match, old, new)
+        if intro is not None:
+            match.intro_times = {**match.intro_times, old.round_no: intro}
         match.rounds[i], match.discarded[k] = new, old
     run(other)
     for n, i, _ in todo:

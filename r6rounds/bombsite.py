@@ -127,10 +127,11 @@ OTHER_MAP = 0.12                # bomb de outro mapa melhor que isso acima: o ma
 TIE = 2                         # centésimos: a mesma melhor bomb do último quadro (``BombWatcher._add``)
 GAP_S = 1.6                     # leituras da mesma bomb até isso uma da outra: a mesma corrida
 LAST_S = 6.0                    # defesa: as telas cuja última leitura é até isso antes da última de todas
+LAG_S = 3.0                     # o atraso de uma tela da grade para a outra (a de abertura: mediana 1,0 s, p90 2,0 s)
 MIN_BOTTOM = 2                  # leituras (quadros) da bomb na defesa
 MIN_CENTER = 3                  # ... e no ataque (o aviso dura ~10 quadros em cada tela)
 TOGETHER_S = 4.0                # o aviso nasce em todas as telas juntas (folga: a tela lida só no fim dele)
-FULL_W = 1000                   # tela mais larga que isso: a live de uma tela só
+FULL_W = 1000                   # tela mais larga que isso: a live de uma tela só (ou a tela aberta grande, sem as outras)
 RATIO = 3                       # a bomb com pelo menos tantas vezes as leituras da 2ª
 SURE_TILES = 2                  # defesa, na grade: as telas que mostram a mesma bomb no fim da escolha (3 a 5 nos 23
                                 # rounds de defesa dos vídeos de treino passados inteiros)
@@ -341,26 +342,36 @@ def _bottom(runs: list[list], sites: list[str | None]) -> str:
             continue
         now = last.get(run[1])
         if now is not None and now[0] == site:
-            now[1], now[2], now[4] = run[3], now[2] + run[4], now[4] or run[5] >= FULL_W
+            now[1], now[2], now[4] = run[3], now[2] + run[4], run[5] >= FULL_W
         else:
             last[run[1]] = [site, run[3], run[4], run[2], run[5] >= FULL_W]
     votes: dict[str, int] = {}
-    tiles: dict[str, int] = {}
+    shown: dict[str, list[tuple[float, float]]] = {}        # os trechos das telas que mostram a bomb no fim
     full = set()
-    for site, end, n, _, whole in last.values():
+    for site, end, n, start, whole in last.values():
         if max(now[1] for now in last.values()) - end > LAST_S:
             continue
-        # a escolha é a mesma para o time todo: outra tela que passou a mostrar outra bomb depois desta leitura mostra
-        # que ela já tinha mudado
-        if any(now[0] != site and now[3] > end and now[2] >= MIN_BOTTOM for now in last.values()):
+        # a escolha é a mesma para o time todo: outras telas que passaram a mostrar outra bomb no fim desta (com a folga
+        # do atraso entre elas) e continuaram depois dela mostram que ela já tinha mudado
+        newer: dict[str, int] = {}
+        for other, until, count, since, _ in last.values():
+            if other != site and since > max(start, end - LAG_S) and until > end:
+                newer[other] = newer.get(other, 0) + count
+        if max(newer.values(), default=0) >= MIN_BOTTOM:
             continue
         votes[site] = votes.get(site, 0) + n
-        tiles[site] = tiles.get(site, 0) + 1
+        shown.setdefault(site, []).append((start, end))
         full |= {site} if whole else set()
     if sum(votes.values()) < MIN_BOTTOM:
         return ""
     name = _winner(votes, MIN_BOTTOM)
-    return name if name not in ("", RANDOM) and (tiles[name] >= SURE_TILES or name in full) else DOUBT
+    return name if name not in ("", RANDOM) and (name in full or _together(shown[name]) >= SURE_TILES) else DOUBT
+
+
+def _together(spans: list[tuple[float, float]]) -> int:
+    """Quantas telas mostraram a bomb na mesma hora, no máximo: a tela que muda de tamanho na grade ganha outro número, e
+    as duas, uma depois da outra, são de um jogador só."""
+    return max(sum(a <= start <= b for a, b in spans) for start, _ in spans)
 
 
 def _center(runs: list[list], sites: list[str | None]) -> str:
@@ -408,18 +419,17 @@ def _between(data: dict, wanted: list[str], lo: float, hi: float, side: str | No
 
 
 def decide_redone(maps, data: dict | None) -> None:
-    """O round com os kills do refeito no remake (``killfeed._from_redone``): a bomb também é a do refeito,
+    """O round com os kills do refeito no remake (``killfeed._from_redone``): a bomb também é a desse refeito,
     mesmo que ela não tenha sido lida (do round de antes, nada conta). Depois da decisão dos kills."""
     if not data or not data.get("corridas"):
         return
-    from .killfeed import END_PAD_S, ROUND1_MAX_S, _redone_rounds
+    from .killfeed import END_PAD_S, _redone_rounds, redone_start
 
     for n, i, k in _redone_rounds(maps):
         ev, new = maps[n].rounds[i], maps[n].discarded[k]
         wanted = labels_of(maps[n].name)
-        if wanted and getattr(ev.kills, "redone", None) is not None:
-            ev.bomb = _between(data, wanted, max(ev.t_end, new.t_start - ROUND1_MAX_S), new.t_start + END_PAD_S,
-                               for_decision(ev)[1])
+        if wanted and getattr(ev.kills, "redone", None) == new.t_start:
+            ev.bomb = _between(data, wanted, redone_start(maps[n], ev, new), new.t_start + END_PAD_S, for_decision(ev)[1])
 
 
 def summary(maps, watcher: BombWatcher | None = None) -> str:

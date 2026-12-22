@@ -130,6 +130,16 @@ def test_defense_seen_on_one_screen_only_is_a_doubt():
     assert "lida em 2 de 5 rounds, 2 em dúvida (?)" in B.summary(maps)
 
 
+def test_the_same_screen_with_another_size_is_not_a_second_screen():
+    """A grade que muda de tamanho no meio da escolha dá outro número à mesma tela: uma depois da outra, contam como uma."""
+    small = _run("D", 4, 20, 26, "(Villa) Trophy", n=13)
+    assert _decide(_maps("DEF", name="Villa"), small, _run("D", 9, 26.5, 30, "(Villa) Trophy", n=8, w=470)) == ["?"]
+    assert _decide(_maps("DEF", name="Villa"), small, _run("D", 9, 25.5, 30, "(Villa) Trophy", n=8)) == ["(Villa) Trophy"]
+    # a tela que volta ao tamanho de antes já não está grande no fim
+    big = _run("D", 9, 20, 26, "(Villa) Trophy", n=13, w=1916)
+    assert _decide(_maps("DEF", name="Villa"), big, _run("D", 9, 26.5, 30, "(Villa) Trophy", n=8)) == ["?"]
+
+
 def test_defense_choice_changed_in_the_last_seconds():
     """A escolha é uma só para o time: a tela que saiu dela antes da troca (mesmo a menos de LAST_S, e com muito mais
     quadros) não vota contra as que mostram a bomb nova; se só uma viu a troca, fica a dúvida."""
@@ -139,6 +149,15 @@ def test_defense_choice_changed_in_the_last_seconds():
     assert _decide(_maps("DEF"), *old, new[0]) == ["?"]
     # um quadro solto de outra bomb no fim não derruba a que todas mostraram
     assert _decide(_maps("DEF"), *old, _run("D", 3, 42, 42, "(Chalet) Bar", n=1)) == ["(Chalet) Garage"]
+    # com o atraso entre as telas, a nova já aparece numas quando as outras ainda mostram a antiga
+    for since in (39.0, 40.0, 41.0):
+        late = [_run("D", t, since, 44, "(Chalet) Bar", n=7) for t in (3, 4)]
+        assert _decide(_maps("DEF"), *old, *late) == ["(Chalet) Bar"]
+        assert _decide(_maps("DEF"), *old, late[0]) == ["?"]
+    # a troca no último quadro de três telas vale; a tela que discorda desde bem antes não tira o voto das outras
+    last = [_run("D", t, 41.5, 41.5, "(Chalet) Bar", n=1) for t in (3, 4, 5)]
+    assert _decide(_maps("DEF"), *old, *last) == ["(Chalet) Bar"]
+    assert _decide(_maps("DEF"), *old, _run("D", 3, 25, 42, "(Chalet) Bar", n=10)) == ["(Chalet) Garage"]
     # telas que discordam na mesma hora: dúvida
     assert _decide(_maps("DEF"), old[0], _run("D", 3, 20, 40, "(Chalet) Bar", n=30)) == ["?"]
 
@@ -179,6 +198,36 @@ def test_the_round_with_the_kills_of_the_redone_one_has_its_bomb_too():
         B.decide_redone(game, data)
         assert [ev.bomb for ev in game[0].rounds] == ["", want]
     B.decide_redone(maps(700.0), None)
+
+
+def test_the_bomb_of_the_redone_round_comes_after_what_was_played_in_between():
+    """Tryout 5/07 Fortress round 8: o primeiro jogo recriado foi abandonado no round 2, e o refeito que vale é o do
+    segundo. A janela começa na última tela de abertura e depois do round descartado no meio; com dois refeitos do mesmo
+    round, vale a bomb do que deu os kills."""
+    from r6rounds.killfeed import RoundKills, redone_start
+    from r6rounds.rounds import ScoreObs
+
+    def game(intros=(), extra=(), redone=900.0):
+        (match,) = _maps("ATK", "ATK", name="Fortress")
+        again = RoundEvent(900.0, 903.0, 2, "W", "banner", 0.95)
+        match.discarded = [RoundEvent(t, t + 3, n, "W", "banner", 0.95) for t, n in extra] + [again]
+        for ev in match.discarded:
+            ev.redone = 2 if ev is again or ev.round_no == 2 else None
+        match.scores = [ScoreObs(t, 1, 0, kind="intro") for t in intros] + [ScoreObs(850.0, 1, 0)]
+        match.rounds[1].kills = RoundKills(redone=redone)
+        return match
+
+    def bomb(match, *runs):
+        B.decide_redone([match], {"nomes": NAMES, "corridas": list(runs)})
+        return match.rounds[1].bomb
+
+    left = [_run("A", t, 550, 554, "(Fortress) Kitchen") for t in (1, 2)]
+    right = [_run("A", t, 800, 804, "(Fortress) Office") for t in (1, 2)]
+    start = lambda match: redone_start(match, match.rounds[1], match.discarded[-1])     # noqa: E731
+    assert (start(game()), start(game(intros=(500.0, 700.0))), start(game(extra=[(650.0, 1)]))) == (480.0, 695.0, 653.0)
+    for between in ({"intros": (500.0, 700.0)}, {"extra": [(650.0, 1)]}):
+        assert bomb(game(**between), *left) == "" and bomb(game(**between), *left, *right) == "(Fortress) Office"
+    assert bomb(game(extra=[(600.0, 2)], redone=600.0), *left, *right) == "(Fortress) Kitchen"
 
 
 def test_attack_needs_the_message_on_the_screens():

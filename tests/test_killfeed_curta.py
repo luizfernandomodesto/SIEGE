@@ -454,6 +454,23 @@ def test_the_round_without_any_duel_takes_the_kills_of_the_round_played_again():
     assert KF.apply_left([match], [[400.0, "Spiritz", 0.7]]) == 0
 
 
+def test_the_round_played_again_starts_in_its_opening_screen():
+    """Tryout 5/07 Fortress round 8: o primeiro jogo recriado foi abandonado no meio, e as kills dele não são do refeito, que
+    começa na última tela de abertura antes do banner."""
+    from r6rounds.rounds import ScoreObs
+
+    abandoned = [_line(tile, 560.0, kill={"Hotancold": 0.90}) for tile in range(3)]
+    without = _redone(_redone_lines() + abandoned)
+    assert without.rounds[1].kills.opening == ("Hotancold", "OPK")
+    match = _redone([], decide=False)
+    match.scores = [ScoreObs(500.0, 1, 0, kind="intro"), ScoreObs(640.0, 1, 0, kind="intro"), ScoreObs(750.0, 1, 0)]
+    times = dict(match.intro_times)
+    KF.decide([match], _background() + _redone_lines() + abandoned)
+    rk = match.rounds[1].kills
+    assert (rk.opening, rk.kills, rk.died, rk.redone) == (("Atom", "OPK"), {"Atom": 1}, {"GMZ"}, 760.0)
+    assert match.intro_times == times
+
+
 @pytest.mark.parametrize("presence, taken", [
     (None, True),                                                          # não se sabe quando o feed foi lido
     ([[0, 0.0, 1005.0]], True),

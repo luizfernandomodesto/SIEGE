@@ -6,6 +6,7 @@
 - **Round refeito no remake:** quando as kills são as do refeito, a bomb também é.
 - **M80 6/21 Kafe r1:** o 1º duelo não aparece no vídeo e entra como exceção, OPK do Gomez, como você pediu.
 - W/L, placar, bans, kills, 1º duelo e objetivo das outras lives não mudam.
+- A live analisada na 0.17.48 ou na 0.17.49 continua com a bomb que saiu nela: para valer a regra nova, analise de novo antes de enviar.
 
 ### Versão 0.17.49
 

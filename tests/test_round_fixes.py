@@ -245,6 +245,9 @@ def test_the_first_duel_the_video_does_not_show_comes_from_the_list():
     assert (ev.kills.kills, ev.kills.died, ev.result) == ({"GMZ": 1}, {"Kason"}, "W")       # só o primeiro duelo
     assert maps[0].rounds[1].kills.opening == maps[1].rounds[0].kills.opening == ("Kason", "OPD")
     assert apply_opening_fixes(maps, M80_FOLDER) == [] and ev.notes == [OPENING] and not needs_review(ev)
+    # o texto do round não diz que o duelo dado veio dos ícones da barra
+    ev.kills.icon_opening = ("Kason", "OPD")
+    assert "primeiro duelo: Gomez OPK" in ev.kills.text() and "ícones" not in ev.kills.text()
     # sem o kill feed lido, não se inventa a linha; outro vídeo, nada
     maps = _kafe_maps()
     maps[0].rounds[0].kills = None
