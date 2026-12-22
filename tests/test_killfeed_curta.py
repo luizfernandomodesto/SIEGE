@@ -251,3 +251,87 @@ def test_a_planted_round_of_unknown_cause_does_not_wipe_the_team():
     rec = {"t": 280.0, "telas": {}}
     KF.decide([MatchMap(1, [ev], name="Bank")], _background() + _four_deaths(), objective=[rec])
     assert "Atom" not in ev.kills.died
+
+
+def test_the_same_row_sharp_in_two_tiles_corrects_the_tile_that_disagrees():
+    """(0.17.48) ELI 5/28 Consulate round 5: "Atom.100T -> tucanq", nítida em 3 telas, era lida na tela 7 como a morte do
+    Atom, com folga nos moldes e sem certeza da rede."""
+    odd = _line(7, 100.0, victim={"Atom": 0.78})
+    odd.net_all = _net("Atom", p=0.45)
+    right = [_line(tile, 100.0, kill={"Atom": 0.92}) for tile in range(3)]
+    for ln in right:
+        ln.net_all = _net("Atom", p=0.95)
+
+    def labels(*lines_):
+        labs = {n: KF.label(ln, None) for n, ln in enumerate(lines_)}
+        KF._net_other(list(lines_), labs)
+        return labs[0][:2]
+
+    assert labels(odd, *right) == (None, "Atom")
+    assert labels(odd, right[0]) == ("Atom", None)                                    # só uma tela contra
+    assert labels(odd, *right, _death(4, 100.0, "Atom", 0.92, p=0.95)) == ("Atom", None)      # outra tela com ela
+    high = [_line(tile, 100.0, pos=1, kill={"Atom": 0.92}) for tile in range(3)]
+    for ln in high:
+        ln.net_all = _net("Atom", p=0.95)
+    assert labels(odd, *high) == ("Atom", None)                                       # noutra fileira: outra linha
+    sure = _line(7, 100.0, victim={"Atom": 0.78})
+    sure.net_all = _net(victim="Atom", p=0.70)
+    assert labels(sure, *right) == ("Atom", None)                                     # a rede também lê a morte
+
+
+# --- o round sem banner lido no meio do mapa ---
+
+
+def _hole(lines_, gap=("?",), discarded=()):
+    """Um mapa com o banner do round 1 em 300 e o do último em 700, e os do meio (``gap``) sem banner lido."""
+    rounds = [RoundEvent(t_start=300.0, t_end=303.0, round_no=1, result="W", how="", confidence=1.0)]
+    for i, result in enumerate(gap):
+        ev = RoundEvent(t_start=500.0 + i, t_end=500.0 + i, round_no=2 + i, result=result, how="", confidence=0.5)
+        ev.placeholder = True
+        rounds.append(ev)
+    rounds.append(RoundEvent(t_start=700.0, t_end=703.0, round_no=2 + len(gap), result="L", how="", confidence=1.0))
+    match = MatchMap(1, rounds, name="Bank")
+    match.discarded = list(discarded)
+    KF.decide([match], _background() + lines_)
+    return match
+
+
+def _two_rounds():
+    out = [_line(tile, 400.0, kill={"Kason": 0.90}) for tile in range(3)]
+    out += [_line(tile, 430.0, victim={"GMZ": 0.90}) for tile in range(3)]
+    out += [_line(tile, 545.0, kill={"GMZ": 0.90}) for tile in range(3)]
+    return out + [_line(tile, 580.0, victim={"Kason": 0.90}) for tile in range(3)]
+
+
+def test_the_feed_splits_the_round_without_banner_from_the_next():
+    """(0.17.48) CAG 11/4 Bank rounds 7 e 8: sem o banner do 7, os dois ficavam sem kills. O GMZ, morto aos 430, mata aos
+    545: são dois rounds, e a maior pausa separa um do outro."""
+    match = _hole(_two_rounds(), gap=("W",))
+    r2, r3 = match.rounds[1:]
+    assert r2.kills.kills == {"Kason": 1} and r2.kills.died == {"GMZ"}
+    assert r3.kills.kills == {"GMZ": 1} and r3.kills.died == {"Kason"}
+    assert (r2.kills.first_event().who, r3.kills.first_event().who) == ("Kason", "GMZ")
+    # o round continua sem banner para o resto do programa
+    assert r2.placeholder and (r2.t_start, r2.t_end) == (500.0, 500.0) and not r3.placeholder
+
+
+def test_the_hole_is_read_from_the_video():
+    match = _hole([], gap=("W",))
+    assert [(ev.round_no, lo, hi) for ev, lo, hi in KF.reading_windows([match])] == [(1, 0.0, 301.0), (3, 303.0, 701.0)]
+    assert [ev.round_no for ev, *_ in KF.round_windows([match])] == [1]
+
+
+@pytest.mark.parametrize("case", ["um round só", "dois sem banner", "round descartado no meio", "pausa curta"])
+def test_the_hole_that_can_not_be_split_stays_unread(case):
+    lines_, gap, gone = _two_rounds(), ("W",), ()
+    if case == "um round só":
+        lines_ = lines_[:6]
+    elif case == "dois sem banner":
+        gap = ("W", "L")
+    elif case == "round descartado no meio":
+        gone = [RoundEvent(t_start=480.0, t_end=483.0, round_no=2, result="W", how="", confidence=1.0)]
+    else:
+        lines_ = lines_[:6] + [_line(tile, 500.0, kill={"GMZ": 0.90}) for tile in range(3)]
+    match = _hole(lines_, gap=gap, discarded=gone)
+    assert all(ev.placeholder for ev in match.rounds[1:-1])
+    assert all(ev.kills is None or ev.kills.first_event() is None for ev in match.rounds[1:])

@@ -2020,6 +2020,12 @@ OTHER_SHARP = 0.80
 # o mesmo nome no papel contrário (quem matou lido como vítima, e ao contrário): a rede com OTHER_ROLE nele e em "outro"
 # no papel lido
 OTHER_ROLE = 0.50
+# A mesma linha (mesma fileira, na mesma hora) lida nítida com outro nome ou papel em OTHER_TILES telas ou mais, e em
+# nenhuma com o dela: a tela que discorda sem certeza (a rede com menos de OTHER_UNSURE no nome dela e OTHER_HINT ou mais
+# no das outras) fica com o das outras.
+OTHER_TILES = 2
+OTHER_UNSURE = 0.50
+OTHER_HINT = 0.15
 
 
 def _net_other(lines_: list[Line], labs: dict[int, tuple], keep: set[int] = frozenset()) -> None:
@@ -2035,8 +2041,12 @@ def _net_other(lines_: list[Line], labs: dict[int, tuple], keep: set[int] = froz
     O papel trocado também: a linha lida como a morte de um dos nossos em que a rede o lê matando, com a vítima do
     adversário (ou ao contrário), vira o que a rede lê quando outra tela tem a linha nítida assim e nenhuma tem do
     outro jeito (Packer 6/1 Labs round 10: "Hotancold.100T -> Beeno", o nome deles curto, contava como a morte do
-    Hotancold em 2 telas; 13 linhas assim no treino, a rede certa em todas). Muda ``labs`` no lugar; as linhas de
-    ``keep`` ficam como estão."""
+    Hotancold em 2 telas; 13 linhas assim no treino, a rede certa em todas).
+
+    E a linha que 2 telas ou mais leem nítida com outro nome ou papel, na mesma fileira, fica com o delas (OTHER_TILES;
+    cerca de 340 no treino). ELI 5/28 Consulate round 5: a última kill do Atom, "Atom.100T -> tucanq", era lida na tela 7
+    como a morte dele, que não existiu, e o round ganho por desativação saía com 6 kills. Muda ``labs`` no lugar; as
+    linhas de ``keep`` ficam como estão."""
     idx = sorted(labs, key=lambda n: lines_[n].birth)
     births = [lines_[n].birth for n in idx]
     keys = {n: _key_of(*labs[n][:2]) for n in idx}
@@ -2056,19 +2066,29 @@ def _net_other(lines_: list[Line], labs: dict[int, tuple], keep: set[int] = froz
         p = net(n, kind)
         if p is None:
             continue
+        ln = lines_[n]
+        sharp: dict[tuple, set[int]] = {}
+        row: dict[tuple, set[int]] = {}
+        for m in idx[bisect_left(births, ln.birth - LINE_GAP_S):bisect_right(births, ln.birth + LINE_GAP_S)]:
+            o = lines_[m]
+            if o.tile != ln.tile and keys[m] is not None:
+                q = net(m, keys[m][0])
+                if q is not None and q[NAMES.index(keys[m][1])] >= OTHER_SHARP:
+                    sharp.setdefault(keys[m], set()).add(o.tile)
+                    if ln.obs and o.obs and o.obs[0].pos == ln.obs[0].pos:
+                        row.setdefault(keys[m], set()).add(o.tile)
+        if p[NAMES.index(who)] < OTHER_UNSURE and len(row) == 1 and keys[n] not in sharp:
+            (k2, w2), tiles = next(iter(row.items()))
+            if len(tiles) >= OTHER_TILES and net(n, k2)[NAMES.index(w2)] >= OTHER_HINT:
+                q = vq if kind == "morte" else kq
+                out[n] = (w2, None, q, (0.0, 0.0)) if k2 == "morte" else (None, w2, (0.0, 0.0), q)
+                continue
         new = NAMES[max(range(len(NAMES)), key=lambda i: p[i])]
         top = max(p)
         role = "kill" if kind == "morte" else "morte"
         turn = net(n, role)[NAMES.index(who)] >= OTHER_ROLE and 1 - sum(p) >= OTHER_ROLE
         if not turn and ((vq if kind == "morte" else kq)[1] >= OTHER_MARGIN or new == who or top < OTHER_NET):
             continue
-        ln = lines_[n]
-        sharp = set()
-        for m in idx[bisect_left(births, ln.birth - LINE_GAP_S):bisect_right(births, ln.birth + LINE_GAP_S)]:
-            if lines_[m].tile != ln.tile and keys[m] is not None:
-                q = net(m, keys[m][0])
-                if q is not None and q[NAMES.index(keys[m][1])] >= OTHER_SHARP:
-                    sharp.add(keys[m])
         if turn:
             if (role, who) in sharp and (kind, who) not in sharp:
                 out[n] = (who, None, kq, (0.0, 0.0)) if role == "morte" else (None, who, (0.0, 0.0), vq)
@@ -3389,6 +3409,69 @@ def _windows(maps) -> list[tuple[object, float, float, float]]:
     return out
 
 
+# (0.17.48) o round sem banner lido no meio do mapa, entre dois com banner: a passada do feed também lê esse trecho
+# (até HOLE_MAX_S de vídeo) e a decisão acha onde ele acaba pela maior pausa entre as nossas kills e mortes
+# (HOLE_GAP_S ou mais: entre a última de um round e a primeira do seguinte passaram pelo menos 86 s nas lives de
+# treino; HOLE_FIRST_S: a primeira de um round vem no máximo isso antes do banner dele)
+HOLE_MAX_S = 900.0
+HOLE_GAP_S = 80.0
+HOLE_FIRST_S = 240.0
+
+
+def _holes(maps) -> list[tuple[object, object, float, float]]:
+    """Os rounds sem banner lido entre dois rounds com banner: (o round, o seguinte, começo e fim do trecho dos dois).
+    Dois rounds sem banner seguidos não dão para separar."""
+    out = []
+    for match in maps:
+        gone = [ev.t_end for ev in getattr(match, "discarded", []) if not ev.placeholder]
+        for before, ev, after in zip(match.rounds, match.rounds[1:], match.rounds[2:]):
+            if not ev.placeholder or ev.before_recording or before.placeholder or after.placeholder:
+                continue
+            lo, hi = max(before.t_end, before.t_start + END_PAD_S), after.t_start + END_PAD_S
+            if 0 < hi - lo <= HOLE_MAX_S and not any(lo < t < hi for t in gone):
+                out.append((ev, after, lo, hi))
+    return out
+
+
+def reading_windows(maps) -> list[tuple[object, float, float]]:
+    """Os trechos que a passada do feed lê: as janelas dos rounds e os trechos de ``_holes``."""
+    return round_windows(maps) + [(after, max(0.0, lo), hi) for _, after, lo, hi in _holes(maps)]
+
+
+def _mixed(evs: list[FeedEvent]) -> int:
+    """Quantas vezes ``evs`` não cabem num round só: a 2ª morte do mesmo jogador, a kill de quem já morreu, as kills
+    além de ROUND_KILLS."""
+    n, dead = 0, {}
+    for e in evs:
+        if e.kind == "morte":
+            n += e.who in dead
+            dead.setdefault(e.who, e.t)
+        elif e.who in dead and e.t > dead[e.who] + GROUP_GAP_S:
+            n += 1
+    return n + max(0, sum(e.count for e in evs if e.kind == "kill") - ROUND_KILLS)
+
+
+def _hidden_banners(maps, evs: list[FeedEvent]) -> list[tuple[object, float]]:
+    """Os rounds de ``_holes`` com o fim achado no feed: (round, hora da última kill ou morte nossa dele).
+
+    O corte é a pausa que melhor separa os dois rounds (``_mixed`` de cada lado; no empate, a maior), e só vale se
+    separar faz a conta fechar melhor que um round só: se um dos dois não tem kill nem morte nossa, o programa não
+    inventa um corte. Medido escondendo o banner em 1.467 pares de rounds das lives de treino (22/12): 1.449 cortes
+    certos, 2 errados, 16 sem corte, nenhum corte onde só um dos rounds tem kill ou morte."""
+    out = []
+    for ev, after, lo, hi in _holes(maps):
+        inside = sorted((e for e in evs if lo + QUIET_S <= e.t < hi and not e.order_only and not e.wiped_only
+                         and not e.reborn), key=lambda e: e.t)
+        cuts = []
+        for i in range(1, len(inside)):
+            gap = inside[i].t - inside[i - 1].t
+            if gap >= HOLE_GAP_S and after.t_start - inside[i].t <= HOLE_FIRST_S:
+                cuts.append((_mixed(inside[:i]) + _mixed(inside[i:]), -gap, inside[i - 1].t))
+        if cuts and min(cuts)[0] < _mixed(inside):
+            out.append((ev, min(cuts)[2]))
+    return out
+
+
 START_MISSING = "o começo do round não está no vídeo (a gravação começou no meio dele): kills e primeiro duelo só do que aparece"
 
 
@@ -4225,6 +4308,20 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
            presence: list | None = None, messages: list[int] | None = None,
            profiles: dict[int, int] | None = None, icons: dict | None = None,
            labeled: list[FeedEvent] | None = None, renames: list | None = None) -> None:
+    """A decisão das kills, mortes, primeiro duelo e Objetivo de cada round (``_decide``). O round sem banner lido em que
+    o feed mostra o fim (``_hidden_banners``) é decidido como se o banner fosse nessa hora, e depois volta a ser o
+    round sem banner (o relatório não dá link para uma hora estimada)."""
+    moved: list[tuple] = []
+    try:
+        _decide(maps, lines_, objective, devices, slots, single, prompts, their_tk, cards, presence, messages, profiles,
+                icons, labeled, renames, moved)
+    finally:
+        for ev, t_start, t_end in moved:
+            ev.t_start, ev.t_end, ev.placeholder = t_start, t_end, True
+
+
+def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, prompts, their_tk, cards, presence, messages,
+            profiles, icons, labeled, renames, moved: list[tuple]) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -4296,6 +4393,10 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     # as kills que só valem para a conta do round (CONTA-F) ficam de fora de tudo o mais, também da ÚLTIMA-F
     needed = [fe for fe in evs if fe.needed_only]
     evs = [fe for fe in evs if not fe.needed_only]
+    for ev, t in _hidden_banners(maps, evs):
+        moved.append((ev, ev.t_start, ev.t_end))
+        ev.t_start, ev.t_end, ev.placeholder = t, t, False
+    hidden = {id(ev) for ev, _, _ in moved}
     missing = _start_missing(maps)
     windows = _windows(maps)
     late = {} if single else _late_events(evs, windows)
@@ -4457,9 +4558,9 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         if loss is not None:
             by_reason, by_icon, defused_by_them = loss
             if by_reason or by_icon or (
-                    by_icon is None and single and not defused_by_them
+                    by_icon is None and single and not defused_by_them and id(ev) not in hidden
                     and _eliminated_at_banner(rk, ev.t_start, reason)) or (
-                    by_icon is None and not single and not defused_by_them and _wiped_at_banner(
+                    by_icon is None and not single and not defused_by_them and id(ev) not in hidden and _wiped_at_banner(
                         ev, rk, reason, any(start <= rec["t"] <= ev.t_start + LAST_DEATH_S for rec in objective or ()))):
                 rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
                 if by_icon and reason_side(reason) != LOSS:

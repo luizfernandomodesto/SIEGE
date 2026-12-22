@@ -638,7 +638,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
-    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, decide, from_readings, line_crops, round_windows,
+    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, decide, from_readings, line_crops, reading_windows,
                            scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles,
                            to_readings)
 
@@ -650,7 +650,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         if stats.readings is not None:
             stats.readings["kills"] = {"nota": stats.kills_note}
         return
-    windows = round_windows(maps)
+    windows = reading_windows(maps)
     spans = [(max(lo, start), hi if end is None else min(hi, end)) for _, lo, hi in windows]
     todo = segments([(None, lo, hi) for lo, hi in spans if hi > lo])
     if not todo:
