@@ -263,6 +263,31 @@ def test_the_teamkill_another_tile_reads_is_not_a_kill():
     assert _round(alone + dead + [both, _solo()], result="L").kills == {"Atom": 1}
 
 
+def _netted(tile, t, who, kind, p, score=0.90, n=10, pos=0):
+    """Uma linha com os moldes (``score``) e a rede (``p``) no mesmo nome e no mesmo papel."""
+    ln = _line(tile, t, n=n, pos=pos, **{"kill" if kind == "kill" else "victim": {who: score}})
+    ln.net_all = _net(who, p=p) if kind == "kill" else _net(victim=who, p=p)
+    return ln
+
+
+@pytest.mark.parametrize("kind, other", [("kill", "morte"), ("morte", "kill")])
+def test_the_same_line_read_with_the_role_flipped_is_not_a_second_event(kind, other):
+    """(0.17.48) M80 5/26 Fortress round 1: três telas nítidas mostram a morte do GMZ, e duas borradas leem a linha dele
+    como kill. Com o papel contrário também (Kafe round 2 de L8YYPY3J4Iw)."""
+    base = _background()
+    real = [_netted(tile, 250.0, "Atom", other, 0.95) for tile in (2, 3, 4)]
+    wrong = [_netted(tile, 251.0, "Atom", kind, 0.60) for tile in (0, 1)]
+    count = lambda rk: (rk.kills.get("Atom", 0), "Atom" in rk.died)
+    only = (1, False) if other == "kill" else (0, True)
+    assert count(_round(base + real + wrong, result="L")) == only
+    # uma tela nítida no evento, ou só uma tela contra, ou uma das nítidas mostrando as duas linhas: valem os dois
+    sharp = [_netted(0, 251.0, "Atom", kind, 0.95), wrong[1]]
+    assert count(_round(base + real + sharp, result="L")) == (1, True)
+    assert count(_round(base + real[:1] + wrong, result="L")) == (1, True)
+    both = [_netted(tile, 251.0, "Atom", kind, 0.60, pos=0) for tile in (2, 3)]
+    assert count(_round(base + real + wrong + both, result="L")) == (1, True)
+
+
 def _four_deaths(last=BANNER, tiles=range(3)):
     names = ("GMZ", "Hotancold", "Spiritz", "Kason")
     return [_death(tile, t, w, 0.95) for w, t in zip(names, (200.0, 215.0, 230.0, last)) for tile in tiles]

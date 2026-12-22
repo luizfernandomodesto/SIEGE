@@ -2858,7 +2858,53 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                                  short=all(ln.seen <= MIN_OBS for ln, _ in g), needed_only=True,
                                  score=float(q0[0]), margin=float(q0[1]), lines=tuple(ln for ln, _ in g)))
     out += _order_only(pending, accepted)
+    if grid:
+        against = _against(out, lines_)
+        out = [e for e in out if id(e) not in against]
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
+
+
+# (0.17.48) A kill lida ao contrário (``_against``): uma tela borrada lê "X matou" na linha em que X morreu, ou o inverso
+AGAINST_SHARP = 0.80          # a tela que a rede lê com certeza
+AGAINST_TILES = 2             # telas nítidas com o papel contrário
+AGAINST_HINT = 0.30           # e sem nem sombra do papel do evento
+AGAINST_LIFE_S = 5.5          # a linha do papel contrário ainda está no feed (uma vida)
+
+
+def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
+    """Os eventos (``id``) que são outra linha do mesmo jogador lida com o papel trocado: nenhuma tela dele tem a rede
+    certa (``Line.net_all``, AGAINST_SHARP), e AGAINST_TILES ou mais outras telas mostram com certeza, viva na hora, a
+    linha dele no papel contrário (contada em outro evento) e nenhuma linha dele no papel deste. O feed é o mesmo para
+    todos: a kill de verdade apareceria também nelas.
+
+    Nas lives de treino (22/12), todos os que as imagens mostraram eram falsos: M80 5/26 Fortress round 1 (a morte do
+    GMZ contada também como kill dele), Consulate round 6 e Kafe round 2 de L8YYPY3J4Iw (a kill do Atom e a do Spiritz
+    contadas também como morte). Com uma tela nítida no evento, os dois são de verdade (matou e morreu em seguida)."""
+    seen = sorted((ln for ln in lines_ if getattr(ln, "net_all", None) is not None and ln.seen >= MIN_OBS and ln.obs),
+                  key=lambda ln: ln.birth)
+    births = [ln.birth for ln in seen]
+    size = len(NAMES)
+    out: set[int] = set()
+    for e in evs:
+        if e.who not in NAMES or not e.lines or any(getattr(ln, "net_all", None) is None for ln in e.lines):
+            continue
+        i = NAMES.index(e.who)
+        mine, other = (i, i + size) if e.kind == "kill" else (i + size, i)
+        if max(ln.net_all[mine] for ln in e.lines) >= AGAINST_SHARP:
+            continue
+        tiles = {ln.tile for ln in e.lines}
+        t = min(ln.birth for ln in e.lines)
+        around = seen[bisect_left(births, t - AGAINST_LIFE_S):bisect_right(births, t + GROUP_GAP_S)]
+        shows = {ln.tile for ln in around if abs(ln.birth - t) <= GROUP_GAP_S and ln.net_all[mine] >= AGAINST_HINT}
+        against = {ln.tile for ln in around if ln.tile not in tiles | shows and ln.birth <= t + LINE_GAP_S
+                   and _last_seen(ln) >= t - LINE_GAP_S and ln.net_all[other] >= AGAINST_SHARP}
+        if len(against) < AGAINST_TILES:
+            continue
+        if any(o.kind != e.kind and o.who == e.who and not (o.wiped_only or o.needed_only or o.order_only)
+               and any(ln.tile in against for ln in o.lines) and t - AGAINST_LIFE_S <= o.t <= t + LINE_GAP_S
+               for o in evs if o is not e):
+            out.add(id(e))
+    return out
 
 
 def _last_seen(ln: Line) -> float:
