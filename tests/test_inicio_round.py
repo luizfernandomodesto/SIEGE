@@ -266,6 +266,20 @@ def test_folder_links_leave_out_what_is_not_in_the_video(tmp_path):
         ("Villa", 2): 0, ("Villa", 3): 150 + AFTER_BANNER_START_S}
 
 
+def test_folder_links_of_an_old_version_that_did_not_know_the_recording_started_late(tmp_path, monkeypatch):
+    """CAG 12/4 "STATS 2" (0.17.32): o vídeo começa no fim do round 5, e os rounds 1 a 4 saíam com o link em 0:00."""
+    import r6rounds.inicio_round as module
+
+    folder = _folder(tmp_path, [_match([None, None, 168.0, 441.0])])
+    seen = _match([None, None, 168.0, 441.0])
+    seen.rounds[0].before_recording = seen.rounds[1].before_recording = True
+    monkeypatch.setattr(readings, "replay", lambda _: [seen])
+    monkeypatch.setattr(readings, "load", lambda _: {})
+    (folder / readings.FILE).write_bytes(b"x")
+    got = _seconds(module.folder_links(folder))
+    assert set(got) == {("Villa", 3), ("Villa", 4)} and got["Villa", 3] == 0
+
+
 def test_folder_links_after_a_remake_wait_for_the_lobby(tmp_path):
     maps = [_match([300.0, 520.0, 1200.0], remake=True)]
     maps[0].rounds[2].notes.append("REMAKE: a partida foi recriada aqui (lobby no vídeo em 0:16:40)")

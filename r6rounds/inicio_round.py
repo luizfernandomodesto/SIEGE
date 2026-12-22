@@ -210,7 +210,10 @@ def folder_links(folder) -> dict[tuple[str, int], str]:
     if video_id is None:
         return {}
     starts, banners = _csv_starts(rows)
-    for key, (start, banner) in _readings_starts(folder).items():
+    from_readings, not_there = _readings_starts(folder)
+    for key in not_there - set(banners):
+        starts.pop(key, None)       # (versão que ainda não via que a gravação começou no meio do mapa)
+    for key, (start, banner) in from_readings.items():
         # (a versão de hoje pode numerar um round de outro jeito: aí vale o que está no rounds.csv)
         if not rows or key in starts and (key not in banners or banner is None
                                           or abs(banner - banners[key]) <= SAME_BANNER_S):
@@ -245,21 +248,24 @@ def _map_key(name: str | None, number: int) -> str:
     return sheet_map_name(name) or f"Mapa {number}"
 
 
-def _readings_starts(folder: Path) -> dict[tuple[str, int, int], tuple[float, float | None]]:
-    """(mapa, número do mapa, round) -> (começo, banner ou None) pelas leituras gravadas na pasta."""
+def _readings_starts(folder: Path) -> tuple[dict[tuple[str, int, int], tuple[float, float | None]], set]:
+    """(mapa, número do mapa, round) -> (começo, banner ou None) pelas leituras gravadas na pasta, e os rounds
+    jogados antes de a gravação começar, que não estão no vídeo."""
     from . import readings
 
     path = folder / readings.FILE
     if not path.exists():
-        return {}
+        return {}, set()
     try:
         # sem os kills: não mudam os rounds e são a parte demorada
         maps = readings.replay({**readings.load(path), "kills": None})
     except Exception:  # noqa: BLE001 - leituras de outra versão ou estragadas: fica o rounds.csv
-        return {}
+        return {}, set()
+    not_there = {(_map_key(match.name, match.number), match.number, n) for match in maps
+                 for n, ev in enumerate(match.rounds, start=1) if ev.before_recording}
     return {(_map_key(match.name, match.number), match.number, n):
             (start, None if match.rounds[n - 1].placeholder else match.rounds[n - 1].t_start)
-            for match, starts in _all_starts(maps) for n, start in starts.items()}
+            for match, starts in _all_starts(maps) for n, start in starts.items()}, not_there
 
 
 def _csv_starts(rows: list[dict]) -> tuple[dict, dict]:
