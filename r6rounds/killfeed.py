@@ -4631,12 +4631,15 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.kills[fe.who] -= fe.count
                 if not rk.kills[fe.who]:
                     del rk.kills[fe.who]
-        if sum(rk.kills.values()) > ROUND_KILLS:
+        if not single and sum(rk.kills.values()) > ROUND_KILLS:
             # (R5, CONTA-6) ainda mais de 5 kills do time (impossível: são 5 adversários): saem as kills mais fracas,
             # das lidas em até OVER_TILES telas (menos telas, menos linhas, a linha vista menos vezes), até voltar a 5.
             # A kill a mais vem da linha velha vista de novo numa tela (WC 5/22 Clubhouse round 11: a 2ª kill do
             # Spiritz de 3407 achada de novo na tela 5 em 3411,0) ou atrasada noutra (Fortress round 9: a do Atom de
             # 9328 nas telas 5 e 2 em 9331)
+            # Só na grade: na live de uma tela só toda kill é lida numa tela, e sairia uma verdadeira
+            # antes de o TAB decidir (CAG 12/4 Villa round 1: 6 kills lidas, saía a 1ª, do Kason, e a repetida era a
+            # do Spiritz)
             weak_k = sorted((fe for fe in rk.events if fe.kind == "kill" and not fe.order_only and fe.tiles <= OVER_TILES),
                             key=lambda e: (e.tiles, len(e.lines), max((m.seen for m in e.lines), default=0), e.t))
             for fe in weak_k:

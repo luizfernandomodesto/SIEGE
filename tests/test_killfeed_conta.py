@@ -97,3 +97,14 @@ def test_at_most_the_kills_that_are_missing_by_score():
     two = _single("Atom", 0.70) + _single("Spiritz", 0.72, tile=4, t=T + 20.0)
     assert _decided(_kills() + two).kills == {"Kason": 4, "Spiritz": 1}
     assert _decided(_kills(n=3) + two).kills == {"Kason": 3, "Atom": 1, "Spiritz": 1}
+
+
+def test_the_sixth_kill_leaves_only_in_the_grid():
+    """6 kills lidas (impossível): na grade sai a vista em menos telas; na live de uma tela só toda kill é vista numa
+    tela, então nenhuma sai (o TAB decide, ou fica o aviso): CAG 12/4 Villa round 1."""
+    assert _decided(_kills(n=5) + [_line(0, 145.0, kill={"Atom": 0.90})]).kills == {"Kason": 5}
+    one = [ln for ln in _kills(n=5) + [_line(0, 145.0, kill={"Atom": 0.90})] if ln.tile == 0]
+    ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result="W", how="", confidence=1.0, cause="kills")
+    KF.decide([MatchMap(1, [ev], name="Bank")], one, single=True)
+    assert ev.kills.kills == {"Kason": 5, "Atom": 1}
+    assert KF.round_doubts(ev) == ["6 kills do time no round (o máximo é 5)"]
