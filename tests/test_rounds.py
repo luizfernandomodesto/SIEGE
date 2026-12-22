@@ -1061,6 +1061,8 @@ def test_half_remake_with_the_redone_rounds_visible():
     assert letters(maps) == ["LWLWLWLW" + "WLWL"]
     redone = [ev for ev in maps[0].discarded if "refeito no remake" in ev.notes[0]]
     assert len(redone) == 2
+    # só o que refaz o último round de antes do remake pode dar as kills dele (``killfeed._from_redone``)
+    assert [ev.redone for ev in redone] == [None, 8] and all(ev.redone is None for ev in maps[0].rounds)
 
 
 def test_recreated_score_that_does_not_match_still_is_a_half_remake():
@@ -1743,3 +1745,44 @@ def test_single_score_reading_against_two_banners_with_the_same_result_is_not_ig
     scores.append(ScoreObs(30.0 + 6 * ROUND_S + 30.0, 2, 4, "Clubhouse"))
     (m,) = build_rounds(dets, scores, max_rounds=12, lobbies=[])
     assert not any("troca a ordem" in n for ev in m.rounds for n in ev.notes)
+
+
+def _sr_8_31_fortress(gap=90.3, after=()):
+    """SR 8/31 Fortress: os banners dos 11 rounds jogados (4-7) e o "WON ROUND 12", ``gap`` s depois do 11."""
+    times = [7779.0, 8032.0, 8230.5, 8484.0, 8718.0, 8877.5, 9220.0, 9511.0, 9761.5, 10005.5, 10239.0]
+    pattern = "WWLLLWLWLLL" + "W"
+    times = [*times, times[-1] + gap]
+    dets, scores = [], []
+    for n, (t, res) in enumerate([*zip(times, pattern), *after], start=1):
+        for tile in range(3):
+            dets += _banner(t, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=tile)
+        scores.append(ScoreObs(t + 11, pattern[:n].count(WIN), pattern[:n].count(LOSS), "Fortress"))
+    return build_rounds(dets, scores, max_rounds=12, lobbies=[times[-1] + 38.0])
+
+
+def test_the_last_round_that_nobody_played_does_not_count():
+    """SR 8/31 Fortress round 12 (o analista: "o round 12 não foi jogado. Jogaram até o 11"): o adversário saiu do jogo na
+    preparação, e o jogo deu o round na hora em que a ação começaria, 90,3 s depois do banner do round 11."""
+    (m,) = _sr_8_31_fortress()
+    assert m.letters == "WWLLLWLWLLL" and m.rounds[-1].score_after == (4, 7)
+    (gone,) = m.discarded
+    assert gone.round_no == 12 and "round 12 não jogado" in gone.notes[0]
+
+
+@pytest.mark.parametrize("gap", [105.5, 116.0, 250.0])
+def test_the_short_last_round_that_was_played_counts(gap):
+    """O round jogado mais curto das lives de treino levou 116 s (HKM 10/13 Border round 3); o que o adversário largou já
+    na ação, 105,5 s (5F 5/7 Fortress round 8, com o Spiritz morto)."""
+    (m,) = _sr_8_31_fortress(gap)
+    assert m.letters == "WWLLLWLWLLLW" and not m.discarded
+
+
+def test_the_round_given_in_the_preparation_counts_when_the_match_went_on():
+    """SSG 8/30 Villa round 7: 90,0 s depois do round 6, mas a partida seguiu (no jogo recriado, com o round refeito)."""
+    times = [300.0 + 230 * n for n in range(1, 7)] + [300.0 + 230 * 6 + 90.0]
+    times += [times[-1] + 400.0 + 230 * n for n in range(2)]
+    pattern = "WLWLWLWLW"
+    dets = sum((_banner(t + tile, n, res, tile=tile) for n, (t, res) in enumerate(zip(times, pattern), start=1)
+                for tile in range(3)), [])
+    (m,) = build_rounds(dets, [], max_rounds=12)
+    assert m.letters == pattern and not m.discarded

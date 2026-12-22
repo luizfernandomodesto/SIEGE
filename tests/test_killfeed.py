@@ -928,6 +928,26 @@ def test_small_tiles_are_not_read():
     assert got is not None and got[3] == 1.0
 
 
+@pytest.mark.parametrize("size", [(504, 282), (472, 262)])
+def test_the_grid_beside_the_channel_list_is_read(size):
+    """(0.17.49) CAG 11/4 Villa rounds 9 e 10, FearX 11/3 Chalet round 4: com a lista de canais do Discord aberta, a mesma
+    grade fica com telas de 504x282 (472x262 com a barra do Windows). O feed é lido como nas de 626 px, na mesma régua."""
+    big = np.full((1056, 1878, 3), 40, np.uint8)
+    for y in (300, 336):                                    # letras de 4x7 px na escala de 626, e a arma no meio
+        for x in [*range(1180, 1390, 21), *range(1470, 1680, 21)]:
+            cv2.rectangle(big, (x, y), (x + 11, y + 20), (250, 250, 250), -1)
+        cv2.rectangle(big, (1402, y + 4), (1456, y + 15), (250, 250, 250), -1)
+
+    def found(w, h):
+        gray, x0, y0, f = KF.roi_gray(cv2.resize(big, (w, h), interpolation=cv2.INTER_AREA))
+        assert abs(gray.shape[1] - 338) <= 2 and f == pytest.approx(626 / w)
+        return sorted(KF.lines(gray, 1.0, x0, y0))
+
+    normal, small = found(626, 352), found(*size)
+    assert len(normal) == len(small) == 2
+    assert np.abs(np.array(normal) - np.array(small)).max() <= 2
+
+
 def test_full_screen_line_is_cropped_at_full_resolution():
     """Live de uma tela só (M80 10/12): a tela é reduzida para a largura da grade para
     achar e seguir as linhas, e cada linha também sai recortada da tela cheia, no mesmo

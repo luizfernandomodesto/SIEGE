@@ -414,6 +414,66 @@ def test_the_hole_that_can_not_be_split_stays_unread(case):
     assert all(ev.kills is None or ev.kills.first_event() is None for ev in match.rounds[1:])
 
 
+# --- o último round antes do remake, refeito no jogo novo ---
+
+
+def _redone(lines_, *, original="W", again="W", redone=2, decide=True):
+    """Round 1 em 300; round 2 em 430 (acabou com o outro time saindo do jogo) refeito no jogo novo em 760; round 3 em 1000."""
+    def ev(t, n, result):
+        return RoundEvent(t_start=t, t_end=t + 3.0, round_no=n, result=result, how="", confidence=1.0)
+
+    match = MatchMap(1, [ev(300.0, 1, "W"), ev(430.0, 2, original), ev(1000.0, 3, "L")], name="Fortress")
+    new = ev(760.0, 1, again)
+    new.redone = redone
+    match.discarded = [new]
+    if decide:
+        KF.decide([match], _background() + lines_)
+    return match
+
+
+def _redone_lines():
+    out = [_line(tile, 700.0, kill={"Atom": 0.90}) for tile in range(3)]
+    out += [_line(tile, 730.0, victim={"GMZ": 0.90}) for tile in range(3)]
+    return out + [_line(tile, 930.0, victim={"Kason": 0.90}) for tile in range(3)]
+
+
+def test_the_round_without_any_duel_takes_the_kills_of_the_round_played_again():
+    """5F 5/25 Fortress round 7: o time deles inteiro saiu do jogo ("WON ROUND 7" sem kill nenhuma nossa), e o round foi
+    jogado de novo no jogo recriado: o duelo dele é o de lá."""
+    match = _redone(_redone_lines())
+    r1, r2, r3 = match.rounds
+    assert r2.kills.kills == {"Atom": 1} and r2.kills.died == {"GMZ"} and r2.kills.opening == ("Atom", "OPK")
+    assert r2.kills.redone == 760.0 and "refeito no remake" in KF.round_notes(r2)[0]
+    assert (r2.t_start, r2.result, r2.round_no) == (430.0, "W", 2)                     # o W/L continua o do original
+    assert r3.kills.died == {"Kason"} and not r3.kills.kills and r3.kills.redone is None and not KF.round_notes(r3)
+    assert match.discarded[0].kills is None and match.discarded[0].round_no == 1
+    # quem saiu do jogo saiu do original: não morreu no refeito
+    assert KF.apply_left([match], [[400.0, "Spiritz", 0.7]]) == 0
+
+
+@pytest.mark.parametrize("case", ["jogado", "outro resultado", "não é o último de antes do remake", "sem linhas"])
+def test_the_round_played_before_the_remake_keeps_its_own_kills(case):
+    lines_, args = _redone_lines(), {}
+    if case == "jogado":
+        lines_ += [_line(tile, 410.0, victim={"Spiritz": 0.90}) for tile in range(3)]
+    elif case == "outro resultado":
+        args = {"again": "L"}
+    elif case == "não é o último de antes do remake":
+        args = {"redone": None}
+    else:
+        lines_ = lines_[6:]
+    rk = _redone(lines_, **args).rounds[1].kills
+    assert rk.redone is None and not rk.kills and rk.died == ({"Spiritz"} if case == "jogado" else set())
+
+
+def test_the_round_played_again_is_read_from_the_video():
+    match = _redone([], decide=False)
+    more = [(ev.t_start, lo, hi) for ev, lo, hi in KF.reading_windows([match]) if ev not in match.rounds]
+    assert more == [(760.0, 433.0, 761.0)]
+    match.discarded[0].redone = None
+    assert [ev for ev, *_ in KF.reading_windows([match]) if ev not in match.rounds] == []
+
+
 # --- a linha que durou mais que uma vida: duas kills emendadas ---
 
 

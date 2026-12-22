@@ -56,7 +56,12 @@ REF_W = 626
 # Telas menores que isso (grade de 5 em 720p: 417 px) não são lidas: o texto do
 # feed fica pequeno e borrado demais (na Lair reduzida para 720p: 41/60 kills
 # certos em vez de 60/60). Os kills precisam da live em 1080p.
-MIN_TILE_W = 560
+# Em 1080p, a mesma grade fica menor quando quem grava está com a lista de canais do Discord aberta: telas de
+# 504x282, ou de 472x262 com a barra do Windows. Até a 0.17.48 o mínimo era 560, e nesses minutos nada era lido
+# (CAG 11/4 Villa rounds 9 e 10, FearX 11/3 Chalet round 4 e Clubhouse round 2: rounds ganhos com 0 kills). Medido
+# no vídeo do Lair (LIQUID 11/3, rounds 1 a 5) com as telas reduzidas para esses dois tamanhos dentro de uma foto
+# desse Discord: 25/25 kills, 25/25 mortes e 5/5 primeiros duelos nos dois, como na grade normal.
+MIN_TILE_W = 450
 SAME_SIZE = 8                 # até essa diferença de largura, a tela é lida como está
 # Live de uma tela só (a tela de um jogador em 1080p, sem a grade): o feed sai 3x maior que
 # numa tela da grade, e os moldes dos nomes são do tamanho da grade. Reduzida para esse
@@ -3312,6 +3317,8 @@ class RoundKills:
     icon_seen: list = field(default_factory=list)
     # as kills lidas a mais que as 5 possíveis no round, que saíram no fim (``cap_kills``): (jogador, hora ou None)
     over: list = field(default_factory=list)
+    # as kills são as do round refeito no jogo recriado (``_from_redone``): a hora do banner dele; None = do próprio round
+    redone: float | None = None
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -3465,8 +3472,18 @@ def _by_elimination(ev) -> bool | None:
 
 def round_notes(ev, total: int | None = None) -> list[str]:
     """Os avisos do round que não são conta errada (vão para a coluna "Conferir kills" e para o
-    resultado.txt): ``unkilled_notes`` e ``their_teamkill_notes``."""
-    return unkilled_notes(ev, total) + their_teamkill_notes(ev)
+    resultado.txt): ``unkilled_notes``, ``their_teamkill_notes`` e ``redone_notes``."""
+    return unkilled_notes(ev, total) + their_teamkill_notes(ev) + redone_notes(ev)
+
+
+def redone_notes(ev) -> list[str]:
+    """O aviso do round com as kills do round refeito no jogo recriado (``RoundKills.redone``). [] no resto."""
+    t = getattr(getattr(ev, "kills", None), "redone", None)
+    if t is None:
+        return []
+    from .video import format_time
+
+    return [f"kills do round refeito no remake (acabou em {format_time(t)}): o original acabou sem kill nem morte nossa"]
 
 
 def their_teamkill_notes(ev) -> list[str]:
@@ -3652,9 +3669,27 @@ def _holes(maps) -> list[tuple[object, object, float, float]]:
     return out
 
 
+def _redone_rounds(maps) -> list[tuple[int, int, int]]:
+    """O último round de antes do remake e o que o refez no jogo recriado, com o mesmo resultado
+    (``rounds.RoundEvent.redone``): (mapa, lugar do round em ``rounds``, lugar do refeito em ``discarded``)."""
+    out = []
+    for n, match in enumerate(maps):
+        for k, again in enumerate(getattr(match, "discarded", [])):
+            i = next((i for i, ev in enumerate(match.rounds) if ev.round_no == again.redone), None)
+            if again.redone is None or i is None:
+                continue
+            ev = match.rounds[i]
+            if not ev.placeholder and not again.placeholder and ev.result == again.result and ev.t_end < again.t_start:
+                out.append((n, i, k))
+    return out
+
+
 def reading_windows(maps) -> list[tuple[object, float, float]]:
-    """Os trechos que a passada do feed lê: as janelas dos rounds e os trechos de ``_holes``."""
-    return round_windows(maps) + [(after, max(0.0, lo), hi) for _, after, lo, hi in _holes(maps)]
+    """Os trechos que a passada do feed lê: as janelas dos rounds, os trechos de ``_holes`` e os rounds refeitos no
+    remake (``_redone_rounds``)."""
+    again = [(maps[n].discarded[k], maps[n].rounds[i]) for n, i, k in _redone_rounds(maps)]
+    return (round_windows(maps) + [(after, max(0.0, lo), hi) for _, after, lo, hi in _holes(maps)]
+            + [(new, max(old.t_end, new.t_start - ROUND1_MAX_S), new.t_start + END_PAD_S) for new, old in again])
 
 
 def _mixed(evs: list[FeedEvent]) -> int:
@@ -4707,13 +4742,47 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     """A decisão das kills, mortes, primeiro duelo e Objetivo de cada round (``_decide``). O round sem banner lido em que
     o feed mostra o fim (``_hidden_banners``) é decidido como se o banner fosse nessa hora, e depois volta a ser o
     round sem banner (o relatório não dá link para uma hora estimada)."""
-    moved: list[tuple] = []
-    try:
-        _decide(maps, lines_, objective, devices, slots, single, prompts, their_tk, cards, presence, messages, profiles,
-                icons, labeled, renames, moved)
-    finally:
-        for ev, t_start, t_end in moved:
-            ev.t_start, ev.t_end, ev.placeholder = t_start, t_end, True
+    def run(maps_) -> None:
+        moved: list[tuple] = []
+        try:
+            _decide(maps_, lines_, objective, devices, slots, single, prompts, their_tk, cards, presence, messages, profiles,
+                    icons, labeled, renames, moved)
+        finally:
+            for ev, t_start, t_end in moved:
+                ev.t_start, ev.t_end, ev.placeholder = t_start, t_end, True
+
+    run(maps)
+    if not single:
+        _from_redone(maps, run)
+
+
+def _from_redone(maps, run) -> None:
+    """O round que acabou sem duelo nenhum nosso (nem kill, nem morte, nem Objetivo) e foi refeito no jogo recriado
+    (``_redone_rounds``): as kills, as mortes, o primeiro duelo e o Objetivo são os do refeito, decididos (``run``) como
+    se o banner dele fosse o do round. O W/L continua o do original (os dois são iguais).
+
+    5F 5/25 Fortress round 7: os 5 adversários saíram do jogo ("X has left the game", de 1580 a 1584 s) e o "WON ROUND 7"
+    de 1585 s é o da saída deles. O lobby veio em 1626 s, e o round foi jogado de novo no jogo novo (banner em 1902 s):
+    o duelo do round é o de lá. O round que teve kill ou morte nossa foi jogado, e fica como está."""
+    def empty(rk) -> bool:
+        return rk is not None and not (rk.kills or rk.died or rk.events or rk.order_only or rk.icon_opening or rk.objective)
+
+    todo = [x for x in _redone_rounds(maps) if empty(maps[x[0]].rounds[x[1]].kills)]
+    if not todo:
+        return
+    other = scratch_maps(maps)
+    for n, i, k in todo:
+        match = other[n]
+        old, new = match.rounds[i], match.discarded[k]
+        new.round_no, new.side, new.side_weak = old.round_no, old.side, old.side_weak
+        # (o original fica entre os descartados: a janela do refeito começa depois dele)
+        match.rounds[i], match.discarded[k] = new, old
+    run(other)
+    for n, i, _ in todo:
+        new = other[n].rounds[i]
+        if new.kills is not None and not empty(new.kills):
+            new.kills.redone = new.t_start
+            maps[n].rounds[i].kills = new.kills
 
 
 def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, prompts, their_tk, cards, presence, messages,
@@ -5019,7 +5088,7 @@ def apply_left(maps, left: list) -> int:
         ends = [ev.t_end for ev in [*match.rounds, *getattr(match, "discarded", [])] if not ev.placeholder]
         for ev in match.rounds[:-1]:                     # (o último round da partida: quem sai continua vivo)
             rk = ev.kills
-            if rk is None or ev.placeholder:
+            if rk is None or ev.placeholder or rk.redone is not None:       # (refeito: quem saiu saiu do original)
                 continue
             lo = max([ev.t_start - LEFT_S, *(t for t in ends if t < ev.t_start)])
             gone = [(t, who) for t, who, *_ in left or () if lo <= t <= ev.t_start - LEFT_END_S]

@@ -434,6 +434,9 @@ class RoundEvent:
     fixed_from: str | None = None
     # (0.17.49) O round acabou antes de o tempo poder acabar e sem plant visto (``killfeed.EARLY_END_S``): foi eliminação
     early_end: bool = False
+    # Round descartado que refez, no jogo recriado, o último round de antes do remake (``_merge_half_remake``): o número
+    # dele na partida. As kills dele valem se o original acabou sem duelo (``killfeed._from_redone``). None = os outros.
+    redone: int | None = None
 
     @property
     def main_text(self) -> str:
@@ -1418,7 +1421,37 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             target.discarded.append(ev)
     for match in merged:
         match.lobbies = list(lobbies or [])
+        _drop_unplayed_last(match)
     return merged
+
+
+# Último round que não foi jogado (SR 8/31 Fortress): do banner de um round ao começo da ação do seguinte passam uns
+# 90 s (banner, placar, escolha dos operadores e preparação). O adversário saiu do jogo na preparação do round 12, e o
+# jogo deu o round no segundo em que a ação começou, 90,3 s depois do banner do round 11. Nos 3423 rounds das lives de
+# treino só outro acabou assim (SSG 8/30 Villa round 7, 90,0 s, refeito no remake); o round jogado mais curto levou
+# 116 s, e o que o adversário largou já na ação, 105,5 s (5F 5/7 Fortress round 8, com uma morte nossa). Menos que
+# UNPLAYED_S[0] não é essa espera (banner de vídeo assistido e afins, que têm as suas regras).
+UNPLAYED_S = (80.0, 100.0)
+
+
+def _drop_unplayed_last(match: MatchMap) -> None:
+    """O último round do mapa com o banner na hora em que a ação começaria (``UNPLAYED_S`` depois do banner do round
+    anterior): ninguém jogou, o outro time saiu na preparação e ninguém recriou a partida. Não conta: vai para os
+    descartados. Se o mapa seguiu (o round foi refeito, ou há outro depois), o round fica."""
+    if len(match.rounds) < 2:
+        return
+    before, last = match.rounds[-2:]
+    if before.placeholder or last.placeholder or last.round_no != before.round_no + 1:
+        return
+    if not UNPLAYED_S[0] <= last.t_start - before.t_start <= UNPLAYED_S[1]:
+        return
+    if any(ev.redone == last.round_no for ev in match.discarded):
+        return
+    match.rounds.pop()
+    last.notes.insert(0, f"descartado: round {last.round_no} não jogado, a partida acabou na preparação dele (o "
+                         f"banner veio {last.t_start - before.t_start:.0f} s depois do anterior, na hora em que a ação "
+                         f"começaria) e não foi recriada")
+    match.discarded.append(last)
 
 
 # --------------------------------------------------------------------------
@@ -1727,6 +1760,7 @@ def _merge_half_remake(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[
             if eb_real:
                 eb.notes.insert(0, f"round {pos} refeito no remake (no jogo novo: round {pos - half}); "
                                    "vale o resultado original")
+                eb.redone = pos if pos == played else None
                 discarded.append(eb)
             continue
         replaces_fake = ea is not None and not ea.placeholder
