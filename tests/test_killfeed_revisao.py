@@ -113,6 +113,10 @@ def test_the_teamkill_just_after_his_kill_is_still_his_death():
     lines_ = _feed([(247.0, None, "Hotancold")], (1, 2, 3)) + _feed([(250.0, "Hotancold", None, 0.88, friendly)], (5, 6))
     rk = _decide(lines_)
     assert rk.kills == {"Hotancold": 1} and rk.died == {"Hotancold"}
+    # os moldes leem os dois nomes em 2 telas e a rede não vê nenhum
+    both = _feed([(250.0, "Hotancold", "Atom", 0.92, [0.01] * 10)], (5, 6))
+    rk = _decide(_feed([(247.0, None, "Hotancold")], (1, 2, 3)) + both)
+    assert rk.kills == {"Hotancold": 1} and rk.died == {"Hotancold"}
 
 
 def test_a_tile_with_a_joined_line_proves_nothing_against_the_event():

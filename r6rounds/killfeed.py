@@ -2909,8 +2909,9 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
             continue
         tiles = {ln.tile for ln in e.lines}
         t = min(ln.birth for ln in e.lines)
-        if e.kind == "morte" and any(ln.net_all[j] >= AGAINST_HINT for ln in e.lines for j in range(size) if j != i):
-            continue                    # a rede vê outro dos nossos matando: é fogo amigo, a morte pode ser de verdade
+        if e.kind == "morte" and (any(ln.net_all[j] >= AGAINST_HINT for ln in e.lines for j in range(size) if j != i)
+                                  or sum(_label_one(ln)[1] not in (None, e.who) for ln in e.lines) >= AGAINST_TILES):
+            continue                    # a rede (ou os moldes) vê outro dos nossos matando: é fogo amigo, a morte vale
         around = seen[bisect_left(births, t - AGAINST_LIFE_S):bisect_right(births, t + GROUP_GAP_S)]
         fused = {ln.tile for ln in seen[bisect_left(births, t - AGAINST_FUSED_S):bisect_right(births, t + LINE_GAP_S)]
                  if ln.seen > REBORN_LIFE and _last_seen(ln) >= t - LINE_GAP_S}
