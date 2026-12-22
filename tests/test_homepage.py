@@ -1095,6 +1095,21 @@ def test_a_begun_line_with_the_link_of_the_other_video_is_of_that_match():
     assert (first.rows[0], second.rows[0]) == (FIRST + 2, FIRST + 1) and not first.confirm and not second.confirm
 
 
+@needs_node
+@pytest.mark.parametrize("marks", [[0, 1], [1], [0]])
+def test_the_same_match_in_two_videos_goes_to_the_line_shown(marks):
+    """Ele só começou a linha, com o link do 2º vídeo em outro ponto: a partida não vira duas linhas."""
+    first = later(ours())
+    script = Script(book(SSG, played(when="2027-03-05", team="Five Fears", url=vod(300, "video000002"))))
+    s = sending(script, first, of(first, "video000002"), choose=True)
+    s.send()
+    assert [m.plan.rows[0] for m in s.maps] == [FIRST + 1] * 2
+    s.confirm(marks)
+    assert not s.error and not set(marks) & set(s.waiting) and script.value(FIRST + 1, "ban:0") == BANS[0]
+    s.confirm(s.waiting)
+    assert not s.waiting and len(teams(script)) == 2
+
+
 def test_the_yes_holds_when_one_of_the_doubts_is_gone():
     both = "a linha 9 tem Kafe sem o dia: é esta partida?; o time \"ACME\" nunca apareceu na Homepage"
     assert E.was_read(both, both) and E.was_read("", both)

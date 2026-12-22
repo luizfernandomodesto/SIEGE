@@ -276,6 +276,9 @@ class _HomePlanner(_Planner):
         if line is None:
             odd = doubts
             line, kind, doubts = self._by_day(out, team, bans, notes)
+            seen = self.shown.get(id(out))
+            if line is None and kind == "novo" and seen and seen not in self.used:       # (o sim foi para esta linha)
+                line, kind, doubts = next(x for x in self.sheet.blocks if x.start == seen), "existente", []
             if line is None and kind == "fora":
                 return MapPlan(out, label, None, "fora", notes=[*notes, *doubts])
             if line is None:
@@ -489,8 +492,9 @@ class _HomePlanner(_Planner):
         line = rest[0]
         if (self._from_other_video(line, out) and _bans_agree(line.bans, bans)[1] < BANS_OTHER
                 and not (score and line.result == score)):
+            other = " (se for outra, a linha dela você digita)" if score and line.result else ""
             return line, "existente", [f"a linha {line.start} tem o link de outro vídeo, e ainda não tem os bans para "
-                                       f"comparar: é a mesma partida?"]
+                                       f"comparar: é a mesma partida?{other}"]
         return line, "existente", []
 
     # ---------------------------------------------------------------- as células
