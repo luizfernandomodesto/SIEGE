@@ -1022,12 +1022,16 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
         lines.append("")
         tab = any(getattr(getattr(ev, "kills", None), "feed_kills", None) is not None for _, ev in counts)
         start = any(getattr(getattr(ev, "kills", None), "start_missing", False) for _, ev in counts)
-        from .killfeed import their_teamkill_notes, unkilled_notes
+        from .killfeed import redone_notes, their_teamkill_notes, unkilled_notes
 
-        unkilled = any(unkilled_notes(ev) for _, ev in counts)
+        # (na grade não há TAB: quem mostra é o próprio feed, ``RoundKills.theirs``)
+        unkilled = {bool(ev.kills.theirs) for _, ev in counts if unkilled_notes(ev)}
+        redone = any(redone_notes(ev) for _, ev in counts)
         theirs = any(their_teamkill_notes(ev) for _, ev in counts)
         why = (["o TAB consertou os kills do round"] * tab + ["o começo do round não está no vídeo"] * start
-               + ["o TAB mostra morte deles sem kill nossa"] * unkilled
+               + ["o TAB mostra morte deles sem kill nossa"] * (False in unkilled)
+               + ["o feed mostra morte ou saída deles sem kill nossa"] * (True in unkilled)
+               + ["os kills são os do round refeito no remake"] * redone
                + ["a 1ª linha do feed é fogo amigo deles"] * theirs)
         lines.append("Conferir os kills (a conta do round não fecha" + "".join(f", ou {w}" for w in why) + "):")
         for m, ev in counts:

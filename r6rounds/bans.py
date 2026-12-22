@@ -42,6 +42,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import permutations
 from pathlib import Path
 
@@ -172,6 +173,13 @@ MIN_VOTES = 3
 # abandonado (o HUD desta live não dá para ler; não vale decodificar as outras).
 EMPTY_STOP = 3
 TOP = 3                               # leituras guardadas por vaga e por lado
+# Vantagem, na comparação das siglas de uma vaga, do operador sem molde real que ganharia só pelos
+# emblemas (``Icons.ranked``). O molde real bate mais que o emblema até num ícone que não é o dele, e
+# quem não tem um (os 27 operadores que ninguém baniu nas lives de treino: ASH, BUC, JAG, ROO...) perdia
+# para o vizinho que tem. Medido nas 70 lives de treino com os moldes tirados só das outras: sem os moldes
+# reais do próprio operador, 288 das 2.274 vagas saíam erradas onde os emblemas sozinhos acertavam; com
+# a vantagem, 15. Com os moldes de todos, as leituras certas ficam em 98,4%.
+NO_REAL_BONUS = 0.07
 # Fotos (pasta bans dos resultados) das primeiras SHOTS_PER_HALF escolhas de
 # operador lidas em cada tempo: o quadro em que o HUD ficou mais parecido com o
 # de referência e um quadro fixo, PHOTO_AT_S depois do começo da janela. Com
@@ -270,6 +278,17 @@ class Icons:
         for i, (name, side) in enumerate(zip(names, sides)):
             self.groups[side].setdefault(name, []).append(i)
 
+    @cached_property
+    def without_real(self) -> dict[str, tuple[dict[str, list[int]], set[str]]]:
+        """Lado -> (sigla -> os moldes dela sem os reais, siglas sem nenhum molde real); num banco sem
+        moldes reais, nenhuma."""
+        out = {}
+        for side, group in self.groups.items():
+            drawn = {name: kept for name, idx in group.items() if (kept := [i for i in idx if not self.real[i]])}
+            lacking = {name for name, idx in group.items() if not any(self.real[i] for i in idx)}
+            out[side] = drawn, lacking if len(lacking) < len(group) else set()
+        return out
+
     def __len__(self) -> int:
         return len(self.names)
 
@@ -278,9 +297,15 @@ class Icons:
         return np.array([only is None or only == layout for only in self.layouts])
 
     def ranked(self, scores: np.ndarray, side: str, top: int = TOP) -> list[tuple[str, float]]:
-        """As ``top`` melhores siglas do lado (cada sigla com o melhor dos seus moldes)."""
+        """As ``top`` melhores siglas do lado (cada sigla com o melhor dos seus moldes). A que ganharia
+        sem os moldes reais e não tem um só perde para outra que passe dela por mais de ``NO_REAL_BONUS``."""
         best = [(name, float(scores[idx].max())) for name, idx in self.groups[side].items()]
         best.sort(key=lambda x: (-x[1], x[0]))
+        drawn, lacking = self.without_real[side]
+        if lacking:
+            first = min(drawn, key=lambda name: (-float(scores[drawn[name]].max()), name))
+            if first in lacking:
+                best.sort(key=lambda x: (-x[1] - (NO_REAL_BONUS if x[0] == first else 0.0), x[0]))
         return [(name, round(s, 3)) for name, s in best[:top]]
 
     def matrix(self, size: int, height: int | None = None) -> np.ndarray:
@@ -1084,7 +1109,8 @@ def _counted_phases(match, reveals: list, not_before: float) -> dict[int, list]:
             for phase, items in _phase_reveals(match, reveals, not_before).items()}
 
 
-def _typed_bans(match, reveals: list, not_before: float) -> dict[int, tuple[NewGame, dict[int, list]]]:
+def _typed_bans(match, reveals: list, not_before: float,
+                by_half: dict[int, list[tuple[int, BanObs]]]) -> dict[int, tuple[NewGame, dict[int, list]]]:
     """Tempo -> (jogo novo, fase -> leituras da revelação de antes dele), nos tempos em que os bans
     foram postos à mão na sala nova.
 
@@ -1092,10 +1118,16 @@ def _typed_bans(match, reveals: list, not_before: float) -> dict[int, tuple[NewG
     aparece entre o lobby e o 1º banner dele) ou já começa com os bans que a sala pôs à mão: os
     mesmos operadores que o jogo de antes revelou, em qualquer ordem, até de uma fase para outra
     (SSG 5/26, Lair: round 7 DEIMOS e CAPITAO, round 10 SNAKE; no jogo novo DEI, SNA, CAP). Nesse
-    caso a revelação diz quais são e o HUD do jogo novo diz a vaga de cada um (``_place_typed``)."""
+    caso a revelação diz quais são e o HUD do jogo novo diz a vaga de cada um (``_place_typed``).
+
+    Só com o HUD do jogo novo lido: a sala que vale é a última de que são todas as leituras que ficaram
+    (``by_half``, de ``_assign``); recriada outra vez sem leitura depois, os bans são os da de antes."""
     out = {}
     banners = [t for t, _ in _banners(match)]
     for game in _new_games(match):                  # fica o último jogo novo de cada tempo
+        kept_obs = by_half[game.half]
+        if not kept_obs or any(obs.t < game.since for _, obs in kept_obs):
+            continue
         out.pop(game.half, None)
         if game.fresh:
             continue
@@ -1187,9 +1219,7 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
     leituras gravadas). ``reveals``: telas de revelação lidas (``reveal.Reveal``), que
     pesam muito mais que os ícones; ``not_before``: o fim do mapa anterior."""
     by_half = _assign(match, observations)
-    # bans postos à mão na sala nova: só com o HUD do jogo novo lido (as leituras que ficaram são dele)
-    typed = {half: (game, phases) for half, (game, phases) in _typed_bans(match, reveals or [], not_before).items()
-             if by_half[half] and all(obs.t >= game.since for _, obs in by_half[half])}
+    typed = _typed_bans(match, reveals or [], not_before, by_half)
     revealed, reveal_sides, _ = _revealed(match, reveals or [], not_before, typed)
     ev1, ev2 = _side_evidence(by_half[1]), _side_evidence(by_half[2])
     # fileira de cima com atacantes no 1º tempo = nós defendemos (e banimos atacantes)

@@ -168,6 +168,23 @@ def test_their_deaths_only_count_inside_the_round_and_the_leaver_alone(monkeypat
     assert ev.kills.theirs == [] and "faltam 2" in KF.round_doubts(ev)[0]
 
 
+def test_the_summary_says_who_shows_their_death(monkeypatch, tmp_path):
+    """resultado.txt: na grade não há TAB; quem mostra a morte deles é o feed. E o round refeito no remake é explicado."""
+    from r6rounds.report import summary_text
+    from r6rounds.video import VideoSource
+
+    monkeypatch.setattr(KF, "tile_profiles", lambda tiles: {})
+    maps, ev = _match(ALONE[:4])
+    KF.close_counts(maps, {"saiu": {"lista": [], "deles": [[102.5, 5, 0.7]]}})
+    assert KF.round_doubts(ev) == [] and len(KF.round_notes(ev)) == 1
+    source = VideoSource(path=tmp_path / "v.mp4", title="x")
+    assert "Conferir os kills (a conta do round não fecha, ou o feed mostra morte ou saída deles sem kill nossa):" in (
+        summary_text(source, maps))
+    maps, ev = _match([*ALONE[:4], (104.0, "kill", "Atom")])
+    ev.kills.redone = 900.0
+    assert "(a conta do round não fecha, ou os kills são os do round refeito no remake):" in summary_text(source, maps)
+
+
 def test_the_doubt_says_which_line_stayed_the_time_of_two():
     maps, ev = _match(ALONE)
     ev.kills.events[0].lines = [KF.Line(t, 100.0, 22, []) for t in (1, 2, 3)]
@@ -216,3 +233,76 @@ def test_a_message_repeated_in_the_live_is_not_a_death():
 def test_the_left_the_game_message_missed_by_feedmsg_goes_to_who_left():
     out, gone = _found(["saiu"])
     assert out == [] and len(gone) == 1 and round(gone[0][0], 1) == 6839.5 and len(gone[0][1]) >= 3
+
+
+# ------------------------------------------------------------------ revisão da 0.17.49
+
+@pytest.mark.parametrize("presence, added", [
+    ([[0, 0.0, 130.0], [0, 134.0, 210.0]], 0),        # 4 s: a linha (5,5 s) apareceria na volta do feed
+    ([[0, 0.0, 130.0], [0, 135.5, 210.0]], 1),
+    ([[0, 0.0, 196.0], [0, 199.0, 210.0]], 0),        # o fim do round, 3 s
+    ([[0, 0.0, 196.0], [0, 202.0, 210.0]], 1),        # ... e o feed só volta 2 s depois do banner
+    ([[0, 0.0, 201.0]], 0),                          # a leitura acaba com o banner: não há trecho escondido
+])
+def test_the_gap_must_hide_a_whole_line(monkeypatch, presence, added):
+    monkeypatch.setattr(KF, "tile_profiles", lambda tiles: {0: 0})
+    maps, ev = _match(ALONE)
+    assert KF.close_counts(maps, {"telas": [], "presenca": presence}) == added
+
+
+def test_the_only_one_alive_is_not_the_one_the_icons_saw_dying(monkeypatch):
+    monkeypatch.setattr(KF, "tile_profiles", lambda tiles: {0: 0})
+    maps, ev = _match(ALONE)
+    ev.kills.died.add("Atom")
+    ev.kills.icon_deaths.append(("Atom", 120.0))
+    assert KF.close_counts(maps, {"telas": [], "presenca": [[0, 0.0, 130.0], [0, 140.0, 210.0]]}) == 0
+
+
+@pytest.mark.parametrize("side, kills", [(0.02, 4), (None, 4), (0.95, 5)])
+def test_our_kill_with_their_fall_at_the_same_time_stays(monkeypatch, side, kills):
+    """A kill da CONTA-F na linha da morte só deles sai; com a cor de kill nossa é outra linha, que entrou junto."""
+    monkeypatch.setattr(KF, "tile_profiles", lambda tiles: {})
+    maps, ev = _match(ALONE)
+    ev.kills.events.append(KF.FeedEvent(150.0, "kill", "Atom", 1, 1, {}, filled=True, side=side))
+    ev.kills.kills["Atom"] += 1
+    KF.close_counts(maps, {"saiu": {"lista": [], "deles": [[150.0, 5, 0.7]]}})
+    assert sum(ev.kills.kills.values()) == kills
+
+
+def test_the_round_with_the_kills_of_the_redone_one_ignores_the_feed_of_the_original(monkeypatch):
+    """5F 5/25 Fortress round 7: o fogo amigo deles é do original, que não valeu; as kills são do round refeito."""
+    monkeypatch.setattr(KF, "tile_profiles", lambda tiles: {})
+    maps, ev = _match([(500.0, "kill", "Atom")])
+    ev.kills.redone = 520.0
+    KF.close_counts(maps, {"saiu": {"lista": [], "deles": [[190.0, 5, 0.7]]}})
+    assert ev.kills.theirs == [] and ev.kills.their_teamkill is None
+
+
+def _twice(gap=2.5, pushed=True, both=(2, 3, 4)):
+    """Duas kills do Kason a ``gap`` s: as telas de ``both`` mostram as duas linhas (a velha empurrada para cima) e as
+    outras emendaram a 2ª na 1ª, numa trilha só de até HELD_LIFE quadros."""
+    from tests.test_killfeed_ultima import _line
+
+    out, n = [], int(gap * 2)
+    for tile in range(5):
+        ln = _line(tile, 250.0, n=n, kill={"Kason": 0.90})
+        if tile not in both:
+            ln.seen = 11 + n
+            ln.obs = [KF.Obs(250.0 + 0.5 * i, 0, ln.obs[0].names, ln.obs[0].you) for i in range(6)]
+            out.append(ln)
+            continue
+        out += [ln, _line(tile, 250.0 + gap, kill={"Kason": 0.90})]
+        if pushed:
+            out.append(_line(tile, 250.0 + gap, n=11 - n, pos=1, kill={"Kason": 0.90}))
+    return out
+
+
+@pytest.mark.parametrize("gap", [2.0, 2.5])
+def test_two_kills_in_a_row_on_the_tiles_with_both_lines_are_two(gap):
+    """``_held``: três telas mostram as duas linhas do Kason ao mesmo tempo, e as outras duas seguem uma trilha só (a 2ª
+    emendada na 1ª). São duas kills. Sem a linha velha empurrada em nenhuma tela, é a mesma linha achada de novo."""
+    from tests.test_killfeed_curta import _round as decided
+    from tests.test_killfeed_ultima import _background
+
+    assert decided(_background() + _twice(gap), result="L").kills == {"Kason": 2}
+    assert decided(_background() + _twice(gap, pushed=False), result="L").kills == {"Kason": 1}

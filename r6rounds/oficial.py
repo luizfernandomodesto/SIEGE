@@ -63,8 +63,9 @@ _NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "tie
           "op_name": "Nome", "kills": "Kills", "died": "Died", "obj": "Objetivo"}
 # Colunas de fórmula ("Ban 1 Nosso", "Atom 1vX", "Gomez OP"): não contam como linha preenchida
 _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spiritz|kas|kason)op")
-# "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos
-_MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo")
+# "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos. E "um
+# adversário saiu do jogo em 1:53:59", com 4 kills: ele pode ter morrido antes de sair, numa kill que o programa não viu
+_MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo|adversário saiu do jogo")
 TEAM_KILLS = 5                           # nenhum round tem mais kills nossas que isso (``killfeed.ROUND_KILLS``)
 _KEY_FIELDS = ("team", "tier", "map", "date")                 # os que valem para o bloco todo
 _ROUND_FIELDS = ("tier", "map", "date", "side", "result", "op_kind", "op_name")

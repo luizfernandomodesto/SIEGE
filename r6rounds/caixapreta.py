@@ -78,7 +78,7 @@ CARD_REST_S = 5.0                 # e o descanso da tela
 
 # ---- o H.264
 FEED_CRF, FULL_CRF, SCAN_CRF = 34, 36, 37
-PRESET = "medium"
+PRESET, X264 = "medium", "rc-lookahead=10"   # olhar 10 quadros à frente (e não 40): 160 MB de memória em vez de 260
 FULL_H, SCAN_H = 540, 360
 # o tamanho de cada vídeo por live. A parte de cada round é a mesma: enquanto o gasto está acima da parte dos rounds já
 # vistos (mais SPARE), grava a metade; o vídeo que passa de STOP vezes o tamanho para
@@ -189,7 +189,7 @@ class _Stream:
         self.err = open(folder / f"{name}.txt", "wb+")
         cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p",
                "-s", f"{size[0]}x{size[1]}", "-r", "2", "-i", "-", "-an", "-c:v", "libx264", "-preset", PRESET,
-               "-crf", str(crf), "-threads", "1" if light() else "2", str(self.path)]
+               "-crf", str(crf), "-x264-params", X264, "-threads", "1" if light() else "2", str(self.path)]
         kwargs = {**hidden(), "stdin": subprocess.PIPE}
         if os.name == "nt":
             kwargs["creationflags"] = kwargs.get("creationflags", 0) | 0x00004000   # prioridade abaixo da análise

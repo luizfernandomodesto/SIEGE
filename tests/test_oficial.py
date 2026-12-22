@@ -290,6 +290,8 @@ def test_blank_kills_are_zero_and_zero_is_never_written():
     ("round ganho por eliminação com 3 kills (falta 1)", [("GMZ Kills", "0", "1")]),
     ("round ganho por eliminação com 0 kills (faltam 5)", [("GMZ Kills", "0", "1")]),
     (KF.START_MISSING, [("GMZ Kills", "0", "1")]),
+    # (ele pode ter morrido antes de sair, numa kill que o programa não viu)
+    ("round ganho por eliminação com 4 kills: um adversário saiu do jogo em 1:53:59", [("GMZ Kills", "0", "1")]),
     ("6 kills do time no round (o máximo é 5)", [
         ("Atom Kills", "3", "2"), ("GMZ Kills", "0", "1"), ("Hotancold Kills", "1", "0"),
         ("Spiritz Died", "morreu", "não morreu")]),

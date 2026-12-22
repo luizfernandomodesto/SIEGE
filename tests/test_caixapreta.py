@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -300,6 +301,9 @@ def test_any_error_inside_is_swallowed(monkeypatch, where):
     box = _recorder(bad_log)
     _drive(box, 10)
     box.scan_frame(1.0, _frame(), False, False)
+    until = time.monotonic() + 30.0                 # o erro da fila vem de outra linha de execução: antes do ``plan(None)``
+    while box.error is None and time.monotonic() < until:
+        time.sleep(0.01)
     box.plan(None)
     box.finish()
     box.discard()

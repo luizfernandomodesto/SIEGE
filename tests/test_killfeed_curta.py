@@ -451,6 +451,33 @@ def test_the_round_without_any_duel_takes_the_kills_of_the_round_played_again():
     assert KF.apply_left([match], [[400.0, "Spiritz", 0.7]]) == 0
 
 
+@pytest.mark.parametrize("presence, taken", [
+    (None, True),                                                          # não se sabe quando o feed foi lido
+    ([[0, 0.0, 1005.0]], True),
+    ([[0, 0.0, 431.0], [1, 520.0, 1005.0]], True),                         # só o começo da preparação ficou de fora
+    ([[0, 0.0, 431.0], [0, 758.0, 1005.0]], False),                        # leitura de antes da 0.17.49: o trecho pulado
+])
+def test_the_round_played_again_only_counts_when_its_feed_was_read(presence, taken):
+    """5F 5/25 Fortress round 7 na leitura da 0.17.27: do refeito só há as linhas na tela depois do banner, e a 1ª delas não
+    é o primeiro duelo."""
+    match = _redone([], decide=False)
+    KF.decide([match], _background() + _redone_lines(), presence=presence)
+    rk = match.rounds[1].kills
+    assert (rk.opening, rk.redone) == ((("Atom", "OPK"), 760.0) if taken else (None, None))
+
+
+def test_what_the_feed_says_of_the_original_round_is_not_of_the_round_played_again(monkeypatch):
+    """A morte deles sem kill nossa e o adversário que saiu no round original não entram na conta do refeito; os do refeito
+    entram, com a hora dele."""
+    monkeypatch.setattr(KF, "tile_profiles", lambda tiles: {0: 0})
+    match = _redone(_redone_lines())
+    rk = match.rounds[1].kills
+    KF.close_counts([match], {"saiu": {"lista": [[400.0, None, 0.1]], "deles": [[390.0, 5, 0.7]]}})
+    assert rk.theirs == [] and rk.their_teamkill is None
+    KF.close_counts([match], {"saiu": {"lista": [], "deles": [[720.0, 5, 0.7]]}})
+    assert rk.theirs == [(720.0, "morte")] and rk.their_teamkill is None and rk.kills == {"Atom": 1}
+
+
 @pytest.mark.parametrize("case", ["jogado", "outro resultado", "não é o último de antes do remake", "sem linhas"])
 def test_the_round_played_before_the_remake_keeps_its_own_kills(case):
     lines_, args = _redone_lines(), {}

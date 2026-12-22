@@ -43,6 +43,34 @@ def test_a_round_lost_before_the_clock_could_run_out_wiped_the_team():
     assert _last_round(223.5, three).died == {"Hotancold", "Spiritz", "Kason"}               # falta mais de um: na dúvida, não
 
 
+def _left_last_round(left, *, cause=None, reason=""):
+    """O último round perdido, 223,5 s depois do banner anterior, com 4 mortes no feed (falta a do Atom) e quem saiu do jogo."""
+    prev = RoundEvent(t_start=BANNER - 223.5, t_end=BANNER - 220.5, round_no=11, result="W", how="", confidence=1.0)
+    ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=12, result="L", how="", confidence=1.0, cause=cause)
+    if reason:
+        ev.readings = [SimpleNamespace(t=BANNER, reading=SimpleNamespace(reason_text=reason, team_text=""))]
+    maps = [MatchMap(1, [prev, ev], name="Bank")]
+    KF.decide(maps, _background() + _four_deaths(last=BANNER - 2.0), objective=[])
+    KF.apply_left(maps, left)
+    return ev.kills
+
+
+def test_the_last_one_alive_who_left_the_last_round_is_not_dead():
+    """Regra do analista (22/12): quem estava vivo quando saiu no último round da partida continua vivo. O round acaba
+    antes do tempo porque ele foi embora, e a conta das 4 mortes o dava como morto."""
+    others = {"GMZ", "Hotancold", "Spiritz", "Kason"}
+    for left in ([[BANNER - 20.0, "Atom", 0.7]], [[BANNER - 1.0, "Atom", 0.7]],
+                 [[BANNER - 20.0, "Kason", 0.7], [BANNER - 10.0, "Atom", 0.7], [BANNER - 9.0, None, 0.1]]):
+        rk = _left_last_round(left)
+        assert rk.died == others and rk.wiped == []
+    # quem saiu foi outro, do outro time, num round de antes ou depois do banner: a conta vale
+    for left in ([], [[BANNER - 20.0, "Kason", 0.7]], [[BANNER - 20.0, None, 0.1]], [[BANNER - 230.0, "Atom", 0.7]],
+                 [[BANNER + 3.0, "Atom", 0.7]]):
+        assert _left_last_round(left).died == others | {"Atom"}
+    # a mira no placar não desmente: o time foi eliminado porque ele não estava mais lá, e o feed não tem a morte dele
+    assert _left_last_round([[BANNER - 20.0, "Atom", 0.7]], cause="kills").died == others
+
+
 def test_a_round_won_before_the_clock_could_run_out_killed_the_five():
     """O último round do mapa ganho, sem o placar depois: acabado antes do tempo e sem plant, os 5 adversários morreram. A
     linha nova depois do banner é a kill que falta (R4) e, sem ela, o round fica com o aviso."""
@@ -109,3 +137,43 @@ def test_a_track_that_outlives_a_line_shows_two_kills():
 def test_first_piece_returns_the_line_itself_without_an_older_piece(n):
     a = _line(1, 250.0, n=4, pos=n)
     assert KF._first_piece(a, [a, _line(1, 240.0, n=4, pos=n)]) is a
+
+
+# ------------------------------------------------------------------ revisão da 0.17.49: o que as regras acima não podem fazer
+
+def _last(left, last=BANNER - 2.0, **kw):
+    """O último round perdido cedo com 4 mortes no feed e as saídas ``left`` ("X has left the game")."""
+    prev, ev = _events(200.0, _background() + _four_deaths(last=last), **kw)
+    KF.apply_left([MatchMap(1, [prev, ev], name="Bank")], left)
+    return ev.kills
+
+
+@pytest.mark.parametrize("last", [BANNER, BANNER - 2.0, BANNER - 12.0])
+def test_who_left_alive_in_the_last_round_of_the_match_stays_alive(last):
+    """Regra do analista (22/12): quem sai conta como morto, menos no último round da partida se estava vivo. O 5º, o Atom,
+    sai do jogo e o round acaba na hora: o feed não mostra a morte dele, e o fim do round não o mata."""
+    rk = _last([[BANNER - 1.0, "Atom", 0.9]], last=last)
+    assert rk.died == {"GMZ", "Hotancold", "Spiritz", "Kason"} and rk.wiped == []
+    assert "Atom" in _last([], last=last).died                                      # ninguém saiu: time eliminado
+    assert "Atom" in _last([[BANNER + 5.0, "Atom", 0.9]], last=last).died            # saiu depois do fim: já tinha morrido
+    assert "Atom" in _last([[BANNER - 1.0, "GMZ", 0.9]], last=last).died             # quem saiu foi um dos mortos
+    assert "GMZ" in _last([[BANNER - 1.0, "GMZ", 0.9]], last=last).died              # morreu no feed e depois saiu
+
+
+def test_the_icon_that_goes_out_when_he_leaves_is_not_a_death_in_the_last_round():
+    for gap, dead in ((0.5, False), (8.0, True)):              # apaga com a saída, ou 8 s antes (morreu e saiu)
+        prev, ev = _events(300.0, _background() + _four_deaths(last=200.0)[:3])
+        rk = ev.kills
+        rk.died.add("Atom")
+        rk.icon_deaths.append(("Atom", 280.0 - gap))
+        KF.apply_left([MatchMap(1, [prev, ev], name="Bank")], [[280.0, "Atom", 0.9]])
+        assert ("Atom" in rk.died) is dead and bool(rk.icon_deaths) is dead
+
+
+def test_a_weak_line_does_not_complete_a_round_that_only_ended_early():
+    """5F 5/25 Fortress round 7: os 5 adversários saíram do jogo e o round acabou cedo, sem kill nossa. Sem o ícone do
+    placar, acabar cedo não prova que os 5 morreram: a linha lida numa tela só não vira a 5ª kill (CONTA-F)."""
+    weak = [_line(3, 250.0, kill={"Atom": 0.70})] + [_line(tile, 250.0) for tile in (0, 1)]
+    base = _background() + _four_kills()
+    assert _last_round(200.0, base + weak, result="W").kills == {"Kason": 4}
+    assert _last_round(200.0, base + weak, result="W", cause="kills").kills == {"Kason": 4, "Atom": 1}

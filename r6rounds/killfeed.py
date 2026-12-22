@@ -2882,7 +2882,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 elif not reborn and any(copy):
                     reborn = True
                 if not reborn and g and (_lagged(g, done.get(who, ()), by_tile, keyof, (kind, who))
-                                         or _held(g, done.get(who, ()), by_tile)):
+                                         or _held(g, done.get(who, ()), by_tile, keyof)):
                     reborn = True
             tiles: dict[int, list[Line]] = {}
             for ln, _ in g:
@@ -3204,13 +3204,15 @@ HELD_LATE_S = 1.5       # com uma tela só que a seguiu, o grupo nasce pelo meno
 HELD_LIFE = 16          # quadros da linha seguida: mais que isso é uma emendada (duas linhas tomadas como uma)
 
 
-def _held(g: list, done, by_tile: dict[int, list[Line]]) -> bool:
+def _held(g: list, done, by_tile: dict[int, list[Line]], keyof: dict | None = None) -> bool:
     """O grupo ``g`` (linhas, nota) é a linha de uma kill já aceita do mesmo jogador (``done``), que as telas dele perderam
     e acharam de novo na fileira de baixo? HELD_TILES outras telas ou mais seguiram a linha aceita sem quebra, na fileira
     de baixo, desde antes até depois do nascimento do grupo, e nenhuma linha nova entrou nelas: a kill nova apareceria no
     feed de todos e empurraria a velha para cima. As telas do grupo também mostravam a linha aceita, já sumida. Uma tela
     só que a seguiu basta quando todas as do grupo somem junto com ela (PUSHED_S), HELD_LATE_S ou mais depois de o grupo
-    nascer mais tarde: a linha de uma 2ª kill duraria esse tanto a mais.
+    nascer mais tarde: a linha de uma 2ª kill duraria esse tanto a mais. E a tela do grupo que mostra a linha da aceita
+    empurrada para cima no nascimento dele (``keyof``: o mesmo rótulo, a até PUSHED_S) mostra as duas ao mesmo tempo: são
+    duas kills, e as telas que "seguiram" a 1ª a emendaram na 2ª.
 
     ELI 5/28 Consulate round 5: "Atom.100T -> tucanq" de 4472,0, atrás do aviso "DROPPED DEFUSER FOUND", quebrada em
     4474,5 nas telas 4, 5 e 8 e seguida inteira pela tela 7, todas até 4479,0: o Atom ficava com 2 kills e o round com
@@ -3219,6 +3221,10 @@ def _held(g: list, done, by_tile: dict[int, list[Line]]) -> bool:
     tiles_g = {ln.tile for ln in lines_g}
     b_g = min(ln.birth for ln in lines_g)
     if any(ln.obs and ln.obs[0].pos != 0 for ln in lines_g):
+        return False
+    if keyof and any(o.obs and o.obs[0].pos >= 1 and abs(o.birth - ln.birth) <= PUSHED_S
+                     and keyof.get(id(o)) is not None and keyof.get(id(o)) == keyof.get(id(ln))
+                     for ln in lines_g for o in by_tile.get(ln.tile, ())):
         return False
     for h in done:
         b_h = min(ln.birth for ln in h)
@@ -3574,10 +3580,11 @@ def unkilled_deaths(ev, tab: dict | None = None) -> int:
     return max(0, ROUND_KILLS - sum(tab.get("kills", {}).values()))
 
 
-def _by_elimination(ev) -> bool | None:
+def _by_elimination(ev, early: bool = True) -> bool | None:
     """O round acabou pela eliminação de um dos times (o motivo lido no banner do lado do
     resultado, ou a mira no placar sem outro motivo lido no banner), como ``round_doubts`` decide.
-    (0.17.49) Sem o ícone, também o round acabado antes de o tempo poder acabar, sem plant (``RoundEvent.early_end``)."""
+    (0.17.49) Sem o ícone, também o round acabado antes de o tempo poder acabar, sem plant (``RoundEvent.early_end``), a não
+    ser com ``early`` False: o adversário também pode ter saído do jogo (5F 5/25 Fortress round 7)."""
     from .objective import banner_objective
 
     result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
@@ -3587,7 +3594,7 @@ def _by_elimination(ev) -> bool | None:
         return by_reason == result
     other = banner_objective(ev) is not None or "FAIL" in normalize(reason)
     cause = for_decision(ev)[0]
-    return not other and (cause == KILLS or cause is None and getattr(ev, "early_end", False))
+    return not other and (cause == KILLS or early and cause is None and getattr(ev, "early_end", False))
 
 
 def round_notes(ev, total: int | None = None) -> list[str]:
@@ -4205,12 +4212,15 @@ def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], ope
     Dream.SSG", lado -0,05 a 0,12 em 4 telas, contava como a 5ª kill, do GMZ; nas kills completadas certas da mesma
     live o lado fica de 0,75 a 1,13).
 
+    No round que só se sabe que acabou cedo (``RoundEvent.early_end``), não: os adversários que faltam podem ter saído do jogo
+    vivos, e a linha fraca viraria uma kill que não existiu.
+
     Nas lives conferidas (10 lotes, 20/12): kills completadas certas FaZe 5/3, SSG 5/21, Tryout 5/5 (Kason.SSG,
     Hotancold.M80: o nick com outra tag mal lido nas outras telas), JJ 12/11, Liquid 11/3, WC 5/22; sem as travas, a
     leitura de uma tela dava o nome errado em 11 de 35 (relâmpago de 1-2 s, linha sem outra tela, folga de 0,03:
     FaZe 5/3 Labs round 3, a linha de 6746,5 lida "Spiritz" numa tela e "GMZ" em três)."""
     result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
-    if result != WIN or not _by_elimination(ev):
+    if result != WIN or not _by_elimination(ev, early=False):
         return 0
     added = 0
     for fe in sorted(need, key=lambda e: -e.score):
@@ -4933,21 +4943,30 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
 
     run(maps)
     if not single:
-        _from_redone(maps, run)
+        _from_redone(maps, run, presence)
 
 
-def _from_redone(maps, run) -> None:
+def _from_redone(maps, run, presence: list | None = None) -> None:
     """O round que acabou sem duelo nenhum nosso (nem kill, nem morte, nem Objetivo) e foi refeito no jogo recriado
     (``_redone_rounds``): as kills, as mortes, o primeiro duelo e o Objetivo são os do refeito, decididos (``run``) como
     se o banner dele fosse o do round. O W/L continua o do original (os dois são iguais).
 
     5F 5/25 Fortress round 7: os 5 adversários saíram do jogo ("X has left the game", de 1580 a 1584 s) e o "WON ROUND 7"
     de 1585 s é o da saída deles. O lobby veio em 1626 s, e o round foi jogado de novo no jogo novo (banner em 1902 s):
-    o duelo do round é o de lá. O round que teve kill ou morte nossa foi jogado, e fica como está."""
+    o duelo do round é o de lá. O round que teve kill ou morte nossa foi jogado, e fica como está.
+
+    Só quando a passada do feed leu o trecho do refeito (``presence``): as leituras de antes da 0.17.49 pulavam esse trecho
+    e só têm as linhas que ainda estavam na tela depois do banner dele, as últimas do round. No mesmo 5F 5/25, lido na
+    0.17.27, elas davam o primeiro duelo ao GMZ (o gabarito diz Atom), e o round ficava sem nada até a 0.17.48."""
     def empty(rk) -> bool:
         return rk is not None and not (rk.kills or rk.died or rk.events or rk.order_only or rk.icon_opening or rk.objective)
 
-    todo = [x for x in _redone_rounds(maps) if empty(maps[x[0]].rounds[x[1]].kills)]
+    def was_read(old, new) -> bool:
+        start, end = max(old.t_end, new.t_start - ROUND1_MAX_S) + QUIET_S, new.t_start
+        return 2 * sum(b - a for a, b in _unread(presence, {int(t) for t, *_ in presence or ()}, start, end)) <= end - start
+
+    todo = [(n, i, k) for n, i, k in _redone_rounds(maps) if empty(maps[n].rounds[i].kills)
+            and was_read(maps[n].rounds[i], maps[n].discarded[k])]
     if not todo:
         return
     other = scratch_maps(maps)
@@ -4963,6 +4982,7 @@ def _from_redone(maps, run) -> None:
         if new.kills is not None and not empty(new.kills):
             new.kills.redone = new.t_start
             maps[n].rounds[i].kills = new.kills
+            maps[n].rounds[i].early_end = new.early_end     # (o original acabou cedo pela saída deles)
 
 
 def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, prompts, their_tk, cards, presence, messages,
@@ -5248,6 +5268,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
 LEFT_S = 180.0            # quem sai do jogo ("X has left the game") até 3 min antes do banner saiu com o round valendo ...
 LEFT_END_S = 5.0          # ... e não no fim dele
 LEFT_MANY = 2             # mais saídas que isso no round: a partida acabou ou foi recriada
+LEFT_ALIVE_S = 2.0        # o ícone que apaga a até isto antes da mensagem da saída apagou com ela (``_left_alive``)
 
 
 def apply_left(maps, left: list) -> int:
@@ -5258,7 +5279,8 @@ def apply_left(maps, left: list) -> int:
     Regra do analista (22/12): quem sai conta como morto, "EXCETO se for o último round da partida": com ele quase ganho,
     os jogadores já vão embora, e quem estava vivo quando saiu continua vivo. O último é o último da lista, com ou sem
     banner lido: a partida segue depois de um round se há outro depois dele. Saída antes de um round descartado (remake)
-    também não conta: o round de agora começou depois dela.
+    também não conta: o round de agora começou depois dela. No último round, a morte que o feed não mostra, dada só pelo fim
+    do round (``RoundKills.wiped``) ou pelos ícones que apagam quando ele sai (LEFT_ALIVE_S), também sai (``_left_alive``).
 
     Packer 5/24 Bank round 8 (Spiritz) e SSG 5/21 Labs round 3 (Hotancold): o gabarito dá a morte, e o feed não tem a linha
     dela; no Chalet round 8 de wN6CZq-fLIc o time foi eliminado com 4 mortes no feed e o GMZ, que tinha saído."""
@@ -5282,7 +5304,29 @@ def apply_left(maps, left: list) -> int:
             rk.events.append(FeedEvent(t, "morte", who, 1, 1, {}, last=True))
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             added += 1
+        if match.rounds:
+            _left_alive(match.rounds[-1], left, ends)
     return added
+
+
+def _left_alive(ev, left: list, ends: list[float]) -> None:
+    """O último round da partida: quem saiu do jogo vivo continua vivo (``apply_left``). O feed não mostra a morte dele, e o
+    round acabou com a saída, ou sem ele: a morte só pelo fim do round (time eliminado: ``wiped``) ou pelos ícones, na
+    hora da saída, não aconteceu. Com os ícones apagando mais de LEFT_ALIVE_S antes da saída, ele morreu e depois saiu."""
+    rk = ev.kills
+    if rk is None or ev.placeholder or rk.redone is not None:
+        return
+    lo = max([ev.t_start - LEFT_S, *(t for t in ends if t < ev.t_start)])
+    for t, who, *_ in left or ():
+        if who not in rk.died or not lo <= t <= ev.t_start + LAST_DEATH_S:
+            continue
+        if any(e.kind == "morte" and e.who == who for e in rk.events + rk.order_only):
+            continue
+        icons = [x for w, x in rk.icon_deaths if w == who]
+        if (who in rk.wiped or icons) and all(x >= t - LEFT_ALIVE_S for x in icons):
+            rk.died.discard(who)
+            rk.wiped = [w for w in rk.wiped if w != who]
+            rk.icon_deaths = [x for x in rk.icon_deaths if x[0] != who]
 
 
 UNREAD_S = 3.0            # o feed sem tela lida por tanto tempo no round: uma linha inteira (5,5 s) pode ter passado
@@ -5319,8 +5363,9 @@ def close_counts(maps, kills: dict) -> int:
       Border round 11: "Raid.SSG -> Dream.SSG" lida numa tela só como kill do GMZ, com as outras quatro sem nome nosso;
     - a kill que falta (uma só), com o feed sem leitura num trecho do round (``_unread``: o vídeo em tela cheia ou outra
       grade) em que só um dos nossos estava vivo: é dele, o único que podia matar. Não é o primeiro duelo
-      (``FeedEvent.filled``). Tryout 5/5 Labs round 7: o Atom sozinho desde 12638,5, o vídeo em tela cheia de 12664 a
-      12672 e a 5ª morte deles nesse trecho.
+      (``FeedEvent.filled``). O trecho, até o feed voltar, tem de esconder uma linha inteira (AGAINST_LIFE_S). Tryout 5/5
+      Labs round 7: o Atom sozinho desde 12638,5, o vídeo em tela cheia de 12664 a 12672 e a morte do LikEfac nesse trecho
+      (as dos outros 4 estão no feed; a do Jume, a última, ainda aparece na volta).
 
     Quantas kills entraram."""
     said = kills.get("saiu") or {}
@@ -5330,14 +5375,18 @@ def close_counts(maps, kills: dict) -> int:
         rk = ev.kills
         if rk is None or rk.start_missing:
             continue
-        start, end = lo + quiet, ev.t_start
+        if rk.redone is not None:           # (as kills são as do round refeito: o trecho é o dele, não o do original)
+            lo, hi, quiet = max(ev.t_end, rk.redone - ROUND1_MAX_S), rk.redone + END_PAD_S, QUIET_S
+        start, end = lo + quiet, ev.t_start if rk.redone is None else rk.redone
         # (quem saiu: um só no round, como em ``apply_left``: mais gente saindo é a partida que acabou ou foi recriada)
         gone = [(t, who) for t, who, *_ in said.get("lista") or () if max(start, end - LEFT_S) <= t <= end - LEFT_END_S]
         # (sem olhar a hora das nossas: a kill e a queda deles podem vir juntas, como no SSG 7/31 Labs round 2, 4067,5 e 4068)
         rk.theirs = sorted([(t, "morte") for t, *_ in said.get("deles") or () if start <= t < hi]
                            + [(t, "saiu") for t, who in gone if who is None and len(gone) == 1])
         dead = [t for t, kind in rk.theirs if kind == "morte"]
-        for e in [e for e in rk.events if e.kind == "kill" and e.filled and any(abs(e.t - t) <= LINE_GAP_S for t in dead)]:
+        # (com a cor de kill nossa, SIDE_CUT, é outra linha: a kill e a queda deles entraram juntas)
+        for e in [e for e in rk.events if e.kind == "kill" and e.filled and (e.side is None or e.side < SIDE_CUT)
+                  and any(abs(e.t - t) <= LINE_GAP_S for t in dead)]:
             rk.events.remove(e)
             rk.kills[e.who] -= e.count
         first = rk.first_event()
@@ -5347,11 +5396,18 @@ def close_counts(maps, kills: dict) -> int:
         if result != WIN or not _by_elimination(ev) or sum(rk.kills.values()) + len(rk.theirs) >= ROUND_KILLS:
             continue
         rk.unread = _unread(kills.get("presenca"), tiles, start, end)
-        if not rk.unread or sum(rk.kills.values()) + len(rk.theirs) != ROUND_KILLS - 1:
+        if not rk.unread or rk.redone is not None or sum(rk.kills.values()) + len(rk.theirs) != ROUND_KILLS - 1:
+            continue                       # (o refeito: como ele acabou não se sabe, só como acabou o original)
+        # (a linha vive AGAINST_LIFE_S: num trecho mais curto que isso, até a volta do feed, ela apareceria antes ou depois
+        # dele, e a kill que falta está noutro lugar)
+        whole = _unread(kills.get("presenca"), tiles, start, end + AGAINST_LIFE_S + UNREAD_S)
+        if not any(a < end - UNREAD_S + 0.01 and b - a >= AGAINST_LIFE_S for a, b in whole):
             continue
         alive = [{w for w in NAMES if _alive_at(rk, w, a + ULTIMA_DEAD_S)} for a, _ in rk.unread]
         who = next(iter(alive[0])) if len(alive[0]) == 1 else None
-        if who is None or any(x != {who} for x in alive):
+        # (nem de quem os ícones deram morto antes do trecho: a conta das mortes não fecha)
+        if who is None or any(x != {who} for x in alive) or any(
+                w == who and t < rk.unread[-1][0] for w, t in rk.icon_deaths):
             continue
         rk.events.append(FeedEvent(rk.unread[0][0], "kill", who, 1, 0, {}, filled=True))
         rk.events.sort(key=lambda e: (e.t, e.kind, e.who))

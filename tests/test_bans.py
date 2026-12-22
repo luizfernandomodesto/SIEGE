@@ -870,6 +870,52 @@ def test_icons_that_the_shrunken_emblem_confuses_need_the_real_templates(cell):
     assert now.most_common(1)[0][0] == name and now[name] >= REAL_ICONS[cell]
 
 
+@pytest.mark.parametrize("cell, sees", [("hrlyEqb4eMI Villa AZA", "ELA"), ("9bdt1RPimC4 Consulate GRIM", "FLO"),
+                                        ("Aip7hWleBzQ Kafe MON", "GLA"), ("UousR4epd5Q Bank HIB", "MON")])
+def test_an_operator_without_real_templates_keeps_what_its_emblem_reads(monkeypatch, cell, sees):
+    """27 operadores nunca foram banidos nas lives de treino e não têm molde real (ASH, BUC, JAG, ROO...).
+    Imitados aqui tirando os moldes reais de quem tem (dez recortes gravados de cada vaga): o emblema acertava,
+    e o molde real de um parecido passava na frente (``NO_REAL_BONUS``)."""
+    z = np.load(DATA / "bans_sem_molde_real.npz")
+    name = cell.split()[-1]
+    side = DEF if name == "AZA" else ATK
+    idx = [i for i, q in enumerate(z["qual"]) if q == cell]
+    assert len(idx) == 10
+    full = bans.icons()
+
+    def votes(bank):
+        return Counter(bans.reread(z["blocos"][i], z["meta"][i], bank=bank).best(int(z["vaga"][i]), side)[0]
+                       for i in idx)
+
+    plain = _bank(np.nonzero(~full.real)[0])
+    others = _bank(np.nonzero(~full.real | (np.array(full.names) != name))[0])
+    assert votes(plain)[name] == votes(None)[name] == 10
+    assert votes(others)[name] >= 9
+    monkeypatch.setattr(bans, "NO_REAL_BONUS", 0.0)
+    assert votes(others).most_common(1)[0][0] == sees
+
+
+def test_the_advantage_is_only_for_the_emblem_winner_without_real_templates():
+    """O JAGER (sem molde real) segura a vaga que o emblema dele ganha até 0,07; acima disso é do outro. Quem
+    não ganharia pelos emblemas não leva vantagem nenhuma, e a nota guardada é sempre a medida."""
+    bank = bans.icons()
+    emblem = {n: idx[0] for n, idx in bank.without_real[DEF][0].items()}
+    real = {n: next(i for i in bank.groups[DEF][n] if bank.real[i]) for n in ("CLA", "CAS")}
+    assert "JAG" in bank.without_real[DEF][1] and "CLA" not in bank.without_real[DEF][1]
+
+    def best(**notes):
+        scores = np.full(len(bank), -1.0, np.float32)
+        for key, value in notes.items():
+            name, kind = key.split("_")
+            scores[(emblem if kind == "emblema" else real)[name]] = value
+        return bank.ranked(scores, DEF)[0]
+
+    assert best(JAG_emblema=0.80, CLA_real=0.86) == ("JAG", 0.8)
+    assert best(JAG_emblema=0.80, CLA_real=0.88) == ("CLA", 0.88)
+    assert best(JAG_emblema=0.80, CLA_emblema=0.81, CLA_real=0.82) == ("CLA", 0.82)
+    assert best(JAG_emblema=0.80, CLA_emblema=0.81, CAS_real=0.82) == ("CAS", 0.82)
+
+
 def test_the_real_templates_do_not_decide_whether_it_is_the_operator_select(monkeypatch):
     """A nota do bloco (é a escolha de operador? em que tamanho?) sai dos moldes sem os reais: quatro
     vagas iguaizinhas a moldes reais (nota 1 neles, bem menos nos emblemas) não fazem uma leitura."""

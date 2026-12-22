@@ -482,8 +482,16 @@ def test_bans_typed_in_a_recreated_room_can_swap_phases():
     assert lair.bans.by_side()["deles_def"] == ["MIR", "BAN", "KAI"]
     reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
     assert [seen for *_, seen in bans._new_game_phases(lair, reveals)] == [False]
-    game, phases = bans._typed_bans(lair, reveals, -1e18)[2]
+    observations = [bans.BanObs.from_dict(d) for d in data["bans"]]
+    game, phases = bans._typed_bans(lair, reveals, -1e18, bans._assign(lair, observations))[2]
     assert game.round_no == 10 and set(phases) == {7, 10}
+    # outra queda depois do round 11, sem nenhuma escolha de operador lida depois dela: valem os bans da
+    # sala de antes, na ordem dela (a última sala sem leitura desfazia a arrumação: 4 dos 6 bans trocados)
+    values, not_before = lair.bans.values, bans._map_starts(readings.replay(data))[1]
+    round_11 = next(t for t, n in bans._banners(lair) if n == 11)
+    lair.lobbies = sorted([*lair.lobbies, round_11 + 100.0])
+    assert [g.round_no for g in bans._new_games(lair) if g.half == 2] == [10, 12]
+    assert bans.decide(lair, observations, reveals, not_before).values == values
 
 
 def test_a_lobby_between_two_rounds_is_a_recreated_room_even_without_a_redone_round():
