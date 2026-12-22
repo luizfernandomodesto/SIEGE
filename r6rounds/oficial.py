@@ -538,6 +538,11 @@ class Sheet:
         """Quantos rounds já têm W/L (para o "Testar e salvar")."""
         return sum(1 for b in self.blocks for _ in b.results)
 
+    @property
+    def next_row(self) -> int:
+        """Daqui para baixo não há nada preenchido."""
+        return self.last_filled + 1
+
     def next_free(self) -> int | None:
         """A primeira linha do bloco livre onde entra o próximo mapa novo; None se não há nenhum."""
         last = self.last_filled
@@ -645,10 +650,15 @@ class _Planner:
         self.pending: dict[int, str] = {}                # bloco usado por um mapa ainda sem confirmação -> vídeo
         self.used: dict[int, list[MapOut]] = {}          # bloco -> os mapas que já foram para ele
         self.later: set[int] = set()                     # os confirmados que pegam lugar depois dos mapas sem dúvida
+        self.shown: dict[int, int | None] = {}           # confirmado (o ``id``) -> a linha que a janela mostrava (None: nova)
+        self.asked: dict[int, str] = {}                  # confirmado -> a pergunta que a janela fazia
+        self.his = {b.start for b in sheet.blocks if b.start < sheet.next_row}      # o que já está na planilha
         self.no_room = ""
         self._opponents: dict[tuple, dict[str, str]] = {}     # vídeo -> o time de cada mapa pelo dia
 
     def run(self) -> list[MapPlan]:
+        if self.yes:
+            self._as_shown()
         order = sorted(range(len(self.maps)), key=lambda i: (self.maps[i].date is None, self.maps[i].date or ""))
         plans: dict[int, MapPlan] = {}
         waiting: dict[int, tuple[str, MapPlan]] = {}     # o mapa que espera -> (a dúvida, o plano sem os outros que esperam)
@@ -658,8 +668,12 @@ class _Planner:
                 if p.kind == "existente" and not p.confirm:
                     self.used.setdefault(p.rows[0], []).append(p.out)
                 continue
-            if p.confirm and i in self.yes:
-                p.agreed, p.confirm = self._read_by_him(i, p.confirm), ""
+            if i in self.yes and self._moved(p):         # (o sim era para outro lugar: pergunta de novo)
+                del self.shown[id(p.out)]
+                p = self._one(self.maps[i])
+                p.confirm = p.confirm or self.asked.get(i) or CHOOSE
+            elif p.confirm and i in self.yes:
+                p.agreed, p.confirm = self.asked.get(i, p.confirm), ""
                 p.notes.insert(0, f"confirmado por você: {p.agreed}")
             held = self.hold.get(i, "")
             why = p.confirm or (held if p.fills or p.clashes and held != CHOOSE else "")
@@ -687,9 +701,32 @@ class _Planner:
             raise SheetProblem(self.no_room)
         return [plans[i] for i in range(len(self.maps)) if i not in self.around]
 
-    def _read_by_him(self, i: int, why: str) -> str:
-        """A pergunta a que ele disse sim (``why``: a do mapa agora)."""
-        return why
+    def _as_shown(self) -> None:
+        """O plano como ele o viu, antes do sim: o mapa confirmado vai para o lugar que a janela mostrava (ou para um
+        novo, se era o que ela dizia), e não passa na frente dos que não têm dúvida."""
+        hold = {**dict.fromkeys(self.yes, CHOOSE), **self.hold}
+        shown = type(self)(self.original, self.maps, set(), hold, self.around).run()
+        plans = dict(zip((i for i in range(len(self.maps)) if i not in self.around), shown))
+        for i in self.yes & plans.keys():
+            if rows := plans[i].rows:
+                self.shown[id(self.maps[i])] = rows[0] if rows[0] in self.his else None
+            if plans[i].confirm not in ("", CHOOSE):
+                self.later.add(i)
+                self.asked[i] = plans[i].confirm
+
+    def _lines(self, out: MapOut) -> list:
+        """Os lugares em que o mapa pode entrar (o do confirmado é o que ele viu, ou um dos que este envio cria)."""
+        if id(out) not in self.shown:
+            return self.sheet.blocks
+        row = self.shown[id(out)]
+        return [x for x in self.sheet.blocks if x.start == row or row is None and x.start not in self.his]
+
+    def _moved(self, p: MapPlan) -> bool:
+        """O plano do mapa confirmado põe ele num lugar que a janela não mostrava?"""
+        if id(p.out) not in self.shown or p.rows is None:
+            return False
+        row = self.shown[id(p.out)]
+        return p.rows[0] in self.his if row is None else p.rows[0] != row
 
     def _still(self, why: str, alone: MapPlan, p: MapPlan) -> str:
         """A dúvida do mapa (a de ``alone``, ou a que ele leu), agora que os outros já têm lugar."""
@@ -886,7 +923,7 @@ class _Planner:
         """(bloco, "existente"/"reservado"/"novo"/"fora", dúvidas). Só acha: não preenche nada."""
         day = dt.date.fromisoformat(out.date)
         key = canonical_map(out.map)
-        blocks = self.sheet.blocks
+        blocks = self._lines(out)
         same_map = [b for b in blocks if b.key == key and b.date]
         ours = [b for b in same_map if _same(team, b.team)]
         repeated = [b for b in ours if b.date == day and self._other_map_here(b, out)]

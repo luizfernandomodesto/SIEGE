@@ -1032,3 +1032,64 @@ def test_a_new_warning_does_not_hide_the_old_one():
     s.client.write = each
     s.send()
     assert len(s.warnings) == 2 and "perdeu a escolha da coluna Tier" in s.warnings[0] and "vai só até" in s.warnings[1]
+
+
+BLANK = {"result": "", "atk": "", "dfs": "", "url": ""}
+
+
+@needs_node
+@pytest.mark.parametrize("middle", [False, True])
+def test_the_same_scrim_in_two_videos_with_a_begun_line(middle):
+    """Grade e tela única na mesma pasta: o que falta na linha que a grade ainda vai criar espera por ela."""
+    half = [*WLS[:3], "", *WLS[4:]]                           # (a grade não leu o W/L do round 4)
+    grid = [ours("Bank", results=half), *([later(ours(bans=OTHER))] if middle else []),
+            later(ours("Labs", bans=BANS[::-1], results=half), by=7200)]
+    single = [ours("Bank"), later(ours("Labs", bans=BANS[::-1]), by=7200)]
+    script = Script(book(SSG, FEARS, played(when="2027-03-05", team="Five Fears", name="Bank")))
+    s = sending(script, *(of(replace(m, video="grade"), "gradegrade1") for m in grid),
+                *(of(replace(m, video="tela única"), "telaunica01") for m in single), choose=True)
+    s.send()
+    s.confirm(s.waiting)
+    assert not s.error and not s.left and not s.waiting
+    assert [r[1] for r in teams(script)[2:]] == ["Bank", *(["Border"] if middle else []), "Labs"]
+    assert script.value(FIRST + 2, "result") == script.value(FIRST + 3 + middle, "result") == "7x5"
+
+
+@needs_node
+def test_the_begun_line_is_of_the_match_that_is_not_there_yet():
+    """O Border foi jogado 2 vezes no dia: a linha cheia tem outros bans, e a que ele começou é a deste."""
+    full = his(bans=OTHER, result="8x4", atk="4x2", url=vod(300, "parte1aaaaa"))
+    script = Script(book(SSG, full, his(bans=(), **BLANK)))
+    s = sending(script, of(ours(), "parte2aaaaa"))
+    s.send()
+    assert not s.waiting and s.maps[0].plan.rows[0] == FIRST + 2 and script.value(FIRST + 2, "ban:0") == BANS[0]
+
+
+@pytest.mark.parametrize("line, missing", [({"when": None}, "o dia"), ({"name": ""}, "o mapa"),
+                                           ({"when": None, "team": ""}, "o dia e o time")])
+@pytest.mark.parametrize("name", ["", "Border"])
+def test_the_line_with_the_same_bans_comes_before_a_begun_one(line, missing, name):
+    begun = played(when="2027-03-05", team="Five Fears", name=name)
+    [p] = H.plan(read(book(SSG, begun, his(**line))), [ours()])
+    assert p.rows[0] == FIRST + 2 and f"a linha {FIRST + 2} tem estes mesmos bans, sem {missing}: é" in p.confirm
+
+
+@needs_node
+def test_a_link_without_the_time_does_not_mix_two_equal_maps():
+    """O mapa foi jogado 2 vezes no vídeo, e a linha do 2º tem o link do vídeo sem o ponto."""
+    line = his(bans=OTHER, atk="", dfs="", url=vod(0))
+    script = Script(book(SSG, line))
+    s = sending(script, ours(), later(ours(bans=OTHER)))
+    s.send()
+    assert s.maps[1].plan.rows[0] == FIRST + 1 and script.value(FIRST + 1, "ban:0") == OTHER[0]
+    assert s.waiting == [0] and s.maps[0].plan.rows[0] == FIRST + 2 and "é outra partida?" in s.maps[0].waiting
+    s.confirm([0])
+    assert not s.waiting and [r[2] for r in teams(script)[1:]] == [OTHER[0], BANS[0]]
+
+
+def test_the_yes_holds_when_one_of_the_doubts_is_gone():
+    both = "a linha 9 tem Kafe sem o dia: é esta partida?; o time \"ACME\" nunca apareceu na Homepage"
+    assert E.was_read(both, both) and E.was_read("", both)
+    assert E.was_read("a linha 9 tem Kafe sem o dia: é esta partida?", both)
+    assert not E.was_read(both, "a linha 9 tem Kafe sem o dia: é esta partida?")
+    assert not E.was_read("a linha 12 tem Kafe sem o dia: é esta partida?", both)

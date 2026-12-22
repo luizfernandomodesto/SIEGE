@@ -113,6 +113,10 @@ class Home:
         return self.first + len(self.rows)
 
     @property
+    def next_row(self) -> int:
+        return self.next_free
+
+    @property
     def filled(self) -> int:
         """Quantos mapas a tabela tem (para o "Testar e salvar")."""
         return sum(1 for line in self.blocks if line.date and line.key)
@@ -234,46 +238,15 @@ def _other_bans(line: Line, bans) -> bool:
 class _HomePlanner(_Planner):
     SAME_PLACE = "na mesma linha"
 
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.his = {x.start for x in self.original.blocks}         # as linhas que já estão na planilha
-        self.shown: dict[int, int | None] = {}       # mapa confirmado (o ``id``) -> a linha que a janela mostrava (None: nova)
-        self.asked: dict[int, str] = {}              # mapa confirmado -> a pergunta que a janela fazia
-
-    def run(self) -> list[MapPlan]:
-        if self.yes:
-            self._as_shown()
-        return super().run()
-
-    def _as_shown(self) -> None:
-        """O plano como ele o viu, antes do sim: o mapa confirmado vai para a linha que a janela mostrava (ou para uma
-        nova, se era o que ela dizia), e não passa na frente dos que não têm dúvida."""
-        hold = {**dict.fromkeys(self.yes, CHOOSE), **self.hold}
-        shown = type(self)(self.original, self.maps, set(), hold, self.around).run()
-        plans = dict(zip((i for i in range(len(self.maps)) if i not in self.around), shown))
-        for i in self.yes & plans.keys():
-            if rows := plans[i].rows:
-                self.shown[id(self.maps[i])] = rows[0] if rows[0] in self.his else None
-            if plans[i].confirm not in ("", CHOOSE):
-                self.later.add(i)
-                self.asked[i] = plans[i].confirm
-
-    def _read_by_him(self, i: int, why: str) -> str:
-        return self.asked.get(i, why)
-
-    def _lines(self, out: MapOut) -> list:
-        """As linhas em que o mapa pode entrar (a do confirmado é a que ele viu, ou uma das que este envio cria)."""
-        if id(out) not in self.shown:
-            return self.sheet.blocks
-        row = self.shown[id(out)]
-        return [x for x in self.sheet.blocks if x.start == row or row is None and x.start not in self.his]
-
     def _still(self, why: str, alone: MapPlan, p: MapPlan) -> str:
-        """Se a linha da dúvida ficou para outro mapa, a pergunta passa a ser a da linha nova, que é a que ele vê."""
-        there = self.used.get(alone.rows[0]) if alone.rows and alone.kind != "novo" and p.kind == "novo" else None
+        """Se a linha da dúvida ficou para outro mapa, a pergunta passa a ser a da linha que ele vê agora."""
+        moved = alone.rows and alone.kind != "novo" and p.rows != alone.rows
+        there = self.used.get(alone.rows[0]) if moved else None
         if why == CHOOSE or not there:
             return why
-        return f"a linha {alone.rows[0]} ficou para o {self._map_name(there[0].map)[0]}: este mapa entra numa linha nova?"
+        other = "outro " if canonical_map(there[0].map) == canonical_map(p.out.map) else ""
+        return (f"a linha {alone.rows[0]} ficou para o {other}{self._map_name(there[0].map)[0]}: este mapa entra "
+                f"{'numa linha nova' if p.kind == 'novo' else f'na linha {p.rows[0]}'}?")
 
     def _writable(self) -> set[int]:
         return set(self.sheet.columns.values())
@@ -305,8 +278,8 @@ class _HomePlanner(_Planner):
         if soft and not (line and _same_bans(line, bans)):
             doubts.append(soft)
         if line and not any(line.bans) and any(
-                x is not line and str(x.date) == out.date and x.key == canonical_map(out.map) and _same_bans(x, bans)
-                for x in self.sheet.blocks):
+                x is not line and x.key in ("", canonical_map(out.map)) and _same_bans(x, bans) and _same(team, x.team)
+                and (not x.date or abs((x.date - dt.date.fromisoformat(out.date)).days) <= 1) for x in self.sheet.blocks):
             doubts.append(f"esta partida já está em outra linha, com os mesmos bans: preencho a linha {line.start} também?")
         if team and not known and not (line and line.team):
             doubts.append(f'o time "{_safe_text(team)}" nunca apareceu na Homepage, e é com esse nome que ele entra')
@@ -334,7 +307,7 @@ class _HomePlanner(_Planner):
                  # (o link sem o tempo, t = 0, não diz qual dos mapas do vídeo é: só vale para a linha deste mapa)
                  if any(v == ours[0] and abs(t - ours[1]) <= LINK_FAR_S and (t or line.key in ("", key))
                         for v, t in line.links)
-                 and not self._other_map_here(line, out)] if ours else []
+                 and not self._other_map_here(line, out) and not self._of_namesake(line, out, bans)] if ours else []
         if not found:
             return None, "", []
         _, line = min(found, key=lambda x: (x[1].key != key, x[0]))
@@ -375,34 +348,41 @@ class _HomePlanner(_Planner):
         if not team:
             return self._without_opponent(out, today, bans, name)
         here = [x for x in today if not x.team or _same(team, x.team)]
+        score = scores(out)[0].get("result")
+        beside = [x for x in same_map if abs((x.date - day).days) == 1 and _same(team, x.team)]
+        if not any(_same_bans(x, bans) for x in here):       # (antes da do dia: ele pôs a partida noutro dia, ou sem o dia)
+            sure = [x for x in beside if _same_bans(x, bans) and (
+                not score or x.result in ("", score) or self._from_this_video(x, out))]
+            if len(sure) == 1:
+                notes.append(f"o dia da Homepage é {_day_text(sure[0].date)} e o do vídeo {_day_text(day)}: os bans batem")
+                return sure[0], "existente", []
+            begun = [x for x in self._lines(out) if x.key in ("", key) and not (x.date and x.key) and _same_bans(x, bans)
+                     and (not x.date or x.date == day) and (not x.team or _same(team, x.team))
+                     and not self._elsewhere(x, out, bans)]
+            if begun:
+                line = begun[0]
+                what = " e ".join(w for w, has in (("o dia", line.date), ("o mapa", line.key), ("o time", line.team)) if not has)
+                return line, "existente", [f"a linha {line.start} tem estes mesmos bans, sem {what}: é esta partida?"]
         chosen = self._choose(here, out, bans) if here else (None, "", [])
         if chosen[0]:
             return chosen
-        # (a do mesmo dia tem outros bans: antes de ser outra partida, pode ser a que ele pôs num dia errado ou sem dia)
-        score = scores(out)[0].get("result")
-        beside = [x for x in same_map if abs((x.date - day).days) == 1 and _same(team, x.team)]
-        sure = [x for x in beside if _same_bans(x, bans) and (
-            not score or x.result in ("", score) or self._from_this_video(x, out))]
-        if len(sure) == 1:
-            notes.append(f"o dia da Homepage é {_day_text(sure[0].date)} e o do vídeo {_day_text(day)}: os bans batem")
-            return sure[0], "existente", []
         others = [x for x in today if _same_bans(x, bans)]
         if len(others) == 1:
             return others[0], "existente", [f'o adversário do título ("{out.opponent}") não é o da planilha '
                                             f'("{others[0].team}"): casou pelo dia, pelo mapa e pelos bans']
-        dateless = [x for x in self._lines(out) if x.key == key and not x.date and _same(team, x.team)
-                    and not _other_bans(x, bans) and not self._elsewhere(x, out, bans)]
-        if here and not any(_same_bans(x, bans) for x in dateless):
+        if here:
             return chosen
         bare = [x for x in self._lines(out) if x.date == day and not x.map and (not x.team or _same(team, x.team))
                 and not any(x.bans) and not x.result and not self._elsewhere(x, out, bans)
                 and not self._opens_far(x, out)]
-        if bare and not here:
+        if bare:
             line = min(bare, key=lambda x: self._from_other_video(x, out))
             return line, "reservado", [f"a linha {line.start} está começada com o link de outro vídeo: é deste mapa?"] \
                 if self._from_other_video(line, out) else []
+        dateless = [x for x in self._lines(out) if x.key == key and not x.date and _same(team, x.team)
+                    and not _other_bans(x, bans) and not self._elsewhere(x, out, bans)]
         if dateless:
-            line = max(dateless, key=lambda x: _same_bans(x, bans))
+            line = dateless[0]
             return line, "existente", [f"a linha {line.start} tem {name} contra {line.team} sem o dia: é esta partida?"]
         doubts = []
         if any(x.date == day and x.key == key and _same(team, x.team) for x in self.sheet.blocks):
@@ -449,7 +429,7 @@ class _HomePlanner(_Planner):
     def _elsewhere(self, line: Line, out: MapOut, bans) -> bool:
         """A linha é de outro mapa DESTE vídeo? (outro mapa deste envio já ficou com ela; ou o link dela abre o vídeo
         longe daqui e o vídeo tem dois mapas com este nome, ou os bans são outros)"""
-        if self._other_map_here(line, out):
+        if self._other_map_here(line, out) or self._of_namesake(line, out, bans):
             return True
         ours = start_of(out)
         # (o link sem o tempo, t = 0, não diz qual dos mapas do vídeo é)
@@ -460,6 +440,13 @@ class _HomePlanner(_Planner):
         return _other_bans(line, bans) or any(
             m is not out and canonical_map(m.map) == key and _other_match(m, out) and (x := start_of(m))
             and x[0] == ours[0] and abs(x[1] - ours[1]) > LINK_FAR_S for m in self.maps)
+
+    def _of_namesake(self, line: Line, out: MapOut, bans) -> bool:
+        """Os bans da linha são os de outro mapa deste envio com o mesmo nome (o mapa jogado duas vezes no dia)?"""
+        key = canonical_map(out.map)
+        return _other_bans(line, bans) and any(
+            m is not out and m.bans and canonical_map(m.map) == key and _same_bans(line, tuple(_ban(v) for v in m.bans))
+            for m in self.maps)
 
     def _without_opponent(self, out: MapOut, today, bans, name: str) -> tuple[Line | None, str, list[str]]:
         sure = [x for x in today if _same_bans(x, bans)]
@@ -477,15 +464,19 @@ class _HomePlanner(_Planner):
         sure = [x for x in lines if _same_bans(x, bans)]
         if len(sure) == 1:
             return sure[0], "existente", []
-        if len(lines) > 1:
-            best = max(lines, key=lambda x: (_bans_agree(x.bans, bans)[0], -x.start))
-            rows = " e ".join(str(x.start) for x in lines)
-            return best, "existente", [f"a Homepage tem mais de uma linha deste mapa no dia ({rows}): escolhi a "
-                                       f"{best.start}"]
-        line, score = lines[0], scores(out)[0].get("result")
-        if _other_bans(line, bans) and (score and line.result not in ("", score) or not self._from_this_video(line, out)):
+        score = scores(out)[0].get("result")
+        rest = [x for x in lines if not _other_bans(x, bans)
+                or self._from_this_video(x, out) and (not score or x.result in ("", score))]
+        if not rest:
+            line = lines[0]
             where = f"a linha {line.start}" if line.start in self.his else "outro vídeo deste envio"
             return None, "novo", [f"{where} já é deste dia, mapa e time, com outros bans: é outra partida?"]
+        if len(rest) > 1:
+            best = max(rest, key=lambda x: (_bans_agree(x.bans, bans)[0], -x.start))
+            rows = " e ".join(str(x.start) for x in rest)
+            return best, "existente", [f"a Homepage tem mais de uma linha deste mapa no dia ({rows}): escolhi a "
+                                       f"{best.start}"]
+        line = rest[0]
         if (self._from_other_video(line, out) and _bans_agree(line.bans, bans)[1] < BANS_OTHER
                 and not (score and line.result == score)):
             return line, "existente", [f"a linha {line.start} tem o link de outro vídeo, e ainda não tem os bans para "

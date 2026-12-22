@@ -27,7 +27,7 @@ from tkinter import font as tkfont
 from . import oficial_rede, theme
 from .homepage import Home
 from .oficial import Sheet, SheetProblem
-from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, doubt_of, folder_items, result_items
+from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
 from .oficial_rede import OficialError
 
 SEND_TEXT = "Enviar para a oficial"
@@ -974,15 +974,15 @@ class SendWindow(_Window):
 
     def _other_question(self, i: int) -> bool:
         """O mapa ainda espera, mas a pergunta já não é a que estava com a caixinha dele."""
-        now = doubt_of(self.sending.maps[i].waiting)
-        return bool(now) and now != self.asked.get(i, now)
+        now = self.sending.maps[i].waiting
+        return i in self.asked and not was_read(now, self.asked[i])
 
     def _write_map(self, i: int, m, marked: bool) -> None:
         text = self.text
         check = None
         if m.waiting:
             var = self.yes[i] = tk.BooleanVar(value=marked)
-            self.asked[i] = doubt_of(m.waiting)
+            self.asked[i] = m.waiting
             check = ttk.Checkbutton(text, text=m.label if m.choice else "Enviar este mapa", variable=var,
                                     command=self._show_yes)
             self.waiting_widgets.append(check)

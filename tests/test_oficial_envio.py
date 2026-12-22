@@ -8,6 +8,7 @@ import datetime as dt
 import json
 import threading
 import urllib.error
+from dataclasses import replace
 
 import pytest
 from test_answers import _maps
@@ -394,6 +395,26 @@ def test_yes_does_not_count_for_another_doubt(tmp_path):
 
 
 # ------------------------------------------------------------------ trocar o que já estava preenchido
+
+@pytest.mark.parametrize("typed", ["LWLLWWLWLWLL", "WWWWWWLLLLLL", ""])
+def test_a_yes_to_a_new_block_never_goes_to_another_one(typed):
+    """O mesmo mapa 2 vezes no vídeo, e na planilha só o bloco de um: o sim é para o bloco que a janela mostrava."""
+    first = map_out("Clubhouse", "FIVE FEARS", results="WLWWLLWLWLWW")
+    second = map_out("Clubhouse", "FIVE FEARS", results="LWLLWWLWLWLL")
+    second = replace(second, rounds=tuple(replace(r, url=link(r.round, slip=7200)) for r in second.rounds))
+    script = FakeScript(block("Shopify", "2027-03-01", "Bank", 1, WLS),
+                        block("Five Fears", "2027-03-05", "Club", 1, typed), spare=4)
+    s = sending(script, first, second)
+    s.send()
+    shown = [m.plan.rows for m in s.maps]
+    new = next(i for i, m in enumerate(s.maps) if m.waiting and m.kind == "novo")
+    s.confirm([new])
+    assert not s.error and s.maps[new].plan.rows == shown[new] and not s.maps[new].clashes and not s.maps[new].waiting
+    while s.waiting:
+        s.confirm(s.waiting)
+    assert [m.plan.rows for m in s.maps] == shown
+    assert sum(script.get(r, "Map") == "Club" for r in (2, 14, 26, 38)) == 2
+
 
 def overlapping():
     return block("Five Fears", "2027-03-05", "Border", 1, "L" + WLS[1:], {

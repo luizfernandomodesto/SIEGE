@@ -270,6 +270,7 @@ class Sending:
         self._say("Comparando com o que o programa leu...")
         if self._yes:
             self._check_yes(sheet)
+        self._free = sheet.next_row              # a primeira linha livre
         plans = self._plans(sheet, self._yes)
         if self._only is not None:               # o que já foi gravado e ele apagou: não volta nem guarda o lugar
             gone = [i for i, p in plans.items() if p.kind == "novo" and p.fills and not p.confirm and i not in self._only]
@@ -295,13 +296,12 @@ class Sending:
         fresh = self._plans(sheet, done, {i: why for i, why in self._yes.items() if i not in done})
         seen = self._plans(sheet, self._yes.keys() - self._new, {i: self._yes[i] for i in self._new & self._yes.keys()})
         self._yes = {i: why for i, why in self._yes.items() if i in done or i not in fresh
-                     or doubt_of(fresh[i].confirm) in ("", doubt_of(why))
-                     or i in self._new and doubt_of(seen[i].confirm) in ("", doubt_of(why))}
+                     or was_read(fresh[i].confirm, why) or i in self._new and was_read(seen[i].confirm, why)}
         self._new = set()
-        while self.tab.homepage:                 # (um sim muda o lugar dos outros: nenhum vale por uma pergunta não lida)
+        while True:                              # (um sim muda o lugar dos outros: nenhum vale por uma pergunta não lida)
             plans = self._plans(sheet, self._yes)
             other = {i for i, why in self._yes.items() if i in plans and i not in done
-                     and doubt_of(plans[i].agreed) not in ("", doubt_of(why))}
+                     and not was_read(plans[i].agreed, why)}
             if not other:
                 return
             self._yes = {i: why for i, why in self._yes.items() if i not in other}
@@ -393,19 +393,29 @@ class Sending:
                 videos.setdefault(self._video(i), []).extend((i, c) for c in s.left)
         if not videos:
             return None
+        if self.tab.homepage:
+            videos = self._new_lines_first(videos)
         video = min(videos, key=lambda v: self._place(videos[v]))
         more = f" (e mais {len(videos) - 1} vídeo(s))" if len(videos) > 1 else ""
         self._say(f"Gravando na planilha: {self.maps[videos[video][0][0]].label}{more}...")
-        cells = videos[video]
-        if self.tab.homepage:                    # (as linhas novas de uma gravação têm que ser seguidas)
-            new = sorted({c.row for i, c in cells if self.maps[i].plan.kind == "novo"})
-            late = {row for n, row in enumerate(new) if row != new[0] + n}
-            cells = [(i, c) for i, c in cells if c.row not in late]
-        return _Batch(video, cells)
+        return _Batch(video, videos[video])
+
+    def _new_lines_first(self, videos: dict) -> dict:
+        """O que cada vídeo já pode gravar na Homepage. O script só aceita linha nova na primeira livre, seguida, e com
+        a data: a linha que outro vídeo deste envio ainda vai criar (a mesma partida em grade e em tela única) espera por
+        ele. As linhas novas vão antes das que já existem."""
+        now = {}
+        for video, cells in videos.items():
+            own = {c.row for i, c in cells if self.maps[i].plan.kind == "novo"}
+            end = self._free
+            while end in own:
+                end += 1
+            now[video] = [(i, c) for i, c in cells if c.row < end]
+        ready = {v: cells for v, cells in now.items() if any(c.row >= self._free for _, c in cells)}
+        return ready or {v: cells for v, cells in now.items() if cells} or videos
 
     def _place(self, cells) -> int:
-        new = [c.row for i, c in cells if self.tab.homepage and self.maps[i].plan.kind == "novo"]
-        return min(new or [c.row for _, c in cells])
+        return min(c.row for _, c in cells)
 
     def _next_clashes(self) -> _Batch | None:
         """As sobreposições marcadas do próximo vídeo. Duas marcadas que querem coisas diferentes na mesma célula
@@ -450,6 +460,7 @@ class Sending:
 
     def _count(self, batch: _Batch, status) -> None:
         self._recorded += len(batch.cells)
+        self._free = max(self._free, *(c.row + 1 for _, c in batch.cells))
         done = {(c.row, c.col): c for _, c in batch.cells}
         if batch.clashes:
             for i, _ in batch.clashes:
@@ -562,6 +573,11 @@ class Sending:
 
 def _numberless(text: str) -> str:
     return re.sub(r"\d+", "#", text)
+
+
+def was_read(now: str, why: str) -> bool:
+    """Todas as dúvidas de agora estão entre as que ele leu (``why``)?"""
+    return set(filter(None, doubt_of(now).split("; "))) <= set(doubt_of(why).split("; "))
 
 
 # "Você também está enviando o Bank..." vira "a linha 14 tem Bank..." depois de gravado: é a mesma pergunta
