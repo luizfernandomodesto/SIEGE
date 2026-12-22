@@ -2875,11 +2875,14 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
     """Os eventos (``id``) que são outra linha do mesmo jogador lida com o papel trocado: nenhuma tela dele tem a rede
     certa (``Line.net_all``, AGAINST_SHARP), e AGAINST_TILES ou mais outras telas mostram com certeza, viva na hora, a
     linha dele no papel contrário (contada em outro evento) e nenhuma linha dele no papel deste. O feed é o mesmo para
-    todos: a kill de verdade apareceria também nelas.
+    todos: a kill de verdade apareceria também nelas. A linha emendada (vista mais que uma vida, REBORN_LIFE) não prova
+    nada: a segunda metade dela pode ser a outra linha.
 
-    Nas lives de treino (22/12), todos os que as imagens mostraram eram falsos: M80 5/26 Fortress round 1 (a morte do
-    GMZ contada também como kill dele), Consulate round 6 e Kafe round 2 de L8YYPY3J4Iw (a kill do Atom e a do Spiritz
-    contadas também como morte). Com uma tela nítida no evento, os dois são de verdade (matou e morreu em seguida)."""
+    Nas lives de treino (22/12), vistos um a um nos recortes, os que saem eram falsos: M80 5/26 Fortress round 1 e
+    Packer 6/5 Border round 4 (a morte do GMZ contada também como kill dele), Consulate round 6 e Kafe round 2 de
+    L8YYPY3J4Iw (a kill do Atom e a do Spiritz contadas também como morte). Ficam os de verdade: com uma tela nítida no
+    evento (matou e morreu em seguida) e o Tryout 5/5 Border round 1, em que o GMZ matou e o Spiritz o matou 5 s depois
+    (as duas telas contra tinham a linha emendada)."""
     seen = sorted((ln for ln in lines_ if getattr(ln, "net_all", None) is not None and ln.seen >= MIN_OBS and ln.obs),
                   key=lambda ln: ln.birth)
     births = [ln.birth for ln in seen]
@@ -2897,6 +2900,7 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
         around = seen[bisect_left(births, t - AGAINST_LIFE_S):bisect_right(births, t + GROUP_GAP_S)]
         shows = {ln.tile for ln in around if abs(ln.birth - t) <= GROUP_GAP_S and ln.net_all[mine] >= AGAINST_HINT}
         against = {ln.tile for ln in around if ln.tile not in tiles | shows and ln.birth <= t + LINE_GAP_S
+                   and ln.seen <= REBORN_LIFE
                    and _last_seen(ln) >= t - LINE_GAP_S and ln.net_all[other] >= AGAINST_SHARP}
         if len(against) < AGAINST_TILES:
             continue

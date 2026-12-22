@@ -286,6 +286,9 @@ def test_the_same_line_read_with_the_role_flipped_is_not_a_second_event(kind, ot
     assert count(_round(base + real[:1] + wrong, result="L")) == (1, True)
     both = [_netted(tile, 251.0, "Atom", kind, 0.60, pos=0) for tile in (2, 3)]
     assert count(_round(base + real + wrong + both, result="L")) == (1, True)
+    # as telas contra com a linha emendada (vista 22 vezes: Tryout 5/5 Border round 1, "SpiriTz -> GMZ") não provam nada
+    fused = [_netted(tile, 246.0, "Atom", other, 0.95, n=22) for tile in (2, 3)]
+    assert count(_round(base + fused + wrong, result="L")) == (1, True)
 
 
 def _four_deaths(last=BANNER, tiles=range(3)):
