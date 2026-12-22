@@ -1203,8 +1203,14 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   espaço reservado do dia ou no primeiro bloco livre.
 - **Célula com outra coisa**: não é mexida. Aparece numa lista, com o que está na planilha e o que o
   programa leu, e só é trocada a que você marcar. Dois cliques na linha abrem o vídeo no começo do
-  round. "Marcar todas" deixa de fora os links e os rounds "Not Played": esses se marcam pela caixinha
-  do grupo.
+  round. "Marcar todas" deixa de fora os links, os rounds "Not Played" e o Objetivo que você já marcou: esses
+  se marcam pela caixinha do grupo.
+- **Kills** (desde a 0.17.52): quem não matou leva **0**, também no round que você preencheu e deixou em branco. O que é
+  diferente do que está na planilha é uma pergunta só por round ("Kason 2, GMZ 2, Spiritz 1" ou "Atom 1, Kason 1, GMZ 2,
+  Spiritz 1"): troca o round inteiro ou não troca nada. Nenhuma gravação deixa um round com mais de 5 kills do time.
+- **Round sem nenhuma kill e nenhuma morte** está vazio, e o programa o preenche. O **Objetivo** que você já marcou nele
+  fica: se o programa não achou ninguém, não pergunta nada; se viu outro jogador, aparece em "Objetivo já marcado". O
+  round em que o programa não leu nenhuma kill nem morte continua em branco, sem 0.
 - **Dúvida sobre qual é o mapa na planilha** (outro dia, time que nunca apareceu, W/L, lados, duelos ou
   links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes de você marcar
   "Enviar este mapa".

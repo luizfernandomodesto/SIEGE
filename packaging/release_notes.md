@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **As kills de um round viraram uma pergunta só no "Enviar para a oficial".** Antes era uma pergunta por jogador, e marcar só uma podia deixar o round com 6. Agora a janela mostra o round dos dois jeitos (na planilha "Kason 2, GMZ 2, Spiritz 1"; no programa "Atom 1, Kason 1, GMZ 2, Spiritz 1") e troca o round inteiro ou não troca nada.
+- **Nenhum round fica com mais de 5 kills nossas na planilha.** É uma trava na hora de gravar: se a conta passar de 5, nada é gravado, e a janela diz por quê.
+- **Quem não matou leva 0**, em vez de ficar vazio. Vale também para o round que você preencheu e deixou alguém em branco.
+- **Round sem kill e sem morte é vazio, e o programa preenche.** O Objetivo que você já marcou nele (as bolas laranjas) não sai do lugar: se o programa não achou ninguém, ele nem pergunta. Se viu outro jogador, aparece separado, em "Objetivo já marcado", e o "Marcar todas" não o marca.
+- Round em que o programa não leu nenhuma kill nem morte continua em branco, com aviso.
+- O código que está no Google é o mesmo da 0.17.51: não precisa colar de novo.
+- W/L, placar, bans, kills, 1º duelo, objetivo e bomb não mudam em nenhuma live.
+
+### Versão 0.17.51
+
 - **Botão "Enviar para a Homepage" em cada mapa.** Vai só aquele mapa. É separado do "Enviar para a oficial" e só mexe na aba "(Scrim) Homepage".
 - "Enviar todos para a Homepage" manda todos os mapas do vídeo. "Enviar uma pasta para a Homepage" mostra a lista dos mapas, e só vão os que você marcar.
 - Cada mapa entra na primeira linha livre, do jeito que você escreve: data, time, mapa, ATK, DEF, os 12 bans, RESULT e o Link no começo do mapa. Os ícones dos bans aparecem na linha nova.

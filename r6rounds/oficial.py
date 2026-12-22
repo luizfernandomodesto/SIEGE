@@ -6,6 +6,8 @@ os mapas do programa (``MapOut``) e sai o plano de cada mapa (``plan`` -> ``MapP
 
 - célula vazia: preenche (``fills``);
 - célula com outra coisa: não mexe, vira uma sobreposição para ele decidir (``clashes``);
+- as kills de um round são uma coisa só: quem não matou leva 0, e o que é diferente do que ele pôs é uma pergunta para o
+  round inteiro. Round sem kill e sem morte está vazio, e o Objetivo que ele já marcou nele fica;
 - mapa que não está na planilha: usa o espaço reservado do dia (bloco com time e data, sem o mapa)
   ou o primeiro bloco livre depois da última linha preenchida;
 - qualquer dúvida sobre QUAL é o bloco (outro dia, outro time, W/L que não batem): ``confirm`` diz o
@@ -21,7 +23,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -68,6 +70,7 @@ _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spi
 # adversário saiu do jogo em 1:53:59", com 4 kills: ele pode ter morrido antes de sair, numa kill que o programa não viu
 _MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo|adversário saiu do jogo")
 TEAM_KILLS = 5                           # nenhum round tem mais kills nossas que isso (``killfeed.ROUND_KILLS``)
+MARKED = "Objetivo já marcado"           # a sobreposição do Objetivo que ele já marcou: o "Marcar todas" não a marca
 _KEY_FIELDS = ("team", "map", "date")                 # os que valem para o bloco todo
 _ROUND_FIELDS = ("map", "date", "side", "result", "op_kind", "op_name")
 
@@ -253,12 +256,14 @@ class Clash:
 
     map_label: str
     round: int | str         # (texto, "1 a 12", quando é uma só para vários rounds: o link de outro vídeo)
-    what: str                # "W/L", "Lado", "Bomb", "Round URL", "Primeiro duelo", "Atom Kills", "Objetivo"...
+    what: str                # "W/L", "Lado", "Bomb", "Round URL", "Primeiro duelo", "Kills", "Atom Died", "Objetivo"...
     sheet: str               # o que está na planilha
     program: str             # o que o programa leu
     cells: tuple[Cell, ...]  # o que gravar para trocar
     url: str = ""            # o vídeo no começo do round
     note: str = ""
+    # as outras kills do round, que já estão como o programa quer (não são gravadas): o round troca inteiro ou não troca
+    same: tuple[Cell, ...] = ()
 
 
 @dataclass
@@ -443,7 +448,7 @@ class Sheet:
         self.columns = self._find_columns()
         self._ignored = {i for i, h in enumerate(self.header) if _FORMULA_RE.fullmatch(_plain(h))}
         self._ignored.add(self.columns["round"] - 1)
-        self._known = {c - 1 for c in self.columns.values()}
+        self._known = {c - 1 for name, c in self.columns.items() if not name.startswith("kills:")}
         self._filled = [self._row_filled(row) for row in rows]
         self._starts = self._find_starts()
         self._blocks: dict[int, Block] = {}
@@ -485,7 +490,7 @@ class Sheet:
 
     def _row_filled(self, row: list) -> bool:
         """A linha tem alguma coisa além do Round Number e das colunas de fórmula? (o 0 numa coluna que o
-        programa não conhece não conta: pode ser uma fórmula)"""
+        programa não conhece não conta: pode ser uma fórmula; nem o das kills: ninguém matou)"""
         return any(self._counts(i, v) for i, v in enumerate(row) if v is not False and v != "")
 
     def _counts(self, i: int, value) -> bool:
@@ -738,6 +743,8 @@ class _Planner:
         _check_cells(self.sheet, p, self._writable())
         self.sheet = self.sheet.apply(p.fills)
         for c in p.fills:
+            if _same_value(c.after, 0):          # (o 0 ao lado das kills que ele pôs: o round continua sendo dele)
+                continue
             for col in self._group(c.col):
                 self.origin.setdefault((c.row, col), p.out.video)
         self.used.setdefault(p.rows[0], []).append(p.out)
@@ -1157,14 +1164,14 @@ class _Writer:
         self.p.fills += self._free([self._cell(row, name, after)])
 
     def _clash(self, r: RoundOut, what: str, theirs: str, ours: str, cells: list[Cell], note: str = "",
-               rounds: str = "") -> None:
+               rounds: str = "", same: tuple[Cell, ...] = ()) -> None:
         cells = self._free(cells)
         if not cells:
             return
         videos = list(dict.fromkeys(self.origin[c.row, c.col] for c in cells if (c.row, c.col) in self.origin))
         notes = [note] + [f'preenchido agora pelo vídeo "{v}"' for v in videos]
         self.p.clashes.append(Clash(self.p.label, rounds or r.round, what, theirs[:SHOWN_TEXT], ours, tuple(cells),
-                                    r.url, "; ".join(x for x in notes if x)))
+                                    r.url, "; ".join(x for x in notes if x), same))
 
     # ---------------------------------------------------------------- um round
 
@@ -1254,43 +1261,76 @@ class _Writer:
         self._clash(r, "Primeiro duelo", theirs, " ".join(r.op), cells)
 
     def _with_kills(self, row: int) -> bool:
-        """Os kills do round já foram preenchidos? (algum número, ou alguma morte marcada)"""
-        return any(_has(self.sheet.get(row, f"{what}:{who}")) for what in ("kills", "died") for who in PLAYERS)
+        """Os kills do round já foram preenchidos? Só com 0 e sem nenhuma morte, o round está vazio: é o programa que o
+        preenche (analista, 22/12)."""
+        cells = [self.sheet.get(row, f"{what}:{who}") for what in ("kills", "died") for who in PLAYERS]
+        return any(_has(v) and not _same_value(v, 0) for v in cells)
 
     def _kills(self, row: int, r: RoundOut, with_kills: bool) -> bool:
-        """Kills e mortes. No round em que o programa sabe que não viu todos os kills, ter menos do que a planilha não
-        quer dizer nada: isso não vira sobreposição (e o resultado é True)."""
-        if r.kills is None:
+        """Kills e mortes. Quem não matou leva 0 (pedido do analista, 22/12), também no round que ele preencheu e deixou
+        em branco. As kills de um round são uma pergunta só: trocar a de um jogador sem a do outro deixaria o round com
+        kills demais. No round em que o programa sabe que não viu todos os kills, ter menos do que a planilha não quer
+        dizer nada: isso não vira sobreposição (e o resultado é True)."""
+        blank = self._zeros(row) if with_kills else {}
+        if not _kills_read(r):
             if not with_kills:
                 self.unread.setdefault("kills", []).append(r.round)
             return False
-        died = r.died or {}
-        missing, kept = _MISSING_RE.search(r.doubt) is not None, False
+        missing, kept = with_kills and _MISSING_RE.search(r.doubt) is not None, False
+        ours = {who: r.kills.get(who, 0) for who in PLAYERS}
+        theirs = {who: _whole(v) if _has(v := self.sheet.get(row, f"kills:{who}")) else 0 for who in PLAYERS}
+        if missing:
+            more = {who for who in PLAYERS if not ours[who] or (theirs[who] or 0) > ours[who]}
+            kept = any(theirs[who] != ours[who] for who in more)
+            ours |= {who: theirs[who] for who in more}
+        cells = [replace(c, before=blank.get(c.col, c.before)) for c in self._kill_cells(row, ours)]
+        changed = [c for c in cells if not _same_value(c.before, c.after)]
+        if len(self._free(changed)) < len(changed):
+            pass                                               # (uma das colunas é uma fórmula: nada pela metade)
+        elif not with_kills:
+            self.p.fills += changed
+        elif theirs != ours and sum(n or 0 for n in ours.values()) > TEAM_KILLS:
+            self.p.notes.append(f"round {r.round}: o programa tem kills que a planilha não tem, mas com elas o time "
+                                f"passaria de {TEAM_KILLS} no round ({_kills_text(ours)}): não mexi, confira no vídeo")
+        elif theirs != ours:
+            shown = {who: _text(self.sheet.get(row, f"kills:{who}")) if n is None else n for who, n in theirs.items()}
+            self._clash(r, "Kills", _kills_text(shown), _kills_text(ours), changed, r.doubt,
+                        same=tuple(c for c in cells if c not in changed))
         for who in PLAYERS:
-            for cell, theirs, ours, what in self._kill_cells(row, r.kills.get(who, 0), bool(died.get(who)), who):
+            for cell, was, now in self._died_cell(row, bool((r.died or {}).get(who)), who):
                 if not with_kills:
                     self.p.fills += self._free([cell])
-                elif missing and (not cell.after or (_whole(cell.before) or 0) > cell.after):
+                elif missing and not cell.after:
                     kept = True
                 else:
-                    self._clash(r, what, theirs, ours, [cell], r.doubt)
+                    self._clash(r, f"{who} Died", was, now, [cell], r.doubt)
         return kept
 
-    def _kill_cells(self, row: int, kills: int, died: bool, who: str) -> list[tuple[Cell, str, str, str]]:
-        """As células de Kills e Died do jogador que são diferentes: (célula, na planilha, no programa, coluna).
-        Vazio vale 0 e o 0 nunca é escrito; caixinha desmarcada (ou célula vazia) vale "não"."""
+    def _zeros(self, row: int) -> dict[int, int]:
+        """O round em que ele já pôs alguma kill ou alguma morte: quem ficou em branco não matou ninguém, e ganha o 0.
+        Devolve {coluna: 0} das preenchidas."""
+        if not any((_whole(self.sheet.get(row, f"kills:{who}")) or 0) > 0 or _ticked(self.sheet.get(row, f"died:{who}"))
+                   for who in PLAYERS):
+            return {}
+        zeros = self._free([self._cell(row, f"kills:{who}", 0) for who in PLAYERS
+                            if not _has(self.sheet.get(row, f"kills:{who}"))])
+        self.p.fills += zeros
+        return {c.col: 0 for c in zeros}
+
+    def _kill_cells(self, row: int, kills: dict[str, int | None]) -> list[Cell]:
+        """As células das kills dos cinco, com o 0 de quem não matou (None: fica como está)."""
+        cells = [self._cell(row, f"kills:{who}", kills[who]) for who in PLAYERS]
+        return [replace(c, after=c.before) if c.after is None or _whole(c.before) == c.after else c for c in cells]
+
+    def _died_cell(self, row: int, died: bool, who: str) -> list[tuple[Cell, str, str]]:
+        """A célula Died do jogador, se é diferente: [(célula, na planilha, no programa)]. Caixinha desmarcada (ou célula
+        vazia) vale "não"."""
         words = {True: "morreu", False: "não morreu"}
-        out = []
-        value = self.sheet.get(row, f"kills:{who}")
-        if (_whole(value) if _has(value) else 0) != kills:
-            out.append((self._cell(row, f"kills:{who}", kills or ""), _text(value) if _has(value) else "0", str(kills),
-                        f"{who} Kills"))
         value = self.sheet.get(row, f"died:{who}")
         odd = _has(value) and not _ticked(value)               # um texto no lugar da caixinha
-        if odd or _ticked(value) != died:
-            out.append((self._cell(row, f"died:{who}", died), _text(value) if odd else words[_ticked(value)],
-                        words[died], f"{who} Died"))
-        return out
+        if not odd and _ticked(value) == died:
+            return []
+        return [(self._cell(row, f"died:{who}", died), _text(value) if odd else words[_ticked(value)], words[died])]
 
     def _objective(self, row: int, r: RoundOut, with_kills: bool) -> None:
         theirs = [who for who in PLAYERS if _has(self.sheet.get(row, f"obj:{who}"))]
@@ -1299,14 +1339,16 @@ class _Writer:
                 self.unread.setdefault("Objetivo", []).append(r.round)
             return
         ours = [who for who in PLAYERS if r.obj.get(who)]
+        if theirs and not ours:                  # (as bolas laranjas, que ele conferiu no vídeo: não há o que trocar)
+            self.unread.setdefault("Objetivo dele", []).append(r.round)
+            return
         cells = [self._cell(row, f"obj:{who}", who in ours) for who in PLAYERS if (who in ours) != (who in theirs)]
         if not cells:
             return
         if not theirs and not with_kills:
             self.p.fills += self._free(cells)
             return
-        self._clash(r, "Objetivo", ", ".join(theirs) or "ninguém", ", ".join(ours) or "ninguém", cells,
-                    "" if ours else "o programa não achou quem plantou")
+        self._clash(r, MARKED if theirs else "Objetivo", ", ".join(theirs) or "ninguém", ", ".join(ours), cells)
 
     def _whole_round(self, row: int, r: RoundOut, held: str) -> None:
         """Linha "Not Played" ou "Not in the VOD" de um round que o programa tem: uma sobreposição só, com as
@@ -1325,38 +1367,56 @@ class _Writer:
             elif _placeholder(value):
                 cells.append(self._cell(row, name, ""))
         words = [r.result or "W/L não lido", r.side, " ".join(op).strip()]
+        same = []
         if r.in_video and r.kills is not None:
-            died = r.died or {}
-            for who in PLAYERS:
-                cells += [c for c, *_ in self._kill_cells(row, r.kills.get(who, 0), bool(died.get(who)), who)]
-            words.append(", ".join(f"{who} {k}" for who, k in r.kills.items() if k) or "sem kills")
-        if r.in_video and r.obj is not None:
+            died, read = r.died or {}, _kills_read(r)
+            kills = self._kill_cells(row, {who: r.kills.get(who, 0) if read else "" for who in PLAYERS})
+            same = [c for c in kills if _same_value(c.before, c.after)]
+            cells += [c for c in kills if c not in same]
+            cells += [c for who in PLAYERS for c, *_ in self._died_cell(row, bool(died.get(who)), who)]
+            words.append(_kills_text(r.kills) if read else "kills não lidos")
+        if r.in_video and any((r.obj or {}).values()):         # (sem ninguém do programa, o que ele marcou fica)
             for who in PLAYERS:
                 if _ticked(self.sheet.get(row, f"obj:{who}")) != bool(r.obj.get(who)):
                     cells.append(self._cell(row, f"obj:{who}", bool(r.obj.get(who))))
         self._clash(r, "Round inteiro", held, "; ".join(w for w in words if w), cells,
-                    "troca o round todo; o Strat e o Tier ficam como estão")
+                    "troca o round todo; o Strat e o Tier ficam como estão", same=tuple(same))
 
     def _note_unread(self) -> None:
         """O que o programa não leu e a planilha também não tem: nunca é preenchido, só avisado."""
         texts = {"W/L": "W/L {} não lido", "Lado": "lado {} não lido", "Bomb": "Bomb {} não lida",
                  "Round URL": "sem o link do começo {}",
                  "primeiro duelo": "primeiro duelo {} não lido", "kills": "kills {} não lidos",
-                 "Objetivo": "Objetivo {} não lido, ou visto sem saber de quem"}
+                 "Objetivo": "Objetivo {} não lido, ou visto sem saber de quem",
+                 "Objetivo dele": "o programa não achou o Objetivo {} que a planilha tem: ficou como está"}
         for what, text in texts.items():
             if self.unread.get(what):
                 self.p.notes.append(text.format(_of_rounds(self.unread[what])))
 
 
+def _kills_read(r: RoundOut) -> bool:
+    """Os kills do round foram lidos? Ninguém matou e ninguém morreu é o feed que não apareceu: o round fica como está."""
+    return r.kills is not None and any((*r.kills.values(), *(r.died or {}).values()))
+
+
+def _kills_text(kills: dict) -> str:
+    """"Atom 1, GMZ 2": quem matou, na ordem das colunas."""
+    return ", ".join(f"{who} {n}" for who, n in kills.items() if n) or "nenhuma"
+
+
 def _check_cells(sheet, p: MapPlan, allowed: set[int]) -> None:
-    """A última conferência do plano: só colunas permitidas, só linhas do bloco, nenhuma célula duas vezes e
-    o preenchimento automático só em célula vazia. Um erro aqui é do programa: nada é gravado."""
-    cells = [*p.fills, *(c for clash in p.clashes for c in clash.cells)]
-    places = [(c.row, c.col) for c in cells]
-    bad = [c for c in cells if c.col not in allowed or not p.rows[0] <= c.row <= p.rows[1]
+    """A última conferência do plano: só colunas permitidas, só linhas do bloco, nenhuma célula duas vezes (a não ser a
+    que é preenchida e depois perguntada) e o preenchimento automático só em célula vazia (o 0 do round sem kill e sem
+    morte também é vazio). Um erro aqui é do programa: nada é gravado."""
+    asked = [c for clash in p.clashes for c in clash.cells]
+    filled = {(c.row, c.col): c.after for c in p.fills}
+    cells = [(c, sheet.cell(c.row, c.col)) for c in p.fills] + [
+        (c, filled.get((c.row, c.col), sheet.cell(c.row, c.col))) for c in asked]
+    bad = [c for c, now in cells if c.col not in allowed or not p.rows[0] <= c.row <= p.rows[1]
            or sheet.locked(c.row, c.col)
-           or not _same_value(c.before, sheet.cell(c.row, c.col)) or _same_value(c.before, c.after)
+           or not _same_value(c.before, now) or _same_value(c.before, c.after)
            or (isinstance(c.after, str) and (len(c.after) > MAX_TEXT or c.after[:1] in tuple("=+-@")
                                             and c.after != "-"))]
-    if bad or len(set(places)) < len(places) or any(_has(c.before) for c in p.fills):
+    twice = len(filled) < len(p.fills) or len({(c.row, c.col) for c in asked}) < len(asked)
+    if bad or twice or any(_has(c.before) and not _same_value(c.before, 0) for c in p.fills):
         raise SheetProblem(f"erro do programa no plano de {p.label}: nada foi gravado")

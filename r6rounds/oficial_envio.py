@@ -424,16 +424,20 @@ class Sending:
             return None
         video = self._video(self._todo[0][0])
         cells: dict[tuple[int, int], tuple[int, Cell]] = {}
+        wanted: dict[tuple[int, int], object] = {}       # (com as kills que já estão certas: o round é um só)
         clashes, rest = [], []
         for i, x in self._todo:
             if self._video(i) != video:
                 rest.append((i, x))
-            elif any((c.row, c.col) in cells and not _same_value(cells[c.row, c.col][1].after, c.after)
-                     for c in x.cells):
+            elif any((c.row, c.col) in wanted and not _same_value(wanted[c.row, c.col], c.after)
+                     for c in (*x.cells, *x.same)):
                 self.changed.append((i, x))
             else:
+                wanted |= {(c.row, c.col): c.after for c in (*x.cells, *x.same)}
+                # (o 0 que ainda não foi gravado: a célula continua vazia)
+                blank = {(c.row, c.col): c.before for c in self.maps[i].left}
                 for c in x.cells:
-                    cells.setdefault((c.row, c.col), (i, c))
+                    cells.setdefault((c.row, c.col), (i, replace(c, before=blank.get((c.row, c.col), c.before))))
                 clashes.append((i, x))
         self._todo = clashes + rest
         self._say(f"Trocando na planilha: {self.maps[clashes[0][0]].label}...")
@@ -466,6 +470,8 @@ class Sending:
             for i, _ in batch.clashes:
                 self.maps[i].replaced += 1
             self._after_replace(batch, done)
+            for s in self.maps:
+                s.left = [c for c in s.left if (c.row, c.col) not in done]
         else:
             for i in {i for i, _ in batch.cells}:
                 s = self.maps[i]
@@ -487,17 +493,18 @@ class Sending:
             for x in s.plan.clashes:
                 if (i, x) in gone:
                     continue
-                touched = [texts[c.row, c.col] for c in x.cells if (c.row, c.col) in texts]
+                touched = [texts[c.row, c.col] for c in (*x.cells, *x.same) if (c.row, c.col) in texts]
                 if touched:
                     other, video = touched[0]
-                    cells = tuple(replace(c, before=done[c.row, c.col].after) if (c.row, c.col) in done else c
-                                  for c in x.cells)
-                    cells = tuple(c for c in cells if not _same_value(c.before, c.after))
+                    now = [replace(c, before=done[c.row, c.col].after) if (c.row, c.col) in done else c
+                           for c in (*x.cells, *x.same)]
+                    cells = tuple(c for c in now if not _same_value(c.before, c.after))
                     marked = (i, x) in self._todo
                     self._todo = [t for t in self._todo if t != (i, x)]
                     if not cells:
                         continue
-                    x = replace(x, cells=cells, sheet=other.program if other.what == x.what else x.sheet,
+                    x = replace(x, cells=cells, same=tuple(c for c in now if c not in cells),
+                                sheet=other.program if other.what == x.what else x.sheet,
                                 note="; ".join(n for n in (x.note, f'trocado agora pelo vídeo "{video}"') if n))
                     if marked:
                         self.changed.append((i, x))
@@ -512,7 +519,7 @@ class Sending:
             s = self.maps[i]
             new = next((x for x in s.clashes if (x.round, x.what, x.sheet, x.program)
                         == (old.round, old.what, old.sheet, old.program)), None)
-            blank = {(c.row, c.col) for m in self.maps for c in m.left}
+            blank = {(c.row, c.col) for m in self.maps if m is not s for c in m.left}
             if new is not None and not any((c.row, c.col) in blank for c in new.cells):
                 out.append((i, new))
             else:

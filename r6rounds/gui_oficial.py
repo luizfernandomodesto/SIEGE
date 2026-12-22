@@ -26,7 +26,7 @@ from tkinter import font as tkfont
 
 from . import oficial_rede, theme
 from .homepage import Home
-from .oficial import Sheet, SheetProblem
+from .oficial import MARKED, Sheet, SheetProblem
 from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
 from .oficial_rede import OficialError
 
@@ -64,13 +64,16 @@ TO_HOME = Target(HOMEPAGE, HOME_TEXT, "Homepage", "a Homepage da planilha oficia
 GROUPS = (("Round inteiro", lambda what: what == "Round inteiro"), ("W/L", lambda what: what == "W/L"),
           ("Lado", lambda what: what == "Lado"), ("Bomb", lambda what: what == "Bomb"),
           ("Primeiro duelo", lambda what: what == "Primeiro duelo"),
-          ("Kills", lambda what: what.endswith(" Kills")), ("Mortes", lambda what: what.endswith(" Died")),
-          ("Objetivo", lambda what: what == "Objetivo"), ("Link do round", lambda what: what == "Round URL"),
+          ("Kills", lambda what: what == "Kills"), ("Mortes", lambda what: what.endswith(" Died")),
+          ("Objetivo", lambda what: what == "Objetivo"), (MARKED, lambda what: what == MARKED),
+          ("Link do round", lambda what: what == "Round URL"),
           ("Placar", lambda what: what in ("ATK", "DEF", "RESULT")), ("Bans", lambda what: what.startswith("Ban ")),
           ("Link do mapa", lambda what: what == "VOD LINK"),
           ("Outros", lambda what: True))
-# Estes o "Marcar todas" não marca: apagam um round que ele deixou de fora e trocam links que também abrem
-BY_HAND = ("Round inteiro", "Link do round", "Link do mapa")
+# Estes o "Marcar todas" não marca: apagam um round que ele deixou de fora ou quem ele viu plantar no vídeo, e trocam links
+# que também abrem
+BY_HAND = ("Round inteiro", MARKED, "Link do round", "Link do mapa")
+BY_HAND_TEXT = "rounds inteiros, links nem o Objetivo que você já marcou"
 
 
 def count(n: int, one: str, many: str) -> str:
@@ -1103,8 +1106,8 @@ class SendWindow(_Window):
             text = ("Clique na caixinha (ou aperte espaço) para marcar. Dois cliques na linha abrem o vídeo no começo "
                     f"do {'mapa' if home else 'round'}.")
             if by_hand:
-                text += (f" \"Marcar todas\" não marca {'os links' if home else 'rounds inteiros nem links'}: marque pela "
-                         "caixinha do grupo.")
+                text += (f" \"Marcar todas\" não marca {'os links' if home else BY_HAND_TEXT}: marque pela caixinha do "
+                         "grupo.")
             self.detail.configure(text=text)
 
     # ---------------------------------------------------------------- cores

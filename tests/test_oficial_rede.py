@@ -469,6 +469,39 @@ def test_row_that_moved_after_the_read_is_not_written():
     assert link.write({3: "Round URL"}, [(17, 3, "", "x")]) == 1
 
 
+@needs_node
+def test_the_zero_is_a_number_and_the_other_kills_of_the_round_have_to_be_the_same():
+    google = Google(sheet())
+    link = Oficial(URL, KEY, post=google)
+    link.read()
+    atom, kason = COL["AtomKills"], COL["KasonKills"]
+    kills = {atom: HEAD[atom - 1], kason: HEAD[kason - 1]}
+    assert link.write(kills, [(14, atom, "", 0), (14, kason, "", 2)]) == 2 and link.unverified == []
+    assert google.cell(14, atom) == 0 and type(google.cell(14, atom)) is int
+    google.sheet["abas"][1]["linhas"][13][kason - 1] = {"v": 5}        # alguém pôs outra kill depois da leitura
+    with pytest.raises(OficialError) as err:
+        link.write(kills, [(14, atom, 0, 1)])
+    assert err.value.code == "mudou" and err.value.changed == [(14, kason, 5)] and google.cell(14, atom) == 0
+    assert link.write({COL["Side"]: "Side"}, [(14, COL["Side"], "", "Defesa")]) == 1       # (as kills não são conta dele)
+    link.read()
+    assert link.write(kills, [(14, atom, 0, 4), (14, kason, 5, 1)]) == 2
+
+
+@needs_node
+def test_no_write_leaves_a_round_with_more_than_five_kills():
+    book = sheet()
+    atom, kason = COL["AtomKills"], COL["KasonKills"]
+    book["abas"][1]["linhas"][1][kason - 1], book["abas"][1]["linhas"][2][kason - 1] = 5, 6
+    google = Google(book)
+    link = Oficial(URL, KEY, post=google)
+    link.read()
+    google.touched = []
+    with pytest.raises(OficialError) as err:
+        link.write({atom: HEAD[atom - 1]}, [(3, atom, "", 0), (2, atom, "", 1)])
+    assert err.value.code == "valor" and "6 kills no round da linha 2" in str(err.value) and not google.touched
+    assert link.write({atom: HEAD[atom - 1]}, [(3, atom, "", 0)]) == 1         # (o 6 que ele digitou não é daqui)
+
+
 # ------------------------------------------------------------------ o cliente contra um "Google" local
 
 class FakeGoogle(BaseHTTPRequestHandler):

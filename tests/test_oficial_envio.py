@@ -214,7 +214,7 @@ def test_sheet_that_changes_is_read_and_planned_again(tmp_path):
     # o que alguém preencheu no meio fica como está: igual não é nada, diferente vira pergunta
     assert script.get(15, "Atom Kills") == 9
     assert [(x.what, x.sheet, x.program) for _, x in s.clashes if x.round == 2] == [
-        ("Atom Kills", "9", "2"), ("GMZ Kills", "0", "1"), ("Kason Died", "não morreu", "morreu")]
+        ("Kills", "Atom 9", "Atom 2, GMZ 1"), ("Kason Died", "não morreu", "morreu")]
     assert len(sent_file(tmp_path / "live")) == s.filled
     assert ("14", "Round URL") not in {(r[1], r[4]) for r in sent_file(tmp_path / "live")}
 
@@ -427,10 +427,10 @@ def test_only_the_marked_ones_are_replaced(tmp_path):
     s = sending(script, map_out(), folder=tmp_path)
     s.send()
     found = {(x.round, x.what): (i, x) for i, x in s.clashes}
-    assert set(found) == {(1, "W/L"), (2, "Primeiro duelo"), (3, "Atom Kills")}
+    assert set(found) == {(1, "W/L"), (2, "Primeiro duelo"), (3, "Kills")}
     before = len(sent_file(tmp_path / "live"))
     s.replace([found[1, "W/L"], found[2, "Primeiro duelo"]])
-    assert (s.error, s.changed, s.replaced) == ("", [], 2) and [x for _, x in s.clashes] == [found[3, "Atom Kills"][1]]
+    assert (s.error, s.changed, s.replaced) == ("", [], 2) and [x for _, x in s.clashes] == [found[3, "Kills"][1]]
     assert (script.get(14, "W OR L"), script.get(15, "OPK OR OPD"), script.get(15, "Nome")) == ("W", "OPK", "Gomez")
     assert script.get(16, "Atom Kills") == 5 and script.log == ["ler", "gravar", "gravar"]
     assert [r[1:] for r in sent_file(tmp_path / "live")[before:]] == [
@@ -460,8 +460,8 @@ def test_what_changed_after_he_saw_it_is_not_replaced(tmp_path):
     script.put(16, "Atom Kills", 4)                             # ele viu 5
     s.replace(list(found.values()))
     assert script.get(16, "Atom Kills") == 4 and s.replaced == 2 and s.error == ""
-    assert [x.what for _, x in s.changed] == ["Atom Kills"]
-    assert [(x.what, x.sheet) for _, x in s.clashes] == [("Atom Kills", "4")]       # de novo na lista, com o de agora
+    assert [x.what for _, x in s.changed] == ["Kills"]
+    assert [(x.what, x.sheet) for _, x in s.clashes] == [("Kills", "Atom 4, GMZ 1")]       # de novo na lista, com o de agora
 
 
 def test_lost_reply_while_replacing(tmp_path):
@@ -487,14 +487,66 @@ def test_two_videos_of_the_same_match_that_disagree(tmp_path):
     two = map_out(video="tela unica", changes={3: {"kills": {**map_out().rounds[0].kills, "Atom": 4}}})
     s = sending(script, one, two, folder=tmp_path)
     s.send()
-    same = [(i, x) for i, x in s.clashes if x.what == "Atom Kills" and x.round == 3]
-    assert [(i, x.sheet, x.program) for i, x in same] == [(0, "5", "2"), (1, "5", "4")]
+    same = [(i, x) for i, x in s.clashes if x.what == "Kills" and x.round == 3]
+    assert [(i, x.sheet, x.program) for i, x in same] == [(0, "Atom 5, GMZ 1", "Atom 2, GMZ 1"),
+                                                          (1, "Atom 5, GMZ 1", "Atom 4, GMZ 1")]
     s.replace([t for t in s.clashes])
     assert script.get(16, "Atom Kills") == 2 and script.get(14, "W OR L") == "W"
-    assert [(x.sheet, x.program, x.note) for _, x in s.clashes] == [("2", "4", 'trocado agora pelo vídeo "grade"')]
+    assert [(x.sheet, x.program, x.note) for _, x in s.clashes] == [
+        ("Atom 2, GMZ 1", "Atom 4, GMZ 1", 'trocado agora pelo vídeo "grade"')]
     assert s.changed == s.clashes and s.replaced == 3
     s.replace(s.clashes)                                        # visto de novo e marcado: agora troca
     assert script.get(16, "Atom Kills") == 4 and s.clashes == [] and s.error == ""
+
+
+def kills_in(script, line):
+    return {w: script.get(line, f"{w} Kills") for w in ("Atom", "GMZ", "Hotancold", "Spiritz", "Kason")}
+
+
+def test_two_videos_never_leave_a_round_with_the_kills_of_both(tmp_path):
+    """Cada um quer mudar as kills de um jogador diferente: trocadas as duas, o round ficaria com as somadas (6)."""
+    his = {"Atom Kills": 2, "Kason Kills": 2, "Kason Died": True}
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, {3: his}))
+    read = dict.fromkeys(("Atom", "GMZ", "Hotancold", "Spiritz", "Kason"), 0)
+    one = map_out(video="grade", changes={3: {"kills": {**read, "Atom": 3, "Kason": 2}}})
+    two = map_out(video="tela unica", changes={3: {"kills": {**read, "Atom": 2, "Kason": 3}}})
+    s = sending(script, one, two, folder=tmp_path)
+    s.send()
+    assert kills_in(script, 16) == {**read, "Atom": 2, "Kason": 2}
+    s.replace(s.clashes)
+    assert kills_in(script, 16) == {**read, "Atom": 3, "Kason": 2} and s.replaced == 1
+    [(_, x)] = s.clashes
+    assert (x.sheet, x.program) == ("Atom 3, Kason 2", "Atom 2, Kason 3") and s.changed == s.clashes
+    s.replace(s.clashes)
+    assert kills_in(script, 16) == {**read, "Atom": 2, "Kason": 3} and not s.clashes and not s.error
+
+
+def test_someone_typing_another_kill_of_the_round_stops_the_replacement(tmp_path):
+    """O programa só troca a do Atom, mas a pergunta era o round inteiro: a kill que alguém pôs no meio muda a pergunta."""
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        3: {"Atom Kills": 1, "GMZ Kills": 1, "Kason Died": True}}))
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    [(_, x)] = s.clashes
+    assert [c.column for c in x.cells] == ["Atom Kills"]
+    script.before_write = [lambda: script.put(16, "Spiritz Kills", 3)]
+    s.replace(s.clashes)
+    assert kills_in(script, 16) == {"Atom": 1, "GMZ": 1, "Hotancold": 0, "Spiritz": 3, "Kason": 0} and not s.replaced
+    assert [x.sheet for _, x in s.changed] == ["Atom 1, GMZ 1"] and [x.sheet for _, x in s.clashes] == ["Atom 1, GMZ 1, Spiritz 3"]
+
+
+def test_the_kills_can_be_replaced_when_the_zeros_were_not_written(tmp_path):
+    """A planilha recusou uma célula do vídeo (a Bomb fora da lista), e nenhum 0 entrou: a troca marcada vai assim mesmo."""
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, {3: {"Atom Kills": 1, "Kason Died": True}}))
+    script.refuse = [("valor", "a lista da célula F14 não tem isso")]
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert s.maps[0].refused and kills_in(script, 16)["GMZ"] == ""
+    s.replace(s.clashes)
+    assert (s.replaced, s.changed, s.error) == (1, [], "")
+    assert kills_in(script, 16) == {"Atom": 2, "GMZ": 1, "Hotancold": "", "Spiritz": "", "Kason": ""}
+    s.send()
+    assert kills_in(script, 16) == {"Atom": 2, "GMZ": 1, "Hotancold": 0, "Spiritz": 0, "Kason": 0} and not s.clashes
 
 
 def test_closing_the_program_stops_between_two_writes(tmp_path):

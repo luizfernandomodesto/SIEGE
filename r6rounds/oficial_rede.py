@@ -25,6 +25,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .oficial import PLAYERS, TEAM_KILLS
+
 SCRIPT_FILE = Path(__file__).resolve().parent / "assets" / "oficial.gs"
 CREATE_URL = "https://script.google.com/create"       # abre um projeto novo do Apps Script
 PROJECTS_URL = "https://script.google.com/home"       # a lista dos projetos: quem já ligou atualiza o que criou
@@ -39,6 +41,7 @@ _SCRIPT_RE = re.compile(r"https://script\.google\.com/(?:macros|a/macros/[A-Za-z
 # O que identifica a linha: o script confere que continua igual antes de gravar qualquer coisa nela.
 _ROW_KEYS = ("teamname", "roundnumber", "map", "date")
 _HOME_KEYS = ("day", "team", "map")                    # na tabela da Homepage
+_KILL_KEYS = tuple(f"{who.lower()}kills" for who in PLAYERS)
 _OLD_SCRIPT = "este script é de uma versão antiga"     # como a resposta do script começa quando ele não conhece o pedido
 UPDATE_STEPS = ("clique em Copiar o código e em Abrir o Google Apps Script; abra o projeto que você já criou (e não um "
                 "novo), apague tudo, cole e salve; depois, em Implantar > Gerenciar implantações, clique no lápis, escolha "
@@ -179,7 +182,8 @@ def _page_problem(raw: bytes, writing: bool) -> OficialError:
 
 class Oficial:
     """Conversa com o script. Use o mesmo objeto para ler e gravar: ele lembra o time, o dia, o mapa e o
-    número do round de cada linha lida, e o script só grava se a linha continuar sendo a mesma.
+    número do round de cada linha lida, e o script só grava se a linha continuar sendo a mesma. Onde grava uma kill, as
+    outras do round também têm que ser as lidas, e o time nunca passa de 5 no round.
 
     ``homepage``: a conversa é sobre a tabela da Homepage, e não sobre a "Dados das Taticas". São pedidos próprios: o
     script antigo os recusa, em vez de escrever na aba errada. ``unverified``: as células da última gravação que o
@@ -190,6 +194,7 @@ class Oficial:
         self._homepage = homepage
         self._post = post or _post
         self._titles: dict[int, str] = {}
+        self._kills: dict[int, str] = {}     # as colunas das kills: (coluna, título)
         self._seen: dict[tuple[int, int], object] = {}
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
         self.unverified: list[tuple[int, int, object]] = []
@@ -204,10 +209,12 @@ class Oficial:
         if not isinstance(reply.get("cabecalho"), list) or not isinstance(reply.get("linhas"), list):
             raise OficialError("resposta", "o script do Google respondeu sem as linhas da planilha")
         self._titles = {i: str(t) for i, t in enumerate(reply["cabecalho"], 1) if _norm(t) in (_HOME_KEYS if self._homepage else _ROW_KEYS)}
+        self._kills = {} if self._homepage else {i: str(t) for i, t in enumerate(reply["cabecalho"], 1)
+                                                 if _norm(t) in _KILL_KEYS}
         first = int(reply.get("primeira") or 2)
         self._last = first + len(reply["linhas"]) - 1
         self._seen = {(first + r, col): row[col - 1] for r, row in enumerate(reply["linhas"])
-                      for col in self._titles if col <= len(row)}
+                      for col in (*self._titles, *self._kills) if col <= len(row)}
         return reply
 
     def write(self, titles: dict[int, str], cells: list[tuple[int, int, object, object]]) -> int:
@@ -218,9 +225,12 @@ class Oficial:
             return 0
         sent = [[int(row), int(col), _plain(before), _plain(after)] for row, col, before, after in cells]
         written = {(row, col) for row, col, _, _ in sent}
-        guard = [[row, col, _plain(self._seen[row, col])] for row in sorted({c[0] for c in sent})
-                 for col in self._titles if (row, col) in self._seen and (row, col) not in written]
-        names = {**{col: self._titles[col] for _, col, _ in guard}, **titles}
+        columns = {**self._titles, **self._kills}
+        killed = {row for row, col in written if col in self._kills}
+        guard = [[row, col, _plain(self._seen[row, col])] for row in sorted({c[0] for c in sent}) for col in columns
+                 if (col in self._titles or row in killed) and (row, col) in self._seen and (row, col) not in written]
+        self._check_kills(sent, killed)
+        names = {**{col: columns[col] for _, col, _ in guard}, **titles}
         used = written | {(row, col) for row, col, _ in guard}
         request = {"acao": "gravar", "titulos": {str(col): str(names.get(col, "")) for col in
                                                  sorted({col for _, col in used})},
@@ -232,9 +242,19 @@ class Oficial:
         self.notice = str(reply.get("aviso") or "")
         self.unverified = _cells(reply.get("nao_conferidas"))
         now = {(row, col): after for row, col, _, after in sent} | {(row, col): v for row, col, v in self.unverified}
-        self._seen.update({cell: value for cell, value in now.items() if cell[1] in self._titles})
+        self._seen.update({cell: value for cell, value in now.items() if cell[1] in columns})
         done = reply.get("gravadas")
         return done if isinstance(done, int) else len(sent)
+
+    def _check_kills(self, sent: list, rows: set[int]) -> None:
+        """A última trava (regra do analista, 22/12): nenhuma gravação deixa um round com mais de 5 kills do time."""
+        new = {(row, col): after for row, col, _, after in sent}
+        for row in sorted(rows):
+            now = [_number(self._seen.get((row, col))) for col in self._kills]
+            then = [_number(new.get((row, col), self._seen.get((row, col)))) for col in self._kills]
+            if sum(then) > TEAM_KILLS and sum(then) > sum(now):
+                raise OficialError("valor", f"o time ficaria com {sum(then):g} kills no round da linha {row}, e o máximo é "
+                                            f"{TEAM_KILLS}: nada deste vídeo foi gravado")
 
     def _call(self, payload: dict, *, writing: bool) -> dict:
         body = json.dumps({"chave": self._key, **payload}, separators=(",", ":")).encode("ascii")   # (acento vai como \u00e3)
@@ -283,6 +303,13 @@ def _plain(value: object) -> object:
     if isinstance(value, dt.datetime):
         return value.date().isoformat()
     return value.isoformat() if isinstance(value, dt.date) else value
+
+
+def _number(value: object) -> float:
+    try:
+        return 0 if isinstance(value, bool) else float(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _cells(value: object) -> list[tuple[int, int, object]]:

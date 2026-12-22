@@ -7,7 +7,7 @@ import threading
 import time
 
 import pytest
-from test_oficial import WLS, block, link, map_out
+from test_oficial import WLS, block, link, map_out, who
 from test_oficial_envio import KEY, URL, FakeScript, half_done, sent_file, shopify, video_result
 
 from r6rounds import gui, gui_oficial, oficial_rede
@@ -122,7 +122,8 @@ def homepage(*rows) -> dict:
 def overlapping():
     kills = {"GMZ Kills": 1, "Kason Died": True}
     return block("Five Fears", "2027-03-05", "Border", 1, "L" + WLS[1:],
-                 {2: {"Round URL": link(2, slip=400)}, 3: {"Atom Kills": 5, **kills}, 4: {"Atom Kills": 1, **kills}})
+                 {2: {"Round URL": link(2, slip=400)}, 3: {"Atom Kills": 5, **kills}, 4: {"Atom Kills": 1, **kills},
+                  5: {"Kason Objetivo": True}})
 
 
 # ------------------------------------------------------------------ a ligação
@@ -254,16 +255,17 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
 def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
     script = FakeScript(shopify(), overlapping())
     connect(monkeypatch, script)
-    window = open_send(app, items(tmp_path, map_out()))
+    window = open_send(app, items(tmp_path, map_out(changes={5: {"obj": who("Atom")}})))
     tree = window.tree
-    assert [tree.item(g, "text") for g in tree.get_children()] == ["W/L (1)", "Kills (2)", "Link do round (1)"]
-    assert not window.marked and off(window.replace_button) and "4 coisas já estavam" in window.head.cget("text")
+    assert [tree.item(g, "text") for g in tree.get_children()] == [
+        "W/L (1)", "Kills (2)", "Objetivo já marcado (1)", "Link do round (1)"]
+    assert not window.marked and off(window.replace_button) and "5 coisas já estavam" in window.head.cget("text")
     assert not window.close_button.winfo_ismapped() and window.leave_button.winfo_ismapped()
     log = list(script.log)
 
     kills = tree.get_children()[1]
     first, second = tree.get_children(kills)
-    assert [str(v) for v in tree.item(first, "values")] == ["3", "Atom Kills", "5", "2", ""]
+    assert [str(v) for v in tree.item(first, "values")] == ["3", "Kills", "Atom 5, GMZ 1", "Atom 2, GMZ 1", ""]
     window.win.update()
     x, y, width, height = tree.bbox(first, "#0")
     box = next(i for i in range(x, x + width) if "image" in tree.identify_element(i, y + height // 2)) + 3
@@ -276,9 +278,9 @@ def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
     assert not window.marked
     window.mark_all.invoke()                                  # menos os links: esses, só pela caixinha
     marked = [t for t in window.items.values() if gui_oficial._mark_key(*t) in window.marked]
-    assert sorted(x.what for _, x in marked) == ["Atom Kills", "Atom Kills", "W/L"]
-    assert "não marca rounds inteiros nem links" in window.detail.cget("text")
-    window._toggle(tree.get_children()[2])
+    assert sorted(x.what for _, x in marked) == ["Kills", "Kills", "W/L"]
+    assert "não marca rounds inteiros, links nem o Objetivo que você já marcou" in window.detail.cget("text")
+    window._toggle(tree.get_children()[3])
     assert len(window.marked) == 4
     window.unmark_all.invoke()
     assert not window.marked and script.log == log            # marcar não grava nada
@@ -289,13 +291,13 @@ def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
     assert app.opened == [link(3)]
     tree.selection_set(second)
     app.root.update()
-    assert "round 4, Atom Kills: na planilha 1; no programa 2" in window.detail.cget("text")
+    assert "round 4, Kills: na planilha Atom 1, GMZ 1; no programa Atom 2, GMZ 1" in window.detail.cget("text")
 
     window._mark([first], True)
     window.replace_button.invoke()
     pump(app)
     assert script.get(16, "Atom Kills") == 2 and script.get(17, "Atom Kills") == 1 and script.get(14, "W OR L") == "L"
-    assert "1 troca feita" in window.head.cget("text") and len(window.items) == 3 and not window.marked
+    assert "1 troca feita" in window.head.cget("text") and len(window.items) == 4 and not window.marked
     assert "1 troca" in text_of(window)
     window.leave_button.invoke()
     assert not app.oficial.windows
@@ -398,7 +400,7 @@ def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypat
     script.offline = False
     window.again_button.invoke()
     pump(app)
-    assert "84 células vazias preenchidas em 1 mapa" in window.head.cget("text")
+    assert "120 células vazias preenchidas em 1 mapa" in window.head.cget("text")
     assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
 
     def broken():
@@ -569,7 +571,7 @@ def test_closing_the_program_finishes_the_write_and_stops(app, monkeypatch, tmp_
     closed.set()
     thread.join(10)
     assert not thread.is_alive() and script.log == ["ler", "gravar"]
-    assert len(sent_file(tmp_path / "live 1")) == 84 and script.get(26, "Map") == ""
+    assert len(sent_file(tmp_path / "live 1")) == 120 and script.get(26, "Map") == ""
 
 
 # ------------------------------------------------------------------ o outro botão: a Homepage
