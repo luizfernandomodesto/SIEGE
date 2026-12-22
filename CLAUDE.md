@@ -30,6 +30,11 @@
   publicado e com o novo e compare round a round, célula por célula, com o gabarito:
   nenhuma célula pode sair de certa para errada. Round que mudou e não tem gabarito é
   olhado um a um (a conta do round tem que fechar) e avisado a ele.
+- **Nenhum round tem mais de 5 kills do nosso time** (regra do analista, 22/12: "é inadmissível"): são 5
+  adversários. `killfeed.cap_kills` é o último passo da análise e da refação; não tire nem ponha regra
+  de kills depois dele.
+- **Quem sai da partida conta como morto** (regra do analista, 22/12), menos no último round dela e no
+  remake: no último round, quem saiu vivo continua vivo.
 - Mudança só de velocidade não pode alterar nenhuma decisão: os vídeos
   sintéticos têm o "gabarito congelado" (`tests/golden.py`).
 - A planilha de gabaritos nunca entra na análise: só é lida depois, para comparar.
