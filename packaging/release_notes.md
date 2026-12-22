@@ -1,15 +1,19 @@
 ## Novidades nesta versão
 
 - **Nenhum round passa de 5 kills nossas.** É uma trava no fim de todos os caminhos: se a leitura der 6, sai a mais fraca e o round ganha um aviso. No envio para a oficial também: pasta antiga com mais de 5 não manda as kills nem as mortes daquele round.
-- **Quem sai da partida conta como morto**, menos no último round: ali, quem estava vivo e saiu fica vivo (regra do analista). O último round do mapa agora é lido até o fim.
+- **Quem sai da partida conta como morto**, menos no último round: ali, quem estava vivo e saiu fica vivo, como você decidiu. O último round do mapa agora é lido até o fim.
 - **Grade pequena.** Com a lista de canais do Discord aberta, as telas ficam com uns 500 px, e o kill feed inteiro era pulado (CAG 11/4 Villa r9 e r10, FearX 11/3 Chalet r4). Agora é lido.
 - **Mortes deles sem kill nossa.** Fogo amigo, queda ou explosivo do outro time: o programa acha a linha no feed e avisa a hora, em vez de dizer "falta 1 kill". Se foi na abertura, o round vai para a planilha dos TKs deles.
 - **Tela única.** Linha emendada com duas kills, o TAB aberto no começo do round e as fotos da barra de cima (os 10 ícones) para o primeiro duelo que veio antes da primeira linha do feed.
-- **Bans na sala recriada.** Quando a partida é recriada no meio do mapa, vale a ordem dos bans do jogo novo, como na sua planilha. E os ícones são comparados também com 141 fotos tiradas das próprias lives.
+- **Bans na sala recriada.** Quando a partida é recriada no meio do mapa, vale a ordem dos bans do jogo novo, como na sua planilha. E os ícones são comparados também com 140 fotos tiradas das próprias lives.
 - **Último round que não foi jogado** (o outro time saiu na preparação) não entra no placar: SR 8/31 Fortress volta a 4x7.
 - **Round refeito no remake:** se o original acabou sem duelo porque o outro time saiu, as kills são as do refeito.
 - **Caixa-preta.** Cada live guarda pedaços pequenos do vídeo dos momentos que importam (uns 20 MB), em `<conjunto>/caixa_preta`, fora das subpastas de 4. Serve para consertar um erro depois sem rodar a live de novo. Não precisa mandar, só se eu pedir.
-@@MEDIDAS@@
+- **Contra a 0.17.48, 50 lives recentes de treino:** bans 1649 → 1656 de 1668, rounds de kills inteiros 609 → 615 de 625, 1º duelo 1460 → 1463 de 1476, Kills +5 células, Died +4.
+- **Prova cega** (13 lives, separada): rounds de kills inteiros 220 → 221 de 239, Kills +1; 1º duelo igual, 372 de 383.
+- **Lives antigas (105):** 1º duelo no treino 450 → 451 de 483; cega igual, 262 de 300.
+- **Nenhuma célula saiu de certa para errada**, no treino ou na cega. Rounds com mais de 5 kills: 4 → 0, nas 168 lives.
+- Isso é com as leituras que já existem. Grade pequena, fotos novas dos bans, fim do último round e linha emendada só aparecem rodando a live de novo.
 
 ### Versão 0.17.48
 
