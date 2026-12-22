@@ -318,7 +318,7 @@ def test_the_sheet_has_the_bomb_after_the_kill_doubts(tmp_path):
 
     maps = _maps("DEF", "ATK")
     maps[0].rounds[0].bomb = "(Chalet) Bar"
-    assert SHEET_HEADER[-3:] == ("Conferir kills", "Bomb", "Link do round")
+    assert SHEET_HEADER[-8:-5] == ("Conferir kills", "Bomb", "Link do round")
     source = VideoSource(path=tmp_path / "v.mp4", title="treino")
     assert [r.bomb for r in sheet_rows(maps, source)] == ["(Chalet) Bar", ""]
     write_sheet(maps, tmp_path / "planilha.xlsx", source)

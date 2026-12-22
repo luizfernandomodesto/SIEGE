@@ -224,6 +224,7 @@ class SheetRow(NamedTuple):
     kill_doubt: str = ""  # "6 kills do time no round (o máximo é 5)": a conta dos kills do round não fecha
     bomb: str = ""        # a bomb do round, como na coluna Bomb da planilha do analista: "(Chalet) Bar" ("" = não lida)
     link: str = ""        # o vídeo no começo do round (inicio_round); "" sem YouTube ou antes da gravação
+    picks: tuple = ()     # o personagem de cada jogador ("Mira"; "?" em dúvida, "" não lido); () = nenhum lido
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -262,10 +263,13 @@ OBJ_CHECK_COLUMNS = (("Gabarito objetivo", "obj_check", 30),)
 KILL_DOUBT_COLUMNS = (("Conferir kills", "kill_doubt", 44),)
 # ... e a bomb do round (0.17.48, ``bombsite``), vazia quando a tela não a mostrou.
 BOMB_COLUMNS = (("Bomb", "bomb", 20),)
-# ... e, a última de todas, o link do vídeo no começo do round (``inicio_round``).
+# ... o link do vídeo no começo do round (``inicio_round``)...
 LINK_COLUMNS = (("Link do round", "link", 52),)
+# ... e, por último, o personagem de cada jogador nosso no round (0.17.53, ``personagens``; por enquanto só na defesa).
+PICK_TITLES = tuple(f"{who} Personagem" for who in KILL_NAMES)
+PICK_COLUMNS = tuple((title, f"pick:{i}", 17) for i, title in enumerate(PICK_TITLES))
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
-                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS + BOMB_COLUMNS + LINK_COLUMNS)
+                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS + BOMB_COLUMNS + LINK_COLUMNS + PICK_COLUMNS)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
@@ -290,6 +294,17 @@ def objective_values(ev: RoundEvent) -> tuple:
     if obj and obj[0] is None:
         return ("?",) * len(KILL_NAMES)
     return tuple("TRUE" if obj and who == obj[0] else "FALSE" for who in KILL_NAMES)
+
+
+def pick_values(ev: RoundEvent) -> tuple:
+    """O personagem de cada jogador, com o nome do jogo ("Mira"); "?" = visto, mas em dúvida; "" = não lido; () se nenhum
+    foi lido no round."""
+    from .personagens import DOUBT, name_of
+
+    if not ev.picks:
+        return ()
+    return tuple(DOUBT if code == DOUBT else name_of(code) if code else ""
+                 for code in (ev.picks.get(who, "") for who in KILL_NAMES))
 
 
 def kill_doubt(ev: RoundEvent) -> str:
@@ -322,6 +337,9 @@ def _value(row: SheetRow, field: str):
     if field.startswith("obj:"):
         i = int(field[4:])
         return row.obj[i] if i < len(row.obj) else ""
+    if field.startswith("pick:"):
+        i = int(field[5:])
+        return row.picks[i] if i < len(row.picks) else ""
     return getattr(row, field)
 
 
@@ -486,7 +504,8 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
                           kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""),
                           objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
                           score_check=score_checks.get(m.number, "") if i == last else "",
-                          kill_doubt=kill_doubt(ev), bomb=ev.bomb, link=links.get((m.number, i + 1), ""))
+                          kill_doubt=kill_doubt(ev), bomb=ev.bomb, link=links.get((m.number, i + 1), ""),
+                          picks=pick_values(ev))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -553,6 +572,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
     ban_titles = {_plain(t): f"ban:{i}" for i, t in enumerate(BAN_TITLES)}
     ban_titles.update({_plain(t): f"kill:{i}" for i, t in enumerate(KILL_TITLES)})
     ban_titles.update({_plain(t): f"obj:{i}" for i, t in enumerate(OBJ_TITLES)})
+    ban_titles.update({_plain(t): f"pick:{i}" for i, t in enumerate(PICK_TITLES)})
     half_order = {_plain(t): f"ban:{i}" for i, t in enumerate(_HALF_ORDER_TITLES)}
     old_bans = any(_plain(c) in half_order for c in table[0])
     titles = [_FIELD_BY_TITLE.get(_plain(c)) or (half_order if old_bans else ban_titles).get(_plain(c))
@@ -565,11 +585,14 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
         bans = [""] * len(BAN_TITLES)
         kills: list = [""] * len(KILL_TITLES)
         obj: list = [""] * len(OBJ_TITLES)
+        picks: list = [""] * len(PICK_TITLES)
         for field, cell in zip(titles, raw):
             if field and field.startswith("ban:"):
                 bans[int(field[4:])] = cell.strip()
             elif field and field.startswith("obj:"):
                 obj[int(field[4:])] = cell.strip()
+            elif field and field.startswith("pick:"):
+                picks[int(field[5:])] = cell.strip()
             elif field and field.startswith("kill:"):
                 value = cell.strip()
                 kills[int(field[5:])] = int(float(value)) if re.fullmatch(r"\d+(\.0+)?", value) else value
@@ -596,7 +619,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             op_check=values["op_check"], obj=tuple(obj) if any(obj) else (),
                             obj_check=values["obj_check"], side=values["side"],
                             score_check=values["score_check"], kill_doubt=values["kill_doubt"],
-                            bomb=values["bomb"], link=values["link"]))
+                            bomb=values["bomb"], link=values["link"],
+                            picks=tuple(picks) if any(picks) else ()))
     return with_scores(out)
 
 
