@@ -1986,6 +1986,17 @@ def _net_alone(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, str
                 q = p[off:off + len(NAMES)]
                 if q[w] >= NET_CONFIRM and q[w] == max(q):
                     same.append(lines_[m])
+        # (0.17.48) a linha que já nasce acima da fileira de baixo foi achada depois de entrar, e não na mesma hora em
+        # todas as telas: a de outra tela, também nascida em cima, com o mesmo rótulo, a até GROUP_GAP_S e viva junto
+        # com ela, é a mesma linha (Tryout 5/5 Labs round 2: a kill do Kason logo antes da morte dele, achada na tela 2
+        # em 11449,5 e na 5 em 11450,5; Shopify 6/4 Border round 1: a do GMZ, 628,0, 629,0 e 630,0)
+        if not same and ln.obs[0].pos >= 1:
+            for m in idx[bisect_left(births, ln.birth - GROUP_GAP_S):bisect_right(births, ln.birth + GROUP_GAP_S)]:
+                o = lines_[m]
+                if (o.tile != ln.tile and o.obs and o.obs[0].pos >= 1 and keys[m] == keys[n] and o.seen > MIN_OBS
+                        and not is_refound(m) and max(o.birth, ln.birth) < min(_last_seen(o), _last_seen(ln))
+                        and (getattr(o, "net_p", None) is None or o.net_p[off + w] >= NET_CONFIRM)):
+                    same.append(o)
         # e, com todas nascidas acima da fileira de baixo, sem o mesmo rótulo nos REBORN_WINDOW_S antes: é a linha velha
         # achada de novo (SSG 5/21 Labs round 9: "GMZ.100T -> ..." de 1989,5 achada de novo 4 s depois nas telas 5 e 8,
         # fileira 1, virava outra kill; a kill do Atom de 7616 no Kafe round 1 nasce na fileira 1 das telas 6 e 7)
@@ -2106,11 +2117,30 @@ class FeedEvent:
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
     """``a`` veio antes de ``b``, pelas telas que mostram as duas? (None: nenhuma tela decide.)
-    Na mesma tela, a linha que nasceu antes (ou, no mesmo quadro, a de cima) é a mais velha."""
+    Na mesma tela, a linha que nasceu antes (ou, no mesmo quadro, a de cima) é a mais velha (``_tile_order``)."""
     common = a.order.keys() & b.order.keys()
-    wa = sum(a.order[t] < b.order[t] for t in common)
-    wb = sum(b.order[t] < a.order[t] for t in common)
+    votes = [_tile_order(a, b, t) for t in common]
+    wa, wb = votes.count(1), votes.count(-1)
     return None if wa == wb else wa > wb
+
+
+def _tile_order(a: FeedEvent, b: FeedEvent, tile: int) -> int:
+    """Na ``tile``, 1 se a linha de ``a`` é mais velha que a de ``b``, -1 se é mais nova, 0 se não dá para saber.
+
+    (0.17.48) Com as duas no mesmo quadro, a de cima é a mais velha, mesmo que o programa só a tenha achado depois: a
+    linha nova entra sempre embaixo. No Tryout 5/6 G2 Bank round 6, a morte do Kason, na 2ª fileira, só é achada na
+    tela 8 meio segundo depois da kill do GMZ, que está embaixo dela. Sem quadro em comum, vale a que nasceu antes."""
+    above = 0
+    for x in a.lines:
+        if x.tile != tile:
+            continue
+        rows = {o.t: o.pos for o in x.obs}
+        for y in b.lines:
+            if y.tile == tile and y is not x:
+                above += sum((rows[o.t] > o.pos) - (rows[o.t] < o.pos) for o in y.obs if o.t in rows)
+    if above:
+        return 1 if above > 0 else -1
+    return (a.order[tile] < b.order[tile]) - (b.order[tile] < a.order[tile])
 
 
 def _one_label_per_line(labeled: list[tuple]) -> list[tuple]:
@@ -4414,7 +4444,14 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             if who is None:
                 who = next((e.who for e in rk.events if e.kind == "morte" and abs(e.t - first.t) <= ICON_NEAR_S), None)
         else:
-            who = next((e.who for e in rk.events if e.kind == "kill" and abs(e.t - first.t) <= ICON_NEAR_S), None)
+            kill = next((e for e in rk.events if e.kind == "kill" and abs(e.t - first.t) <= ICON_NEAR_S), None)
+            who = None if kill is None else kill.who
+            # (0.17.48) a kill que daria o nome está no feed, e o feed a mostra depois da 1ª morte nossa: o feed é
+            # escrito na ordem em que as coisas acontecem, então a morte deles que os ícones viram antes não é essa
+            # (FaZe 5/3 Bank round 9: a morte do GMZ em 2157,0 em 3 telas e a kill do Hotancold em 2158,0, os ícones
+            # davam uma morte deles em 2156,5; DZ 12/14 Clubhouse round 8)
+            if kill is not None and feed is not None and _came_first(feed, kill):
+                continue
         if who is None:
             continue
         rk.icon_opening = (OPENING_NAMES.get(who, who), kind)
