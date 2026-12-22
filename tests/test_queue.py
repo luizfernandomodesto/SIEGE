@@ -821,9 +821,16 @@ def test_wide_line_below_the_maps_does_not_push_the_copy_buttons(tmp_path, monke
                 source=VideoSource(path=tmp_path / "x.mp4", title="vs SR - 8/31", date="2026-08-31"), maps=maps,
                 out_dir=tmp_path / "out", checks=[], kills_note=kills_note, answers_error=answers_error)
             # (na largura mínima, com o "*" e o botão da Homepage, eles descem para a linha de baixo)
-            box = _result_box(app, root, result, width=1000)
+            box = _result_box(app, root, result, width=1020)
             frames = _copy_frames(gui, box)
             assert len(frames) == 2
+            if kills_note:
+                # (com o botão da Homepage, a linha do mapa passou da largura em que o aviso quebra: aqui ele quebra
+                # quase no fim do quadro, para continuar mais largo que ela)
+                for w in box.grid_slaves():
+                    if w.winfo_class() == "TLabel" and str(w.cget("text")).endswith(long_note):
+                        w.configure(wraplength=box.winfo_width() - 10)
+                _pump(root, lambda: (box.winfo_width(), box.winfo_reqwidth(), frames[0].winfo_x()))
             copy_col = int(frames[0].grid_info()["column"])
             assert copy_col > 1 and all(int(f.grid_info()["row"]) in (0, 2) for f in frames)   # na frente do mapa
             # o fim da última coluna dos mapas: o widget que mais avança antes da coluna dos botões
