@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 from .banner import Reading
-from .caixapreta import FILE as BOX_FILE, KEY as BOX_KEY
+from .caixapreta import KEY as BOX_KEY, box_path
 from .rounds import Detection, MatchMap, ScoreObs, build_rounds
 
 FILE = "leituras.json.gz"
@@ -130,14 +130,14 @@ def save(out_dir: Path, data: dict) -> Path:
         box.store(Path(out_dir))       # nunca levanta: sem espaço ou com o arquivo aberto, só o aviso no registro
     else:
         try:
-            (Path(out_dir) / BOX_FILE).unlink(missing_ok=True)
+            box_path(out_dir).unlink(missing_ok=True)
         except OSError:
             pass
     return path
 
 
 def load_black_box(path: Path):
-    """O caixa_preta.zip (o arquivo ou a pasta dele): ``caixapreta.Box``, com ``frames("feed" | "quadro" | "geral",
+    """A caixa-preta (o arquivo ou a pasta da live, ``caixapreta.box_path``): ``caixapreta.Box``, com ``frames("feed" | "quadro" | "geral",
     lo, hi)``, ``cut`` (a parte de cima de cada tela) e ``cards`` (o card da morte); None se não há."""
     from .caixapreta import load as load_box
 

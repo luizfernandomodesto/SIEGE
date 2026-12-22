@@ -43,6 +43,7 @@ FILE = "caixa_preta.zip"
 KEY = "caixa_preta"               # em ``ScanStats.readings``, até ``readings.save``
 INDEX = "indice.json"
 FORMAT = 1
+FOLDER = "caixa_preta"            # numa fila com subpastas, a caixa-preta de cada live fica aqui, fora delas (``box_path``)
 
 # ---- o mosaico (feed.mkv)
 REGION = (0.22, 0.99, 0.0, 0.40)  # de cada tela (frações x0, x1, y0, y1): a barra de cima e o kill feed (killfeed.ROI)
@@ -576,11 +577,13 @@ class Recorder:
                            for name, s in self.streams.items()}}
 
     def store(self, out_dir: Path) -> Path | None:
-        """Põe o ``caixa_preta.zip`` na pasta da live (sem comprimir: o H.264 já é comprimido). Nunca levanta."""
-        path = Path(out_dir) / FILE
-        part = Path(out_dir) / (FILE + ".parte")
+        """Guarda a caixa-preta da live de ``out_dir`` (``box_path``; sem comprimir: o H.264 já é comprimido). Nunca
+        levanta."""
+        path = box_path(out_dir)
+        part = path.with_name(path.name + ".parte")
         try:
             try:
+                path.parent.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as z:
                     z.writestr(zipfile.ZipInfo(INDEX), json.dumps(self.index(), ensure_ascii=False,
                                                                   separators=(",", ":")),
@@ -729,9 +732,22 @@ class Box:
         return out
 
 
+def box_path(out_dir: Path) -> Path:
+    """Onde fica a caixa-preta da live da pasta ``out_dir``: ``caixa_preta.zip`` dentro dela ou, se ela está numa
+    subpasta de conjunto (``junho/junho_parte_2/<vídeo>``), ``junho/caixa_preta/<vídeo>.zip``.
+
+    O analista manda as subpastas (4 lives, uns 110 MB): com os ~20 MB por live da caixa-preta dentro, cada uma iria
+    para quase 200 MB. Fora delas, ele só manda a da live em que faltou alguma coisa."""
+    from .parts import without_part_folders
+
+    out_dir = Path(out_dir)
+    plain = without_part_folders(out_dir)
+    return out_dir / FILE if plain == out_dir else plain.parent / FOLDER / f"{plain.name}.zip"
+
+
 def load(path: Path) -> Box | None:
-    """O ``caixa_preta.zip`` (o arquivo ou a pasta dele); None se não há."""
+    """A caixa-preta: o arquivo ou a pasta da live (``box_path``); None se não há."""
     path = Path(path)
     if path.is_dir():
-        path = path / FILE
+        path = path / FILE if (path / FILE).exists() else box_path(path)
     return Box(path) if path.exists() else None

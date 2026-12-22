@@ -363,3 +363,20 @@ def test_analysis_that_breaks_leaves_nothing_behind(monkeypatch, tmp_path):
              log=lambda *_: None)
     assert made[0].streams and not made[0]._thread.is_alive()
     assert not list(tmp_path.glob(cx.PREFIX + "*"))
+
+
+def test_in_a_set_with_parts_the_box_stays_out_of_the_folder_that_is_sent(tmp_path):
+    """O zip da subpasta (4 lives) não leva a caixa-preta: ela fica em <conjunto>/caixa_preta/<vídeo>.zip."""
+    live = tmp_path / "junho" / "junho_parte_2" / "SSG 6 16"
+    live.mkdir(parents=True)
+    assert cx.box_path(live) == tmp_path / "junho" / "caixa_preta" / "SSG 6 16.zip"
+    assert cx.box_path(tmp_path / "SSG 6 16") == tmp_path / "SSG 6 16" / cx.FILE
+    box, frame = _recorder(), _frame()
+    for t in np.arange(80.0, 84.0, 0.5):
+        box.look(float(t), frame, _boxes(frame), [_feed(i, [(80.0, 9, t)]) for i in range(5)])
+    data = {cx.KEY: box if box.finish() else None}
+    readings.save(live, data)
+    assert [p.name for p in live.iterdir()] == [readings.FILE]
+    assert readings.load_black_box(live) is not None
+    readings.save(live, {})                             # analisada de novo sem ela: a velha não fica
+    assert readings.load_black_box(live) is None
