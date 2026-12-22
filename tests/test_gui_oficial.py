@@ -79,15 +79,15 @@ def show_video(app, folder):
     return result
 
 
+def buttons(widget, text) -> list:
+    """Os botões com este texto dentro de ``widget``, na ordem em que foram criados."""
+    own = [widget] if widget.winfo_class() == "TButton" and widget.cget("text") == text else []
+    return own + [found for child in widget.winfo_children() for found in buttons(child, text)]
+
+
 def button(widget, text):
-    """O botão com este texto dentro de ``widget``."""
-    for child in widget.winfo_children():
-        if child.winfo_class() == "TButton" and child.cget("text") == text:
-            return child
-        found = button(child, text)
-        if found is not None:
-            return found
-    return None
+    """O primeiro deles."""
+    return next(iter(buttons(widget, text)), None)
 
 
 def off(widget) -> bool:
@@ -580,7 +580,7 @@ def test_the_homepage_button_only_touches_the_homepage(app, monkeypatch, tmp_pat
     script = FakeScript(known_team(), spare=30)
     script.home = homepage(HIS)
     connect(monkeypatch, script)
-    button(app.results, gui_oficial.HOME_TEXT).invoke()
+    button(app.results, gui_oficial.HOME_ALL_TEXT).invoke()
     pump(app)
     [window] = app.oficial.windows.values()
     assert window.win.title() == "Enviar para a Homepage"
@@ -597,6 +597,32 @@ def test_the_homepage_button_only_touches_the_homepage(app, monkeypatch, tmp_pat
     button(app.results, gui_oficial.SEND_TEXT).invoke()
     pump(app)
     assert len(app.oficial.windows) == 2 and script.log[2:] == ["ler", "gravar"]
+
+
+def test_each_map_has_its_own_homepage_button(app, monkeypatch, tmp_path):
+    """Nem sempre ele quer todos os mapas do vídeo na Homepage."""
+    show_video(app, tmp_path / "vs SR - 3-5")
+    script = FakeScript(known_team())
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    ours = buttons(app.results, gui_oficial.HOME_TEXT)
+    assert len(ours) == 2 and not any(off(b) for b in ours)
+    ours[1].invoke()                                          # só o 2º mapa
+    assert all(off(b) for b in ours)
+    pump(app)
+    [window] = app.oficial.windows.values()
+    assert ": Mapa 2 (Border)" in labels(window.win) and "Bank" not in text_of(window)
+    rows = script.home["linhas"]
+    assert [r[3] for r in rows] == ["Kafe", "Border"] and script.fresh == [[8]]
+    ours[0].invoke()                                          # depois, o outro: na linha seguinte
+    pump(app)
+    assert [r[3] for r in rows] == ["Kafe", "Border", "Bank"] and len(app.oficial.windows) == 2
+    # com um mapa só, o botão dele basta
+    result = video_result(tmp_path / "vs 5F - 3-6", maps=((WLS, "Bank"),))
+    app.rows[0].result = result
+    app.show_result(app.rows[0], result)
+    app.root.update()
+    assert not buttons(app.results, gui_oficial.HOME_ALL_TEXT) and len(buttons(app.results, gui_oficial.HOME_TEXT)) == 1
 
 
 def test_homepage_differences_are_marked_like_the_others(app, monkeypatch, tmp_path):
@@ -638,4 +664,43 @@ def test_a_folder_to_the_homepage_and_an_old_script(app, monkeypatch, tmp_path):
     script.home = homepage(HIS)                               # atualizou o código e tentou de novo
     window.again_button.invoke()
     pump(app)
-    assert not window.trouble.cget("text") and len(script.home["linhas"]) == 3
+    assert not window.trouble.cget("text") and script.log[-1] == "ler_homepage" and len(script.home["linhas"]) == 1
+
+
+def test_a_folder_to_the_homepage_waits_for_his_choice(app, monkeypatch, tmp_path):
+    """Numa pasta, nada vai para a Homepage sem ele marcar o mapa."""
+    root = tmp_path / "conjunto"
+    for n in range(10, 22, 2):                                # (com 5 vídeos ou mais, também sem a pergunta de antes)
+        video_result(root / f"vs SR - 3-{n}", date=f"2027-03-{n}", video_id=f"videodia_{n}")
+    video_result(root / "vs ACME - 3-25", "vs ACME - 3/25", "2027-03-25", ((WLS, "Labs"),), "videodaacme")
+    script = FakeScript(known_team())
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(root))
+    monkeypatch.setattr(gui_oficial.messagebox, "askyesno", lambda *a, **kw: pytest.fail("não é para perguntar"))
+    button(app.root, gui_oficial.HOME_FOLDER_TEXT).invoke()
+    pump(app)
+    [window] = app.oficial.windows.values()
+    assert script.log == ["ler_homepage"] and len(window.yes) == 13 and off(window.confirm_button)
+    said = window.head.cget("text")
+    assert "12 mapas para você escolher: só vão para a Homepage os que você marcar." in said
+    assert "1 mapa espera a sua confirmação." in said and "Marque os que vão para a Homepage" in text_of(window)
+    assert window.choose_button.cget("text") == "Marcar os sem dúvida"
+    window.choose_button.invoke()                             # o do time novo ele marca à mão
+    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (12)"
+    assert window.choose_button.cget("text") == "Desmarcar todos"
+    window.choose_button.invoke()
+    assert off(window.confirm_button)
+    for i in (1, 4):
+        window.yes[i].set(True)
+    window._show_yes()
+    window.confirm_button.invoke()
+    pump(app)
+    rows = script.home["linhas"]
+    assert [(r[0], r[3]) for r in rows[1:]] == [("2027-03-10", "Border"), ("2027-03-14", "Bank")]
+    assert len(window.yes) == 11 and "10 mapas para você escolher" in window.head.cget("text")
+    window.yes[0].set(True)                                   # mudou de ideia: mais um, depois
+    window._show_yes()
+    window.confirm_button.invoke()
+    pump(app)
+    assert (rows[-1][0], rows[-1][3], len(rows)) == ("2027-03-10", "Bank", 4)

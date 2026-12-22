@@ -1342,8 +1342,12 @@ class App:
                         spaced(mark, (16, 0), (6, 0), row=r, column=column)
                     else:
                         mark.grid(row=r, column=column)
-            # na frente do mapa, os botões de copiar as colunas dele
+            # na frente do mapa, os botões de copiar as colunas dele e o de enviar só ele para a Homepage
             copy_frames.append((self._copy_buttons(box, match, result.source, video_kills), r))
+            if match.rounds:
+                self.oficial.button(copy_frames[-1][0], gui_oficial.HOME_TEXT,
+                                    lambda m=match: self.oficial.send_result(row.id, result, gui_oficial.TO_HOME, m)).pack(
+                                        side="left", padx=(6, 0))
         if copy_frames:
             self._place_copy_buttons(box, copy_frames, copy_col, spacing)
         # linha logo abaixo dos mapas (sem mapa, abaixo do aviso de nenhum round: na mesma linha, os
@@ -1359,10 +1363,11 @@ class App:
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(0, 8))
             self.oficial.button(buttons, gui_oficial.SEND_TEXT,
                                 lambda: self.oficial.send_result(row.id, result)).pack(side="left", padx=(0, 8))
-            self.oficial.button(buttons, gui_oficial.HOME_TEXT,
-                                lambda: self.oficial.send_result(row.id, result, gui_oficial.TO_HOME)).pack(
-                                    side="left", padx=(0, 8))
-        ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
+            if sum(bool(m.rounds) for m in result.maps) > 1:          # (um mapa só já tem o botão dele)
+                self.oficial.button(buttons, gui_oficial.HOME_ALL_TEXT,
+                                    lambda: self.oficial.send_result(row.id, result, gui_oficial.TO_HOME)).pack(
+                                        side="left", padx=(0, 8))
+        ttk.Button(buttons, text="Abrir relatório",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
         kills_note = getattr(result, "kills_note", None)

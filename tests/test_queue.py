@@ -626,7 +626,7 @@ def test_missing_answer_key_is_shown_and_rechecked(tmp_path, monkeypatch):
         # na frente do mapa, os 4 botões de copiar (com kills lidos); e o aviso de por que faltou algum
         assert {"Copiar OPK/OPD", "Copiar W/L", "Copiar data", "Copiar Killfeed / objetivos"} <= set(texts)
         assert "Kills: kills não lidos no mapa 2 (teste)" in texts
-        assert {"Abrir planilha", "Abrir relatório (imagens e placar)", "Abrir pasta"} <= set(texts)
+        assert {"Abrir planilha", "Abrir relatório", "Abrir pasta"} <= set(texts)
         assert not any(t.startswith(("Copiar tudo", "Copiar kills", "Copiar Nome")) or t == "Copiar" for t in texts)
         from r6rounds.report import killfeed_tsv
 

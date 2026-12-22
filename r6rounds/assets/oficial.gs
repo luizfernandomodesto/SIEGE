@@ -315,18 +315,23 @@ function conferirNovas_(p, novas, celulas) {
 
 /**
  * Tudo o que as linhas novas copiam, lido ANTES da última conferência da planilha: depois dela só se grava. O modelo é
- * a última linha com os 12 ícones que o filtro não esteja escondendo (o Google não copia linha escondida).
+ * a última linha com os 12 ícones, o link e as caixinhas que o filtro não esteja escondendo (o Google não copia linha
+ * escondida); sem nenhuma assim, a última com os 12 ícones: a linha começada à mão pode não ter o resto.
  */
 function lerModelo_(p, novas, celulas) {
   const topo = p.linhaDosTitulos + 1;
   const largura = p.colunas - p.primeiraColuna + 1;
   const formulas = p.aba.getRange(topo, 1, p.aba.getMaxRows() - topo + 1, p.colunas).getFormulas();
   const comIcones = formulas.map((f, i) => i + topo).filter((n) => p.icones.every((c) => formulas[n - topo][c - 1]));
+  const depois = p.aba.getRange(topo, p.link, formulas.length, p.colunas - p.link + 1);
+  const [valores, regras] = [depois.getValues(), depois.getDataValidations()];
+  const inteira = (n) => String(valores[n - topo][0]).trim() !== '' && regras[n - topo].some(ehCaixinha_);
+  const procura = comIcones.filter((n) => !inteira(n)).concat(comIcones.filter(inteira));
   const filtrada = comIcones.length && p.aba.getFilter();
   const fim = Date.now() + PROCURA_MS;
   p.modelo = 0;
-  while (comIcones.length && !p.modelo && Date.now() < fim) {
-    const linha = comIcones.pop();
+  while (procura.length && !p.modelo && Date.now() < fim) {
+    const linha = procura.pop();
     if (!filtrada || !p.aba.isRowHiddenByFilter(linha)) p.modelo = linha;
   }
   p.escondido = !!filtrada && !p.modelo;
@@ -335,18 +340,21 @@ function lerModelo_(p, novas, celulas) {
     p.regras = area.getDataValidations();
     p.formulas = novas.map((n) => formulas[n - topo]);
   }
-  p.semIcone = [];
+  // A linha que ele começou à mão (só o dia e o time, por exemplo) pode não ter as fórmulas dos ícones, e a coluna do
+  // nome do ban fica escondida: sem o ícone, não se vê o ban. Cada ban gravado nela ganha a fórmula ao lado, se a célula
+  // estiver vazia (``conferirPlanilha_``).
+  p.semIcone = celulas.filter((c) => p.icones.includes(c.coluna + 1) && !novas.includes(c.linha)
+    && !formulas[c.linha - topo][c.coluna]).map((c) => ({ linha: c.linha, coluna: c.coluna + 1 }));
+  p.caixinhas = [];
   if (!p.modelo) return;
   p.caixinhas = p.aba.getRange(p.modelo, p.primeiraColuna, 1, largura).getDataValidations()[0]
-    .map((regra, j) => (regra && String(regra.getCriteriaType()) === 'CHECKBOX' ? p.primeiraColuna + j : 0))
-    .filter((c) => c);
+    .map((regra, j) => (ehCaixinha_(regra) ? p.primeiraColuna + j : 0)).filter((c) => c);
   p.altura = p.aba.getRowHeight(p.modelo);
   p.linkModelo = p.aba.getRange(p.modelo, p.link).getRichTextValue();
-  // A linha que ele começou à mão (só o dia e o time, por exemplo) pode não ter as fórmulas dos ícones, e a coluna do
-  // nome do ban fica escondida: sem o ícone, não se vê o ban. Cada ban gravado nela ganha a fórmula ao lado.
-  p.semIcone = celulas.filter((c) => p.icones.includes(c.coluna + 1) && !novas.includes(c.linha)
-    && !formulas[c.linha - topo][c.coluna]).map((c) => [c.linha, c.coluna + 1])
-    .filter(([linha, coluna]) => p.aba.getRange(linha, coluna).getValue() === '');
+}
+
+function ehCaixinha_(regra) {
+  return !!regra && String(regra.getCriteriaType()) === 'CHECKBOX';
 }
 
 /** Deixa as linhas novas como o modelo: o formato, as caixinhas (desmarcadas), a altura e as fórmulas dos ícones. */
@@ -366,7 +374,8 @@ function prepararNovas_(p, novas) {
 }
 
 function porIcones_(p) {
-  for (const [linha, coluna] of p.semIcone) {
+  if (!p.modelo) return;
+  for (const { linha, coluna } of p.semIcone) {
     p.aba.getRange(p.modelo, coluna).copyTo(p.aba.getRange(linha, coluna), SpreadsheetApp.CopyPasteType.PASTE_FORMULA,
       false);
   }
@@ -391,15 +400,19 @@ function limparNovas_(p, novas) {
   });
 }
 
-/** O que dizer dos ícones que não chegaram às linhas novas ("" se estão lá). Um erro aqui não desfaz nada. */
+/** O que dizer dos ícones e das caixinhas que não chegaram às linhas ("" se estão lá). Um erro aqui não desfaz nada. */
 function avisoDosIcones_(p, novas) {
-  if (!novas.length || !(p.modelo || p.escondido)) return '';
-  if (p.modelo) {
-    const formulas = p.aba.getRange(novas[0], 1, novas.length, p.colunas).getFormulas();
-    if (formulas.every((linha) => p.icones.every((c) => linha[c - 1]))) return '';
+  const copie = ': tire o filtro e copie da linha de cima';
+  if (!p.modelo) {
+    if (!p.escondido || !(novas.length || p.semIcone.length)) return '';
+    return 'as linhas da Homepage ficaram sem os ícones dos bans' + (novas.length ? ' e as novas, sem as caixinhas' : '')
+      + ' (a tabela está filtrada?)' + copie;
   }
-  return 'as linhas novas da Homepage entraram sem os ícones dos bans e sem as caixinhas (a tabela está filtrada?): tire o '
-    + 'filtro e copie da linha de cima';
+  if (!novas.length) return '';
+  const formulas = p.aba.getRange(novas[0], 1, novas.length, p.colunas).getFormulas();
+  const faltam = [formulas.every((linha) => p.icones.every((c) => linha[c - 1])) ? '' : 'sem os ícones dos bans',
+    p.caixinhas.length ? '' : 'sem as caixinhas'].filter((f) => f);
+  return faltam.length ? 'as linhas novas da Homepage entraram ' + faltam.join(' e ') + copie : '';
 }
 
 /**
@@ -424,8 +437,10 @@ function estenderFiltro_(p, novas) {
       (j) => p.titulos[coluna + j - 1].replace(/\s+/g, ' ').trim() || coluna + j).join(', ') + ': escolha de novo' : '';
   };
   let escolhas = [];
+  let tirando = false;
   try {
     escolhas = Array.from({ length: largura }, (_, j) => filtro.getColumnFilterCriteria(coluna + j));
+    tirando = true;
     filtro.remove();
     return refazer(ultima);
   } catch (erro) {
@@ -435,7 +450,11 @@ function estenderFiltro_(p, novas) {
       if (meio && meio.getRange().getLastRow() !== ate) meio.remove();
       if (!p.aba.getFilter()) perdeu = refazer(ate);
     });
-    return p.aba.getFilter() ? [aviso, perdeu].filter((a) => a).join('; ')
+    let ficou = !tirando;
+    if (!tentar_(() => { ficou = !!p.aba.getFilter(); }) && tirando) {
+      return 'o filtro da Homepage pode ter saído: confira e, se preciso, crie de novo em Dados > Criar um filtro';
+    }
+    return ficou ? [aviso, perdeu].filter((a) => a).join('; ')
       : 'o filtro da Homepage saiu e não consegui pôr de volta: crie de novo em Dados > Criar um filtro';
   }
 }
@@ -483,15 +502,16 @@ function gravar_(pedido, abrir) {
   } catch (erro) {
     const resposta = desfazer_(p, celulas, erro);
     if (p.homepage) {
-      p.semIcone.forEach(([linha, coluna]) => tentar_(() => p.aba.getRange(linha, coluna).clearContent()));
+      if (p.modelo) p.semIcone.forEach((c) => tentar_(() => p.aba.getRange(c.linha, c.coluna).clearContent()));
       tentar_(() => SpreadsheetApp.flush());
       limparNovas_(p, novas);
     }
     throw resposta;
   }
   const feito = { ok: true, gravadas: celulas.length, nao_conferidas: naoConferidas };
-  if (p.homepage && novas.length) {        // (já está tudo gravado: daqui em diante nada pode virar erro)
-    const avisos = ['não consegui ver se o filtro da Homepage chega até a linha ' + novas[novas.length - 1], ''];
+  if (p.homepage) {                        // (já está tudo gravado: daqui em diante nada pode virar erro)
+    const avisos = [novas.length ? 'não consegui ver se o filtro da Homepage chega até a linha ' + novas[novas.length - 1]
+      : '', ''];
     tentar_(() => { avisos[0] = estenderFiltro_(p, novas); });
     tentar_(() => { avisos[1] = avisoDosIcones_(p, novas); });
     feito.aviso = avisos.filter((a) => a).join('; ');
@@ -574,7 +594,7 @@ function conferirPlanilha_(p, celulas, conferir, novas) {
   // (uma área só, com as linhas novas inteiras: o que alguém digitar é visto na mesma leitura)
   const pontas = novas.length ? [{ linha: novas[0], coluna: p.primeiraColuna },
     { linha: novas[novas.length - 1], coluna: p.colunas }] : [];
-  const area = area_(p, celulas.concat(conferir, pontas));
+  const area = area_(p, celulas.concat(conferir, pontas, p.semIcone || []));
   const formulas = area.intervalo.getFormulas();
   let foraDaLista = [];                // (lista que não dá para ler, ex.: aba apagada: a planilha é que decide)
   tentar_(() => {
@@ -587,6 +607,7 @@ function conferirPlanilha_(p, celulas, conferir, novas) {
   p.valores = novas.map((n) => valores[n - area.linha].slice(p.primeiraColuna - area.coluna));
   novasVazias_(p, novas);
   const agora = (c) => valores[c.linha - area.linha][c.coluna - area.coluna];
+  p.semIcone = (p.semIcone || []).filter((c) => agora(c) === '');
   const lido = (c) => (c.ehLink ? enderecoDoLink_(ricos.get(c.linha), lido_(p, agora(c))) : lido_(p, agora(c)));
   const mudaram = celulas.concat(conferir).filter((c) => lido(c) !== c.antes);
   if (mudaram.length) {

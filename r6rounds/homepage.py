@@ -150,10 +150,9 @@ class Home:
         return Home(self.header, rows, self.first, self._formulas)
 
 
-def plan(home: Home, maps: list[MapOut], yes=(), hold=None) -> list[MapPlan]:
-    """O plano de cada mapa, na ordem de ``maps`` (as mesmas regras de ``oficial.plan``: do dia mais antigo para o mais
-    novo, primeiro os sem dúvida; ``yes`` são as posições dos que ele confirmou, e ``hold``, os que ele não marcou)."""
-    return _HomePlanner(home, list(maps), set(yes), hold).run()
+def plan(home: Home, maps: list[MapOut], yes=(), hold=None, around=()) -> list[MapPlan]:
+    """O plano de cada mapa, na ordem de ``maps``: as mesmas regras (e os mesmos argumentos) de ``oficial.plan``."""
+    return _HomePlanner(home, list(maps), set(yes), hold, around).run()
 
 
 # --------------------------------------------------------------------------
@@ -234,6 +233,7 @@ def _other_bans(line: Line, bans) -> bool:
 
 class _HomePlanner(_Planner):
     SAME_PLACE = "na mesma linha"
+    YES_LAST = True
 
     def _writable(self) -> set[int]:
         return set(self.sheet.columns.values())
@@ -251,14 +251,17 @@ class _HomePlanner(_Planner):
             return MapPlan(out, out.video if out.problem else label, None, "fora", notes=[why])
         bans = tuple(_ban(v) for v in out.bans) if out.bans else ("",) * 12
         notes: list[str] = []
-        line, kind, doubts = self._by_link(out, notes)
+        line, kind, doubts = self._by_link(out, bans, notes)
         known, soft = latest is not None, ""
         if line is None or not line.team:
-            team, known, soft = self._team(out, team, known)
+            team, known, soft = self._team(out, team, known, bans)
         if line is None:
+            odd = doubts
             line, kind, doubts = self._by_day(out, team, bans, notes)
             if line is None and kind == "fora":
                 return MapPlan(out, label, None, "fora", notes=[*notes, *doubts])
+            if line is None:
+                doubts = odd + doubts
         if soft and not (line and _same_bans(line, bans)):
             doubts.append(soft)
         if team and not known and not (line and line.team):
@@ -279,8 +282,9 @@ class _HomePlanner(_Planner):
             p.confirm = ""
         return p
 
-    def _by_link(self, out: MapOut, notes: list[str]) -> tuple[Line | None, str, list[str]]:
-        """A linha que já tem o link deste vídeo neste ponto: é ela, seja qual for o time ou o dia escritos."""
+    def _by_link(self, out: MapOut, bans, notes: list[str]) -> tuple[Line | None, str, list[str]]:
+        """A linha que já tem o link deste vídeo neste ponto: é ela, seja qual for o time ou o dia escritos. A de outro
+        mapa só com os bans deste; senão é um link colado na linha errada, e fica a dúvida para o mapa que for novo."""
         ours, key = start_of(out), canonical_map(out.map)
         found = [(min(abs(t - ours[1]) for v, t in line.links if v == ours[0]), line) for line in self.sheet.blocks
                  # (o link sem o tempo, t = 0, não diz qual dos mapas do vídeo é: só vale para a linha deste mapa)
@@ -291,19 +295,26 @@ class _HomePlanner(_Planner):
             return None, "", []
         _, line = min(found, key=lambda x: (x[1].key != key, x[0]))
         if line.key and line.key != key:
-            return line, "existente", [f"a linha {line.start} ({line.map}) tem o link deste mesmo ponto do vídeo, e o "
-                                       f"programa leu {self._map_name(out.map)[0]}: o nome do mapa está certo?"]
+            name = self._map_name(out.map)[0]
+            doubt = (f"a linha {line.start} ({line.map}) tem o link deste mesmo ponto do vídeo, e o programa leu {name}: "
+                     f"o nome do mapa está certo?")
+            if _same_bans(line, bans):
+                return line, "existente", [doubt]
+            return None, "", [f"{doubt} Se marcar, o {name} entra na linha dele"]
         if line.date and line.date.isoformat() != out.date:
             notes.append(f"o dia da Homepage é {_day_text(line.date)} e o do vídeo {_day_text(out.date)}: o link é o "
                          f"mesmo")
         return line, "existente", []
 
-    def _team(self, out: MapOut, team: str, known: bool) -> tuple[str, bool, str]:
+    def _team(self, out: MapOut, team: str, known: bool, bans) -> tuple[str, bool, str]:
         """(o time como a planilha escreve, se ela o conhece, a dúvida do nome)."""
         if known or not out.opponent:
             return team, known, ""
-        by_day = self._day_opponents(out).get(canonical_map(out.map))
-        if by_day:
+        key = canonical_map(out.map)
+        by_day = self._day_opponents(out).get(key)
+        there = [x for x in self.sheet.blocks if by_day and str(x.date) == out.date and x.key == key and _same(by_day, x.team)]
+        # (com outros bans em todas, é a partida de outro time, no mesmo dia e no mesmo mapa)
+        if by_day and not (there and all(_other_bans(x, bans) for x in there)):
             return by_day, True, (f'o adversário do título ("{out.opponent}") não é o da planilha ("{by_day}"): casou '
                                   f"pelo dia e pelo mapa")
         alike = self._alike(out)
@@ -337,7 +348,9 @@ class _HomePlanner(_Planner):
                 and not any(x.bans) and not x.result and not self._elsewhere(x, out, bans)
                 and not self._opens_far(x, out)]
         if bare:
-            return bare[0], "reservado", []
+            line = min(bare, key=lambda x: self._from_other_video(x, out))
+            return line, "reservado", [f"a linha {line.start} está começada com o link de outro vídeo: é deste mapa?"] \
+                if self._from_other_video(line, out) else []
         dateless = [x for x in self.sheet.blocks if x.key == key and not x.date and _same(team, x.team)
                     and not _other_bans(x, bans) and not self._elsewhere(x, out, bans)]
         if dateless:
@@ -364,11 +377,18 @@ class _HomePlanner(_Planner):
         ours = start_of(out)
         return bool(ours) and any(v == ours[0] for v, _ in line.links)
 
+    def _from_other_video(self, line: Line, out: MapOut) -> bool:
+        return bool(line.links) and not self._from_this_video(line, out)
+
     def _opens_far(self, line: Line, out: MapOut) -> bool:
-        """O link da linha, ainda sem o mapa, abre outro mapa deste vídeo?"""
+        """O link da linha, ainda sem o mapa, abre outro mapa deste vídeo, ou outro vídeo deste envio que não tem este
+        mapa (a scrim em duas partes)?"""
         ours = start_of(out)
         times = [t for v, t in line.links if ours and v == ours[0]]
-        return bool(times) and all(t and abs(t - ours[1]) > WRONG_LINK_S for t in times)
+        if times:
+            return all(t and abs(t - ours[1]) > WRONG_LINK_S for t in times)
+        maps = {canonical_map(m.map) for m in self.maps if (x := start_of(m)) and any(x[0] == v for v, _ in line.links)}
+        return bool(maps) and canonical_map(out.map) not in maps
 
     def _stray(self, row: int) -> int:
         """A última linha com alguma coisa solta entre o último mapa e a linha nova (0 = nenhuma)."""
@@ -416,6 +436,10 @@ class _HomePlanner(_Planner):
         if _other_bans(line, bans) and (score and line.result not in ("", score)
                                         or line.links and not self._from_this_video(line, out)):
             return None, "novo", [f"a linha {line.start} já é deste dia, mapa e time, com outros bans: é outra partida?"]
+        if (self._from_other_video(line, out) and _bans_agree(line.bans, bans)[1] < BANS_OTHER
+                and not (score and line.result == score)):
+            return line, "existente", [f"a linha {line.start} tem o link de outro vídeo, e ainda não tem os bans para "
+                                       f"comparar: é a mesma partida?"]
         return line, "existente", []
 
     # ---------------------------------------------------------------- as células

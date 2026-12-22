@@ -1177,8 +1177,9 @@ Esse token só consegue *ler* este repositório; fica guardado em
    (Ctrl+V). Os dois dos kills só aparecem com "Ler kills e mortes"; botão apagado =
    nada para copiar naquele mapa (passe o mouse para ver o porquê). Se a janela for
    estreita para eles caberem na frente do mapa, descem para a linha de baixo dele.
-   Embaixo dos mapas: **Abrir planilha**, **Enviar para a oficial** e **Enviar para a
-   Homepage** (veja "Enviar para a planilha oficial" abaixo), **Abrir relatório** e
+   Ao lado deles, **Enviar para a Homepage** manda só aquele mapa. Embaixo dos mapas:
+   **Abrir planilha**, **Enviar para a oficial** e **Enviar todos para a Homepage**
+   (veja "Enviar para a planilha oficial" abaixo), **Abrir relatório** e
    **Abrir pasta**.
 4. **Abrir relatório** mostra a imagem do banner de cada round, o placar e o
    link para aquele momento do vídeo.
@@ -1217,12 +1218,20 @@ do caminho, ele lê a planilha de novo. O que foi gravado fica no `enviado_ofici
 
 ### O outro botão: a Homepage (desde a 0.17.51)
 
-**Enviar para a Homepage**, em cada vídeo pronto, e **Enviar uma pasta para a Homepage** só mexem na aba
-"(Scrim) Homepage", e o **Enviar para a oficial** só mexe na "Dados das Taticas". Cada mapa vira uma linha:
+Estes botões só mexem na aba "(Scrim) Homepage", e o **Enviar para a oficial** só mexe na "Dados das
+Taticas". Você escolhe os mapas que vão:
+
+- **Enviar para a Homepage**, na linha de cada mapa: vai só aquele mapa.
+- **Enviar todos para a Homepage**, embaixo dos mapas do vídeo: vão todos os do vídeo.
+- **Enviar uma pasta para a Homepage**: a janela mostra os mapas da pasta e a linha em que cada um entra, e
+  nada vai antes de você marcar os que quer e clicar em **Enviar os mapas marcados**. "Marcar os sem dúvida"
+  marca de uma vez os que não têm pergunta.
+
+Cada mapa vira uma linha:
 
 - **Mapa que ainda não está lá** entra na primeira linha livre depois da última preenchida: data, time,
   mapa, ATK e DEF ("3x3"), os 12 bans, RESULT ("7x5") e o "Link" do vídeo no começo do mapa. A linha
-  nova ganha também as fórmulas dos ícones dos bans, copiadas da última linha que tem todas.
+  nova ganha também o formato, as caixinhas e as fórmulas dos ícones dos bans da última linha completa.
 - **Mapa que já está lá** (pelo link; ou pela data, time e mapa) só ganha o que estiver vazio na linha dele.
   O que tem outra coisa aparece na lista, em **Placar**, **Bans** e **Link do mapa**, e só troca o que você
   marcar.
@@ -1232,6 +1241,7 @@ do caminho, ele lê a planilha de novo. O que foi gravado fica no `enviado_ofici
 - **O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você.** A linha nova ganha as caixinhas desmarcadas.
 - **Time que nunca apareceu na Homepage, ou dúvida sobre a linha**: nada do mapa é gravado antes de você marcar
   "Enviar este mapa". Vídeo sem data e mapa sem nome não vão: a janela diz o motivo.
+- **O que você apagar da planilha não volta sozinho** quando você confirma outro mapa na mesma janela.
 
 O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo. **Quem ligou o programa à planilha antes
 da 0.17.51 precisa atualizar o código uma vez**: no ⚙, clique em **Copiar o código** e em **Abrir o Google

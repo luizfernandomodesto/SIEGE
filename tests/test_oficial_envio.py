@@ -487,10 +487,11 @@ def test_closing_the_program_stops_between_two_writes(tmp_path):
 
 # ------------------------------------------------------------------ os mapas da janela e de uma pasta
 
-def video_result(folder, title="vs SR - 3/5", date="2027-03-05", maps=((WLS, "Bank"), (WLS[::-1], "Border"))):
+def video_result(folder, title="vs SR - 3/5", date="2027-03-05", maps=((WLS, "Bank"), (WLS[::-1], "Border")),
+                 video_id="abcdefghijk"):
     """Um vídeo analisado, como o da janela, com a planilha.xlsx dele na pasta."""
     maps = _maps(*maps)
-    source = VideoSource(path=folder / "v.mp4", title=title, date=date, video_id="abcdefghijk")
+    source = VideoSource(path=folder / "v.mp4", title=title, date=date, video_id=video_id)
     folder.mkdir(parents=True)
     write_sheet(maps, folder / "planilha.xlsx", source)
     return JobResult(source, maps, folder)

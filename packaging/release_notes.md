@@ -1,6 +1,7 @@
 ## Novidades nesta versão
 
-- **Botão "Enviar para a Homepage".** É separado do "Enviar para a oficial" e só mexe na aba "(Scrim) Homepage". Está em cada vídeo pronto, e há o "Enviar uma pasta para a Homepage".
+- **Botão "Enviar para a Homepage" em cada mapa.** Vai só aquele mapa. É separado do "Enviar para a oficial" e só mexe na aba "(Scrim) Homepage".
+- "Enviar todos para a Homepage" manda todos os mapas do vídeo. "Enviar uma pasta para a Homepage" mostra a lista dos mapas, e só vão os que você marcar.
 - Cada mapa entra na primeira linha livre, do jeito que você escreve: data, time, mapa, ATK, DEF, os 12 bans, RESULT e o Link no começo do mapa. Os ícones dos bans aparecem na linha nova.
 - Mapa que já está lá só ganha o que estiver vazio. O que tem outra coisa aparece na lista, e só troca o que você marcar.
 - Ban que não deu para ler vai como "?", e a janela diz qual. Quem não baniu vai como "-".

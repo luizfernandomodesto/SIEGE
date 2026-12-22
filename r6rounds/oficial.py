@@ -30,6 +30,7 @@ from .answers import (KILL_PLAYERS, AnswerKey, _parse_date, _plain, _same_team, 
 
 TAB = "Dados das Taticas"
 BLOCK = 12                   # linhas (rounds) por mapa
+CHOOSE = "ele ainda não escolheu"       # o mapa que espera só por isso, sem nenhuma dúvida
 PLAYERS = tuple(KILL_PLAYERS)          # Atom, GMZ, Hotancold, Spiritz, Kason
 # Os mapas da lista da coluna Map, como a planilha escreve (o resto do programa diz "Clubhouse" e
 # "Nighthaven Labs"). Mapa fora dela só com a confirmação dele.
@@ -272,6 +273,7 @@ class MapPlan:
     clashes: list[Clash] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     confirm: str = ""                        # o motivo da dúvida: só grava se ele disser sim
+    agreed: str = ""                         # a dúvida a que ele já disse sim
 
 
 def titles(cells) -> dict[int, str]:
@@ -605,7 +607,7 @@ class Sheet:
 # Qual bloco é o do mapa
 # --------------------------------------------------------------------------
 
-def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None) -> list[MapPlan]:
+def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None, around=()) -> list[MapPlan]:
     """O plano de cada mapa, na ordem de ``maps``.
 
     Os mapas são planejados do dia mais antigo para o mais novo, cada um sobre a planilha já com os
@@ -617,22 +619,28 @@ def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None) -> list[MapPlan]:
     chame ``plan`` com os MESMOS mapas e com ``yes``: o mapa confirmado sai sem ``confirm``, no lugar certo
     (o que já foi gravado não aparece mais em ``fills``). ``hold``: os que esperavam e ele não marcou (posição -> a
     dúvida que ele leu). Continuam esperando mesmo que a dúvida tenha sumido (o time novo que outro sim já gravou).
+    Com ``CHOOSE`` no lugar da dúvida, o mapa só espera ele escolher.
+
+    ``around``: as posições dos mapas do mesmo vídeo que ele não mandou enviar. Só ajudam a achar o lugar dos
+    outros (o mesmo mapa duas vezes no vídeo), e não saem na lista.
 
     Gravar primeiro os ``fills`` e depois as sobreposições marcadas: o ``before`` delas já conta com os
     ``fills``. ``SheetProblem`` se nenhum mapa coube na planilha; se só alguns não couberam, eles saem
     como "fora"."""
-    return _Planner(sheet, list(maps), set(yes), hold).run()
+    return _Planner(sheet, list(maps), set(yes), hold, around).run()
 
 
 class _Planner:
     SAME_PLACE = "no mesmo bloco"
+    YES_LAST = False                     # os confirmados só pegam lugar depois dos mapas sem dúvida, como ele viu
 
-    def __init__(self, sheet: Sheet, maps: list[MapOut], yes: set[int], hold: dict[int, str] | None = None):
+    def __init__(self, sheet: Sheet, maps: list[MapOut], yes: set[int], hold: dict[int, str] | None = None, around=()):
         self.original = sheet
         self.sheet = sheet                               # com o que já foi planejado
         self.maps = maps
         self.yes = yes
         self.hold = hold or {}
+        self.around = set(around)
         self.teams = self._sheet_teams()                 # como estava antes deste envio
         self.origin: dict[tuple[int, int], str] = {}     # célula preenchida agora -> o vídeo dela
         self.pending: dict[int, str] = {}                # bloco usado por um mapa ainda sem confirmação -> vídeo
@@ -644,12 +652,18 @@ class _Planner:
         order = sorted(range(len(self.maps)), key=lambda i: (self.maps[i].date is None, self.maps[i].date or ""))
         plans: dict[int, MapPlan] = {}
         waiting: dict[int, str] = {}
-        for i in order:
+        later = {i for i in self.yes if self._one(self.maps[i]).confirm} if self.YES_LAST else ()
+        for i in sorted(order, key=lambda i: i in later):
             p = self._one(self.maps[i])
+            if i in self.around:
+                if p.kind == "existente" and not p.confirm:
+                    self.used.setdefault(p.rows[0], []).append(p.out)
+                continue
             if p.confirm and i in self.yes:
                 p.notes.insert(0, f"confirmado por você: {p.confirm}")
-                p.confirm = ""
-            why = p.confirm or (self.hold.get(i, "") if p.fills or p.clashes else "")
+                p.agreed, p.confirm = p.confirm, ""
+            held = self.hold.get(i, "")
+            why = p.confirm or (held if p.fills or p.clashes and held != CHOOSE else "")
             if why and p.kind != "fora":
                 waiting[i] = why
             else:
@@ -657,16 +671,22 @@ class _Planner:
                 self._commit(p)
         for i, why in waiting.items():
             p = self._one(self.maps[i])
+            if why == CHOOSE and not (p.confirm or p.fills) and p.rows and p.rows[0] not in self.pending:
+                plans[i] = p                     # (o outro vídeo da partida, que ele escolheu, já preenche tudo)
+                self._commit(p)
+                continue
             if p.kind != "fora":
                 p.confirm = p.confirm or why
-                if p.rows and p.rows[0] in self.pending:
+                if p.confirm == CHOOSE and p.rows[0] in self.pending:
+                    p.notes.append(f'vai {self.SAME_PLACE} do vídeo "{self.pending[p.rows[0]]}": é a mesma partida')
+                elif p.rows and p.rows[0] in self.pending:
                     p.confirm += (f'; vai {self.SAME_PLACE} do vídeo "{self.pending[p.rows[0]]}", que também espera a '
                                   f"confirmação: confirme os dois")
             plans[i] = p
             self._commit(p, pending=True)
         if self.no_room and not any(p.rows for p in plans.values()):
             raise SheetProblem(self.no_room)
-        return [plans[i] for i in range(len(self.maps))]
+        return [plans[i] for i in range(len(self.maps)) if i not in self.around]
 
     def _commit(self, p: MapPlan, pending: bool = False) -> None:
         if p.rows is None:

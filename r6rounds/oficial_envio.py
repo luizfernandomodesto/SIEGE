@@ -24,16 +24,18 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import re
 import threading
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import homepage, oficial
-from .oficial import (Cell, Clash, MapOut, MapPlan, SheetProblem, _same_value, maps_from_folder, maps_from_result,
-                      titles)
+from .oficial import (CHOOSE, Cell, Clash, MapOut, MapPlan, SheetProblem, _same_value, maps_from_folder,
+                      maps_from_result, titles)
 from .oficial_rede import OficialError
 
 SENT_FILE = "enviado_oficial.csv"
+GONE = "o lugar deste mapa na planilha ficou vazio depois do envio: gravar de novo?"
 SENT_HEADER = ("quando", "linha", "mapa", "round", "coluna", "antes", "depois", "situação")
 WRITTEN = "gravado"
 NO_REPLY = "sem resposta do Google: pode ter sido gravado"
@@ -48,7 +50,7 @@ class Tab:
     """A aba que recebe o envio: como se lê a resposta do script, como se planeja e onde se anota."""
 
     read: object                             # a resposta de "ler" -> a planilha lida
-    plan: object                             # (planilha, mapas, confirmados, à espera) -> os planos
+    plan: object                             # ``oficial.plan``
     sent_file: str
     homepage: bool = False                   # uma linha por mapa (e não uma por round)
 
@@ -118,6 +120,11 @@ class MapState:
         return self.plan.confirm if self.plan is not None and not self.outside else ""
 
     @property
+    def choice(self) -> bool:
+        """O mapa não tem dúvida nenhuma: só espera ele escolher."""
+        return self.waiting == CHOOSE
+
+    @property
     def clashes(self) -> list[Clash]:
         """O que já estava preenchido com outra coisa (de mapa sem confirmação, ainda não é hora de perguntar)."""
         return self.plan.clashes if self.plan is not None and not self.outside and not self.waiting else []
@@ -139,13 +146,18 @@ class Sending:
 
     ``error``: por que a última operação parou ("" se foi até o fim), pronto para mostrar, e ``code``, o
     código dele (``OficialError.code``). ``changed``: o que ele marcou e não foi trocado, porque a planilha
-    já não era a que ele viu. ``warnings``: avisos do envio todo. ``tab``: a aba (``client`` tem que ser o dela)."""
+    já não era a que ele viu. ``warnings``: avisos do envio todo. ``tab``: a aba (``client`` tem que ser o dela).
+    ``only``: só o mapa desta posição de ``items``; os outros são do mesmo vídeo e só ajudam a achar o lugar dele.
+    ``choose``: nada é gravado antes de ele escolher os mapas (``confirm``)."""
 
-    def __init__(self, client, items, *, tab: Tab = DADOS, say=None, stop: threading.Event | None = None,
-                 now=dt.datetime.now, pause: float = PAUSE_S):
+    def __init__(self, client, items, *, tab: Tab = DADOS, only: int | None = None, choose: bool = False, say=None,
+                 stop: threading.Event | None = None, now=dt.datetime.now, pause: float = PAUSE_S):
         self.client = client
         self.tab = tab
-        self.maps = [MapState(item) for item in items]
+        items = list(items)
+        self.maps = [MapState(item) for n, item in enumerate(items) if only in (None, n)]
+        # os mapas do plano, na ordem do vídeo: (posição em ``maps``, ou None se é só para ajudar; o mapa)
+        self._outs = [(n if only is None else 0 if n == only else None, item.out) for n, item in enumerate(items)]
         self.error = ""
         self.code = ""
         self.changed: list[tuple[int, Clash]] = []
@@ -155,8 +167,10 @@ class Sending:
         self._now = now
         self._pause = pause
         self._yes: dict[int, str] = {}       # mapa confirmado -> a dúvida que ele leu
-        self._hold: dict[int, str] = {}      # mapa que esperava e ele não marcou -> a dúvida que ele leu
-        self._notice = ""                    # o último aviso do script (só o mais novo vale)
+        self._new: set[int] = set()          # os confirmados agora, ainda não conferidos com a planilha
+        self._only: set[int] | None = None   # os que esta operação preenche (None = todos)
+        # mapa que esperava e ele não marcou -> a dúvida que ele leu
+        self._hold: dict[int, str] = dict.fromkeys(range(len(self.maps)), CHOOSE) if choose else {}
         self._doubtful: list[_Batch] = []    # gravações de que não veio resposta
         self._recorded = 0                   # células que com certeza foram gravadas
         self._todo: list[tuple[int, Clash]] = []         # sobreposições marcadas ainda não trocadas
@@ -167,6 +181,8 @@ class Sending:
     def send(self) -> None:
         """Lê a planilha e preenche as células vazias dos mapas sem dúvida. Repetir não estraga nada: só o que
         ainda está vazio é preenchido."""
+        self._only = None
+
         def work():
             self._read()
             self._loop(self._next_fills)
@@ -175,11 +191,21 @@ class Sending:
 
     def confirm(self, positions) -> None:
         """Ele disse sim para estes mapas (posições em ``maps``): preenche as células vazias deles, e o que tinha ficado
-        por gravar dos sem dúvida (na Homepage, as linhas novas têm que entrar em ordem). Se a dúvida já não é a que ele
-        leu (a planilha mudou), o mapa volta a esperar. O que ele não marcou continua esperando."""
+        por gravar dos sem dúvida (na Homepage, as linhas novas têm que entrar em ordem). O que ele apagou da planilha
+        depois de gravado não volta. Se a dúvida já não é a que ele leu (a planilha mudou), o mapa volta a esperar. O que
+        ele não marcou continua esperando."""
         chosen = {i for i in positions if self.maps[i].waiting}
         self._yes.update({i: self.maps[i].waiting for i in chosen})
-        self._hold = {i: self.maps[i].waiting for i in self.waiting if i not in chosen}
+        self._new = set(chosen)
+        self._only = chosen | {i for i, s in enumerate(self.maps) if s.left and not s.waiting}
+        # (e o outro vídeo da mesma partida: se a planilha recusar o primeiro, é ele que preenche)
+        rows = {self.maps[i].plan.rows for i in self._only}
+        self._only |= {i for i, s in enumerate(self.maps) if s.plan is not None and s.plan.rows in rows}
+        for i in chosen:
+            self._hold.pop(i, None)
+        for i in self.waiting:
+            if i not in chosen:
+                self._hold.setdefault(i, self.maps[i].waiting)
 
         def work():
             self._read()
@@ -239,26 +265,46 @@ class Sending:
         sheet = self.tab.read(self._reply())
         self._settle(sheet)
         self._say("Comparando com o que o programa leu...")
-        plans = self._plans(sheet, ())
         if self._yes:
-            # o sim vale para a dúvida que ele leu: se agora é outra, pergunta de novo
-            self._yes = {i: why for i, why in self._yes.items() if self.maps[i].filled or self.maps[i].replaced
-                         or i not in plans or plans[i].confirm in ("", why)}
-            plans = self._plans(sheet, self._yes)
+            self._check_yes(sheet)
+        plans = self._plans(sheet, self._yes)
+        if self._only is not None:               # o que já foi gravado e ele apagou: não volta nem guarda o lugar
+            gone = [i for i, p in plans.items() if p.kind == "novo" and p.fills and i not in self._only]
+            if any(i not in self._hold for i in gone):
+                self._hold.update(dict.fromkeys(gone, GONE))
+                plans = self._plans(sheet, self._yes)
         for i, p in plans.items():
             s = self.maps[i]
             touched = bool(s.filled or s.replaced)
             s.notes = list(dict.fromkeys(s.notes + p.notes)) if touched else list(p.notes)
             s.kind = s.kind if touched else p.kind
-            s.plan, s.left = p, list(p.fills)
+            s.plan, s.left = p, list(p.fills) if self._only is None or i in self._only or p.confirm else []
+
+    def _check_yes(self, sheet) -> None:
+        """O sim vale para a dúvida que ele leu: se agora é outra, pergunta de novo."""
+        done = {i for i in self._yes if self.maps[i].filled or self.maps[i].replaced}
+        fresh, seen = self._plans(sheet, done), self._plans(sheet, self._yes.keys() - self._new)
+        self._yes = {i: why for i, why in self._yes.items() if i in done or i not in fresh
+                     or doubt_of(fresh[i].confirm) in ("", doubt_of(why))
+                     or i in self._new and doubt_of(seen[i].confirm) in ("", doubt_of(why))}
+        self._new = set()
+        while self.tab.homepage:                 # (um sim muda o lugar dos outros: nenhum vale por uma pergunta não lida)
+            plans = self._plans(sheet, self._yes)
+            other = {i for i, why in self._yes.items() if i in plans and i not in done
+                     and doubt_of(plans[i].agreed) not in ("", doubt_of(why))}
+            if not other:
+                return
+            self._yes = {i: why for i, why in self._yes.items() if i not in other}
 
     def _plans(self, sheet, yes) -> dict[int, MapPlan]:
         """O plano de cada mapa (posição -> plano); ``yes``: os que ele confirmou. Os dos vídeos que a planilha não
         aceitou agora ficam de fora, com o plano de antes: guardar o lugar deles deixaria um bloco vazio no meio."""
-        kept = [i for i in range(len(self.maps)) if self._video(i) not in self._refused]
-        return dict(zip(kept, self.tab.plan(sheet, [self.maps[i].item.out for i in kept],
-                                            {n for n, i in enumerate(kept) if i in yes},
-                                            {n: self._hold[i] for n, i in enumerate(kept) if i in self._hold})))
+        outs = [(i, out) for i, out in self._outs if i is None or self._video(i) not in self._refused]
+        at = {i: n for n, (i, _) in enumerate(outs) if i is not None}
+        plans = self.tab.plan(sheet, [out for _, out in outs], {at[i] for i in yes if i in at},
+                              {at[i]: why for i, why in self._hold.items() if i in at},
+                              [n for n, (i, _) in enumerate(outs) if i is None])
+        return dict(zip(at, plans))
 
     def _reply(self) -> dict:
         """A leitura. "ocupado" é outra gravação que não terminou (talvez a daqui, de que a resposta se perdeu):
@@ -339,7 +385,12 @@ class Sending:
         video = min(videos, key=lambda v: self._place(videos[v]))
         more = f" (e mais {len(videos) - 1} vídeo(s))" if len(videos) > 1 else ""
         self._say(f"Gravando na planilha: {self.maps[videos[video][0][0]].label}{more}...")
-        return _Batch(video, videos[video])
+        cells = videos[video]
+        if self.tab.homepage:                    # (as linhas novas de uma gravação têm que ser seguidas)
+            new = sorted({c.row for i, c in cells if self.maps[i].plan.kind == "novo"})
+            late = {row for n, row in enumerate(new) if row != new[0] + n}
+            cells = [(i, c) for i, c in cells if c.row not in late]
+        return _Batch(video, cells)
 
     def _place(self, cells) -> int:
         new = [c.row for i, c in cells if self.tab.homepage and self.maps[i].plan.kind == "novo"]
@@ -372,9 +423,8 @@ class Sending:
     def _written(self, batch: _Batch) -> None:
         """A leva foi gravada: conta, tira do que falta e anota no arquivo da pasta."""
         if notice := getattr(self.client, "notice", ""):
-            self.warnings = [w for w in self.warnings if w != self._notice]
-            self._notice = notice
-            self._warn(notice)
+            shape = _numberless(notice)          # (o mesmo aviso, com a linha de agora)
+            self.warnings = [w for w in self.warnings if _numberless(w) != shape] + [notice]
         odd = {(row, col): value for row, col, value in self.client.unverified}
         for i, c in batch.cells:
             if (c.row, c.col) in odd:
@@ -497,6 +547,15 @@ class Sending:
                          _shown(c.before), _shown(c.after), status(c)))
         if not append_sent(folder, rows, self.tab.sent_file):
             self._warn(f"não consegui gravar o {self.tab.sent_file} na pasta {Path(folder).name} (a pasta mudou de lugar?)")
+
+
+def _numberless(text: str) -> str:
+    return re.sub(r"\d+", "#", text)
+
+
+def doubt_of(text: str) -> str:
+    """A dúvida, sem o pedaço que diz com que outro vídeo o mapa divide o lugar (muda com o sim do outro)."""
+    return re.split(r"; vai (?:no mesmo bloco|na mesma linha) do vídeo ", text)[0]
 
 
 def _shown(value) -> str:

@@ -32,7 +32,8 @@ from .oficial_rede import OficialError
 
 SEND_TEXT = "Enviar para a oficial"
 FOLDER_TEXT = "Enviar uma pasta para a oficial"
-HOME_TEXT = "Enviar para a Homepage"
+HOME_TEXT = "Enviar para a Homepage"           # o botão de cada mapa
+HOME_ALL_TEXT = "Enviar todos para a Homepage"
 HOME_FOLDER_TEXT = "Enviar uma pasta para a Homepage"
 SETUP_TITLE = "Ligar com a planilha oficial"
 PENDING_KEY = "oficial_novo"      # no config.json: a chave do código já copiado e ainda não testado
@@ -153,8 +154,12 @@ def headline(s: Sending) -> str:
         parts.append(f"{count(n, 'coisa já estava preenchida', 'coisas já estavam preenchidas')} com outro valor e "
                      f"{'ficou' if n == 1 else 'ficaram'} como {'está' if n == 1 else 'estão'}: marque embaixo o que "
                      f"quer trocar.")
-    if s.waiting:
-        parts.append(f"{count(len(s.waiting), 'mapa espera', 'mapas esperam')} a sua confirmação.")
+    choices = sum(m.choice for m in s.maps)
+    if choices:
+        parts.append(f"{count(choices, 'mapa', 'mapas')} para você escolher: só {'vai' if choices == 1 else 'vão'} para a "
+                     f"{target_of(s).log} {'se' if choices == 1 else 'os que'} você marcar.")
+    if len(s.waiting) > choices:
+        parts.append(f"{count(len(s.waiting) - choices, 'mapa espera', 'mapas esperam')} a sua confirmação.")
     outside = sum(m.outside for m in s.maps)
     if outside:
         parts.append(f"{count(outside, 'mapa não foi', 'mapas não foram')} para a planilha.")
@@ -172,7 +177,8 @@ def summary(s: Sending, name: str) -> str:
     text = (f"{target_of(s).log} ({name}): {s.filled} célula(s) preenchida(s) em {sum(1 for m in s.maps if m.filled)} de "
             f"{len(s.maps)} mapa(s)")
     for n, what in ((s.replaced, "troca(s) feita(s)"), (len(s.clashes), "coisa(s) já preenchida(s) com outro valor"),
-                    (len(s.waiting), "mapa(s) à espera de confirmação"),
+                    (sum(m.choice for m in s.maps), "mapa(s) para escolher"),
+                    (sum(bool(m.waiting) and not m.choice for m in s.maps), "mapa(s) à espera de confirmação"),
                     (sum(bool(m.refused) for m in s.maps), "mapa(s) que a planilha não aceitou"),
                     (sum(m.outside for m in s.maps), "mapa(s) fora da planilha")):
         if n:
@@ -245,12 +251,18 @@ class OficialPanel:
 
     # ---------------------------------------------------------------- pedidos dele
 
-    def send_result(self, key, result, target: Target = TO_DADOS) -> None:
-        """Os botões de um vídeo pronto."""
-        self._open(key, result.source.title or Path(result.out_dir).name, lambda: result_items(result), target)
+    def send_result(self, key, result, target: Target = TO_DADOS, match=None) -> None:
+        """Os botões de um vídeo pronto. ``match``: só este mapa dele."""
+        name, only = result.source.title or Path(result.out_dir).name, None
+        if match is not None:
+            only = [m.number for m in result.maps if m.rounds].index(match.number)       # (como em ``result_items``)
+            name += f": Mapa {match.number}" + (f" ({match.name})" if match.name else "")
+            key = (key, match.number)
+        self._open(key, name, lambda: result_items(result), target, only=only)
 
     def send_folder(self, target: Target = TO_DADOS) -> None:
-        """Escolhe uma pasta de resultados e envia os vídeos dela e das subpastas."""
+        """Escolhe uma pasta de resultados e envia os vídeos dela e das subpastas. Para a Homepage, só vão os mapas que
+        ele marcar na janela."""
         if self.running or not self._ready():
             return
         start = self.app.results_folder()
@@ -272,7 +284,7 @@ class OficialPanel:
         self.open_setup()
         return False
 
-    def _open(self, key, name: str, load, target: Target = TO_DADOS, folder: bool = False) -> None:
+    def _open(self, key, name: str, load, target: Target = TO_DADOS, folder: bool = False, only=None) -> None:
         if self.running or not self._ready():
             return
         if target is TO_HOME:                # (cada envio tem a janela dele)
@@ -280,7 +292,7 @@ class OficialPanel:
         old = self.windows.pop(key, None)
         if old is not None:
             old.destroy()
-        window = self.windows[key] = SendWindow(self, key, name, load, folder, target)
+        window = self.windows[key] = SendWindow(self, key, name, load, folder, target, only)
         window.start()
 
     def client(self, target: Target = TO_DADOS) -> oficial_rede.Oficial:
@@ -549,12 +561,14 @@ class SetupWindow(_Window):
 # --------------------------------------------------------------------------
 
 class SendWindow(_Window):
-    """O envio de um vídeo ou de uma pasta: o andamento e, no fim, o que foi preenchido, o que espera a
-    confirmação dele e o que já estava preenchido com outra coisa."""
+    """O envio de um mapa, de um vídeo ou de uma pasta: o andamento e, no fim, o que foi preenchido, o que espera a
+    confirmação dele e o que já estava preenchido com outra coisa. ``only``: só o mapa desta posição do vídeo. A pasta
+    inteira para a Homepage começa com ele escolhendo os mapas (``choose``)."""
 
-    def __init__(self, panel: OficialPanel, key, name: str, load, folder: bool, target: Target = TO_DADOS):
+    def __init__(self, panel: OficialPanel, key, name: str, load, folder: bool, target: Target = TO_DADOS, only=None):
         super().__init__(panel, target.title, 1040, 300, (760, 260))
-        self.target = target
+        self.target, self.only = target, only
+        self.choose = folder and target.tab.homepage
         self.height = 0                                    # a que ``_fit`` pôs por último
         self.key, self.name, self.load, self.folder = key, name, load, folder
         self.sending: Sending | None = None
@@ -607,8 +621,12 @@ class SendWindow(_Window):
         for widget in (self.box, self.text):               # (só o texto não basta: escondido, ele não avisa)
             widget.bind("<Configure>", self._resized, add="+")
         scroll.grid(row=0, column=1, sticky="ns")
-        self.confirm_button = ttk.Button(self.maps_box, text="Enviar os mapas marcados", command=self.confirm_marked)
-        self.confirm_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.yes_box = ttk.Frame(self.maps_box)
+        self.yes_box.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.confirm_button = ttk.Button(self.yes_box, text="Enviar os mapas marcados", command=self.confirm_marked)
+        self.confirm_button.grid(row=0, column=0)
+        self.choose_button = ttk.Button(self.yes_box, command=self._choose_all)      # (só com 2 ou mais para escolher)
+        self.choose_button.grid(row=0, column=1, padx=(8, 0))
 
     def _build_table(self) -> None:
         self.table_box = ttk.LabelFrame(self.box, text="Já estava preenchido com outra coisa", padding=(8, 6))
@@ -692,6 +710,21 @@ class SendWindow(_Window):
         n = sum(var.get() for var in self.yes.values())
         self.confirm_button.configure(text=f"Enviar os mapas marcados ({n})" if n else "Enviar os mapas marcados")
         self.confirm_button.state(["!disabled"] if n and not self.panel.running else ["disabled"])
+        choices = self._choices()
+        self.choose_button.configure(text="Desmarcar todos" if choices and all(self.yes[i].get() for i in choices) else
+                                     "Marcar todos" if len(choices) == len(self.yes) else "Marcar os sem dúvida")
+        self.choose_button.state(["disabled"] if self.panel.running else ["!disabled"])
+
+    def _choices(self) -> list[int]:
+        """Os mapas sem dúvida, que só esperam ele escolher."""
+        return [i for i in self.yes if self.sending.maps[i].choice]
+
+    def _choose_all(self) -> None:
+        choices = self._choices()
+        on = not all(self.yes[i].get() for i in choices)
+        for i in choices:
+            self.yes[i].set(on)
+        self._show_yes()
 
     def _work(self, work, done, first: str) -> None:
         """Uma operação deste envio, na thread. A janela dela mostra o andamento."""
@@ -705,7 +738,8 @@ class SendWindow(_Window):
         self.panel.run(work, finished)
 
     def start(self) -> None:
-        self.head.configure(text="Enviando...")
+        self.head.configure(text="Vendo o que falta na Homepage. Nada vai sem você escolher." if self.choose else
+                            "Enviando...")
         self._place()
         self.show()
         self._work(self.load, self._loaded, "Lendo os resultados do programa...")
@@ -716,7 +750,7 @@ class SendWindow(_Window):
             self.refresh()
             return
         videos = len({item.folder for item in items})
-        if self.folder and videos >= ASK_FROM:
+        if self.folder and not self.choose and videos >= ASK_FROM:
             # A pergunta espera o App.poll terminar esta volta: aberta de dentro dele, a fila de vídeos ficaria parada
             # até ele responder. Enquanto isso, nenhum outro envio começa.
             self.working = True
@@ -744,8 +778,8 @@ class SendWindow(_Window):
             self._forget()
 
     def _send(self, items) -> None:
-        self.sending = Sending(self.panel.client(self.target), items, tab=self.target.tab, say=self._tell,
-                               stop=self.panel.stop)
+        self.sending = Sending(self.panel.client(self.target), items, tab=self.target.tab, only=self.only,
+                               choose=self.choose, say=self._tell, stop=self.panel.stop)
         if not items:
             self.refresh()
             return
@@ -757,8 +791,10 @@ class SendWindow(_Window):
         text = summary(self.sending, self.name)
         self.app.log(text + (f". {capital(self.problem)}" if self.problem else ""))
         if not self.app.busy():
+            choose = any(m.choice for m in self.sending.maps)
             self.app.status.set(f"{self.target.log}: " + ("o envio parou no meio, veja na janela dele."
-                                                        if self.sending.error or self.problem else "pronto."))
+                                                        if self.sending.error or self.problem else
+                                                        "marque na janela os mapas que vão." if choose else "pronto."))
         hidden = not self.win.winfo_viewable()
         self.refresh()
         if hidden:
@@ -829,7 +865,8 @@ class SendWindow(_Window):
         failed = bool(self.problem or s and (s.error or s.left))
         for widget, wanted in ((self.head, self.head.cget("text")), (self.trouble, self.trouble.cget("text")),
                                (self.again_button, failed), (self.close_button, not clashes),
-                               (self.confirm_button, bool(s and s.waiting))):
+                               (self.yes_box, bool(s and s.waiting)),
+                               (self.choose_button, bool(s and sum(m.choice for m in s.maps) > 1))):
             if wanted:
                 widget.grid()
             else:
@@ -908,7 +945,9 @@ class SendWindow(_Window):
             widget.destroy()
         self.waiting_widgets, self.yes = [], {}
         maps = list(enumerate(s.maps)) if s else []
-        sections = (("Precisam da sua confirmação (nada deles foi gravado)", [x for x in maps if x[1].waiting]),
+        sections = ((f"Marque os que vão para a {self.target.log}", [x for x in maps if x[1].choice]),
+                    ("Precisam da sua confirmação (nada deles foi gravado)",
+                     [x for x in maps if x[1].waiting and not x[1].choice]),
                     ("Não foram para a planilha", [x for x in maps if x[1].outside]),
                     ("A planilha não aceitou (nada destes vídeos foi gravado agora)",
                      [x for x in maps if x[1].refused]),
@@ -927,13 +966,19 @@ class SendWindow(_Window):
 
     def _write_map(self, i: int, m, marked: bool) -> None:
         text = self.text
-        text.insert("end", m.label, ("map",))
-        text.insert("end", (f"   {map_text(m)}" if map_text(m) else "") + "\n", ("first",))
+        check = None
         if m.waiting:
-            text.insert("end", f"Por quê: {m.waiting}.\n", ("why",))
             var = self.yes[i] = tk.BooleanVar(value=marked)
-            check = ttk.Checkbutton(text, text="Enviar este mapa", variable=var, command=self._show_yes)
+            check = ttk.Checkbutton(text, text=m.label if m.choice else "Enviar este mapa", variable=var,
+                                    command=self._show_yes)
             self.waiting_widgets.append(check)
+        if m.choice:                                        # (a caixinha é o próprio nome do mapa: numa pasta são muitos)
+            text.window_create("end", window=check)
+        else:
+            text.insert("end", m.label, ("map",))
+        text.insert("end", (f"   {map_text(m)}" if map_text(m) else "") + "\n", ("first",))
+        if check is not None and not m.choice:
+            text.insert("end", f"Por quê: {m.waiting}.\n", ("why",))
             text.insert("end", " ", ("note",))
             text.window_create("end", window=check)
             text.insert("end", "\n")

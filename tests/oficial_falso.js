@@ -20,6 +20,8 @@ const ordem = [];
 const contar = (nome) => {
   chamadas[nome] = (chamadas[nome] || 0) + 1;
   ordem.push(nome);
+  const n = falhas.queda;              // {chamada, seguidas}: o Google cai a partir da n-ésima chamada
+  if (n && ordem.length >= n.chamada && ordem.length < n.chamada + n.seguidas) throw new Error('Service error: Spreadsheets');
   const e = falhas.edicao;             // {antes_da, l, c, v, aba}: outra pessoa digita antes da n-ésima chamada
   if (e && e.antes_da === ordem.length) planilha.abas[e.aba || 1].linhas[e.l - 1][e.c - 1].v = e.v;
 };
