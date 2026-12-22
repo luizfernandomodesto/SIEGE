@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import cv2
+import numpy as np
 import pytest
 
 from r6rounds import killfeed as KF
@@ -335,3 +337,39 @@ def test_the_hole_that_can_not_be_split_stays_unread(case):
     match = _hole(lines_, gap=gap, discarded=gone)
     assert all(ev.placeholder for ev in match.rounds[1:-1])
     assert all(ev.kills is None or ev.kills.first_event() is None for ev in match.rounds[1:])
+
+
+# --- a linha que durou mais que uma vida: duas kills emendadas ---
+
+
+def _feed_frame(victim):
+    """Uma tela cheia com "Kason.100T -> <victim>" na fileira de baixo do feed, encostada na direita."""
+    tile = np.full((1076, 1916, 3), 40, np.uint8)
+    f = 626 / 1916
+    for text, right in (("Kason.100T", 470), (victim, 556)):
+        w = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)[0][0]
+        cv2.putText(tile, text, (int(right / f) - w, int(114 / f)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (240, 240, 240), 2)
+    return KF._roi(tile)
+
+
+def test_the_second_half_of_a_long_line_goes_to_the_crops_file():
+    """(0.17.48) Duas kills seguidas do mesmo jogador emendadas numa linha de 10 s: o recorte da segunda metade mostra
+    a outra vítima, e vai à parte no kills_linhas.npz."""
+    feed = KF._TileFeed(0, (2, 2, 1916, 1076), [])
+    feed.geo, feed.top = (560, 110.75, 8.7), int(round(110.75 - 3 * 8.7 - 7))
+    feed.prof = KF.profiles()[0]
+    for i in range(22):
+        roi, x0, y0, f, full = _feed_frame("Spiker.WC" if i < 11 else "Kanzen.WC")
+        feed._track(100.0 + i / 2, roi, x0, y0, (full, f, None))
+    feed._flush()
+    (ln,) = feed.out
+    assert ln.seen == 22 and [x[0] for x in ln.again] == list(KF.CROP_OBS_AGAIN)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    search.lines = [ln]
+    got = KF.line_crops(search)
+    # os recortes de sempre continuam só do começo da linha
+    assert set(got["obs"].tolist()) <= set(KF.CROP_OBS + KF.CROP_OBS_LATE) and len(got["recortes"]) == len(ln.crops)
+    assert got["emendas"].shape == (2, *got["recortes"].shape[1:])
+    assert got["emenda_linha"].tolist() == [0, 0] and got["emenda_t"].tolist() == [106.5, 107.5]
+    diff = np.abs(got["emendas"][0].astype(int) - got["recortes"][0].astype(int)).max(axis=0) > 60
+    assert diff[len(diff) // 2:].any() and not diff[:len(diff) // 2].any()           # só a vítima mudou

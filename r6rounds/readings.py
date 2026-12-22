@@ -27,6 +27,8 @@ KILL_CROPS_FILE = "kills_linhas.npz"
 KILL_CROPS_KEY = "kills_linhas"
 KILL_CROPS_FIELDS = ("recortes", "linha", "obs", "t", "tela", "pos")
 KILL_BAR_FIELDS = ("barras", "barra_linha", "barra_t")     # a partir da 0.16.5
+# a segunda metade das linhas emendadas (killfeed.CROP_OBS_AGAIN), a partir da 0.17.48
+KILL_AGAIN_FIELDS = ("emendas", "emenda_linha", "emenda_obs", "emenda_t")
 KILL_COLOR_FIELDS = ("cores",)      # cada recorte em cores, com 1/4 do tamanho (a partir da 0.17.30)
 # Faixa dos números do TAB (eliminações e mortes) de cada abertura dele, nas lives de uma tela
 # só (tabkd.TabWatcher.strip_arrays): para refazer a leitura dos números sem o vídeo (tabkd.reread).
@@ -102,7 +104,7 @@ def save(out_dir: Path, data: dict) -> Path:
         import numpy as np
 
         np.savez_compressed(crops_path, **{key: crops[key] for key in KILL_CROPS_FIELDS + KILL_BAR_FIELDS
-                                           + KILL_COLOR_FIELDS if key in crops})
+                                           + KILL_AGAIN_FIELDS + KILL_COLOR_FIELDS if key in crops})
     elif crops_path.exists():
         crops_path.unlink()
     strips_path = Path(out_dir) / TAB_STRIPS_FILE
@@ -181,7 +183,8 @@ def load_kill_crops(path: Path) -> dict | None:
     import numpy as np
 
     with np.load(path) as z:
-        return {key: z[key] for key in KILL_CROPS_FIELDS + KILL_BAR_FIELDS + KILL_COLOR_FIELDS if key in z.files}
+        return {key: z[key] for key in KILL_CROPS_FIELDS + KILL_BAR_FIELDS + KILL_AGAIN_FIELDS + KILL_COLOR_FIELDS
+                if key in z.files}
 
 
 def load(path: Path) -> dict:

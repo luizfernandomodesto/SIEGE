@@ -80,6 +80,12 @@ CROP_OBS = (1, 3)             # observações da linha recortadas em resolução
 # lido se os anteriores não deram kill nem morte (``feedocr.read``). O número é em qual vez que a
 # linha foi vista (0 = a 1ª): os tardios passam das KEEP_OBS observações guardadas.
 CROP_OBS_LATE = (5, 7, 9)
+# (0.17.48) Uma linha fica ~5 s no feed (11 vezes vista). O rastreio emenda a kill seguinte quando ela entra no lugar da
+# que acabou de sair com um desenho parecido (o mesmo matador e a mesma arma, ou nomes do mesmo tamanho), e a linha dura
+# 7 a 11 s: a 2ª kill não conta (WC 5/22 Clubhouse round 7: a 5ª kill, a 4ª do Spiritz, em 3 telas). De quem é a 2ª só o
+# desenho dela diz (CAG 11/4 Villa round 2: a do Atom emendou na do Kason em 4 telas), e os recortes eram só do começo:
+# mais dois, da segunda metade, vão para o kills_linhas.npz ("emendas"). Nenhuma decisão usa ainda.
+CROP_OBS_AGAIN = (13, 15)
 # Barra de cima (ícones dos operadores dos dois times, quem já morreu, o placar): o dono da tela é
 # o ícone mais à direita do time dele. Vai junto com cada linha (na última observação de CROP_OBS,
 # com a morte já marcada nela), em cores e na metade da resolução (fração da tela: x0, x1, y0, y1),
@@ -700,6 +706,8 @@ class Line:
     # de cada recorte: (em qual vez que a linha foi vista, 0 = a 1ª; a hora; a posição). Os
     # tardios (CROP_OBS_LATE) passam das KEEP_OBS observações guardadas: a hora só está aqui
     crop_at: list[tuple[int, float, int]] = field(default_factory=list, repr=False, compare=False)
+    # os recortes da segunda metade da linha que durou mais que uma vida (CROP_OBS_AGAIN): (vez, hora, posição, recorte)
+    again: list[tuple[int, float, int, np.ndarray]] = field(default_factory=list, repr=False, compare=False)
     # cada recorte também em cores (``COLOR_SCALE`` do tamanho), na ordem de ``crops``; None sem cor
     colors: list = field(default_factory=list, repr=False, compare=False)
     # a segunda leitura dos nomes (``feedalt``): as observações recortadas relidas com os moldes
@@ -1093,6 +1101,8 @@ class _TileFeed:
                 e["at"].append((n, t, j))
                 if n == CROP_OBS[-1] and native[2] is not None:
                     e["bar"] = native[2]
+            if native is not None and n in CROP_OBS_AGAIN:
+                e.setdefault("again", []).append((n, t, j, self._crop(native, j, x0, y0)))
             if len(e["obs"]) < KEEP_OBS:
                 e["obs"].append((t, j, r.copy()))
         for a, (j, r, core, big) in enumerate(rows):
@@ -1120,7 +1130,7 @@ class _TileFeed:
             names, you = obs_scores(r, self.prof)
             obs.append(Obs(t, j, names, you))
         self.out.append(Line(self.index, e["birth"], e["seen"], obs, e["crops"], e.get("bar"), crop_at=e["at"],
-                             colors=e["colors"]))
+                             colors=e["colors"], again=e.get("again", [])))
 
     def info(self) -> dict:
         x, y, w, h = self.first
@@ -5035,7 +5045,8 @@ def line_crops(search: KillFeedSearch) -> dict | None:
     """Os recortes em resolução cheia das linhas (``Line.crops``) para o kills_linhas.npz:
     ``recortes`` (n, h, w), e de cada um a ``linha`` (índice em "linhas" do leituras.json.gz),
     ``obs`` (qual observação da linha), ``t``, ``tela`` e ``pos``; mais a barra de cima de cada
-    linha (``barras`` (m, h, w, 3), com a ``barra_linha`` e o ``barra_t`` de cada uma); e cada recorte
+    linha (``barras`` (m, h, w, 3), com a ``barra_linha`` e o ``barra_t`` de cada uma); os recortes da segunda metade das
+    linhas que duraram mais que uma vida (``emendas``, com ``emenda_linha``, ``emenda_obs`` e ``emenda_t``); e cada recorte
     em cores (``cores`` (n, h', w', 3), ``color_shape``; preto no recorte sem cor; só se algum tem).
     Telas de tamanhos diferentes têm recortes de tamanhos diferentes: vai o tamanho da tela com mais
     recortes. None se não há recorte."""
@@ -5070,6 +5081,12 @@ def line_crops(search: KillFeedSearch) -> dict | None:
         out["barras"] = np.stack([ln.bar for _, ln in bars]).astype(np.uint8)
         out["barra_linha"] = np.array([i for i, _ in bars], np.int32)
         out["barra_t"] = np.array([ln.obs[CROP_OBS[-1]].t for _, ln in bars], np.float64)
+    again = [(i, k, t, crop) for i, ln in enumerate(search.lines) for k, t, _, crop in ln.again if crop.shape == shape]
+    if again:
+        out["emendas"] = np.stack([x[3] for x in again]).astype(np.uint8)
+        out["emenda_linha"] = np.array([x[0] for x in again], np.int32)
+        out["emenda_obs"] = np.array([x[1] for x in again], np.int32)
+        out["emenda_t"] = np.array([x[2] for x in again], np.float64)
     return out
 
 
