@@ -66,8 +66,8 @@ def test_a_bigger_name_is_read_without_the_ocr():
     for name, _, truth in CASES:
         right = dict(pair.split(":") for pair in truth.split())
         got, _ = _read(_tile(name))
-        assert all(right[who] == code for who, code in got.items() if who)
-        assert len(got) >= 3
+        assert all(code in (right[who], P.UNREAD) for who, code in got.items() if who)
+        assert list(got.values()).count(P.UNREAD) <= 2
 
 
 def test_a_screen_without_the_cards_is_nothing():
@@ -117,8 +117,12 @@ def _maps(*sides, name="Chalet"):
     return [MatchMap(1, rounds, name=name)]
 
 
+def _data(*runs):
+    return {"jogadores": list(P.PLAYERS), "corridas": list(runs)}
+
+
 def _decide(maps, *runs):
-    P.decide(maps, {"corridas": list(runs)})
+    P.decide(maps, _data(*runs))
     return [ev.picks for m in maps for ev in m.rounds]
 
 
@@ -142,6 +146,42 @@ def test_seen_on_one_screen_only_or_in_disagreement_is_a_doubt():
     assert got == [{**FIVE, "Atom": P.DOUBT}]
 
 
+def test_a_swap_that_could_not_be_read_is_a_doubt():
+    """O nome ilegível no fim (um operador novo no jogo): o jogador trocou, e o personagem de antes não vale mais. Numa tela
+    só das três, ou num quadro só (a tela sumindo), as leituras certas valem."""
+    first = [_run(tile, "GMZ", 20, 35, "CAS") for tile in range(3)]
+    rest = [run for tile in range(3) for run in _screen(tile, 20, 40, GMZ=None)]
+    unread = [_run(tile, "GMZ", 35.5, 40, P.UNREAD) for tile in range(3)]
+    assert _decide(_maps("DEF"), *rest, *first, *unread) == [{**FIVE, "GMZ": P.DOUBT}]
+    known = [_run(tile, "GMZ", 35.5, 40, "AZA") for tile in range(3)]
+    assert _decide(_maps("DEF"), *rest, *first, unread[0], *known[1:]) == [FIVE]
+    fading = [_run(tile, "GMZ", 40.5, 40.5, P.UNREAD, n=1) for tile in range(3)]
+    assert _decide(_maps("DEF"), *rest, *first, *known, *fading) == [FIVE]
+    alone = [*_screen(0, 20, 40, w=1916, GMZ=None), _run(0, "GMZ", 20, 35, "CAS", w=1916)]
+    assert _decide(_maps("DEF"), *alone, _run(0, "GMZ", 35.5, 40, P.UNREAD, w=1916)) == [{**FIVE, "GMZ": P.DOUBT}]
+
+
+def test_a_swap_seen_on_a_single_frame_is_a_doubt():
+    alone = [*_screen(0, 20, 40, w=1916, GMZ=None), _run(0, "GMZ", 20, 39.5, "CAS", w=1916)]
+    assert _decide(_maps("DEF"), *alone, _run(0, "GMZ", 40, 40, "AZA", n=1, w=1916)) == [{**FIVE, "GMZ": P.DOUBT}]
+
+
+def test_another_player_on_the_same_place_of_the_grid():
+    """Outra transmissão no mesmo lugar no meio da escolha: a ordem dos cards muda, e cada um fica com o seu."""
+    order = [1, 0, 2, 4, 3]
+    later = [_run(tile, who, 40.5, 50, FIVE[who], slot=order[k]) for tile in (0, 1) for k, who in enumerate(P.PLAYERS)]
+    before = [*_screen(0, 20, 40, GMZ="CAS"), *_screen(1, 20, 40, GMZ="CAS")]
+    assert _decide(_maps("DEF"), *before, *later) == [FIVE]
+    assert len(P._orders([run for run in [*before, *later] if run[0] == 0])) == 2
+    assert len(P._orders(before[:5])) == 1
+
+
+def test_a_substitute_does_not_get_the_name_of_who_is_missing():
+    """O nick de fora no lugar do quinto: a tag igual dá 0,80 a 0,83 em qualquer nick (o dono certo, 0,82 para cima)."""
+    runs = [_run(tile, who, 20, 40, FIVE[who], note=81 if who == "Atom" else 90) for tile in (0, 1) for who in P.PLAYERS]
+    assert _decide(_maps("DEF"), *runs) == [{**FIVE, "Atom": P.DOUBT}]
+
+
 def test_who_never_picked_is_a_doubt_and_who_was_not_seen_is_left_out():
     """O card vazio até o fim: o jogo dá um personagem qualquer, que a tela da escolha não mostra."""
     assert _decide(_maps("DEF"), *_screen(0, 20, 40, Kason=""), *_screen(1, 20, 40, Kason="")) == [{**FIVE, "Kason": P.DOUBT}]
@@ -159,7 +199,11 @@ def test_only_the_rounds_we_defend_and_each_one_with_its_own():
     assert _decide(_maps("DEF", "ATK", None), *runs) == [FIVE, {}, FIVE]
     maps = _maps("DEF")
     P.decide(maps, None)
-    P.decide(maps, {"corridas": []})
+    P.decide(maps, _data())
+    broken = [run[:8] for run in runs], [[*run[:8], run[8][:3]] for run in runs], [[run[0], 7, *run[2:]] for run in runs]
+    for bad in broken:                                          # leituras estragadas ou de outra versão: sem personagens
+        P.decide(maps, _data(*bad))
+    P.decide(maps, {"jogadores": ["Outro", *P.PLAYERS[1:]], "corridas": runs})
     assert maps[0].rounds[0].picks == {}
 
 
@@ -187,7 +231,7 @@ def test_the_round_with_the_kills_of_the_redone_one_has_its_picks_too(monkeypatc
     maps[0].discarded = [new]
     ev.kills = SimpleNamespace(redone=900.0)
     other = {who: code for who, code in zip(P.PLAYERS, ("CAS", "WAM", "MUT", "THO", "GOY"))}
-    data = {"corridas": [*_screen(0, 20, 40), *_screen(1, 20, 40), *_screen(0, 720, 740, **other), *_screen(1, 720, 740, **other)]}
+    data = _data(*_screen(0, 20, 40), *_screen(1, 20, 40), *_screen(0, 720, 740, **other), *_screen(1, 720, 740, **other))
     monkeypatch.setattr(KF, "_redone_rounds", lambda m: [(0, 0, 0)])
     monkeypatch.setattr(KF, "redone_start", lambda m, e, n: 700.0)
     P.decide(maps, data)

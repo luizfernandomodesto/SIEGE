@@ -34,7 +34,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .bombsite import RANDOM, last_shown
+from .bombsite import MIN_BOTTOM, RANDOM, last_shown
 from .cause import DEF, for_decision
 from .donocard import NAMES as PLAYERS
 from .donocard import _plate_top, plate_row
@@ -67,12 +67,15 @@ EMPTY_STD = 12.0                            # o lugar do nome sem letras (o joga
 FINALISTS = 12                              # moldes comparados no tamanho inteiro (``_best``)
 SAME = 2.0                                  # diferença média (níveis de cinza) até isso: o mesmo recorte
 GAP_S = 1.6                                 # quadros a até isso um do outro: a mesma corrida
+UNREAD = "?"                                # a sigla gravada quando o card tem um nome que não deu para ler
 
 # --- Decisão ---------------------------------------------------------------------------------------------------------
 NICK_MIN = 0.75                             # nota média do nick para ele valer...
 NICK_GAP = 0.04                             # ... e quanto a melhor distribuição dos nomes ganha da melhor sem ele ali
 YOU = "YOU"                                 # o card do dono da tela, em vez do nick (o jogo do Hotancold)
 YOU_MIN = 0.93
+SAME_PERSON = 0.82                          # a nota média do nick do jogador nas telas do round: nas lives de treino, nunca menos que
+                                            # isso em 2.100 (jogador, foto). Abaixo: um reserva no lugar dele, ou a tag que mudou
 
 
 def name_of(code: str) -> str:
@@ -187,7 +190,8 @@ class PickWatcher:
     quadro em que a faixa da bomb da defesa apareceu).
 
     ``to_dict``: as leituras seguidas do mesmo card com o mesmo personagem, [tela, lugar (0 a 4, da esquerda para a direita; o 4
-    é o do dono da tela), 1ª hora, última hora, quadros, largura da tela, sigla ("" = card sem escolha), nota do nome
+    é o do dono da tela), 1ª hora, última hora, quadros, largura da tela, sigla ("" = card sem escolha; ``UNREAD`` = tem um
+    nome, que não deu para ler: um operador novo no jogo, por exemplo), nota do nome
     (centésimos), notas do nick (centésimos, na ordem de ``PLAYERS``, e a do "YOU")]."""
 
     def __init__(self, reader=None):
@@ -228,7 +232,7 @@ class PickWatcher:
             self.names += 1
             code, note = read_name(tile, x, top, step, name, self.reader)
         if code is None:
-            return
+            code = UNREAD
         if not (near and _alike(nick, old_nick)):
             notes = nick_notes(nick)
         if near and code == run[6] and int(np.argmax(notes)) == int(np.argmax(run[8])):
@@ -275,59 +279,108 @@ def _people(runs: list[list]) -> dict[int, str]:
     return out
 
 
+def _orders(runs: list[list]) -> list[tuple[dict[int, str], list[list]]]:
+    """Numa tela, (lugar -> jogador, as corridas) de cada trecho com a mesma ordem dos cards. Quase sempre é um só; a ordem
+    muda quando outra transmissão passa a aparecer no mesmo lugar da grade no meio da escolha."""
+    for cut in sorted({run[2] for run in runs})[1:]:
+        sides = [_clip(runs, float("-inf"), cut), _clip(runs, cut, float("inf"))]
+        if min(max(run[4] for run in side) for side in sides) < MIN_BOTTOM:
+            continue
+        before, after = map(_people, sides)
+        if min(len(before), len(after)) >= CARDS - 1 and any(before[k] != after[k] for k in before.keys() & after.keys()):
+            return _orders(sides[0]) + _orders(sides[1])
+    return [(_people(runs), runs)]
+
+
+def _clip(runs: list[list], start: float, end: float) -> list[list]:
+    """As corridas de ``start`` (inclusive) a ``end``; a que passa do limite entra só com a parte dela."""
+    out = []
+    for run in runs:
+        t0, t1 = max(run[2], start), min(run[3], end)
+        if run[2] < end and run[3] >= start:
+            share = (t1 - t0) / (run[3] - run[2]) if run[3] > run[2] else 1.0
+            out.append([*run[:2], t0, t1, max(1, round(run[4] * share)), *run[5:]])
+    return out
+
+
 def choices(runs: list[list]) -> dict[str, str]:
     """Jogador -> sigla do personagem com que ele ficou, pelas leituras de um round; ``DOUBT`` na dúvida; quem não foi visto
     fica de fora."""
     seen: dict[str, list] = {}
+    notes: dict[str, list] = {}          # as notas do nick de cada um, pelos quadros (sem o card "YOU", que não tem nick)
     for tile in {run[0] for run in runs}:
-        mine = [run for run in runs if run[0] == tile]
-        people = _people(mine)
-        for run in mine:
-            if run[1] in people:
-                seen.setdefault(people[run[1]], []).append(run)
+        for people, mine in _orders([run for run in runs if run[0] == tile]):
+            for run in mine:
+                who = people.get(run[1])
+                if who is not None:
+                    seen.setdefault(who, []).append(run)
+                    if run[8][-1] < 100 * YOU_MIN:
+                        notes.setdefault(who, []).append((run[8][PLAYERS.index(who)] / 100, run[4]))
     out = {}
     for who in PLAYERS:
-        # (a mesma regra da bomb da defesa: a última escolha que as telas mostram, com o atraso entre elas)
-        mine = seen.get(who, [])
-        got = last_shown([[None, run[0], run[2], run[3], run[4], run[5]] for run in mine],
-                         [run[6] or RANDOM for run in mine])
-        if got:
-            out[who] = got
+        if who in seen:
+            known = notes.get(who, [])
+            sure = not known or sum(v * n for v, n in known) / sum(n for _, n in known) >= SAME_PERSON
+            out[who] = _last_pick(seen[who]) if sure else DOUBT
     twice = [code for code in out.values() if code != DOUBT and list(out.values()).count(code) > 1]
     return {who: DOUBT if code in twice else code for who, code in out.items()}     # (dois iguais o jogo não deixa)
+
+
+def _last_pick(runs: list[list]) -> str:
+    """O personagem com que um jogador ficou: a mesma regra da bomb da defesa (a última escolha que as telas mostram, com o
+    atraso entre elas). ``DOUBT`` quando as telas acabam num nome que não deu para ler: ele trocou, e não se sabe por quem."""
+    known = [run for run in runs if run[6] != UNREAD]
+    got = last_shown([[None, run[0], run[2], run[3], run[4], run[5]] for run in known], [run[6] or RANDOM for run in known])
+    ends = {}                            # tela -> a última corrida dela (a ilegível num quadro só é a tela sumindo)
+    for run in sorted(runs, key=lambda run: run[3]):
+        if run[6] != UNREAD or run[4] >= MIN_BOTTOM:
+            ends[run[0]] = run[6]
+    unread = list(ends.values()).count(UNREAD)
+    return DOUBT if not got or unread >= max(1, len(ends) - unread) else got
 
 
 def decide(maps, data: dict | None) -> None:
     """Põe em cada round de defesa os personagens (``ev.picks``, {"Atom": "MIR", ...}), pelas leituras de
     ``PickWatcher.to_dict``, nas janelas da passada do kill feed (como ``bombsite.decide``). Nenhuma outra decisão os usa."""
-    if not data or not data.get("corridas"):
+    runs = _saved(data)
+    if not runs:
         return
     from .killfeed import _windows
 
     for ev, lo, hi, _ in _windows(maps):
-        ev.picks = _between(data, lo, hi, ev)
+        ev.picks = _between(runs, lo, hi, ev)
 
 
-def _between(data: dict, lo: float, hi: float, ev) -> dict[str, str]:
+def _saved(data: dict | None) -> list[list]:
+    """As corridas gravadas; nenhuma se são de outro time de jogadores ou de um formato que não é este."""
+    if not data or data.get("jogadores") != list(PLAYERS):
+        return []
+    runs = data.get("corridas") or []
+    return runs if all(len(run) == 9 and 0 <= run[1] < CARDS and len(run[8]) == len(PLAYERS) + 1 for run in runs) else []
+
+
+def _between(runs: list[list], lo: float, hi: float, ev) -> dict[str, str]:
     if for_decision(ev)[1] not in (DEF, None):
         return {}
-    return choices([run for run in data["corridas"] if lo <= run[2] < hi])
+    return choices([run for run in runs if lo <= run[2] < hi])
 
 
 def decide_redone(maps, data: dict | None) -> None:
     """O round com os kills do refeito no remake: os personagens também são os do refeito (``bombsite.decide_redone``)."""
-    if not data or not data.get("corridas"):
+    runs = _saved(data)
+    if not runs:
         return
     from .killfeed import END_PAD_S, _redone_rounds, redone_start
 
     for n, i, k in _redone_rounds(maps):
         ev, new = maps[n].rounds[i], maps[n].discarded[k]
         if getattr(ev.kills, "redone", None) == new.t_start:
-            ev.picks = _between(data, redone_start(maps[n], ev, new), new.t_start + END_PAD_S, ev)
+            ev.picks = _between(runs, redone_start(maps[n], ev, new), new.t_start + END_PAD_S, ev)
 
 
 def summary(maps, watcher: PickWatcher | None = None) -> str:
-    rounds = [ev for match in maps for ev in match.rounds if not ev.placeholder and for_decision(ev)[1] == DEF]
+    rounds = [ev for match in maps for ev in match.rounds
+              if not ev.placeholder and (ev.picks or for_decision(ev)[1] == DEF)]
     full = sum(len(ev.picks) == len(PLAYERS) and DOUBT not in ev.picks.values() for ev in rounds)
     text = f"os 5 lidos em {full} de {len(rounds)} rounds de defesa"
     doubts = sum(list(ev.picks.values()).count(DOUBT) for ev in rounds)

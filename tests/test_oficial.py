@@ -913,10 +913,6 @@ def test_old_folder_gets_the_links_from_what_is_saved(tmp_path, monkeypatch):
     write_sheet(_played(), folder / "planilha.xlsx", VideoSource(tmp_path / "v.mp4", "vs 5F 3/5", date="2027-03-05"))
     monkeypatch.setattr(inicio_round, "folder_links", lambda _: {("Nighthaven Labs", 1): link(1), ("Labs", 2): link(2)})
     assert [r.url for r in O.maps_from_folder(folder)[0].rounds] == [link(1), link(2), ""]
-    # dois rounds nunca começam no mesmo segundo: o link repetido fica só com o último deles
-    monkeypatch.setattr(inicio_round, "folder_links", lambda _: {("Labs", 1): link(1), ("Labs", 2): link(1),
-                                                                 ("Labs", 3): link(3)})
-    assert [r.url for r in O.maps_from_folder(folder)[0].rounds] == ["", link(1), link(3)]
 
     def broken(_):
         raise KeyError("leituras de outra versão")

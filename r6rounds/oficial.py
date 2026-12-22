@@ -196,11 +196,8 @@ def _map_out(rows, links: dict, video: str) -> MapOut:
     """As linhas da planilha do programa (``report.SheetRow``) de um mapa -> ``MapOut``. ``links``: os de uma
     pasta antiga, que não tem a coluna."""
     first = rows[0]
-    urls = [getattr(row, "link", "") or links.get((canonical_map(row.map), row.round), "") for row in rows]
-    # Dois rounds nunca começam no mesmo segundo: o link repetido é só do último deles, e os de antes ficam sem link
-    # (numa gravação que começou no meio do mapa, eles nem estão no vídeo)
-    urls = [url if url not in urls[i:] else "" for i, url in enumerate(urls, start=1)]
-    rounds = tuple(_round_out(row, url, i) for i, (row, url) in enumerate(zip(rows, urls), start=1))
+    rounds = tuple(_round_out(row, getattr(row, "link", "") or links.get((canonical_map(row.map), row.round), ""), i)
+                   for i, row in enumerate(rows, start=1))
     bans = next((tuple(row.bans) for row in reversed(rows) if any(getattr(row, "bans", ()) or ())), ())
     return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans)
 
