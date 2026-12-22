@@ -291,6 +291,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    seguinte (ou na maior pausa do feed, de 80 s ou mais, quando ela não foi lida). **Quem sai
    do jogo (desde a 0.17.48):** "X has left the game" com o round valendo conta como morte do
    X, e nunca como 1º duelo.
+   **A mesma linha não conta duas vezes (desde a 0.17.48):** cada linha fica uns 5,5 s no feed.
+   A que reaparece antes disso é a mesma (uma mensagem do jogo passou na frente, a tela
+   piscou); a que nasce quando a anterior já viveu inteira é outra kill. **Mais de 5 kills
+   (desde a 0.17.48):** o round que passa de 5 perde as kills com menos provas, até caber.
+   **Bomb (desde a 0.17.48):** na defesa, a faixa embaixo dos cards da escolha de operador
+   (vale a última escolha do time, vista em 2 leituras); no ataque, o aviso que aparece no
+   meio de todas as telas quando alguém do time acha a bomb. O nome é comparado com os das 4
+   bombs do mapa daquele round; sem folga entre a 1ª e a 2ª, fica vazia.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
