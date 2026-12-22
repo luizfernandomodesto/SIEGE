@@ -665,17 +665,24 @@ def attach(lines: list[kf.Line], alt: dict | None) -> list[kf.Line]:
 
 def who_left(kills: dict, crops: dict | None) -> dict | None:
     """Quem saiu do jogo em cada "X has left the game" (``feedmsg.left_crops``): {"rede": NET_TAG, "lista": [[hora,
-    nome nosso ou None, nota]]}. None sem a frase na live ou sem a rede. O recorte é deslocado para o nome cair no lugar
+    nome nosso ou None, nota]], "deles": as linhas em que um adversário morre sem kill nossa (``feeddeles.find``)}. None
+    sem nenhuma das duas na live ou sem a rede. O recorte é deslocado para o nome cair no lugar
     da vítima (o fim da fileira), que a rede lê com qualquer tag; a nota é a média dos recortes e dos LEFT_SHIFTS.
 
     O recorte deslocado não é uma linha do feed, e a rede dá nele boa parte da nota a "outro" (de 0,20 a 0,64 nos nossos):
     só os 5 nomes nossos contam, e o melhor tem de ser LEFT_MIN e LEFT_APART vezes o segundo. Nas lives de treino (22/12,
     23 momentos vistos nos recortes), com a rede treinada sem a live: os nossos dão 0,29 a 0,77 no nome certo e no máximo
     0,04 no segundo; quem é do outro time, no máximo 0,13 num nome nosso, ou dois nomes empatados (0,46 e 0,43)."""
-    from . import feedmsg
+    from . import feeddeles, feedmsg
 
+    if crops is None or _net() is None:
+        return None
+    # as linhas em que um adversário morre sem kill nossa e as saídas que o molde do feedmsg não achou (feeddeles)
+    theirs, more = feeddeles.find(kills, crops, attach(kf.from_readings(kills), kills.get(KEY)))
     moments = feedmsg.left_crops(kills, crops)
-    if not moments or _net() is None:
+    moments = sorted(moments + [m for m in more if not any(abs(m[0] - t) <= feedmsg.DT for t, _ in moments)],
+                     key=lambda m: m[0])
+    if not moments and not theirs:
         return None
     pitch = {int(t["tela"]): float(t["geometria"][2]) for t in kills.get("telas", []) if t.get("geometria")}
     out = []
@@ -700,7 +707,7 @@ def who_left(kills: dict, crops: dict | None) -> dict | None:
         second, best = np.argsort(mean)[-2:]
         who = NET_NAMES[best] if mean[best] >= max(LEFT_MIN, LEFT_APART * mean[second]) else None
         out.append([round(t, 2), who, round(float(mean[best]), 3)])
-    return {"rede": NET_TAG, "lista": out}
+    return {"rede": NET_TAG, "lista": out, feeddeles.KEY: theirs}
 
 
 def add_to_readings(data: dict, crops: dict | None) -> dict:
@@ -711,6 +718,8 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
     ``feedcor``, como a análise faz). As de antes da 0.17.46 (a segunda leitura sem a marca ``NET_TAG`` em "rede")
     ganham a leitura com a rede no lugar da segunda leitura, depois da leitura com os nicks aprendidos, que sai da
     leitura de moldes. Devolve ``data``."""
+    from . import feeddeles
+
     kills = data.get("kills")
     if (kills and kills.get("linhas") and not kills.get("nota") and "ocr" not in kills
             and crops is not None):
@@ -737,7 +746,8 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
             alt = second_reading(kills, crops, net=True)
             if alt is not None:
                 kills[KEY] = alt
-        if (kills.get(LEFT_KEY) or {}).get("rede") != NET_TAG:
+        if (kills.get(LEFT_KEY) or {}).get("rede") != NET_TAG or feeddeles.KEY not in kills[LEFT_KEY]:
+            # (as da 0.17.48 não procuravam as mortes só do adversário, ``feeddeles``)
             left = who_left(kills, crops)
             if left is not None:
                 kills[LEFT_KEY] = left

@@ -328,6 +328,10 @@ def replay(data: dict) -> list[MatchMap]:
                 from .killfeed import apply_left
 
                 apply_left(maps, kills["saiu"]["lista"])
+            # as mortes deles sem kill nossa ("saiu", "deles", feeddeles) e o trecho do round sem tela lida
+            from .killfeed import close_counts
+
+            close_counts(maps, kills)
         # (o que nunca pode sair: mais de 5 kills do time num round)
         from .killfeed import cap_kills
 
