@@ -167,6 +167,12 @@ def _own_styles(style, pal: Palette) -> None:
     style.configure("MissMark.TLabel", foreground=pal.err, font=("Segoe UI Symbol", 12, "bold"))
     style.configure("WarnMark.TLabel", foreground=pal.warn, font=("Segoe UI Symbol", 12, "bold"))
     style.configure("Icon.TButton", padding=(6, 3))
+    # (a altura da linha das tabelas é fixa no ttk: sem isto, com a letra maior o texto sai cortado)
+    from tkinter import font as tkfont
+
+    line = tkfont.nametofont("TkDefaultFont", root=style.master).metrics("linespace")
+    style.configure("Treeview", rowheight=line + 7)
+    style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
 
 
 def _dark_ttk(style, p: Palette) -> None:
@@ -201,6 +207,11 @@ def _dark_ttk(style, p: Palette) -> None:
     style.configure("TLabelframe", background=p.bg, bordercolor=p.border, lightcolor=p.bg, darkcolor=p.bg)
     style.configure("TLabelframe.Label", background=p.bg, foreground=p.fg)
     style.configure("ComboboxPopdownFrame", bordercolor=p.border)
+    style.configure("Treeview", background=p.surface, fieldbackground=p.surface, foreground=p.fg,
+                    bordercolor=p.border, lightcolor=p.border, darkcolor=p.border)
+    style.map("Treeview", background=[("selected", p.accent)], foreground=[("selected", "#ffffff")])
+    style.configure("Treeview.Heading", background=p.raised, foreground=p.fg, relief="flat", **flat)
+    style.map("Treeview.Heading", background=[("active", p.hover)])
 
 
 CHECK_ELEMENT = "R6.Checkbutton.indicator"

@@ -343,8 +343,8 @@ def test_sheet_and_combined_sheet_get_the_objective_check(tmp_path):
     from r6rounds.job import JobResult, check_answers
     from r6rounds.report import SHEET_HEADER, combined_rows, killfeed_tsv, read_sheet, write_outputs, write_sheet
 
-    # por último (e depois só o "Conferir kills" da 0.17.12): as outras não mudam de lugar
-    assert SHEET_HEADER[-3:] == ("Gabarito OP", "Gabarito objetivo", "Conferir kills")
+    # por último (e depois só o "Conferir kills" da 0.17.12 e o "Link do round"): as outras não mudam de lugar
+    assert SHEET_HEADER[-4:] == ("Gabarito OP", "Gabarito objetivo", "Conferir kills", "Link do round")
     _kill_sheet(tmp_path / "kills.xlsx", objective={1: {"Spiritz"}, 2: {"Atom"}}, chalet_objective={2: {"Kason"}})
     maps = _bank_and_chalet()
     for ev, objective in zip([ev for m in maps for ev in m.rounds],

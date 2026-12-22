@@ -203,6 +203,7 @@ class SheetRow(NamedTuple):
     side: str = ""        # o nosso lado no round: Ataque / Defesa ("" = o placar não deu)
     score_check: str = "" # ACERTOU / "ERROU: gabarito 7x5" (gabarito do placar final), só na última linha
     kill_doubt: str = ""  # "6 kills do time no round (o máximo é 5)": a conta dos kills do round não fecha
+    link: str = ""        # o vídeo no começo do round (inicio_round); "" sem YouTube ou antes da gravação
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -239,8 +240,10 @@ OBJ_CHECK_COLUMNS = (("Gabarito objetivo", "obj_check", 30),)
 # ... e, depois dele (0.17.12), o aviso do round em que a conta dos kills não fecha
 # (``killfeed.round_doubts``): vazio quando fecha.
 KILL_DOUBT_COLUMNS = (("Conferir kills", "kill_doubt", 44),)
+# ... e, a última de todas, o link do vídeo no começo do round (``inicio_round``).
+LINK_COLUMNS = (("Link do round", "link", 52),)
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
-                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS)
+                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS + LINK_COLUMNS)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
@@ -435,6 +438,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     placar" (o placar final da planilha do analista). Com a conferência, os mapas
     vêm na ordem da planilha de gabaritos (cada um com os seus rounds)."""
     from .answers import in_answer_key_order, round_marks
+    from .inicio_round import map_links
 
     opponent = source_opponent(source)
     date = date_text(source.date if source else None) or None
@@ -443,6 +447,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     score_checks = {c.map_number: c.score_mark for c in checks or []}
     kill_checks = {c.map_number: (c.kill_marks, c.op_marks) for c in checks or []}
     obj_checks = {c.map_number: c.obj_marks for c in checks or []}
+    links = map_links(maps, source)
     rows = []
     for m in in_answer_key_order(list(maps), [keys.get(m.number) for m in maps]):
         results = [ev.result for ev in m.rounds]
@@ -459,7 +464,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
                           kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""),
                           objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
                           score_check=score_checks.get(m.number, "") if i == last else "",
-                          kill_doubt=kill_doubt(ev))
+                          kill_doubt=kill_doubt(ev), link=links.get((m.number, i + 1), ""))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -495,7 +500,7 @@ _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "side": "side", "
                    "gabarito": "mark", "gabaritoplacar": "score_check",
                    "gabaritobans": "ban_check", "gabaritokills": "kill_check", "nome": "op_name",
                    "opkoropd": "op_kind", "gabaritoop": "op_check", "gabaritoobjetivo": "obj_check",
-                   "conferirkills": "kill_doubt"}
+                   "conferirkills": "kill_doubt", "linkdoround": "link"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
 
@@ -513,8 +518,8 @@ def _from_half_order(values: list[str]) -> list[str]:
 def read_sheet(sheet: Path) -> list[SheetRow]:
     """Linhas de uma planilha de vídeo (planilha.xlsx), de qualquer versão do programa.
 
-    As antigas: outra ordem de colunas, sem placar final (é calculado), sem a Side (fica
-    vazia) e, nas de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a
+    As antigas: outra ordem de colunas, sem placar final (é calculado), sem a Side nem o link do
+    round (ficam vazios) e, nas de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a
     Observação)."""
     import datetime
 
@@ -568,7 +573,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             kill_check=values["kill_check"], op_name=values["op_name"], op_kind=values["op_kind"],
                             op_check=values["op_check"], obj=tuple(obj) if any(obj) else (),
                             obj_check=values["obj_check"], side=values["side"],
-                            score_check=values["score_check"], kill_doubt=values["kill_doubt"]))
+                            score_check=values["score_check"], kill_doubt=values["kill_doubt"],
+                            link=values["link"]))
     return with_scores(out)
 
 

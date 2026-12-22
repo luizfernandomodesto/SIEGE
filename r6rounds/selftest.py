@@ -147,12 +147,22 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         assert got is not None and (got.killer, got.victim) == ("Kason", None), (text, got)
         return f"\"{text}\": Kason matou"
 
+    def sheet_script():
+        # o script do Google da "Enviar para a oficial" (assets/oficial.gs) tem que vir no pacote
+        from . import oficial_rede
+
+        key = oficial_rede.new_key()
+        text = oficial_rede.script_text("https://docs.google.com/spreadsheets/d/" + "x" * 44 + "/edit", key)
+        assert text.count(key) == 1 and "function doPost(" in text, "código do script incompleto"
+        return f"{len(text.splitlines())} linhas"
+
     check("OCR banner", banner)
     check("OCR placar", scoreboard)
     check("OCR lobby", lobby)
     check("bans", bans)
     check("kill feed", kill_feed)
     check("kill feed de uma tela só (OCR)", full_screen_feed)
+    check("script da planilha oficial", sheet_script)
     check("vídeo de ponta a ponta", end_to_end)
 
     if gui:

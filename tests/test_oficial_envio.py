@@ -1,0 +1,494 @@
+"""Enviar para a oficial: o envio inteiro (ler, planejar, gravar, perguntar, trocar) com uma planilha inventada
+e um script do Google de mentira, na memória. Nada daqui existe, e nada passa pela rede."""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import json
+import threading
+import urllib.error
+
+import pytest
+from test_answers import _maps
+from test_oficial import HEADER, WLS, block, link, map_out, reply
+
+from r6rounds import oficial_envio as E
+from r6rounds import oficial_rede
+from r6rounds.job import JobResult
+from r6rounds.report import write_sheet
+from r6rounds.video import VideoSource
+
+URL = "https://script.google.com/macros/s/AKfycb_endereco_de_teste/exec"
+KEY = "chave-de-teste_" + "k" * 28
+FORBIDDEN = {"Bomb", "Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "Ban 1 Inimigo", "Atom OP", "Atom 1vX", ""}
+
+
+class FakeScript:
+    """O script do Google na memória (o de verdade é testado em test_oficial_rede.py): confere a chave, os
+    títulos e o valor de antes de cada célula, e grava tudo ou nada. Serve de ``post`` para o cliente.
+
+    ``before_write``: funções chamadas antes de cada gravação (a planilha mudando no meio). ``lost``: o que
+    acontece com a resposta de cada gravação: "" chega, "gravou" (gravou e a resposta se perdeu), "nada"
+    (não gravou e a resposta se perdeu), "caiu" (gravou, e depois não há mais internet), "404" (gravou, e o Google
+    respondeu isso) ou um número (o Google cortou o script depois de gravar tantas células)."""
+
+    def __init__(self, *blocks, **kw):
+        self.data = reply(*blocks, **kw)
+        self.log: list[str] = []
+        self.before_write: list = []
+        self.lost: list[str] = []
+        self.offline = False
+        self.refuse: list[tuple[str, str]] = []       # (código, mensagem) das próximas gravações
+        self.by_column = True                         # a ordem da gravação que o Google corta no meio
+        self.busy = 0                                 # tantas leituras seguidas pegam outra gravação em andamento
+
+    @property
+    def rows(self):
+        return self.data["linhas"]
+
+    def get(self, line, title):
+        return self.rows[line - 2][next(i for i, t in enumerate(HEADER) if " ".join(t.split()) == title)]
+
+    def put(self, line, title, value):
+        self.rows[line - 2][next(i for i, t in enumerate(HEADER) if " ".join(t.split()) == title)] = value
+
+    def __call__(self, url, body, timeout):
+        if self.offline:
+            raise ConnectionRefusedError("sem internet")
+        ask = json.loads(body)
+        assert url == URL
+        if ask["chave"] != KEY:
+            return json.dumps({"ok": False, "erro": "chave", "mensagem": "a chave não é a deste script"}).encode()
+        self.log.append(ask["acao"])
+        if ask["acao"] == "ler":
+            if self.busy:
+                self.busy -= 1
+                return json.dumps({"ok": False, "erro": "ocupado", "mensagem": "outra gravação em andamento"}).encode()
+            return json.dumps(self.data).encode()
+        if self.before_write:
+            self.before_write.pop(0)()
+        if self.refuse:
+            code, text, *undone = self.refuse.pop(0)
+            return json.dumps({"ok": False, "erro": code, "mensagem": text, "desfeito": bool(undone)}
+                              if code == "interno" else {"ok": False, "erro": code, "mensagem": text}).encode()
+        lost = self.lost.pop(0) if self.lost else ""
+        if isinstance(lost, int):
+            ask["celulas"] = sorted(ask["celulas"], key=lambda c: (c[1], c[0]) if self.by_column else 0)[:lost]
+        answer = {"ok": True, "gravadas": 0} if lost == "nada" else self._write(ask)
+        if lost == "404":
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        if lost != "":
+            self.offline = lost == "caiu"
+            raise TimeoutError("demorou")
+        return json.dumps(answer).encode()
+
+    def _write(self, ask):
+        for col, title in ask["titulos"].items():
+            if self.data["cabecalho"][int(col) - 1] != title:
+                return {"ok": False, "erro": "cabecalho", "mensagem": "a coluna mudou"}
+        seen = [(r, c, before) for r, c, before, _ in ask["celulas"]] + [tuple(x) for x in ask["conferir"]]
+        assert len({(r, c) for r, c, *_ in ask["celulas"]}) == len(ask["celulas"])
+        changed = [[r, c, self.rows[r - 2][c - 1]] for r, c, before in seen if self.rows[r - 2][c - 1] != before
+                   or isinstance(self.rows[r - 2][c - 1], bool) != isinstance(before, bool)]
+        if changed:
+            return {"ok": False, "erro": "mudou", "mensagem": "a planilha mudou", "diferentes": changed}
+        for r, c, _, after in ask["celulas"]:
+            assert " ".join(self.data["cabecalho"][c - 1].split()) not in FORBIDDEN
+            self.rows[r - 2][c - 1] = after
+        return {"ok": True, "gravadas": len(ask["celulas"]), "nao_conferidas": []}
+
+
+def sending(script, *maps, folder=None, **kw):
+    """O envio destes mapas (``MapOut``), cada um com a pasta do vídeo dele (a que existe em ``folder``)."""
+    folders = {m.video: folder / m.video for m in maps} if folder else {}
+    for path in folders.values():
+        path.mkdir(exist_ok=True)
+    return E.Sending(oficial_rede.Oficial(URL, KEY, post=script), [E.Item(m, folders.get(m.video)) for m in maps],
+                     pause=0, now=lambda: dt.datetime(2027, 3, 6, 21, 30), **kw)
+
+
+def sent_file(folder, name=E.SENT_FILE):
+    raw = (folder / name).read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\xef\xbb\xbf") == 1       # abre certo no Excel
+    lines = list(csv.reader(raw.decode("utf-8-sig").splitlines(), delimiter=";"))
+    assert tuple(lines[0]) == E.SENT_HEADER
+    return lines[1:]
+
+
+def shopify():
+    return block("Shopify", "2027-03-01", "Bank", 1, WLS)
+
+
+def half_done():
+    """O bloco do pedido do analista: time, mapa, lado, W/L e data; falta o resto."""
+    return block("Five Fears", "2027-03-05", "Border", 1, WLS)
+
+
+# ------------------------------------------------------------------ preencher sozinho
+
+def test_blank_cells_are_written_and_a_new_map_goes_to_the_next_free_block(tmp_path):
+    script = FakeScript(shopify(), half_done())
+    said = []
+    s = sending(script, map_out(), map_out("Kafe", team="SHOPIFY"), folder=tmp_path, say=said.append)
+    s.send()
+    assert (s.error, s.warnings, s.waiting, s.clashes, s.left) == ("", [], [], [], 0)
+    assert [(m.kind, m.plan.rows) for m in s.maps] == [("existente", (14, 25)), ("novo", (26, 37))]
+    assert script.log == ["ler", "gravar"]                    # o mesmo vídeo vai numa gravação só
+    assert script.get(14, "Round URL") == link(1) and script.get(20, "OPK OR OPD") == "OPK"
+    assert (script.get(26, "Team Name"), script.get(37, "Map"), script.get(37, "Date")) == ("Shopify", "Kafe",
+                                                                                            "2027-03-05")
+    assert said[0] == "Lendo a planilha..." and said[-1] == "Gravando na planilha: Five Fears 03/05 Border..."
+    lines = sent_file(tmp_path / "live")
+    assert len(lines) == s.filled == sum(m.filled for m in s.maps)
+    assert ["2027-03-06 21:30:00", "14", "Five Fears 03/05 Border", "1", "Atom Kills", "", "2", "gravado"] in lines
+    assert ["2027-03-06 21:30:00", "37", "Shopify 03/05 Kafe", "12", "Kason Died", "FALSE", "TRUE", "gravado"] in lines
+    # enviar de novo: nada a preencher, nenhuma gravação
+    again = sending(script, map_out(), map_out("Kafe", team="SHOPIFY"), folder=tmp_path)
+    again.send()
+    assert (again.filled, again.clashes, again.error) == (0, [], "") and script.log[2:] == ["ler"]
+    assert len(sent_file(tmp_path / "live")) == len(lines)
+
+
+def test_each_video_is_a_write_and_has_its_own_file(tmp_path):
+    script = FakeScript(shopify())
+    s = sending(script, map_out("Kafe", date="2027-03-08", video="live 2", team="SHOPIFY"),
+                map_out("Labs", date="2027-03-05", video="live 1", team="SHOPIFY"),
+                map_out("Mapa 3", video="live 2"), folder=tmp_path)
+    s.send()
+    assert script.log == ["ler", "gravar", "gravar"]
+    # o dia mais antigo primeiro, também na gravação: se parasse no meio, não ficaria um bloco vazio no meio
+    assert [m.plan.rows for m in s.maps] == [(26, 37), (14, 25), None]
+    assert s.maps[2].outside and s.maps[2].notes == ["o nome do mapa não foi lido"]
+    assert {r[2] for r in sent_file(tmp_path / "live 1")} == {"Shopify 03/05 Labs"}
+    assert {r[2] for r in sent_file(tmp_path / "live 2")} == {"Shopify 03/08 Kafe"}
+
+
+def test_the_file_open_in_excel_goes_to_another_one(tmp_path, monkeypatch):
+    real = E.Path.open
+
+    def busy(self, *a, **kw):
+        if self.name == E.SENT_FILE:
+            raise PermissionError(13, "em uso")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(E.Path, "open", busy)
+    s = sending(FakeScript(shopify(), half_done()), map_out(), folder=tmp_path)
+    s.send()
+    assert not s.warnings and len(sent_file(tmp_path / "live", "enviado_oficial_2.csv")) == s.filled
+    # a pasta sumiu: a planilha foi preenchida, e ele fica sabendo que o arquivo não foi escrito
+    s = sending(FakeScript(shopify(), half_done()), map_out())
+    s.maps[0].item = E.Item(map_out(), tmp_path / "sumiu")
+    s.send()
+    assert s.filled and s.warnings == ["não consegui gravar o enviado_oficial.csv na pasta sumiu (a pasta mudou de "
+                                       "lugar?)"]
+
+
+# ------------------------------------------------------------------ a planilha mudando no meio
+
+def test_sheet_that_changes_is_read_and_planned_again(tmp_path):
+    script = FakeScript(shopify(), half_done())
+    script.before_write = [lambda: script.put(14, "Round URL", link(1)), lambda: script.put(15, "Atom Kills", 9)]
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert script.log == ["ler", "gravar"] * 3 and s.error == ""
+    # o que alguém preencheu no meio fica como está: igual não é nada, diferente vira pergunta
+    assert script.get(15, "Atom Kills") == 9
+    assert [(x.what, x.sheet, x.program) for _, x in s.clashes if x.round == 2] == [
+        ("Atom Kills", "9", "2"), ("GMZ Kills", "0", "1"), ("Kason Died", "não morreu", "morreu")]
+    assert len(sent_file(tmp_path / "live")) == s.filled
+    assert ("14", "Round URL") not in {(r[1], r[4]) for r in sent_file(tmp_path / "live")}
+
+
+def test_a_line_added_above_does_not_send_values_to_the_wrong_round(tmp_path):
+    script = FakeScript(shopify(), half_done())
+    script.before_write = [lambda: script.rows.insert(0, list(script.rows[-1][:3]) + [""] + script.rows[-1][4:])]
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert s.error == "" and s.maps[0].plan.rows == (15, 26)
+    assert [script.get(14 + n, "Round URL") for n in range(1, 13)] == [link(n) for n in range(1, 13)]
+    assert script.get(14, "Round URL") == ""
+
+
+def test_sheet_that_never_stops_changing_stops_the_sending(tmp_path):
+    script = FakeScript(shopify(), half_done(), block())
+    script.before_write = [lambda n=n: script.put(14 + n, "Round URL", "ver") for n in range(9)]
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert s.code == "mudou" and "alguém está editando" in s.error and script.log == ["ler", "gravar"] * 3
+    assert s.filled == 0 and s.left > 0 and not (tmp_path / "live" / E.SENT_FILE).exists()
+    script.before_write = []
+    s.send()                                                  # o "Tentar de novo" da janela
+    assert s.error == "" and s.filled > 0 and s.left == 0
+
+
+def test_two_failures_of_one_video_do_not_count_against_the_next(tmp_path):
+    script = FakeScript(shopify())
+    script.refuse = [("ocupado", "outra gravação"), ("ocupado", "outra gravação")]
+    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Kafe", "Labs")), folder=tmp_path)
+    keep = script._write
+
+    def write(ask):
+        if script.log.count("gravar") == 3:
+            script.refuse = [("ocupado", "outra gravação")] * 2
+        return keep(ask)
+
+    script._write = write
+    s.send()
+    assert s.error == "" and [bool(m.filled) for m in s.maps] == [True, True]
+
+
+@pytest.mark.parametrize("refusal", [("valor", 'a lista da célula H14 não tem "Border"'),
+                                     ("interno", "a planilha recusou a gravação na célula H14 e nada ficou gravado", True)])
+def test_a_video_the_sheet_refuses_does_not_hold_the_others(tmp_path, refusal):
+    """Uma lista fechada ou uma célula protegida no primeiro vídeo de uma pasta: os outros vão do mesmo jeito."""
+    script = FakeScript(shopify())
+    script.refuse = [refusal]
+    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Border", "Kafe", "Labs")), folder=tmp_path)
+    s.send()
+    assert (s.error, s.warnings) == ("", []) and script.log.count("gravar") == 3
+    assert [(m.refused, bool(m.filled), bool(m.left)) for m in s.maps] == [
+        (refusal[1], False, True), ("", True, False), ("", True, False)]
+    # e sem deixar no meio o bloco vazio do que não foi
+    assert [m.plan.rows[0] for m in s.maps[1:]] == [14, 26] and not (tmp_path / "Border" / E.SENT_FILE).exists()
+    s.send()                                                  # ele arrumou a lista: o "Tentar de novo" da janela
+    assert not s.maps[0].refused and s.maps[0].plan.rows[0] == 38 and s.left == 0 and s.error == ""
+
+
+def test_a_refused_replacement_does_not_hold_the_others(tmp_path):
+    script = FakeScript(shopify(), overlapping(), block("Shopify", "2027-03-05", "Kafe", 1, "L" + WLS[1:]))
+    s = sending(script, map_out(), map_out("Kafe", team="SHOPIFY", video="outra"), folder=tmp_path)
+    s.send()
+    script.refuse = [("valor", "a lista da célula L14 não tem isso")]
+    s.replace(s.clashes)
+    assert s.error == "" and [m.replaced for m in s.maps] == [0, 1] and s.changed == []
+    assert [bool(m.refused) for m in s.maps] == [True, False] and len(s.maps[0].clashes) == 3
+    assert (script.get(14, "W OR L"), script.get(26, "W OR L")) == ("L", "W")
+    s.replace(s.clashes)
+    assert s.replaced == 4 and not s.maps[0].refused and script.get(14, "W OR L") == "W"
+
+
+def test_errors_of_the_connection_stop_the_sending(tmp_path):
+    script = FakeScript(shopify(), half_done())
+    # chave errada, planilha sem a coluna: nada, e a mensagem pronta
+    s = E.Sending(oficial_rede.Oficial(URL, "x" * 40, post=script), [E.Item(map_out())])
+    s.send()
+    assert s.code == "chave" and "copie o código de novo" in s.error and "x" * 40 not in s.error
+    script.data["cabecalho"] = ["Coluna"] * len(HEADER)
+    s = sending(script, map_out())
+    s.send()
+    assert "não achei na aba" in s.error and s.maps[0].plan is None and s.maps[0].label == "Border"
+
+
+# ------------------------------------------------------------------ resposta que não chega
+
+@pytest.mark.parametrize("lost, writes", [("gravou", 1), ("404", 1), ("nada", 2)])
+def test_lost_reply_is_checked_by_reading_again(tmp_path, lost, writes):
+    script = FakeScript(shopify(), half_done())
+    script.lost = [lost]
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert (s.error, s.warnings, s.left, s.clashes) == ("", [], 0, [])
+    assert script.log.count("gravar") == writes and script.get(25, "Atom Kills") == 2
+    lines = sent_file(tmp_path / "live")
+    assert len(lines) == s.filled > 50 and {r[-1] for r in lines} == {"gravado"}
+
+
+def test_reading_waits_for_the_write_in_progress(tmp_path):
+    script = FakeScript(shopify(), half_done())
+    script.busy = 2
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert s.error == "" and s.filled and script.log == ["ler"] * 3 + ["gravar"]
+    script.busy = 9
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert s.code == "ocupado" and "em andamento" in s.error and script.log[4:] == ["ler"] * 3
+
+
+@pytest.mark.parametrize("by_column", [True, False])
+def test_a_write_cut_in_the_middle_never_makes_a_second_block(by_column):
+    """O Google cortou o script com parte de um bloco novo gravada: a leitura seguinte tem que reconhecer o bloco."""
+    full = FakeScript(shopify(), spare=4)
+    whole = sending(full, map_out("Kafe", team="SHOPIFY"))
+    whole.send()
+    for cut in range(whole.filled + 1):
+        script = FakeScript(shopify(), spare=4)
+        script.lost, script.by_column = [cut], by_column
+        s = sending(script, map_out("Kafe", team="SHOPIFY"))
+        s.send()
+        assert s.error == "" and s.maps[0].plan.rows == (14, 25), cut
+        if s.waiting:
+            s.confirm([0])
+        # (o round com parte dos kills é como um que alguém preencheu: vira pergunta)
+        assert not s.waiting and s.left == 0 and {x.what.split()[-1] for _, x in s.clashes} <= {
+            "Kills", "Died", "Objetivo"}, cut
+        s.replace(s.clashes)
+        assert script.rows == full.rows, cut
+
+
+def test_lost_reply_without_internet_after_it_is_said_and_written_down(tmp_path):
+    script = FakeScript(shopify(), half_done())
+    script.lost = ["caiu"]
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    assert s.code == "rede" and "confira a internet" in s.error and s.filled == 0
+    assert len(s.warnings) == 1 and s.warnings[0].startswith("não sei se") and "Five Fears 03/05 Border" in s.warnings[0]
+    lines = sent_file(tmp_path / "live")
+    assert {r[-1] for r in lines} == {E.NO_REPLY}
+    # a internet voltou: o que tinha sido gravado é reconhecido, sem gravar de novo
+    script.offline = False
+    s.send()
+    assert (s.error, s.warnings, s.left, s.filled) == ("", [], 0, len(lines)) and script.log.count("gravar") == 1
+    assert [r[-1] for r in sent_file(tmp_path / "live")] == [E.NO_REPLY] * len(lines) + ["gravado"] * len(lines)
+
+
+# ------------------------------------------------------------------ confirmação
+
+def test_doubtful_map_is_only_written_after_a_yes(tmp_path):
+    script = FakeScript(shopify(), half_done())
+    s = sending(script, map_out("Kafe", team="TIME NOVO", video="nova"), map_out(), folder=tmp_path)
+    s.send()
+    assert s.waiting == [0] and "nunca apareceu" in s.maps[0].waiting and s.maps[0].filled == 0 and s.maps[1].filled
+    assert script.get(26, "Team Name") == "" and s.left == 0
+    s.confirm([0])
+    assert s.waiting == [] and s.maps[0].kind == "novo" and s.maps[0].plan.rows == (26, 37)
+    assert script.get(26, "Team Name") == "TIME NOVO" and script.get(37, "W OR L") == WLS[-1]
+    assert s.maps[0].notes[0].startswith("confirmado por você")
+    assert {r[2] for r in sent_file(tmp_path / "nova")} == {"TIME NOVO 03/05 Kafe"}
+
+
+def test_yes_does_not_count_for_another_doubt(tmp_path):
+    """Entre a pergunta e o sim, a planilha mudou: a dúvida agora é outra, e ele tem que ver."""
+    wrong = "LLLL" + WLS[4:]                                    # 3 W/L diferentes: pode ser outra partida
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, wrong))
+    s = sending(script, map_out(results="WWW" + wrong[3:]), folder=tmp_path)
+    s.send()
+    first = s.maps[0].waiting
+    assert "3 W/L" in first
+    script.put(17, "W OR L", "W")
+    s.confirm([0])
+    assert s.waiting == [0] and "4 W/L" in s.maps[0].waiting and s.filled == 0 and script.log.count("gravar") == 0
+    s.confirm([0])
+    assert s.waiting == [] and s.filled > 0
+    assert [x.what for _, x in s.clashes] == ["W/L"] * 4      # e o que já estava lá continua sendo pergunta
+
+
+# ------------------------------------------------------------------ trocar o que já estava preenchido
+
+def overlapping():
+    return block("Five Fears", "2027-03-05", "Border", 1, "L" + WLS[1:], {
+        2: {"OPK OR OPD": "OPD", "Nome": "Atom"}, 3: {"Atom Kills": 5, "Kason Died": True, "GMZ Kills": 1}})
+
+
+def test_only_the_marked_ones_are_replaced(tmp_path):
+    script = FakeScript(shopify(), overlapping())
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    found = {(x.round, x.what): (i, x) for i, x in s.clashes}
+    assert set(found) == {(1, "W/L"), (2, "Primeiro duelo"), (3, "Atom Kills")}
+    before = len(sent_file(tmp_path / "live"))
+    s.replace([found[1, "W/L"], found[2, "Primeiro duelo"]])
+    assert (s.error, s.changed, s.replaced) == ("", [], 2) and [x for _, x in s.clashes] == [found[3, "Atom Kills"][1]]
+    assert (script.get(14, "W OR L"), script.get(15, "OPK OR OPD"), script.get(15, "Nome")) == ("W", "OPK", "Gomez")
+    assert script.get(16, "Atom Kills") == 5 and script.log == ["ler", "gravar", "gravar"]
+    assert [r[1:] for r in sent_file(tmp_path / "live")[before:]] == [
+        ["14", "Five Fears 03/05 Border", "1", "W OR L", "L", "W", "gravado"],
+        ["15", "Five Fears 03/05 Border", "2", "OPK OR OPD", "OPD", "OPK", "gravado"],
+        ["15", "Five Fears 03/05 Border", "2", "Nome", "Atom", "Gomez", "gravado"]]
+    s.replace([])
+    assert script.log.count("gravar") == 2
+
+
+@pytest.mark.parametrize("sign", "=+-@")
+def test_text_that_excel_would_run_goes_with_an_apostrophe(tmp_path, sign):
+    note = f"{sign}ver depois"
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, {1: {"Round URL": note}}))
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    s.replace(s.clashes)
+    assert [r[4:7] for r in sent_file(tmp_path / "live") if r[1] == "14" and r[4] == "Round URL"] == [
+        ["Round URL", f"'{note}", link(1)]]
+
+
+def test_what_changed_after_he_saw_it_is_not_replaced(tmp_path):
+    script = FakeScript(shopify(), overlapping())
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    found = {x.what: (i, x) for i, x in s.clashes}
+    script.put(16, "Atom Kills", 4)                             # ele viu 5
+    s.replace(list(found.values()))
+    assert script.get(16, "Atom Kills") == 4 and s.replaced == 2 and s.error == ""
+    assert [x.what for _, x in s.changed] == ["Atom Kills"]
+    assert [(x.what, x.sheet) for _, x in s.clashes] == [("Atom Kills", "4")]       # de novo na lista, com o de agora
+
+
+def test_lost_reply_while_replacing(tmp_path):
+    script = FakeScript(shopify(), overlapping())
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    script.lost = ["gravou"]
+    s.replace(s.clashes)
+    assert (s.error, s.changed, s.replaced, s.clashes) == ("", [], 3, []) and script.log.count("gravar") == 2
+    script = FakeScript(shopify(), overlapping())
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    script.offline = True
+    s.replace(s.clashes)
+    assert "confira a internet" in s.error and s.replaced == 0 and len(s.clashes) == 3 and script.get(14, "W OR L") == "L"
+
+
+def test_two_videos_of_the_same_match_that_disagree(tmp_path):
+    """A mesma partida em grade e em tela única: as duas querem trocar a mesma célula. Vale a primeira marcada; a
+    outra não some nem grava por cima calada."""
+    script = FakeScript(shopify(), overlapping())
+    one = map_out(video="grade")
+    two = map_out(video="tela unica", changes={3: {"kills": {**map_out().rounds[0].kills, "Atom": 4}}})
+    s = sending(script, one, two, folder=tmp_path)
+    s.send()
+    same = [(i, x) for i, x in s.clashes if x.what == "Atom Kills" and x.round == 3]
+    assert [(i, x.sheet, x.program) for i, x in same] == [(0, "5", "2"), (1, "5", "4")]
+    s.replace([t for t in s.clashes])
+    assert script.get(16, "Atom Kills") == 2 and script.get(14, "W OR L") == "W"
+    assert [(x.sheet, x.program, x.note) for _, x in s.clashes] == [("2", "4", 'trocado agora pelo vídeo "grade"')]
+    assert s.changed == s.clashes and s.replaced == 3
+    s.replace(s.clashes)                                        # visto de novo e marcado: agora troca
+    assert script.get(16, "Atom Kills") == 4 and s.clashes == [] and s.error == ""
+
+
+def test_closing_the_program_stops_between_two_writes(tmp_path):
+    script = FakeScript(shopify())
+    stop = threading.Event()
+    script.before_write = [stop.set]
+    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Kafe", "Labs")), folder=tmp_path, stop=stop)
+    s.send()
+    assert script.log == ["ler", "gravar"] and "foi fechado" in s.error
+    assert len(sent_file(tmp_path / "Kafe")) == s.filled and s.left > 0 and not (tmp_path / "Labs" / E.SENT_FILE).exists()
+
+
+# ------------------------------------------------------------------ os mapas da janela e de uma pasta
+
+def video_result(folder, title="vs SR - 3/5", date="2027-03-05", maps=((WLS, "Bank"), (WLS[::-1], "Border"))):
+    """Um vídeo analisado, como o da janela, com a planilha.xlsx dele na pasta."""
+    maps = _maps(*maps)
+    source = VideoSource(path=folder / "v.mp4", title=title, date=date, video_id="abcdefghijk")
+    folder.mkdir(parents=True)
+    write_sheet(maps, folder / "planilha.xlsx", source)
+    return JobResult(source, maps, folder)
+
+
+def test_maps_of_the_window_and_of_a_folder(tmp_path):
+    root = tmp_path / "resultados"
+    result = video_result(root / "a" / "a_parte_1" / "live 2")
+    video_result(root / "a" / "a_parte_1" / "live 1", date="2027-03-02")
+    video_result(root / "b" / "live 1", date="2027-03-09")               # o mesmo nome de pasta em outro conjunto
+    (root / "b" / "estragada").mkdir()
+    (root / "b" / "estragada" / "planilha.xlsx").write_bytes(b"PK\x03\x04 cortado")
+    ours = E.result_items(result)
+    assert [(i.out.map, i.folder) for i in ours] == [("Bank", result.out_dir), ("Border", result.out_dir)]
+    items = E.folder_items(root)
+    assert [i.out for i in items] == E.maps_from_folder(root)           # a mesma lista, na mesma ordem
+    assert [(i.folder.relative_to(root).as_posix(), i.out.date) for i in items] == [
+        ("b/estragada", None), *[("a/a_parte_1/live 1", "2027-03-02")] * 2, *[("a/a_parte_1/live 2", "2027-03-05")] * 2,
+        *[("b/live 1", "2027-03-09")] * 2]
+    assert len(E.folder_sheets(root)) == 4 and E.folder_items(tmp_path / "resultados" / "a" / "nada") == []

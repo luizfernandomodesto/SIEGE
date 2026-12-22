@@ -1,0 +1,491 @@
+"""Enviar para a oficial: o envio, do começo ao fim, sem janela nenhuma.
+
+Junta as outras duas partes: ``oficial.py`` diz o que cada célula recebe e ``oficial_rede.py`` lê e grava a
+planilha. Quem mostra e pergunta é ``gui_oficial.py``, que roda isto numa thread própria (nada aqui mexe
+na janela). A ordem é sempre a mesma:
+
+1. ``Sending.send``: lê a planilha, planeja e grava sozinho as células vazias dos mapas sem dúvida;
+2. o que sobra é dele: ``confirm`` (os mapas em que o programa não tem certeza de qual é o bloco) e ``replace``
+   (o que já estava preenchido com outra coisa, só o que ele marcou, e só se ainda for o que ele viu).
+
+Cada gravação leva um vídeo e é tudo ou nada. Se a planilha mudou depois da leitura, o script não grava
+nada, e aqui ela é lida e planejada de novo (``TRIES`` vezes). Se a resposta se perde no caminho, só outra
+leitura diz se a gravação foi feita. O vídeo em que a planilha recusa uma célula (lista fechada, célula
+protegida) fica de fora, com o motivo, e os outros seguem.
+
+O que foi gravado fica em ``enviado_oficial.csv``, na pasta de cada vídeo: a planilha é também o gabarito, e
+uma célula preenchida por aqui não prova que o programa acertou.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import threading
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from .oficial import (Cell, Clash, MapOut, MapPlan, Sheet, SheetProblem, _same_value, maps_from_folder,
+                      maps_from_result, plan, titles)
+from .oficial_rede import OficialError
+
+SENT_FILE = "enviado_oficial.csv"
+SENT_HEADER = ("quando", "linha", "mapa", "round", "coluna", "antes", "depois", "situação")
+WRITTEN = "gravado"
+NO_REPLY = "sem resposta do Google: pode ter sido gravado"
+TRIES = 3                    # leituras de novo seguidas, sem nada gravado entre elas
+PAUSE_S = 3.0                # espera antes de ler de novo (outra gravação em andamento, resposta perdida)
+# Recusas em que nada foi gravado e que outra leitura resolve: a planilha não está mais como foi lida
+READ_AGAIN = frozenset({"mudou", "cabecalho", "coluna", "linha", "formula", "ocupado"})
+
+
+@dataclass(frozen=True)
+class Item:
+    """Um mapa a enviar e a pasta de resultados do vídeo dele (onde fica o ``enviado_oficial.csv``)."""
+
+    out: MapOut
+    folder: Path | None = None
+
+
+def result_items(result) -> list[Item]:
+    """Os mapas de um vídeo analisado na janela (``job.JobResult``)."""
+    return [Item(m, Path(result.out_dir)) for m in maps_from_result(result)]
+
+
+def folder_sheets(folder) -> list[Path]:
+    """As planilhas de vídeo da pasta e das subpastas, na ordem de ``maps_from_folder``."""
+    from .parts import without_part_folders
+    from .report import SHEET_FILE
+
+    return sorted(Path(folder).glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
+
+
+def folder_items(folder) -> list[Item]:
+    """Os mapas de todos os vídeos da pasta, na ordem de ``maps_from_folder`` (o dia mais antigo primeiro), cada
+    um com a pasta dele (o mesmo vídeo pode estar em dois conjuntos, com o mesmo nome de pasta)."""
+    found = []
+    for n, sheet in enumerate(folder_sheets(folder)):
+        for m in maps_from_folder(sheet.parent):
+            if m.video == sheet.parent.name:             # (e não um vídeo de uma subpasta desta)
+                found.append((("" if m.problem else m.date or "9999", n), Item(m, sheet.parent)))
+    return [item for _, item in sorted(found, key=lambda x: x[0])]
+
+
+@dataclass
+class MapState:
+    """Um mapa do envio: o plano de agora e o que já foi feito."""
+
+    item: Item
+    plan: MapPlan | None = None
+    kind: str = ""                           # como ele entrou: o bloco novo continua "novo" depois de gravado
+    left: list[Cell] = field(default_factory=list)      # células vazias ainda não gravadas
+    filled: int = 0                          # células vazias preenchidas
+    replaced: int = 0                        # sobreposições trocadas
+    notes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)   # o que não saiu como devia
+    refused: str = ""                        # por que a planilha não aceitou a última gravação do vídeo dele
+
+    @property
+    def label(self) -> str:
+        return self.plan.label if self.plan else self.item.out.map
+
+    @property
+    def outside(self) -> bool:
+        """O mapa não vai para a planilha (sem nome, sem data...): o motivo está nas ``notes``."""
+        return self.plan is not None and self.plan.rows is None
+
+    @property
+    def waiting(self) -> str:
+        """Por que o mapa espera a confirmação dele ("" se não espera)."""
+        return self.plan.confirm if self.plan is not None and not self.outside else ""
+
+    @property
+    def clashes(self) -> list[Clash]:
+        """O que já estava preenchido com outra coisa (de mapa sem confirmação, ainda não é hora de perguntar)."""
+        return self.plan.clashes if self.plan is not None and not self.outside and not self.waiting else []
+
+
+@dataclass
+class _Batch:
+    """Uma gravação: as células de um vídeo."""
+
+    video: object
+    cells: list[tuple[int, Cell]]            # (posição do mapa, célula)
+    clashes: list[tuple[int, Clash]] = field(default_factory=list)       # as sobreposições que ela resolve
+    in_file: bool = False                    # já está no enviado_oficial.csv como "sem resposta"
+
+
+class Sending:
+    """Um envio: os mapas, o que já foi gravado e o que falta perguntar. Uma operação de cada vez
+    (``send``, ``confirm``, ``replace``); entre elas, os mapas (``maps``) podem ser lidos pela janela.
+
+    ``error``: por que a última operação parou ("" se foi até o fim), pronto para mostrar, e ``code``, o
+    código dele (``OficialError.code``). ``changed``: o que ele marcou e não foi trocado, porque a planilha
+    já não era a que ele viu. ``warnings``: avisos do envio todo."""
+
+    def __init__(self, client, items, *, say=None, stop: threading.Event | None = None, now=dt.datetime.now,
+                 pause: float = PAUSE_S):
+        self.client = client
+        self.maps = [MapState(item) for item in items]
+        self.error = ""
+        self.code = ""
+        self.changed: list[tuple[int, Clash]] = []
+        self.warnings: list[str] = []
+        self._say = say or (lambda text: None)
+        self._stop = stop or threading.Event()
+        self._now = now
+        self._pause = pause
+        self._yes: dict[int, str] = {}       # mapa confirmado -> a dúvida que ele leu
+        self._doubtful: list[_Batch] = []    # gravações de que não veio resposta
+        self._recorded = 0                   # células que com certeza foram gravadas
+        self._todo: list[tuple[int, Clash]] = []         # sobreposições marcadas ainda não trocadas
+        self._refused: set = set()           # vídeos que a planilha não aceitou nesta operação
+
+    # ---------------------------------------------------------------- o que ele pode mandar fazer
+
+    def send(self) -> None:
+        """Lê a planilha e preenche as células vazias dos mapas sem dúvida. Repetir não estraga nada: só o que
+        ainda está vazio é preenchido."""
+        def work():
+            self._read()
+            self._loop(self._next_fills)
+
+        self._run(work)
+
+    def confirm(self, positions) -> None:
+        """Ele disse sim para estes mapas (posições em ``maps``): preenche as células vazias deles. Se a dúvida
+        já não é a que ele leu (a planilha mudou), o mapa volta a esperar."""
+        chosen = {i for i in positions if self.maps[i].waiting}
+        self._yes.update({i: self.maps[i].waiting for i in chosen})
+
+        def work():
+            self._read()
+            self._loop(lambda: self._next_fills(chosen))
+
+        if chosen:
+            self._run(work)
+
+    def replace(self, chosen) -> None:
+        """Troca as sobreposições que ele marcou: pares (posição do mapa, ``Clash`` de ``clashes``)."""
+        self._todo = [(i, x) for i, x in dict.fromkeys(chosen) if x in self.maps[i].clashes]
+        self._run(lambda: self._loop(self._next_clashes))
+        self._todo = []
+
+    # ---------------------------------------------------------------- contas para a janela
+
+    @property
+    def filled(self) -> int:
+        return sum(s.filled for s in self.maps)
+
+    @property
+    def replaced(self) -> int:
+        return sum(s.replaced for s in self.maps)
+
+    @property
+    def left(self) -> int:
+        """Células vazias que ficaram por gravar (o envio parou no meio)."""
+        return sum(len(s.left) for s in self.maps if not s.waiting)
+
+    @property
+    def waiting(self) -> list[int]:
+        return [i for i, s in enumerate(self.maps) if s.waiting]
+
+    @property
+    def clashes(self) -> list[tuple[int, Clash]]:
+        return [(i, x) for i, s in enumerate(self.maps) for x in s.clashes]
+
+    # ---------------------------------------------------------------- por dentro
+
+    def _run(self, work) -> None:
+        self.error = self.code = ""
+        self.warnings, self.changed = [], []
+        self._refused = set()
+        for s in self.maps:
+            s.refused = ""
+        try:
+            work()
+        except (OficialError, SheetProblem) as exc:
+            self.error, self.code = str(exc), getattr(exc, "code", "planilha")
+        finally:
+            self._note_doubtful()
+
+    def _read(self) -> None:
+        """Lê a planilha, vê o que das gravações sem resposta está nela e planeja tudo de novo."""
+        self._check_stop()
+        self._say("Lendo a planilha...")
+        sheet = Sheet.from_reply(self._reply())
+        self._settle(sheet)
+        self._say("Comparando com o que o programa leu...")
+        plans = self._plans(sheet, ())
+        if self._yes:
+            # o sim vale para a dúvida que ele leu: se agora é outra, pergunta de novo
+            self._yes = {i: why for i, why in self._yes.items() if self.maps[i].filled or self.maps[i].replaced
+                         or i not in plans or plans[i].confirm in ("", why)}
+            plans = self._plans(sheet, self._yes)
+        for i, p in plans.items():
+            s = self.maps[i]
+            touched = bool(s.filled or s.replaced)
+            s.notes = list(dict.fromkeys(s.notes + p.notes)) if touched else list(p.notes)
+            s.kind = s.kind if touched else p.kind
+            s.plan, s.left = p, list(p.fills)
+
+    def _plans(self, sheet: Sheet, yes) -> dict[int, MapPlan]:
+        """O plano de cada mapa (posição -> plano); ``yes``: os que ele confirmou. Os dos vídeos que a planilha não
+        aceitou agora ficam de fora, com o plano de antes: guardar o lugar deles deixaria um bloco vazio no meio."""
+        kept = [i for i in range(len(self.maps)) if self._video(i) not in self._refused]
+        return dict(zip(kept, plan(sheet, [self.maps[i].item.out for i in kept],
+                                   {n for n, i in enumerate(kept) if i in yes})))
+
+    def _reply(self) -> dict:
+        """A leitura. "ocupado" é outra gravação que não terminou (talvez a daqui, de que a resposta se perdeu):
+        espera e pede de novo."""
+        for left in reversed(range(TRIES)):
+            try:
+                return self.client.read()
+            except OficialError as exc:
+                if exc.code != "ocupado" or not left:
+                    raise
+            self._stop.wait(self._pause)
+            self._check_stop()
+
+    def _loop(self, next_batch) -> None:
+        """Grava uma leva depois da outra. Se a planilha mudou, ou se a resposta não veio, lê de novo e segue
+        com o que ainda falta."""
+        fails = 0
+        while (batch := next_batch()) is not None:
+            self._check_stop()
+            problem = None
+            try:
+                self.client.write(titles(c for _, c in batch.cells),
+                                  [(c.row, c.col, c.before, c.after) for _, c in batch.cells])
+            except OficialError as exc:
+                problem = exc
+            if problem is None:
+                self._written(batch)
+                fails = 0
+                continue
+            if problem.unsure:
+                self._doubtful.append(batch)
+            elif problem.code == "valor" or problem.undone:
+                self._refuse(batch, str(problem))
+                fails = -1                   # (não conta contra os outros vídeos)
+            elif problem.code not in READ_AGAIN:
+                raise problem
+            fails += 1
+            if fails >= TRIES:
+                if problem.code == "mudou":
+                    raise OficialError("mudou", "a planilha está mudando enquanto o programa envia (alguém está "
+                                                "editando?): espere um pouco e envie de novo")
+                raise problem
+            if problem.unsure or problem.code == "ocupado":
+                self._stop.wait(self._pause)
+            before = self._recorded
+            self._read()
+            self._todo = self._find_again(self._todo)
+            if self._recorded > before:
+                fails = 0                    # a gravação sem resposta tinha sido feita
+
+    def _refuse(self, batch: _Batch, why: str) -> None:
+        """A planilha não aceita uma célula deste vídeo, e nada dele foi gravado: ler de novo não resolve, e ele
+        não pode segurar os outros. Fica de fora até ele mandar de novo."""
+        self._refused.add(batch.video)
+        for i in {i for i, _ in batch.cells}:
+            self.maps[i].refused = why
+        self._todo = [t for t in self._todo if self._video(t[0]) != batch.video]
+
+    def _check_stop(self) -> None:
+        if self._stop.is_set():
+            raise SheetProblem("o envio parou no meio: o programa foi fechado")
+
+    def _video(self, i: int):
+        item = self.maps[i].item
+        return item.folder or item.out.video
+
+    def _next_fills(self, only=None) -> _Batch | None:
+        """As células vazias do próximo vídeo, na ordem das linhas da planilha: se o envio parar no meio, não
+        fica um bloco em branco entre dois preenchidos."""
+        videos: dict[object, list[tuple[int, Cell]]] = {}
+        for i, s in enumerate(self.maps):
+            if (s.left and not s.waiting and (only is None or i in only)
+                    and self._video(i) not in self._refused):        # (os recusados ficam com o que falta deles)
+                videos.setdefault(self._video(i), []).extend((i, c) for c in s.left)
+        if not videos:
+            return None
+        video = min(videos, key=lambda v: min(c.row for _, c in videos[v]))
+        more = f" (e mais {len(videos) - 1} vídeo(s))" if len(videos) > 1 else ""
+        self._say(f"Gravando na planilha: {self.maps[videos[video][0][0]].label}{more}...")
+        return _Batch(video, videos[video])
+
+    def _next_clashes(self) -> _Batch | None:
+        """As sobreposições marcadas do próximo vídeo. Duas marcadas que querem coisas diferentes na mesma célula
+        (dois vídeos da mesma partida): vale a primeira, e a outra volta para ele."""
+        if not self._todo:
+            return None
+        video = self._video(self._todo[0][0])
+        cells: dict[tuple[int, int], tuple[int, Cell]] = {}
+        clashes, rest = [], []
+        for i, x in self._todo:
+            if self._video(i) != video:
+                rest.append((i, x))
+            elif any((c.row, c.col) in cells and not _same_value(cells[c.row, c.col][1].after, c.after)
+                     for c in x.cells):
+                self.changed.append((i, x))
+            else:
+                for c in x.cells:
+                    cells.setdefault((c.row, c.col), (i, c))
+                clashes.append((i, x))
+        self._todo = clashes + rest
+        self._say(f"Trocando na planilha: {self.maps[clashes[0][0]].label}...")
+        return _Batch(video, list(cells.values()), clashes)
+
+    # ---------------------------------------------------------------- depois de gravar
+
+    def _written(self, batch: _Batch) -> None:
+        """A leva foi gravada: conta, tira do que falta e anota no arquivo da pasta."""
+        odd = {(row, col): value for row, col, value in self.client.unverified}
+        for i, c in batch.cells:
+            if (c.row, c.col) in odd:
+                self.maps[i].warnings.append(f"a célula da linha {c.row}, coluna {c.column}, ficou com "
+                                             f'"{odd[c.row, c.col]}" em vez de "{c.after}": confira na planilha')
+        self._count(batch, lambda c: f'a planilha ficou com "{odd[c.row, c.col]}"' if (c.row, c.col) in odd
+                    else WRITTEN)
+        done = {(c.row, c.col) for _, c in batch.cells}
+        for old in self._doubtful:                       # era a mesma gravação, agora com resposta
+            old.cells = [(i, c) for i, c in old.cells if (c.row, c.col) not in done]
+        self._doubtful = [old for old in self._doubtful if old.cells]
+
+    def _count(self, batch: _Batch, status) -> None:
+        self._recorded += len(batch.cells)
+        done = {(c.row, c.col): c for _, c in batch.cells}
+        if batch.clashes:
+            for i, _ in batch.clashes:
+                self.maps[i].replaced += 1
+            self._after_replace(batch, done)
+        else:
+            for i in {i for i, _ in batch.cells}:
+                s = self.maps[i]
+                rest = [c for c in s.left if (c.row, c.col) not in done]
+                s.filled += len(s.left) - len(rest)
+                s.left = rest
+        self._save(batch, status)
+
+    def _after_replace(self, batch: _Batch, done: dict[tuple[int, int], Cell]) -> None:
+        """As trocadas saem da lista. A de outro vídeo que mexe nas mesmas células acompanha: some se queria a
+        mesma coisa, ou passa a mostrar o que a planilha tem agora."""
+        gone = set(batch.clashes)
+        texts = {(c.row, c.col): (x, self.maps[i].item.out.video) for i, x in batch.clashes for c in x.cells}
+        self._todo = [t for t in self._todo if t not in gone]
+        for i, s in enumerate(self.maps):
+            if s.plan is None:
+                continue
+            kept = []
+            for x in s.plan.clashes:
+                if (i, x) in gone:
+                    continue
+                touched = [texts[c.row, c.col] for c in x.cells if (c.row, c.col) in texts]
+                if touched:
+                    other, video = touched[0]
+                    cells = tuple(replace(c, before=done[c.row, c.col].after) if (c.row, c.col) in done else c
+                                  for c in x.cells)
+                    cells = tuple(c for c in cells if not _same_value(c.before, c.after))
+                    marked = (i, x) in self._todo
+                    self._todo = [t for t in self._todo if t != (i, x)]
+                    if not cells:
+                        continue
+                    x = replace(x, cells=cells, sheet=other.program if other.what == x.what else x.sheet,
+                                note="; ".join(n for n in (x.note, f'trocado agora pelo vídeo "{video}"') if n))
+                    if marked:
+                        self.changed.append((i, x))
+                kept.append(x)
+            s.plan.clashes = kept
+
+    def _find_again(self, todo: list[tuple[int, Clash]]) -> list[tuple[int, Clash]]:
+        """Depois de ler de novo: as marcadas que continuam sendo o que ele viu (o mesmo round, a mesma coisa na
+        planilha e no programa). As outras voltam para ele olhar."""
+        out = []
+        for i, old in todo:
+            s = self.maps[i]
+            new = next((x for x in s.clashes if (x.round, x.what, x.sheet, x.program)
+                        == (old.round, old.what, old.sheet, old.program)), None)
+            blank = {(c.row, c.col) for m in self.maps for c in m.left}
+            if new is not None and not any((c.row, c.col) in blank for c in new.cells):
+                out.append((i, new))
+            else:
+                self.changed.append((i, old))
+        return out
+
+    # ---------------------------------------------------------------- gravação sem resposta
+
+    def _settle(self, sheet: Sheet) -> None:
+        """Das gravações de que não veio resposta, o que está na planilha agora foi gravado por aqui."""
+        kept = []
+        for batch in self._doubtful:
+            here = [(i, c) for i, c in batch.cells if _same_value(sheet.cell(c.row, c.col), c.after)]
+            if here:
+                places = {(c.row, c.col) for _, c in here}
+                whole = [t for t in batch.clashes if all((c.row, c.col) in places for c in t[1].cells)]
+                self._todo = [t for t in self._todo if t not in whole]
+                self._recorded += len(here)
+                if not batch.clashes:
+                    for i, _ in here:
+                        self.maps[i].filled += 1
+                for i, _ in whole:
+                    self.maps[i].replaced += 1
+                self._save(replace(batch, cells=here), lambda c: WRITTEN)
+                batch = replace(batch, cells=[(i, c) for i, c in batch.cells if (c.row, c.col) not in places])
+            if batch.cells:
+                kept.append(batch)
+        self._doubtful = kept
+
+    def _note_doubtful(self) -> None:
+        """A operação acabou sem saber de alguma gravação: fica escrito no arquivo e na janela."""
+        for batch in self._doubtful:
+            if not batch.in_file:
+                batch.in_file = True
+                self._save(batch, lambda c: NO_REPLY)
+            self._warn(f"não sei se {len(batch.cells)} célula(s) de {self.maps[batch.cells[0][0]].label} foram "
+                       f"gravadas (a resposta do Google não chegou): envie de novo, e o programa confere")
+
+    def _warn(self, text: str) -> None:
+        if text not in self.warnings:
+            self.warnings.append(text)
+
+    # ---------------------------------------------------------------- enviado_oficial.csv
+
+    def _save(self, batch: _Batch, status) -> None:
+        folder = self.maps[batch.cells[0][0]].item.folder
+        if folder is None:
+            return
+        when = self._now().strftime("%Y-%m-%d %H:%M:%S")
+        rows = []
+        for i, c in sorted(batch.cells, key=lambda x: (x[1].row, x[1].col)):
+            p = self.maps[i].plan
+            rows.append((when, c.row, _shown(p.label), c.row - p.rows[0] + 1 if p.rows else "", c.column,
+                         _shown(c.before), _shown(c.after), status(c)))
+        if not append_sent(folder, rows):
+            self._warn(f"não consegui gravar o {SENT_FILE} na pasta {Path(folder).name} (a pasta mudou de lugar?)")
+
+
+def _shown(value) -> str:
+    """O valor como vai no arquivo. Texto que o Excel leria como fórmula ("=...") leva um apóstrofo na frente."""
+    text = str(value).upper() if isinstance(value, bool) else str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@")) else text
+
+
+def append_sent(folder, rows) -> bool:
+    """Acrescenta as linhas ao ``enviado_oficial.csv`` da pasta. Aberto no Excel (que não deixa gravar), vai para
+    ``enviado_oficial_2.csv``, ``_3``..."""
+    folder = Path(folder)
+    for n in range(1, 10):
+        path = folder / (SENT_FILE if n == 1 else SENT_FILE.replace(".csv", f"_{n}.csv"))
+        try:
+            new = not path.exists() or not path.stat().st_size
+            with path.open("a", newline="", encoding="utf-8-sig" if new else "utf-8") as fh:
+                writer = csv.writer(fh, delimiter=";")
+                if new:
+                    writer.writerow(SENT_HEADER)
+                writer.writerows(rows)
+            return True
+        except OSError:
+            continue
+    return False
