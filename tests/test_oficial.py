@@ -778,3 +778,11 @@ def test_an_old_folder_with_six_kills_in_a_round_does_not_reach_the_sheet():
     assert sum(ok.kills.values()) == 5 and ok.died["GMZ"] and not ok.doubt
     assert bad.kills is None and bad.died is None and bad.op == ("OPK", "Atom")
     assert bad.doubt == "6 kills do time no round (o máximo é 5): kills e mortes não enviados"
+
+
+def test_the_bomb_in_doubt_never_goes_to_the_sheet():
+    """O "?" da bomb (``bombsite.DOUBT``) é só para a planilha de resultados: no envio, é como não lida."""
+    from r6rounds.bombsite import DOUBT
+
+    assert O._bomb(DOUBT, "Border") == O._bomb("", "Border") == ""
+    assert O._bomb("(Border) Armory", "Border") == "(Border) Armory" and O._bomb("(Villa) Maps", "Border") == ""

@@ -308,6 +308,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    (vale a última escolha do time, vista em 2 leituras); no ataque, o aviso que aparece no
    meio de todas as telas quando alguém do time acha a bomb. O nome é comparado com os das 4
    bombs do mapa daquele round; sem folga entre a 1ª e a 2ª, fica vazia.
+   **Bomb em dúvida (desde a 0.17.50):** sai "?" quando a faixa da defesa foi vista e não dá para
+   saber qual bomb ficou: uma tela só da grade no fim da escolha, telas que discordam, ou "RANDOM"
+   até o fim. O "?" nunca vai para a oficial. O round com as kills do refeito no remake também usa
+   a bomb do refeito.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar

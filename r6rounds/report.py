@@ -15,7 +15,7 @@ from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
 from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
-from .video import VideoSource, fixed_date, fixed_opponent, format_time, round_fixes
+from .video import VideoSource, fixed_date, fixed_opponent, format_time, opening_fixes, round_fixes
 
 
 def safe_name(text: str, limit: int = 60) -> str:
@@ -51,7 +51,9 @@ def tiles_text(ev: RoundEvent) -> str:
 # no relatório, no rounds.csv e no resultado.txt. É informação, não dúvida: não vai para o
 # "Conferir manualmente".
 FIXED_NOTE = "resultado fixado pelo analista para esta live"
-_INFO_NOTES = ("depois do remake", FIXED_NOTE)
+# Primeiro duelo dado pelo analista (``video.OPENING_FIXES``), do mesmo jeito.
+OPENING_NOTE = "primeiro duelo dado pelo analista para esta live"
+_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE)
 
 
 def fixed_note(letter: str, shown: str) -> str:
@@ -80,6 +82,23 @@ def apply_round_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[tu
                     later.score_after = (later.score_after[0] + shift[0], later.score_after[1] + shift[1])
             ev.notes.append(fixed_note(letter, ev.result))
             ev.fixed_from, ev.result = ev.result, letter
+            changed.append((match, ev))
+    return changed
+
+
+def apply_opening_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[tuple[MatchMap, RoundEvent]]:
+    """Põe o primeiro duelo que o analista deu para rounds desta live (``video.OPENING_FIXES``) e devolve os rounds
+    mudados, com o mapa de cada um. Com a análise pronta, como em ``apply_round_fixes``: kills e mortes continuam os do
+    vídeo. Só no round com o kill feed lido; o que já saiu com o duelo da lista fica como está."""
+    fixes = opening_fixes(folder_or_id)
+    changed = []
+    for match in maps if fixes else ():
+        for ev in match.rounds:
+            duel = fixes.get((sheet_map_name(match.name), ev.round_no))
+            if not duel or ev.kills is None or ev.kills.opening == duel:
+                continue
+            ev.notes.append(f"{OPENING_NOTE}: {duel[1]} {duel[0]}")
+            ev.kills.fixed_opening = duel
             changed.append((match, ev))
     return changed
 
@@ -600,6 +619,19 @@ def with_round_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[She
     return with_scores(out)
 
 
+def with_opening_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
+    """As linhas de UM vídeo com o primeiro duelo dado pelo analista (``video.OPENING_FIXES``), como em
+    ``with_round_fixes``. Só na linha com os kills lidos."""
+    fixes = opening_fixes(folder_or_id)
+    out = []
+    for r in rows:
+        duel = fixes.get((r.map, r.round))
+        if duel and r.kills and (r.op_name, r.op_kind) != duel:
+            r = r._replace(op_name=duel[0], op_kind=duel[1], op_check="")
+        out.append(r)
+    return out
+
+
 def video_lookup(rows: list[SheetRow], *sheets) -> dict:
     """O adversário de cada mapa das linhas de UM vídeo quando o do título não está na planilha
     (``answers.video_opponents``, como na conferência depois da análise); vazio, procura pelo do título.
@@ -736,8 +768,8 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
             # analisada antes da 0.17.29 com "vs" no meio do título ("Tryout ... vs G2") ou com o
             # título sem adversário ("Tryout Kason/Hotancold and Vivas 05/05"): o adversário de agora
             rows = [r._replace(opponent=opponent_name(r.opponent)) for r in rows]
-        # round de resultado fixado pelo analista, na análise feita antes da lista
-        rows = with_round_fixes(rows, sheet.parent.name)
+        # round de resultado (ou de primeiro duelo) fixado pelo analista, na análise feita antes da lista
+        rows = with_opening_fixes(with_round_fixes(rows, sheet.parent.name), sheet.parent.name)
         lookup = video_lookup(rows, keys, ban_keys, kill_keys, listed)
         if ban_keys is not None:
             rows = with_ban_marks(rows, ban_keys, lookup)

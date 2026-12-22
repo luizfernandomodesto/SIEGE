@@ -5,11 +5,14 @@ O analista ensinou onde ela aparece (22/12):
 - Defesa: "na defesa, o bomb sempre é mostrado na parte de baixo na seleção de personagens". Embaixo
   dos cinco cards há uma faixa "OBJECTIVE LOCATION" com um losango e as duas salas ("1F Bar /
   1F Gaming Room" = "(Chalet) Bar"). Antes de o time escolher, ela mostra "RANDOM", e a escolha pode
-  mudar até o fim: vale o que as telas mostram por último.
+  mudar até o fim: vale o que as telas mostram por último. Na grade, o fim só é certo com duas telas mostrando
+  a mesma bomb nele; com uma só (os outros já saíram dessa tela), a escolha ainda pode ter mudado depois, e a
+  bomb sai "?" (CAG 11/4 Villa round 10: a única tela com a faixa dizia Trophy a 7 s do fim, e o round foi em Maps).
 - Ataque: "aparece em todas as telas ao mesmo tempo no momento que spotamos o bomb, mas tem rounds que
   simplesmente não vamos conseguir spotar". É o aviso "BOMBS FOUND" no meio da tela, com o losango e as
   duas salas em amarelo (laranja na tela daltônica) por uns 5 s, em qualquer hora do round, desde a fase
   de drones. Round sem o aviso fica sem bomb: nunca se chuta.
+- Round refeito no remake: vale a bomb do refeito, "nada dele conta" (o de antes).
 
 Leitura sem OCR. O texto tem uns 5 px de altura na tela da grade (626 px de largura) e o OCR quase
 nunca acerta; mas as respostas possíveis são só 4 por mapa, e um molde de cada uma (``assets/bombas.npz``:
@@ -27,7 +30,8 @@ qual é:
 
 ``BombWatcher`` olha todas as telas na passada do kill feed (que já lê o round inteiro, 2 quadros por
 segundo) e grava em ``kills.bomba`` do leituras.json.gz as notas de todas as bombs; ``decide`` dá a bomb de
-cada round a partir delas (``ev.bomb``, "" na dúvida), e a refação sem o vídeo chama a mesma função.
+cada round a partir delas (``ev.bomb``; "" = não lida, ``DOUBT`` = vista, mas em dúvida), e a refação sem o
+vídeo chama a mesma função.
 """
 
 from __future__ import annotations
@@ -128,6 +132,9 @@ MIN_CENTER = 3                  # ... e no ataque (o aviso dura ~10 quadros em c
 TOGETHER_S = 4.0                # o aviso nasce em todas as telas juntas (folga: a tela lida só no fim dele)
 FULL_W = 1000                   # tela mais larga que isso: a live de uma tela só
 RATIO = 3                       # a bomb com pelo menos tantas vezes as leituras da 2ª
+SURE_TILES = 2                  # defesa, na grade: as telas que mostram a mesma bomb no fim da escolha (3 a 5 nos 23
+                                # rounds de defesa dos vídeos de treino passados inteiros)
+DOUBT = "?"                     # a bomb da defesa apareceu, mas não dá para saber qual ficou
 
 _molds: dict | None = None
 
@@ -325,22 +332,35 @@ def _winner(votes: dict[str, int], least: int) -> str:
 
 
 def _bottom(runs: list[list], sites: list[str | None]) -> str:
-    """Defesa: a última bomb de cada tela, nas telas que ainda mostravam a faixa perto do fim dela."""
-    last: dict[int, list] = {}          # tela -> [bomb, última hora, quadros seguidos dela]
+    """Defesa: a última bomb de cada tela, nas telas que ainda mostravam a faixa perto do fim dela. ``DOUBT`` quando
+    a faixa foi lida e não dá para saber qual bomb ficou: uma tela só da grade, telas que discordam, ou o RANDOM até
+    o fim."""
+    last: dict[int, list] = {}          # tela -> [bomb, última hora, quadros seguidos dela, desde quando, tela cheia]
     for run, site in sorted(zip(runs, sites), key=lambda rs: rs[0][3]):
         if site is None:
             continue
         now = last.get(run[1])
         if now is not None and now[0] == site:
-            now[1], now[2] = run[3], now[2] + run[4]
+            now[1], now[2], now[4] = run[3], now[2] + run[4], now[4] or run[5] >= FULL_W
         else:
-            last[run[1]] = [site, run[3], run[4]]
+            last[run[1]] = [site, run[3], run[4], run[2], run[5] >= FULL_W]
     votes: dict[str, int] = {}
-    for site, end, n in last.values():
-        if max(now[1] for now in last.values()) - end <= LAST_S:
-            votes[site] = votes.get(site, 0) + n
+    tiles: dict[str, int] = {}
+    full = set()
+    for site, end, n, _, whole in last.values():
+        if max(now[1] for now in last.values()) - end > LAST_S:
+            continue
+        # a escolha é a mesma para o time todo: outra tela que passou a mostrar outra bomb depois desta leitura mostra
+        # que ela já tinha mudado
+        if any(now[0] != site and now[3] > end and now[2] >= MIN_BOTTOM for now in last.values()):
+            continue
+        votes[site] = votes.get(site, 0) + n
+        tiles[site] = tiles.get(site, 0) + 1
+        full |= {site} if whole else set()
+    if sum(votes.values()) < MIN_BOTTOM:
+        return ""
     name = _winner(votes, MIN_BOTTOM)
-    return "" if name == RANDOM else name
+    return name if name not in ("", RANDOM) and (tiles[name] >= SURE_TILES or name in full) else DOUBT
 
 
 def _center(runs: list[list], sites: list[str | None]) -> str:
@@ -356,37 +376,57 @@ def _center(runs: list[list], sites: list[str | None]) -> str:
 
 
 def decide(maps, data: dict | None) -> None:
-    """Põe em cada round a bomb (``ev.bomb``, "(Chalet) Bar"; "" se não foi lida ou na dúvida), pelas leituras de
-    ``BombWatcher.to_dict``. Só mexe em ``ev.bomb``: nenhuma outra decisão usa a bomb. As leituras de cada round são
+    """Põe em cada round a bomb (``ev.bomb``, "(Chalet) Bar"; "" se não foi lida; ``DOUBT`` na dúvida), pelas
+    leituras de ``BombWatcher.to_dict``. Só mexe em ``ev.bomb``: nenhuma outra decisão usa a bomb. As leituras de cada round são
     as da janela dele na passada do kill feed (``killfeed._windows``). O lado do round, quando é firme
     (``cause.for_decision``), diz qual leitura vale; sem ele vale a única que houver."""
     if not data or not data.get("corridas"):
         return
     from .killfeed import _windows
 
-    names = data["nomes"]
     where = {id(ev): match for match in maps for ev in match.rounds}
     for ev, lo, hi, _ in _windows(maps):
         match = where.get(id(ev))
         wanted = labels_of(match.name if match is not None else None)
-        if not wanted:
-            continue
-        got = {}
-        for place, choose in ((BOTTOM, _bottom), (CENTER, _center)):
-            runs = [r for r in data["corridas"] if r[0] == place and lo <= r[2] < hi]
-            got[place] = choose(runs, [_site(r, names[place], wanted) for r in runs])
-        side = for_decision(ev)[1]
-        if side == DEF:
-            ev.bomb = got[BOTTOM]
-        elif side == ATK:
-            ev.bomb = got[CENTER]
-        elif not (got[BOTTOM] and got[CENTER]):
-            ev.bomb = got[BOTTOM] or got[CENTER]
+        if wanted:
+            ev.bomb = _between(data, wanted, lo, hi, for_decision(ev)[1])
+
+
+def _between(data: dict, wanted: list[str], lo: float, hi: float, side: str | None) -> str:
+    """A bomb do round jogado de ``lo`` a ``hi``, entre as do mapa (``wanted``)."""
+    got = {}
+    for place, choose in ((BOTTOM, _bottom), (CENTER, _center)):
+        runs = [r for r in data["corridas"] if r[0] == place and lo <= r[2] < hi]
+        got[place] = choose(runs, [_site(r, data["nomes"][place], wanted) for r in runs])
+    if side == DEF:
+        return got[BOTTOM]
+    if side == ATK:
+        return got[CENTER]
+    if got[CENTER] and got[BOTTOM] not in ("", DOUBT):
+        return ""
+    return got[CENTER] or got[BOTTOM]
+
+
+def decide_redone(maps, data: dict | None) -> None:
+    """O round com os kills do refeito no remake (``killfeed._from_redone``): a bomb também é a do refeito,
+    mesmo que ela não tenha sido lida (do round de antes, nada conta). Depois da decisão dos kills."""
+    if not data or not data.get("corridas"):
+        return
+    from .killfeed import END_PAD_S, ROUND1_MAX_S, _redone_rounds
+
+    for n, i, k in _redone_rounds(maps):
+        ev, new = maps[n].rounds[i], maps[n].discarded[k]
+        wanted = labels_of(maps[n].name)
+        if wanted and getattr(ev.kills, "redone", None) is not None:
+            ev.bomb = _between(data, wanted, max(ev.t_end, new.t_start - ROUND1_MAX_S), new.t_start + END_PAD_S,
+                               for_decision(ev)[1])
 
 
 def summary(maps, watcher: BombWatcher | None = None) -> str:
     rounds = [ev for match in maps for ev in match.rounds if not ev.placeholder]
-    text = f"bomb lida em {sum(bool(ev.bomb) for ev in rounds)} de {len(rounds)} rounds"
+    doubts = sum(ev.bomb == DOUBT for ev in rounds)
+    text = f"bomb lida em {sum(bool(ev.bomb) for ev in rounds) - doubts} de {len(rounds)} rounds"
+    text += f", {doubts} em dúvida (?)" if doubts else ""
     if watcher is not None:
         text += f" ({watcher.reads} telas com a bomb, {watcher.seconds:.0f} s"
         text += f"; {watcher.errors} erros: {watcher.error})" if watcher.errors else ")"

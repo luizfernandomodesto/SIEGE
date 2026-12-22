@@ -836,6 +836,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         # as mortes deles sem kill nossa e o trecho do round sem tela lida (killfeed.close_counts)
         close_counts(maps, data)
         cap_kills(maps)
+        # o round com os kills do refeito no remake: a bomb também é a do refeito
+        bombsite.decide_redone(maps, data.get("bomba"))
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")

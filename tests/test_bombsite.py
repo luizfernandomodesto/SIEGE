@@ -110,10 +110,75 @@ def test_defense_takes_the_last_bomb_shown():
     got = _decide(maps, _run("D", 1, 20, 24, B.RANDOM), _run("D", 1, 24.5, 30, "(Chalet) Bar"),
                   _run("D", 2, 20, 31, "(Chalet) Bar"),
                   _run("D", 1, 230, 240, "(Chalet) Garage", n=20), _run("D", 1, 241, 246, "(Chalet) Master", n=9),
-                  _run("D", 2, 230, 239, "(Chalet) Garage", n=18),
+                  _run("D", 2, 230, 239, "(Chalet) Garage", n=18), _run("D", 3, 242, 246, "(Chalet) Master"),
                   # só RANDOM: não se sabe qual saiu
                   _run("D", 1, 430, 440, B.RANDOM, n=20))
-    assert got == ["(Chalet) Bar", "(Chalet) Master", ""]
+    assert got == ["(Chalet) Bar", "(Chalet) Master", "?"]
+
+
+def test_defense_seen_on_one_screen_only_is_a_doubt():
+    """CAG 11/4 Villa round 10: a única tela da grade que ainda mostrava a faixa dizia Trophy, e o time acabou no Maps (o
+    analista: "poderia ter colocado ?"). Com outra tela mostrando a mesma bomb no fim da escolha, ou na live de uma
+    tela só, vale; uma que saiu dela bem antes não confirma o fim."""
+    maps = _maps("DEF", "DEF", "DEF", "DEF", "DEF", name="Villa")
+    got = _decide(maps, _run("D", 4, 20, 30, "(Villa) Trophy", n=20),
+                  _run("D", 4, 220, 230, "(Villa) Trophy", n=20), _run("D", 2, 226, 227, "(Villa) Trophy", n=2),
+                  _run("D", 0, 420, 430, "(Villa) Trophy", n=20, w=1920),
+                  _run("D", 4, 620, 640, "(Villa) Trophy", n=20), _run("D", 2, 620, 630, "(Villa) Trophy", n=20),
+                  _run("D", 4, 820, 820, "(Villa) Trophy", n=1))          # (um quadro solto: nem dúvida)
+    assert got == ["?", "(Villa) Trophy", "(Villa) Trophy", "?", ""]
+    assert "lida em 2 de 5 rounds, 2 em dúvida (?)" in B.summary(maps)
+
+
+def test_defense_choice_changed_in_the_last_seconds():
+    """A escolha é uma só para o time: a tela que saiu dela antes da troca (mesmo a menos de LAST_S, e com muito mais
+    quadros) não vota contra as que mostram a bomb nova; se só uma viu a troca, fica a dúvida."""
+    old = [_run("D", 1, 20, 40, "(Chalet) Garage", n=40), _run("D", 2, 20, 41, "(Chalet) Garage", n=42)]
+    new = [_run("D", 3, 42, 44, "(Chalet) Bar"), _run("D", 4, 42, 44, "(Chalet) Bar")]
+    assert _decide(_maps("DEF"), *old, *new) == ["(Chalet) Bar"]
+    assert _decide(_maps("DEF"), *old, new[0]) == ["?"]
+    # um quadro solto de outra bomb no fim não derruba a que todas mostraram
+    assert _decide(_maps("DEF"), *old, _run("D", 3, 42, 42, "(Chalet) Bar", n=1)) == ["(Chalet) Garage"]
+    # telas que discordam na mesma hora: dúvida
+    assert _decide(_maps("DEF"), old[0], _run("D", 3, 20, 40, "(Chalet) Bar", n=30)) == ["?"]
+
+
+def test_the_bomb_seen_before_a_remake_does_not_count():
+    """M80 12/10 Villa round 11: Kitchen na escolha de antes do remake, Basement na do round refeito (lobby e tela de
+    abertura no meio). A janela do round começa na abertura, e só o refeito conta."""
+    maps = _maps("DEF", "DEF", name="Villa")
+    maps[0].rounds[1].t_start, maps[0].rounds[1].t_end = 600.0, 603.0
+    maps[0].intro_times = {2: 400.0}
+    before = [_run("D", t, 215, 225, "(Villa) Kitchen", n=20) for t in (1, 2, 3, 4)]
+    after = [_run("D", t, 415, 425, "(Villa) Basement") for t in (1, 2)]
+    assert _decide(maps, *before, *after)[1] == "(Villa) Basement"
+    maps[0].rounds[1].bomb = ""
+    assert _decide(maps, *before)[1] == ""
+
+
+def test_the_round_with_the_kills_of_the_redone_one_has_its_bomb_too():
+    """5F 5/25 Fortress round 7 (o analista: "se o round foi refeito, nada dele conta"): com os kills do refeito, a bomb
+    é a do refeito; a do original não fica nem quando a do refeito não foi lida. Sem os kills do refeito, nada muda."""
+    from r6rounds.killfeed import RoundKills
+
+    def maps(redone):
+        (match,) = _maps("ATK", "ATK", name="Fortress")
+        again = RoundEvent(700.0, 703.0, 1, "W", "banner", 0.95)
+        again.redone = 2
+        match.discarded = [again]
+        match.rounds[1].kills = RoundKills(redone=redone)
+        return [match]
+
+    old = [_run("A", t, 300, 304, "(Fortress) Kitchen") for t in (1, 2)]
+    new = [_run("A", t, 600, 604, "(Fortress) Office") for t in (1, 2)]
+    for redone, runs, want in ((700.0, old + new, "(Fortress) Office"), (700.0, old, ""),
+                               (None, old + new, "(Fortress) Kitchen")):
+        game, data = maps(redone), {"nomes": NAMES, "corridas": runs}
+        B.decide(game, data)
+        assert game[0].rounds[1].bomb == "(Fortress) Kitchen"
+        B.decide_redone(game, data)
+        assert [ev.bomb for ev in game[0].rounds] == ["", want]
+    B.decide_redone(maps(700.0), None)
 
 
 def test_attack_needs_the_message_on_the_screens():
@@ -136,12 +201,17 @@ def test_the_message_shows_on_all_the_screens_together():
 
 def test_the_side_of_the_round_picks_the_place():
     """No ataque a faixa da defesa não vale (nem o contrário); lado em dúvida: vale a única leitura."""
-    runs = (_run("D", 1, 20, 30, "(Chalet) Bar"), _run("A", 1, 230, 234, "(Chalet) Bar"),
-            _run("D", 1, 420, 430, "(Chalet) Bar"))
-    assert _decide(_maps("ATK", "DEF", None), *runs) == ["", "", "(Chalet) Bar"]
+    runs = [_run("D", tile, 20, 30, "(Chalet) Bar") for tile in (1, 2)]
+    center = [_run("A", tile, 230, 234, "(Chalet) Bar") for tile in (1, 2)]
+    late = [_run("D", tile, 420, 430, "(Chalet) Bar") for tile in (1, 2)]
+    assert _decide(_maps("ATK", "DEF", None), *runs, *center, *late) == ["", "", "(Chalet) Bar"]
     maps = _maps("ATK")
     maps[0].rounds[0].side_weak = True
-    assert _decide(maps, runs[0]) == ["(Chalet) Bar"]
+    assert _decide(maps, *runs) == ["(Chalet) Bar"]
+    # lado em dúvida com os dois lugares lidos: a faixa em dúvida não apaga o aviso do ataque, a certa sim
+    both = [_run("A", tile, 100, 104, "(Chalet) Master") for tile in (1, 2)]
+    assert _decide(_maps(None), runs[0], *both) == ["(Chalet) Master"]
+    assert _decide(_maps(None), *runs, *both) == [""]
 
 
 def test_doubt_leaves_it_empty():
@@ -183,7 +253,8 @@ def test_readings_with_and_without_the_bombs(tmp_path):
     data = readings.dump(detections, scores, max_rounds=12, lobbies=[], in_lobby=[], start=0.0)
     old = readings.replay(data)
     assert [ev.bomb for m in old for ev in m.rounds] == [""] * sum(len(m.rounds) for m in old)
-    data["kills"] = {"bomba": {"nomes": NAMES, "corridas": [_run("D", 1, 230, 240, "(Chalet) Dining")]}}
+    data["kills"] = {"bomba": {"nomes": NAMES, "corridas": [_run("D", 1, 230, 240, "(Chalet) Dining"),
+                                                            _run("D", 2, 230, 240, "(Chalet) Dining")]}}
     readings.save(tmp_path, data)
     new = readings.replay(readings.load(tmp_path / "leituras.json.gz"))
     assert [ev.bomb for m in new for ev in m.rounds if ev.round_no == 2] == ["(Chalet) Dining"]

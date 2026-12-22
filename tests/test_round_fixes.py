@@ -15,8 +15,11 @@ from test_links import _xlsx
 
 from r6rounds import job
 from r6rounds.answers import HIT, combine, compare, read_answer_file
-from r6rounds.report import FIXED_NOTE, apply_round_fixes, combined_rows, read_sheet, write_outputs, write_sheet
-from r6rounds.video import ROUND_FIXES, VideoSource, round_fixes
+from r6rounds.killfeed import FeedEvent, RoundKills
+from r6rounds.report import (
+    FIXED_NOTE, apply_opening_fixes, apply_round_fixes, combined_rows, needs_review, read_sheet, write_outputs, write_sheet,
+)
+from r6rounds.video import OPENING_FIXES, ROUND_FIXES, VideoSource, opening_fixes, round_fixes
 
 SHOPIFY = "Isws61l1emk"
 FOLDER = f"Shopify_6_4_{SHOPIFY}"
@@ -210,3 +213,62 @@ def test_the_cause_of_a_fixed_round_is_the_one_of_the_video():
     ev.notes.insert(0, "visto em uma tela só")
     ev.score_checked = False
     assert needs_review(ev)
+
+
+# ---------------------------------------------------------------- o primeiro duelo dado pelo analista
+
+M80 = "CtfI9QzdeJs"
+M80_FOLDER = f"M80_6_21_{M80}"
+OPENING = "primeiro duelo dado pelo analista para esta live: OPK Gomez"
+
+
+def _kafe_maps():
+    """O Kafe do M80 6/21 como o vídeo o mostra: a gravação começa com o round 1 andando, e a 1ª linha na tela é uma
+    morte nossa."""
+    maps = _maps(("WWLW", "Kafe"), ("WLLW", "Border"))
+    for match in maps:
+        for ev in match.rounds[:2]:
+            ev.kills = RoundKills(kills={"GMZ": 1}, died={"Kason"},
+                                  events=[FeedEvent(39.5, "morte", "Kason", 1, 2), FeedEvent(45.0, "kill", "GMZ", 1, 3)])
+    return maps
+
+
+def test_the_first_duel_the_video_does_not_show_comes_from_the_list():
+    """M80 6/21 Kafe round 1 (o analista: "a OPK não apareceu no vídeo, então pode lançar como exceção")."""
+    assert OPENING_FIXES == {M80: {("Kafe", 1): ("Gomez", "OPK")}}
+    assert opening_fixes(M80) == opening_fixes(M80_FOLDER) == {("Kafe", 1): ("Gomez", "OPK")}
+    assert opening_fixes(SHOPIFY) == opening_fixes(None) == opening_fixes("") == {}
+    maps = _kafe_maps()
+    assert [ev.kills.opening for ev in maps[0].rounds[:2]] == [("Kason", "OPD")] * 2
+    [(match, ev)] = apply_opening_fixes(maps, M80_FOLDER)
+    assert (match.name, ev.round_no, ev.kills.opening, ev.notes) == ("Kafe", 1, ("Gomez", "OPK"), [OPENING])
+    assert (ev.kills.kills, ev.kills.died, ev.result) == ({"GMZ": 1}, {"Kason"}, "W")       # só o primeiro duelo
+    assert maps[0].rounds[1].kills.opening == maps[1].rounds[0].kills.opening == ("Kason", "OPD")
+    assert apply_opening_fixes(maps, M80_FOLDER) == [] and ev.notes == [OPENING] and not needs_review(ev)
+    # sem o kill feed lido, não se inventa a linha; outro vídeo, nada
+    maps = _kafe_maps()
+    maps[0].rounds[0].kills = None
+    assert apply_opening_fixes(maps, M80) == [] and maps[0].rounds[0].notes == []
+    assert apply_opening_fixes(_kafe_maps(), "abcdefghijk") == []
+
+
+def test_the_given_first_duel_goes_to_the_sheets_new_and_old(tmp_path, monkeypatch):
+    monkeypatch.setattr(job, "scan", lambda *_a, **_k: _kafe_maps())
+    source = VideoSource(path=tmp_path / "v.mp4", title="M80 6/21", video_id=M80, date="2026-06-21")
+    logs: list[str] = []
+    result = job.analyze_video(job.Fetched(f"https://youtu.be/{M80}", source, 1.0), None,
+                               job.JobSettings(output_dir=tmp_path / "out", videos_dir=tmp_path / "videos"),
+                               log=logs.append)
+    assert logs == [f"Mapa 1 (Kafe), round 1: {OPENING}"] and result.out_dir.name == M80_FOLDER
+    duels = [("Gomez", "OPK"), ("Kason", "OPD"), ("", ""), ("", "")]
+    rows = [r for r in read_sheet(result.out_dir / "planilha.xlsx") if r.map == "Kafe"]
+    assert [(r.op_name, r.op_kind) for r in rows] == duels and {r.note for r in rows} == {""}
+    # a pasta analisada antes da lista: a planilha geral sai com o duelo dado, sem a marca que conferia o antigo
+    results = tmp_path / "resultados"
+    write_outputs(source, _kafe_maps(), results / M80_FOLDER)
+    old = [r for r in read_sheet(results / M80_FOLDER / "planilha.xlsx") if r.map == "Kafe"]
+    assert (old[0].op_name, old[0].op_kind) == ("Kason", "OPD")
+    new = [r for r in combined_rows(results) if r.map == "Kafe"]
+    assert [(r.op_name, r.op_kind) for r in new] == duels and new[0].op_check == ""
+    assert [r._replace(op_name="", op_kind="", op_check="") for r in new[:1]] == [
+        r._replace(op_name="", op_kind="", op_check="") for r in combined_rows(results) if (r.map, r.round) == ("Kafe", 1)]

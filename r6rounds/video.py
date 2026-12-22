@@ -77,6 +77,14 @@ ROUND_FIXES = {
 }
 
 
+# Rounds com o primeiro duelo dado pelo analista, porque ele não aparece no vídeo: (Nome, OPK ou OPD), como na planilha.
+# M80 6/21, Kafe: a gravação começa com o round 1 andando, e as linhas do feed que ainda estão na tela são a 2ª em
+# diante (22/12). Caso isolado, como em ``ROUND_FIXES``: só estas lives e só estes rounds.
+OPENING_FIXES = {
+    "CtfI9QzdeJs": {("Kafe", 1): ("Gomez", "OPK")},   # M80 6/21
+}
+
+
 def _listed(table: dict, folder_or_id: str | None):
     name = folder_or_id or ""
     for video_id, value in table.items():
@@ -111,6 +119,12 @@ def round_fixes(folder_or_id: str | None) -> dict[tuple[str, int], str]:
     """Os rounds de resultado fixado pelo analista numa live (``ROUND_FIXES``), pelo id do vídeo
     ou pelo nome da pasta de resultados: {(mapa, round): letra}; vazio para qualquer outro vídeo."""
     return _listed(ROUND_FIXES, folder_or_id) or {}
+
+
+def opening_fixes(folder_or_id: str | None) -> dict[tuple[str, int], tuple[str, str]]:
+    """Os rounds de uma live com o primeiro duelo dado pelo analista (``OPENING_FIXES``), pelo id do vídeo ou pelo nome da
+    pasta de resultados: {(mapa, round): (Nome, OPK/OPD)}; vazio para qualquer outro vídeo."""
+    return _listed(OPENING_FIXES, folder_or_id) or {}
 
 
 @dataclass

@@ -336,4 +336,9 @@ def replay(data: dict) -> list[MatchMap]:
         from .killfeed import cap_kills
 
         cap_kills(maps)
+        # o round com os kills do refeito no remake: a bomb também é a do refeito, como na análise
+        if kills.get("bomba"):
+            from .bombsite import decide_redone
+
+            decide_redone(maps, kills["bomba"])
     return maps

@@ -3453,6 +3453,8 @@ class RoundKills:
     # quando a 1ª morte do round (nossa ou deles) veio antes da 1ª linha do feed (``_icon_rules``): (jogador, OPK/OPD);
     # None = o do feed
     icon_opening: tuple | None = None
+    # o primeiro duelo dado pelo analista para esta live (``video.OPENING_FIXES``): (Nome, OPK/OPD); vale mais que todos
+    fixed_opening: tuple | None = None
     # grade: as mortes nossas que só os ícones deram (o ícone do dono apagou ou a tela perdeu a barra): (jogador, hora)
     icon_deaths: list = field(default_factory=list)
     # grade: todas as mortes nossas com o nome pelos ícones (as que o feed também deu, ou não): (jogador, hora). Dão os
@@ -3486,6 +3488,8 @@ class RoundKills:
 
         Na grade com os 10 ícones da barra lidos (``icon_opening``), a 1ª morte vista pelos ícones vale quando veio
         antes da 1ª linha do feed (``_icon_rules``)."""
+        if self.fixed_opening is not None:
+            return self.fixed_opening
         if self.icon_opening is not None:
             return self.icon_opening
         if self.start_cut:

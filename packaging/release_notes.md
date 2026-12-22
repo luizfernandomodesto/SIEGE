@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Bomb em dúvida sai "?".** Na defesa, se só uma tela da grade ainda mostrava a bomb no fim da escolha, o time pode ter trocado depois, e o programa não chuta mais (CAG 11/4 Villa r10). Vale o mesmo quando as telas discordam ou quando fica em "RANDOM" até o fim. O "?" nunca é enviado para a oficial.
+- Medido nos 23 rounds de defesa de treino que tenho em vídeo: todos continuam com a bomb, nenhum virou "?".
+- **Troca da bomb nos últimos segundos:** vale a que aparece depois, mesmo se mais telas mostraram a antiga.
+- **Round refeito no remake:** quando as kills são as do refeito, a bomb também é.
+- **M80 6/21 Kafe r1:** o 1º duelo não aparece no vídeo e entra como exceção, OPK do Gomez, como você pediu.
+- W/L, placar, bans, kills, 1º duelo e objetivo das outras lives não mudam.
+
+### Versão 0.17.49
+
 - **Nenhum round passa de 5 kills nossas.** É uma trava no fim de todos os caminhos: se a leitura der 6, sai a mais fraca e o round ganha um aviso. No envio para a oficial também: pasta antiga com mais de 5 não manda as kills nem as mortes daquele round.
 - **Quem sai da partida conta como morto**, menos no último round: ali, quem estava vivo e saiu fica vivo, como você decidiu. O último round do mapa agora é lido até o fim.
 - **Grade pequena.** Com a lista de canais do Discord aberta, as telas ficam com uns 500 px, e o kill feed inteiro era pulado (CAG 11/4 Villa r9 e r10, FearX 11/3 Chalet r4). Agora é lido.
