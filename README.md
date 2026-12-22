@@ -886,6 +886,7 @@ gabarito da DarkZero Academy.
 | HKM, HKKM | HAKIKIMORI |
 | ALX | AELIX |
 | ADAK, WBG | WEIBO |
+| BFX | FEARX (ou BNK FearX) |
 
 Se o título tem algo solto depois do time ("x 5f dbnhdbhcbhb"), vale o time
 da lista do começo do nome ("5f" → FIVE FEARS), a não ser que a palavra
