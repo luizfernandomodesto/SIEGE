@@ -259,7 +259,7 @@ def test_the_window_says_how_many_rounds_have_a_question_mark(app, monkeypatch, 
     nobody = {"obj": None, "unsure": frozenset({"obj"})}
     found = items(tmp_path, map_out(team="SHOPIFY", changes={2: nobody, 5: nobody}))
     window = open_send(app, found)
-    asks = '2 rounds para você conferir no vídeo: a planilha está com "?" no que o programa não soube.'
+    asks = '2 rounds com "?" para você conferir no vídeo.'
     assert script.get(15, "Atom Objetive") == "?" and asks in window.head.cget("text")
     assert "2 rounds para conferir" in text_of(window)
     again = open_send(app, found, key="de novo")
@@ -373,16 +373,20 @@ def bottom(widget) -> int:
 
 @pytest.mark.parametrize("letter, size", [(1, 8), (1, 9), (1, 11), (1.25, 8), (1.25, 9), (1.25, 11), (1.5, 8), (1.5, 9),
                                           (1.5, 11), (1.75, 9)])
-def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, letter, size):
+@pytest.mark.parametrize("marks", [False, True])
+def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, letter, size, marks):
     """A altura da letra muda de um computador para outro (no Windows, a caixinha saía cortada em 3 a 7 px): numa janela
-    baixa, a caixinha, os botões de baixo e um pedaço da tabela aparecem inteiros com qualquer uma."""
+    baixa, a caixinha, os botões de baixo e um pedaço da tabela aparecem inteiros com qualquer uma. ``marks``: com um
+    round para conferir ("?"), que é mais uma linha em cima."""
     from tkinter import font as tkfont
     app.root.tk.call("tk", "scaling", letter * 96 / 72)
     for name in ("TkDefaultFont", "TkTextFont"):
         tkfont.nametofont(name, root=app.root).configure(size=size)
     connect(monkeypatch, FakeScript(shopify(), overlapping(), spare=30))
-    window = open_send(app, items(tmp_path, map_out(), map_out("Kafe", team="TIME NOVO", video="outra")))
+    changes = {7: {"obj": None, "unsure": frozenset({"obj"})}} if marks else {}
+    window = open_send(app, items(tmp_path, map_out(changes=changes), map_out("Kafe", team="TIME NOVO", video="outra")))
     check, text, tree = window.waiting_widgets[0], window.text, window.tree
+    assert ("para você conferir" in window.head.cget("text")) == marks
 
     def shrink(height):
         window.win.geometry(f"1040x{height}")
@@ -398,10 +402,23 @@ def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, 
     for part in (0.6, 0.3, 0.1, 0):
         shrink(round(least + part * (whole - least)))
     assert text.yview()[0] > 0                              # aqui não cabia o texto todo: ele rolou até a caixinha
+    assert not window.detail.winfo_ismapped()               # (e a dica embaixo da tabela deu o lugar dela)
+    for chosen in (next(iter(window.items)), ()):           # mas a linha que ele escolhe aparece por extenso
+        tree.selection_set(chosen)
+        for _ in range(8):
+            app.root.update()
+        assert bool(window.detail.winfo_ismapped()) == bool(chosen)
+    assert bottom(check) <= bottom(text)
+    shrink(whole)                                           # com mais altura, a pergunta em cima dela volta junto
+    room = text.winfo_height() - (check.winfo_y() + check.winfo_height())
+    assert text.yview()[0] == 0 or room <= app._px(12)
     window.win.geometry("1040x900")                         # e volta ao começo quando cabe de novo
     for _ in range(8):
         app.root.update()
-    assert text.yview()[0] == 0 or text.winfo_height() < check.winfo_y() + check.winfo_height()
+    whole = gui_oficial._pixels(text, str(check)) + check.winfo_reqheight() + app._px(8)      # (do começo do texto, sem rolar)
+    assert text.yview()[0] == 0 or text.winfo_height() < whole and bottom(check) <= bottom(text)
+    if letter == 1:
+        assert window.detail.winfo_ismapped() and bottom(window.detail) <= window.mark_all.winfo_rooty()
 
 
 def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypatch, tmp_path):

@@ -172,9 +172,8 @@ def headline(s: Sending) -> str:
             return "Não há nenhum mapa para enviar."
         parts.append("Nada a preencher." if check else "Tudo o que o programa leu já está na planilha.")
     if check:
-        parts.append(f"{count(check, 'round', 'rounds')} para você conferir no vídeo: "
-                     + ('a planilha está com "?" no que o programa não soube.' if any(m.asked for m in s.maps) else
-                        "o motivo está embaixo."))
+        asked = ' com "?"' if any(m.asked for m in s.maps) else ""
+        parts.append(f"{count(check, 'round', 'rounds')}{asked} para você conferir no vídeo.")
     if any(m.plan is not None and m.plan.rows for m in s.maps):
         parts.append(target_of(s).left)
     return "\n".join(parts)
@@ -590,8 +589,9 @@ class SendWindow(_Window):
         self.yes: dict[int, tk.BooleanVar] = {}            # mapa à espera -> a caixinha dele
         self.asked: dict[int, str] = {}                    # mapa à espera -> a pergunta que estava com a caixinha
         self.waiting_widgets: list = []
+        self._one = False                                  # uma linha da tabela escolhida: embaixo, ela por extenso
         self._holding = False                              # ``_hold_check`` já marcado para daqui a pouco
-        self._scrolled = False                             # ``_hold_check`` rolou o texto até a caixinha
+        self._scrolled = 0                                 # a altura do texto quando ``_hold_check`` o rolou até a caixinha
         box = self.box = ttk.Frame(self.win, padding=PADDING)
         box.pack(fill="both", expand=True)
         box.columnconfigure(0, weight=1)
@@ -903,21 +903,28 @@ class SendWindow(_Window):
 
     def _hold_check(self) -> None:
         """Numa tela baixa, a tabela encolhe antes de esconder a caixinha do 1º mapa que espera a confirmação, e nenhum
-        dos dois empurra os botões de baixo para fora. Tudo medido na tela: a altura da letra, dos botões e das bordas
-        muda de um computador para outro. Se nem assim a caixinha couber, o texto rola até ela."""
+        dos dois empurra os botões de baixo para fora. Antes de a tabela virar só os títulos, sai a dica embaixo dela. Tudo
+        medido na tela: a altura da letra, dos botões e das bordas muda de um computador para outro. Se nem assim a caixinha
+        couber, o texto rola até ela."""
         self._holding = False
         if not self.win.winfo_exists():
             return
         rows = {widget: _tall(widget) for widget in self.box.grid_slaves()}
-        text, table, maps, lines = self.text, 0, 0, 0
+        text, table, maps, lines, hint = self.text, 0, 0, 0, 0
+        tight = False
         if self.table_box in rows:
             lines = 2 * int(ttk.Style(self.app.root).lookup("Treeview", "rowheight") or 20)      # os títulos e uma linha
+            hint = self.detail.winfo_reqheight() + 4
             table = rows.pop(self.table_box) - self.tree.winfo_reqheight() + lines
+            table += 0 if self.detail.winfo_manager() else hint          # (contada mesmo quando não está à vista)
         if self.maps_box in rows and self.waiting_widgets and self.box.winfo_height() > 1:  # (1: ainda não desenhada)
             around, check = rows.pop(self.maps_box) - text.winfo_reqheight(), self.waiting_widgets[0]
             above, whole = _pixels(text, str(check)), _pixels(text, "end")
             need = above + check.winfo_reqheight() + self.app._px(8)
             room = self.box.winfo_height() - 2 * PADDING - sum(rows.values()) - table
+            tight = around + need - above > room and not self._one
+            if tight:
+                table, room = table - hint, room + hint
             # (nem a linha da caixinha cabe: a tabela cede mais, até ficar só com um pedaço dos títulos)
             short = min(max(around + need - above - room, 0), max(lines - self.app._px(6), 0))
             table, room = table - short, room + short
@@ -925,11 +932,16 @@ class SendWindow(_Window):
             if text.winfo_height() >= need:
                 if self._scrolled:
                     text.yview_moveto(0)
-                self._scrolled = False
-            elif not any(w.winfo_ismapped() and w.winfo_y() + w.winfo_height() <= text.winfo_height()
-                         for w in self.waiting_widgets):
+                self._scrolled = 0
+            elif self._scrolled not in (0, text.winfo_height()) or not any(
+                    w.winfo_ismapped() and w.winfo_y() + w.winfo_height() <= text.winfo_height()
+                    for w in self.waiting_widgets):
                 text.yview_moveto(min(need - text.winfo_height(), above) / max(whole, 1))
-                self._scrolled = True
+                self._scrolled = text.winfo_height()       # (com mais altura, volta a mostrar a pergunta de cima dela)
+        if tight:
+            self.detail.grid_remove()
+        else:
+            self.detail.grid()
         self.box.rowconfigure(4, minsize=maps)
         self.box.rowconfigure(5, minsize=table)
 
@@ -1103,7 +1115,8 @@ class SendWindow(_Window):
     def _show_detail(self) -> None:
         """A linha escolhida por extenso (na tabela, o texto comprido sai cortado)."""
         chosen = [self.items[line][1] for line in self.tree.selection() if line in self.items]
-        if len(chosen) == 1:
+        self._one = len(chosen) == 1                       # (numa janela baixa, a dica não aparece e a linha sim)
+        if self._one:
             x = chosen[0]
             where = f"{x.map_label}, round {x.round}" if x.round != "" else x.map_label
             text = f"{where}, {x.what}: na planilha {x.sheet}; no programa {x.program}."
@@ -1111,12 +1124,13 @@ class SendWindow(_Window):
         else:
             by_hand = any(name in BY_HAND for name, _ in self.groups.values())
             home = self.target.tab.homepage
-            text = ("Clique na caixinha (ou aperte espaço) para marcar. Dois cliques na linha abrem o vídeo no começo "
-                    f"do {'mapa' if home else 'round'}.")
+            text = ("Marque na caixinha (ou com espaço). Dois cliques na linha abrem o vídeo no começo do "
+                    f"{'mapa' if home else 'round'}.")
             if by_hand:
-                text += (f" \"Marcar todas\" não marca {'os links' if home else BY_HAND_TEXT}: marque pela caixinha do "
+                text += (f" \"Marcar todas\" não marca {'os links' if home else BY_HAND_TEXT}: use a caixinha do "
                          "grupo.")
             self.detail.configure(text=text)
+        self._resized(None)                                # (só depois do texto novo: ele muda a altura do quadro)
 
     # ---------------------------------------------------------------- cores
 
