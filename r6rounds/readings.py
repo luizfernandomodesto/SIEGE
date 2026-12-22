@@ -249,6 +249,10 @@ def replay(data: dict) -> list[MatchMap]:
         from .bombsite import decide as decide_bombs
 
         decide_bombs(maps, kills["bomba"])
+    if kills and kills.get("personagens"):
+        from .personagens import decide as decide_picks
+
+        decide_picks(maps, kills["personagens"])
     if kills and kills.get("linhas") and not kills.get("nota"):
         from .killfeed import decide, from_readings
 
@@ -341,4 +345,8 @@ def replay(data: dict) -> list[MatchMap]:
             from .bombsite import decide_redone
 
             decide_redone(maps, kills["bomba"])
+        if kills.get("personagens"):
+            from .personagens import decide_redone as redone_picks
+
+            redone_picks(maps, kills["personagens"])
     return maps

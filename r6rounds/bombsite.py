@@ -274,15 +274,18 @@ class BombWatcher:
         self.error = ""
         self.seconds = 0.0
 
-    def look(self, t: float, tile: np.ndarray, index: int) -> None:
+    def look(self, t: float, tile: np.ndarray, index: int) -> bool:
+        """True se a tela mostra a faixa da bomb da defesa (a escolha de operador)."""
+        shown = False
         if tile.shape[1] < MIN_TILE_W:
-            return
+            return shown
         t0 = time.perf_counter()
         try:
             self.frames += 1
             for place in (BOTTOM, CENTER):
                 got = read(tile, place, self._huds, index)
                 if got is not None:
+                    shown = shown or place == BOTTOM
                     self.reads += 1
                     self._add(place, index, float(t), tile.shape[1], got)
         except Exception as exc:      # noqa: BLE001 (a bomb é só mais uma coluna: o kill feed segue)
@@ -290,6 +293,7 @@ class BombWatcher:
             self.error = f"{type(exc).__name__}: {exc}"
         finally:
             self.seconds += time.perf_counter() - t0
+        return shown
 
     def _add(self, place: str, index: int, t: float, w: int, got: np.ndarray) -> None:
         top = int(got.argmax())
@@ -332,7 +336,7 @@ def _winner(votes: dict[str, int], least: int) -> str:
     return ranked[0][0]
 
 
-def _bottom(runs: list[list], sites: list[str | None]) -> str:
+def last_shown(runs: list[list], sites: list[str | None]) -> str:
     """Defesa: a última bomb de cada tela, nas telas que ainda mostravam a faixa perto do fim dela. ``DOUBT`` quando
     a faixa foi lida e não dá para saber qual bomb ficou: uma tela só da grade, telas que discordam, ou o RANDOM até
     o fim."""
@@ -406,7 +410,7 @@ def decide(maps, data: dict | None) -> None:
 def _between(data: dict, wanted: list[str], lo: float, hi: float, side: str | None) -> str:
     """A bomb do round jogado de ``lo`` a ``hi``, entre as do mapa (``wanted``)."""
     got = {}
-    for place, choose in ((BOTTOM, _bottom), (CENTER, _center)):
+    for place, choose in ((BOTTOM, last_shown), (CENTER, _center)):
         runs = [r for r in data["corridas"] if r[0] == place and lo <= r[2] < hi]
         got[place] = choose(runs, [_site(r, data["nomes"][place], wanted) for r in runs])
     if side == DEF:

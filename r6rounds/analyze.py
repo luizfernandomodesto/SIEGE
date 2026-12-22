@@ -688,7 +688,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (cada trecho é lido até SINGLE_TAIL_S depois do fim numa tela só e GRID_TAIL_S na grade, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, replaycard, tabkd
+    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -706,6 +706,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             cards=donocard.CardWatcher(reader, donocard.select_spans(_windows(maps))),
                             # a bomb de cada round: a faixa da escolha de operador (defesa) e o "BOMBS FOUND" (ataque)
                             bombs=bombsite.BombWatcher(),
+                            # ... e os personagens do nosso time, na mesma tela da escolha
+                            picks=personagens.PickWatcher(reader),
                             # a caixa-preta: só olha os quadros já lidos
                             box=box)
     if box is not None:
@@ -718,6 +720,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     if data.get("bomba"):
         bombsite.decide(maps, data["bomba"])
         log(f"  Bomb: {bombsite.summary(maps, search.bombs)}")
+    if data.get("personagens"):
+        personagens.decide(maps, data["personagens"])
+        log(f"  Personagens: {personagens.summary(maps, search.picks)}")
     # a decisão sai das linhas como o leituras.json.gz as guarda (``Line.to_dict``: notas com 3 casas, horas com 2), as
     # mesmas da refação (``readings.replay``). Com as notas cheias, uma folga ou um empate no limite saía diferente na
     # análise e na refação (Shopify 6/4 Bank round 1: folga de quem matou 0,02975 gravada x KILLER_MARGIN 0,03; e a
@@ -838,6 +843,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         cap_kills(maps)
         # o round com os kills do refeito no remake: a bomb também é a do refeito
         bombsite.decide_redone(maps, data.get("bomba"))
+        personagens.decide_redone(maps, data.get("personagens"))
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")

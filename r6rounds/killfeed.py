@@ -1415,7 +1415,8 @@ class KillFeedSearch:
 
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
                  tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0,
-                 replay=None, cards=None, grid_replay=None, bombs=None, grid_tail_s: float = 0.0, box=None):
+                 replay=None, cards=None, grid_replay=None, bombs=None, picks=None, grid_tail_s: float = 0.0,
+                 box=None):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
@@ -1438,6 +1439,9 @@ class KillFeedSearch:
         self.cards = cards
         # quem lê a bomb do round em todas as telas, a cheia também (``bombsite.BombWatcher``; None = ninguém)
         self.bombs = bombs
+        # ... e os personagens do nosso time, nos quadros em que ela mostra a faixa da bomb da defesa
+        # (``personagens.PickWatcher``; None = ninguém)
+        self.picks = picks
         # quem grava os momentos que importam (``caixapreta.Recorder``; None = ninguém): só olha, nada daqui usa o que
         # ele grava
         self.box = box
@@ -1589,7 +1593,9 @@ class KillFeedSearch:
         if self.grid_replay is not None and not self._full(feed.rect):
             self.grid_replay.look(t, tile, feed.index)
         if self.bombs is not None:
-            self.bombs.look(t, tile, feed.index)
+            choosing = self.bombs.look(t, tile, feed.index)
+            if choosing and self.picks is not None:
+                self.picks.look(t, tile, feed.index)
         got = _roi(tile)
         if got is None:
             return
@@ -5999,6 +6005,10 @@ def to_readings(search: KillFeedSearch) -> dict:
     bombs = getattr(search, "bombs", None)
     if bombs is not None:
         out["bomba"] = bombs.to_dict()
+    # os personagens do nosso time na escolha de operador (``personagens``, a partir da 0.17.53)
+    picks = getattr(search, "picks", None)
+    if picks is not None:
+        out["personagens"] = picks.to_dict()
     return out
 
 
