@@ -113,6 +113,7 @@ class Options:
     lobby: bool = True            # procura o lobby para confirmar remake / partida nova
     bans: bool = True             # lê os operadores banidos (ícones do HUD na escolha de operador)
     kills: bool = False           # lê o kill feed (kills e mortes do nosso time; precisa de 1080p)
+    box: bool = True              # grava a caixa-preta (``caixapreta``: pedaços do vídeo, que nada decide)
 
 
 @dataclass
@@ -412,6 +413,11 @@ def scan(
     progress = Progress(start, end, "varredura", log, callback=on_progress)
     ocr = ParallelOcr(reader, ocr_helpers())
     watch = _reveal_watch(reader) if opts.bans else None
+    box = None
+    if opts.box:
+        from .caixapreta import Recorder
+
+        box = Recorder(log)
     try:
         for t, frame in iter_frames(source.path, fps, start=start, end=opts.end, max_height=opts.max_height,
                                     keyframes_only=keyframes_only):
@@ -419,12 +425,21 @@ def scan(
                 tracker = _make_tracker(source, opts, frame)
             tiles = tracker.update(frame)
             stats.tiles_seen[len(tiles)] += 1
+            before = len(detections), stats.banner_ocr
             window, windows_without_score, last_intro_t = _scan_frame(
                 t, frame, tiles, fps, window, windows_without_score, last_intro_t, intro_seen, same, continuous,
                 ocr, reader, opts, stats, detections, scores, watch)
+            if box is not None:
+                box.scan_frame(t, frame, len(detections) > before[0], stats.banner_ocr > before[1])
             progress.update(t, len(detections), f"  placares: {len(scores)}  telas: {len(tiles)}")
+    except BaseException:
+        if box is not None:
+            box.discard()
+        raise
     finally:
         ocr.close()
+    if box is not None:
+        box.scan_done()
     if watch is not None:
         stats.reveals, stats.reveal_photos, stats.reveal_ocr = watch.reveals, watch.photos, watch.ocr
 
@@ -432,8 +447,13 @@ def scan(
         stats.layout_changes = tracker.changes
     stats.t_scan = time.time() - t_begin
     add_stage(stats.stages, "varredura", scan_mark)
-    return _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, detections, scores, stats, log,
-                        on_progress)
+    try:
+        return _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, detections, scores, stats, log,
+                            on_progress, box)
+    except BaseException:
+        if box is not None:
+            box.discard()
+        raise
 
 
 def _reveal_watch(reader):
@@ -551,7 +571,7 @@ def _scan_frame(t, frame, tiles, fps, window, windows_without_score, last_intro_
 
 
 def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, detections, scores, stats, log,
-                 on_progress) -> list[MatchMap]:
+                 on_progress, box=None) -> list[MatchMap]:
     """Depois da varredura: lobby, montagem dos rounds e reanálise dos trechos em dúvida."""
     lobbies = LobbySearch(source, reader, opts, keyframes_only, log=log, on_progress=on_progress, stats=stats)
     lobbies.search(detections, scores, start, end)
@@ -586,7 +606,15 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
         read_bans(source, opts, keyframes_only, maps, stats, log=log, on_progress=on_progress)
     if opts.kills and maps:
         read_kills(source, opts, maps, stats, start=start, end=end, log=log, on_progress=on_progress,
-                   reader=reader)
+                   reader=reader, box=box)
+    if box is not None:
+        # a caixa-preta vai para o caixa_preta.zip (``readings.save``), não para o json; nada foi decidido com ela
+        from .caixapreta import KEY as BOX_KEY
+
+        if box.finish() is not None and stats.readings is not None:
+            stats.readings[BOX_KEY] = box
+        else:
+            box.discard()
     stats.t_total = time.time() - t_begin
     log(f"  leituras de texto (OCR): {stats.banner_ocr} banners/telas, {stats.score_ocr} placares, "
         f"{stats.lobby_ocr} lobby; {stats.skipped_same_image} repetidas evitadas")
@@ -632,7 +660,8 @@ KILLS_MIN_HEIGHT = 1000       # os kills precisam da live em 1080p
 
 
 def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: ScanStats, *, start: float = 0.0,
-               end: float | None = None, log=print, on_progress=None, reader: BannerReader | None = None) -> None:
+               end: float | None = None, log=print, on_progress=None, reader: BannerReader | None = None,
+               box=None) -> None:
     """Kills e mortes do nosso time em cada round (``ev.kills``), pelo kill feed,
     depois da montagem dos rounds: não muda nenhum resultado de round nem de ban.
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
@@ -677,7 +706,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             # na grade: o nick do card da direita na escolha de operador (o dono da tela)
                             cards=donocard.CardWatcher(reader, donocard.select_spans(_windows(maps))),
                             # a bomb de cada round: a faixa da escolha de operador (defesa) e o "BOMBS FOUND" (ataque)
-                            bombs=bombsite.BombWatcher())
+                            bombs=bombsite.BombWatcher(),
+                            # a caixa-preta: só olha os quadros já lidos
+                            box=box)
+    if box is not None:
+        box.plan(maps)
     mark = stage_mark()
     lines = search.run(todo)
     add_stage(stats.stages, "kills", mark)

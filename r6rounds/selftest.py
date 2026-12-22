@@ -147,6 +147,27 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         assert got is not None and (got.killer, got.victim) == ("Kason", None), (text, got)
         return f"\"{text}\": Kason matou"
 
+    def black_box():
+        # a caixa-preta (caixa_preta.zip): grava com o ffmpeg do pacote, guarda na pasta e abre de volta
+        import numpy as np
+
+        from .caixapreta import Recorder, load
+
+        frame = np.full((1080, 1920, 3), 40, np.uint8)
+        frame[90:120, 1300:1800] = 220
+        said = []
+        rec = Recorder(said.append)
+        for i in range(60):
+            rec.look(80.0 + i / 2, frame, [(0, (0, 0, 1920, 1080), frame)], [])
+        with tempfile.TemporaryDirectory() as tmp:
+            assert rec.finish() is not None and rec.store(Path(tmp)) is not None, said or rec.error
+            box = load(Path(tmp))
+            frames = list(box.frames("feed"))
+            assert frames and rec.error is None and len(frames) == len(box.videos["feed"]["t"]), rec.error
+            part = box.cut(frames[0][0], frames[0][2])[0]
+            assert part.max() > 180 and part.min() < 80, "imagem gravada errada"
+        return f"{len(frames)} quadros gravados e lidos"
+
     def sheet_script():
         # o script do Google da "Enviar para a oficial" (assets/oficial.gs) tem que vir no pacote
         from . import oficial_rede
@@ -162,6 +183,7 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
     check("bans", bans)
     check("kill feed", kill_feed)
     check("kill feed de uma tela só (OCR)", full_screen_feed)
+    check("caixa-preta do vídeo", black_box)
     check("script da planilha oficial", sheet_script)
     check("vídeo de ponta a ponta", end_to_end)
 

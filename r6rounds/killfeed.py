@@ -1382,7 +1382,7 @@ class KillFeedSearch:
 
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
                  tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0,
-                 replay=None, cards=None, grid_replay=None, bombs=None, grid_tail_s: float = 0.0):
+                 replay=None, cards=None, grid_replay=None, bombs=None, grid_tail_s: float = 0.0, box=None):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
@@ -1405,6 +1405,9 @@ class KillFeedSearch:
         self.cards = cards
         # quem lê a bomb do round em todas as telas, a cheia também (``bombsite.BombWatcher``; None = ninguém)
         self.bombs = bombs
+        # quem grava os momentos que importam (``caixapreta.Recorder``; None = ninguém): só olha, nada daqui usa o que
+        # ele grava
+        self.box = box
         self.presence = None
         if cards is not None:
             from .donocard import Presence
@@ -1678,7 +1681,7 @@ class KillFeedSearch:
                         if not self.fixed and hasattr(tracker, "quick"):
                             tracker.quick = True
                     quick = getattr(tracker, "quick_changes", 0)
-                    seen = []
+                    seen, shown = [], []            # (``shown``: o que a caixa-preta grava deste quadro)
                     tiles = tracker.update(frame)
                     if getattr(tracker, "quick_changes", 0) != quick:
                         self.quick_grids.append(round(float(t), 2))
@@ -1687,6 +1690,7 @@ class KillFeedSearch:
                     for tile in tiles:
                         feed = self._feed(tile.rect, t, frame)
                         if feed is None:
+                            shown.append((-1 - len(shown), tile.rect, frame))
                             continue
                         seen.append(feed.index)
                         self._look_tab(feed, t, frame)
@@ -1700,6 +1704,7 @@ class KillFeedSearch:
                                 feed.dark_miss = 0
                         feed.last_t = t
                         self._read_tile(feed, t, src)
+                        shown.append((feed.index, feed.rect, src))
                     if grid:
                         for feed in self._lost(t, tiles, seen):
                             if _shade(frame, feed.rect) >= BLINK_DARK:
@@ -1709,6 +1714,9 @@ class KillFeedSearch:
                                 feed.last_t = t
                                 seen.append(feed.index)
                                 self._read_tile(feed, t, alt)
+                                shown.append((feed.index, feed.rect, alt))
+                    if self.box is not None:
+                        self.box.look(t, frame, shown, [self.feeds[i] for i in seen], self.icons.rows)
                     blink.idle(t)
                     self.objective.end_frame(t)
                     if self.grid_replay is not None:

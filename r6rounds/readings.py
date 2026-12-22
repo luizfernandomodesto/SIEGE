@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 
 from .banner import Reading
+from .caixapreta import FILE as BOX_FILE, KEY as BOX_KEY
 from .rounds import Detection, MatchMap, ScoreObs, build_rounds
 
 FILE = "leituras.json.gz"
@@ -44,6 +45,8 @@ REPLAY_CROPS_FIELDS = ("cartoes", "leitura", "origem")
 # ... e os da grade (replaycard.GridReplayWatcher.crop_arrays, a partir da 0.17.33): cada recorte num
 # fundo preto do tamanho do maior, com o tamanho dele, e o índice em ``kills.replay_grade.leituras``
 REPLAY_GRID_FIELDS = ("grade_cartoes", "grade_tamanho", "grade_leitura", "grade_origem")
+# Pedaços do vídeo dos momentos que importam (``caixapreta``, a partir da 0.17.49): três vídeos pequenos num .zip, para
+# ver ou ler de novo o que a leitura não guardou. O programa não usa.
 FORMAT = 1
 
 
@@ -87,6 +90,7 @@ def save(out_dir: Path, data: dict) -> Path:
     crops = data.pop(KILL_CROPS_KEY, None)
     strips = data.pop(TAB_STRIPS_KEY, None)
     cards = data.pop(REPLAY_CROPS_KEY, None)
+    box = data.pop(BOX_KEY, None)
     path = Path(out_dir) / FILE
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
@@ -122,7 +126,22 @@ def save(out_dir: Path, data: dict) -> Path:
                                            if key in cards})
     elif cards_path.exists():
         cards_path.unlink()
+    if box is not None:
+        box.store(Path(out_dir))       # nunca levanta: sem espaço ou com o arquivo aberto, só o aviso no registro
+    else:
+        try:
+            (Path(out_dir) / BOX_FILE).unlink(missing_ok=True)
+        except OSError:
+            pass
     return path
+
+
+def load_black_box(path: Path):
+    """O caixa_preta.zip (o arquivo ou a pasta dele): ``caixapreta.Box``, com ``frames("feed" | "quadro" | "geral",
+    lo, hi)``, ``cut`` (a parte de cima de cada tela) e ``cards`` (o card da morte); None se não há."""
+    from .caixapreta import load as load_box
+
+    return load_box(path)
 
 
 def load_tab_strips(path: Path) -> dict | None:
