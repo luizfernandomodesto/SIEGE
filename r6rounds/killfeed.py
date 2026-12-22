@@ -4087,6 +4087,42 @@ def _fresh_kills(rk: RoundKills, fresh: list[FeedEvent]) -> int:
 SOLO_NET = 0.85
 SOLO_OTHER = 0.75
 SOLO_SEEN = 4
+SOLO_WATCH_S = 90.0           # a tela que olha o feed: linhas inteiras (SOLO_WATCH_SEEN vezes) dela a até isso
+SOLO_WATCH_SEEN = 9
+SOLO_WATCH_LINES = 3
+SOLO_NEAR_S = 1.0             # a mesma linha nasce nas outras telas a até isso
+SOLO_SILENT = 3               # com tantas telas olhando o feed e nenhuma linha nova em nenhuma: é o cenário
+
+
+def _unseen(ln: Line, feed: list[Line]) -> bool:
+    """A linha que só a tela dela mostra, com SOLO_SILENT ou mais outras telas olhando o feed e sem nenhuma linha nova
+    perto em nenhuma delas: a kill aparece no feed de todos, então é o cenário lido como nome (Packer 5/19 Lair round
+    2: uma luminária do teto, "GMZ" 0,87 nos moldes e na rede). A tela com uma linha emendada na hora (vista mais que
+    uma vida, CROP_OBS_AGAIN) não é muda: a kill pode estar dentro dela (CAG 11/4 Villa round 2)."""
+    watch: dict[int, int] = {}
+    for m in feed:
+        if m.tile == ln.tile:
+            continue
+        if m.seen >= SOLO_SEEN and abs(m.birth - ln.birth) <= SOLO_NEAR_S:
+            return False
+        if m.seen >= SOLO_WATCH_SEEN and abs(m.birth - ln.birth) <= SOLO_WATCH_S:
+            watch[m.tile] = watch.get(m.tile, 0) + 1
+    long_ = {m.tile for m in feed if m.seen > REBORN_LIFE and m.birth < ln.birth <= m.birth + m.seen / FPS}
+    return sum(n >= SOLO_WATCH_LINES and t not in long_ for t, n in watch.items()) >= SOLO_SILENT
+
+
+def _friendly(ln: Line, who: str, rk: RoundKills, near: list[Line], owners: dict[int, str]) -> bool:
+    """Outra tela lê, na mesma linha, a vítima que esta não leu: um dos nossos que ainda não tinha morrido. É fogo amigo,
+    não kill de ``who`` (SSG 5/20 Fortress round 9, "Atom.100T -> Hotancold.M80": a tela 6 lê os dois nomes, a 7 só o
+    Atom). A vítima que já morreu no round é a linha de cima lida junto (SECRET 5/28 round 1, tela 14: o Spiritz)."""
+    for m in near:
+        if not m.obs or m.obs[0].pos != ln.obs[0].pos:
+            continue
+        victim, killer = label(m, owners.get(m.tile))[:2]
+        if killer == who and victim is not None and victim != who and not any(
+                e.kind == "morte" and e.who == victim and e.t < ln.birth for e in rk.events):
+            return True
+    return False
 
 
 def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, str, str]]:
@@ -4106,7 +4142,8 @@ def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, st
     return sorted(out, key=lambda x: (x[0].birth, x[0].tile))
 
 
-def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[Line]) -> bool:
+def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[Line],
+              owners: dict[int, str] | None = None) -> bool:
     """Põe no round a kill e a morte que só uma tela leu, mas que os moldes e a rede leem iguais e com certeza
     (``_solo_lines``), quando nada diz o contrário:
 
@@ -4115,11 +4152,14 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[
     - a morte de quem ainda não morreu no round e não mata depois dela, sem matar o time inteiro num round ganho;
     - nenhuma outra tela lê, a até LINE_GAP_S, o mesmo nome no papel contrário (SSG 5/21 Kafe round 3: a morte do
       Spiritz lida "Spiritz matou" numa tela);
-    - nenhum evento contado é a mesma linha física em outra tela e não tem linha nesta (ela leu outro nome nele).
+    - nenhum evento contado é a mesma linha física em outra tela e não tem linha nesta (ela leu outro nome nele);
+    - outra tela mostra alguma linha nova na hora, ou poucas telas olham o feed (``_unseen``: o cenário lido como nome);
+    - a kill não é fogo amigo em outra tela (``_friendly``).
 
     Nos recortes das lives de treino (22/12), as 17 linhas assim que não contavam estavam certas, e 5 delas eram a 5ª
     kill de um round ganho com 4 (ELI 5/28 Kafe round 7, SSG 6/16 pt 2 Bank round 7, Shopify 6/4 Bank round 5)."""
     put = False
+    owners = owners or {}
     won = (getattr(ev, "fixed_from", None) or getattr(ev, "result", None)) == WIN
     for ln, kind, who in solo:
         if kind == "kill" and sum(rk.kills.values()) >= ROUND_KILLS:
@@ -4145,6 +4185,8 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[
                    for m in e.lines)
                and not any(m.tile == ln.tile and abs(m.birth - ln.birth) <= GROUP_GAP_S for m in e.lines)
                for e in rk.events):
+            continue
+        if _unseen(ln, feed) or kind == "kill" and _friendly(ln, who, rk, near, owners):
             continue
         rk.events.append(fe)
         if kind == "kill":
@@ -4530,7 +4572,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + extra
                 rk.events.append(replace(fe, count=fe.count + (0 if fe.reborn else fe.copies), reborn=False, copies=0))
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
-        if solo and _net_solo(ev, rk, [x for x in solo if start <= x[0].birth <= ev.t_start + EDGE_S], feed):
+        if solo and _net_solo(ev, rk, [x for x in solo if start <= x[0].birth <= ev.t_start + EDGE_S], feed,
+                              owners):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         edge = [fe for fe in fresh.get(id(ev), []) if fe.t <= ev.t_start + EDGE_S and fe.tiles >= EDGE_TILES]
         if edge and _fresh_kills(rk, edge):

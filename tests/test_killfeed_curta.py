@@ -231,6 +231,38 @@ def test_a_sharp_line_of_a_single_tile_needs_nothing_against_it():
     assert "Atom" not in _round(base + wiped + [_solo(kind="morte")]).died                      # o round foi ganho
 
 
+def _enemy(tile, t, n=11, pos=0):
+    """Uma linha do feed sem nenhum dos nossos: só mostra que a tela olha o feed."""
+    return _line(tile, t, n=n, pos=pos)
+
+
+def test_a_line_no_watching_tile_shows_is_the_scenery():
+    """(0.17.48) Packer 5/19 Lair round 2: uma luminária do teto lida "GMZ" numa tela, com as outras quatro olhando o
+    feed e sem nenhuma linha na hora. A kill de verdade aparece em todas."""
+    base = _background()
+    watch = [_enemy(tile, t) for tile in range(2, 5) for t in (215.0, 230.0, 270.0)]
+    assert _round(base + watch + [_solo()], result="L").kills == {}
+    assert _round(base + watch + [_solo(kind="morte")], result="L").died == set()
+    assert _round(base + watch + [_enemy(3, 250.5), _solo()], result="L").kills == {"Atom": 1}   # outra tela a mostra
+    assert _round(base + watch + [_enemy(3, 250.5, n=2), _solo()], result="L").kills == {}       # só um relâmpago
+    assert _round(base + watch[:6] + [_solo()], result="L").kills == {"Atom": 1}                 # só duas telas olham
+    # uma das telas emendou a kill na linha de antes (vista 21 vezes): ela não é muda (CAG 11/4 Villa round 2)
+    assert _round(base + watch + [_enemy(4, 244.0, n=21), _solo()], result="L").kills == {"Atom": 1}
+
+
+def test_the_teamkill_another_tile_reads_is_not_a_kill():
+    """(0.17.48) SSG 5/20 Fortress round 9, "Atom.100T -> Hotancold.M80": a tela 6 lê os dois nomes e a 7 só o Atom. A
+    vítima que já tinha morrido é a linha de cima lida junto (SECRET 5/28 round 1): a kill vale."""
+    base = _background()
+    both = _line(3, 250.0, kill={"Atom": 0.74, "Spiritz": 0.60}, victim={"Hotancold": 0.74, "Kason": 0.60})
+    both.net_all = _net("Atom", p=0.80)
+    alone = [x for x in base]
+    assert _round(alone + [_solo()], result="L").kills == {"Atom": 1}
+    assert _round(alone + [both, _solo()], result="L").kills == {}
+    dead = [_death(tile, 240.0, "Hotancold", 0.95) for tile in range(2, 5)]
+    assert _round(alone + dead + [both, _solo()], result="L").kills == {"Atom": 1}
+
+
 def _four_deaths(last=BANNER, tiles=range(3)):
     names = ("GMZ", "Hotancold", "Spiritz", "Kason")
     return [_death(tile, t, w, 0.95) for w, t in zip(names, (200.0, 215.0, 230.0, last)) for tile in tiles]
