@@ -273,10 +273,17 @@ def test_who_left_without_the_message_or_the_crops_is_nothing():
     assert feedalt.who_left({}, {"recortes": []}) is None
 
 
-def _match(banner, rk):
+def _match(banner, rk, *, last=False, next_placeholder=False, before=None, discarded=()):
+    """Uma partida com o round do banner em ``banner``; sem ``last``, há um round depois dele (com ou sem banner lido)."""
     from types import SimpleNamespace
 
-    return [SimpleNamespace(rounds=[SimpleNamespace(t_start=banner, kills=rk, placeholder=False)])]
+    def ev(t, kills, placeholder=False):
+        return SimpleNamespace(t_start=t, t_end=t + 1.0, kills=kills, placeholder=placeholder)
+
+    rounds = ([ev(before, None)] if before is not None else []) + [ev(banner, rk)]
+    if not last:
+        rounds.append(ev(banner + 200.0, None, next_placeholder))
+    return [SimpleNamespace(rounds=rounds, discarded=[ev(t, None) for t in discarded])]
 
 
 def _round(*events):
@@ -315,6 +322,28 @@ def test_leaving_does_not_count_as_a_death_when_it_was_not_in_the_round(left, ev
     rk = _round(*events)
     assert apply_left(_match(200.0, rk), left) == 0
     assert not rk.died
+
+
+def test_who_leaves_in_the_last_round_of_the_match_stays_alive():
+    """Regra do analista (22/12): quem sai conta como morto, menos no último round da partida."""
+    from r6rounds.killfeed import apply_left
+
+    rk = _round((130.0, "kill", "Atom"))
+    assert apply_left(_match(200.0, rk, last=True), [[120.0, "Spiritz", 0.9]]) == 0
+    assert not rk.died
+    # o round seguinte sem o banner lido (NOT IN THE VOD): a partida continuou, então este não é o último
+    assert apply_left(_match(200.0, rk, next_placeholder=True), [[120.0, "Spiritz", 0.9]]) == 1
+    assert rk.died == {"Spiritz"}
+
+
+def test_who_left_before_a_remake_or_in_the_round_before_did_not_die_in_this_one():
+    from r6rounds.killfeed import apply_left
+
+    rk = _round()
+    assert apply_left(_match(200.0, rk, discarded=(140.0,)), [[120.0, "Spiritz", 0.9]]) == 0      # remake depois da saída
+    assert apply_left(_match(200.0, rk, before=130.0), [[120.0, "Spiritz", 0.9]]) == 0            # ainda no round de antes
+    assert not rk.died
+    assert apply_left(_match(200.0, rk, discarded=(90.0,), before=60.0), [[120.0, "Spiritz", 0.9]]) == 1
 
 
 def test_who_already_died_and_left_does_not_die_twice():

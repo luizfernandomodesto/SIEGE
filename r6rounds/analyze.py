@@ -638,7 +638,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     Passada própria a 2 quadros por segundo (todos os quadros decodificados) só
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
-    from .killfeed import (SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, decide, from_readings, line_crops,
+    from .killfeed import (GRID_TAIL_S, SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, decide, from_readings, line_crops,
                            reading_windows, scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles,
                            to_readings)
 
@@ -657,7 +657,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         return
     total = sum(hi - lo for lo, hi in todo)
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
-    # (uma tela só: cada trecho é lido até SINGLE_TAIL_S depois do fim, ``KillFeedSearch._frames``;
+    # (cada trecho é lido até SINGLE_TAIL_S depois do fim numa tela só e GRID_TAIL_S na grade, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
     from . import bombsite, donocard, feedalt, feedcor, feedmsg, replaycard, tabkd
 
@@ -667,7 +667,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                      if not ev.placeholder)
     search = KillFeedSearch(source.path, max_height=max(opts.max_height, 1080),
                             make_tracker=lambda frame: _make_tracker(source, opts, frame),
-                            log=log, on_progress=on_progress, tail_s=SINGLE_TAIL_S, tail_end=end,
+                            log=log, on_progress=on_progress, tail_s=SINGLE_TAIL_S, grid_tail_s=GRID_TAIL_S, tail_end=end,
                             tab=tabkd.TabWatcher(reader, hints), tab_tail_s=tabkd.TAIL_S,
                             replay=replaycard.ReplayWatcher(reader, banners),
                             # na grade, o mesmo replay em todas as telas, só depois do banner dos rounds

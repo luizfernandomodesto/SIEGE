@@ -448,3 +448,54 @@ def test_the_second_half_of_a_long_line_goes_to_the_crops_file():
     assert got["emenda_linha"].tolist() == [0, 0] and got["emenda_t"].tolist() == [106.5, 107.5]
     diff = np.abs(got["emendas"][0].astype(int) - got["recortes"][0].astype(int)).max(axis=0) > 60
     assert diff[len(diff) // 2:].any() and not diff[:len(diff) // 2].any()           # só a vítima mudou
+
+
+# ---------------------------------------------------------------- o fim do trecho na grade (GRID_TAIL_S, 0.17.49)
+
+def _search(monkeypatch, rects, *, frame_w=1920, **kw):
+    """Um KillFeedSearch com as telas ``rects`` já lidas e o leitor de vídeo falso (1 quadro a cada meio segundo)."""
+    from r6rounds import video
+
+    def iter_frames(path, fps, *, start=None, end=None, **_):
+        t = start
+        while t < end - 1e-6:
+            yield t, None
+            t += 1 / fps
+
+    monkeypatch.setattr(video, "iter_frames", iter_frames)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None, **kw)
+    search.frame_w = frame_w
+    for i, rect in enumerate(rects):
+        feed = KF._TileFeed(i, rect, search.lines)
+        feed.frames = 100
+        search.feeds.append(feed)
+    return search
+
+
+GRID = [(10, 180, 626, 352), (648, 180, 626, 352), (1284, 180, 626, 352)]
+
+
+def test_the_grid_is_read_past_the_last_banner_of_the_map(monkeypatch):
+    """O último round do mapa acaba o trecho END_PAD_S depois do banner; a leitura do feed segue até caber a linha nova
+    que nasce até LATE_NEW_S depois dele, com os recortes dela, como nos outros rounds (LIQUID 11/3 Villa round 12)."""
+    banner = 100.0
+    seg = [(50.0, banner + KF.END_PAD_S)]
+    search = _search(monkeypatch, GRID, tail_s=KF.SINGLE_TAIL_S, grid_tail_s=KF.GRID_TAIL_S)
+    ts = [t for t, _ in search._frames(seg, 0)]
+    assert ts == sorted(set(ts)) and max(b - a for a, b in zip(ts, ts[1:])) == 0.5      # nenhum quadro repetido nem pulado
+    assert ts[-1] >= banner + KF.LATE_NEW_S + 1.0
+    # sem a folga da grade (quem não pede), acaba no fim do trecho
+    old = _search(monkeypatch, GRID, tail_s=KF.SINGLE_TAIL_S)
+    assert max(t for t, _ in old._frames(seg, 0)) < seg[0][1]
+
+
+def test_the_grid_tail_stops_at_the_end_of_the_video_and_at_the_next_segment(monkeypatch):
+    seg = [(50.0, 101.0), (103.0, 150.0)]
+    search = _search(monkeypatch, GRID, grid_tail_s=KF.GRID_TAIL_S, tail_end=152.0)
+    assert max(t for t, _ in search._frames(seg, 0)) < 103.0
+    assert 151.0 <= max(t for t, _ in search._frames(seg, 1)) < 152.0
+
+
+def test_a_single_screen_keeps_its_own_tail(monkeypatch):
+    search = _search(monkeypatch, [(0, 0, 1920, 1080)], tail_s=2.0, grid_tail_s=KF.GRID_TAIL_S)
+    assert max(t for t, _ in search._frames([(50.0, 101.0)], 0)) < 103.0

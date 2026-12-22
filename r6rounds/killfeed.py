@@ -433,6 +433,12 @@ LATE_NEW_S = 4.5
 # do Kason nasce em 4 telas 1,0 s depois do banner, um quadro fora da janela do round; conferida pelo analista no vídeo).
 EDGE_S = 1.5
 EDGE_TILES = 3
+# (0.17.49) Na grade, a passada do feed também lê isso a mais no fim de cada trecho (o último round do mapa): até LATE_NEW_S
+# depois do banner, como nos outros rounds (que caem no meio do trecho), e mais 2 s para os recortes da linha. Antes a
+# leitura acabava END_PAD_S depois do banner, e a linha que nasce meio segundo depois dele era vista num quadro só e
+# jogada fora: nas 50 lives de treino, 2,5 linhas por round nascem ali nos outros rounds e nenhuma no último do mapa
+# (LIQUID 11/3 Villa round 12: a 3ª kill do GMZ, com o banner, ficava de fora).
+GRID_TAIL_S = LATE_NEW_S - END_PAD_S + 2.0
 # O aviso do round ganho por eliminação com 4 kills que ficou com 4 (``round_doubts``): "provável X às m:ss" quando a
 # linha do banner tem candidata (``_banner_candidates``) que passa nas guardas com folga desta para cima, abaixo
 # da ULTIMA_MARGIN (senão já valia). No censo (19/12), com folga > 0,10 na linha do banner o nome bateu em todas as
@@ -1369,12 +1375,13 @@ class KillFeedSearch:
 
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
                  tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0,
-                 replay=None, cards=None, grid_replay=None, bombs=None):
+                 replay=None, cards=None, grid_replay=None, bombs=None, grid_tail_s: float = 0.0):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
-        # numa live de uma tela só, cada trecho continua por ``tail_s`` depois do fim (``_frames``)
-        self.tail_s, self.tail_end = tail_s, tail_end
+        # cada trecho continua por ``tail_s`` depois do fim numa live de uma tela só, e por ``grid_tail_s`` na grade
+        # (``_frames``)
+        self.tail_s, self.grid_tail_s, self.tail_end = tail_s, grid_tail_s, tail_end
         # quem olha o TAB em cada quadro de tela cheia (``tabkd.TabWatcher``; None = ninguém), e por
         # quanto tempo depois do fim de cada trecho só ele olha (``_tab_frames``)
         self.tab, self.tab_tail_s = tab, tab_tail_s
@@ -1436,12 +1443,12 @@ class KillFeedSearch:
         return feed
 
     def _frames(self, segments: list[tuple[float, float]], n: int):
-        """Os quadros do trecho ``n``; numa live de uma tela só (pelo que já foi lido), mais os
-        ``tail_s`` segundos seguintes: a linha do último kill do round nasce junto com o banner ou
-        logo depois (``END_PAD_SINGLE_S``), e no fim do trecho (o último round do mapa) esse pedaço
+        """Os quadros do trecho ``n`` e mais os segundos seguintes, ``tail_s`` numa live de uma tela só (pelo
+        que já foi lido) e ``grid_tail_s`` na grade: a linha do último kill do round nasce junto com o banner ou
+        logo depois (``END_PAD_SINGLE_S``, ``LATE_NEW_S``), e no fim do trecho (o último round do mapa) esse pedaço
         ficava sem ler. O rastreio CONTINUA nesses quadros, com as linhas que já estavam na tela:
         ler o pedaço numa passada à parte fazia cada uma delas "nascer" de novo, com a hora do
-        nascimento errada e o risco de a mesma kill contar duas vezes. Na grade nada muda."""
+        nascimento errada e o risco de a mesma kill contar duas vezes."""
         from .video import iter_frames
 
         lo, hi = segments[n]
@@ -1449,9 +1456,10 @@ class KillFeedSearch:
         for t, frame in iter_frames(self.path, FPS, start=lo, end=hi, max_height=self.max_height):
             last = t
             yield t, frame
-        if self.tail_s <= 0 or not single_screen([f.info() for f in self.feeds], self.frame_w):
+        tail = self.tail_s if single_screen([f.info() for f in self.feeds], self.frame_w) else self.grid_tail_s
+        if tail <= 0:
             return
-        stop = hi + self.tail_s
+        stop = hi + tail
         if self.tail_end is not None:
             stop = min(stop, self.tail_end)
         if n + 1 < len(segments):
@@ -4829,15 +4837,23 @@ def apply_left(maps, left: list) -> int:
     tira o operador dele do round. Não vale para quem aparece no feed depois de sair (voltou, ou era outro), nem quando
     dois nossos ou mais que LEFT_MANY jogadores saem no round. Não é o primeiro duelo. Quantas mortes entraram.
 
+    Regra do analista (22/12): quem sai conta como morto, "EXCETO se for o último round da partida": com ele quase ganho,
+    os jogadores já vão embora, e quem estava vivo quando saiu continua vivo. O último é o último da lista, com ou sem
+    banner lido: a partida segue depois de um round se há outro depois dele. Saída antes de um round descartado (remake)
+    também não conta: o round de agora começou depois dela.
+
     Packer 5/24 Bank round 8 (Spiritz) e SSG 5/21 Labs round 3 (Hotancold): o gabarito dá a morte, e o feed não tem a linha
     dela; no Chalet round 8 de wN6CZq-fLIc o time foi eliminado com 4 mortes no feed e o GMZ, que tinha saído."""
     added = 0
     for match in maps:
-        for ev in match.rounds:
+        # o fim dos outros rounds e dos descartados: a saída antes dele é do outro round, ou da partida recriada
+        ends = [ev.t_end for ev in [*match.rounds, *getattr(match, "discarded", [])] if not ev.placeholder]
+        for ev in match.rounds[:-1]:                     # (o último round da partida: quem sai continua vivo)
             rk = ev.kills
             if rk is None or ev.placeholder:
                 continue
-            gone = [(t, who) for t, who, *_ in left or () if ev.t_start - LEFT_S <= t <= ev.t_start - LEFT_END_S]
+            lo = max([ev.t_start - LEFT_S, *(t for t in ends if t < ev.t_start)])
+            gone = [(t, who) for t, who, *_ in left or () if lo <= t <= ev.t_start - LEFT_END_S]
             ours = {who: t for t, who in reversed(gone) if who in NAMES}
             if len(ours) != 1 or len(gone) > LEFT_MANY:
                 continue
