@@ -291,4 +291,9 @@ def replay(data: dict) -> list[MatchMap]:
                 from .replaycard import apply_grid
 
                 apply_grid(maps, kills["replay_grade"])
+            # "saiu" (quem saiu do jogo, feedalt.who_left), a partir da 0.17.48: morreu no round
+            if kills.get("saiu"):
+                from .killfeed import apply_left
+
+                apply_left(maps, kills["saiu"]["lista"])
     return maps

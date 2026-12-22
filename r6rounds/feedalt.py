@@ -60,6 +60,9 @@ NET_H, NET_W = 17, 216
 NET_SURE_V, NET_SURE_K, NET_MARGIN = 0.75, 0.70, 0.08
 NET_LINE_SURE = 0.70   # a linha que a rede não lê com isto (quem matou e vítima, média dos recortes) fica com a leitura de moldes da tela
 NET_NAMES = ("Atom", "GMZ", "Hotancold", "Kason", "Spiritz")   # as 5 primeiras saídas da rede (a 6ª é "outro")
+LEFT_KEY = "saiu"      # quem saiu do jogo ("X has left the game", ``who_left``), desde a 0.17.48
+LEFT_SHIFTS = (-9, -5, -2, 1)    # onde o fim do nome cai, em px a partir do fim da fileira
+LEFT_MIN = 0.50        # nota do nome de quem saiu
 NET_THREADS = 2        # núcleos do ONNX Runtime (a saída é a mesma, bit a bit, com 1, 2, 4 ou todos)
 
 
@@ -659,6 +662,44 @@ def attach(lines: list[kf.Line], alt: dict | None) -> list[kf.Line]:
     return lines
 
 
+def who_left(kills: dict, crops: dict | None) -> dict | None:
+    """Quem saiu do jogo em cada "X has left the game" (``feedmsg.left_crops``): {"rede": NET_TAG, "lista": [[hora,
+    nome nosso ou None, nota]]}. None sem a frase na live ou sem a rede. O recorte é deslocado para o nome cair no lugar
+    da vítima (o fim da fileira), que a rede lê com qualquer tag; a nota é a média dos recortes e dos LEFT_SHIFTS.
+
+    Nas lives de treino (22/12, 22 momentos vistos nos recortes): os nossos dão 0,61 a 0,91 no nome certo (Hotancold.M80
+    0,73), e quem é do outro time, no máximo 0,27 num nome nosso."""
+    from . import feedmsg
+
+    moments = feedmsg.left_crops(kills, crops)
+    if not moments or _net() is None:
+        return None
+    pitch = {int(t["tela"]): float(t["geometria"][2]) for t in kills.get("telas", []) if t.get("geometria")}
+    out = []
+    for t, found in moments:
+        probs = []
+        for i, x in found:
+            crop, tile = crops["recortes"][i], int(crops["tela"][i])
+            if tile not in pitch:
+                continue
+            f = crop.shape[1] / CROP_SHAPE[1]
+            end, moved = int(round((_X0 + kf.ROW_LEFT) * f)), []
+            for shift in LEFT_SHIFTS:
+                to = int(round(end + shift * f))
+                im = cv2.warpAffine(crop, np.float32([[1, 0, to - x], [0, 1, 0]]), crop.shape[::-1],
+                                    borderMode=cv2.BORDER_REPLICATE)
+                im[:, max(0, to):] = np.median(crop[:, max(0, x - 6):max(1, x)])
+                moved.append(im)
+            probs.append(net_probs(moved, pitch[tile])[1].mean(axis=0))
+        if not probs:
+            continue
+        mean = np.mean(probs, axis=0)
+        best = int(np.argmax(mean))
+        who = NET_NAMES[best] if best < len(NET_NAMES) and mean[best] >= LEFT_MIN else None
+        out.append([round(t, 2), who, round(float(mean[best]), 3)])
+    return {"rede": NET_TAG, "lista": out}
+
+
 def add_to_readings(data: dict, crops: dict | None) -> dict:
     """Leituras de antes da 0.17.35 (sem a segunda leitura), de live em grade, com os recortes do
     kills_linhas.npz: monta a segunda leitura como a análise de agora faria (para refazer e
@@ -693,6 +734,10 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
             alt = second_reading(kills, crops, net=True)
             if alt is not None:
                 kills[KEY] = alt
+        if (kills.get(LEFT_KEY) or {}).get("rede") != NET_TAG:
+            left = who_left(kills, crops)
+            if left is not None:
+                kills[LEFT_KEY] = left
     return data
 
 

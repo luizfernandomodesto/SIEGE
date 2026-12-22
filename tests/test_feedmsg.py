@@ -167,7 +167,8 @@ def test_has_left_the_game_is_found_on_every_tile_and_no_plain_line_is(packer):
     got = FM.message_lines(_crops(packer))
     lab = packer["rotulo"]
     assert sorted(int(j) for j in got["linhas"]) == sorted(int(j) for j in np.where(lab == 1)[0])
-    assert got["tipos"]["left"] == {"momentos": 5, "linhas": 13}
+    assert (got["tipos"]["left"]["momentos"], got["tipos"]["left"]["linhas"]) == (5, 13)
+    assert got["tipos"]["left"]["quais"] == sorted(int(j) for j in np.where(lab == 1)[0])
     assert got["tipos"]["leader"]["linhas"] == 0
     assert "has left the game" in FM.summary(got)
 
@@ -189,8 +190,12 @@ def test_rare_messages_are_added_to_readings_that_already_had_messages(packer):
     msgs = old["kills"]["mensagens"]
     assert set(msgs["tipos"]) == {"bombs", "left", "leader"}
     assert set(msgs["linhas"]) == {7} | {int(j) for j in np.where(packer["rotulo"] == 1)[0]}
-    again = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {"left": {}, "leader": {}}}}}
+    again = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {"left": {"quais": []}, "leader": {}}}}}
     assert FM.add_to_readings(again, crops)["kills"]["mensagens"]["linhas"] == []
+    # de antes da 0.17.48 (sem quais linhas são "X has left the game"): refeito, sem perder as que já tinha
+    old = {"kills": {"linhas": [{}], "mensagens": {"linhas": [7], "tipos": {"left": {"linhas": 1}, "leader": {}}}}}
+    FM.add_to_readings(old, crops)
+    assert old["kills"]["mensagens"]["tipos"]["left"]["quais"] and 7 in old["kills"]["mensagens"]["linhas"]
 
 
 def test_outlast_has_no_rare_message(outlast):
@@ -234,3 +239,87 @@ def test_old_readings_without_enough_candidates_get_the_messages_again(faze):
     done = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {
         "ff": {"candidatos": 0, "recurso": 120, "linhas": 0}}}}}
     assert FM.add_to_readings(done, crops)["kills"]["mensagens"]["linhas"] == []
+
+
+# ---------------------------------------------------------------- quem saiu do jogo (feedalt.who_left, killfeed.apply_left)
+# Recortes das linhas "X has left the game" de 3 momentos de lives de treino: Spiritz.100T (Packer 5/24, 1901,5),
+# Hotancold.M80 (SSG 5/21, 582, com a frase a 0,84 e 0,81: abaixo do RARE_STRONG de antes da 0.17.48) e dois do outro
+# time (M80 5/26, 2079,5 e 2081).
+LEFT = Path(__file__).parent / "data" / "feedmsg_saiu.npz"
+
+
+@pytest.mark.parametrize("case, who", [(0, "Spiritz"), (1, "Hotancold"), (2, None)])
+def test_who_left_the_game_is_read_from_the_message(case, who):
+    from r6rounds import feedalt
+
+    if feedalt._net() is None:
+        pytest.skip("sem o ONNX Runtime")
+    with np.load(LEFT) as z:
+        keep = np.where(z["caso"] == case)[0]
+        crops, pitch = _crops(z, keep), z["passo"][keep]
+    rare = FM.rare_lines(crops)
+    assert rare["tipos"]["left"]["quais"] and set(rare["tipos"]["left"]["quais"]) <= set(crops["linha"].tolist())
+    kills = {"mensagens": rare, "telas": [{"tela": int(k), "geometria": [0, 0, float(p)]}
+                                          for k, p in dict(zip(crops["tela"].tolist(), pitch)).items()]}
+    got = feedalt.who_left(kills, crops)["lista"]
+    assert {name for _, name, _ in got} == {who} and len(got) <= 2
+    assert abs(got[0][0] - float(crops["t"].min())) <= 0.5
+
+
+def test_who_left_without_the_message_or_the_crops_is_nothing():
+    from r6rounds import feedalt
+
+    assert feedalt.who_left({"mensagens": {"linhas": [], "tipos": {"left": {"quais": []}}}}, None) is None
+    assert feedalt.who_left({}, {"recortes": []}) is None
+
+
+def _match(banner, rk):
+    from types import SimpleNamespace
+
+    return [SimpleNamespace(rounds=[SimpleNamespace(t_start=banner, kills=rk, placeholder=False)])]
+
+
+def _round(*events):
+    from r6rounds.killfeed import FeedEvent, RoundKills
+
+    rk = RoundKills({}, set())
+    for t, kind, who in events:
+        rk.events.append(FeedEvent(t, kind, who, 1, 3))
+        if kind == "kill":
+            rk.kills[who] = rk.kills.get(who, 0) + 1
+        else:
+            rk.died.add(who)
+    return rk
+
+
+def test_the_player_who_left_the_game_during_the_round_died_but_not_as_the_first_duel():
+    from r6rounds.killfeed import apply_left
+
+    rk = _round((130.0, "kill", "Atom"))
+    assert apply_left(_match(200.0, rk), [[120.0, "Spiritz", 0.7]]) == 1
+    assert rk.died == {"Spiritz"}
+    assert rk.first_event().who == "Atom"          # a saída, antes da kill, não é o primeiro duelo
+
+
+@pytest.mark.parametrize("left, events", [
+    ([[120.0, None, 0.9]], ()),                                        # do outro time
+    ([[198.0, "Spiritz", 0.9]], ()),                                   # junto com o banner: o round já acabou
+    ([[10.0, "Spiritz", 0.9]], ()),                                    # no round de antes
+    ([[120.0, "Spiritz", 0.9]], ((140.0, "kill", "Spiritz"),)),        # voltou: ainda mata depois
+    ([[120.0, "Spiritz", 0.9], [121.0, "Atom", 0.9]], ()),             # dois nossos: a partida foi recriada
+    ([[120.0, "Spiritz", 0.9], [121.0, None, 0.9], [123.0, None, 0.9]], ()),
+])
+def test_leaving_does_not_count_as_a_death_when_it_was_not_in_the_round(left, events):
+    from r6rounds.killfeed import apply_left
+
+    rk = _round(*events)
+    assert apply_left(_match(200.0, rk), left) == 0
+    assert not rk.died
+
+
+def test_who_already_died_and_left_does_not_die_twice():
+    from r6rounds.killfeed import apply_left
+
+    rk = _round((110.0, "morte", "Spiritz"))
+    assert apply_left(_match(200.0, rk), [[120.0, "Spiritz", 0.9]]) == 0
+    assert len(rk.events) == 1

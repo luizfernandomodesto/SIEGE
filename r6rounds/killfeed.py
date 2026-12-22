@@ -4686,6 +4686,38 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         _objective_by_icon(maps, single)
 
 
+LEFT_S = 180.0            # quem sai do jogo ("X has left the game") até 3 min antes do banner saiu com o round valendo ...
+LEFT_END_S = 5.0          # ... e não no fim dele
+LEFT_MANY = 2             # mais saídas que isso no round: a partida acabou ou foi recriada
+
+
+def apply_left(maps, left: list) -> int:
+    """Quem saiu do jogo com o round valendo morreu nele (``feedalt.who_left``: [[hora, nome nosso ou None, nota]]): o jogo
+    tira o operador dele do round. Não vale para quem aparece no feed depois de sair (voltou, ou era outro), nem quando
+    dois nossos ou mais que LEFT_MANY jogadores saem no round. Não é o primeiro duelo. Quantas mortes entraram.
+
+    Packer 5/24 Bank round 8 (Spiritz) e SSG 5/21 Labs round 3 (Hotancold): o gabarito dá a morte, e o feed não tem a linha
+    dela; no Chalet round 8 de wN6CZq-fLIc o time foi eliminado com 4 mortes no feed e o GMZ, que tinha saído."""
+    added = 0
+    for match in maps:
+        for ev in match.rounds:
+            rk = ev.kills
+            if rk is None or ev.placeholder:
+                continue
+            gone = [(t, who) for t, who, *_ in left or () if ev.t_start - LEFT_S <= t <= ev.t_start - LEFT_END_S]
+            ours = {who: t for t, who in reversed(gone) if who in NAMES}
+            if len(ours) != 1 or len(gone) > LEFT_MANY:
+                continue
+            (who, t), = ours.items()
+            if who in rk.died or any(e.who == who and e.t > t for e in rk.events):
+                continue
+            rk.died.add(who)
+            rk.events.append(FeedEvent(t, "morte", who, 1, 1, {}, last=True))
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+            added += 1
+    return added
+
+
 ICON_MIN_TILES = 3        # morte vista em pelo menos 3 telas
 ICON_TIE_S = 1.0          # 1º duelo: a 1ª morte do outro lado a menos de 1 s = empate, fica o do feed
 ICON_EARLY_S = 0.5        # ... e ela tem que vir pelo menos meio segundo antes da 1ª linha do feed

@@ -79,7 +79,9 @@ FALLBACK_FLOOR = 0.55
 FALLBACK_N = 120
 DT = 1.5                # s: a mesma mensagem nasce no feed de todas as telas nesse intervalo
 TILE_INIT = 80          # linhas da tela nascidas nos momentos das mensagens olhadas para o grupo semente
-RARE_STRONG = 0.85      # mensagem rara: nota (o menor dos recortes da linha) que só a frase dá ...
+RARE_STRONG = 0.80      # mensagem rara: nota (o menor dos recortes da linha) que só a frase dá ... (0,85 até a 0.17.47: a
+#                         saída do Hotancold.M80 no SSG 5/21 Labs round 3 dá 0,84 e 0,81 e virava "morte do GMZ"; nas 50
+#                         lives de treino, a 2ª maior tela de tudo o que não é a frase dá no máximo 0,76)
 RARE_TILES = 2          # ... em tantas telas, nascidas juntas (DT): o momento da mensagem
 RARE_GAP = 0.03         # no momento, a linha da tela acima do percentil 99 da tela + isto ...
 RARE_FLOOR = 0.60       # ... e pelo menos isto também é a mensagem
@@ -307,7 +309,8 @@ def _rare(tops: list, letters: list, line: list[int], tiles: list[int] | None,
             cut = {k: max(RARE_FLOOR, float(np.percentile(v, 99)) + RARE_GAP) if v else RARE_STRONG
                    for k, v in by_tile.items()}
             hits = {j for j in near if score[j] >= min(RARE_STRONG, cut.get(tile_of[j], RARE_STRONG))}
-        out[name] = (hits, {"momentos": len(moments), "linhas": len(hits)})
+        out[name] = (hits, {"momentos": len(moments), "linhas": len(hits)}
+                     | ({"quais": sorted(hits)} if name == "left" else {}))
     return out
 
 
@@ -338,13 +341,49 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
         messages = message_lines(crops)
         if messages is not None:
             kills["mensagens"] = messages
-    elif not set(rare_molds()) <= set(kills["mensagens"].get("tipos", {})):
-        # leituras da 0.17.27 à 0.17.32: as mensagens raras ainda não eram procuradas
+    elif not set(rare_molds()) <= set(kills["mensagens"].get("tipos", {})) \
+            or "quais" not in kills["mensagens"]["tipos"]["left"]:
+        # leituras da 0.17.27 à 0.17.32: as mensagens raras ainda não eram procuradas; e as de antes da 0.17.48: sem
+        # quais linhas são "X has left the game" (``feedalt.who_left``)
         rare = rare_lines(crops)
         if rare is not None:
             kills["mensagens"]["linhas"] = sorted(set(kills["mensagens"]["linhas"]) | set(rare["linhas"]))
             kills["mensagens"].setdefault("tipos", {}).update(rare["tipos"])
     return data
+
+
+def left_crops(kills: dict, crops: dict | None) -> list[tuple[float, list[tuple[int, int]]]]:
+    """Os momentos de "X has left the game" da live (``mensagens``, "quais"): [(hora, [(recorte, coluna em que a frase
+    começa)])]. O nome de quem saiu está logo à esquerda da frase (``feedalt.who_left`` lê)."""
+    which = set(((kills.get("mensagens") or {}).get("tipos") or {}).get("left", {}).get("quais") or [])
+    if not which or crops is None or crops.get("t") is None:
+        return []
+    from .killfeed import CROP_OBS
+
+    mold = rare_molds()["left"]
+    born: dict[int, float] = {}
+    at: dict[int, list[tuple[int, int]]] = {}
+    for i, (j, k) in enumerate(zip(crops["linha"], crops["obs"])):
+        j = int(j)
+        if j not in which or int(k) not in CROP_OBS:
+            continue
+        crop = crops["recortes"][i]
+        top = _tophat(crop)
+        _, loc = _best(top, mold, _textured(_letters(top), *mold.shape))
+        born[j] = min(born.get(j, np.inf), float(crops["t"][i]))
+        at.setdefault(j, []).append((i, int(round((X0 + loc[0]) * crop.shape[1] / SHAPE[1]))))
+    out: list[tuple[float, list[tuple[int, int]]]] = []
+    tiles: set[int] = set()
+    for j in sorted(born, key=born.get):
+        tile = int(crops["tela"][at[j][0][0]])
+        if out and born[j] - out[-1][0] <= DT and tile not in tiles:
+            out[-1][1].extend(at[j])
+        else:
+            # (duas linhas na mesma tela são duas pessoas saindo, mesmo quase juntas)
+            out.append((born[j], list(at[j])))
+            tiles = set()
+        tiles.add(tile)
+    return out
 
 
 def indices(messages: dict | list | None) -> list[int]:
