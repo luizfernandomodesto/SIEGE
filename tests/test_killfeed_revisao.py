@@ -187,3 +187,40 @@ def test_a_reading_without_the_stretch_before_the_opening_keeps_the_round_unread
     _, hidden, last = _hidden(lines_, 590.0)
     assert hidden is None or (not hidden.kills and not hidden.died)
     assert "GMZ" in last.died and last.first_event().who == "GMZ" and last.first_event().kind == "morte"
+
+
+def _killed_then_died(second=False):
+    """O Atom mata em 150,0 e a linha da morte dele, de 152,0, só é lida na tela 0; a tela 1 perdeu a linha da kill em
+    151,5 e a acha de novo em 152,0. ``second``: a tela 1 mostra as duas, a de antes e outra kill dele."""
+    dead = _feed([(150.0, None, "Atom"), (152.0, "Atom", None, 0.78, _net(victim="Atom"))], [0])
+    blur = _feed([(150.0, None, "Atom"), (152.0, None, None)], (2, 3))
+    for ln in blur[1::2]:
+        ln.net_all = None
+    old = _feed([(150.0, None, "Atom")], [1], life=LIFE if second else 4)
+    return dead + blur + old + _feed([(152.0, None, "Atom", 0.60, _net("Atom", p=0.70))], [1])
+
+
+def test_the_death_right_after_the_kill_is_not_stopped_by_the_old_line():
+    """SSG 5/21 Kafe rounds 1 e 5: "Atom.100T -> Raid.SSG" e, em seguida, "Rival.SSG -> Atom.100T", lida com certeza numa
+    tela; "Atom matou" noutra, na mesma hora, é a linha da kill, ainda no feed, e não o papel trocado."""
+    rk = _decide(_killed_then_died() + _feed([(200.0, "GMZ", None)], range(4)))
+    assert rk.kills == {"Atom": 1} and rk.died == {"Atom", "GMZ"}
+    # com a de antes ainda viva na mesma tela, a outra linha é outra: continua contra a morte
+    rk = _decide(_killed_then_died(second=True) + _feed([(200.0, "GMZ", None)], range(4)))
+    assert "Atom" not in rk.died
+
+
+@pytest.mark.parametrize("p, kills", [(0.02, {}), (0.90, {"GMZ": 1}), (None, {"GMZ": 1})])
+def test_a_learned_nick_read_in_one_tile_needs_the_net(p, kills):
+    """ELI 5/28 Border round 12: "GMZ" lido por um nick aprendido numa tela só, na linha do Hotancold com o começo do
+    nome tampado. Sem a rede naquela linha (leitura antiga), como antes."""
+    ln = _feed([(150.0, None, None)], [0])[0]
+    ln.net_all = None if p is None else _net("GMZ", p=p)
+    rk = KF.RoundKills()
+    fe = KF.FeedEvent(150.0, "kill", "GMZ", 1, 1, lines=(ln,))
+    KF._add_extra(rk, [fe], {(0, 150.0): ln})
+    assert rk.kills == kills
+    # em 2 telas ela conta como antes
+    rk = KF.RoundKills()
+    KF._add_extra(rk, [KF.FeedEvent(150.0, "kill", "GMZ", 1, 2, lines=(ln,))], {(0, 150.0): ln})
+    assert rk.kills == {"GMZ": 1}

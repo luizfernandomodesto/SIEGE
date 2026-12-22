@@ -417,3 +417,14 @@ def test_o_nick_aprendido_dos_rotulos():
     assert [(e.t, e.who) for e in FA.extra_events(maps, {"telas": {"3": {"usa": True, "rotulados": ["Atom"]}}})] == [(12.0, "Kason")]
     assert [(e.t, e.who) for e in FA.extra_events(maps, {"telas": {"3": {"usa": True, "sem_tag": ["Atom"]}}})] == [
         (10.0, "Atom"), (12.0, "Kason")]
+
+
+def test_a_new_net_comes_with_a_new_tag():
+    """A leitura gravada na pasta do vídeo é refeita quando a marca da rede (NET_TAG) muda: rede trocada sem trocar a marca
+    deixaria as pastas antigas com a leitura da rede velha. Ao trocar o leitor_linhas.onnx, mude a NET_TAG e este par."""
+    import hashlib
+
+    from r6rounds import feedalt
+
+    sha = hashlib.sha256(feedalt.NET_FILE.read_bytes()).hexdigest()[:16]
+    assert (feedalt.NET_TAG, sha) == ("rede-c4", "ef434a7f34d6f538")

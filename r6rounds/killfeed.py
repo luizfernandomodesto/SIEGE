@@ -3944,7 +3944,10 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
 
     - a kill sem nenhuma kill nossa contada a até ``EXTRA_GAP_S`` (senão é a mesma linha, lida com outro nome), com
       quem matou vivo antes dela (``_alive_at``) e sem passar das ``ROUND_KILLS`` do round. Ela pode ser o primeiro
-      duelo;
+      duelo. A lida numa tela só não conta se a rede, na mesma linha, não dá o nome como quem matou (``Line.net_all``,
+      NET_CONFIRM): nas lives de treino (22/12), das 13 kills de uma tela só dessa leitura, as 11 que a rede confirma
+      (0,65 a 0,98) são de verdade, e as 2 que ela não vê (0,01 e 0,02) são a kill de outro nosso com o começo do nome
+      tampado: "GMZ" na linha do Hotancold (ELI 5/28 Border round 12) e na do Kason (SCARZ 5/27 Labs round 6);
     - a morte de quem ainda não morreu no round e não tem kill contada depois dela (``FeedEvent.late`` e ``extra``).
       A vítima com o nick aprendido troca às vezes um dos nossos por outro: ela só é o primeiro duelo com a cor
       confirmando morte nossa e sem ícone de outro nosso apagando perto (``RoundKills._opens``).
@@ -3965,6 +3968,11 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
             mains = [m for m in mains if m is not None and getattr(m, "net_p", None) is not None]
             if mains and all(_net_says_death(m, ("kill", fe.who)) for m in mains):
                 continue
+            if fe.tiles < 2:
+                nets = [m.net_all for m in (index.get((x.tile, round(x.birth, 2))) for x in fe.lines)
+                        if m is not None and getattr(m, "net_all", None) is not None]
+                if nets and max(p[NAMES.index(fe.who)] for p in nets) < NET_CONFIRM:
+                    continue
         if fe.kind == "kill":
             near = [e for e in rk.events if e.kind == "kill" and abs(e.t - fe.t) <= EXTRA_GAP_S]
             if (near and all(e.who == fe.who and e.count == fe.count and e.lines
@@ -4249,6 +4257,16 @@ def _friendly(ln: Line, who: str, rk: RoundKills, near: list[Line], owners: dict
     return False
 
 
+def _older_kill(m: Line, ln: Line, who: str, rk: RoundKills) -> bool:
+    """A linha ``m`` ("``who`` matou" em outra tela, na hora em que esta lê a morte dele) é a de uma kill de ``who`` já
+    contada até uma vida antes (AGAINST_LIFE_S), ainda no feed: é linha dessa kill, ou a tela dela não mostra outra dessa
+    kill viva na hora (as duas juntas seriam outra kill). SSG 5/21 Kafe rounds 1 e 5: "Gilty.SSG -> Atom.100T" e
+    "Rival.SSG -> Atom.100T" 1,5 e 3 s depois de "Atom.100T -> Raid.SSG", que as outras telas ainda mostram."""
+    return any(e.kind == "kill" and e.who == who and LINE_GAP_S < ln.birth - e.t <= AGAINST_LIFE_S
+               and (any(x is m for x in e.lines)
+                    or not any(x.tile == m.tile and _last_seen(x) >= m.birth for x in e.lines)) for e in rk.events)
+
+
 def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, str, str]]:
     """As linhas da grade que podem valer sozinhas (``_net_solo``): (linha, "kill" ou "morte", nome), por nascimento."""
     out = []
@@ -4276,7 +4294,8 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[
       morrer), sem outra kill dele a até REBORN_S (a mesma linha achada de novo), sem passar de ROUND_KILLS;
     - a morte de quem ainda não morreu no round e não mata depois dela, sem matar o time inteiro num round ganho;
     - nenhuma outra tela lê, a até LINE_GAP_S, o mesmo nome no papel contrário (SSG 5/21 Kafe round 3: a morte do
-      Spiritz lida "Spiritz matou" numa tela);
+      Spiritz lida "Spiritz matou" numa tela), a não ser que seja a linha de uma kill dele já contada, ainda no feed
+      (``_older_kill``): ele matou e morreu em seguida;
     - nenhum evento contado é a mesma linha física em outra tela e não tem linha nesta (ela leu outro nome nele);
     - outra tela mostra alguma linha nova na hora, ou poucas telas olham o feed (``_unseen``: o cenário lido como nome);
     - a kill não é fogo amigo em outra tela (``_friendly``), nem uma que a cor das caixinhas já tirou do round
@@ -4309,7 +4328,8 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[
             continue
         near = [m for m in feed if m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S]
         at = NAMES.index(who) + (len(NAMES) if kind == "kill" else 0)
-        if any((getattr(m, "net_all", None) or (0.0,) * (2 * len(NAMES)))[at] >= OTHER_ROLE for m in near):
+        if any((getattr(m, "net_all", None) or (0.0,) * (2 * len(NAMES)))[at] >= OTHER_ROLE
+               and not (kind == "morte" and _older_kill(m, ln, who, rk)) for m in near):
             continue
         if any(any(m.tile != ln.tile and m.obs and m.obs[0].pos == ln.obs[0].pos and abs(m.birth - ln.birth) <= LINE_GAP_S
                    for m in e.lines)

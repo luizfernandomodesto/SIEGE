@@ -55,14 +55,15 @@ from . import killfeed as kf
 # a leitura pela rede (0.17.46): a fileira inteira (NET_H x NET_W na escala 11/passo, alinhada no fim da fileira) dá as
 # probabilidades de quem matou e da vítima (5 nomes + outro)
 NET_FILE = Path(__file__).resolve().parent / "assets" / "leitor_linhas.onnx"
-NET_TAG = "rede-048"    # a rede que leu a KEY ("rede" da segunda leitura): a KEY sem ela é refeita (``add_to_readings``)
+NET_TAG = "rede-c4"     # a rede que leu a KEY ("rede" da segunda leitura): a KEY sem ela é refeita (``add_to_readings``)
 NET_H, NET_W = 17, 216
 NET_SURE_V, NET_SURE_K, NET_MARGIN = 0.75, 0.70, 0.08
 NET_LINE_SURE = 0.70   # a linha que a rede não lê com isto (quem matou e vítima, média dos recortes) fica com a leitura de moldes da tela
 NET_NAMES = ("Atom", "GMZ", "Hotancold", "Kason", "Spiritz")   # as 5 primeiras saídas da rede (a 6ª é "outro")
 LEFT_KEY = "saiu"      # quem saiu do jogo ("X has left the game", ``who_left``), desde a 0.17.48
 LEFT_SHIFTS = (-9, -5, -2, 1)    # onde o fim do nome cai, em px a partir do fim da fileira
-LEFT_MIN = 0.50        # nota do nome de quem saiu
+LEFT_MIN = 0.20        # nota mínima do nome de quem saiu, só entre os nossos ...
+LEFT_APART = 2.0       # ... e quantas vezes a do segundo nome nosso
 NET_THREADS = 2        # núcleos do ONNX Runtime (a saída é a mesma, bit a bit, com 1, 2, 4 ou todos)
 
 
@@ -667,8 +668,10 @@ def who_left(kills: dict, crops: dict | None) -> dict | None:
     nome nosso ou None, nota]]}. None sem a frase na live ou sem a rede. O recorte é deslocado para o nome cair no lugar
     da vítima (o fim da fileira), que a rede lê com qualquer tag; a nota é a média dos recortes e dos LEFT_SHIFTS.
 
-    Nas lives de treino (22/12, 22 momentos vistos nos recortes): os nossos dão 0,61 a 0,91 no nome certo (Hotancold.M80
-    0,73), e quem é do outro time, no máximo 0,27 num nome nosso."""
+    O recorte deslocado não é uma linha do feed, e a rede dá nele boa parte da nota a "outro" (de 0,20 a 0,64 nos nossos):
+    só os 5 nomes nossos contam, e o melhor tem de ser LEFT_MIN e LEFT_APART vezes o segundo. Nas lives de treino (22/12,
+    23 momentos vistos nos recortes), com a rede treinada sem a live: os nossos dão 0,29 a 0,77 no nome certo e no máximo
+    0,04 no segundo; quem é do outro time, no máximo 0,13 num nome nosso, ou dois nomes empatados (0,46 e 0,43)."""
     from . import feedmsg
 
     moments = feedmsg.left_crops(kills, crops)
@@ -693,9 +696,9 @@ def who_left(kills: dict, crops: dict | None) -> dict | None:
             probs.append(net_probs(moved, pitch[tile])[1].mean(axis=0))
         if not probs:
             continue
-        mean = np.mean(probs, axis=0)
-        best = int(np.argmax(mean))
-        who = NET_NAMES[best] if best < len(NET_NAMES) and mean[best] >= LEFT_MIN else None
+        mean = np.mean(probs, axis=0)[:len(NET_NAMES)]
+        second, best = np.argsort(mean)[-2:]
+        who = NET_NAMES[best] if mean[best] >= max(LEFT_MIN, LEFT_APART * mean[second]) else None
         out.append([round(t, 2), who, round(float(mean[best]), 3)])
     return {"rede": NET_TAG, "lista": out}
 
