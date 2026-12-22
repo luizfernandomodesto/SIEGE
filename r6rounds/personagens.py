@@ -336,7 +336,11 @@ def _last_pick(runs: list[list]) -> str:
         if run[6] != UNREAD or run[4] >= MIN_BOTTOM:
             ends[run[0]] = run[6]
     unread = list(ends.values()).count(UNREAD)
-    return DOUBT if not got or unread >= max(1, len(ends) - unread) else got
+    if not got or unread >= max(1, len(ends) - unread):
+        return DOUBT
+    # uma tela que ainda mostrava os cards depois de todas as que dão esse personagem, já com outro: ele pode ter trocado
+    later = [run for run in known if run[6] not in (got, "") and run[2] > max(r[3] for r in known if r[6] == got)] if got != DOUBT else []
+    return DOUBT if later else got
 
 
 def decide(maps, data: dict | None) -> None:
