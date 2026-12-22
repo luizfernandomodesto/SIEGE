@@ -2017,6 +2017,9 @@ def _net_alone(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, str
 OTHER_MARGIN = 0.15
 OTHER_NET = 0.60
 OTHER_SHARP = 0.80
+# o mesmo nome no papel contrário (quem matou lido como vítima, e ao contrário): a rede com OTHER_ROLE nele e em "outro"
+# no papel lido
+OTHER_ROLE = 0.50
 
 
 def _net_other(lines_: list[Line], labs: dict[int, tuple], keep: set[int] = frozenset()) -> None:
@@ -2027,7 +2030,13 @@ def _net_other(lines_: list[Line], labs: dict[int, tuple], keep: set[int] = froz
     "Atom" 0,73 com folga 0,14 na tela 1, e a kill do Atom que fechou o round, 1 minuto depois, não contava).
 
     No censo das lives de treino (22/12), com as linhas nítidas das outras telas como prova, a rede tinha razão em 122
-    linhas assim e os moldes em 6. Muda ``labs`` no lugar; as linhas de ``keep`` ficam como estão."""
+    linhas assim e os moldes em 6.
+
+    O papel trocado também: a linha lida como a morte de um dos nossos em que a rede o lê matando, com a vítima do
+    adversário (ou ao contrário), vira o que a rede lê quando outra tela tem a linha nítida assim e nenhuma tem do
+    outro jeito (Packer 6/1 Labs round 10: "Hotancold.100T -> Beeno", o nome deles curto, contava como a morte do
+    Hotancold em 2 telas; 13 linhas assim no treino, a rede certa em todas). Muda ``labs`` no lugar; as linhas de
+    ``keep`` ficam como estão."""
     idx = sorted(labs, key=lambda n: lines_[n].birth)
     births = [lines_[n].birth for n in idx]
     keys = {n: _key_of(*labs[n][:2]) for n in idx}
@@ -2045,23 +2054,31 @@ def _net_other(lines_: list[Line], labs: dict[int, tuple], keep: set[int] = froz
             continue
         kind, who = keys[n]
         p = net(n, kind)
-        if p is None or (vq if kind == "morte" else kq)[1] >= OTHER_MARGIN:
+        if p is None:
             continue
         new = NAMES[max(range(len(NAMES)), key=lambda i: p[i])]
-        top, second = sorted(p, reverse=True)[:2]
-        if new == who or top < OTHER_NET:
+        top = max(p)
+        role = "kill" if kind == "morte" else "morte"
+        turn = net(n, role)[NAMES.index(who)] >= OTHER_ROLE and 1 - sum(p) >= OTHER_ROLE
+        if not turn and ((vq if kind == "morte" else kq)[1] >= OTHER_MARGIN or new == who or top < OTHER_NET):
             continue
         ln = lines_[n]
         sharp = set()
         for m in idx[bisect_left(births, ln.birth - LINE_GAP_S):bisect_right(births, ln.birth + LINE_GAP_S)]:
-            if lines_[m].tile != ln.tile and keys[m] is not None and keys[m][0] == kind:
-                q = net(m, kind)
+            if lines_[m].tile != ln.tile and keys[m] is not None:
+                q = net(m, keys[m][0])
                 if q is not None and q[NAMES.index(keys[m][1])] >= OTHER_SHARP:
-                    sharp.add(keys[m][1])
-        if who in sharp or not (new in sharp or top >= OTHER_SHARP):
+                    sharp.add(keys[m])
+        if turn:
+            if (role, who) in sharp and (kind, who) not in sharp:
+                out[n] = (who, None, kq, (0.0, 0.0)) if role == "morte" else (None, who, (0.0, 0.0), vq)
             continue
-        q = (round(top, 3), round(top - second, 3))
-        out[n] = (new, None, q, kq) if kind == "morte" else (None, new, vq, q)
+        if (kind, who) in sharp or not ((kind, new) in sharp or top >= OTHER_SHARP):
+            continue
+        # (a nota e a folga continuam as dos moldes, duvidosas: a linha soma com as das outras telas, mas não vale
+        # sozinha; FaZe 5/3 Labs round 4: a kill do GMZ de 7057,5 achada de novo 3 s depois na fileira 1 da tela 1
+        # virava outra kill)
+        out[n] = (new, None, vq, kq) if kind == "morte" else (None, new, vq, kq)
     labs.update(out)
 
 
@@ -2168,6 +2185,8 @@ class FeedEvent:
     lines: tuple = field(default=(), compare=False, repr=False)
     # a morte que só a leitura com os nicks aprendidos deu (``_add_extra``)
     extra: bool = field(default=False, compare=False)
+    # grade: a kill ou a morte que só uma tela leu, com os moldes e a rede de acordo (``_net_solo``)
+    solo: bool = field(default=False, compare=False)
     # o lado da linha física do evento pela cor (``_event_side``), na kill da CONTA-F e na morte extra: elas só são o
     # primeiro duelo com a cor confirmando (``RoundKills.first_event``)
     side: float | None = field(default=None, compare=False)
@@ -3969,6 +3988,94 @@ def _fresh_kills(rk: RoundKills, fresh: list[FeedEvent]) -> int:
     return added
 
 
+# (0.17.48) ``_net_solo``: a linha que só uma tela leu vale com a rede (``Line.net_all``) certa do nome no papel dele
+# (SOLO_NET) e de que o outro papel é do adversário (SOLO_OTHER), vista de SOLO_SEEN a REBORN_LIFE vezes (nem um
+# relâmpago nem uma tela parada)
+SOLO_NET = 0.85
+SOLO_OTHER = 0.75
+SOLO_SEEN = 4
+
+
+def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, str, str]]:
+    """As linhas da grade que podem valer sozinhas (``_net_solo``): (linha, "kill" ou "morte", nome), por nascimento."""
+    out = []
+    for ln in feed:
+        p = getattr(ln, "net_all", None)
+        if p is None or not ln.obs or not SOLO_SEEN <= ln.seen <= REBORN_LIFE:
+            continue
+        k, v = p[:len(NAMES)], p[len(NAMES):2 * len(NAMES)]
+        kind, mine, other = ("kill", k, v) if max(k) >= max(v) else ("morte", v, k)
+        if max(mine) < SOLO_NET or 1 - sum(other) < SOLO_OTHER:
+            continue
+        who = NAMES[max(range(len(NAMES)), key=lambda i: mine[i])]
+        if _key_of(*label(ln, owners.get(ln.tile))[:2]) == (kind, who):
+            out.append((ln, kind, who))
+    return sorted(out, key=lambda x: (x[0].birth, x[0].tile))
+
+
+def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[Line]) -> bool:
+    """Põe no round a kill e a morte que só uma tela leu, mas que os moldes e a rede leem iguais e com certeza
+    (``_solo_lines``), quando nada diz o contrário:
+
+    - a kill de quem está vivo (ou com a linha da kill em cima da linha da morte dele, na mesma tela: matou antes de
+      morrer), sem outra kill dele a até REBORN_S (a mesma linha achada de novo), sem passar de ROUND_KILLS;
+    - a morte de quem ainda não morreu no round e não mata depois dela, sem matar o time inteiro num round ganho;
+    - nenhuma outra tela lê, a até LINE_GAP_S, o mesmo nome no papel contrário (SSG 5/21 Kafe round 3: a morte do
+      Spiritz lida "Spiritz matou" numa tela);
+    - nenhum evento contado é a mesma linha física em outra tela e não tem linha nesta (ela leu outro nome nele).
+
+    Nos recortes das lives de treino (22/12), as 17 linhas assim que não contavam estavam certas, e 5 delas eram a 5ª
+    kill de um round ganho com 4 (ELI 5/28 Kafe round 7, SSG 6/16 pt 2 Bank round 7, Shopify 6/4 Bank round 5)."""
+    put = False
+    won = (getattr(ev, "fixed_from", None) or getattr(ev, "result", None)) == WIN
+    for ln, kind, who in solo:
+        if kind == "kill" and sum(rk.kills.values()) >= ROUND_KILLS:
+            continue
+        if kind == "morte" and (who in rk.died or won and len(rk.died) >= len(NAMES) - 1):
+            continue
+        if any(x is ln for e in rk.events for x in e.lines):
+            continue
+        fe = FeedEvent(ln.birth, kind, who, 1, 1, {ln.tile: (ln.birth, -ln.obs[0].pos)}, solo=True, lines=(ln,))
+        if kind == "kill":
+            if any(e.kind == "kill" and e.who == who and abs(e.t - ln.birth) <= REBORN_S for e in rk.events):
+                continue
+            if any(e.kind == "morte" and e.who == who and e.t < ln.birth - ULTIMA_DEAD_S
+                   and _tile_order(fe, e, ln.tile) != 1 for e in rk.events):
+                continue
+        elif any(e.kind == "kill" and e.who == who and e.t > ln.birth + ULTIMA_DEAD_S for e in rk.events):
+            continue
+        near = [m for m in feed if m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S]
+        at = NAMES.index(who) + (len(NAMES) if kind == "kill" else 0)
+        if any((getattr(m, "net_all", None) or (0.0,) * (2 * len(NAMES)))[at] >= OTHER_ROLE for m in near):
+            continue
+        if any(any(m.tile != ln.tile and m.obs and m.obs[0].pos == ln.obs[0].pos and abs(m.birth - ln.birth) <= LINE_GAP_S
+                   for m in e.lines)
+               and not any(m.tile == ln.tile and abs(m.birth - ln.birth) <= GROUP_GAP_S for m in e.lines)
+               for e in rk.events):
+            continue
+        rk.events.append(fe)
+        if kind == "kill":
+            rk.kills[who] = rk.kills.get(who, 0) + 1
+        else:
+            rk.died.add(who)
+        put = True
+    return put
+
+
+def _wiped_at_banner(ev, rk: RoundKills, reason: str, planted: bool) -> bool:
+    """(0.17.48) Grade: o round perdido sem nada que diga como acabou (sem motivo lido no banner, sem ícone no placar) e
+    sem plant visto, com 4 mortes nossas lidas e a última delas junto com o banner, em 2 telas ou mais: foi o time
+    eliminado, e o 5º também morreu (DZ 12/14 Villa round 12, Packer 5/24 Bank round 8, WC 5/22 Fortress round 12, os
+    últimos rounds do mapa, sem o placar do round seguinte). Nas lives de treino a última morte de um round perdido por
+    eliminação sai a até 1 s do banner em 97% das vezes; nos outros rounds perdidos, só quando a bomba explode ou, no
+    FaZe 5/3 Labs round 9, quando o tempo acaba (3 mortes, e o placar mostra a ampulheta)."""
+    if planted or len(rk.died) != len(NAMES) - 1 or for_decision(ev)[0] is not None:
+        return False
+    if not _eliminated_at_banner(rk, ev.t_start, reason):
+        return False
+    return any(e.kind == "morte" and e.tiles >= 2 and e.t >= ev.t_start - LAST_DEATH_S for e in rk.events)
+
+
 class _BannerLines:
     """As linhas do feed da grade para a ÚLTIMA-F: as notas de cada linha (``_line_scores``, com o 'YOU' do dono da
     tela) e o fundo de cada tela (a mediana da nota de cada nome como quem matou nas linhas da tela), calculados só
@@ -4193,6 +4300,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
     windows = _windows(maps)
     late = {} if single else _late_events(evs, windows)
     fresh = {} if single else _fresh_late_events(evs, windows)
+    solo = [] if single else _solo_lines(feed, owners)
     banner = None if single else _BannerLines(feed, owners, said)
     side_index = None
     apart_index = None
@@ -4311,6 +4419,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + extra
                 rk.events.append(replace(fe, count=fe.count + (0 if fe.reborn else fe.copies), reborn=False, copies=0))
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        if solo and _net_solo(ev, rk, [x for x in solo if start <= x[0].birth <= ev.t_start + EDGE_S], feed):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         edge = [fe for fe in fresh.get(id(ev), []) if fe.t <= ev.t_start + EDGE_S and fe.tiles >= EDGE_TILES]
         if edge and _fresh_kills(rk, edge):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
@@ -4348,7 +4458,9 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
             by_reason, by_icon, defused_by_them = loss
             if by_reason or by_icon or (
                     by_icon is None and single and not defused_by_them
-                    and _eliminated_at_banner(rk, ev.t_start, reason)):
+                    and _eliminated_at_banner(rk, ev.t_start, reason)) or (
+                    by_icon is None and not single and not defused_by_them and _wiped_at_banner(
+                        ev, rk, reason, any(start <= rec["t"] <= ev.t_start + LAST_DEATH_S for rec in objective or ()))):
                 rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
                 if by_icon and reason_side(reason) != LOSS:
                     rk.wiped_by = "ícone do placar"
