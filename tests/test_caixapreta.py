@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -87,12 +88,25 @@ def test_too_many_tiles_get_smaller_not_lost():
 def test_mosaic_blanks_the_corner_and_places_the_cards():
     frame = np.full((1080, 1920, 3), 200, np.uint8)
     layout = cx.pack(FIVE)
-    tiles = {i: frame[y:y + h, x:x + w] for i, (x, y, w, h) in FIVE}
+    tiles = dict.fromkeys(range(5), frame)
     image, cards = cx.mosaic(layout, tiles, cards=[3, 4])
     assert [c[0] for c in cards] == [3, 4] and image[cx.CARD_Y + 5, 5, 0] == 200
     assert image[100, 5, 0] == 0 and image[5, 5, 0] == 200 and image[100, 400, 0] == 200
     whole, _ = cx.mosaic(layout, tiles, corner=True)             # escolha de operador: os bans ficam nesse canto
     assert whole[100, 5, 0] == 200 and not whole[cx.CARD_Y:].any()
+
+
+def test_tile_found_too_narrow_keeps_the_end_of_the_line():
+    """SSG 8/30: uma das telas foi achada com 606 px (ela tem 626): o fim da linha do feed tem que entrar."""
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    frame[260:272, 1286 + 600:1286 + 618] = 255                      # o ícone de quem morreu, na ponta da linha
+    layout = cx.pack([(5, (1286, 172, 606, 330))])
+    image, _ = cx.mosaic(layout, {5: frame})
+    _, _, _, _, _, x, y, w, h = layout[0]
+    assert (image[y:y + h, x:x + w] == 255).all(axis=2).sum() == 12 * 18
+    # e o que passa do quadro (tela única, de borda a borda) fica preto
+    image, _ = cx.mosaic(cx.pack([(0, (0, 0, 1920, 1080))]), {0: np.full((1080, 1920, 3), 200, np.uint8)})
+    assert image[5, 1490, 0] == 200 and image[5, 1540, 0] == 0
 
 
 # ---------------------------------------------------------------- quando gravar
@@ -180,19 +194,38 @@ def test_tiles_the_feed_does_not_read_are_always_recorded():
     assert len([job for job in puts if job[0] == "full"]) == 5
 
 
-def test_budget_halves_the_frames():
+def test_budget_cuts_the_frames():
     frame = np.zeros((1080, 1920, 3), np.uint8)
 
-    def count(mb):
+    def count(mb, lines=True):
         box = _recorder(windows=[(200.0 * i, 200.0 * i + 70, 200.0 * i + 180) for i in range(36)])
         puts = []
         box._put = lambda job: puts.append(job) or True
         box.streams = {"feed": SimpleNamespace(mb=mb), "quadro": SimpleNamespace(mb=0.0)}
         for t in np.arange(80.0, 170.0, 0.5):
-            box.look(float(t), frame, _boxes(frame), [_feed(i, [(80.0, 9, t)]) for i in range(5)])
-        return len([job for job in puts if job[0] == "feed"])
+            box.look(float(t), frame, _boxes(frame), [_feed(i, [(80.0, 9, t)] if lines else []) for i in range(5)])
+        return [job[1] for job in puts if job[0] == "feed"]
 
-    assert count(5.0) <= count(0.5) / 1.9
+    assert len(count(5.0, lines=False)) <= len(count(0.5, lines=False)) / 1.8
+    cut, full = count(5.0), count(0.5)
+    assert len(cut) < len(full) * 0.8
+    # com linha no feed (ela fica uns 6 s na tela), nunca mais de 4 s sem um quadro
+    assert max(np.diff(cut)) <= 4.0
+
+
+@pytest.mark.parametrize("rounds, times", [(12, 1.0), (36, 1.0), (60, 60 / 36)])
+def test_long_lives_get_more_room(monkeypatch, rounds, times):
+    """O tamanho é por round: numa live de 5 mapas, o último não fica sem nada."""
+    from r6rounds import killfeed
+
+    evs = [SimpleNamespace(t_start=200.0 * i + 180, round_no=i % 12 + 1) for i in range(rounds)]
+    monkeypatch.setattr(killfeed, "_windows", lambda maps: [(ev, ev.t_start - 180, ev.t_start + 5, 75.0) for ev in evs])
+    monkeypatch.setattr(killfeed, "_holes", lambda maps: [])
+    box = cx.Recorder(lambda *_: None, rounds * 300.0)
+    box.plan([SimpleNamespace(number=1, rounds=evs)])
+    assert box.error is None and len(box.rounds) == rounds
+    assert box.mb["feed"] == pytest.approx(cx.MB["feed"] * times)
+    assert box.mb["geral"] == pytest.approx(cx.MB["geral"] * max(1.0, rounds * 300 / cx.NORMAL_S))
 
 
 # ---------------------------------------------------------------- a leitura de volta
@@ -214,6 +247,7 @@ def test_box_gives_back_the_pixels(tmp_path):
         x, y, w, h = FIVE[index][1]
         x0, y0 = x + int(cx.REGION[0] * w), y
         want = frame[y0:y0 + part.shape[0], x0:x0 + part.shape[1]].astype(int)
+        part = part[:, :want.shape[1]]                               # (a última tela acaba na borda do quadro)
         half = part.shape[1] // 2                                    # à direita do canto apagado
         assert np.abs(part.astype(int) - want)[:, half:].mean() < 8
     whole = got.rebuild(i, image)
@@ -222,6 +256,24 @@ def test_box_gives_back_the_pixels(tmp_path):
     spot = np.s_[y + 40:y + 130, x + w // 2 + 40:x + w - 20]
     assert np.abs(whole[spot].astype(int) - frame[spot]).mean() < 8
     assert readings.load_black_box(tmp_path / "outra") is None
+
+
+def test_every_frame_comes_back_in_its_place(tmp_path):
+    """O quadro n do vídeo é o n do índice (nenhum repetido, pulado nem trocado pelo H.264)."""
+    box = _recorder()
+    box.layouts = [cx.pack([FIVE[0]])]
+    x, y, w, _ = FIVE[0][1]
+    left = x + int(cx.REGION[0] * w)
+    for n in range(90):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        for bit in range(7):                                         # o número do quadro, em blocos claros e escuros
+            frame[y + 5:y + 45, left + 24 * bit:left + 24 * (bit + 1)] = 220 if n >> bit & 1 else 20
+        while not box._put(("feed", float(n), 0, {0: frame}, "feed", False, ())):
+            pass
+    assert box.finish().store(tmp_path)
+    got = [(i, t, sum(int(image[25, 24 * bit + 12, 0] > 120) << bit for bit in range(7)))
+           for i, t, image in readings.load_black_box(tmp_path).frames("feed")]
+    assert got == [(n, float(n), n) for n in range(90)]
 
 
 # ---------------------------------------------------------------- falhas
@@ -277,8 +329,10 @@ def test_full_disk_when_saving_keeps_the_readings(monkeypatch, tmp_path):
     box = box.finish()
 
     class Full(zipfile.ZipFile):
-        def write(self, *args, **kwargs):
-            raise OSError(28, "No space left on device")
+        def open(self, name, mode="r", *args, **kwargs):
+            if getattr(name, "filename", name).endswith(".mkv"):
+                raise OSError(28, "No space left on device")
+            return super().open(name, mode, *args, **kwargs)
 
     monkeypatch.setattr(cx.zipfile, "ZipFile", Full)
     (tmp_path / cx.FILE).write_bytes(b"de outra analise")
@@ -286,6 +340,83 @@ def test_full_disk_when_saving_keeps_the_readings(monkeypatch, tmp_path):
     assert readings.load(path) == {"formato": readings.FORMAT}
     assert [p.name for p in tmp_path.iterdir()] == [readings.FILE]
     assert "No space left" in logs[-1]
+
+
+def test_slow_moment_loses_frames_but_not_the_rest_of_the_live(monkeypatch, tmp_path):
+    """O computador engasga (o ffmpeg fica sem vez): os quadros da hora se perdem, a espera é curta e, quando passa,
+    a caixa-preta volta a gravar."""
+    real, hold = cx.Recorder._do_feed, threading.Event()
+
+    def slow(self, *args):
+        hold.wait(30)
+        real(self, *args)
+
+    monkeypatch.setattr(cx.Recorder, "_do_feed", slow)
+    monkeypatch.setattr(cx, "PUT_S", 0.05)
+    monkeypatch.setattr(cx, "WAIT_S", 0.3)
+    frame, box = _frame(), _recorder(windows=((0.0, 70.0, 900.0),))
+    t0 = time.perf_counter()
+    for t in np.arange(80.0, 400.0, 0.5):
+        box.look(float(t), frame, _boxes(frame), [_feed(i, [(80.0, 9, t)]) for i in range(5)])
+    assert time.perf_counter() - t0 < 10 and box.waited < 1.0
+    assert box.lost > 50 and box.error is None
+    hold.set()
+    while box._queue.qsize():
+        time.sleep(0.01)
+    monkeypatch.setattr(cx, "WAIT_S", 30.0)
+    for t in np.arange(500.0, 520.0, 0.5):
+        box.look(float(t), frame, _boxes(frame), [_feed(i, [(80.0, 9, t)]) for i in range(5)])
+    assert box.finish() is box and box.error is None
+    assert [t for t in _times(box) if t >= 500.0]
+    assert box.store(tmp_path) and readings.load_black_box(tmp_path).index["perdidos"] == box.lost
+
+
+def test_almost_full_disk_is_left_for_the_sheets(monkeypatch, tmp_path):
+    logs = []
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    monkeypatch.setattr(cx.shutil, "disk_usage", lambda _: SimpleNamespace(free=50e6))
+    assert box.finish().store(tmp_path) is None
+    assert not list(tmp_path.iterdir()) and "disco quase cheio" in logs[-1]
+
+
+def test_antivirus_holding_the_new_file_is_only_a_wait(monkeypatch, tmp_path):
+    box = _recorder()
+    _drive(box, 10)
+    real, calls = cx.os.replace, []
+
+    def busy(src, dst):
+        calls.append(src)
+        if len(calls) < 3:
+            raise PermissionError(13, "Acesso negado")
+        real(src, dst)
+
+    monkeypatch.setattr(cx.os, "replace", busy)
+    monkeypatch.setattr(cx.time, "sleep", lambda _: None)
+    assert box.finish().store(tmp_path) and len(calls) == 3
+    assert [p.name for p in tmp_path.iterdir()] == [cx.FILE]
+
+
+def test_folder_that_cannot_be_written_is_only_a_warning(monkeypatch, tmp_path):
+    logs = []
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    (tmp_path / "arquivo").write_text("no lugar da pasta")
+    assert box.finish().store(tmp_path / "arquivo" / "live") is None and len(logs) == 1
+    # sem lugar para a pasta temporária
+    monkeypatch.setattr(cx.tempfile, "tempdir", str(tmp_path / "tambem_nao"))
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    assert box.finish() is None and box.error and len(logs) == 2
+
+
+@pytest.mark.parametrize("text", [
+    r"No space left on device: 'C:\Users\Fulano de Tal\AppData\Local\Temp\caixa\feed.mkv'",
+    r"No space left on device: 'C:\\Users\\Fulano de Tal\\feed.mkv'",
+    "C:/Users/Fulano de Tal/feed.mkv: I/O error", r"\\servidor\Fulano\feed.mkv", "/home/fulano/x/feed.mkv: I/O error"])
+def test_nothing_of_the_computer_in_the_error(text):
+    said = cx._plain(OSError(text))
+    assert "ulano" not in said and "feed.mkv" in said and said.startswith("OSError: ")
 
 
 @pytest.mark.parametrize("where", ["_look", "_put", "_do_feed"])
@@ -354,7 +485,7 @@ def test_analysis_that_breaks_leaves_nothing_behind(monkeypatch, tmp_path):
     monkeypatch.setattr(cx.tempfile, "tempdir", str(tmp_path))
     made = []
     real = cx.Recorder
-    monkeypatch.setattr(cx, "Recorder", lambda log: made.append(real(log)) or made[-1])
+    monkeypatch.setattr(cx, "Recorder", lambda *args: made.append(real(*args)) or made[-1])
 
     def boom(*args, **kwargs):
         raise KeyboardInterrupt

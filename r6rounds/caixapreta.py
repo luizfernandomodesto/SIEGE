@@ -28,6 +28,8 @@ import bisect
 import json
 import os
 import queue
+import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -46,10 +48,12 @@ FORMAT = 1
 FOLDER = "caixa_preta"            # numa fila com subpastas, a caixa-preta de cada live fica aqui, fora delas (``box_path``)
 
 # ---- o mosaico (feed.mkv)
-REGION = (0.22, 0.99, 0.0, 0.40)  # de cada tela (frações x0, x1, y0, y1): a barra de cima e o kill feed (killfeed.ROI)
+# de cada tela (frações x0, x1, y0, y1): a barra de cima e o kill feed (killfeed.ROI). Um pouco além da borda direita: na
+# tela que o programa achou mais estreita do que é (SSG 8/30: 606 de 626 px), o feed ficava cortado
+REGION = (0.22, 1.03, 0.0, 0.40)
 CORNER = (0.45, 0.16)             # o canto sem nada de útil (à esquerda do feed, embaixo da barra) fica preto
 CARD = (0.0, 0.45, 0.25, 0.95)    # o lado esquerdo da tela, com o card da morte ("KILLED BY")
-CANVAS = (1488, 688)              # largura, altura: cabem 9 telas de 626, 4 de 960 ou uma de 1920, em resolução cheia
+CANVAS = (1568, 688)              # largura, altura: cabem 9 telas de 626, 4 de 960 ou uma de 1920, em resolução cheia
 CARD_W, CARD_Y = 626, 440         # os cards (de uma tela de até 626 px) ficam embaixo, até 5
 STEP = 8                          # cada pedaço começa num múltiplo disto (os blocos do H.264)
 WIDTHS = (1920, 1280, 960, 800, 640, 480)    # largura máxima de cada tela: a maior em que todas cabem
@@ -80,17 +84,38 @@ CARD_REST_S = 5.0                 # e o descanso da tela
 FEED_CRF, FULL_CRF, SCAN_CRF = 34, 36, 37
 PRESET, X264 = "medium", "rc-lookahead=10"   # olhar 10 quadros à frente (e não 40): 160 MB de memória em vez de 260
 FULL_H, SCAN_H = 540, 360
-# o tamanho de cada vídeo por live. A parte de cada round é a mesma: enquanto o gasto está acima da parte dos rounds já
-# vistos (mais SPARE), grava a metade; o vídeo que passa de STOP vezes o tamanho para
-MB = {"feed": 13.0, "quadro": 5.0, "geral": 3.0}
-SPARE, STOP = 1.0, 1.4
+# o tamanho de cada vídeo numa live de até NORMAL_ROUNDS rounds (o ``geral``: de até NORMAL_S segundos); a mais longa
+# ganha na proporção, senão o fim dela (o último mapa) ficava sem nada. A parte de cada round é a mesma: enquanto o gasto
+# está acima da parte dos rounds já vistos (mais SPARE), grava menos (HEAVY; com linha no feed, só um pouco menos: a
+# linha fica uns 6 s na tela). O vídeo que passa de STOP vezes o tamanho para (não é para acontecer)
+MB = {"feed": 15.0, "quadro": 5.0, "geral": 3.0}
+NORMAL_ROUNDS, NORMAL_S = 36, 3 * 3600.0
+SPARE, STOP = 1.0, 2.0
+HEAVY, HEAVY_ACTIVE = 2.0, 1.4
 MEASURE_EVERY = 20                # quadros entre duas medidas do tamanho
 QUEUE = 6                         # quadros esperando a thread (6 MB cada em 1080p)
-PUT_S = 0.5                       # a análise nunca espera a caixa-preta mais que isso; passou, o quadro se perde
-MAX_LOST = 20
+PUT_S, WAIT_S = 0.5, 20.0         # a análise nunca espera a caixa-preta mais que isso: por quadro, e somando a live toda
+                                  # (daí em diante o quadro que não couber na fila se perde na hora)
+MAX_BAD = 200                     # quadros que não deram para gravar (recorte torto) até desligar
+FREE_MB = 200                     # sobra no disco depois de gravar: menos que isso, a caixa-preta não entra (a planilha
+                                  # e o relatório são gravados depois dela)
 FINISH_S = 60.0
 OLD_S = 2 * 86400                 # pasta temporária esquecida (programa fechado no meio) sai depois disso
 PREFIX = "r6rounds_caixa_"
+
+
+# caminhos do computador nas mensagens de erro (o nome do usuário do Windows não vai para o indice.json)
+_PATH = re.compile(r"""(?:[A-Za-z]:[\\/]|\\\\)[^:"'<>|\n]*[\\/]|(?<![\w.])/(?:[^/"'\s]+/)+""")
+
+
+def _plain(exc: BaseException) -> str:
+    """O erro numa linha, sem as pastas do computador."""
+    return _PATH.sub("", f"{type(exc).__name__}: {exc}")
+
+
+def _number(value):
+    """Número do numpy no indice.json."""
+    return value.item() if hasattr(value, "item") else str(value)
 
 
 def _even(n: float) -> int:
@@ -138,38 +163,52 @@ def _place(rects: list[tuple[int, tuple]], limit: int) -> list[list[int]]:
     return out
 
 
-def _part(tile: np.ndarray, region: tuple, size: tuple[int, int]) -> np.ndarray:
-    """A região da tela no tamanho do mosaico (sem redimensionar quando já é quase esse)."""
-    h, w = tile.shape[:2]
-    x0, y0 = int(region[0] * w), int(region[2] * h)
-    x1, y1 = int(region[1] * w), int(region[3] * h)
+def _span(rect, region: tuple, size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """A região da tela ``rect`` no quadro: x0, y0, x1, y1 (do tamanho exato do mosaico quando já é quase esse)."""
+    x, y, w, h = rect
+    x0, y0 = x + int(region[0] * w), y + int(region[2] * h)
+    x1, y1 = x + int(region[1] * w), y + int(region[3] * h)
     if 0 <= (x1 - x0) - size[0] <= 4 and 0 <= (y1 - y0) - size[1] <= 4:
-        return tile[y0:y0 + size[1], x0:x0 + size[0]]
-    return cv2.resize(tile[y0:y1, x0:x1], size, interpolation=cv2.INTER_AREA)
+        x1, y1 = x0 + size[0], y0 + size[1]
+    return x0, y0, x1, y1
+
+
+def _part(src: np.ndarray, rect, region: tuple, size: tuple[int, int]) -> np.ndarray:
+    """A região da tela ``rect`` do quadro ``src`` no tamanho do mosaico (o que sai do quadro fica preto)."""
+    x0, y0, x1, y1 = _span(rect, region, size)
+    out = src[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+    if not out.size:
+        return np.zeros((size[1], size[0], 3), np.uint8)
+    miss = (max(0, -y0), max(0, y1 - src.shape[0]), max(0, -x0), max(0, x1 - src.shape[1]))
+    if any(miss):
+        out = cv2.copyMakeBorder(out, *miss, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+    return out if out.shape[:2] == (size[1], size[0]) else cv2.resize(out, size, interpolation=cv2.INTER_AREA)
 
 
 def mosaic(layout: list[list[int]], tiles: dict[int, np.ndarray], *, corner: bool = False,
            cards: tuple | list = ()) -> tuple[np.ndarray, list[list[int]]]:
     """O quadro do feed.mkv: a parte de cima de cada tela (o canto só com ``corner``) e os cards das telas ``cards``,
-    se couberem embaixo. Devolve também os cards postos: [tela, X, Y, W, H]."""
+    se couberem embaixo. ``tiles``: o quadro em que cada tela foi lida. Devolve também os cards postos: [tela, X, Y, W,
+    H]."""
     out = np.zeros((CANVAS[1], CANVAS[0], 3), np.uint8)
-    for index, _, _, _, _, x, y, w, h in layout:
-        part = _part(tiles[index], REGION, (w, h))
-        out[y:y + h, x:x + w] = part
+    rects = {}
+    for index, *rect, x, y, w, h in layout:
+        rects[index] = rect
+        out[y:y + h, x:x + w] = _part(tiles[index], rect, REGION, (w, h))
         if not corner:
             cx = int((CORNER[0] - REGION[0]) / (REGION[1] - REGION[0]) * w)
             out[y + int(CORNER[1] / REGION[3] * h):y + h, x:x + cx] = 0
     placed: list[list[int]] = []
     x = 0
     for index in cards:
-        if index not in tiles:
+        if index not in rects:
             continue
-        h, w = tiles[index].shape[:2]
+        _, _, w, h = rects[index]
         s = min(1.0, CARD_W / w)
         cw, ch = _even((CARD[1] - CARD[0]) * w * s), _even((CARD[3] - CARD[2]) * h * s)
         if x + cw > CANVAS[0] or CARD_Y + ch > CANVAS[1]:
             continue
-        out[CARD_Y:CARD_Y + ch, x:x + cw] = _part(tiles[index], CARD, (cw, ch))
+        out[CARD_Y:CARD_Y + ch, x:x + cw] = _part(tiles[index], rects[index], CARD, (cw, ch))
         placed.append([int(index), x, CARD_Y, cw, ch])
         x += -(-cw // STEP) * STEP
     return out, placed
@@ -190,11 +229,10 @@ class _Stream:
         cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p",
                "-s", f"{size[0]}x{size[1]}", "-r", "2", "-i", "-", "-an", "-c:v", "libx264", "-preset", PRESET,
                "-crf", str(crf), "-x264-params", X264, "-threads", "1" if light() else "2", str(self.path)]
-        kwargs = {**hidden(), "stdin": subprocess.PIPE}
-        if os.name == "nt":
-            kwargs["creationflags"] = kwargs.get("creationflags", 0) | 0x00004000   # prioridade abaixo da análise
+        # (a prioridade é a da análise: abaixo dela, com o processador cheio, o ffmpeg fica sem vez e os quadros se perdem)
         try:
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=self.err, **kwargs)
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=self.err,
+                                         **{**hidden(), "stdin": subprocess.PIPE})
         except BaseException:
             self.err.close()
             raise
@@ -248,10 +286,16 @@ class Recorder:
     """Quem grava. A análise chama ``scan_frame`` (varredura), ``plan`` e ``look`` (passada do kill feed) e ``finish``;
     nenhum deles levanta exceção nem muda nada do que recebe."""
 
-    def __init__(self, log=print):
+    def __init__(self, log=print, seconds: float | None = None):
+        """``seconds``: a duração do que vai ser lido (o tamanho do geral.mkv)."""
         self.log = log
         self.error: str | None = None
-        self.lost = 0
+        self.lost = 0                   # quadros perdidos: o computador não deu conta ...
+        self.bad = 0                    # ... ou não deu para gravar
+        self.waited = 0.0               # segundos que a análise esperou por lugar na fila
+        self.mb = dict(MB)
+        if seconds:
+            self.mb["geral"] *= max(1.0, seconds / NORMAL_S)
         self.seconds = 0.0              # tempo da análise gasto aqui dentro (o da thread não conta)
         self.reds: list[list] = []
         self.rounds: list[list] = []
@@ -281,14 +325,15 @@ class Recorder:
     def _fail(self, exc: BaseException) -> None:
         """Um erro desliga a caixa-preta; a análise segue. O que já foi gravado fica."""
         if self.error is None:
-            self.error = f"{type(exc).__name__}: {exc}"
+            self.error = _plain(exc)
         self._stop = True
 
     def _miss(self, exc: BaseException) -> None:
-        """Um quadro que não deu para gravar: um recorte torto só perde o quadro; ``MAX_LOST`` deles, ou o ffmpeg, o
+        """Um quadro que não deu para gravar: um recorte torto só perde o quadro; ``MAX_BAD`` deles, ou o ffmpeg, o
         disco e a memória, desligam."""
         self.lost += 1
-        if self.lost >= MAX_LOST or not isinstance(exc, (ValueError, LookupError, cv2.error)):
+        self.bad += 1
+        if self.bad >= MAX_BAD or not isinstance(exc, (ValueError, LookupError, cv2.error)):
             self._fail(exc)
 
     def _warn(self) -> None:
@@ -305,14 +350,16 @@ class Recorder:
         if self._thread is None:
             self._thread = threading.Thread(target=self._work, name="r6rounds-caixa", daemon=True)
             self._thread.start()
+        t0 = time.perf_counter()
         try:
-            self._queue.put(job, timeout=PUT_S)
+            # computador ocupado demais: este quadro se perde, mas a caixa-preta continua (os seguintes podem caber)
+            self._queue.put(job, timeout=max(0.0, min(PUT_S, WAIT_S - self.waited)))
             return True
         except queue.Full:
             self.lost += 1
-            if self.lost >= MAX_LOST:
-                self._fail(RuntimeError(f"{self.lost} quadros perdidos: o computador não está dando conta"))
             return False
+        finally:
+            self.waited += time.perf_counter() - t0
 
     def _work(self) -> None:
         while True:
@@ -334,7 +381,7 @@ class Recorder:
                 _sweep()
                 self._folder = tempfile.TemporaryDirectory(prefix=PREFIX, ignore_cleanup_errors=True)
             stream = self.streams[name] = _Stream(Path(self._folder.name), name, size, crf)
-        if stream.mb > STOP * MB[name]:
+        if stream.mb > STOP * self.mb[name]:
             return None
         return stream
 
@@ -357,7 +404,7 @@ class Recorder:
 
     def _heavy(self, name: str) -> bool:
         stream = self.streams.get(name)
-        return stream is not None and stream.mb > min(MB[name], MB[name] * self._part + SPARE)
+        return stream is not None and stream.mb > min(self.mb[name], self.mb[name] * self._part + SPARE)
 
     # ------------------------------------------------ a varredura
 
@@ -373,7 +420,7 @@ class Recorder:
                 why = "banner"
             elif tried and not heavy and t - self._last.get("texto", -1e9) >= SCAN_TEXT_S:
                 why = "texto"
-            elif t - self._last.get("geral", -1e9) >= SCAN_S * (2 if heavy else 1):
+            elif t - self._last.get("geral", -1e9) >= SCAN_S * (HEAVY if heavy else 1):
                 why = "tempo"
             if why is None:
                 return
@@ -407,6 +454,8 @@ class Recorder:
                            for lo, _, _, banner, ev in spans]
             self._windows = [(lo, lo + min(quiet, QUIET_S), banner) for lo, _, quiet, banner, _ in spans]
             self._starts = [w[0] for w in self._windows]
+            for name in ("feed", "quadro"):
+                self.mb[name] = MB[name] * max(1.0, len(spans) / NORMAL_ROUNDS)
         except Exception as exc:      # noqa: BLE001
             self._fail(exc)
             self._warn()
@@ -469,8 +518,7 @@ class Recorder:
             self._death[index] = [t, 0, lost]
 
     def _look(self, t, frame, boxes, feeds, icons) -> None:
-        if self.size is None:
-            self.size = [frame.shape[1], frame.shape[0]]
+        self.size = [frame.shape[1], frame.shape[0]]       # (o da varredura pode ser outro: é este que o feed.mkv usa)
         bars = {}
         for row in reversed(icons):
             if abs(row[0] - t) > 0.02:
@@ -480,8 +528,8 @@ class Recorder:
         boxes = [b for b in boxes if min(b[1][:2]) >= 0 and b[1][0] < b[2].shape[1] and b[1][1] < b[2].shape[0]]
         tiles = {}
         for index, (x, y, w, h), src in boxes:
-            tiles[index] = tile = src[y:y + h, x:x + w]
-            v = red(tile)
+            tiles[index] = src
+            v = red(src[y:y + h, x:x + w])
             if v >= RED_KEEP:
                 self.reds.append([round(float(t), 2), index, v])
             self._watch_death(t, index, v, bars.get(index), birth)
@@ -503,11 +551,11 @@ class Recorder:
         elif slot is not None and t < action:
             self._selected.add((lo, slot))
             why = "escolha"
-        elif near is not None and since >= END_S * (2 if heavy else 1):
+        elif near is not None and since >= END_S * (HEAVY if heavy else 1):
             why = "banner"
         elif t >= action:
             gap = IDLE_S if not busy and not blind else BLIND_S if not busy else ACTIVE_S if self._was_active else NEW_S
-            if since >= gap * (2 if heavy else 1):
+            if since >= gap * ((HEAVY_ACTIVE if busy else HEAVY) if heavy else 1):
                 why = "feed" if busy else "cega" if blind else "tempo"
         if why is not None and tiles:
             self._feed(t, boxes, tiles, why, cards)
@@ -515,7 +563,7 @@ class Recorder:
                 self._death[i][1] += 1
         # o quadro inteiro
         full = t - self._last.get("quadro", -1e9)
-        gap = FULL_GAP_S * (2 if self._heavy("quadro") else 1)
+        gap = FULL_GAP_S * (HEAVY if self._heavy("quadro") else 1)
         busy = busy and t >= action
         new = busy and not self._was_active
         self._was_active = busy
@@ -584,15 +632,28 @@ class Recorder:
         try:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
+                size = sum(s.path.stat().st_size for s in self.streams.values()) / 1e6
+                free = shutil.disk_usage(path.parent).free / 1e6
+                if free < size + FREE_MB:
+                    raise OSError(f"disco quase cheio: {free:.0f} MB livres, {size:.0f} MB de caixa-preta")
                 with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as z:
                     z.writestr(zipfile.ZipInfo(INDEX), json.dumps(self.index(), ensure_ascii=False,
-                                                                  separators=(",", ":")),
+                                                                  separators=(",", ":"), default=_number),
                                compress_type=zipfile.ZIP_DEFLATED)
                     for s in self.streams.values():
-                        z.write(s.path, s.path.name)
-                os.replace(part, path)
+                        # (sem a hora do arquivo no computador)
+                        with open(s.path, "rb") as src, z.open(zipfile.ZipInfo(s.path.name), "w") as dst:
+                            shutil.copyfileobj(src, dst, 1 << 20)
+                for wait in (0.2, 0.5, 1.0, 2.0, 0.0):
+                    try:
+                        os.replace(part, path)
+                        break
+                    except PermissionError:      # Windows: o antivírus ainda está com o arquivo novo aberto
+                        if not wait:
+                            raise
+                        time.sleep(wait)
             except Exception as exc:      # noqa: BLE001 (disco cheio, arquivo aberto noutro programa)
-                self.error, self._warned = f"{type(exc).__name__}: {exc}", False
+                self.error, self._warned = _plain(exc), False
                 self._warn()
                 for old in (part, path):       # nem um pedaço, nem a caixa-preta de outra análise na mesma pasta
                     try:
@@ -648,8 +709,6 @@ class Recorder:
 
 def _sweep() -> None:
     """Apaga as pastas temporárias esquecidas por um programa fechado no meio."""
-    import shutil
-
     try:
         for old in Path(tempfile.gettempdir()).glob(PREFIX + "*"):
             if time.time() - old.stat().st_mtime > OLD_S:
@@ -716,17 +775,12 @@ class Box:
         width, height = self.index["quadro"]
         out = np.zeros((height, width, 3), np.uint8) if base is None else cv2.resize(
             base, (width, height), interpolation=cv2.INTER_CUBIC)
-        parts = [(REGION, self.cut(i, image)), (CARD, self.cards(i, image))]
+        parts = [(self.index["regiao"], self.cut(i, image)), (self.index["card"], self.cards(i, image))]
         rects = {tile: rect for tile, *rect in (r[:5] for r in self.tiles(i))}
         for region, got in parts:
             for tile, part in got.items():
-                x, y, w, h = rects[tile]
-                x0, x1 = x + int(region[0] * w), x + int(region[1] * w)
-                y0, y1 = y + int(region[2] * h), y + int(region[3] * h)
-                size = (part.shape[1], part.shape[0])
-                if 0 <= (x1 - x0) - size[0] <= 4 and 0 <= (y1 - y0) - size[1] <= 4:
-                    x1, y1 = x0 + size[0], y0 + size[1]
-                else:
+                x0, y0, x1, y1 = _span(rects[tile], region, (part.shape[1], part.shape[0]))
+                if (y1 - y0, x1 - x0) != part.shape[:2]:
                     part = cv2.resize(part, (x1 - x0, y1 - y0), interpolation=cv2.INTER_CUBIC)
                 out[y0:y1, x0:x1] = part[:max(0, height - y0), :max(0, width - x0)]
         return out

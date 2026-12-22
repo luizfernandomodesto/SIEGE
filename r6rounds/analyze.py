@@ -417,7 +417,7 @@ def scan(
     if opts.box:
         from .caixapreta import Recorder
 
-        box = Recorder(log)
+        box = Recorder(log, None if end is None else end - (start or 0.0))
     try:
         for t, frame in iter_frames(source.path, fps, start=start, end=opts.end, max_height=opts.max_height,
                                     keyframes_only=keyframes_only):
