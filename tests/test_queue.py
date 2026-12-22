@@ -831,9 +831,12 @@ def test_wide_line_below_the_maps_does_not_push_the_copy_buttons(tmp_path, monke
             for frame in frames:
                 assert frame.winfo_x() == edge + 16, (kills_note, answers_error)
                 assert frame.winfo_x() + frame.winfo_width() <= box.winfo_width()
-            # (e o que fica embaixo é mesmo mais largo que as linhas dos mapas: o caso do defeito)
+            # (e o que fica embaixo é mesmo mais largo que as linhas dos mapas: o caso do defeito. Sem o aviso
+            # comprido, só com os botões e a linha do "*" e do "?", isso depende da letra: no Windows, 2 px a menos)
             wide = [w for w in box.grid_slaves() if int(w.grid_info()["columnspan"]) > copy_col]
-            assert wide and max(w.winfo_reqwidth() for w in wide) > frames[0].winfo_x() + frames[0].winfo_width()
+            assert wide
+            if kills_note:
+                assert max(w.winfo_reqwidth() for w in wide) > frames[0].winfo_x() + frames[0].winfo_width()
     finally:
         root.destroy()
 

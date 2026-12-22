@@ -318,6 +318,43 @@ def test_the_checkbox_of_a_doubtful_map_is_in_sight_on_a_low_screen(app, monkeyp
     assert check.winfo_rooty() + check.winfo_height() <= text.winfo_rooty() + text.winfo_height()
 
 
+def bottom(widget) -> int:
+    return widget.winfo_rooty() + widget.winfo_height()
+
+
+@pytest.mark.parametrize("letter, size", [(1, 8), (1, 9), (1, 11), (1.25, 8), (1.25, 9), (1.25, 11), (1.5, 8), (1.5, 9),
+                                          (1.5, 11), (1.75, 9)])
+def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, letter, size):
+    """A altura da letra muda de um computador para outro (no Windows, a caixinha saía cortada em 3 a 7 px): numa janela
+    baixa, a caixinha, os botões de baixo e um pedaço da tabela aparecem inteiros com qualquer uma."""
+    from tkinter import font as tkfont
+    app.root.tk.call("tk", "scaling", letter * 96 / 72)
+    for name in ("TkDefaultFont", "TkTextFont"):
+        tkfont.nametofont(name, root=app.root).configure(size=size)
+    connect(monkeypatch, FakeScript(shopify(), overlapping(), spare=30))
+    window = open_send(app, items(tmp_path, map_out(), map_out("Kafe", team="TIME NOVO", video="outra")))
+    check, text, tree = window.waiting_widgets[0], window.text, window.tree
+
+    def shrink(height):
+        window.win.geometry(f"1040x{height}")
+        for _ in range(8):
+            app.root.update()
+        assert check.winfo_ismapped() and check.winfo_rooty() >= text.winfo_rooty() and bottom(check) <= bottom(text)
+        assert bottom(window.leave_button) <= bottom(window.win) and tree.winfo_ismapped()
+
+    whole = window.win.winfo_height()
+    shrink(whole)
+    # a menor altura em que ainda cabem a linha da caixinha, um pedaço da tabela e tudo o que não encolhe
+    least = whole - (text.winfo_height() - check.winfo_reqheight() - 20) - (tree.winfo_height() - 20)
+    for part in (0.6, 0.3, 0.1, 0):
+        shrink(round(least + part * (whole - least)))
+    assert text.yview()[0] > 0                              # aqui não cabia o texto todo: ele rolou até a caixinha
+    window.win.geometry("1040x900")                         # e volta ao começo quando cabe de novo
+    for _ in range(8):
+        app.root.update()
+    assert text.yview()[0] == 0 or text.winfo_height() < check.winfo_y() + check.winfo_height()
+
+
 def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypatch, tmp_path):
     script = FakeScript(shopify(), half_done())
     connect(monkeypatch, script)

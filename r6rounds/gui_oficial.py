@@ -31,6 +31,7 @@ SETUP_TITLE = "Ligar com a planilha oficial"
 PENDING_KEY = "oficial_novo"      # no config.json: a chave do código já copiado e ainda não testado
 ASK_FROM = 5                      # pasta com tantos vídeos ou mais: confirma antes de enviar
 OPEN_GROUP = 15                   # grupo de sobreposições com até tantas linhas já aparece aberto
+PADDING = 14                      # a borda da janela do envio
 # Erros que se resolvem na janela da ligação
 SETUP_CODES = frozenset({"chave", "login", "endereco", "resposta", "aba"})
 
@@ -332,6 +333,18 @@ class _Window:
             theme.set_title_bar(self.win, pal.dark)
 
 
+def _tall(widget) -> int:
+    """A altura que um widget da grade pede, com a folga de cima e de baixo."""
+    space = widget.grid_info()["pady"]
+    return widget.winfo_reqheight() + (sum(space) if isinstance(space, tuple) else 2 * int(space))
+
+
+def _pixels(text, index: str) -> int:
+    """Quantos pixels há do começo do texto até a linha de ``index``."""
+    found = text.count("1.0", index, "update", "ypixels") or 0      # (None = 0; um par ou um número, conforme o Python)
+    return found[0] if isinstance(found, tuple) else found
+
+
 def _wrapped(label, box, margin: int = 0) -> None:
     """O texto quebra na largura do quadro, e acompanha quando a janela muda de tamanho."""
     box.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - margin)), add="+")
@@ -494,7 +507,9 @@ class SendWindow(_Window):
         self.groups: dict[str, tuple[str, list[str]]] = {}     # grupo da tabela -> (nome, as linhas dele)
         self.yes: dict[int, tk.BooleanVar] = {}            # mapa à espera -> a caixinha dele
         self.waiting_widgets: list = []
-        box = self.box = ttk.Frame(self.win, padding=14)
+        self._holding = False                              # ``_hold_check`` já marcado para daqui a pouco
+        self._scrolled = False                             # ``_hold_check`` rolou o texto até a caixinha
+        box = self.box = ttk.Frame(self.win, padding=PADDING)
         box.pack(fill="both", expand=True)
         box.columnconfigure(0, weight=1)
         ttk.Label(box, text=name, style="Map.TLabel").grid(row=0, column=0, sticky="w")
@@ -531,6 +546,8 @@ class SendWindow(_Window):
         scroll = ttk.Scrollbar(self.maps_box, orient="vertical", command=self.text.yview)
         self.text.configure(yscrollcommand=scroll.set)
         self.text.grid(row=0, column=0, sticky="nsew")
+        for widget in (self.box, self.text):               # (só o texto não basta: escondido, ele não avisa)
+            widget.bind("<Configure>", self._resized, add="+")
         scroll.grid(row=0, column=1, sticky="ns")
         self.confirm_button = ttk.Button(self.maps_box, text="Enviar os mapas marcados", command=self.confirm_marked)
         self.confirm_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -740,6 +757,7 @@ class SendWindow(_Window):
         self._fill_maps()
         self._fill_table()
         self.show_running()
+        self._hold_check()
         self._fit()
 
     def _place(self) -> None:
@@ -762,10 +780,46 @@ class SendWindow(_Window):
             self.table_box.grid(row=5, column=0, sticky="nsew", pady=(10, 0))
         else:
             self.table_box.grid_remove()
-        # numa tela baixa, a tabela encolhe antes de esconder a caixinha do mapa que espera a confirmação
-        line = tkfont.nametofont("TkDefaultFont", root=self.app.root).metrics("linespace")
-        self.box.rowconfigure(4, weight=2 if s and s.maps else 0, minsize=11 * line if s and s.waiting else 0)
+        self.box.rowconfigure(4, weight=2 if s and s.maps else 0)
         self.box.rowconfigure(5, weight=3 if clashes else 0)
+
+    def _hold_check(self) -> None:
+        """Numa tela baixa, a tabela encolhe antes de esconder a caixinha do 1º mapa que espera a confirmação, e nenhum
+        dos dois empurra os botões de baixo para fora. Tudo medido na tela: a altura da letra, dos botões e das bordas
+        muda de um computador para outro. Se nem assim a caixinha couber, o texto rola até ela."""
+        self._holding = False
+        if not self.win.winfo_exists():
+            return
+        rows = {widget: _tall(widget) for widget in self.box.grid_slaves()}
+        text, table, maps, lines = self.text, 0, 0, 0
+        if self.table_box in rows:
+            lines = 2 * int(ttk.Style(self.app.root).lookup("Treeview", "rowheight") or 20)      # os títulos e uma linha
+            table = rows.pop(self.table_box) - self.tree.winfo_reqheight() + lines
+        if self.maps_box in rows and self.waiting_widgets and self.box.winfo_height() > 1:  # (1: ainda não desenhada)
+            around, check = rows.pop(self.maps_box) - text.winfo_reqheight(), self.waiting_widgets[0]
+            above, whole = _pixels(text, str(check)), _pixels(text, "end")
+            need = above + check.winfo_reqheight() + self.app._px(8)
+            room = self.box.winfo_height() - 2 * PADDING - sum(rows.values()) - table
+            # (nem a linha da caixinha cabe: a tabela cede mais, até ficar só com um pedaço dos títulos)
+            short = min(max(around + need - above - room, 0), max(lines - self.app._px(6), 0))
+            table, room = table - short, room + short
+            maps = max(min(around + need, room), 0)
+            if text.winfo_height() >= need:
+                if self._scrolled:
+                    text.yview_moveto(0)
+                self._scrolled = False
+            elif not any(w.winfo_ismapped() and w.winfo_y() + w.winfo_height() <= text.winfo_height()
+                         for w in self.waiting_widgets):
+                text.yview_moveto(min(need - text.winfo_height(), above) / max(whole, 1))
+                self._scrolled = True
+        self.box.rowconfigure(4, minsize=maps)
+        self.box.rowconfigure(5, minsize=table)
+
+    def _resized(self, _event) -> None:
+        """A janela ou o texto mudou de tamanho: as linhas quebram em outro lugar, e a caixinha muda de altura."""
+        if not self._holding:
+            self._holding = True
+            self.app.root.after_idle(self._hold_check)
 
     def _fit(self) -> None:
         """A altura da janela conforme o que há para mostrar, enquanto ele não a mudar com o mouse."""
