@@ -167,3 +167,87 @@ def test_the_net_and_another_tile_correct_a_doubtful_name():
     assert _victims([sure]) == ["Kason"]
     # com folga nos moldes, fica o nome deles
     assert _victims([_death(1, 100.0, "Atom", 0.95, net="Kason", p=0.92)]) == ["Atom"]
+
+
+def test_a_renamed_line_alone_does_not_become_another_kill():
+    """(0.17.48) FaZe 5/3 Labs round 4: a kill do GMZ achada de novo 3 s depois numa tela só, com o nome duvidoso corrigido
+    pela rede, não é outra kill: a nota e a folga dela continuam as duvidosas dos moldes."""
+    again = _line(1, 203.0, kill={"Hotancold": 0.80, "GMZ": 0.76})
+    again.net_all = _net("GMZ", p=0.82)
+    base = [_line(tile, 200.0, kill={"GMZ": 0.90}) for tile in range(3)]
+    assert _round(_background() + base + [again], result="L").kills == {"GMZ": 1}
+
+
+def _flipped(tile, t=100.0, who="Hotancold", score=0.88, p=0.93):
+    """A kill de ``who`` lida pelos moldes como a morte dele, com a rede lendo o nome como quem matou."""
+    ln = _line(tile, t, victim={who: score})
+    ln.net_all = _net(who, p=p)
+    return ln
+
+
+def test_the_net_and_another_tile_turn_a_death_back_into_a_kill():
+    """(0.17.48) Packer 6/1 Labs round 10: "Hotancold.100T -> Beeno" lida como a morte do Hotancold em 2 telas."""
+    right = _line(3, 100.0, kill={"Hotancold": 0.92})
+    right.net_all = _net("Hotancold", p=0.97)
+    rk = _round(_background() + [_flipped(1), _flipped(2), right], result="L")
+    assert rk.kills == {"Hotancold": 1} and rk.died == set()
+    # sem a tela certa, ou com outra tela mostrando a morte com certeza, fica a morte
+    assert _round(_background() + [_flipped(1), _flipped(2)], result="L").died == {"Hotancold"}
+    dead = _death(3, 100.0, "Hotancold", 0.92, p=0.97)
+    assert _round(_background() + [_flipped(1), _flipped(2), dead], result="L").died == {"Hotancold"}
+
+
+def _solo(tile=1, t=250.0, who="Atom", kind="kill", p=0.95, n=8, pos=0, score=0.80):
+    """A linha que só uma tela tem, com pouca folga nos moldes (sozinha não vale) e a rede certa do nome."""
+    names = {who: score, "Spiritz" if who != "Spiritz" else "Kason": score - 0.06}
+    ln = _line(tile, t, n=n, pos=pos, **{"kill" if kind == "kill" else "victim": names})
+    ln.net_all = _net(who, p=p) if kind == "kill" else _net(victim=who, p=p)
+    return ln
+
+
+def test_a_sharp_line_of_a_single_tile_counts():
+    """(0.17.48) ``_net_solo``: a kill e a morte que só uma tela leu, com os moldes e a rede de acordo."""
+    base = _background()
+    assert _round(base + [_solo()], result="L").kills == {"Atom": 1}
+    assert _round(base + [_solo(kind="morte")], result="L").died == {"Atom"}
+    for weak in (dict(p=0.80), dict(n=3), dict(n=14)):       # a rede sem certeza, um relâmpago, a tela parada
+        assert _round(base + [_solo(**weak)], result="L").kills == {}
+
+
+def test_a_sharp_line_of_a_single_tile_needs_nothing_against_it():
+    base = _background()
+    atom = [_line(tile, 247.0, kill={"Atom": 0.90}) for tile in range(2, 5)]
+    assert _round(base + atom + [_solo()], result="L").kills == {"Atom": 1}                    # a mesma, achada de novo
+    dead = [_death(tile, 240.0, "Atom", 0.95) for tile in range(2, 5)]
+    assert _round(base + dead + [_solo()], result="L").kills == {}                             # ele já tinha morrido
+    other = _line(3, 250.0)
+    other.net_all = _net(victim="Atom", p=0.70)
+    assert _round(base + [other, _solo()], result="L").kills == {}                             # outra tela vê a morte dele
+    assert _round(base + _four_kills(n=5) + [_solo()]).kills == {"Kason": 5}                    # já são as 5
+    wiped = [_death(tile, 210.0 + 10 * i, w, 0.95) for i, w in enumerate(("GMZ", "Hotancold", "Spiritz", "Kason"))
+             for tile in range(2, 5)]
+    assert "Atom" not in _round(base + wiped + [_solo(kind="morte")]).died                      # o round foi ganho
+
+
+def _four_deaths(last=BANNER, tiles=range(3)):
+    names = ("GMZ", "Hotancold", "Spiritz", "Kason")
+    return [_death(tile, t, w, 0.95) for w, t in zip(names, (200.0, 215.0, 230.0, last)) for tile in tiles]
+
+
+def test_the_fourth_death_at_the_banner_of_a_round_of_unknown_cause_wipes_the_team():
+    """(0.17.48) DZ 12/14 Villa round 12: o último round do mapa, sem o motivo e sem o placar depois, com a 4ª morte junto
+    com o banner: o time foi eliminado."""
+    base = _background()
+    rk = _round(base + _four_deaths(), result="L")
+    assert rk.died == set(KF.NAMES) and rk.wiped == ["Atom"]
+    assert "Atom" not in _round(base + _four_deaths(last=BANNER - 3.0), result="L").died        # longe do banner
+    assert "Atom" not in _round(base + _four_deaths(), result="L", cause="tempo").died          # o tempo acabou
+    assert "Atom" not in _round(base + _four_deaths(), result="L", reason="FAILED TO DISARM THE BOMB").died
+    assert "Atom" not in _round(base + _four_deaths(), result="W").died
+
+
+def test_a_planted_round_of_unknown_cause_does_not_wipe_the_team():
+    ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=12, result="L", how="", confidence=1.0)
+    rec = {"t": 280.0, "telas": {}}
+    KF.decide([MatchMap(1, [ev], name="Bank")], _background() + _four_deaths(), objective=[rec])
+    assert "Atom" not in ev.kills.died

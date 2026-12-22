@@ -4040,7 +4040,7 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str]], feed: list[
             if any(e.kind == "kill" and e.who == who and abs(e.t - ln.birth) <= REBORN_S for e in rk.events):
                 continue
             if any(e.kind == "morte" and e.who == who and e.t < ln.birth - ULTIMA_DEAD_S
-                   and _tile_order(fe, e, ln.tile) != 1 for e in rk.events):
+                   and not (ln.tile in e.order and _tile_order(fe, e, ln.tile) == 1) for e in rk.events):
                 continue
         elif any(e.kind == "kill" and e.who == who and e.t > ln.birth + ULTIMA_DEAD_S for e in rk.events):
             continue
