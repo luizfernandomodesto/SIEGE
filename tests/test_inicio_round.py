@@ -206,9 +206,10 @@ def test_no_link_without_youtube_or_before_the_recording():
 # A coluna da planilha
 # --------------------------------------------------------------------------
 
-def test_the_link_is_the_last_column_of_the_sheet(tmp_path):
-    assert SHEET_HEADER[-1] == "Link do round" and SHEET_HEADER[-3:-1] == ("Conferir kills", "Bomb")
-    assert SheetRow._fields[-1] == "link" and SheetRow._field_defaults["link"] == ""
+def test_the_link_comes_after_the_bomb_in_the_sheet(tmp_path):
+    # (depois dele, só os personagens da 0.17.53)
+    assert SHEET_HEADER[-8:-5] == ("Conferir kills", "Bomb", "Link do round")
+    assert SheetRow._fields[-2] == "link" and SheetRow._field_defaults["link"] == ""
     maps = [_match([300.0, 520.0], screens=[(2, 313.0)]), _match([1400.0], number=2, name="Bank")]
     expected = [f"https://www.youtube.com/watch?v={VIDEO}&t={t}s" for t in (0, 312, 1040)]
     assert [r.link for r in sheet_rows(maps, _source())] == expected
