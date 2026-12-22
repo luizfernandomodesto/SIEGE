@@ -2801,6 +2801,9 @@ def _lagged(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: tup
     for h in done:
         tiles_h = {ln.tile for ln in h}
         b_h = min(ln.birth for ln in h)
+        # (primeiro o que não olha as linhas das telas: quase toda kill aceita está longe do grupo)
+        if not 0 < b_g - b_h <= LAG_MAX_S or tiles_g & tiles_h:
+            continue
         # (as telas da aceita olhavam o feed: uma linha delas vista desde antes até depois do grupo)
         watching = any(o.birth < b_g - LINE_GAP_S and _last_seen(o) >= b_g + LINE_GAP_S
                        for tile in tiles_h for o in by_tile.get(tile, ()))
@@ -2816,8 +2819,7 @@ def _lagged(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: tup
         # Tryout 5/5 Lair round 9 era a morte do Hotancold, atrasada nas telas 1 e 3 como a kill do Atom)
         before = any(b_h - LAG_MAX_S <= o.birth < b_g - LINE_GAP_S and keyof.get(id(o)) == key
                      for tile in tiles_g for o in by_tile.get(tile, ()))
-        if 0 < b_g - b_h <= LAG_MAX_S and not tiles_g & tiles_h and watching and not before \
-                and quiet(tiles_h, b_g, h):
+        if watching and not before and quiet(tiles_h, b_g, h):
             return True
     return False
 
