@@ -219,7 +219,9 @@ def test_each_tile_only_reads_well_in_its_own_ban_block_size(name):
     gray = _tile_1080p(name)
     hud = bans.find_hud(gray)
     for layout in bans.LAYOUTS:
-        obs = BanObs.from_cells(0.0, 0, bans.read_cells(gray, hud, layout=layout))
+        # sem os moldes reais, como o read_tile: eles não decidem o tamanho do bloco
+        cells = np.where(bans.icons().real, -1.0, bans.read_cells(gray, hud, layout=layout))
+        obs = BanObs.from_cells(0.0, 0, cells)
         if layout.name == layout_name:
             assert obs.quality(top_atk) >= bans.QUALITY_MIN
         else:
@@ -263,6 +265,18 @@ def test_hud_templates_only_count_in_their_ban_block_size():
     assert (cells[:, ~nov] == -1.0).all() and (cells[:, nov] > -1.0).all()
 
 
+def _bank(keep):
+    """Os moldes do programa, só os destes índices."""
+    full, bank = bans.icons(), bans.Icons.__new__(bans.Icons)
+    bank.names, bank.images = [full.names[i] for i in keep], [full.images[i] for i in keep]
+    bank.layouts, bank._by_size = [full.layouts[i] for i in keep], {}
+    bank.sides, bank.real = full.sides[keep], full.real[keep]
+    bank.groups = {ATK: {}, DEF: {}}
+    for i, (name, side) in enumerate(zip(bank.names, bank.sides)):
+        bank.groups[side].setdefault(name, []).append(i)
+    return bank
+
+
 @pytest.mark.parametrize("name, cell, wrong", [
     ("tl_11_1_kafe_round5_tela_1080p.png", 5, {"ROO", "LES", "MIR"}),
     ("liquid_11_3_lair_round5_tela_1080p.png", 4, {"GRIM", "LIO", "NOM", "YIN"}),
@@ -280,15 +294,8 @@ def test_pulse_capitao_and_thatcher_need_the_hud_templates(monkeypatch, name, ce
     gray = _tile_1080p(name)
     hud = bans.find_hud(gray)
     full = bans.icons()
-    keep = [i for i, (n, only) in enumerate(zip(full.names, full.layouts))
-            if not (n in ("PUL", "CAP", "THA") and only == "novembro")]
-    old = bans.Icons.__new__(bans.Icons)
-    old.__dict__.update(full.__dict__)
-    old.names, old.images = [full.names[i] for i in keep], [full.images[i] for i in keep]
-    old.layouts, old.sides, old._by_size = [full.layouts[i] for i in keep], full.sides[keep], {}
-    old.groups = {ATK: {}, DEF: {}}
-    for i, (n, side) in enumerate(zip(old.names, old.sides)):
-        old.groups[side].setdefault(n, []).append(i)
+    old = _bank([i for i, (n, only) in enumerate(zip(full.names, full.layouts))
+                 if not full.real[i] and not (n in ("PUL", "CAP", "THA") and only == "novembro")])
     monkeypatch.setattr(bans, "_ICONS", old)
     obs = bans.read_tile(0.0, 0, gray, hud)
     row = CELLS[cell][0]
@@ -560,6 +567,37 @@ def test_op_select_windows_follow_the_banners():
     assert bans.op_select_windows(m) == [(2, 110.0, 140.0), (3, 150.0, 215.0), (4, 310.0, 375.0)]
 
 
+def test_a_recreated_room_is_read_first_and_before_its_own_banner():
+    """Sala recriada no meio do 1º tempo (lobby visto aos 1400 s, entre os banners dos rounds 4 e 5): a
+    escolha de operador do round 5 vem depois do lobby, longe do banner do 4; a janela dela é contada do
+    banner do 5. As do jogo novo são lidas primeiro (as de antes bastavam para parar de ler), e de tudo o
+    que foi lido valem as do jogo novo."""
+    m = _map((1, 200.0), (2, 500.0), (3, 800.0), (4, 1100.0), (5, 1800.0), (6, 2100.0))
+    normal = [(5, 1110.0, 1175.0), (6, 1810.0, 1875.0)]
+    assert bans.op_select_windows(m)[-3:] == [*normal, (7, 2110.0, 2175.0)]
+    assert [r for r, _, _ in bans.reading_order(m)[1]] == [4, 5, 6, 2, 3]
+    m.lobbies = [1400.0]
+    new = (5, 1470.0, 1750.0)                       # 330 a 50 s antes do banner do round 5
+    assert bans.op_select_windows(m)[-1] == new
+    assert bans.reading_order(m)[1][:3] == [new, normal[1], (4, 810.0, 875.0)]
+    old = [_obs(820 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(40)]
+    late = [_obs(1600 + i, ["THA", "SLE", "ASH"], ["BAN", "MIR", "KAI"]) for i in range(bans.SETTLED_VOTES)]
+    assert bans.decide(m, old + late[1:]).by_side()["nosso_atk"] == ["SLE", "THA", "ASH"]     # poucas: valem todas
+    bans_ = bans.decide(m, old + late).by_side()
+    assert (bans_["nosso_atk"], bans_["deles_def"]) == (["THA", "SLE", "ASH"], ["BAN", "MIR", "KAI"])
+
+
+def test_a_room_that_starts_again_from_round_1_still_reads_every_window():
+    """A janela nova não passa por cima da do banner anterior, e sem lobby no vídeo não há janela nova."""
+    m = _map((1, 200.0), (2, 500.0))
+    m.lobbies = [260.0]
+    assert bans.op_select_windows(m)[-1] == (2, 275.0, 450.0)       # começa onde a outra acaba
+    m.rounds[1].notes.append("REMAKE: a partida foi recriada com o placar aqui")
+    m.lobbies = []
+    assert bans.op_select_windows(m) == [(2, 210.0, 275.0), (3, 510.0, 575.0)]
+    assert [(g.round_no, g.since) for g in bans._new_games(m)] == [(2, 500.0)]
+
+
 def test_observation_round_trip():
     obs = _obs(12.5, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"], tile=3)
     back = BanObs.from_dict(obs.to_dict())
@@ -643,9 +681,10 @@ def test_replay_recomputes_the_bans_from_the_readings(real_obs):
     assert replay(data)[0].bans is None
 
 
-def _windows_read(monkeypatch, found):
+def _windows_read(monkeypatch, found, lobbies=()):
     """Rounds cujas escolhas de operador foram lidas, com ``found(round)`` leituras em cada uma."""
     m = _map(*[(n, 200.0 * n) for n in range(1, 12)])
+    m.lobbies = list(lobbies)
     by_lo = {lo: r for r, lo, _ in bans.op_select_windows(m)}
     read = []
 
@@ -670,6 +709,9 @@ def test_half_without_any_legible_hud_is_given_up_after_three_op_selects(monkeyp
     assert _windows_read(monkeypatch, lambda r: 0) == [4, 5, 6, 10, 11, 12]
     # uma escolha com leituras (mas poucas) zera a contagem
     assert _windows_read(monkeypatch, lambda r: 2 if r == 6 else 0) == [4, 5, 6, 2, 3, 10, 11, 12]
+    # sala recriada no round 5 (lobby aos 850 s): as do jogo novo primeiro (a do 5 pelo banner dele, 6), e
+    # a janela a mais não tira a vez de nenhuma das outras
+    assert _windows_read(monkeypatch, lambda r: 0, [850.0]) == [5, 6, 4, 5, 10, 11, 12]
 
 
 # ---------------------------------------------------------------- recorte dos ícones (bans_icones.npz)
@@ -778,14 +820,17 @@ def test_a_taller_icon_reads_the_bb_ban_squashed_in_the_reduced_hud_area():
     8x8 e dava 0,58, perdendo para os moldes borrados do THATCHER e do BLITZ (THE em 34 de 41
     leituras). Na área reduzida o ícone também é comparado 1 px mais alto (``ICON_TALLER``):
     dá 0,80 e sai BB em todas. Na área normal (a grade) fica só o quadrado, como antes.
-    São os recortes gravados (bans_icones.npz) das 41 leituras da escolha do round 4."""
+    São os recortes gravados (bans_icones.npz) das 41 leituras da escolha do round 4. Isso é com os
+    moldes sem os reais (``_bank``); com os reais do BB, sai BB nas duas áreas."""
     z = np.load(DATA / "bans_sr_12_16_stats_kafe_round4.npz")
     assert len(z["t"]) == 41
 
-    def votes(area):
+    plain = _bank(np.nonzero(~bans.icons().real)[0])
+
+    def votes(area, bank=plain):
         got = Counter()
         for block, meta, t, tile in zip(z["blocos"], z["meta"], z["t"], z["tela"]):
-            obs = bans.reread(block, meta, float(t), int(tile), area=area)
+            obs = bans.reread(block, meta, float(t), int(tile), bank=bank, area=area)
             assert obs is not None                       # as mesmas leituras de antes
             got[obs.best(4, ATK)[0]] += 1
         return got
@@ -793,3 +838,62 @@ def test_a_taller_icon_reads_the_bb_ban_squashed_in_the_reduced_hud_area():
     assert votes(bans.HUD_AREAS[1]) == Counter({"BB": 41})
     normal = votes(bans.HUD_AREAS[0])
     assert normal["BB"] == 0 and normal.most_common(1)[0][0] == "THE"
+    assert [votes(area, bans.icons())["BB"] for area in bans.HUD_AREAS] == [41, 41]
+
+
+# Recortes gravados (bans_icones.npz) de vagas que o programa errava em lives de treino: 15 leituras de
+# cada, espalhadas. (live, mapa, ban): (vaga em CELLS, quantas leituras o certo tem de ganhar no mínimo).
+REAL_ICONS = {"iVloW42xdbE Lair MON": 8, "0EswoJ0mjRs Lair MON": 8, "o5NxQGaqoKg Kafe MON": 12,
+              "o5NxQGaqoKg Kafe CAS": 8, "EJ_LhF0v45Y Kafe CAP": 12, "E-ho3pEeXE4 Chalet CAP": 8,
+              "tHivN0h47M0 Border MUT": 12}
+
+
+@pytest.mark.parametrize("cell", sorted(REAL_ICONS))
+def test_icons_that_the_shrunken_emblem_confuses_need_the_real_templates(cell):
+    """5F 6/3, CAG 6/28 e ZAKKILLA 7/15 (MONTAGNE lido GLAZ), ZAKKILLA 7/15 (CASTLE lido JAGER),
+    Outlast 6/4 e DZ ACAD 7/13 (CAPITÃO lido GLAZ/THERMITE), SSG 6/16 (MUTE lido CASTLE): sem a
+    tela de revelação, o ban saía errado pelos ícones. Com os moldes tirados dos recortes de verdade
+    (a live de cada um testada também com os moldes das outras), sai certo."""
+    z = np.load(DATA / "bans_moldes_reais.npz")
+    name = cell[-3:]
+    side = DEF if name in ("CAS", "MUT") else ATK
+    idx = [i for i, q in enumerate(z["qual"]) if q == cell]
+    assert len(idx) == 15
+    plain = _bank(np.nonzero(~bans.icons().real)[0])
+
+    def votes(bank):
+        return Counter(bans.reread(z["blocos"][i], z["meta"][i], bank=bank).best(int(z["vaga"][i]), side)[0]
+                       for i in idx)
+
+    assert votes(plain).most_common(1)[0][0] != name
+    now = votes(None)
+    assert now.most_common(1)[0][0] == name and now[name] >= REAL_ICONS[cell]
+
+
+def test_the_real_templates_do_not_decide_whether_it_is_the_operator_select(monkeypatch):
+    """A nota do bloco (é a escolha de operador? em que tamanho?) sai dos moldes sem os reais: quatro
+    vagas iguaizinhas a moldes reais (nota 1 neles, bem menos nos emblemas) não fazem uma leitura."""
+    bank = bans.icons()
+    assert bank.real.sum() >= 100 and all(bank.allowed(layout.name)[bank.real].all() for layout in bans.LAYOUTS)
+    layout = bans.LAYOUTS[0]
+    monkeypatch.setattr(bans, "LAYOUTS", (layout,))
+    hud = bans.Hud(1.0, 1.0, 100, 10, 0)
+    size = hud.icon_size(layout)
+    mat = bank.matrix(size)
+    gray = np.zeros((200, 416), np.float32)
+    for row, side in enumerate((ATK, DEF)):
+        plain = np.nonzero(~bank.real & bank.allowed(layout.name) & (bank.sides == side))[0]
+        far = min(np.nonzero(bank.real & (bank.sides == side))[0], key=lambda i: (mat[plain] @ mat[i]).max())
+        icon = bans.cv2.resize(bank.images[far], (size, size), interpolation=bans.cv2.INTER_AREA)
+        for col in (0, 1):
+            x, y = hud.cell(row, col, layout)
+            gray[y:y + size, x:x + size] = icon
+    cells = bans.read_cells(gray, hud, layout=layout)
+    with_real = BanObs.from_cells(0.0, 0, cells).quality(True)
+    plain = BanObs.from_cells(0.0, 0, np.where(bank.real, -1.0, cells)).quality(True)
+    assert with_real > 0.95 and plain < 0.85
+    monkeypatch.setattr(bans, "QUALITY_MIN", (with_real + plain) / 2)
+    assert bans.read_tile(0.0, 0, gray, hud) is None
+    monkeypatch.setattr(bans, "QUALITY_MIN", plain - 0.05)
+    obs = bans.read_tile(0.0, 0, gray, hud)                 # a nota passou: quem diz a sigla são todos
+    assert obs.quality(True) == pytest.approx(with_real, abs=0.01)

@@ -42,6 +42,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import permutations
 from pathlib import Path
 
 import cv2
@@ -151,6 +152,13 @@ FIND_EVERY_S = 2.0
 # (fim do round, placar, fase de ban nos rounds 4, 7 e 10)...
 WINDOW_FROM_S = 10.0
 WINDOW_TO_S = 75.0
+# ... e, na sala recriada no meio do mapa (``_new_games``), a do round em que ela entrou: vem depois do
+# lobby, da carga e do placar posto à mão, longe do banner anterior, e antes do banner do próprio
+# round, que acaba no máximo ~5 min depois dela (45 s de preparação, 3 min de ação e a bomba) e no
+# mínimo os 45 s da preparação. Sem ela, o jogo novo que entra no último round do tempo (o 6 ou o 12)
+# não tinha escolha de operador nenhuma lida (WC 5/22, Clubhouse: os bans mudam de ordem no round 6).
+NEW_GAME_FROM_S = 330.0
+NEW_GAME_TO_S = 50.0
 # Quantas leituras (quadro x tela) concordando bastam para uma vaga; com todas
 # as vagas de um tempo assim, as outras escolhas de operador dele não são lidas.
 SETTLED_VOTES = 8
@@ -211,10 +219,21 @@ class Icons:
     de um tamanho do bloco no fim (``hud_atk_BB_junho.png``) foi feito só com telas
     desse tamanho e só vale nele: fora dele puxava ícones de outros operadores (o de
     BB lia o GRIM do Falcons como BB; o de GLA, o MON da LOS como GLA).
+
+    Os moldes reais (``real_atk_MON_1.png``, ``_2``...; ``sem``: o "sem ban") são médias das vagas de
+    cada operador nos recortes gravados (bans_icones.npz) das lives de treino: em cada tamanho do
+    bloco, até 3 por operador, juntando as lives em que ele sai parecido. Nos ~8 px do HUD o emblema
+    encolhido não é o que se vê na tela (o contorno some, o fundo entra): o MON saía GLA em 1 de cada
+    3 leituras; CLA, CAS e SOL saíam JAG; MUT, CAS ou SOL; AZA, ROO. Um molde real sozinho puxa os
+    vizinhos dele (o de BB e o de GLA, acima); com os de todos os operadores vistos ninguém fica em
+    desvantagem, e aí cada um vale nos dois tamanhos do bloco. Medido nas 70 lives de treino com
+    recortes, cada uma com os moldes tirados só das outras: 98,4% das leituras certas contra 90,5%, e
+    7 vagas de 2.274 erradas pelos ícones sozinhos contra 128. Eles só dizem qual é o operador: se a
+    tela é a escolha de operador, e em que tamanho está o bloco, decidem os outros (``read_tile``).
     Um operador pode ter mais de um molde: vale o que bater melhor."""
 
     def __init__(self, folder: Path = ICONS_DIR):
-        names, sides, images, layouts = [], [], [], []
+        names, sides, images, layouts, real = [], [], [], [], []
         for path in sorted(folder.glob("*.png")):
             stem = path.stem
             image = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_UNCHANGED)
@@ -226,6 +245,9 @@ class Icons:
             elif stem.startswith("hud_"):
                 side, (name, _, only) = stem[4:7], stem[8:].partition("_")
                 only = only or None
+            elif stem.startswith("real_"):
+                side, name = stem[5:8], stem[9:].partition("_")[0]
+                name = NO_BAN if name == "sem" else name
             elif stem[:4] in (ATK + "_", DEF + "_"):
                 side, name = stem[:3], stem[4:]
             else:
@@ -236,10 +258,12 @@ class Icons:
             sides.append(side)
             images.append(_badge_luminance(image))
             layouts.append(only)
+            real.append(stem.startswith("real_"))
         self.names = names
         self.sides = np.array(sides)
         self.images = images
         self.layouts = layouts            # tamanho do bloco em que o molde vale (None: todos)
+        self.real = np.array(real, bool)  # moldes reais: não decidem a nota do bloco (read_tile)
         self._by_size: dict[tuple[int, int], np.ndarray] = {}
         # sigla de cada lado -> índices dos moldes dela
         self.groups: dict[str, dict[str, list[int]]] = {ATK: {}, DEF: {}}
@@ -515,15 +539,17 @@ def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud, bank: Icons | 
     vale o de melhor nota); None se não é a escolha de operador. ``bank``: outros
     moldes (para testar moldes novos nos recortes gravados, ``reread``). ``area``: a área do
     HUD em que a tela foi lida (``tile_gray``); na reduzida, no tamanho que valeu, cada vaga
-    também é comparada com o ícone mais alto (``ICON_TALLER``)."""
+    também é comparada com o ícone mais alto (``ICON_TALLER``). A nota do bloco (é a escolha de
+    operador? em que tamanho?) é a dos moldes sem os reais: com mais moldes qualquer borrão
+    acha um parecido, e ``QUALITY_MIN`` foi medida sem eles."""
     bank = bank or icons()
-    best, best_q, best_layout, best_cells = None, -1.0, None, None
+    best_q, best_layout, best_cells = -1.0, None, None
     for layout in LAYOUTS:
         cells = read_cells(gray, hud, bank, layout=layout)
-        obs = BanObs.from_cells(t, tile_id, cells, bank)
+        obs = BanObs.from_cells(t, tile_id, np.where(bank.real, -1.0, cells), bank)
         q = max(obs.quality(True), obs.quality(False))
         if q > best_q:
-            best, best_q, best_layout, best_cells = obs, q, layout, cells
+            best_q, best_layout, best_cells = q, layout, cells
     if best_q < QUALITY_MIN:
         return None
     for taller in (ICON_TALLER if tuple(area) != HUD_AREAS[0] else ()):
@@ -661,7 +687,7 @@ def empty_bans() -> MapBans:
 
 def op_select_windows(match) -> list[tuple[int, float, float]]:
     """(round, início, fim) da escolha de operador dos rounds 2 a 12 deste mapa,
-    contada do banner do round anterior."""
+    contada do banner do round anterior; no fim, as das salas recriadas (``NEW_GAME_FROM_S``)."""
     out = []
     rounds = match.rounds
     for i, ev in enumerate(rounds):
@@ -676,6 +702,26 @@ def op_select_windows(match) -> list[tuple[int, float, float]]:
             hi = min(hi, later[0])
         if hi > lo:
             out.append((nxt, lo, hi))
+    banners = [t for t, _ in _banners(match)]
+    for game in _new_games(match):
+        if game.since < game.banner:                # só com o lobby no vídeo: antes dele a tela é do jogo de antes
+            before = max(t for t in banners if t < game.banner)
+            lo = max(before + WINDOW_TO_S, game.since, game.banner - NEW_GAME_FROM_S)
+            if game.banner - NEW_GAME_TO_S > lo:
+                out.append((game.round_no, lo, game.banner - NEW_GAME_TO_S))
+    return out
+
+
+def reading_order(match) -> dict[int, list[tuple[int, float, float]]]:
+    """Tempo -> as escolhas de operador na ordem de leitura (``PRIORITY``); com a sala recriada no meio do
+    tempo, primeiro as do jogo novo, que são as que valem (``_assign``): as de antes bastavam para
+    parar de ler, e a ordem nova dos bans ficava sem ser vista."""
+    windows = op_select_windows(match)
+    out = {}
+    for half in (1, 2):
+        out[half] = [w for r in PRIORITY[half] for w in windows if w[0] == r]
+        since = max((g.since for g in _new_games(match) if g.half == half), default=-1e18)
+        out[half].sort(key=lambda w: w[1] < since)
     return out
 
 
@@ -686,7 +732,12 @@ def _assign(match, observations: list[BanObs]) -> dict[int, list[tuple[int, BanO
     jogo novo fez os bans dele de novo, e o gabarito anota os dele: valem só as
     escolhas de operador depois do banner do 1º round que conta do jogo novo, se elas
     têm leituras (M80 6/15, Fortress: antes do remake deles BAN e KAI, no jogo novo
-    KAI e BAN)."""
+    KAI e BAN).
+
+    Recriada seguindo a numeração (sala nova com o placar de antes), os bans são postos na sala
+    à mão: os mesmos operadores, mas nem sempre na mesma ordem, e o HUD (e o gabarito) mostram
+    a do jogo novo. Do último jogo novo de cada tempo em diante (``_new_games``) valem só as
+    leituras dele, se são bastantes (``SETTLED_VOTES``)."""
     by_half: dict[int, list[tuple[int, BanObs]]] = {1: [], 2: []}
     for round_no, lo, hi in op_select_windows(match):
         for obs in observations:
@@ -698,6 +749,10 @@ def _assign(match, observations: list[BanObs]) -> dict[int, list[tuple[int, BanO
         after = [(r, obs) for r, obs in by_half[remade] if obs.t >= new_game]
         if after:
             by_half[remade] = after
+    for game in _new_games(match):
+        after = [(r, obs) for r, obs in by_half[game.half] if obs.t >= game.since]
+        if len(after) >= SETTLED_VOTES:
+            by_half[game.half] = after          # na ordem do vídeo: fica o último jogo novo
     return by_half
 
 
@@ -822,6 +877,7 @@ def reveal_phase(match, t: float, not_before: float = -1e18) -> int | None:
 
 
 _GAME_ROUND = re.compile(r"depois do remake \(no jogo(?: novo)?: round (\d+)\)")
+_IN_NEW_GAME = re.compile(r"\(no jogo(?: novo)?: round (\d+)\)")
 
 
 def _remakes(match) -> list:
@@ -854,16 +910,69 @@ def remake_half(match) -> int | None:
 
 def _remake_gaps(match) -> list[tuple[float, float]]:
     """Trechos em que a revelação não conta num remake que segue a numeração da
-    partida: do banner anterior ao do round refeito (saída para o lobby e a fase de
-    ban do começo do jogo novo, que não dá para pôr numa fase da partida)."""
+    partida: do lobby (sem ele, do banner anterior) ao banner do round refeito (a fase de
+    ban do começo do jogo novo, que não dá para pôr numa fase da partida). A que vem antes
+    do lobby ainda é do jogo de antes e conta (Packer 5/24, Labs: ACE | CLASH 32 s depois do
+    round 3, e o lobby 1:40 depois dele)."""
     banners = _banners(match)
     gaps = []
     for ev in _remakes(match):
         if _renumbered(ev):
             continue
         before = [bt for bt, _ in banners if bt < ev.t_start]
-        gaps.append((before[-1] if before else -1e18, ev.t_start))
+        gaps.append((_old_game_end(match, ev, before[-1] if before else -1e18), ev.t_start))
     return gaps
+
+
+@dataclass(frozen=True)
+class NewGame:
+    """A sala recriada no meio do mapa: o tempo (1 ou 2) e o round em que o jogo novo entrou, o banner
+    desse round, desde que segundo as telas são dele (o lobby; sem ele no vídeo, o banner) e se ela
+    recomeçou do round 1 (``fresh``: a fase de ban de novo na tela) ou abriu com o placar de antes."""
+
+    half: int
+    round_no: int
+    banner: float
+    since: float
+    fresh: bool
+
+
+def _old_game_end(match, ev, lo: float) -> float:
+    """Até quando as telas depois do banner em ``lo`` ainda são do jogo de antes do remake ``ev``: a 1ª
+    vez que o lobby aparece entre os dois banners (sem ele no vídeo, ``lo``).
+
+    Só na sala que abre com o placar de antes. A que recomeça do round 1 dela (ou no 7 da partida)
+    refaz a fase de ban na tela, e a de antes já não diz nada dos bans dela (DZ ACAD 7/13, Fortress:
+    TACHANKA revelado antes do lobby do round 7, WARDEN no jogo novo)."""
+    if lo < 0 or ev.round_no in (1, 7) or _first_game_round(match, ev, lo) == 1:
+        return lo
+    return min((t for t in match.lobbies or [] if lo < t < ev.t_start), default=lo)
+
+
+def _first_game_round(match, ev, lo: float) -> int:
+    """Número, no jogo novo, do 1º round jogado nele depois de ``lo`` (o do remake ``ev`` ou um refeito antes)."""
+    numbers = [int(m.group(1)) for e in [ev, *match.discarded] if lo < e.t_start <= ev.t_start
+               for m in map(_IN_NEW_GAME.search, e.notes) if m]
+    return min(numbers, default=ev.round_no)
+
+
+def _new_games(match) -> list[NewGame]:
+    """Cada vez que a sala foi recriada no meio do mapa, na ordem do vídeo.
+
+    Pelo aviso de remake do round (o round que recomeçou, ou a numeração que voltou) ou só pelo
+    lobby entre os banners de dois rounds seguidos: a queda logo depois de um round não refaz
+    round nenhum, e a montagem não tem o que avisar (WC 5/22, Clubhouse: lobby 1:56 depois do
+    round 5, e o jogo novo abre em 2-3)."""
+    banners = _banners(match)
+    remade = {(ev.t_start, ev.round_no): ev for ev in _remakes(match) if not ev.placeholder}
+    out = []
+    for (prev, _), (t, n) in zip(banners, banners[1:]):
+        lobby = min((x for x in match.lobbies or [] if prev < x < t), default=None)
+        ev = remade.get((t, n))
+        if lobby is not None or ev is not None:
+            fresh = n in (1, 7) or (ev is not None and _first_game_round(match, ev, prev) == 1)
+            out.append(NewGame(half_of(n), n, t, t if lobby is None else lobby, fresh))
+    return out
 
 
 _NEW_GAME_ROUND = re.compile(r"\(no jogo novo: round \d+\)")
@@ -882,8 +991,11 @@ def _new_game_start(match, ev, lo: float) -> float:
 
 
 def _new_game_phases(match, reveals: list) -> list[tuple[int, float, float, bool]]:
-    """Remakes com outra numeração: (tempo recriado, banner antes do remake, 1º banner
-    do jogo novo, a fase de ban do jogo novo apareceu na tela?)."""
+    """Remakes com outra numeração: (tempo recriado, fim do jogo de antes, 1º banner do
+    jogo novo, a fase de ban do jogo novo apareceu na tela?). O jogo de antes acaba no lobby;
+    sem ele no vídeo, no banner antes do remake. A revelação entre esse banner e o lobby é
+    dele, não do jogo novo (SSG 5/26, Lair: SOLID SNAKE | MIRA, do round 10, 45 s depois do
+    round 9, e o lobby 3:26 depois)."""
     banners = _banners(match)
     out = []
     for ev in _remakes(match):
@@ -892,6 +1004,7 @@ def _new_game_phases(match, reveals: list) -> list[tuple[int, float, float, bool
         before = [bt for bt, _ in banners if bt < ev.t_start]
         lo = before[-1] if before else -1e18
         start = _new_game_start(match, ev, lo)
+        lo = _old_game_end(match, ev, lo)
         items = [r for r in reveals if lo < r.t < start]
         stuck = stuck_reveals(items)
         reads = Counter((r.ours, r.theirs) for r in items if (r.ours, r.theirs) not in stuck)
@@ -951,39 +1064,103 @@ def _phase_reveals(match, reveals: list, not_before: float) -> dict[int, list]:
     return {phase: items for phase, items in by_phase.items() if items}
 
 
-def _revealed(match, reveals: list, not_before: float) -> tuple[dict, dict, dict]:
+def _phase_names(items: list, row: int, phase: int) -> list[tuple[tuple, int]]:
+    """[((sigla, lado), leituras), ...] revelados numa fase para uma fileira, na ordem do vídeo: um por
+    vaga da fase, os mais lidos, com pelo menos ``reveal.MIN_READS`` leituras."""
+    reads: Counter = Counter()
+    first: dict = {}
+    for r in sorted(items, key=lambda r: r.t):
+        key = (r.ours, r.ours_side) if row == 0 else (r.theirs, r.theirs_side)
+        reads[key] += 1
+        first.setdefault(key, r.t)
+    names = [k for k, n in reads.most_common(len(PHASE_COLS[phase])) if n >= REVEAL_MIN_READS]
+    return [(k, reads[k]) for k in sorted(names, key=lambda k: first[k])]
+
+
+def _counted_phases(match, reveals: list, not_before: float) -> dict[int, list]:
+    """As leituras da revelação de cada fase que contam, com os remakes deste mapa."""
+    new_games = _new_game_phases(match, reveals)
+    return {phase: [r for r in items if _reveal_counts(match, r.t, phase, new_games)]
+            for phase, items in _phase_reveals(match, reveals, not_before).items()}
+
+
+def _typed_bans(match, reveals: list, not_before: float) -> dict[int, tuple[NewGame, dict[int, list]]]:
+    """Tempo -> (jogo novo, fase -> leituras da revelação de antes dele), nos tempos em que os bans
+    foram postos à mão na sala nova.
+
+    Recriada a sala no meio do tempo, o jogo novo ou refaz a fase de ban (e a revelação dela
+    aparece entre o lobby e o 1º banner dele) ou já começa com os bans que a sala pôs à mão: os
+    mesmos operadores que o jogo de antes revelou, em qualquer ordem, até de uma fase para outra
+    (SSG 5/26, Lair: round 7 DEIMOS e CAPITAO, round 10 SNAKE; no jogo novo DEI, SNA, CAP). Nesse
+    caso a revelação diz quais são e o HUD do jogo novo diz a vaga de cada um (``_place_typed``)."""
+    out = {}
+    banners = [t for t, _ in _banners(match)]
+    for game in _new_games(match):                  # fica o último jogo novo de cada tempo
+        out.pop(game.half, None)
+        if game.fresh:
+            continue
+        before = max((t for t in banners if t < game.banner), default=-1e18)
+        lo = game.since if game.since < game.banner else before
+        items = [r for r in reveals if lo < r.t < game.banner]
+        stuck = stuck_reveals(items)
+        reads = Counter((r.ours, r.theirs) for r in items if (r.ours, r.theirs) not in stuck)
+        if any(n >= REVEAL_MIN_READS for n in reads.values()):
+            continue                                # a fase de ban do jogo novo apareceu
+        phases = {phase: [r for r in kept if r.t < game.since]
+                  for phase, kept in _counted_phases(match, reveals, not_before).items()
+                  if half_of(phase) == game.half}
+        phases = {phase: kept for phase, kept in phases.items() if kept}
+        if phases:
+            out[game.half] = (game, phases)
+    return out
+
+
+def _place_typed(votes: list[_Votes], names: list[tuple[str, int, int]], free: list[int]) -> dict[int, tuple[str, int]]:
+    """Coluna -> (sigla, leituras) dos bans postos à mão numa fileira (``votes``: as 3 vagas dela).
+
+    ``names``: (sigla, leituras da revelação, coluna no jogo de antes); ``free``: as vagas em que
+    elas podem estar. Vale a arrumação que explica mais leituras do HUD: as da sigla revelada na
+    vaga em que ela fica e, nas outras vagas, as da sigla mais lida (que não seja uma das
+    reveladas). Empatada, a do jogo de antes."""
+    names = names[:len(free)]
+    known = {name for name, _, _ in names}
+    other = [max((n for name, n in v.count.items() if name not in known), default=0) for v in votes]
+
+    def value(cols):
+        return (sum(votes[c].count[name] for c, (name, _, _) in zip(cols, names))
+                + sum(n for c, n in enumerate(other) if c not in cols),
+                sum(c == col for c, (_, _, col) in zip(cols, names)),
+                sum(votes[c].score[name] for c, (name, _, _) in zip(cols, names)))
+
+    best = max(permutations(free, len(names)), key=value)
+    return {c: (name, reads) for c, (name, reads, _) in zip(best, names)}
+
+
+def _revealed(match, reveals: list, not_before: float, typed: dict | None = None) -> tuple[dict, dict, dict]:
     """Da tela de revelação, para um mapa: (tempo -> (fileira, coluna) -> {(sigla, lado):
     leituras}, tempo -> {fileira de cima bane atacantes?: peso}, fase -> leituras).
+    ``typed``: os tempos com bans postos à mão (``_typed_bans``), em que a fase de antes do jogo
+    novo não diz a vaga (só os lados).
 
     Só valem nomes lidos pelo menos ``reveal.MIN_READS`` vezes, e não as telas paradas
     (``stuck_reveals``). Nas fases de 2 bans
     (rounds 1 e 7) os dois nomes revelados valem nas duas vagas: a ordem é a dos
     ícones e, se eles não mostram, a das revelações (o 1º revelado na 1ª vaga)."""
-    phases = _phase_reveals(match, reveals, not_before)
-    new_games = _new_game_phases(match, reveals)
-    by_phase = {phase: [r for r in items if _reveal_counts(match, r.t, phase, new_games)]
-                for phase, items in phases.items()}
+    by_phase = _counted_phases(match, reveals, not_before)
     cells: dict[int, dict] = {1: defaultdict(Counter), 2: defaultdict(Counter)}
     sides: dict[int, dict] = {1: {True: 0.0, False: 0.0}, 2: {True: 0.0, False: 0.0}}
     for phase, items in by_phase.items():
         half = half_of(phase)
         cols = PHASE_COLS[phase]
         for row in (0, 1):
-            reads: Counter = Counter()
-            first: dict = {}
-            for r in sorted(items, key=lambda r: r.t):
-                key = (r.ours, r.ours_side) if row == 0 else (r.theirs, r.theirs_side)
-                reads[key] += 1
-                first.setdefault(key, r.t)
-            names = [k for k, n in reads.most_common(len(cols)) if n >= REVEAL_MIN_READS]
-            names.sort(key=lambda k: first[k])
-            for k, key in enumerate(names):
-                for c, col in enumerate(cols):
-                    cells[half][(row, col)][key] += reads[key] + (REVEAL_ORDER_BONUS if c == k else 0.0)
+            for k, (key, reads) in enumerate(_phase_names(items, row, phase)):
+                if phase not in (typed or {}).get(half, (None, {}))[1]:
+                    for c, col in enumerate(cols):
+                        cells[half][(row, col)][key] += reads + (REVEAL_ORDER_BONUS if c == k else 0.0)
                 name, side = key
                 if side is not None:
                     # nossa fileira (0) com um atacante = fileira de cima bane atacantes
-                    sides[half][(side == ATK) == (row == 0)] += REVEAL_SIDE_WEIGHT * reads[key]
+                    sides[half][(side == ATK) == (row == 0)] += REVEAL_SIDE_WEIGHT * reads
     return cells, sides, {phase: len(items) for phase, items in by_phase.items()}
 
 
@@ -1010,7 +1187,10 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
     leituras gravadas). ``reveals``: telas de revelação lidas (``reveal.Reveal``), que
     pesam muito mais que os ícones; ``not_before``: o fim do mapa anterior."""
     by_half = _assign(match, observations)
-    revealed, reveal_sides, _ = _revealed(match, reveals or [], not_before)
+    # bans postos à mão na sala nova: só com o HUD do jogo novo lido (as leituras que ficaram são dele)
+    typed = {half: (game, phases) for half, (game, phases) in _typed_bans(match, reveals or [], not_before).items()
+             if by_half[half] and all(obs.t >= game.since for _, obs in by_half[half])}
+    revealed, reveal_sides, _ = _revealed(match, reveals or [], not_before, typed)
     ev1, ev2 = _side_evidence(by_half[1]), _side_evidence(by_half[2])
     # fileira de cima com atacantes no 1º tempo = nós defendemos (e banimos atacantes)
     score_def_first = ev1[True] + ev2[False] + reveal_sides[1][True] + reveal_sides[2][False]
@@ -1024,6 +1204,19 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
         cell_votes = _cell_votes(by_half[half], half, top_atk, revealed[half])
         for row in (0, 1):
             idx = [CELLS.index((row, col)) for col in range(3)]
+            if half in typed:
+                game, phases = typed[half]
+                side = ATK if (row == 0) == top_atk else DEF
+                known = [(name, reads, PHASE_COLS[phase][k], name_side) for phase, items in sorted(phases.items())
+                         for k, ((name, name_side), reads) in enumerate(_phase_names(items, row, phase))]
+                cols = range(3 if game.round_no >= FULL_ROUNDS[half][0] else 2)      # o 3º ban já tinha sido feito?
+                free = [c for c in cols if not cell_votes[idx[c]].reveal]
+                placed = _place_typed([cell_votes[i] for i in idx], [n[:3] for n in known if n[3] == side], free)
+                no_ban = max((reads for name, reads, _, _ in known if name == NO_BAN), default=0)
+                for c in free:
+                    name, reads = placed.get(c, (NO_BAN, no_ban))
+                    if reads:
+                        cell_votes[idx[c]].reveal[name] += reads
             picks = _pick_row([cell_votes[i].ranking() for i in idx])
             for (name, _), i in zip(picks, idx):
                 cell = cell_votes[i]
@@ -1095,22 +1288,21 @@ class BanSearch:
         return self.observations
 
     def _map(self, match) -> None:
-        windows = {r: (lo, hi) for r, lo, hi in op_select_windows(match)}
-        for half in (1, 2):
+        for half, windows in reading_order(match).items():
             empty = looked = 0
-            for r in PRIORITY[half]:
-                if r not in windows:
-                    continue
+            # a janela a mais de cada sala recriada (o round dela aparece duas vezes) não conta para desistir
+            give_up = EMPTY_STOP + len(windows) - len({r for r, _, _ in windows})
+            for r, lo, hi in windows:
                 before = len(self.observations)
-                look = self._window(*windows[r], photo=looked < SHOTS_PER_HALF)
+                look = self._window(lo, hi, photo=looked < SHOTS_PER_HALF)
                 looked += 1
                 look.reads = len(self.observations) - before
-                match.ban_log.append(look.text(match.number, r, *windows[r]))
+                match.ban_log.append(look.text(match.number, r, lo, hi))
                 match.ban_shots += look.photos(match.number, r)
                 if settled(match, self.observations, half):
                     break
                 empty = empty + 1 if look.reads == 0 else 0
-                if empty >= EMPTY_STOP:
+                if empty >= give_up:
                     break
 
     def _window(self, lo: float, hi: float, *, photo: bool = False) -> _Look:

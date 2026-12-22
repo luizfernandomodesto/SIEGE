@@ -437,9 +437,69 @@ def test_the_new_game_ban_phase_ends_at_its_first_banner_even_a_redone_round():
     assert chalet.name == "Chalet" and bans.remake_half(chalet) == 2
     assert [d.round_no for d in chalet.discarded if d.t_start == 2324.0] == [3]
     assert [(lo, start, seen) for _, lo, start, seen in bans._new_game_phases(chalet, reveals)] == [
-        (1727.5, 2324.0, False)]
+        (1772.5, 2324.0, False)]          # do lobby em diante (o banner do round 8 foi às 28:47)
     values = chalet.bans.sheet_values()
     assert values[:4] + values[5:] == "THO ELA DEN DOK YIN MON SNA DEI THO CAS CLA".split()
+
+
+@pytest.mark.parametrize("name, map_name, before, after", [
+    ("packer_5_24", "Nighthaven Labs", "KAI MIR BAN YIN SNA GRIM GRIM NOM ACE BAN KAI CLA",
+     "KAI MIR BAN YIN SNA GRIM GRIM NOM ACE KAI BAN CLA"),
+    ("ssg_5_21", "Border", "AZA MIR SOL SNA DEI BLI GLA YIN SNA AZA MIR SMO",
+     "AZA MIR SOL SNA DEI BLI YIN GLA SNA MIR AZA SMO"),
+    ("ssg_5_26", "Chalet", "AZA THO SMO SNA DEI BLI SNA GRIM LIO AZA THO ELA",
+     "AZA THO SMO SNA DEI BLI GRIM SNA LIO AZA THO ELA"),
+])
+def test_in_a_recreated_room_the_ban_order_is_the_new_games(name, map_name, before, after):
+    """Packer 5/24 Labs (remake no round 4), SSG 5/21 Border (no 2) e SSG 5/26 Chalet (no 5): a sala
+    foi recriada com o placar de antes e os bans postos à mão, os mesmos operadores em outra ordem. O
+    HUD do jogo novo (e o gabarito do analista) mostram a ordem nova; as leituras de antes do remake,
+    que são mais, davam a velha. Só com as leituras de antes, a decisão continua a de antes."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / f"{name}.json.gz")
+    match = next(m for m in readings.replay(data) if m.name == map_name)
+    assert " ".join(match.bans.sheet_values()) == after
+    [game] = [g for g in bans._new_games(match) if g.half == 1]
+    assert game.round_no in (2, 4, 5) and not game.fresh and bans.remake_half(match) != 1
+    end = next(t for t, n in bans._banners(match) if n == 6)
+    old = [o for o in data["bans"] if not game.since <= o["t"] <= end]
+    again = next(m for m in readings.replay(dict(data, bans=old)) if m.name == map_name)
+    assert " ".join(again.bans.sheet_values()) == before
+
+
+def test_bans_typed_in_a_recreated_room_can_swap_phases():
+    """SSG 5/26, Lair: antes da queda a revelação do round 7 deu DEIMOS e CAPITÃO e a do round 10,
+    SOLID SNAKE (45 s depois do round 9, e o lobby só 3:26 depois: ela é do jogo de antes, não a fase
+    de ban do novo). Na sala nova os bans foram postos à mão: DEI, SNA, CAP. O HUD de lá mostra a
+    vaga de cada um, mas lia o CAPITÃO como DOKKAEBI; a revelação diz quem são os três."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "ssg_5_26.json.gz")
+    lair = readings.replay(data)[1]
+    assert lair.name == "Lair" and bans.remake_half(lair) == 2
+    assert lair.bans.by_side()["nosso_atk"] == ["DEI", "SNA", "CAP"]
+    assert lair.bans.by_side()["deles_def"] == ["MIR", "BAN", "KAI"]
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    assert [seen for *_, seen in bans._new_game_phases(lair, reveals)] == [False]
+    game, phases = bans._typed_bans(lair, reveals, -1e18)[2]
+    assert game.round_no == 10 and set(phases) == {7, 10}
+
+
+def test_a_lobby_between_two_rounds_is_a_recreated_room_even_without_a_redone_round():
+    """WC 5/22, Clubhouse: a sala caiu logo depois do round 5 (lobby 1:56 depois do banner) e o jogo novo
+    abriu em 2-3 com o round 6: nenhum round refeito, nenhum aviso de remake. A escolha de operador do
+    round 6 fica longe do banner do 5 e não era lida (o gabarito tem os mesmos bans em outra ordem):
+    agora a janela dela, contada do banner do round 6, é a primeira a ser lida no 1º tempo."""
+    from r6rounds import readings
+
+    club = readings.replay(readings.load(DATA / "bans_reais" / "wc_5_22.json.gz"))[0]
+    assert club.name == "Clubhouse"
+    game = bans._new_games(club)[-1]
+    assert (game.half, game.round_no, int(game.since), int(game.banner), game.fresh) == (1, 6, 1883, 2180, False)
+    assert not any(note.startswith("REMAKE") for ev in club.rounds if ev.round_no == 6 for note in ev.notes)
+    lo, hi = game.since, game.banner - bans.NEW_GAME_TO_S
+    assert bans.reading_order(club)[1][0] == (6, lo, hi)
 
 
 def test_a_stuck_reveal_screen_does_not_count():
