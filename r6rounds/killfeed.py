@@ -2019,9 +2019,11 @@ def _net_alone(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, str
         # e, com todas nascidas acima da fileira de baixo, sem o mesmo rótulo nos REBORN_WINDOW_S antes: é a linha velha
         # achada de novo (SSG 5/21 Labs round 9: "GMZ.100T -> ..." de 1989,5 achada de novo 4 s depois nas telas 5 e 8,
         # fileira 1, virava outra kill; a kill do Atom de 7616 no Kafe round 1 nasce na fileira 1 das telas 6 e 7)
-        old = (all(o.obs[0].pos >= 1 for o in same + [ln])
-               and any(keys[m] == keys[n] and ln.birth - REBORN_WINDOW_S <= lines_[m].birth < ln.birth - LINE_GAP_S
-                       for m in idx[bisect_left(births, ln.birth - REBORN_WINDOW_S):bisect_left(births, ln.birth)]))
+        # (não é a velha se a tela de uma delas já tinha mostrado a velha por uma vida inteira: ``_another``)
+        olds = [lines_[m] for m in idx[bisect_left(births, ln.birth - REBORN_WINDOW_S):bisect_left(births, ln.birth)]
+                if keys[m] == keys[n] and lines_[m].birth < ln.birth - LINE_GAP_S]
+        old = (bool(olds) and all(o.obs[0].pos >= 1 for o in same + [ln])
+               and not any(_another(o, m) for o in same + [ln] for m in olds))
         if not same or old or _silent(lines_, idx, births, ln):
             labs[n] = base
 
@@ -2154,9 +2156,22 @@ def _refound(ln: Line, before: list[Line]) -> bool:
         ts = [o.t for o in m.obs]
         if ts[0] < t0 < ts[-1] and all(abs(t - t0) > 0.01 for t in ts):
             return True
-        if m.seen == len(m.obs) and 0 < t0 - ts[-1] <= 1 / FPS + 0.01 and p0 >= 1:
+        if m.seen == len(m.obs) and 0 < t0 - ts[-1] <= 1 / FPS + 0.01 and p0 >= 1 and not _another(ln, m):
             return True
     return False
+
+
+ANOTHER_LIFE = 10       # quadros de uma linha que viveu inteira (11, 5,5 s; 10 com o quadro da entrada perdido)
+
+
+def _another(ln: Line, m: Line) -> bool:
+    """``ln``, nascida depois de ``m`` na mesma tela, é outra linha do feed: as duas viveram inteiras, uma depois da outra
+    (ANOTHER_LIFE quadros cada uma, nenhuma emendada). SSG 6/16 pt 2 Bank round 7: "SpiriTz.100T -> Gilty.SSG" viveu a
+    vida inteira e "SpiriTz.100T -> Reid.SSG" entrou no quadro em que ela sumiu, já subida pela morte dele, logo em
+    seguida. A soma das duas não basta: a velha empurrada no fim da vida (SCARZ 5/27 Lair round 12, 10 e 4 quadros) e a
+    da tela que trava (DZ Acad 6/11 Bank round 10, tela 16, 8 e 9) são a mesma kill."""
+    return (m.tile == ln.tile and m.birth < ln.birth and ln.birth >= _last_seen(m) - LINE_GAP_S
+            and all(ANOTHER_LIFE <= o.seen <= REBORN_LIFE for o in (m, ln)))
 
 
 def _alt_view(ln: Line) -> Line:
@@ -3089,6 +3104,9 @@ def _double(g, who: str, by_tile: dict[int, list[Line]] | None, keyof: dict) -> 
             return False
         c = [o for o in lns if t_lo <= o.birth <= t_hi and ok(o) and not _pushed(o, lns, t_lo)
              and not _found_again(o, earlier)]
+        # (a linha que pisca atrás de um aviso do jogo, achada de novo nos quadros em que o rastreio a perdeu, é a mesma:
+        # Tryout 5/5 Border round 9, a kill do Kason atrás do "DROPPED THE DEFUSER" nas telas 1 e 3)
+        c = [o for o in c if not _refound(o, c)]
         if any(b.birth - a.birth >= DOUBLE_GAP_S and b.birth <= _last_seen(a) for a in c for b in c):
             shows += 1
     return shows >= 2

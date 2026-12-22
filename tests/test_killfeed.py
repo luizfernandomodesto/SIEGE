@@ -1878,6 +1878,53 @@ def test_the_older_kill_pushed_up_is_not_a_second_kill():
     assert [c for _, _, c in kills(old + new + below)] == [1, 2]
 
 
+def test_a_line_that_blinks_behind_a_game_message_is_not_a_second_kill():
+    """Tryout 5/5 Border round 9: a kill do Kason atrás do "DROPPED THE DEFUSER" some e volta nas telas 1 e 3; o
+    rastreio abre outra linha nos quadros que faltam na primeira, e a kill contava 2 (6 kills no round)."""
+    def kills(lines):
+        return [(e.who, e.count) for e in KF.events(lines, owners={}, grid=True) if e.kind == "kill"]
+
+    def shown():                                   # a tela 2 mostra a linha um quadro depois
+        return [_line(tile, 100.0 + 0.5 * (tile == 2), killer="Kason", n=11) for tile in range(3)]
+
+    whole = shown()
+    blink = [_net(_line(tile, 101.0, n=2), killer="Kason") for tile in (0, 1)]
+    for ln in whole[:2]:
+        ln.obs = [o for o in ln.obs if o.t not in (101.0, 101.5)]
+        ln.seen = len(ln.obs)
+    assert kills(whole + blink) == [("Kason", 1)]
+    # as duas vistas nos mesmos quadros são duas linhas do feed: 2 kills
+    assert kills(shown() + blink) == [("Kason", 2)]
+
+
+def _pushed_by_a_death(old_n, at):
+    """O Spiritz mata em 95,0 (a linha dura ``old_n`` quadros); a linha dele que nasce em ``at`` já na fileira 1, só a
+    rede lê, com a morte dele logo embaixo."""
+    out = []
+    for tile in range(3):
+        ln = _net(_line(tile, at, n=11), killer="Spiritz", k=0.95)
+        ln.obs = [KF.Obs(o.t, 1, o.names, o.you) for o in ln.obs]
+        alt = _line(tile, at, killer="Spiritz", n=11)
+        ln.alt, ln.alt_net = [KF.Obs(o.t, 1, o.names, o.you) for o in alt.obs], True
+        out += [_line(tile, 95.0, killer="Spiritz", n=old_n), ln, _line(tile, at + 0.5, victim="Spiritz", n=11)]
+    return [(e.t, e.kind) for e in KF.events(out, owners={}, grid=True) if not e.reborn and not e.needed_only]
+
+
+def test_the_line_born_when_the_other_ended_its_life_is_another_kill():
+    """SSG 6/16 pt 2 Bank round 7: "SpiriTz.100T -> Gilty.SSG" viveu a vida inteira e, no quadro em que ela sumiu,
+    "SpiriTz.100T -> Reid.SSG" entrou, já subida pela morte dele. Cada uma viveu inteira: são duas kills, e não a
+    velha achada de novo."""
+    assert _pushed_by_a_death(11, 100.5) == [(95.0, "kill"), (100.5, "kill"), (101.0, "morte")]
+    # a velha que sumiu cedo, achada de novo no quadro seguinte: a mesma kill
+    old, again = _line(0, 95.0, killer="Spiritz", n=4), _line(0, 97.0, killer="Spiritz", n=6)
+    again.obs = [KF.Obs(o.t, 1, o.names, o.you) for o in again.obs]
+    assert KF._refound(again, [old]) and not KF._another(again, old)
+    # a velha empurrada no fim da vida (SCARZ 5/27 Lair round 12) e a da tela que trava (DZ Acad 6/11 Bank round 10)
+    for old_n, new_n in ((10, 4), (8, 9)):
+        old = _line(0, 95.0, killer="Spiritz", n=old_n)
+        assert not KF._another(_line(0, 95.0 + old_n / 2, killer="Spiritz", n=new_n), old)
+
+
 def test_the_friendly_fire_side_is_read_on_the_line_with_most_tiles():
     """O lado pela cor da kill (``_event_sides``) vem da linha física do evento com mais linhas dele, não da 1ª:
     no CAG 11/4 Villa round 12, a kill do Spiritz (5 telas, lado +1) tinha numa tela a morte do Hotancold de 1,5 s
