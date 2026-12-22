@@ -377,7 +377,7 @@ REBORN_LIFE = 13
 # (``_lagged``). Uma 2ª kill de verdade do mesmo jogador entra no feed de todas as telas, e as que já mostravam a
 # 1ª têm as duas linhas.
 LAG_MAX_S = 4.0
-# As telas com a morte que tiram do 1º duelo a mesma morte vista antes por uma tela adiantada (``RoundKills._seen_ahead``)
+# As telas com a morte que tiram do 1º duelo a mesma morte vista antes por uma tela adiantada (``RoundKills._before_ahead``)
 AHEAD_TILES = 3
 # Kill lida numa tela só, sem nota nítida (SINGLE_KILLER), que outra tela de outro perfil de moldes
 # (``tile_profiles``: os moldes de um perfil erram igual em todas as telas dele) também mostra na mesma
@@ -2312,6 +2312,15 @@ def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
     return None if wa == wb else wa > wb
 
 
+def _oldest(evs: list[FeedEvent]) -> FeedEvent:
+    """O primeiro de ``evs`` (já na ordem da hora); entre os que nascem quase juntos (``GROUP_GAP_S``), a ordem nas
+    telas que mostram os dois (``_came_first``)."""
+    near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
+    return next((a for i, a in enumerate(near)
+                 if all(_came_first(a, b) is not False if j > i else _came_first(a, b) is True
+                        for j, b in enumerate(near) if j != i)), evs[0])
+
+
 def _tile_order(a: FeedEvent, b: FeedEvent, tile: int) -> int:
     """Na ``tile``, 1 se a linha de ``a`` é mais velha que a de ``b``, -1 se é mais nova, 0 se não dá para saber.
 
@@ -3346,9 +3355,9 @@ class RoundKills:
         telas (Kason.SSG, Hotancold.M80, o Kason.100T borrado de junho). Se uma delas mais cedo ficou de fora (a cor
         não confirmou), o primeiro duelo fica o de antes: a linha mais cedo pode ser a 1ª de verdade.
 
-        A morte vista antes por uma tela adiantada (``_seen_ahead``) entra na hora das outras telas (0.17.49)."""
-        evs = sorted((e for e in self.events + self.order_only if self._opens(e) and not self._seen_ahead(e)),
-                     key=lambda e: (e.t, e.kind, e.who))
+        A morte que uma tela adiantada mostra antes das outras dá lugar à linha que as outras têm em cima dela
+        (``_before_ahead``, 0.17.49)."""
+        evs = sorted((e for e in self.events + self.order_only if self._opens(e)), key=lambda e: (e.t, e.kind, e.who))
         if evs and _by_color(evs[0]) and any(_by_color(e) and not self._opens(e) and e.t < evs[0].t
                                               for e in self.events):
             evs = [e for e in evs if not _by_color(e)]
@@ -3356,10 +3365,9 @@ class RoundKills:
             return None
         if any(not e.short for e in evs):
             evs = [e for e in evs if not e.short]
-        near = [e for e in evs if e.t - evs[0].t <= GROUP_GAP_S]
-        return next((a for i, a in enumerate(near)
-                     if all(_came_first(a, b) is not False if j > i else _came_first(a, b) is True
-                            for j, b in enumerate(near) if j != i)), evs[0])
+        first = _oldest(evs)
+        before = self._before_ahead(first, evs)
+        return _oldest(before) if before else first
 
     def _opens(self, e: FeedEvent) -> bool:
         """``e`` pode ser o primeiro duelo (``first_event``)? A kill da CONTA-F só com a linha física na cor de kill
@@ -3376,15 +3384,20 @@ class RoundKills:
                                 for w, t in self.icon_seen))
         return not e.filled or (e.side is not None and e.side >= SIDE_CUT)
 
-    def _seen_ahead(self, e: FeedEvent) -> bool:
-        """``e`` é a morte que uma tela só mostra até ``LAG_MAX_S`` antes de as outras mostrarem a mesma? Ninguém morre
-        duas vezes no round, e umas telas da grade chegam segundos antes das outras: a hora dessa tela não se compara
-        com a das linhas das outras telas, e a ordem sai das ``AHEAD_TILES`` (ou mais) que mostram a morte depois, com
-        as linhas vizinhas junto. No WC 6/14 Consulate round 12, a tela 6 mostra a morte do Hotancold às 6274, e as
-        telas 4 e 3 às 6276,5, embaixo da do Kason, que é a 1ª do round."""
-        return e.kind == "morte" and e.tiles == 1 and any(
-            o.kind == "morte" and o.who == e.who and o.tiles >= AHEAD_TILES and 0 < o.t - e.t <= LAG_MAX_S
-            for o in self.events)
+    def _before_ahead(self, e: FeedEvent, evs: list[FeedEvent]) -> list[FeedEvent]:
+        """Os eventos de ``evs`` que vieram antes da morte ``e``, vista antes por uma tela adiantada; vazio se ela não é
+        isso. Umas telas da grade chegam segundos antes das outras, e a hora delas não se compara com a das linhas das
+        outras. Ninguém morre duas vezes no round: se ``AHEAD_TILES`` telas ou mais mostram a mesma morte até
+        ``LAG_MAX_S`` depois, a ordem sai delas, e o que está em cima da morte nelas veio antes. (Só o que a tela
+        adiantada não mostra: a kill da troca, meio segundo depois da morte, está embaixo da morte nas duas.) No WC 6/14
+        Consulate round 12, a tela 6 mostra a morte do Hotancold às 6274, e as telas 4 e 3 às 6276,5, embaixo da do
+        Kason, que é a 1ª do round."""
+        if e.kind != "morte" or e.tiles != 1 or e.order_only:
+            return []
+        same = [o for o in self.events if o.kind == "morte" and o.who == e.who and o.tiles >= AHEAD_TILES
+                and 0 < o.t - e.t <= LAG_MAX_S]
+        return [x for x in evs if x is not e and not x.order.keys() & e.order.keys()
+                and any(x is not o and _came_first(x, o) for o in same)]
 
     def text(self) -> str:
         parts = []
@@ -3750,11 +3763,13 @@ def _marker(fe: FeedEvent, round_events: list[FeedEvent]) -> bool:
     A qualquer distância, quando o jogador ainda mata e depois disso morre numa linha com o nick de quem matou: a
     "morte" era a linha da kill dele entrando no feed (ela desliza da direita, e no recorte só cabia o nick de quem
     matou). Packer 6/5 Lair round 5: "GMZ matou Beeno" lida só "GMZ" em 1340,0, a morte dele de verdade em 1343,5, e
-    o primeiro duelo dava o OPD do GMZ no lugar do OPK."""
+    o primeiro duelo dava o OPD do GMZ no lugar do OPK. Essa morte é uma linha nova, nascida na fileira de baixo: a
+    que nasce mais em cima é a mesma linha achada de novo, empurrada pela kill dele na troca (os dois morrem juntos)."""
     if not fe.bare:
         return False
     mine = [o for o in round_events if o.who == fe.who]
-    real = max((o.t for o in mine if o.kind == "morte" and not o.bare), default=None)
+    real = max((o.t for o in mine if o.kind == "morte" and not o.bare and any(p == 0 for _, p in o.order.values())),
+               default=None)
     return (any(o.t - fe.t > REBORN_S and (o.kind == "kill" or not o.bare) for o in mine)
             or real is not None and any(o.kind == "kill" and fe.t <= o.t < real for o in mine))
 
@@ -5192,7 +5207,11 @@ def photo_opening(maps, photos: list | None) -> None:
       Fortress round 1: Spiritz em 295,0 é a 1ª linha, com dois nossos já mortos; o outro era o Hotancold);
     - morto deles: o único a quem o TAB deu uma kill a mais que o feed (``RoundKills.feed_kills``) -> OPK (JJ 12/9
       Villa round 1: a 1ª linha é a morte do Spiritz, o dono da tela; 2,5 s depois a barra tem dois deles mortos e o
-      feed só tinha mostrado a kill do GMZ; o TAB dá 2 kills ao Kason e o feed, 1).
+      feed só tinha mostrado a kill do GMZ; o TAB dá 2 kills ao Kason e o feed, 1). Só com as 5 kills do round contadas:
+      com menos, o morto a mais pode ser o fogo amigo deles, quem caiu sozinho ou quem saiu, e a kill do TAB, outra.
+
+    Quem saiu da partida fica apagado o round inteiro, sem ter morrido antes: o morto nosso a mais que já estava lá no fim
+    do round anterior, ou continua no começo do seguinte, não vale.
 
     Depois de ``tabkd.apply``. Medido nas 10 lives de uma tela só de treino: vale nesses 2 rounds e em nenhum outro."""
     from .icones import photo_dead
@@ -5201,25 +5220,33 @@ def photo_opening(maps, photos: list | None) -> None:
     if not read:
         return
     for match in maps:
-        for ev in match.rounds:
+        shots = [_photo_shots(ev, read) for ev in match.rounds]
+        for i, (ev, own) in enumerate(zip(match.rounds, shots)):
             rk = getattr(ev, "kills", None)
-            first = rk.first_event() if rk is not None and not rk.start_missing and not ev.placeholder else None
-            if first is None:
+            if len(own) < PHOTO_MIN or rk.start_missing or own[0][0] - rk.first_event().t > PHOTO_FIRST_S:
                 continue
-            shots = [(t, dead) for t, dead in read if first.t <= t < ev.t_start]
-            if len(shots) < PHOTO_MIN or shots[0][0] - first.t > PHOTO_FIRST_S:
-                continue
-            extra = [_photo_extra(rk, t, dead) for t, dead in shots]
-            settled = [_photo_extra(rk, t, dead, PHOTO_LATE_S) for t, dead in shots]
+            extra = [_photo_extra(rk, t, dead) for t, dead in own]
+            settled = [_photo_extra(rk, t, dead, PHOTO_LATE_S) for t, dead in own]
             ours, theirs = extra[0]
             if (ours, theirs) == (1, 0) and all(x[0] == 1 for x in extra) and any(x[0] == 1 for x in settled):
-                if len(rk.wiped) == 1:
+                near = [(match.rounds[j].kills, shots[j][k]) for j, k in ((i - 1, -1), (i + 1, 0))
+                        if 0 <= j < len(shots) and shots[j]]
+                if len(rk.wiped) == 1 and not any(_photo_extra(other, *shot)[0] > 0 for other, shot in near):
                     rk.icon_opening = (OPENING_NAMES.get(rk.wiped[0], rk.wiped[0]), OPD)
             elif (ours, theirs) == (0, 1) and all(x[1] == 1 for x in extra) and any(x[1] == 1 for x in settled):
-                more = {w: rk.kills_of(w) - rk.feed_kills.get(w, 0) for w in NAMES} if rk.feed_kills is not None else {}
-                named = [w for w, n in more.items() if n]
-                if len(named) == 1 and more[named[0]] == 1:
-                    rk.icon_opening = (OPENING_NAMES.get(named[0], named[0]), OPK)
+                if rk.feed_kills is None or sum(rk.kills.values()) != ROUND_KILLS:
+                    continue
+                named = {w: n for w in NAMES if (n := rk.kills_of(w) - rk.feed_kills.get(w, 0))}
+                if list(named.values()) == [1]:
+                    (who,) = named
+                    rk.icon_opening = (OPENING_NAMES.get(who, who), OPK)
+
+
+def _photo_shots(ev, read: list[tuple[float, tuple[int, int]]]) -> list[tuple[float, tuple[int, int]]]:
+    """As fotos do round, da 1ª linha nossa até o banner; vazio se ele não tem nenhuma linha."""
+    rk = getattr(ev, "kills", None)
+    first = rk.first_event() if rk is not None and not ev.placeholder else None
+    return [] if first is None else [(t, dead) for t, dead in read if first.t <= t < ev.t_start]
 
 
 def _photo_extra(rk: RoundKills, t: float, dead: tuple[int, int], late: float = 0.0) -> tuple[int, int]:

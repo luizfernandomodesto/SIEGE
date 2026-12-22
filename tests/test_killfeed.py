@@ -433,6 +433,34 @@ def test_a_death_seen_first_by_one_screen_ahead_does_not_open_the_round():
     # a kill não: o mesmo jogador mata mais de uma vez
     kills = [_row_event("kill", "Hotancold", {6: rows(6274.0, 0)}), _row_event("kill", "Hotancold", {t: rows(6277.0, 0) for t in (3, 4, 7)})]
     assert rounds(*kills, kason).opening == ("Hotancold", "OPK")
+    # sem outra linha em cima da morte nas telas dela, a morte continua sendo a 1ª
+    assert rounds(ahead, hota, _row_event("morte", "Kason", {4: rows(6278.5, 0)})).opening == ("Hotancold", "OPD")
+
+
+def test_the_trade_on_the_screen_ahead_keeps_the_death_first():
+    """A troca numa tela 2 a 3,5 s adiantada: a nossa morte e, meio segundo depois, a nossa kill. As outras telas mostram as
+    duas depois, na mesma ordem: o primeiro duelo é a morte (tirar só a morte da tela adiantada deixava a kill dela na
+    frente). Se a tela adiantada não leu a 1ª linha do round, vale a que as outras têm em cima da morte."""
+    def opening(lag, events, unread=()):
+        lines = []
+        for tile, late in {0: 0.0, 1: lag, 2: lag, 3: lag + 0.5, 4: lag + 0.5}.items():
+            births = [t + late for t, *_ in events]
+            for i, (_, victim, killer) in enumerate(events):
+                read = {} if (tile, i) in unread else {"victim": victim, "killer": killer}
+                line = _line(tile, births[i], n=11, **read)
+                for o in line.obs:                       # cada linha nova empurra as de antes uma fileira
+                    o.pos = sum(b <= o.t for b in births[i + 1:])
+                lines.append(line)
+        match = MatchMap(1, [_round(1, 200.0, "L")])
+        KF.decide([match], sorted(lines, key=lambda ln: ln.birth))
+        return match.rounds[0].kills.opening
+
+    trade = [(100.0, "Hotancold", None), (100.5, None, "GMZ")]
+    deaths = [(100.0, "Kason", None), (100.5, "Hotancold", None)]
+    for lag in (0.0, 1.0, 2.0, 2.5, 3.0, 3.5):
+        assert opening(lag, trade) == ("Hotancold", "OPD")
+        assert opening(lag, trade[::-1]) == ("Gomez", "OPK")
+        assert opening(lag, deaths) == opening(lag, deaths, {(0, 0)}) == ("Kason", "OPD")
 
 
 def test_a_line_coming_back_right_after_the_banner_is_not_the_next_round():

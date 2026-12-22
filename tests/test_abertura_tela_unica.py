@@ -98,6 +98,9 @@ def test_a_kill_before_the_first_line_is_the_opk_of_who_the_scoreboard_gives_it_
     # o TAB troca a kill de um pelo outro, ou dá duas a mais: não há um nome só
     assert _opening(_map(JJ_VILLA_R1, kills={"GMZ": 1, "Spiritz": 1, "Kason": 2}, feed_kills=JJ_FEED), JJ_PHOTOS) == feed
     assert _opening(_map(JJ_VILLA_R1, kills={**JJ_FEED, "Kason": 3}, feed_kills=JJ_FEED), JJ_PHOTOS) == feed
+    # com 4 kills no round, o morto a mais pode ser fogo amigo deles (ou quem saiu), e a kill do TAB a última
+    four = {"GMZ": 1, "Spiritz": 1, "Kason": 2}
+    assert _opening(_map(JJ_VILLA_R1[:-1], kills=four, feed_kills={**four, "Kason": 1}), JJ_PHOTOS) == feed
     # as fotos batem com as linhas: a kill que falta foi depois
     same = [[114.5, _code(1, 1)], [116.5, _code(1, 2)], [119.0, _code(1, 3)], [168.5, _code(3, 4)]]
     assert _opening(_map(JJ_VILLA_R1, kills=fixed, feed_kills=JJ_FEED), same) == feed
@@ -108,12 +111,12 @@ def test_a_kill_before_the_first_line_is_the_opk_of_who_the_scoreboard_gives_it_
 def test_a_line_found_late_is_not_a_death_before_the_first_line():
     """SR 12/16 Fortress rounds 10 e 11: a barra mostra a morte antes da linha dela, que o programa achou 1 a 3 s
     atrasada; nas fotos seguintes a conta fecha."""
-    late = [_ev(112.0, "morte", "Spiritz"), _ev(116.0, "kill", "GMZ"), _ev(150.0, "kill", "GMZ")]
-    rk = dict(kills={"GMZ": 3}, feed_kills={"GMZ": 2})
+    late = [_ev(112.0, "morte", "Spiritz"), _ev(116.0, "kill", "GMZ"), _ev(150.0, "kill", "GMZ"), _ev(160.0, "kill", "Atom", 2)]
+    rk = dict(kills={"GMZ": 3, "Atom": 2}, feed_kills={"GMZ": 2, "Atom": 2})
     assert _opening(_map(late, **rk), [[113.5, _code(1, 1)], [117.5, _code(1, 1)], [151.5, _code(1, 2)]]) == ("Spiritz", "OPD")
     # nas únicas fotos, a linha que falta aparece logo depois de cada uma: também não vale
     assert _opening(_map(late, **rk), [[113.5, _code(1, 1)], [114.5, _code(1, 1)]]) == ("Gomez", "OPK")
-    assert _opening(_map([*late[:1], _ev(115.0, "kill", "GMZ"), late[2]], **rk),
+    assert _opening(_map([*late[:1], _ev(115.0, "kill", "GMZ"), *late[2:]], **rk),
                     [[113.5, _code(1, 1)], [114.0, _code(1, 1)]]) == ("Spiritz", "OPD")
 
 
@@ -136,8 +139,27 @@ def test_a_death_before_the_first_line_is_the_opd_of_who_only_the_banner_killed(
     assert _opening(_map(M80_FORTRESS_R1, "L", 327.0, wiped=["Hotancold"], start_missing=True), M80_PHOTOS) == ("Spiritz", "OPD")
 
 
-def _line(t, n=8):
-    return KF.Line(0, t, n, [KF.Obs(t + 0.5 * i, 0, [(0.3, False, 0.3, False)] * len(KF.NAMES), (0, False, 0, False))
+def test_who_left_the_match_is_not_the_first_death():
+    """Quem saiu da partida fica com o ícone apagado o round inteiro: o time eliminado o põe entre os mortos e a barra tem um
+    morto a mais em todas as fotos, mas ele não morreu antes da 1ª linha. No fim do round anterior, ou no começo do
+    seguinte, o morto a mais também está lá."""
+    def opening(before, after):
+        match, photos = _map(M80_FORTRESS_R1, "L", 327.0, wiped=["Hotancold"]), list(M80_PHOTOS)
+        this = match.rounds[0]
+        for dead, t in ((before, 100.0), (after, 400.0)):
+            if dead is not None:
+                match.rounds += _map([_ev(t, "morte", "Atom")], "L", t + 60).rounds
+                photos.append([t + 1.5, _code(dead, 0)])
+        match.rounds.sort(key=lambda ev: ev.t_start)
+        KF.photo_opening([match], sorted(photos))
+        return this.kills.opening
+
+    assert opening(None, None) == opening(1, 1) == ("Hotancold", "OPD")
+    assert opening(2, None) == opening(None, 2) == ("Spiritz", "OPD")
+
+
+def _line(t, n=8, pos=0):
+    return KF.Line(0, t, n, [KF.Obs(t + 0.5 * i, pos, [(0.3, False, 0.3, False)] * len(KF.NAMES), (0, False, 0, False))
                              for i in range(4)])
 
 
@@ -154,6 +176,12 @@ def test_the_killer_nick_alone_of_a_kill_still_sliding_in_is_not_his_death():
     KF.decide([match], FO.feed_lines(lines, texts), single=True)
     rk = match.rounds[0].kills
     assert rk.opening == ("Gomez", "OPK") and rk.kills == {"GMZ": 1} and rk.died == {"GMZ", "Spiritz"}
+    # a troca: a morte lida só "GMZ", a kill dele meio segundo depois, e a mesma linha da morte achada de novo uma fileira
+    # acima (a kill a empurrou), agora com quem matou: é a morte dele, e ela abre o round
+    traded = [_line(100.0), _line(100.5), _line(102.0, pos=1)]
+    KF.decide([match], FO.feed_lines(traded, [*texts[:4], [2, 1, "sylo.SRGMZ.100T", 0.7], [2, 3, "sylo.SRGMZ.100T", 0.7]]),
+              single=True)
+    assert match.rounds[0].kills.opening == ("Gomez", "OPD")
     # sem a morte de verdade depois da kill, a sem quem matou fica (a armadilha de quem já morreu mata depois)
     KF.decide([match], FO.feed_lines(lines[:3], texts[:6]), single=True)
     assert match.rounds[0].kills.opening == ("Gomez", "OPD")
