@@ -790,7 +790,7 @@ def _copy_frames(gui, box):
 
 
 def test_wide_line_below_the_maps_does_not_push_the_copy_buttons(tmp_path, monkeypatch):
-    """O que fica embaixo dos mapas (os botões de abrir com os avisos do "*" e do "?", o aviso dos
+    """O que fica embaixo dos mapas (os botões de abrir, os avisos do "*" e do "?", o aviso dos
     kills, o da planilha de gabarito não lida) pode ser mais largo que as linhas dos mapas. Os
     botões de copiar continuam colados no mapa (antes, a largura a mais era repartida entre as
     colunas, e os botões iam para a direita até sair do quadro)."""
@@ -814,8 +814,8 @@ def test_wide_line_below_the_maps_does_not_push_the_copy_buttons(tmp_path, monke
         long_note = "kills não lidos nos mapas 1 e 2: " + "a tela do jogador não foi achada no vídeo; " * 4
         for kills_note, answers_error in ((None, None), (long_note, None), (long_note, long_note)):
             maps = build_rounds(_video("WLWLWLWLWLWL", "LLWWLLWWLLWW"))
-            maps[0].name, maps[1].name = "Nighthaven Labs", "Bank"
-            maps[0].rounds[0].before_recording = True          # o aviso do "*" na linha dos botões de abrir
+            maps[0].name, maps[1].name = "Lair", "Bank"         # nomes curtos: a linha de baixo é a mais larga
+            maps[0].rounds[0].before_recording = True          # o aviso do "*" embaixo dos botões de abrir
             maps[1].rounds[3].result = "?"                     # e o do "?"
             result = types.SimpleNamespace(
                 source=VideoSource(path=tmp_path / "x.mp4", title="vs SR - 8/31", date="2026-08-31"), maps=maps,

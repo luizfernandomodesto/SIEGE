@@ -109,6 +109,8 @@ TEAMS = {
     "AELIX": ("ALX", "AELIX"),
     # "ADAK" no título da live de 10/31 (Japão): é o Weibo (pelo analista)
     "WEIBO": ("ADAK", "WBG", "WEIBO", "WEIBO GAMING"),
+    # "FearX" no título, "BFX" na planilha: a sigla do BNK FearX
+    "FEARX": ("BFX", "FEARX", "BNK FEARX"),
 }
 
 

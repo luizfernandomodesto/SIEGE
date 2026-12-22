@@ -468,6 +468,11 @@ class MatchMap:
     lobby_shots: list = field(default_factory=list)
     # Leituras do placar deste mapa (na numeração do jogo, antes de juntar remakes).
     scores: list = field(default_factory=list)
+    # Só para o link do começo de cada round (``inicio_round``), sem peso em decisão nenhuma: os
+    # segundos do vídeo em que o lobby apareceu e as telas de revelação dos bans lidas
+    # (``reveal.Reveal``, postas por ``bans.decide_all``). São as do vídeo inteiro.
+    lobbies: list = field(default_factory=list)
+    reveals: list = field(default_factory=list)
     # Operadores banidos (bans.MapBans), lidos depois da montagem dos rounds; None se não foram procurados.
     bans: object = None
     # Escolhas de operador examinadas atrás dos bans: uma linha por escolha (bans/leitura.txt)
@@ -1408,6 +1413,8 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
         if target is not None:
             ev.map_no = target.number
             target.discarded.append(ev)
+    for match in merged:
+        match.lobbies = list(lobbies or [])
     return merged
 
 

@@ -1259,6 +1259,7 @@ def decide_all(maps, observations: list[BanObs], reveals: list | None = None) ->
     """Põe em cada mapa os bans decididos pelas leituras (``match.bans``)."""
     for match, not_before in zip(maps, _map_starts(maps)):
         match.bans = decide(match, observations, reveals, not_before)
+        match.reveals = list(reveals or [])     # para o link do começo do round 1 (inicio_round)
 
 
 def attach_reveal_photos(maps, reveals: list, photos: list) -> None:

@@ -18,7 +18,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
-from . import __version__, effort, theme
+from . import __version__, effort, gui_oficial, theme
 from .tools import FROZEN, IS_WINDOWS
 
 # Fixos desde a 0.17.40 (pedido do analista): sem as opções "Vídeo privado?" (o login é tentado sozinho,
@@ -146,6 +146,7 @@ class App:
         self.rows: list[QueueRow] = []
         self.next_row_id = 1
         self.cookies_path: str | None = None
+        self.oficial = gui_oficial.OficialPanel(self)   # os botões e as janelas da planilha oficial
         cfg = _load_config()
 
         root.title(f"R6 Rounds {__version__}")
@@ -306,6 +307,14 @@ class App:
         overall.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         ttk.Button(overall, text="Abrir planilha geral", command=self.open_combined).grid(row=0, column=0,
                                                                                           sticky="nw")
+        # Os resultados de uma pasta inteira (também os de outra vez) para a planilha oficial, e a ligação com ela.
+        # (Na linha de baixo, a toda a largura: numa janela de 900 px, o resumo ao lado usa a largura que sobra.)
+        official = ttk.Frame(overall)
+        official.grid(row=1, column=0, columnspan=2, sticky="nw", pady=(6, 0))
+        self.oficial.button(official, gui_oficial.FOLDER_TEXT, self.oficial.send_folder).pack(side="left")
+        gear = ttk.Button(official, text="⚙", width=3, style="Icon.TButton", command=self.oficial.open_setup)
+        gear.pack(side="left", fill="y", padx=(4, 0))
+        Tooltip(gear, "Ligação com a planilha oficial", self)
         # Ao lado (pedido do analista em 17/12): quantos vídeos da fila já foram analisados e quantos
         # esperam e, em cada coluna da conferência, quantos mapas acertaram e erraram (``_show_summary``).
         self.summary = ttk.Frame(overall)
@@ -357,6 +366,7 @@ class App:
         size = max(16, round(18 * self.root.winfo_fpixels("1i") / 96))
         self.theme_icon = theme.icon_image("sun" if dark else "moon", size, pal.icon, master=self.root)
         self.theme_button.configure(image=self.theme_icon)
+        self.oficial.apply_theme()
         self.root.after(10, lambda: theme.set_title_bar(self.root, dark))
 
     def _cleanup(self) -> None:
@@ -1120,6 +1130,8 @@ class App:
                         if row.state in (QUEUED, RUNNING):
                             self.set_row_state(row, NEW)
                     messagebox.showerror("R6 Rounds", data)
+                elif kind.startswith("oficial"):
+                    self.oficial.on_event(kind, data)
                 elif kind.startswith("update"):
                     self.on_update_event(kind, data)
         except queue.Empty:
@@ -1159,9 +1171,10 @@ class App:
                 if manual:
                     messagebox.showinfo("R6 Rounds", f"Você já está com a versão mais nova ({__version__}).")
                 return
-            if self.busy():
+            if self.busy() or self.oficial.running:
                 if manual:
-                    messagebox.showinfo("R6 Rounds", f"Há uma versão nova ({update.version}). Espere a fila "
+                    waiting = "a fila" if self.busy() else "o envio para a planilha oficial"
+                    messagebox.showinfo("R6 Rounds", f"Há uma versão nova ({update.version}). Espere {waiting} "
                                                      "terminar e clique em 'Verificar atualização' de novo.")
                 return
             notes = "\n".join(update.notes.splitlines()[:12])
@@ -1191,6 +1204,9 @@ class App:
                 self.progress.configure(value=100 * done / total)
                 self.status.set(f"Baixando a atualização... {100 * done / total:.0f}% de {total / 1e6:.0f} MB")
         elif kind == "update_ready":
+            if self.oficial.running:        # não fecha o programa no meio de uma gravação na planilha
+                self.root.after(1000, lambda: self.on_update_event(kind, data))
+                return
             self.status.set("Instalando a atualização...")
             try:
                 updater.install(data)
@@ -1339,6 +1355,8 @@ class App:
         if result.maps:
             ttk.Button(buttons, text="Abrir planilha",
                        command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(0, 8))
+            self.oficial.button(buttons, gui_oficial.SEND_TEXT,
+                                lambda: self.oficial.send_result(row.id, result)).pack(side="left", padx=(0, 8))
         ttk.Button(buttons, text="Abrir relatório (imagens e placar)",
                    command=lambda: open_path(result.out_dir / "relatorio.html")).pack(side="left")
         ttk.Button(buttons, text="Abrir pasta", command=lambda: open_path(result.out_dir)).pack(side="left", padx=(8, 0))
@@ -1346,13 +1364,18 @@ class App:
         if kills_note:
             ttk.Label(box, text=f"Kills: {kills_note}", style="Muted.TLabel", wraplength=760, justify="left").grid(
                 row=below + 3, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
-        if any(ev.before_recording for m in result.maps for ev in m.rounds):
-            ttk.Label(buttons, text="* = antes do começo do vídeo (o Copiar W/L leva \"NOT IN THE VOD\")",
-                      style="Muted.TLabel").pack(side="left", padx=(12, 0))
+        before = any(ev.before_recording for m in result.maps for ev in m.rounds)
         review = sum(ev.result == "?" for m in result.maps for ev in m.rounds)
+        if before or review:
+            # (numa linha só deles: ao lado dos botões, saíam cortados)
+            notes = ttk.Frame(box)
+            notes.grid(row=below + 1, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
+        if before:
+            ttk.Label(notes, text="* = antes do começo do vídeo (o Copiar W/L leva \"NOT IN THE VOD\")",
+                      style="Muted.TLabel").pack(side="left", padx=(0, 12))
         if review:
-            ttk.Label(buttons, text=f"{review} round(s) com '?': confira no relatório",
-                      style="Err.TLabel").pack(side="left", padx=(12, 0))
+            ttk.Label(notes, text=f"{review} round(s) com '?': confira no relatório",
+                      style="Err.TLabel").pack(side="left")
         problem = getattr(result, "answers_error", None)
         if problem and result.maps:
             # outra planilha foi conferida: só esta ficou de fora

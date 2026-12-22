@@ -1,0 +1,501 @@
+"""As janelas da planilha oficial, com uma planilha inventada e um script do Google de mentira, na memória.
+Sem tela (sem DISPLAY), estes testes são pulados."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+from test_oficial import WLS, block, link, map_out
+from test_oficial_envio import KEY, URL, FakeScript, half_done, sent_file, shopify, video_result
+
+from r6rounds import gui, gui_oficial, oficial_rede
+from r6rounds.oficial_envio import Item
+
+SHEET = "https://docs.google.com/spreadsheets/d/planilha_de_mentira_0123456789_abcdefghijklm/edit#gid=1"
+OTHER = "https://docs.google.com/spreadsheets/d/outra_planilha_de_mentira_9876543210_zyxwvut/edit"
+
+
+@pytest.fixture
+def app(monkeypatch, tmp_path):
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gui_oficial.webbrowser, "open", lambda url: opened.append(url))
+    opened: list[str] = []
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela para abrir a janela")
+    root.tk.call("tk", "scaling", 96 / 72)            # a letra do Windows a 100%, em qualquer tela
+    app = gui.build(root)
+    app.opened = opened
+    yield app
+    # nunca, em nenhum teste: o endereço, a chave ou o link no registro
+    try:
+        log = app.log_box.get("1.0", "end")
+    except tk.TclError:                       # o teste já fechou o programa
+        return
+    settings = oficial_rede.load_settings()
+    assert not [x for x in (URL, KEY, SHEET, "planilha_de_mentira", settings.url, settings.key) if x and x in log]
+    root.destroy()
+
+
+def pump(app, until=lambda: True, limit=20.0):
+    """Roda a janela até a operação acabar (e as mensagens dela serem lidas)."""
+    end = time.monotonic() + limit
+    while True:
+        app.root.update()
+        if not app.oficial.running and app.queue.empty() and until():
+            break
+        assert time.monotonic() < end, "a janela não terminou a tempo"
+        time.sleep(0.005)
+    app.root.update()
+
+
+def connect(monkeypatch, script):
+    monkeypatch.setattr(oficial_rede, "_post", script)
+    oficial_rede.save_settings(URL, KEY, SHEET)
+
+
+def items(folder, *maps):
+    for m in maps:
+        (folder / m.video).mkdir(exist_ok=True)
+    return [Item(m, folder / m.video) for m in maps]
+
+
+def open_send(app, found, key="video"):
+    app.oficial._open(key, "vs Five Fears - 3/5", lambda: found)
+    pump(app)
+    return app.oficial.windows[key]
+
+
+def show_video(app, folder):
+    result = video_result(folder)
+    app.rows[0].result = result
+    app.show_result(app.rows[0], result)
+    app.root.update()
+    return result
+
+
+def button(widget, text):
+    """O botão com este texto dentro de ``widget``."""
+    for child in widget.winfo_children():
+        if child.winfo_class() == "TButton" and child.cget("text") == text:
+            return child
+        found = button(child, text)
+        if found is not None:
+            return found
+    return None
+
+
+def off(widget) -> bool:
+    return widget.instate(["disabled"])
+
+
+def text_of(window) -> str:
+    return window.text.get("1.0", "end")
+
+
+def known_team():
+    return block("Shopify", "2027-01-05", "Kafe", 1, WLS)
+
+
+def overlapping():
+    kills = {"GMZ Kills": 1, "Kason Died": True}
+    return block("Five Fears", "2027-03-05", "Border", 1, "L" + WLS[1:],
+                 {2: {"Round URL": link(2, slip=400)}, 3: {"Atom Kills": 5, **kills}, 4: {"Atom Kills": 1, **kills}})
+
+
+# ------------------------------------------------------------------ a ligação
+
+def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, monkeypatch, tmp_path):
+    show_video(app, tmp_path / "vs SR - 3-5")
+    button(app.results, gui_oficial.SEND_TEXT).invoke()
+    w = app.oficial.setup
+    assert w is not None and not app.oficial.windows and w.win.title() == "Ligar com a planilha oficial"
+    w.link.set("https://exemplo.com/planilha")
+    w.copy_code()
+    assert "docs.google.com/spreadsheets" in w.message.cget("text") and not app.oficial.running
+    w.test()
+    assert "passo 1" in w.message.cget("text")
+    w.link.set(SHEET)
+    w.test()
+    assert "passo 2" in w.message.cget("text")                # ainda não copiou o código desta planilha
+    w.copy_code()
+    code = app.root.clipboard_get()
+    key = gui_oficial.key_for(SHEET)
+    assert key and key in code and "planilha_de_mentira" in code and "Código copiado" in w.message.cget("text")
+    w.copy_code()
+    assert app.root.clipboard_get() == code                   # copiar de novo não troca a chave
+    button(w.win, "Abrir o Google Apps Script").invoke()
+    assert app.opened == ["https://script.google.com/create"]
+    w.url.set("https://script.google.com/home/projects/abc/edit")
+    w.test()
+    assert "/exec" in w.message.cget("text") and not oficial_rede.configured()
+
+    script = FakeScript(shopify(), half_done(), spare=6)
+    monkeypatch.setattr("test_oficial_envio.KEY", key)
+    monkeypatch.setattr(oficial_rede, "_post", script)
+    w.url.set(URL)
+    w.test()
+    assert off(w.test_button) and off(button(app.results, gui_oficial.SEND_TEXT))
+    pump(app)
+    assert "24 rounds preenchidos" in w.message.cget("text") and "linha 26" in w.message.cget("text")
+    assert script.log == ["ler"] and oficial_rede.configured() and not off(w.test_button)
+    assert oficial_rede.load_settings().key == key and not gui_oficial._pending()
+    w.close()
+    assert app.oficial.setup is None
+
+
+def test_connection_that_fails_the_test_does_not_replace_the_one_that_works(app, monkeypatch):
+    script = FakeScript(shopify())
+    connect(monkeypatch, script)
+    app.oficial.open_setup()
+    w = app.oficial.setup
+    assert (w.link.get(), w.url.get()) == (SHEET, URL)
+    assert gui_oficial.key_for(SHEET) == KEY                  # a mesma planilha: o mesmo código de antes
+    w.link.set(OTHER)
+    w.copy_code()
+    new = gui_oficial.key_for(OTHER)
+    assert new not in ("", KEY) and gui_oficial.key_for(SHEET) == KEY
+    w.test()                                                  # o endereço ainda é o do script antigo
+    pump(app)
+    assert "chave" in w.message.cget("text") and KEY not in w.message.cget("text")
+    assert oficial_rede.load_settings().link == SHEET and oficial_rede.load_settings().key == KEY
+    w.close()
+    app.oficial.open_setup()                                  # continua de onde parou
+    assert app.oficial.setup.link.get() == OTHER and gui_oficial.key_for(OTHER) == new
+
+
+# ------------------------------------------------------------------ enviar um vídeo
+
+def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_path):
+    folder = tmp_path / "vs SR - 3-5"
+    show_video(app, folder)
+    script = FakeScript(known_team(), spare=30)
+    connect(monkeypatch, script)
+    go, hold = threading.Event(), threading.Event()
+    script.before_write.append(lambda: (hold.set(), go.wait(10)))
+    send = button(app.results, gui_oficial.SEND_TEXT)
+    send.invoke()
+    window = app.oficial.windows[app.rows[0].id]
+    end = time.monotonic() + 10
+    while not hold.is_set() and time.monotonic() < end:
+        app.root.update()
+        time.sleep(0.005)
+    # gravando: nenhum outro envio começa, nem por um botão criado agora
+    app.root.update()
+    assert app.oficial.running and off(send) and window.bar_box.winfo_ismapped()
+    app.show_result(app.rows[0], app.rows[0].result)
+    assert off(button(app.results, gui_oficial.SEND_TEXT)) and off(button(app.root, gui_oficial.FOLDER_TEXT))
+    app.oficial.send_result("outro", app.rows[0].result)
+    app.oficial.send_folder()
+    assert list(app.oficial.windows) == [app.rows[0].id]
+    window.close()                                            # fechar não para o envio: volta com o resultado
+    assert window.win.winfo_exists() and window.win.state() == "withdrawn"
+    go.set()
+    pump(app)
+    assert window.win.state() == "normal" and not window.bar_box.winfo_ismapped()
+    assert not off(button(app.results, gui_oficial.SEND_TEXT))
+    assert script.log == ["ler", "gravar"] and script.get(14, "Map") == "Bank" and script.get(26, "Map") == "Border"
+    said = window.head.cget("text")
+    assert f"{window.sending.filled} células vazias preenchidas em 2 mapas" in said and "esper" not in said
+    assert "bloco novo, linhas 14 a 25" in text_of(window) and not window.table_box.winfo_ismapped()
+    assert len(sent_file(folder)) == window.sending.filled
+    assert f"{window.sending.filled} célula(s) preenchida(s) em 2 de 2 mapa(s)" in app.log_box.get("1.0", "end")
+
+    window.close()                                            # de novo: nada a fazer
+    assert not app.oficial.windows and not window.win.winfo_exists()
+    button(app.results, gui_oficial.SEND_TEXT).invoke()
+    pump(app)
+    window = app.oficial.windows[app.rows[0].id]
+    # (o que o programa não lê é dito sempre: "pronto" não quer dizer que a planilha está completa)
+    assert window.head.cget("text").splitlines() == ["Tudo o que o programa leu já está na planilha.",
+                                                     "Bomb e Strat o programa não lê: ficam para você preencher."]
+    assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
+
+
+def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
+    script = FakeScript(shopify(), overlapping())
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, map_out()))
+    tree = window.tree
+    assert [tree.item(g, "text") for g in tree.get_children()] == ["W/L (1)", "Kills (2)", "Link do round (1)"]
+    assert not window.marked and off(window.replace_button) and "4 coisas já estavam" in window.head.cget("text")
+    assert not window.close_button.winfo_ismapped() and window.leave_button.winfo_ismapped()
+    log = list(script.log)
+
+    kills = tree.get_children()[1]
+    first, second = tree.get_children(kills)
+    assert [str(v) for v in tree.item(first, "values")] == ["3", "Atom Kills", "5", "2", ""]
+    window.win.update()
+    x, y, width, height = tree.bbox(first, "#0")
+    box = next(i for i in range(x, x + width) if "image" in tree.identify_element(i, y + height // 2)) + 3
+    tree.event_generate("<Button-1>", x=box, y=y + height // 2)
+    assert len(window.marked) == 1 and tree.item(kills, "text") == "Kills (2, 1 marcada)"
+    assert window.replace_button.cget("text") == "Substituir as marcadas (1)" and not off(window.replace_button)
+    window._toggle(kills)                                     # a caixinha do grupo marca as que faltam, e desmarca
+    assert len(window.marked) == 2
+    window._toggle(kills)
+    assert not window.marked
+    window.mark_all.invoke()                                  # menos os links: esses, só pela caixinha
+    marked = [t for t in window.items.values() if gui_oficial._mark_key(*t) in window.marked]
+    assert sorted(x.what for _, x in marked) == ["Atom Kills", "Atom Kills", "W/L"]
+    assert "não marca rounds inteiros nem links" in window.detail.cget("text")
+    window._toggle(tree.get_children()[2])
+    assert len(window.marked) == 4
+    window.unmark_all.invoke()
+    assert not window.marked and script.log == log            # marcar não grava nada
+
+    # dois cliques na linha: o vídeo no começo do round
+    for event in ("<Button-1>", "<ButtonRelease-1>") * 2:
+        tree.event_generate(event, x=x + width - 5, y=y + height // 2)
+    assert app.opened == [link(3)]
+    tree.selection_set(second)
+    app.root.update()
+    assert "round 4, Atom Kills: na planilha 1; no programa 2" in window.detail.cget("text")
+
+    window._mark([first], True)
+    window.replace_button.invoke()
+    pump(app)
+    assert script.get(16, "Atom Kills") == 2 and script.get(17, "Atom Kills") == 1 and script.get(14, "W OR L") == "L"
+    assert "1 troca feita" in window.head.cget("text") and len(window.items) == 3 and not window.marked
+    assert "1 troca" in text_of(window)
+    window.leave_button.invoke()
+    assert not app.oficial.windows
+
+
+def test_marks_survive_a_failure_but_not_a_change_in_the_sheet(app, monkeypatch, tmp_path):
+    script = FakeScript(shopify(), overlapping())
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, map_out()))
+    window._mark(list(window.items), True)
+    script.offline = True
+    window.replace_button.invoke()
+    pump(app)
+    assert "não consegui falar com o Google" in window.trouble.cget("text") and len(window.marked) == 4
+    assert window.again_button.winfo_ismapped()
+    script.offline = False
+    script.before_write.append(lambda: script.put(16, "Atom Kills", 3))
+    window.replace_button.invoke()
+    pump(app)
+    assert script.get(16, "Atom Kills") == 3 and window.sending.replaced == 3 and not window.marked
+    assert "1 marcada não foi trocada" in window.head.cget("text") and len(window.items) == 1
+
+
+def test_doubtful_maps_wait_for_the_checkbox(app, monkeypatch, tmp_path):
+    script = FakeScript(shopify(), half_done(), spare=30)
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, map_out(), map_out("Kafe", team="TIME NOVO"), map_out("Mapa 3")))
+    assert "1 mapa espera a sua confirmação" in window.head.cget("text")
+    assert "1 mapa não foi para a planilha" in window.head.cget("text")
+    assert "nunca apareceu na planilha" in text_of(window) and "nome do mapa não foi lido" in text_of(window).lower()
+    assert script.get(26, "Map") == "" and off(window.confirm_button) and window.confirm_button.winfo_ismapped()
+    window.waiting_widgets[0].invoke()
+    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (1)"
+    window.confirm_button.invoke()
+    pump(app)
+    assert script.get(26, "Map") == "Kafe" and not window.waiting_widgets
+    assert "espera" not in window.head.cget("text") and not window.confirm_button.winfo_ismapped()
+    assert "bloco novo, linhas 26 a 37" in text_of(window)
+
+
+@pytest.mark.parametrize("letter", [1, 1.25, 1.5])
+def test_the_checkbox_of_a_doubtful_map_is_in_sight_on_a_low_screen(app, monkeypatch, tmp_path, letter):
+    """Notebook com a letra a 125%: a tabela embaixo não pode esconder a caixinha do mapa que espera por ele."""
+    app.root.tk.call("tk", "scaling", letter * 96 / 72)
+    script = FakeScript(shopify(), overlapping(), spare=30)
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, map_out(), map_out("Kafe", team="TIME NOVO", video="outra")))
+    window.win.geometry("1040x480")
+    for _ in range(5):
+        app.root.update()
+    check, text = window.waiting_widgets[0], window.text
+    assert window.tree.winfo_ismapped() and check.winfo_ismapped()
+    assert check.winfo_rooty() + check.winfo_height() <= text.winfo_rooty() + text.winfo_height()
+
+
+def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypatch, tmp_path):
+    script = FakeScript(shopify(), half_done())
+    connect(monkeypatch, script)
+    script.offline = True
+    window = open_send(app, items(tmp_path, map_out()))
+    assert window.trouble.cget("text").startswith("Não enviei: não consegui falar com o Google")
+    assert not window.head.cget("text") and not window.maps_box.winfo_ismapped()
+    script.offline = False
+    window.again_button.invoke()
+    pump(app)
+    assert "72 células vazias preenchidas em 1 mapa" in window.head.cget("text")
+    assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
+
+    def broken():
+        raise RuntimeError(f"segredo {KEY}")
+
+    app.oficial._open("outro", "vs X", broken)
+    pump(app)
+    window = app.oficial.windows["outro"]
+    assert "erro do programa (RuntimeError)" in window.trouble.cget("text") and KEY not in window.trouble.cget("text")
+    log = app.log_box.get("1.0", "end")
+    assert "RuntimeError" in log and "broken" in log          # o lugar do erro, sem o texto dele
+    assert not app.oficial.running and not off(button(app.root, gui_oficial.FOLDER_TEXT))
+
+
+def test_a_video_the_sheet_refuses_is_said_apart(app, monkeypatch, tmp_path):
+    script = FakeScript(known_team(), spare=30)
+    script.refuse = [("valor", 'a lista da célula H14 não tem "Border"')]
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, *(map_out(n, team="SHOPIFY", video=n) for n in ("Border", "Labs"))))
+    head, text = window.head.cget("text"), text_of(window)
+    assert "1 mapa ficou de fora, porque a planilha não aceitou" in head and "ficaram sem preencher" not in head
+    assert "em 1 mapa." in head and not window.trouble.cget("text") and window.again_button.winfo_ismapped()
+    assert text.index("A planilha não aceitou") < text.index('A lista da célula H14 não tem "Border"') < text.index("Labs")
+    log = app.log_box.get("1.0", "end")
+    assert "1 mapa(s) que a planilha não aceitou" in log and "H14" not in log
+    window.again_button.invoke()
+    pump(app)
+    assert "não aceitou" not in window.head.cget("text") + text_of(window) and script.get(26, "Map") == "Border"
+
+
+# ------------------------------------------------------------------ uma pasta
+
+def test_a_folder_is_sent_and_many_videos_are_confirmed_first(app, monkeypatch, tmp_path):
+    results = tmp_path / "resultados"
+    days = [f"2027-03-0{d}" for d in range(3, 8)]
+    for n, day in enumerate(days):
+        video_result(results / f"conjunto_parte_{n // 4 + 1}" / f"live {n}", date=day, maps=((WLS, "Bank"),))
+    script = FakeScript(known_team(), spare=70)
+    connect(monkeypatch, script)
+    monkeypatch.setattr(app, "results_folder", lambda: results)
+    chosen, asked = [], []
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: chosen.append(kw["initialdir"]) or folder)
+    monkeypatch.setattr(gui_oficial.messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or answer)
+
+    folder, answer = "", True                                 # desistiu na escolha da pasta
+    app.oficial.send_folder()
+    assert chosen == [str(results)] and not app.oficial.windows
+
+    folder = str(results / "conjunto_parte_2")                # um vídeo: vai direto
+    app.oficial.send_folder()
+    pump(app)
+    window, = app.oficial.windows.values()
+    assert not asked and window.sending.filled and len(window.sending.maps) == 1 and not window.sending.error
+    assert (results / "conjunto_parte_2" / "live 4" / "enviado_oficial.csv").exists()
+    window.close()
+
+    folder, answer = str(results), False                      # a pasta toda, por engano
+    log = list(script.log)
+    app.oficial.send_folder()
+    pump(app)
+    assert "5 vídeos" in asked[0] and not app.oficial.windows and script.log == log
+
+    folder, answer = str(tmp_path / "config"), True           # sem resultado nenhum dentro
+    app.oficial.send_folder()
+    pump(app)
+    window, = app.oficial.windows.values()
+    assert "não achei nenhum vídeo analisado" in window.trouble.cget("text") and script.log == log
+
+
+def test_the_queue_keeps_going_while_the_question_is_open(app, monkeypatch, tmp_path):
+    """A pergunta de uma pasta grande aberta (ele saiu do computador): a fila de vídeos continua, e nenhum outro envio
+    começa por baixo dela."""
+    results = tmp_path / "resultados"
+    for n in range(5):
+        video_result(results / f"live {n}", date=f"2027-03-0{n + 3}", maps=((WLS, "Bank"),))
+    show_video(app, tmp_path / "vs SR - 3-9")
+    script = FakeScript(known_team(), spare=70)
+    connect(monkeypatch, script)
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(results))
+    seen = []
+
+    def ask(title, text, parent=None):
+        app.queue.put(("log", "a fila andou"))
+        end = time.monotonic() + 3
+        while time.monotonic() < end and "a fila andou" not in app.log_box.get("1.0", "end"):
+            app.root.update()
+            time.sleep(0.005)
+        app.oficial.send_result("outro", app.rows[0].result)
+        seen.append(("a fila andou" in app.log_box.get("1.0", "end"), app.oficial.running, len(app.oficial.windows),
+                     off(button(app.results, gui_oficial.SEND_TEXT))))
+        return True
+
+    monkeypatch.setattr(gui_oficial.messagebox, "askyesno", ask)
+    app.oficial.send_folder()
+    pump(app)
+    window, = app.oficial.windows.values()
+    assert seen == [(True, True, 1, True)] and len(window.sending.maps) == 5 and window.sending.filled
+    assert not off(button(app.results, gui_oficial.SEND_TEXT))
+
+
+def test_the_buttons_do_not_push_the_summary_out_of_the_smallest_window(app):
+    """Na menor janela (900 px), as 6 colunas do resumo da fila continuam à vista."""
+    from types import SimpleNamespace
+
+    check = SimpleNamespace(map_number=1, text=lambda: "", **{a: "ACERTOU" for _, a in gui.CHECK_COLUMNS})
+    app.rows[0].link.set("https://youtu.be/abcdefghijk")
+    app.rows[0].state, app.rows[0].result = gui.DONE, SimpleNamespace(maps=[SimpleNamespace(number=1)], checks=[check])
+    app._show_summary()
+    app.root.geometry("900x700")
+    for _ in range(5):
+        app.root.update()
+    shown = [w for w in app.summary.winfo_children() if str(w.cget("text") if "text" in w.keys() else "") == "Obj"]
+    assert len(shown) == 1 and shown[0].winfo_rootx() + shown[0].winfo_width() <= app.root.winfo_rootx() + 884
+
+
+# ------------------------------------------------------------------ cores e fechar
+
+def test_open_windows_follow_the_theme(app, monkeypatch, tmp_path):
+    script = FakeScript(shopify(), overlapping())
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, map_out()))
+    app.oficial.open_setup()
+    dark = gui.theme.DARK
+    for wanted in (True, False, True):
+        if app.dark != wanted:
+            app.theme_button.invoke()
+        pump(app)
+        for w in (window.win, app.oficial.setup.win):
+            assert (w.cget("background") == dark.bg) == wanted
+        assert (str(window.text.cget("background")) == dark.bg) == wanted
+        assert (app.style.lookup("Treeview", "fieldbackground") == dark.surface) == wanted
+    assert window.head.cget("text") and len(window.items) == 4
+
+
+def test_update_waits_for_the_sending(app, monkeypatch):
+    from types import SimpleNamespace
+
+    from r6rounds import updater
+
+    said, installed, later = [], [], []
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda title, text, **kw: said.append(text))
+    monkeypatch.setattr(updater, "install", installed.append)
+    monkeypatch.setattr(app.root, "after", lambda ms, call=None: later.append(call))
+    app.oficial.set_running(True)
+    app.on_update_event("update_found", (SimpleNamespace(version="9.9.9"), True))
+    assert "o envio para a planilha oficial" in said[0]
+    app.on_update_event("update_ready", "instalador.exe")
+    assert not installed and len(later) == 1
+    app.oficial.set_running(False)
+    later.pop()()
+    assert installed == ["instalador.exe"]
+
+
+def test_closing_the_program_finishes_the_write_and_stops(app, monkeypatch, tmp_path):
+    script = FakeScript(shopify(), half_done(), spare=30)
+    connect(monkeypatch, script)
+    closed = threading.Event()
+    script.before_write.append(lambda: closed.wait(10))
+    app.oficial._open("video", "vs Five Fears - 3/5", lambda: items(tmp_path, map_out(video="live 1"),
+                                                                    map_out("Kafe", team="SHOPIFY", video="live 2")))
+    end = time.monotonic() + 10
+    while script.log != ["ler", "gravar"] and time.monotonic() < end:
+        app.root.update()
+        time.sleep(0.005)
+    thread, = [t for t in threading.enumerate() if t.name == "oficial"]
+    assert not thread.daemon                                  # o programa espera a gravação em andamento
+    app.root.destroy()
+    closed.set()
+    thread.join(10)
+    assert not thread.is_alive() and script.log == ["ler", "gravar"]
+    assert len(sent_file(tmp_path / "live 1")) == 72 and script.get(26, "Map") == ""

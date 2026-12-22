@@ -1,0 +1,747 @@
+"""Enviar para a oficial: o plano (o que preencher, o que está sobrepondo e o que perguntar).
+
+A planilha destes testes é inventada, no formato da resposta "ler" do script: nada dela existe."""
+
+import dataclasses
+import itertools
+
+import pytest
+from test_answers import _maps
+
+from r6rounds import killfeed as KF
+from r6rounds import oficial as O
+from r6rounds.job import JobResult
+from r6rounds.report import write_sheet
+from r6rounds.video import VideoSource
+
+HEADER = ["Team Name", "HIGHLIGHT", "Round URL", "Round \nNumber", "Ban 1 Nosso", "Ban 1 Inimigo", "Tier", "Map",
+          "Bomb", "Side", "Strat", "W OR L", "Date", "OPK OR \nOPD", "Nome", ""]
+for _who in O.PLAYERS:
+    HEADER += [f"{_who}\nKills", f"{_who}\nDied", f"{_who}\n{'Objetive' if _who in ('Atom', 'GMZ') else 'Objetivo'}"]
+HEADER += ["", "Atom\nOP", "Atom\n1vX"]
+COL = {title: i for i, title in enumerate(HEADER)}
+VIDEO = "abcdefghijk"
+WLS = "WLWWLLWLWLWW"
+
+
+def link(n, video=VIDEO, slip=0):
+    return f"https://www.youtube.com/watch?v={video}&t={300 * n + slip}s"
+
+
+def line(n, **values):
+    """Uma linha da aba: só o Round Number e as caixinhas desmarcadas, mais ``values`` ({título sem \\n: valor})."""
+    row = ["" if not t.endswith(("Died", "Objetive", "Objetivo")) else False for t in HEADER]
+    row[COL["Round \nNumber"]] = n
+    for name, value in values.items():
+        row[next(i for i, t in enumerate(HEADER) if " ".join(t.split()) == name)] = value
+    return row
+
+
+def block(team="", date="", name="", tier="", results="", rounds=None, sides=("Ataque", "Defesa")):
+    """As 12 linhas de um mapa. ``results``: "WL..." (os lados vão junto); ``rounds``: {round: {título: valor}}."""
+    out = []
+    for n in range(1, 13):
+        values = {"Team Name": team, "Date": date, "Map": name, "Tier": tier}
+        if n <= len(results):
+            values |= {"W OR L": results[n - 1], "Side": sides[n > 6]}
+        out.append(line(n, **{**values, **(rounds or {}).get(n, {})}))
+    return out
+
+
+def reply(*blocks, spare=3, **extra):
+    rows = [r for b in blocks for r in b] + [r for _ in range(spare) for r in block()]
+    return {"ok": True, "versao": 1, "aba": O.TAB, "cabecalho": HEADER, "primeira": 2, "linhas": rows,
+            "maximo": len(rows) + 1} | extra
+
+
+def sheet_of(*blocks, **kw):
+    return O.Sheet.from_reply(reply(*blocks, **kw))
+
+
+def round_out(n, result="W", **kw):
+    """Um round lido por inteiro: Gomez abriu, o Atom matou 2 e o GMZ 1, o Kason morreu, ninguém plantou."""
+    base = dict(side="Ataque" if n <= 6 else "Defesa", url=link(n), op=("OPK", "Gomez"),
+                kills={"Atom": 2, "GMZ": 1, "Hotancold": 0, "Spiritz": 0, "Kason": 0},
+                died={w: w == "Kason" for w in O.PLAYERS}, obj=dict.fromkeys(O.PLAYERS, False))
+    return O.RoundOut(n, result, **{**base, **kw})
+
+
+def map_out(name="Border", team="FIVE FEARS", date="2027-03-05", results=WLS, video="live", changes=None, **kw):
+    rounds = tuple(round_out(n, r, **{**kw, **(changes or {}).get(n, {})}) for n, r in enumerate(results, start=1))
+    return O.MapOut(team, date, name, rounds, video)
+
+
+def who(name):
+    return {w: w == name for w in O.PLAYERS}
+
+
+def written(cells):
+    """{(linha, título): valor}"""
+    return {(c.row, c.column): c.after for c in cells}
+
+
+def the_plan(sheet, *maps, **kw):
+    """O plano, com o que vale para qualquer um: só enche célula vazia, só nas colunas permitidas, nada
+    repetido; gravado, o envio repetido não tem nada a preencher; trocadas as sobreposições, nada sobra."""
+    plans = O.plan(sheet, list(maps), **kw)
+    allowed = {"Team Name", "Round URL", "Tier", "Map", "Side", "W OR L", "Date", "OPK OR OPD", "Nome"} | {
+        f"{w} {t}" for w in O.PLAYERS for t in ("Kills", "Died", "Objetive", "Objetivo")}
+    after, seen = sheet, set()
+    for p in plans:
+        for c in p.fills:
+            assert sheet.cell(c.row, c.col) in ("", False) and (c.row, c.col) not in seen
+            seen.add((c.row, c.col))
+        assert all(c.column in allowed and p.rows[0] <= c.row <= p.rows[1]
+                   for c in itertools.chain(p.fills, *(x.cells for x in p.clashes)))
+        after = after.apply(p.fills)
+    everything = dict(yes=range(len(maps)))
+    assert not any(p.fills for p in O.plan(after, list(maps), **everything))
+    if len(maps) == 1:
+        for x in plans[0].clashes:
+            after = after.apply(x.cells)
+        again = O.plan(after, list(maps), **everything)[0]
+        assert not again.fills and not again.clashes
+    return plans if len(maps) > 1 else plans[0]
+
+
+# --------------------------------------------------------------------------
+# A aba
+# --------------------------------------------------------------------------
+
+def test_columns_are_found_by_the_title_in_any_order():
+    data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS), block("Five Fears", "2027-03-05", "Border", 1, WLS))
+    plain = O.plan(O.Sheet.from_reply(data), [map_out()])[0]
+    order = list(reversed(range(len(HEADER))))
+    moved = dict(data, cabecalho=[HEADER[i].replace("\n", " ").upper() for i in order],
+                 linhas=[[r[i] for i in order] for r in data["linhas"]])
+    other = O.plan(O.Sheet.from_reply(moved), [map_out()])[0]
+    assert plain.fills and {(r, c.lower()): v for (r, c), v in written(plain.fills).items()} == {
+        (r, c.lower()): v for (r, c), v in written(other.fills).items()}
+    # o script confere o título da coluna de cada célula: vai o que está na planilha
+    assert O.titles(plain.fills)[COL["OPK OR \nOPD"] + 1] == "OPK OR \nOPD"
+
+
+def test_a_column_that_changed_its_title_stops_everything():
+    data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS))
+    for change, name in (("Kason\nKills", "Kason Kills"), ("Date", "Date"), ("GMZ\nObjetive", "GMZ Objetivo")):
+        header = [h if h != change else "Outra coisa" for h in HEADER]
+        with pytest.raises(O.SheetProblem, match=f"não achei .*{name}"):
+            O.Sheet.from_reply(dict(data, cabecalho=header))
+    with pytest.raises(O.SheetProblem, match="duas colunas com o título Date"):
+        O.Sheet.from_reply(dict(data, cabecalho=[h if h != "HIGHLIGHT" else "Date" for h in HEADER]))
+    # a resposta que não é a da aba: a mensagem do script, ou uma nossa
+    with pytest.raises(O.SheetProblem, match="a aba sumiu"):
+        O.Sheet.from_reply({"ok": False, "mensagem": "a aba sumiu"})
+    with pytest.raises(O.SheetProblem, match="incompleta"):
+        O.Sheet.from_reply({"ok": True, "cabecalho": HEADER})
+
+
+def test_a_copy_that_updates_itself_is_refused():
+    """A cópia que o programa usa de gabarito vem inteira de uma fórmula na A1: escrever nela a apagaria."""
+    data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS))
+    with pytest.raises(O.SheetProblem, match="cópia que se atualiza sozinha"):
+        O.Sheet.from_reply(dict(data, formulas=[[1, 1]]))
+    O.Sheet.from_reply(dict(data, formulas=[[2, COL["Atom\n1vX"] + 1]]))        # (a da linha 2 enche só a coluna dela)
+
+
+def test_what_the_connection_test_shows():
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Bank", 1, WLS), block("Shopify", "2027-03-01", "Kafe", 1, "WL"))
+    assert (sheet.filled_rounds, sheet.last_filled, sheet.next_free()) == (14, 25, 26)
+    assert (sheet.get(2, "map"), sheet.get(14, "date"), sheet.cell(999, 1)) == ("Bank", "2027-03-01", "")
+
+
+# --------------------------------------------------------------------------
+# Bloco que já existe
+# --------------------------------------------------------------------------
+
+def test_half_filled_block_gets_only_what_is_blank():
+    """O pedido do analista: rounds 7 a 12 só com time, mapa, lado, W/L e data (e um Objetivo marcado)."""
+    done = {n: {"Bomb": "(Border) Sala", "Strat": "Padrão", "OPK OR OPD": "OPK", "Nome": "Gomez"} for n in range(1, 7)}
+    done[8] = {"Hotancold Objetivo": True}
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Bank", 1, WLS),
+                     block("Five Fears", "2027-03-05", "Border", 1, WLS.lower(), done))
+    p = the_plan(sheet, map_out(changes={8: {"obj": who("Hotancold")}, 9: {"obj": who("Spiritz")}}))
+    assert (p.kind, p.rows, p.confirm, p.clashes, p.notes) == ("existente", (14, 25), "", [], [])
+    assert p.label == "Five Fears 03/05 Border"
+    wanted = {(13 + n, "Round URL"): link(n) for n in range(1, 13)}
+    for n in range(1, 13):
+        wanted |= {(13 + n, "Atom Kills"): 2, (13 + n, "GMZ Kills"): 1, (13 + n, "Kason Died"): True}
+    for n in range(7, 13):
+        wanted |= {(13 + n, "OPK OR OPD"): "OPK", (13 + n, "Nome"): "Gomez"}
+    assert written(p.fills) == wanted | {(22, "Spiritz Objetivo"): True}
+
+
+def test_team_date_map_and_tier_only_complete_the_block():
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 2, WLS, {
+        3: {"Team Name": "", "Tier": ""}, 4: {"Date": "", "Map": ""}, 5: {"Tier": 9}}))
+    p = the_plan(sheet, map_out(url="", op=None, kills=None, obj=None))
+    assert written(p.fills) == {(4, "Team Name"): "Five Fears", (4, "Tier"): 2, (5, "Date"): "2027-03-05",
+                                (5, "Map"): "Border"}
+    assert not p.clashes and not p.confirm
+
+
+@pytest.mark.parametrize("team, title, name, out", [
+    ("SSG", "SSG", "Border", "Border"), ("WildCard", "WILDCARD", "Border", "BORDER"),
+    ("cloud 9", "CLOUD9", "Border", "Border"), ("Shopify", "SHOPIFY", "Labs", "Nighthaven Labs"),
+    ("Shopify", "SHOPIFY", " club ", "Clubhouse")])
+def test_spelling_does_not_split_a_match(team, title, name, out):
+    tabs = {n: {"Team Name": team.upper() + "\t"} for n in (4, 9)}
+    sheet = sheet_of(block(team, "2027-03-05", name, 1, WLS.lower(), tabs))
+    p = the_plan(sheet, map_out(out, title))
+    assert (p.kind, p.rows, p.confirm, p.clashes) == ("existente", (2, 13), "", [])
+    assert not {"Team Name", "Map", "Date"} & {t for _, t in written(p.fills)}
+
+
+def test_side_and_result_that_differ_are_shown_and_not_changed():
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, "l" + WLS[1:], {2: {"Side": "Defesa"}}))
+    p = the_plan(sheet, map_out())
+    assert [(x.round, x.what, x.sheet, x.program, written(x.cells)) for x in p.clashes] == [
+        (1, "W/L", "l", "W", {(2, "W OR L"): "W"}), (2, "Lado", "Defesa", "Ataque", {(3, "Side"): "Ataque"})]
+    assert p.clashes[0].url == link(1) and p.clashes[0].map_label == "Five Fears 03/05 Border"
+    assert not p.confirm
+
+
+def test_round_url_same_video_and_close_is_the_same_link():
+    links = {1: link(1, slip=20), 2: link(2, slip=-21), 5: "ver depois",
+             4: f"https://www.youtube.com/live/{VIDEO}?si=w_TLqh&t=1210", 6: f"https://youtu.be/{VIDEO}?t=30m5s"}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS,
+                           {n: {"Round URL": u} for n, u in links.items()}))
+    p = the_plan(sheet, map_out())
+    assert [(x.round, x.what, x.sheet, x.program) for x in p.clashes] == [
+        (2, "Round URL", "0:09:39", "0:10:00"), (5, "Round URL", "ver depois", f"{VIDEO}, 0:25:00")]
+    assert {r for r, t in written(p.fills) if t == "Round URL"} == {4, *range(8, 14)}
+
+
+@pytest.mark.parametrize("slip, shown", [(239, []), (241, [1]), (-20, []), (-21, [1])])
+def test_the_link_of_round_1_is_anywhere_in_the_bans(slip, shown):
+    """O nosso cai no começo da fase de bans, e o dele, em qualquer ponto dela."""
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        1: {"Round URL": link(1, slip=slip)}, 2: {"Round URL": link(2)}}))
+    assert [x.round for x in the_plan(sheet, map_out()).clashes] == shown
+
+
+def test_links_of_another_video_are_one_clash():
+    """A partida tem dois vídeos (a grade e a tela única), e a planilha, os links do outro."""
+    other = {n: {"Round URL": link(n, "outrovideo1", slip=90)} for n in range(1, 13) if n != 4}
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, other)), map_out())
+    [x] = p.clashes
+    assert (x.round, x.what, x.sheet, x.program, x.note, x.url) == (
+        "1 a 3 e 5 a 12", "Round URL", "outro vídeo (outrovideo1)", f"vídeo {VIDEO}", "troca os 11 links", link(1))
+    assert written(x.cells) == {(n + 1, "Round URL"): link(n) for n in other}
+    assert written(p.fills)[5, "Round URL"] == link(4)
+
+
+def test_a_link_that_would_not_open_is_not_sent(tmp_path):
+    """O id do vídeo sem as 11 letras: o endereço montado com ele não abriria."""
+    source = VideoSource(tmp_path / "v.mp4", "vs 5F 3/5", "curto", date="2027-03-05")
+    border = O.maps_from_result(JobResult(source, _maps(("WL", "Border")), tmp_path))[0]
+    assert [r.url for r in border.rounds] == ["", ""]
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, "WL")), border)
+    assert "sem o link do começo dos rounds 1 e 2" in p.notes
+
+
+def test_opening_duel_is_a_pair():
+    pairs = {1: ("OPK", "Gomez"), 2: ("OPK", ""), 3: ("", "GMZ"), 4: ("OPD", "Gomez"), 5: ("OPD", "Atom"),
+             6: ("", "Atom")}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS,
+                           {n: {"OPK OR OPD": k, "Nome": w} for n, (k, w) in pairs.items()}))
+    p = the_plan(sheet, map_out(changes={8: {"op": None}}))
+    filled = {k: v for k, v in written(p.fills).items() if k[1] in ("OPK OR OPD", "Nome") and k[0] <= 9}
+    assert filled == {(3, "Nome"): "Gomez", (4, "OPK OR OPD"): "OPK", (8, "OPK OR OPD"): "OPK", (8, "Nome"): "Gomez"}
+    assert [(x.round, x.what, x.sheet, x.program, written(x.cells)) for x in p.clashes] == [
+        (4, "Primeiro duelo", "OPD Gomez", "OPK Gomez", {(5, "OPK OR OPD"): "OPK"}),
+        (5, "Primeiro duelo", "OPD Atom", "OPK Gomez", {(6, "OPK OR OPD"): "OPK", (6, "Nome"): "Gomez"}),
+        (6, "Primeiro duelo", "(sem OPK/OPD) Atom", "OPK Gomez", {(7, "OPK OR OPD"): "OPK", (7, "Nome"): "Gomez"})]
+    assert "primeiro duelo do round 8 não lido" in p.notes
+
+
+def test_blank_kills_are_zero_and_zero_is_never_written():
+    """Round 1 sem nada: preenche (o 0 fica em branco). Round 2 com kills: cada célula diferente é uma
+    sobreposição, e o vazio vale 0. Round 3 igual. Round 4 só com uma morte marcada: já está preenchido."""
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        2: {"Atom Kills": 1, "Spiritz Kills": 1, "GMZ Died": True},
+        3: {"Atom Kills": 2, "GMZ Kills": 1, "Kason Died": True}, 4: {"Kason Died": True}}))
+    p = the_plan(sheet, map_out(results="WLWW", changes={2: {"doubt": "6 kills do time no round"}}))
+    fills = written(p.fills)
+    assert {t: v for (r, t), v in fills.items() if r == 2 and t.endswith(("Kills", "Died"))} == {
+        "Atom Kills": 2, "GMZ Kills": 1, "Kason Died": True}
+    got = [(x.round, x.what, x.sheet, x.program, [c.after for c in x.cells]) for x in p.clashes]
+    assert got == [(2, "Atom Kills", "1", "2", [2]), (2, "GMZ Kills", "0", "1", [1]),
+                   (2, "GMZ Died", "morreu", "não morreu", [False]),
+                   (2, "Spiritz Kills", "1", "0", [""]), (2, "Kason Died", "não morreu", "morreu", [True]),
+                   (4, "Atom Kills", "0", "2", [2]), (4, "GMZ Kills", "0", "1", [1])]
+    assert p.clashes[0].note == "6 kills do time no round" and "round 2: 6 kills do time no round" in p.notes
+    assert "o programa não tem os rounds 5 a 12" in p.notes
+
+
+@pytest.mark.parametrize("doubt, shown", [
+    ("round ganho por eliminação com 3 kills (falta 1)", [("GMZ Kills", "0", "1")]),
+    ("round ganho por eliminação com 0 kills (faltam 5)", [("GMZ Kills", "0", "1")]),
+    (KF.START_MISSING, [("GMZ Kills", "0", "1")]),
+    ("6 kills do time no round (o máximo é 5)", [
+        ("Atom Kills", "3", "2"), ("GMZ Kills", "0", "1"), ("Hotancold Kills", "1", "0"),
+        ("Spiritz Died", "morreu", "não morreu")]),
+    ("", [("Atom Kills", "3", "2"), ("GMZ Kills", "0", "1"), ("Hotancold Kills", "1", "0"),
+          ("Spiritz Died", "morreu", "não morreu")])])
+def test_fewer_kills_mean_nothing_when_the_program_missed_some(doubt, shown):
+    """O programa sabe que não viu todos: ele não pede para trocar os kills da planilha por menos."""
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        1: {"Atom Kills": 3, "Hotancold Kills": 1, "Kason Died": True, "Spiritz Died": True}}))
+    p = O.plan(sheet, [map_out(changes={1: {"doubt": doubt}})])[0]
+    assert [(x.what, x.sheet, x.program) for x in p.clashes] == shown
+    kept = f"round 1: {doubt}; o que a planilha tem a mais ficou como está"
+    assert (kept in p.notes) == (len(shown) == 1)
+
+
+def test_objective():
+    kills = {"Atom Kills": 2, "GMZ Kills": 1, "Kason Died": True}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        2: {"Atom Objetive": True}, 3: {"Atom Objetive": True}, 4: {"Atom Objetive": True}, 5: kills, 6: kills,
+        7: {**kills, "Kason Objetivo": True}, 8: {"Atom Objetive": True}}))
+    kason = {"obj": who("Kason")}
+    p = the_plan(sheet, map_out(changes={1: kason, 2: {"obj": who("Atom")}, 3: kason, 5: kason, 7: kason,
+                                         8: {"obj": None}, 9: {"obj": None}}))
+    marks = {k: v for k, v in written(p.fills).items() if "Objeti" in k[1]}
+    assert marks == {(2, "Kason Objetivo"): True}             # só o round 1, sem kills e sem ninguém marcado
+    assert [(x.round, x.what, x.sheet, x.program, written(x.cells)) for x in p.clashes] == [
+        (3, "Objetivo", "Atom", "Kason", {(4, "Atom Objetive"): False, (4, "Kason Objetivo"): True}),
+        (4, "Objetivo", "Atom", "ninguém", {(5, "Atom Objetive"): False}),
+        (5, "Objetivo", "ninguém", "Kason", {(6, "Kason Objetivo"): True})]
+    assert [x.note for x in p.clashes] == ["", "o programa não achou quem plantou", ""]
+    assert "Objetivo do round 9 não lido, ou visto sem saber de quem" in p.notes
+
+
+def test_what_was_not_read_is_only_a_note():
+    results = [*"WWWWWW", "", "W", "", *"WWW"]
+    out = map_out(results=results, changes={2: {"kills": None, "died": None, "obj": None, "url": ""}, 3: {"side": ""}})
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1)), out)
+    assert not {(8, "W OR L"), (10, "W OR L"), (4, "Side"), (3, "Round URL"), (3, "Atom Kills")} & set(written(p.fills))
+    assert p.notes == ["as linhas 2 a 13 não tinham nenhum W/L para conferir se é mesmo esta partida",
+                       "W/L dos rounds 7 e 9 não lido", "lado do round 3 não lido", "sem o link do começo do round 2",
+                       "kills do round 2 não lidos", "Objetivo do round 2 não lido, ou visto sem saber de quem"]
+
+
+def test_round_before_the_recording_gets_only_the_result_and_the_side():
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1)), map_out(changes={1: {"in_video": False}}))
+    assert {t for r, t in written(p.fills) if r == 2} == {"Side", "W OR L"}
+    assert len(p.notes) == 1 and "nenhum W/L para conferir" in p.notes[0]
+
+
+def test_formula_cells_are_never_written():
+    data = reply(block("Five Fears", "2027-03-05", "Border", 1, WLS))
+    nome, side = COL["Nome"] + 1, COL["Side"] + 1
+    data["formulas"] = [[2, nome], [5, COL["Round URL"] + 1], [9, side]]
+    p = O.plan(O.Sheet.from_reply(data), [map_out()])[0]
+    fills = written(p.fills)
+    assert not [k for k in fills if k[1] == "Nome"] and (5, "Round URL") not in fills and (6, "Round URL") in fills
+    assert "não escrevi em Nome, Round URL: a célula tem uma fórmula" in p.notes
+
+
+# --------------------------------------------------------------------------
+# Linhas "Not Played" e "Not in the VOD"
+# --------------------------------------------------------------------------
+
+NOT_COLUMNS = ("Tier", "Map", "Bomb", "Side", "Strat", "W OR L", "Date", "OPK OR OPD", "Nome")
+
+
+def _held(text):
+    return dict.fromkeys(NOT_COLUMNS, text)
+
+
+def test_not_played_lines_do_not_hide_the_block_and_are_one_clash():
+    sheet = sheet_of(block("Shopify", "2027-03-05", "Border", 1, WLS, {n: _held("Not Played") for n in (10, 11, 12)}))
+    p = the_plan(sheet, map_out(team="SHOPIFY", results=WLS[:10], changes={10: {"obj": who("Atom")}}))
+    assert (p.kind, p.rows, p.confirm) == ("existente", (2, 13), "")
+    [x] = p.clashes                                      # os rounds 11 e 12 o programa também não tem
+    assert (x.round, x.what, x.sheet) == (10, "Round inteiro", "Not Played")
+    assert x.program == "L; Defesa; OPK Gomez; Atom 2, GMZ 1"
+    assert written(x.cells) == {
+        (11, "Tier"): 1, (11, "Map"): "Border", (11, "Date"): "2027-03-05", (11, "Side"): "Defesa", (11, "W OR L"): "L",
+        (11, "OPK OR OPD"): "OPK", (11, "Nome"): "Gomez", (11, "Round URL"): link(10), (11, "Atom Kills"): 2,
+        (11, "GMZ Kills"): 1, (11, "Kason Died"): True, (11, "Atom Objetive"): True}
+    assert "Bomb e Strat ficam como estão" in x.note
+    assert not {r for r, _ in written(p.fills)} & {11, 12, 13}
+
+
+def test_not_in_the_vod_on_both_sides_is_nothing_to_do():
+    sheet = sheet_of(block("SSG", "2027-03-05", "Chalet", 1, WLS, {n: _held("Not in the VOD") for n in range(1, 7)}))
+    before = {n: {"in_video": False} for n in range(1, 7)}
+    p = the_plan(sheet, map_out("Chalet", "SSG", changes=before))
+    assert not p.clashes and not p.confirm and min(r for r, _ in written(p.fills)) == 8
+    # o vídeo tem o round, mas nem tudo foi lido: o que não foi lido fica em branco, não "Not in the VOD"
+    p = the_plan(sheet, map_out("Chalet", "SSG", changes={**before, 6: {"op": None, "side": ""}}))
+    [x] = p.clashes
+    wanted = {(7, "Nome"): "", (7, "OPK OR OPD"): "", (7, "Side"): "", (7, "W OR L"): "L"}
+    assert wanted.items() <= written(x.cells).items()
+
+
+def test_not_played_only_in_the_map_column():
+    held = {12: {"Map": "Not Played", "W OR L": "Not Played"}}
+    sheet = sheet_of(block("Shopify", "2027-03-05", "Lair", 1, WLS, held))
+    p = the_plan(sheet, map_out("Lair", "SHOPIFY"))
+    assert p.rows == (2, 13) and [x.what for x in p.clashes] == ["Round inteiro"]
+
+
+# --------------------------------------------------------------------------
+# Espaço reservado e bloco novo
+# --------------------------------------------------------------------------
+
+def test_reserved_blocks_without_the_map_are_used_in_order():
+    day = "2027-03-05"
+    sheet = sheet_of(block("Cloud9", day, "Kafe", 1, WLS), *(block("Cloud9", day, tier=1) for _ in range(2)),
+                     block("Shopify", day, tier=1), block("Cloud9", day, tier=1, rounds={4: {"Bomb": "Sala"}}))
+    bank, kafe, club, villa = the_plan(sheet, *(map_out(n, "CLOUD9") for n in ("Bank", "Kafe", "Clubhouse", "Villa")))
+    assert [(p.kind, p.rows, p.confirm) for p in (bank, kafe, club, villa)] == [
+        ("reservado", (14, 25), ""), ("existente", (2, 13), ""), ("reservado", (26, 37), ""), ("novo", (62, 73), "")]
+    fills = written(club.fills)
+    assert all(fills[r, "Map"] == "Club" for r in range(26, 38))
+    assert not {"Team Name", "Tier", "Date"} & {t for _, t in fills}
+    assert written(villa.fills)[62, "Team Name"] == "Cloud9"
+
+
+def test_reserved_block_with_the_links_of_another_map():
+    day = "2027-03-05"
+    sheet = sheet_of(block("Cloud9", day, tier=1, rounds={1: {"Round URL": link(40)}}),
+                     block("Cloud9", day, tier=1, rounds={1: {"Round URL": link(1, slip=60)}}))
+    p = O.plan(sheet, [map_out("Bank", "CLOUD9")])[0]
+    assert (p.kind, p.rows, p.confirm, p.clashes) == ("reservado", (14, 25), "", [])
+
+
+def test_new_block_goes_after_the_last_line_with_the_spelling_and_tier_of_the_sheet():
+    sheet = sheet_of(block("WildCard", "2027-01-05", "Bank", 2, WLS), block("Wildcard", "2027-02-05", "Bank", 3, WLS),
+                     block("Shopify", "2027-03-01", "Kafe", 1, WLS))
+    p = the_plan(sheet, map_out("Nighthaven Labs", "WILDCARD", results=WLS[:8]))
+    assert (p.kind, p.rows, p.confirm, p.label) == ("novo", (38, 49), "", "Wildcard 03/05 Labs")
+    fills = written(p.fills)
+    for row in range(38, 50):                            # a chave vai nas 12 linhas, mesmo com 8 rounds lidos
+        assert [fills[row, t] for t in ("Team Name", "Tier", "Map", "Date")] == ["Wildcard", 3, "Labs", "2027-03-05"]
+    assert (45, "W OR L") in fills and (46, "W OR L") not in fills
+    assert p.notes == ["o programa não tem os rounds 9 a 12"]
+    # partida antiga: o Tier que o time tinha perto daquele dia
+    old = the_plan(sheet, map_out("Labs", "WILDCARD", "2027-01-08"))
+    assert written(old.fills)[38, "Tier"] == 2
+
+
+def test_new_blocks_go_in_the_order_of_the_day():
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS))
+    plans = the_plan(sheet, map_out("Bank", "SHOPIFY", "2027-03-09", video="b"),
+                     map_out("Lair", "SHOPIFY", "2027-03-08", video="a"),
+                     map_out("Labs", "SHOPIFY", "2027-03-08", video="a"))
+    assert [p.rows[0] for p in plans] == [38, 14, 26]
+
+
+def test_something_below_the_last_map_pushes_the_new_block_down():
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS), block(rounds={3: {"HIGHLIGHT": "ver"}}))
+    p = the_plan(sheet, map_out("Bank", "SHOPIFY"))
+    assert p.rows == (26, 37) and "a linha 16 tem alguma coisa preenchida" in p.notes[0]
+    # as colunas de fórmula não contam
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS),
+                     block(rounds={3: {"Atom 1vX": "x", "Ban 1 Nosso": "x"}}))
+    assert the_plan(sheet, map_out("Bank", "SHOPIFY")).rows == (14, 25)
+
+
+def test_no_free_lines():
+    full = block("Shopify", "2027-03-01", "Kafe", 1, WLS)
+    with pytest.raises(O.SheetProblem, match="não há mais linhas livres"):
+        O.plan(sheet_of(full, spare=0), [map_out("Bank", "SHOPIFY")])
+    with pytest.raises(O.SheetProblem, match="envie de novo depois"):       # (a aba tem mais linhas do que as lidas)
+        O.plan(sheet_of(full, spare=0, maximo=900), [map_out("Bank", "SHOPIFY")])
+    # o que cabe vai, o resto fica de fora com o motivo
+    known, fits, out = the_plan(sheet_of(full, spare=1), map_out("Kafe", "SHOPIFY", "2027-03-01"),
+                                map_out("Bank", "SHOPIFY"), map_out("Labs", "SHOPIFY"))
+    assert (known.kind, fits.kind, out.kind, out.rows) == ("existente", "novo", "fora", None)
+    assert "linhas livres" in out.notes[0] and not out.fills
+
+
+def test_new_team_and_map_out_of_the_list_ask_first():
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS))
+    team, place = the_plan(sheet, map_out("Bank", "=ACME +GAMING"), map_out("Oregon", "SHOPIFY", video="outra"))
+    assert team.confirm == 'o time "ACME +GAMING" nunca apareceu na planilha, e é com esse nome que ele entra'
+    assert any("Tier em branco" in n for n in team.notes)
+    assert written(team.fills)[team.rows[0], "Team Name"] == "ACME +GAMING"         # nunca começa como fórmula
+    assert 'o mapa "Oregon" não está na lista' in place.confirm
+
+
+def test_maps_in_doubt_do_not_leave_a_hole():
+    """Os sem dúvida pegam as linhas antes; com ``yes``, o confirmado entra na próxima livre."""
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS))
+    maps = [map_out("Bank", "ACME"), map_out("Lair", "ACME"),
+            map_out("Bank", "SHOPIFY", results="LLLLLLWWWWWW", video="outra")]
+    plans = the_plan(sheet, *maps)
+    assert [(p.rows[0], bool(p.confirm)) for p in plans] == [(26, True), (38, True), (14, False)]
+    written_now = sheet.apply(plans[2].fills)
+    again = O.plan(written_now, maps, yes={1})
+    assert [(p.rows[0], bool(p.confirm)) for p in again] == [(38, True), (26, False), (14, False)]
+    assert "confirmado por você" in again[1].notes[0] and not again[2].fills
+
+
+# --------------------------------------------------------------------------
+# Qual bloco: o dia vizinho, os W/L, o time do título
+# --------------------------------------------------------------------------
+
+def test_neighbor_day():
+    near = block("Five Fears", "2027-03-04", "Border", 1, WLS)
+    p = the_plan(sheet_of(near), map_out())
+    assert (p.kind, p.rows, p.confirm) == ("existente", (2, 13), "")          # os W/L batem: é a mesma partida
+    assert p.notes[0] == "o dia da planilha é 03/04 e o do vídeo 03/05: os W/L batem"
+    assert not {t for _, t in written(p.fills)} & {"Date", "Map", "Team Name"}
+    # um W/L diferente ainda é a mesma; dois, ou sem W/L na planilha, pergunta
+    assert not the_plan(sheet_of(block("Five Fears", "2027-03-06", "Border", 1, "L" + WLS[1:])), map_out()).confirm
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-06", "Border", 1, "LW" + WLS[2:])), map_out())
+    assert p.rows == (2, 13) and p.confirm
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-04", "Border", 1)), map_out())
+    assert p.rows == (2, 13) and "em 03/04 (linhas 2 a 13), e o vídeo é de 03/05" in p.confirm
+    # W/L de outra partida: bloco novo, com a pergunta
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-04", "Border", 1, "LWLLWWLWLWLL")), map_out())
+    assert (p.kind, p.rows) == ("novo", (14, 25)) and "linhas 2 a 13" in p.confirm
+    # o bloco do dia certo vale mais que o do vizinho
+    p = the_plan(sheet_of(near, block("Five Fears", "2027-03-05", "Border", 1)), map_out())
+    assert (p.rows, p.confirm) == ((14, 25), "")
+    # o espaço reservado do dia vale mais que o vizinho sem os W/L, mas pergunta; o reservado do dia vizinho também
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-04", "Border", 1), block("Five Fears", "2027-03-05", tier=1)),
+                 map_out())
+    assert (p.kind, p.rows) == ("reservado", (14, 25)) and p.confirm
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-06", tier=1)), map_out())
+    assert p.kind == "reservado" and "é do dia 03/06" in p.confirm
+
+
+def test_many_different_results_may_be_another_match():
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, "LWL" + WLS[3:])), map_out())
+    assert p.confirm == "a planilha é diferente do programa em 3 W/L (rounds 1 a 3): pode ser outra partida"
+    assert the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, "LW" + WLS[2:])), map_out()).confirm
+    assert not the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, "L" + WLS[1:])), map_out()).confirm
+
+
+@pytest.mark.parametrize("results, rounds, program, why", [
+    # poucos W/L na planilha: um diferente em três já conta
+    ("LLW", {}, {}, "1 W/L (round 1)"),
+    ("WLW", {}, {}, ""),
+    ("LLWWL", {}, {}, ""),
+    # os lados, os duelos e os links também dizem de qual partida é o bloco
+    (WLS, {n: {"Side": "Defesa"} for n in (1, 2, 3)}, {}, "3 lados (rounds 1 a 3)"),
+    (WLS, {n: {"Side": "Defesa"} for n in (1, 2)}, {}, ""),
+    ("", {n: {"OPK OR OPD": "OPD", "Nome": "Atom"} for n in (1, 2, 5)}, {}, "3 primeiros duelos (rounds 1, 2 e 5)"),
+    ("", {n: {"OPK OR OPD": "OPD", "Nome": "Atom"} if n < 4 else {"OPK OR OPD": "OPK", "Nome": "Gomez"}
+          for n in range(1, 8)}, {}, ""),
+    # os W/L já provam que é a partida: foi o programa que leu mal os duelos (imagem ruim)
+    (WLS, {n: {"OPK OR OPD": "OPD", "Nome": "Atom"} for n in range(1, 13)}, {}, ""),
+    ("", {n: {"Round URL": link(n, slip=4000)} for n in (1, 2, 3)}, {}, "3 links (rounds 1 a 3)"),
+    ("", {1: {"Round URL": link(1, slip=4000)}}, {}, ""),
+    ("", {n: {"Round URL": link(n, slip=4000 if n < 3 else 0)} for n in range(1, 6)}, {}, "")])
+def test_what_says_that_the_block_is_of_another_match(results, rounds, program, why):
+    """O dia do título trocado, ou o nome do mapa: nada vai para o bloco sem ele olhar."""
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, results, rounds)), map_out(**program))
+    wanted = f"a planilha é diferente do programa em {why}: pode ser outra partida" if why else ""
+    assert (p.kind, p.rows, p.confirm) == ("existente", (2, 13), wanted)
+
+
+def test_block_without_any_result_gets_a_note():
+    day = ("Five Fears", "2027-03-05", "Border", 1)
+    note = "as linhas 2 a 13 não tinham nenhum W/L para conferir se é mesmo esta partida"
+    assert note in the_plan(sheet_of(block(*day)), map_out()).notes
+    # com um link do mesmo vídeo no lugar certo, não é preciso
+    p = the_plan(sheet_of(block(*day, rounds={2: {"Round URL": link(2)}})), map_out())
+    assert not p.confirm and note not in p.notes
+
+
+def test_same_results_on_the_day_in_another_map_ask_before_a_new_block():
+    """O nome do mapa lido errado criava um bloco novo ao lado do que ele já tinha preenchido."""
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS))
+    p = the_plan(sheet, map_out("Bank"))
+    assert p.kind == "novo" and p.confirm == (
+        "a planilha tem Border contra Five Fears nesse dia (linhas 2 a 13) com os mesmos W/L: o nome do mapa está certo?")
+    # o Border também está no envio: o Bank é outra partida que terminou igual
+    bank, border = the_plan(sheet, map_out("Bank"), map_out())
+    assert (bank.kind, bank.confirm, border.rows, border.confirm) == ("novo", "", (2, 13), "")
+    # outros W/L, ou outro time: outra partida
+    assert not the_plan(sheet, map_out("Bank", results="LW" + WLS[2:])).confirm
+
+
+def test_a_full_map_does_not_ask_again():
+    """Já está tudo lá: a dúvida vira nota, e não há o que confirmar."""
+    day = "2027-03-05"
+    sheet = sheet_of(block("Five Fears", day, "Border", 1, WLS), block("Five Fears", day, "Border", 1, WLS))
+    first = O.plan(sheet, [map_out()])[0]
+    assert "mais de um bloco" in first.confirm and first.fills
+    again = O.plan(sheet.apply(first.fills), [map_out()])[0]
+    assert (again.rows, again.confirm, again.fills, again.clashes) == (first.rows, "", [], [])
+    assert first.confirm in again.notes
+
+
+def test_two_blocks_of_the_same_map_on_the_day():
+    other = "LLLLLLWWWWWW"
+    day = ("Five Fears", "2027-03-05", "Border", 1)
+    assert the_plan(sheet_of(block(*day, other), block(*day, WLS)), map_out()).rows == (14, 25)
+    p = the_plan(sheet_of(block(*day, other), block(*day)), map_out())        # o outro é de outra partida
+    assert (p.rows, p.confirm) == ((14, 25), "")
+    p = the_plan(sheet_of(block(*day), block(*day)), map_out())
+    assert p.rows == (2, 13) and "mais de um bloco" in p.confirm
+
+
+def test_same_map_twice_in_a_video_are_two_matches():
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS))
+    second = map_out(results="LLLLLLWWWWWW", changes={n: {"url": link(n, slip=9000)} for n in range(1, 13)})
+    first, other = the_plan(sheet, map_out(), second)
+    assert (first.rows, first.confirm) == ((2, 13), "")
+    assert (other.kind, other.rows) == ("novo", (14, 25)) and "mais de um Border" in other.confirm
+    # o mesmo vídeo analisado em dois conjuntos é a mesma partida
+    first, again = the_plan(sheet, map_out(), map_out(changes={1: {"op": ("OPD", "Atom")}}))
+    assert again.rows == (2, 13) and not again.confirm and [x.what for x in again.clashes] == ["Primeiro duelo"]
+
+
+def test_two_videos_of_the_same_match():
+    """Grade e tela única: o segundo completa o que faltou e o que é diferente diz de que vídeo veio."""
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS))
+    grid = map_out("Bank", "SHOPIFY", video="grade", changes={
+        2: {"op": None}, 3: {"kills": None, "died": None, "obj": None}})
+    solo = map_out("Bank", "SHOPIFY", video="tela única", changes={
+        1: {"kills": {"Atom": 2, "GMZ": 1, "Hotancold": 1}}, 4: {"url": link(4, "outrovideo1")}})
+    first, second = the_plan(sheet, grid, solo)
+    assert (first.kind, second.kind, first.rows, second.rows) == ("novo", "existente", (14, 25), (14, 25))
+    assert written(second.fills) == {(15, "OPK OR OPD"): "OPK", (15, "Nome"): "Gomez", (16, "Atom Kills"): 2,
+                                     (16, "GMZ Kills"): 1, (16, "Kason Died"): True}
+    assert [(x.round, x.what, x.note) for x in second.clashes] == [
+        (1, "Hotancold Kills", 'preenchido agora pelo vídeo "grade"'),
+        (4, "Round URL", 'preenchido agora pelo vídeo "grade"')]
+
+
+def test_two_videos_of_a_match_of_a_new_team_wait_together():
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS))
+    first, second = O.plan(sheet, [map_out("Bank", "ACME", video="grade"), map_out("Bank", "ACME", video="tela única")])
+    assert first.rows == second.rows == (14, 25) and first.confirm
+    assert 'no mesmo bloco do vídeo "grade"' in second.confirm
+
+
+def test_opponent_of_the_title_that_is_not_the_one_in_the_sheet():
+    day = "2027-03-05"
+    sheet = sheet_of(block("Arial Arise", day, "Border", 2, WLS), block("Arial Arise", day, "Bank", 2))
+    # nome parecido: com os W/L batendo não há dúvida; sem eles, pergunta
+    sure, ask = the_plan(sheet, map_out(team="Arial"), map_out("Bank", "Arial"))
+    assert (sure.rows, sure.confirm) == ((2, 13), "") and 'parece ser "Arial Arise"' in ask.confirm
+    # nome que não parece com nada: casou pelo dia e pelo mapa, sempre pergunta
+    plans = the_plan(sheet, map_out(team="xpto"), map_out("Bank", "xpto"))
+    assert [p.rows for p in plans] == [(2, 13), (14, 25)]
+    assert all("casou pelo dia e pelo mapa" in p.confirm for p in plans)
+    # um time conhecido no título, mas o mapa do dia com os mesmos W/L é contra outro
+    p = the_plan(sheet, map_out(team="SHOPIFY"))
+    assert p.rows == (2, 13) and "casou pelo dia, pelo mapa e pelos W/L" in p.confirm
+    # ... e, sem os W/L para saber, um bloco novo só com a confirmação
+    p = the_plan(sheet, map_out("Bank", "SHOPIFY"))
+    assert p.kind == "novo" and "o adversário do título está certo?" in p.confirm
+
+
+def test_title_without_the_opponent():
+    day = "2027-03-05"
+    sheet = sheet_of(block("Falcons", day, "Border", 1, WLS), block("Falcons", day, "Bank", 1),
+                     block("Shopify", day, "Lair", 1), block("Falcons", day, "Lair", 1))
+    border, bank, lair, kafe = the_plan(sheet, *(map_out(n, "") for n in ("Border", "Bank", "Lair", "Kafe")))
+    assert (border.rows, border.confirm) == ((2, 13), "")
+    assert bank.rows == (14, 25) and "o título do vídeo não diz o adversário" in bank.confirm
+    assert lair.kind == kafe.kind == "fora"
+    assert "contra mais de um time (Shopify, Falcons)" in lair.notes[0] and "não tem Kafe em 03/05" in kafe.notes[0]
+
+
+def test_same_results_on_another_day_ask_before_a_new_block():
+    p = the_plan(sheet_of(block("Five Fears", "2027-02-05", "Border", 1, WLS)), map_out())
+    assert p.kind == "novo" and "com os mesmos W/L: pode ser a mesma partida" in p.confirm
+
+
+def test_block_without_the_date_or_with_loose_lines():
+    p = the_plan(sheet_of(block("Five Fears", "", "Border", 1)), map_out())
+    assert p.kind == "existente" and "estão sem a data" in p.confirm and written(p.fills)[2, "Date"] == "2027-03-05"
+    # só o time (uma gravação que o Google cortou no meio): não faz outro bloco embaixo
+    p = the_plan(sheet_of(block("Five Fears")), map_out())
+    assert (p.kind, p.rows) == ("existente", (2, 13)) and "têm o time mas estão sem o mapa e a data" in p.confirm
+    loose = block("Five Fears", "2027-03-05", "Border", 1, WLS)[:11]           # faltou a linha do round 12
+    p = the_plan(sheet_of(loose), map_out())
+    assert p.kind == "fora" and "linhas 2 a 12" in p.notes[0] and not p.fills
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"map": "Mapa 3"}, "o nome do mapa não foi lido"), ({"date": None}, "o vídeo não tem data"),
+    ({"rounds": ()}, "nenhum round"), ({"problem": "a planilha.xlsx não abriu"}, "não abriu"),
+    ({"rounds": tuple(round_out(n) for n in range(1, 14))}, "tem o round 13"),
+    ({"rounds": (round_out(1), round_out(1))}, "numeração repetida")])
+def test_maps_that_stay_out(change, why):
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1))
+    p = O.plan(sheet, [dataclasses.replace(map_out(), **change)])[0]
+    assert (p.kind, p.rows, p.fills, p.clashes) == ("fora", None, [], []) and why in p.notes[0]
+
+
+def test_apply_refuses_what_changed_after_the_reading():
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1))
+    p = O.plan(sheet, [map_out()])[0]
+    now = sheet.apply([O.Cell(2, COL["Side"] + 1, "Side", "", "Defesa")])
+    with pytest.raises(O.SheetProblem, match="mudou depois da leitura"):
+        now.apply(p.fills)
+    assert sheet.get(2, "side") == ""                    # a planilha lida não muda
+
+
+# --------------------------------------------------------------------------
+# Os mapas do programa
+# --------------------------------------------------------------------------
+
+def _played():
+    maps = _maps(("WL?", "Nighthaven Labs"), ("LW", None))
+    labs = maps[0]
+    labs.rounds[0].kills = KF.RoundKills({"GMZ": 2}, {"Atom"}, [KF.FeedEvent(10.0, "kill", "GMZ", 1, 4)],
+                                         ("GMZ", "plant"))
+    labs.rounds[1].kills = KF.RoundKills({}, set(), [], (None, "defuse"))
+    labs.rounds[2].before_recording = True
+    return maps
+
+
+def _check_labs(labs):
+    first, second, third = labs.rounds
+    assert (labs.opponent, labs.date, labs.map) == ("FIVE FEARS", "2027-03-05", "Labs")
+    assert (first.round, first.result, first.op, first.in_video) == (1, "W", ("OPK", "Gomez"), True)
+    assert first.kills == {"Atom": 0, "GMZ": 2, "Hotancold": 0, "Spiritz": 0, "Kason": 0}
+    assert first.died == who("Atom") and first.obj == who("GMZ")
+    assert second.op is None and second.obj is None and second.kills == dict.fromkeys(O.PLAYERS, 0)
+    assert (third.result, third.in_video, third.kills, third.obj) == ("", False, None, None)
+
+
+def test_maps_from_the_result_in_the_window(tmp_path):
+    source = VideoSource(tmp_path / "v.mp4", "vs 5F 3/5", VIDEO, date="2027-03-05")
+    labs, unnamed = O.maps_from_result(JobResult(source, _played(), tmp_path))
+    _check_labs(labs)
+    assert labs.video == "vs 5F 3/5" and unnamed.map == "Mapa 2"
+    assert all(r.url.startswith(f"https://www.youtube.com/watch?v={VIDEO}&t=") for r in labs.rounds[:2])
+
+
+def test_maps_from_a_folder(tmp_path):
+    older = VideoSource(tmp_path / "v.mp4", "vs 5F 3/5", VIDEO, date="2027-03-05")
+    newer = VideoSource(tmp_path / "w.mp4", "SR 3/9", "zzzzzzzzzzz", date="2027-03-09")
+    a, b, c = (tmp_path / "res" / name for name in (f"z_{VIDEO}", "conjunto/a_zzzzzzzzzzz", "ruim_00000000000"))
+    for folder in (a, b, c):
+        folder.mkdir(parents=True)
+    write_sheet(_played(), a / "planilha.xlsx", older)
+    write_sheet(_maps(("WWL", "Bank"), ("LL", "Bank")), b / "planilha.xlsx", newer)
+    (c / "planilha.xlsx").write_bytes(b"PK\x03\x04 cortado")
+    broken, labs, unnamed, bank, again = O.maps_from_folder(tmp_path / "res")
+    _check_labs(labs)
+    assert labs.video == a.name and unnamed.map == "Mapa 2"
+    # (os mapas do dia mais antigo primeiro; o mesmo mapa duas vezes seguidas são dois)
+    assert [(m.opponent, m.date, m.map, len(m.rounds)) for m in (bank, again)] == [
+        ("SHOPIFY", "2027-03-09", "Bank", 3), ("SHOPIFY", "2027-03-09", "Bank", 2)]
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Labs", 1))
+    plans = O.plan(sheet, [broken, labs])
+    assert plans[0].kind == "fora" and plans[0].label == c.name and "não abriu" in plans[0].notes[0]
+    assert plans[1].kind == "existente" and written(plans[1].fills)[2, "GMZ Objetive"] is True
+
+
+def test_old_folder_gets_the_links_from_what_is_saved(tmp_path, monkeypatch):
+    """Pasta de antes da coluna "Link do round": ``inicio_round.folder_links``, com o nome do mapa de qualquer jeito."""
+    from r6rounds import inicio_round
+
+    folder = tmp_path / f"v_{VIDEO}"
+    folder.mkdir()
+    write_sheet(_played(), folder / "planilha.xlsx", VideoSource(tmp_path / "v.mp4", "vs 5F 3/5", date="2027-03-05"))
+    monkeypatch.setattr(inicio_round, "folder_links", lambda _: {("Nighthaven Labs", 1): link(1), ("Labs", 2): link(2)})
+    assert [r.url for r in O.maps_from_folder(folder)[0].rounds] == [link(1), link(2), ""]
+
+    def broken(_):
+        raise KeyError("leituras de outra versão")
+
+    monkeypatch.setattr(inicio_round, "folder_links", broken)
+    assert [r.url for r in O.maps_from_folder(folder)[0].rounds] == ["", "", ""]

@@ -668,7 +668,7 @@ from r6rounds.report import opponent_name  # noqa: E402
     ("Five Fears", "FIVE FEARS"), ("DarkZero Academy", "DARKZERO AC"), ("CAG", "CYCLOPS"),
     ("Cyclops", "CYCLOPS"), ("DZ ACAD", "DARKZERO AC"), ("HKM", "HAKIKIMORI"), ("Hakikimori", "HAKIKIMORI"),
     ("HKKM", "HAKIKIMORI"), ("ALX", "AELIX"), ("Aelix", "AELIX"), ("ADAK", "WEIBO"), ("Weibo", "WEIBO"),
-    ("WBG", "WEIBO"), ("Weibo Gaming", "WEIBO"),
+    ("WBG", "WEIBO"), ("Weibo Gaming", "WEIBO"), ("BFX", "FEARX"), ("FearX", "FEARX"), ("BNK FearX", "FEARX"),
 ])
 def test_team_abbreviations_from_the_analyst(short, team):
     assert known_team(short) == team

@@ -1,0 +1,345 @@
+"""A ligação com a planilha oficial: o código do script do Google e a conversa com ele.
+
+A planilha é privada, e continua: quem lê e grava nela é um Google Apps Script que o analista cria uma vez
+na conta dele (``assets/oficial.gs``, que sai pronto daqui com a planilha e uma chave sorteada). O programa
+manda o pedido com a chave para o endereço do script; sem a chave, o script não faz nada.
+
+O endereço e a chave valem como senha: nenhuma mensagem de erro, registro ou ``repr`` daqui os mostra. Por
+isso os erros da rede (que trazem o endereço) nunca vão junto, nem como causa, no erro que sai daqui.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import errno
+import http.client
+import json
+import re
+import secrets
+import socket
+import ssl
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SCRIPT_FILE = Path(__file__).resolve().parent / "assets" / "oficial.gs"
+CREATE_URL = "https://script.google.com/create"       # abre um projeto novo do Apps Script
+TIMEOUT_S = 90
+CONFIG_KEY = "oficial"
+
+_SHEET_RE = re.compile(r"docs\.google\.com/spreadsheets/(?:u/\d+/)?d/([A-Za-z0-9_-]{20,})(?:[/?#]|$)")
+_KEY_RE = re.compile(r"[A-Za-z0-9_-]{32,}")
+# O endereço que o Google mostra ao implantar; em conta de empresa ele leva o domínio dela.
+_SCRIPT_RE = re.compile(r"https://script\.google\.com/(?:macros|a/macros/[A-Za-z0-9.-]+|a/[A-Za-z0-9.-]+/macros)"
+                        r"/s/[A-Za-z0-9_-]{10,}/exec")
+# O que identifica a linha: o script confere que continua igual antes de gravar qualquer coisa nela.
+_ROW_KEYS = ("teamname", "roundnumber", "map", "date")
+
+_WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode acessar\" tem que estar como "
+        "\"Qualquer pessoa\" (e não \"Qualquer pessoa com Conta do Google\") e \"Executar como\" como \"Eu\"")
+
+
+class OficialError(RuntimeError):
+    """O que deu errado, com a mensagem pronta para mostrar (sem a chave e sem o endereço).
+
+    ``code``: os do script ("chave", "aba", "cabecalho", "coluna", "linha", "formula", "valor", "mudou",
+    "ocupado", "interno") e os daqui: "login" (o script não está aberto para o programa), "endereco" (não há
+    script nele), "rede", "tempo", "resposta" (não veio a resposta do script).
+    ``changed``: as células citadas pelo script, com o valor de agora.
+    ``unsure``: era uma gravação e não dá para saber se foi feita: leia a planilha de novo.
+    ``undone``: a planilha recusou alguma célula no meio da gravação, e tudo voltou como estava."""
+
+    def __init__(self, code: str, message: str, *, changed: list[tuple[int, int, object]] | None = None,
+                 unsure: bool = False, undone: bool = False) -> None:
+        super().__init__(message)
+        self.code = code
+        self.changed = changed or []
+        self.unsure = unsure
+        self.undone = undone
+
+
+class _ReplyLost(Exception):
+    """O pedido foi entregue ao Google, mas a resposta não chegou (não leva o erro original junto)."""
+
+
+class _LoginPage(Exception):
+    """O Google mandou para a página de entrar na conta em vez da resposta do script."""
+
+
+# ------------------------------------------------------------------ rede
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _post(url: str, body: bytes, timeout: float) -> bytes:
+    """Manda o pedido e busca a resposta. O Google responde ao POST com um redirecionamento (302) para um
+    endereço de uso único, onde a resposta do script é lida com GET. A chave vai só no primeiro pedido."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    request = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json; charset=utf-8", "User-Agent": "R6Rounds"})
+    target = url
+    for hop in range(6):
+        location = None
+        lost = False
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303) and exc.headers.get("Location"):
+                location = exc.headers["Location"]
+                exc.close()
+            elif not hop:
+                raise
+            else:
+                lost = True
+        except Exception:  # noqa: BLE001 - sem rede, tempo esgotado, conexão cortada...
+            if not hop:
+                raise
+            lost = True
+        if lost:
+            raise _ReplyLost
+        target = urllib.parse.urljoin(target, location)
+        parts = urllib.parse.urlsplit(target)
+        if parts.hostname == "accounts.google.com" or "servicelogin" in parts.path.lower():
+            raise _LoginPage
+        if parts.scheme != urllib.parse.urlsplit(url).scheme:
+            raise _ReplyLost
+        request = urllib.request.Request(target, headers={"User-Agent": "R6Rounds"})
+    raise _ReplyLost
+
+
+def _not_sent(exc: Exception) -> bool:
+    """O pedido com certeza não saiu daqui (sem internet, nome não achado, conexão recusada)?"""
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, (socket.gaierror, ConnectionRefusedError, ssl.SSLCertVerificationError)):
+        return True
+    return isinstance(reason, OSError) and reason.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN)
+
+
+def _problem(exc: Exception, writing: bool) -> OficialError:
+    """O erro da rede em uma frase, sem levar junto o original (ele traz o endereço).
+
+    Na leitura, o 404 e a página de entrar na conta são da ligação (endereço errado, script fechado). Na
+    gravação, não: a leitura acabou de funcionar no mesmo endereço, foi o Google que falhou agora, e o script
+    pode ter rodado."""
+    maybe = ": não sei se a gravação foi feita, leia a planilha de novo" if writing else ""
+    if isinstance(exc, _LoginPage):
+        if writing:
+            return OficialError("resposta", f"o Google falhou agora e mandou uma página de entrar na conta{maybe}",
+                                unsure=True)
+        return OficialError("login", f"o Google pediu para entrar na conta em vez de rodar o script: {_WHO}")
+    if isinstance(exc, _ReplyLost):
+        return OficialError("resposta", f"a resposta do script do Google não chegou{maybe}", unsure=writing)
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (401, 403) and not writing:
+            return OficialError("login", f"o Google não deixou o programa usar o script: {_WHO}")
+        if exc.code == 404 and not writing:
+            return OficialError("endereco", "não há script no endereço salvo: copie de novo a URL do app da Web "
+                                            "(termina em /exec) em Implantar > Gerenciar implantações")
+        return OficialError("resposta", f"o Google respondeu com o erro {exc.code}{maybe or ': tente de novo daqui a pouco'}",
+                            unsure=writing)
+    if _not_sent(exc):
+        return OficialError("rede", "não consegui falar com o Google: confira a internet")
+    if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+        return OficialError("tempo", f"o Google demorou demais para responder{maybe or ': tente de novo daqui a pouco'}",
+                            unsure=writing)
+    if isinstance(exc, (OSError, http.client.HTTPException)):
+        return OficialError("rede", f"a conexão com o Google caiu{maybe or ': tente de novo'}", unsure=writing)
+    return OficialError("rede", f"a conversa com o Google falhou ({type(exc).__name__}){maybe}", unsure=writing)
+
+
+def _page_problem(raw: bytes, writing: bool) -> OficialError:
+    """Veio outra coisa (quase sempre uma página) em vez da resposta do script."""
+    text = raw[:200_000].decode("utf-8", errors="replace").lower()
+    if "accounts.google.com" in text or "servicelogin" in text:
+        return _problem(_LoginPage(), writing)
+    if "dopost" in text:
+        return OficialError("resposta", "o app da Web está sem o código do programa: cole o código no projeto, salve "
+                                        "e, em Implantar > Gerenciar implantações, edite e escolha \"Nova versão\"")
+    if writing:
+        return OficialError("resposta", "o Google falhou agora e mandou uma página em vez da resposta do script: não "
+                                        "sei se a gravação foi feita, leia a planilha de novo", unsure=True)
+    return OficialError("resposta", f"o Google mandou uma página em vez da resposta do script: {_WHO}")
+
+
+# ------------------------------------------------------------------ cliente
+
+class Oficial:
+    """Conversa com o script. Use o mesmo objeto para ler e gravar: ele lembra o time, o dia, o mapa e o
+    número do round de cada linha lida, e o script só grava se a linha continuar sendo a mesma.
+
+    ``unverified``: as células da última gravação que o script leu de volta com outro valor."""
+
+    def __init__(self, url: str, key: str, *, post=None) -> None:
+        self._url, self._key = clean_script_url(url), (key or "").strip()
+        self._post = post or _post
+        self._titles: dict[int, str] = {}
+        self._seen: dict[tuple[int, int], object] = {}
+        self.unverified: list[tuple[int, int, object]] = []
+
+    def __repr__(self) -> str:
+        return "Oficial(endereço e chave escondidos)"
+
+    def read(self) -> dict:
+        """A resposta de "ler": cabeçalho, linhas (da 2 em diante), "maximo" e "formulas"."""
+        reply = self._call({"acao": "ler"}, writing=False)
+        if not isinstance(reply.get("cabecalho"), list) or not isinstance(reply.get("linhas"), list):
+            raise OficialError("resposta", "o script do Google respondeu sem as linhas da planilha")
+        self._titles = {i: str(t) for i, t in enumerate(reply["cabecalho"], 1) if _norm(t) in _ROW_KEYS}
+        first = int(reply.get("primeira") or 2)
+        self._seen = {(first + r, col): row[col - 1] for r, row in enumerate(reply["linhas"])
+                      for col in self._titles if col <= len(row)}
+        return reply
+
+    def write(self, titles: dict[int, str], cells: list[tuple[int, int, object, object]]) -> int:
+        """Grava as células (linha, coluna, antes, depois) e devolve quantas. É tudo ou nada: se alguma não
+        está como o programa viu (``code`` "mudou"), nada é gravado."""
+        self.unverified = []
+        if not cells:
+            return 0
+        sent = [[int(row), int(col), _plain(before), _plain(after)] for row, col, before, after in cells]
+        written = {(row, col) for row, col, _, _ in sent}
+        guard = [[row, col, _plain(self._seen[row, col])] for row in sorted({c[0] for c in sent})
+                 for col in self._titles if (row, col) in self._seen and (row, col) not in written]
+        names = {**{col: self._titles[col] for _, col, _ in guard}, **titles}
+        used = written | {(row, col) for row, col, _ in guard}
+        reply = self._call({"acao": "gravar", "titulos": {str(col): str(names.get(col, "")) for col in
+                                                          sorted({col for _, col in used})},
+                            "celulas": sent, "conferir": guard}, writing=True)
+        self.unverified = _cells(reply.get("nao_conferidas"))
+        now = {(row, col): after for row, col, _, after in sent} | {(row, col): v for row, col, v in self.unverified}
+        self._seen.update({cell: value for cell, value in now.items() if cell[1] in self._titles})
+        done = reply.get("gravadas")
+        return done if isinstance(done, int) else len(sent)
+
+    def _call(self, payload: dict, *, writing: bool) -> dict:
+        body = json.dumps({"chave": self._key, **payload}, separators=(",", ":")).encode("ascii")   # (acento vai como \u00e3)
+        raw, problem = b"", None
+        try:
+            raw = self._post(self._url, body, TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 - qualquer erro da rede vira uma frase
+            problem = _problem(exc, writing)
+        if problem is not None:
+            raise problem                       # fora do except: o erro original (com o endereço) não vai junto
+        try:
+            reply = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            reply = None
+        if not isinstance(reply, dict):
+            raise _page_problem(raw, writing)
+        if reply.get("ok") is not True:
+            raise self._refusal(reply)
+        return reply
+
+    def _refusal(self, reply: dict) -> OficialError:
+        code = str(reply.get("erro") or "interno")
+        if code == "chave":
+            return OficialError("chave", "a chave do programa não é a do script do Google: copie o código de novo na "
+                                         "janela, cole no projeto do Apps Script, salve e, em Implantar > Gerenciar "
+                                         "implantações, edite e escolha \"Nova versão\"")
+        message = str(reply.get("mensagem") or f"o script do Google recusou o pedido ({code})")
+        for secret in (self._key, self._url):
+            message = message.replace(secret, "...") if secret else message
+        message = re.sub(r"https?://\S+", "...", message)
+        return OficialError(code, message, changed=_cells(reply.get("diferentes")),
+                            unsure=reply.get("desfeito") is False, undone=reply.get("desfeito") is True)
+
+
+def _norm(title: object) -> str:
+    text = unicodedata.normalize("NFKD", str(title))
+    return re.sub(r"[^a-z0-9]", "", "".join(c for c in text if not unicodedata.combining(c)).lower())
+
+
+def _plain(value: object) -> object:
+    """O valor como vai no pedido: None vira "", data vira "AAAA-MM-DD"."""
+    if value is None:
+        return ""
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    return value.isoformat() if isinstance(value, dt.date) else value
+
+
+def _cells(value: object) -> list[tuple[int, int, object]]:
+    return [(c[0], c[1], c[2]) for c in value if isinstance(c, list) and len(c) == 3] if isinstance(value, list) else []
+
+
+# ------------------------------------------------------------------ o código do script e a chave
+
+def new_key() -> str:
+    """Chave sorteada (43 letras e números, com - e _)."""
+    return secrets.token_urlsafe(32)
+
+
+def sheet_id(sheet_link: str) -> str | None:
+    """O código da planilha no link (o de abrir a planilha; o de "publicar na Web" não serve)."""
+    m = _SHEET_RE.search(sheet_link or "")
+    return m.group(1) if m else None
+
+
+def script_text(sheet_link: str, key: str) -> str:
+    """O código do script pronto para colar no Apps Script, com a planilha do link e a chave."""
+    ident = sheet_id(sheet_link)
+    if not ident:
+        raise ValueError("esse não é o link de uma planilha do Google: abra a planilha no navegador e copie o "
+                         "endereço da barra (https://docs.google.com/spreadsheets/d/...)")
+    if not _KEY_RE.fullmatch(key or ""):
+        raise ValueError("a chave do script tem que ter 32 ou mais letras e números")
+    text = SCRIPT_FILE.read_text(encoding="utf-8")
+    for mark, value in (("'__PLANILHA__'", f"'{ident}'"), ("'__CHAVE__'", f"'{key}'")):
+        if text.count(mark) != 1:
+            raise RuntimeError("o arquivo do script do Google veio errado no programa: instale de novo")
+        text = text.replace(mark, value)
+    return text
+
+
+def clean_script_url(text: str) -> str:
+    """O endereço do app da Web sem espaços e sem o "/u/1" que o navegador põe com duas contas abertas
+    (com ele o Google pede para entrar na conta)."""
+    return re.sub(r"/macros/u/\d+/", "/macros/", (text or "").strip())
+
+
+def script_url_ok(text: str) -> bool:
+    """É o endereço de um app da Web do Apps Script (o que termina em /exec)?"""
+    return _SCRIPT_RE.fullmatch(clean_script_url(text)) is not None
+
+
+# ------------------------------------------------------------------ o que fica guardado
+
+@dataclass(frozen=True)
+class Settings:
+    """A ligação salva no ``config.json`` do programa (só neste computador)."""
+
+    url: str = field(default="", repr=False)
+    key: str = field(default="", repr=False)
+    link: str = field(default="", repr=False)      # o link da planilha, para copiar o código de novo
+
+    @property
+    def ready(self) -> bool:
+        return script_url_ok(self.url) and _KEY_RE.fullmatch(self.key) is not None
+
+
+def load_settings() -> Settings:
+    from . import gui           # o mesmo config.json (e a mesma pasta) do resto do programa
+
+    saved = gui._load_config().get(CONFIG_KEY)
+    saved = saved if isinstance(saved, dict) else {}
+    return Settings(*(str(saved.get(name) or "") for name in ("url", "chave", "link")))
+
+
+def save_settings(url: str, key: str, link: str) -> None:
+    """Guarda a ligação (as partes ainda não prontas podem ir vazias). ``OSError`` se não deu para gravar."""
+    from . import gui
+
+    new = Settings(clean_script_url(url), (key or "").strip(), (link or "").strip())
+    gui._save_config({CONFIG_KEY: {"url": new.url, "chave": new.key, "link": new.link}})
+    if load_settings() != new:
+        raise OSError("não consegui guardar a ligação com a planilha nas configurações do programa")
+
+
+def configured() -> bool:
+    return load_settings().ready

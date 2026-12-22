@@ -1297,8 +1297,12 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
     # depois dos bans, as colunas dos kills e do primeiro duelo (vazias: kills não lidos)
     assert rows[0] == ["Adversário", "Round", "Side", "Mapa", "Resultado", "Data", "Placar final", "Observação",
                        "Gabarito", "Gabarito placar", *BAN_TITLES, "Gabarito bans", *KILL_HEADER, "Gabarito kills",
-                       "OPK OR OPD", "Nome", "Gabarito OP", "Gabarito objetivo", "Conferir kills", "Bomb"]
+                       "OPK OR OPD", "Nome", "Gabarito OP", "Gabarito objetivo", "Conferir kills", "Bomb",
+                       "Link do round"]
     assert len(rows) == 1 + 12 + 3
+    # o link do começo do round na última coluna, menos nos 3 rounds de antes da gravação
+    links = [row.pop() for row in rows[4:]]
+    assert all(link.startswith("https://www.youtube.com/watch?v=KB_LJlsK3YU&t=") for link in links)
     # data como data de verdade do Excel: 22/06/2025 = 45830 dias desde 30/12/1899;
     # "NOT IN THE VOD" na coluna Observação, a letra sozinha no Resultado
     assert rows[1] == ["SHOPIFY", "1", "Villa", "W", "45830", "NOT IN THE VOD"] and rows[4] == ["SHOPIFY", "4", "Villa", "L", "45830"]

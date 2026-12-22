@@ -1,0 +1,299 @@
+"""O começo de cada round no vídeo, para o link da planilha ("Link do round").
+
+A regra é a da planilha de links que o analista já usa: o link abre no começo do round ou um
+pouco antes, nunca depois. Usa só o que a análise já leu (nada é procurado de novo no vídeo) e não
+entra em nenhuma decisão de round, ban ou kill.
+
+Para cada round, na ordem:
+
+1. A tela "ROUND N" (o placar que abre o round, antes da escolha de operador), 1 s antes da
+   primeira leitura dela. É o caso de quase todos os rounds a partir do 2.
+2. A fase de ban: no round 1 (e no primeiro round de um jogo recriado) o jogo não mostra essa tela,
+   mas mostra os bans. A primeira revelação vem uns 25 a 30 s depois de o round começar.
+3. O fim do round anterior: a tela "ROUND N" vem 8 a 14 s depois do banner dele.
+4. Sem nada disso: o fim do round menos o que um round dura no máximo, nunca antes do fim do mapa
+   anterior nem do lobby do jogo novo.
+
+Medido nas lives de treino (os números de cada constante estão do lado dela).
+"""
+
+from __future__ import annotations
+
+import csv
+import math
+import re
+from pathlib import Path
+
+# A mesma tela é lida em várias telas da grade e em quadros seguidos: leituras a menos disso são a
+# mesma. (Um jogo recriado mostra a tela de novo, mas nunca antes de 90 s.)
+SAME_SCREEN_S = 30.0
+# Um pouco antes da primeira leitura da tela "ROUND N"
+BEFORE_SCREEN_S = 1.0
+# Fim do banner -> tela "ROUND N" do round seguinte: 8,5 s ou mais em 99% de 3.221 rounds (metade
+# deles, 11 s)
+AFTER_BANNER_S = 8.0
+# 1ª revelação de ban -> começo do round, antes dela. No round 1 as marcas do analista mais
+# adiantadas ficam todas de 25 a 30 s antes da revelação. Nos rounds 4, 7 e 10, a tela "ROUND N" vem
+# de 19 a 25 s antes.
+REVEAL_NEW_GAME_S = 30.0
+REVEAL_S = 25.0
+# Nos rounds 1 e 7 são duas revelações, a segunda uns 20 a 25 s depois. Se só uma foi vista, pode ser
+# a segunda: o link vai mais para trás.
+SECOND_REVEAL_S = 20.0
+# Revelações mais separadas que isso são de duas fases de ban (o jogo foi recriado): vale a última
+SAME_BANS_S = 100.0
+# Da 1ª revelação ao banner do round passam no mínimo 146 s: mais perto disso é outra coisa
+REVEAL_MIN_S = 100.0
+# Do começo ao banner, um round quase nunca dura mais que isso sem pausa (95% levam até 300 s); o
+# primeiro de um jogo é mais longo (duas revelações, espera pelos jogadores)
+LONGEST_ROUND_S = 330.0
+LONGEST_FIRST_S = 360.0
+# Primeiro round do vídeo sem nenhuma revelação nem lobby: a gravação começou com o round andando. Com
+# o banner até aqui, o link é o do começo do vídeo.
+RUNNING_AT_START_S = 600.0
+# No rounds.csv só há o segundo do começo do banner: a tela "ROUND N" vem uns 11 a 14 s depois dele
+AFTER_BANNER_START_S = 10.0
+# O mesmo round no rounds.csv e nas leituras refeitas: banners a no máximo isso um do outro
+SAME_BANNER_S = 15.0
+
+
+def _real(rounds) -> list:
+    return [ev for ev in rounds if not ev.placeholder and not ev.before_recording]
+
+
+def _screen(match, n: int, lo: float, hi: float, new_game: bool) -> float | None:
+    """A primeira leitura da tela de abertura do round ``n`` entre ``lo`` e ``hi``."""
+    seen = sorted(o.t for o in match.scores if o.kind == "intro" and lo < o.t < hi)
+    last = match.intro_times.get(n)
+    if last is None or not lo < last < hi:
+        # no jogo recriado o número da tela é o do jogo novo: vale a última antes do banner
+        if not new_game or not seen:
+            return None
+        last = seen[-1]
+    first = last
+    for t in reversed([t for t in seen if t <= last]):
+        if last - t > SAME_SCREEN_S:
+            break
+        first = t
+    return first
+
+
+def _ban_phase(match, n: int, lo: float, hi: float, new_game: bool) -> float | None:
+    """O começo do round pela última fase de ban entre ``lo`` e ``hi`` (None se não foi vista)."""
+    from .bans import BAN_PHASES, stuck_reveals
+
+    if not new_game and n not in BAN_PHASES:
+        return None             # os bans são os de um round sem banner antes deste
+    items = sorted((r for r in match.reveals if lo < r.t < hi - REVEAL_MIN_S), key=lambda r: r.t)
+    stuck = stuck_reveals(items)
+    first: dict[tuple, float] = {}
+    last = None
+    for r in items:
+        if (r.ours, r.theirs) in stuck:
+            continue
+        if last is not None and r.t - last > SAME_BANS_S:
+            first = {}
+        first.setdefault((r.ours, r.theirs), r.t)
+        last = r.t
+    if not first:
+        return None
+    start = min(first.values())
+    before = REVEAL_NEW_GAME_S if new_game else REVEAL_S
+    if (new_game or n == 7) and max(first.values()) - start < SECOND_REVEAL_S / 2:
+        before += SECOND_REVEAL_S
+    return start - before
+
+
+def _next_seen(match, n: int, after: float) -> tuple[float | None, int]:
+    """(o próximo momento conhecido depois do começo do round ``n``, quantos rounds cabem até ele): o
+    banner dele ou, se o banner não foi achado, a tela ou o banner de um round seguinte."""
+    for i in range(len(match.rounds) + 2 - n):
+        screen = _screen(match, n + i, after, math.inf, False) if i else None
+        if screen is not None:
+            return screen - BEFORE_SCREEN_S, i
+        ev = match.rounds[n - 1 + i] if n - 1 + i < len(match.rounds) else None
+        if ev is not None and not ev.placeholder and ev.t_start > after:
+            return ev.t_start, i + 1
+    return None, 0
+
+
+def round_starts(match, prev_end: float) -> dict[int, float]:
+    """Posição do round no mapa (1 a n) -> segundo do vídeo em que ele começa.
+
+    ``prev_end``: o fim do mapa anterior (0 no primeiro do vídeo). Round jogado antes de a gravação
+    começar fica de fora. Num jogo recriado (remake), vale o começo do round que contou, depois do
+    lobby, e não o que foi abandonado."""
+    starts: dict[int, float] = {}
+    end = prev_end              # o fim do último round visto antes deste
+    previous = None             # o que veio antes: None (nada neste mapa), "antes da gravação", "banner", "sem banner"
+    for n, ev in enumerate(match.rounds, start=1):
+        if ev.before_recording:
+            previous = "antes da gravação"
+            continue
+        # (nunca antes do round de antes, quando o começo dele também foi estimado)
+        starts[n] = max(0.0, _start(match, n, ev, end, previous), starts.get(n - 1, 0.0))
+        if ev.placeholder:
+            previous = "sem banner"
+        else:
+            end, previous = max(end, ev.t_end), "banner"
+    return starts
+
+
+def _start(match, n: int, ev, end: float, previous: str | None) -> float:
+    hi, count = _next_seen(match, n, end)
+    if hi is None:
+        return end + AFTER_BANNER_S if previous else end
+    first = previous is None
+    lobbies = [t for t in match.lobbies if end < t < hi] if first or match.remake and not ev.placeholder else []
+    new_game = first or bool(lobbies)
+    lo = max(lobbies, default=end)
+
+    bans = _ban_phase(match, n, lo, hi, new_game) if count == 1 or first else None
+    screen = _screen(match, n, lo, hi, bool(lobbies) and not first)
+    if screen is not None:
+        # (no jogo recriado, a tela pode ser de quem ainda estava no jogo velho: aí os bans vêm depois)
+        return max(screen - BEFORE_SCREEN_S, bans if bans is not None and lobbies else 0.0)
+    after_previous = min(end + AFTER_BANNER_S, hi) if previous == "banner" and not lobbies else None
+    if bans is not None or after_previous is not None:
+        return max(t for t in (bans, after_previous, end) if t is not None)
+    if previous == "antes da gravação":
+        return 0.0              # o vídeo começou com este round andando (sem a tela dele)
+    if first and not lobbies and end <= 0 and hi <= RUNNING_AT_START_S:
+        return 0.0
+    guess = hi - LONGEST_ROUND_S * count - (LONGEST_FIRST_S - LONGEST_ROUND_S if new_game else 0.0)
+    # o placar ainda 0 a 0 (TAB) só aparece com o round 1 já começado
+    zeros = [o.t for o in match.scores if first and n == 1 and o.us + o.them == 0 and lo < o.t < hi]
+    if zeros:
+        guess = min(guess, min(zeros) - REVEAL_NEW_GAME_S)
+    return max(guess, lo)
+
+
+def _all_starts(maps) -> list[tuple]:
+    """(mapa, ``round_starts`` dele) de cada mapa do vídeo. O fim do mapa anterior é o último banner dos outros
+    mapas antes do primeiro deste."""
+    out = []
+    for match in maps:
+        first = min((ev.t_start for ev in _real(match.rounds)), default=None)
+        others = [ev.t_end for m in maps if m is not match for ev in _real(m.rounds)]
+        out.append((match, round_starts(match, max((t for t in others if first is None or t < first), default=0.0))))
+    return out
+
+
+def map_links(maps, source) -> dict[tuple[int, int], str]:
+    """(número do mapa, posição do round) -> o link do YouTube no começo do round; "" se o vídeo não é
+    do YouTube ou o round foi antes da gravação."""
+    links = {(match.number, n): "" for match in maps for n in range(1, len(match.rounds) + 1)}
+    if source is not None and source.video_id:
+        links.update({(match.number, n): source.link_at(start)
+                      for match, starts in _all_starts(maps) for n, start in starts.items()})
+    return links
+
+
+# --------------------------------------------------------------------------
+# Pasta de resultados de uma versão sem a coluna "Link do round"
+# --------------------------------------------------------------------------
+
+_VIDEO_ID = r"[A-Za-z0-9_-]{11}"
+_LOBBY_NOTE = re.compile(r"lobby no vídeo em (?:(\d+):)?(\d+):(\d\d)\)")
+
+
+def folder_links(folder) -> dict[tuple[str, int], str]:
+    """(nome do mapa como na planilha, round) -> o link do começo do round, numa pasta de resultados já
+    pronta. Refaz os rounds pelas leituras gravadas (``leituras.json.gz``), com a mesma regra da coluna; sem
+    elas, sai do ``rounds.csv``, só com os banners. Vazio se o vídeo não é do YouTube. O mapa que aparece duas
+    vezes no vídeo fica de fora: pelo nome não dá para saber de qual das duas partidas é o round."""
+    from .video import VideoSource
+
+    folder = Path(folder)
+    rows = _csv_rows(folder)
+    video_id = _video_id(folder, rows)
+    if video_id is None:
+        return {}
+    starts, banners = _csv_starts(rows)
+    for key, (start, banner) in _readings_starts(folder).items():
+        # (a versão de hoje pode numerar um round de outro jeito: aí vale o que está no rounds.csv)
+        if not rows or key in starts and (key not in banners or banner is None
+                                          or abs(banner - banners[key]) <= SAME_BANNER_S):
+            starts[key] = start
+    names: dict[str, set[int]] = {}
+    for name, number, _ in starts:
+        names.setdefault(name, set()).add(number)
+    source = VideoSource(folder, folder.name, video_id)
+    return {(name, n): source.link_at(start) for (name, _, n), start in starts.items() if len(names[name]) == 1}
+
+
+def _csv_rows(folder: Path) -> list[dict]:
+    try:
+        with open(folder / "rounds.csv", newline="", encoding="utf-8-sig") as fh:
+            return list(csv.DictReader(fh, delimiter=";"))
+    except (OSError, UnicodeError, csv.Error):
+        return []
+
+
+def _video_id(folder: Path, rows: list[dict]) -> str | None:
+    """O id do vídeo: dos links do ``rounds.csv`` ou, sem ele, do fim do nome da pasta."""
+    if rows and "link" in rows[0]:
+        found = (re.search(rf"[?&]v=({_VIDEO_ID})(?:&|$)", row.get("link") or "") for row in rows)
+        return next((m.group(1) for m in found if m), None)
+    m = re.search(rf"(?:^|_)({_VIDEO_ID})$", folder.name)
+    return m.group(1) if m else None
+
+
+def _map_key(name: str | None, number: int) -> str:
+    from .report import sheet_map_name
+
+    return sheet_map_name(name) or f"Mapa {number}"
+
+
+def _readings_starts(folder: Path) -> dict[tuple[str, int, int], tuple[float, float | None]]:
+    """(mapa, número do mapa, round) -> (começo, banner ou None) pelas leituras gravadas na pasta."""
+    from . import readings
+
+    path = folder / readings.FILE
+    if not path.exists():
+        return {}
+    try:
+        # sem os kills: não mudam os rounds e são a parte demorada
+        maps = readings.replay({**readings.load(path), "kills": None})
+    except Exception:  # noqa: BLE001 - leituras de outra versão ou estragadas: fica o rounds.csv
+        return {}
+    return {(_map_key(match.name, match.number), match.number, n):
+            (start, None if match.rounds[n - 1].placeholder else match.rounds[n - 1].t_start)
+            for match, starts in _all_starts(maps) for n, start in starts.items()}
+
+
+def _csv_starts(rows: list[dict]) -> tuple[dict, dict]:
+    """O começo e o banner de cada round do ``rounds.csv``, com a chave (mapa, número do mapa, round)."""
+    starts: dict[tuple[str, int, int], float] = {}
+    banners: dict[tuple[str, int, int], float] = {}
+    end = 0.0                       # o último banner lido (deste mapa ou do anterior)
+    number, previous = None, None
+    for row in rows:
+        if not (row.get("mapa") or "").isdigit() or not (row.get("round") or "").isdigit():
+            continue                # round descartado
+        if int(row["mapa"]) != number:
+            number, previous = int(row["mapa"]), None
+        n, notes = int(row["round"]), row.get("observacoes") or ""
+        key = (_map_key(row.get("nome_mapa"), number), number, n)
+        seconds = row.get("segundos") or ""
+        banner = float(seconds) if seconds.isdigit() else None
+        if banner is None and "início da partida" in notes:
+            previous = "antes da gravação"
+            continue
+        if n == 1 or "REMAKE" in notes and banner is not None:
+            start = end if banner is None else max(end, banner - LONGEST_FIRST_S)
+            lobby = _LOBBY_NOTE.search(notes)
+            if lobby and banner is not None:
+                h, m, s = (int(x or 0) for x in lobby.groups())
+                start = max(start, min(h * 3600 + m * 60 + s, banner))
+        elif previous == "banner":
+            start = end + AFTER_BANNER_START_S
+        elif previous == "antes da gravação":
+            start = 0.0
+        else:
+            start = end if banner is None else max(end, banner - LONGEST_ROUND_S)
+        starts[key] = start
+        if banner is not None:
+            banners[key] = end = banner
+        previous = "banner" if banner is not None else "sem banner"
+    return starts, banners
