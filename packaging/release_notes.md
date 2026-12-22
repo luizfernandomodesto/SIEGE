@@ -3,7 +3,7 @@
 - **Bomb em dúvida sai "?".** Na defesa, se só uma tela da grade ainda mostrava a bomb no fim da escolha, o time pode ter trocado depois, e o programa não chuta mais (CAG 11/4 Villa r10). Vale o mesmo quando as telas discordam ou quando fica em "RANDOM" até o fim. O "?" nunca é enviado para a oficial.
 - Medido nos 23 rounds de defesa de treino que tenho em vídeo: todos continuam com a bomb, nenhum virou "?".
 - **Troca da bomb nos últimos segundos:** vale a que aparece depois, mesmo se mais telas mostraram a antiga.
-- **Round refeito no remake:** quando as kills são as do refeito, a bomb também é.
+- **Round refeito no remake:** quando as kills são as do refeito, a bomb também é. E o refeito começa na tela de abertura dele: o que foi jogado num jogo recriado e abandonado no meio não entra (Tryout 5/07 Fortress r8).
 - **M80 6/21 Kafe r1:** o 1º duelo não aparece no vídeo e entra como exceção, OPK do Gomez, como você pediu.
 - W/L, placar, bans, kills, 1º duelo e objetivo das outras lives não mudam.
 - A live analisada na 0.17.48 ou na 0.17.49 continua com a bomb que saiu nela: para valer a regra nova, analise de novo antes de enviar.
