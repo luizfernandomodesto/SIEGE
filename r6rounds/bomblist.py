@@ -21,11 +21,12 @@ Leitura sem OCR, como a do ``bombsite``, com moldes desenhados (``assets/lista_b
 3. embaixo dele, o bloco das 4 bombs de cada um dos 10 mapas, na ordem em que o jogo as escreve (``ORDER``), nas
    proporções da tela (``STRETCH``: há quem jogue com a imagem esticada). A melhor nota diz o mapa, que tem que ser o do
    round (``bombsite._in_list``);
-4. na frente de cada par, a cor forte com o texto aceso é o losango, e o branco com o texto apagado é o cadeado.
+4. cada par é achado de novo em volta do lugar dele (``_pairs_at``), e na frente dele a cor forte com o texto aceso é o
+   losango, e o branco com o texto apagado é o cadeado.
 
-Nas fotos de 95 rounds e em 7 vídeos de treino, o cabeçalho da lista teve nota de 0,54 para cima, e o resto das telas (a
-lista da defesa e os menus com a mesma linha vermelha), até 0,44; o mapa saiu certo em todas. O losango foi visto em 8
-rounds, sempre na frente da bomb certa, e em 53 rounds com gabarito (36 com cadeado) a certa nunca estava trancada.
+Nas fotos de 95 rounds de treino, a lista foi lida em 126 telas, com o mapa certo em todas; as folgas, medidas nelas, estão
+ao lado de cada número. O losango foi visto em 8 rounds de treino (dos vídeos), sempre na frente da bomb certa, e nos 53
+rounds com gabarito (36 com cadeado) a certa nunca estava trancada.
 """
 
 from __future__ import annotations
@@ -52,25 +53,30 @@ LINE_W, LINE_H = (0.028, 0.115), 0.022      # largura e altura máxima do risco 
 PITCH = 20
 TILE_PX = 934.6                 # a largura da tela vale isso vezes o tamanho do HUD
 HUDS = tuple(round(1.0 + 0.025 * i, 3) for i in range(10))      # 1,025 a 1,175 nas lives de treino
-STRETCH = (1.03, 0.91, 0.86)    # a altura vezes isso (1,03 = a imagem sem esticar)
+HUD_FINE = 0.0125               # o melhor deles é tentado também com isso a mais e a menos
+STRETCH = (1.03, 0.91, 0.86, 0.79)      # a altura vezes isso (1,03 = a imagem sem esticar; 0,79, uma tela do SSG 17/8)
 LETTERS_W = 15                  # "só letras": o cinza menos a média de 15 px na horizontal
 HEAD_AREA = (0.36, (0.06, 0.30))            # onde ele é procurado, em larguras da tela: até x, e y embaixo do risco
                                 # (nas listas de treino, x até 0,33 e y de 0,09 a 0,26)
-HEAD_FLOOR = 0.48               # nota do cabeçalho (com a lista na tela, 0,54 ou mais; sem ela, até 0,44)
+HEAD_FLOOR = 0.51               # nota do cabeçalho (com a lista na tela, 0,57 ou mais; sem ela, até 0,45)
 FLOOR = 0.38                    # nota do bloco das 4 bombs (0,46 ou mais; embaixo de outra coisa, até 0,28)
 FLAT = 1.0                      # o pedaço liso (sem letra) não tem nota: a conta lá dá qualquer valor
-SURE = 0.50                     # nota que guarda o tamanho do HUD da tela, tentado antes dos outros
+SURE = 0.55                     # nota que guarda o tamanho do HUD da tela, tentado antes dos outros
 BLOCK = (110, 152)              # altura e largura do recorte embaixo do cabeçalho
 BLOCK_AT = (4, 16)              # onde o meio do cabeçalho e o começo dele caem nesse recorte
 HEAD_MIDDLE = 6.5               # o meio do cabeçalho no molde dele
 
 # --- Os ícones na frente dos pares -------------------------------------------------------------------------
-ICON_AT = (-13, 7)              # o centro do ícone de um par, do canto do bloco (x, y)
+ICON_AT = (-11, 8)              # o centro do ícone de um par, do canto do bloco (x, y)
 ICON_R = 4                      # o quadrado olhado em volta dele
-DIAMOND = 60                    # a cor forte (maior menos menor canal): losango 175 ou mais (81 no print do analista,
-                                # muito borrado), o resto até 24
+DIAMOND = 60                    # a cor forte (maior menos menor canal): losango 161 ou mais (81 no print do analista,
+                                # muito borrado), o resto até 26
 WHITE = 170                     # o branco do cadeado (menor canal): 248 ou mais, o resto até 59
-DIM = 0.52                      # o texto apagado, perto do par mais claro: trancado até 0,47, os outros 0,55 ou mais
+SHIFT = (1, 3)                  # quanto cada par pode estar fora do lugar dele no bloco (x, y)
+PAIR_H = PITCH - 3              # a altura das duas linhas de um par
+BRIGHT = 98                     # o branco do texto é este percentil do pedaço dele
+DIM = 0.58                      # o texto apagado: quanto ele clareia do fundo para o branco, perto do par mais claro
+                                # (trancado até 0,42, os outros 0,78 ou mais)
 
 _molds: tuple | None = None
 
@@ -167,6 +173,7 @@ def read(tile: np.ndarray, huds: dict | None = None, index: int = 0) -> tuple[in
     found = _header(gray, w, known) + (known,) if known is not None else None
     if found is None or found[0] < SURE:
         found = max(_header(gray, w, hud) + (hud,) for hud in HUDS)
+        found = max(found, *(_header(gray, w, hud) + (hud,) for hud in (found[4] - HUD_FINE, found[4] + HUD_FINE)))
     note, x, y, k, hud = found
     if note < HEAD_FLOOR:
         return None
@@ -187,22 +194,35 @@ def read(tile: np.ndarray, huds: dict | None = None, index: int = 0) -> tuple[in
     return None if icons is None else (i, got, *icons)
 
 
+def _pairs_at(letters: np.ndarray, block: np.ndarray, at: list[int]) -> list[tuple[int, int]]:
+    """O canto (x, y) de cada par no recorte: o do bloco, acertado par a par (até ``SHIFT``), porque num esticamento que não
+    está em ``STRETCH`` os de baixo caem fora do lugar."""
+    (sx, sy), out = SHIFT, []
+    wide = cv2.copyMakeBorder(letters, sy, sy, sx, sx, cv2.BORDER_CONSTANT, value=0)
+    for i in range(PAIRS):
+        x, y = at[0], at[1] + PITCH * i
+        area = wide[y:y + PAIR_H + 2 * sy, x:x + block.shape[1] + 2 * sx]
+        note, dx, dy = _match(area, block[PITCH * i:PITCH * i + PAIR_H])
+        out.append((x + dx - sx, y + dy - sy) if note > 0 else (x, y))
+    return out
+
+
 def _icons(crop: np.ndarray, letters: np.ndarray, block: np.ndarray, at: list[int]) -> tuple[int, int] | None:
     """(o par com o losango ou -1, os bits dos trancados); None se a coluna dos ícones está fora da tela."""
-    height = PITCH - 3
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32)
     light, color, white = [], [], []
-    for i in range(PAIRS):
-        x, y = at[0] + ICON_AT[0], at[1] + PITCH * i + ICON_AT[1]
+    for i, (x0, y0) in enumerate(_pairs_at(letters, block, at)):
+        x, y = x0 + ICON_AT[0], y0 + ICON_AT[1]
         icon = crop[max(0, y - ICON_R):y + ICON_R + 1, max(0, x - ICON_R):x + ICON_R + 1]
         if x - ICON_R < 0 or icon.shape[0] <= ICON_R or not icon.any():
             return None
         low, high = icon.min(axis=2), icon.max(axis=2)
         color.append(int((high - low).max()))
         white.append(int(low.max()))
-        shown = letters[at[1] + PITCH * i:at[1] + PITCH * i + height, at[0]:at[0] + block.shape[1]]
-        mold = block[PITCH * i:PITCH * i + height][:shown.shape[0]]
-        mold = mold - mold.mean()
-        light.append(float((shown * mold).sum() / (mold * mold).sum()))
+        text = block[PITCH * i:PITCH * i + PAIR_H].max(axis=0)
+        shown = gray[max(0, y0):y0 + PAIR_H, x0:x0 + int(np.flatnonzero(text > text.max() / 5)[-1]) + 1]
+        back = float(np.median(shown))
+        light.append((float(np.percentile(shown, BRIGHT)) - back) / max(1.0, 255 - back))
     dim = [v < DIM * max(light) for v in light]
     found = [i for i in range(PAIRS) if color[i] >= DIAMOND and not dim[i]]
     locked = sum(1 << i for i in range(PAIRS) if dim[i] and white[i] >= WHITE and color[i] < DIAMOND)
