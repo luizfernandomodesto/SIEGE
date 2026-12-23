@@ -81,7 +81,9 @@ BADGE_DY = (0.30, 0.75)        # topo do quadradinho, a partir do topo do retân
 BADGE_DX_MAX = 6.5             # até onde procurar, a partir do centro do retângulo
 # Distância entre o centro do retângulo e a borda direita do quadradinho, no ícone mais à
 # direita (o do dono da tela): 2.63-2.9 nas lives vistas; o ícone seguinte fica ~0.8 mais
-# longe (3.68-3.85). Placar de 2 dígitos empurra ~0.5.
+# longe (3.68-3.85). Placar de 2 dígitos empurra ~0.5. No fim da faixa cabe também o ícone do vizinho
+# (5F 26/8 Villa round 9: 3.35, na tela do Atom), e encolher a faixa perde quem plantou (WC 6/14 Labs
+# round 9: o Spiritz, 3.26): quem separa os dois é ``name_planter``.
 OWNER_DX = (2.2, 3.35)
 # Plant nosso: quadradinho nos 3 ícones mais perto do tempo (mais longe, a arte de algum ícone e
 # a cor do time laranja às vezes passam por quadradinho), em 2+ quadros da mesma tela
@@ -1259,10 +1261,15 @@ def name_planter(plant: OurPlant, prompts: list | None, bar: BarOrder, geometry:
 
     As duas juntas: o aviso forte (``prompt_planter``) só na tela dele e o quadradinho no ícone dele em
     ``BADGE_MIN_TILES`` ou mais das outras telas. Uma não depende da outra (de quem é a tela, e a ordem dos ícones nas
-    outras). Dos 32 plants de treino assim, 28 têm o autor no gabarito, sempre esse nome; nos outros 4 só um saía com
-    outro nome: C9 29/5 Chalet round 2, o Kason por 1 quadro da tela dele (3,0, 2 s antes). A do Atom mostrou o aviso em
-    14 quadros, de 9 a 0,5 s antes (nota até 134), e o quadradinho estava no ícone dele nas telas dele, do GMZ e do
-    Spiritz (sem gabarito; o analista ainda não confirmou)."""
+    outras). Dos 47 plants de treino assim (23/12), 45 já saíam com esse nome e nenhum contradiz o gabarito; os outros
+    dois saíam com o nome errado:
+
+    - C9 29/5 Chalet round 2: saía Kason, por 1 quadro da tela dele (3,0, 2 s antes), e foi o Atom (o analista
+      confirmou). A tela do Atom mostrou o aviso em 14 quadros, de 9 a 0,5 s antes (nota até 134), e o quadradinho
+      estava no ícone dele nas telas dele, do GMZ e do Spiritz;
+    - 5F 26/8 Villa round 9: saía Atom, pela tela dele com o quadradinho a 3,35, o fim de ``OWNER_DX``, e foi o
+      Hotancold. Pelos números do placar da tela (``badge_slots``), ali é o ícone do vizinho, e o do Hotancold nas telas
+      do Atom, do GMZ e do Kason; o aviso ficou só na tela do Hotancold, de 5 s antes até o plant."""
     t = plant.rec["t"]
     slots = badge_slots(plant.rec, geometry)
     can = {tile: _slot_names(tile, slot, plant.owners, bar.deaths, names) for tile, slot in slots.items()}

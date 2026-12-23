@@ -2,10 +2,9 @@
 mesmo jogador em 2 telas ou mais (de quem é cada ícone: a ordem dos ícones do mapa) e o aviso "(F) DEFUSE" fraco numa
 tela só. As duas pistas juntas, com o aviso forte, trocam o nome dado.
 
-Dois rounds conferidos pelo analista (22/12), nas leituras de verdade: C9 29/5 Fortress round 12 (o Spiritz) e 5F 2/8
-Chalet round 8 (o Hotancold). O C9 29/5 Chalet round 2, que saía Kason e pelas duas pistas é o Atom (o analista ainda
-não confirmou: se ele disser outro nome, este caso muda). E montados: quando uma pista contradiz a outra, continua
-"?"."""
+Rounds conferidos, nas leituras de verdade: C9 29/5 Fortress round 12 (o Spiritz) e 5F 2/8 Chalet round 8 (o Hotancold),
+que saíam "?"; C9 29/5 Chalet round 2 (o Atom, e saía Kason) e 5F 26/8 Villa round 9 (o Hotancold, e saía Atom). E
+montados: quando uma pista contradiz a outra, continua "?"."""
 
 from __future__ import annotations
 
@@ -42,7 +41,7 @@ def _round(name: str, match: str, number: int, **changes):
     return next(m for m in readings.replay(data) if m.name == match).rounds[number - 1].kills
 
 
-# ---- os dois rounds de verdade ----
+# ---- os rounds de verdade ----
 
 def test_c9_29_5_fortress_round_12_foi_o_spiritz_pelo_aviso_fraco():
     """A tela do Spiritz (5) mostrou o aviso de 28 a 7,5 s antes do plant com nota 10 a 12 e azul em 1 ou 2 cantos:
@@ -79,8 +78,8 @@ def test_5f_2_8_com_um_aviso_noutra_tela_as_pistas_discordam(tile, name):
 def test_c9_29_5_chalet_round_2_pelas_duas_pistas_e_o_atom():
     """A tela do Atom (1) mostrou o aviso em 14 quadros, de 9 a 0,5 s antes do plant (nota até 134), e o quadradinho
     estava no ícone dele em 3 telas (a dele, a do GMZ e a do Spiritz). O Kason saía de 1 quadro da tela dele, 2 s antes.
-    Falta a confirmação do analista. Uma tela cheia de 4,5 s logo depois do round (519,5 s) abriu outro trecho em todas
-    as telas."""
+    O analista confirmou que foi o Atom. Uma tela cheia de 4,5 s logo depois do round (519,5 s) abriu outro trecho em
+    todas as telas."""
     rk = _round("c9_5_29_chalet", "Chalet", 2)
     assert rk.objective == ("Atom", "plant")
     assert rk.objective_note == ('pelo aviso "(F) DEFUSE" só na tela dele (tela 1) e pelo quadradinho no ícone dele em '
@@ -88,6 +87,27 @@ def test_c9_29_5_chalet_round_2_pelas_duas_pistas_e_o_atom():
     # uma das pistas sozinha não troca o nome dado
     assert _round("c9_5_29_chalet", "Chalet", 2, plant_aviso=[]).objective == ("Kason", "plant")
     assert _round("c9_5_29_chalet", "Chalet", 2, icones=None).objective == ("Kason", "plant")
+
+
+def test_5f_26_8_villa_round_9_foi_o_hotancold_e_nao_o_vizinho_do_dono_da_tela():
+    """Na tela do Atom (2) o quadradinho ficou a 3,35 do tempo em todos os quadros: ainda cabe em ``OWNER_DX``, e o Atom
+    saía como quem plantou. Pelos números do placar da tela ele está no 4º ícone, o do vizinho do dono: o do Hotancold,
+    como nas telas do GMZ (0) e do Kason (5). E só a tela do Hotancold (1) mostrou o aviso, de 5 s antes até o plant."""
+    data = readings.load(CASES / "5f_8_26.json.gz")
+    rec = next(r for r in data["kills"]["objetivo"] if r["t"] == 2275.5)
+    before = [dxs for tf, dxs in rec["telas"]["2"]["quadros"] if tf < rec["t"]]
+    assert before == [[3.35]] * 6 and OBJ.owner_badge(before[0])
+    assert OBJ.badge_slots(rec, data["kills"]["icones"]["geometria"]) == {0: 1, 2: I.OWNER_SLOT - 1, 5: 2}
+    rk = _round("5f_8_26", "Villa", 9)
+    assert rk.objective == ("Hotancold", "plant")
+    assert rk.objective_note == ('pelo aviso "(F) DEFUSE" só na tela dele (tela 1) e pelo quadradinho no ícone dele em '
+                                 "outras 3 telas; sem isso saía Atom")
+    # uma das pistas sozinha não troca o nome dado
+    assert _round("5f_8_26", "Villa", 9, plant_aviso=[]).objective == ("Atom", "plant")
+    assert _round("5f_8_26", "Villa", 9, icones=None).objective == ("Atom", "plant")
+    # os outros dois plants do mapa ficam com o nome da tela de quem plantou, sem nota
+    others = [_round("5f_8_26", "Villa", n) for n in (8, 12)]
+    assert [(o.objective[0], o.objective_note) for o in others] == [("Spiritz", ""), ("GMZ", "")]
 
 
 def test_5f_2_8_com_a_grade_rearrumada_antes_e_depois_do_round():
