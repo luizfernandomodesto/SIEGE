@@ -54,6 +54,7 @@ LOOK_MIN = 0.35                         # a semelhança com o desenho inteiro: a
 SURE = 0.80                             # nota média que dispensa olhar as outras alturas e o canal vermelho
 NOTE_MIN = 0.55                         # a nota do pior algarismo...
 GAP_MIN, MARK_GAP = 2.0, 1.5            # ... e a folga (do classificador) para o segundo algarismo e entre os dois pontos e o ponto
+BLUR_GAP = 3.0                          # a folga com nota média abaixo de SURE: o vermelho apagado vira blocos, e "0:09" parece "0:00"
 POINT_NOTE, POINT_GAP = 0.75, 2.4       # o ponto pede mais: "0:06" em vermelho apagado, ou "1:30" no fundo claro, com os dois pontos sumidos
 COLON_SURE = 4.0                        # dois pontos com essa folga: nem se olha o desenho com o ponto
 
@@ -274,7 +275,7 @@ def value(got) -> int | None:
         said[0, 4:] = said[1, 6:] = -np.inf
     digits = said.argmax(axis=1)
     order = np.sort(said, axis=1)
-    if (order[:, -1] - order[:, -2]).min() < GAP_MIN or min(note[k, d] for k, d in enumerate(digits)) < NOTE_MIN:
+    if (order[:, -1] - order[:, -2]).min() < (GAP_MIN if mean >= SURE else BLUR_GAP) or min(note[k, d] for k, d in enumerate(digits)) < NOTE_MIN:
         return None
     if colon < 0:                        # "0.xx" quase sempre é "0:0x" mal visto; e, no último segundo do round, não faz falta
         return int(digits[0]) or None
