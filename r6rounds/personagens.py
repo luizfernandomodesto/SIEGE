@@ -66,6 +66,7 @@ SHOWN = {"JAG": "Jäger", "TUB": "Tubarão", "SKO": "Skopós", "CAP": "Capitão"
 # --- Recortes (em frações do passo entre os cards; ``STEP_PX`` px por passo) ------------------------------------------
 STEP_PX = 240.0
 CARD_W = 0.94
+CARD_GROWN = 1.02                           # a plaquinha larga assim para o passo: o card cresceu (os 2 segundos finais da escolha)
 NAME_BOX = (0.0, -0.26, CARD_W, 0.24)       # x, y (a partir do topo da plaquinha), largura, altura
 NICK_BOX = (0.0, 0.0, 0.48, 0.125)
 LINE_BOX = (0.16, -0.235, 0.78, 0.19)       # o nome sem o ícone, para o OCR
@@ -119,9 +120,12 @@ def molds() -> dict[str, tuple[list[str], list[np.ndarray], list[np.ndarray]]]:
 
 # ---------------------------------------------------------------------------- leitura
 
-def cards(tile: np.ndarray) -> tuple[list[tuple[float, bool]], float, float] | None:
-    """([(x da esquerda do card, a plaquinha dele aparece)] dos 5 lugares, o passo, o topo das plaquinhas); None se a tela
-    não mostra a fileira. O passo é a mediana: a plaquinha cortada na borda da tela parece mais estreita."""
+def cards(tile: np.ndarray) -> tuple[list[tuple[float, bool]], float, float, float] | None:
+    """([(x da esquerda do card, a plaquinha dele aparece)] dos 5 lugares, o passo, o topo das plaquinhas, o tamanho do card);
+    None se a tela não mostra a fileira. O passo é a mediana: a plaquinha cortada na borda da tela parece mais estreita.
+
+    O tamanho do card vai na medida do passo, e é igual a ele até os 2 segundos finais da escolha: aí o card cresce uns 5% e o
+    passo não."""
     row = plate_row(tile)
     if row is None:
         return None
@@ -131,7 +135,8 @@ def cards(tile: np.ndarray) -> tuple[list[tuple[float, bool]], float, float] | N
     wide = float(np.median([b - a for a, b in row["plates"]]))
     right = row["plates"][-1][1] - wide / 2
     at = [right - k * step for k in range(CARDS)][::-1]
-    return [(x - wide / 2, any(abs(x - c) < 0.25 * step for c in centers)) for x in at], step, float(_plate_top(tile, row))
+    size = wide / CARD_W if wide > CARD_GROWN * CARD_W * step else step
+    return [(x - wide / 2, any(abs(x - c) < 0.25 * step for c in centers)) for x in at], step, float(_plate_top(tile, row)), size
 
 
 def _cut(tile: np.ndarray, x: float, top: float, step: float, box: tuple, scale: float) -> np.ndarray:
@@ -221,7 +226,7 @@ class PickWatcher:
         self.reader = reader
         self.starts = sorted(starts)                       # onde começa a janela de cada round (``killfeed._windows``)
         self.runs: list[list] = []
-        self.places: list[list] = []                       # [tela, 1ª hora, última hora, quadros, soma das notas, vezes de cada lugar]
+        self.places: list[list] = []                       # [tela, 1ª hora, última hora, quadros, as notas dos nicks de cada um]
         self._choice: dict[int, list] = {}                 # tela -> a escolha dela que está sendo lida (uma linha de ``places``)
         self._gate: dict[int, float] = {}                  # tela -> a última hora em que os cards foram procurados nela
         self.action = ActionWatcher()                      # os ícones da barra de cima na fase de ação (``na_acao``)
@@ -239,7 +244,7 @@ class PickWatcher:
             if found is None:
                 return
             self.frames += 1
-            places, step, top = found
+            places, step, top, _ = found
             for k, (x, shown) in enumerate(places):
                 if shown:
                     self._card(round(float(t), 2), tile, int(index), k, x, step, top)
@@ -275,17 +280,16 @@ class PickWatcher:
             found = cards(tile)
             if found is None:
                 return
-            places, step, top = found
-            notes, seen = np.zeros((CARDS, len(PLAYERS) + 1)), np.zeros(CARDS)
+            places, _, top, size = found
+            notes = np.zeros((CARDS, len(PLAYERS) + 1))
             for k, (x, shown) in enumerate(places):
                 if shown:
-                    notes[k], seen[k] = nick_notes(_gray(_cut(tile, x, top, step, NICK_BOX, 2 * STEP_PX / step))), 1
-            if now is None or _other_order(now[4] / np.maximum(now[5], 1)[:, None], notes):
-                now = self._choice[index] = [int(index), float(t), float(t), 0, np.zeros_like(notes), np.zeros(CARDS)]
+                    notes[k] = nick_notes(_gray(_cut(tile, x, top, size, NICK_BOX, 2 * STEP_PX / size)))
+            if now is None or _other_order(_best_nicks(now[4]), notes):
+                now = self._choice[index] = [int(index), float(t), float(t), 0, []]
                 self.places.append(now)
             now[2], now[3] = float(t), now[3] + 1
-            now[4] += notes
-            now[5] += seen
+            now[4].append(notes)
         except Exception as exc:      # noqa: BLE001
             self.errors += 1
             self.error = f"{type(exc).__name__}: {exc}"
@@ -320,13 +324,22 @@ class PickWatcher:
                 "corridas": [[*run[:7], int(round(100 * run[7])), [int(round(100 * v / run[4])) for v in run[8]]]
                              for run in self.runs],
                 # [tela, 1ª hora, última hora, quadros, as notas do nick de cada um dos 5 lugares], na escolha do ataque
-                # (a nota é a média dos quadros em que aquele card apareceu; a imagem do jogo que se parece com a fileira de
-                # cards não tem os nicks, e fica de fora)
+                # (a imagem do jogo que se parece com a fileira de cards não tem os nicks, e fica de fora)
                 "lugares": [[index, round(t0, 2), round(t1, 2), n, notes] for index, t0, t1, n, notes in
-                            ([*row[:4], np.round(100 * row[4] / np.maximum(row[5], 1)[:, None]).astype(int).tolist()]
-                             for row in self.places)
+                            ([*row[:4], np.round(100 * _best_nicks(row[4])).astype(int).tolist()] for row in self.places)
                             if sum(max(k) >= 100 * NICK_MIN for k in notes) >= MIN_NICKS],
                 "acao": self.action.to_list()}
+
+
+def _best_nicks(frames: list[np.ndarray]) -> np.ndarray:
+    """As notas do nick de cada card: a média da metade dos quadros em que ele mais se parece com alguém (nos 2 segundos finais
+    da escolha a imagem se aproxima e o nick sai do lugar)."""
+    out = np.zeros_like(frames[0])
+    for k in range(CARDS):
+        seen = sorted((notes[k] for notes in frames if notes[k].any()), key=lambda notes: -notes.max())
+        if seen:
+            out[k] = np.mean(seen[:(len(seen) + 1) // 2], axis=0)
+    return out
 
 
 def _other_order(before: np.ndarray, now: np.ndarray) -> bool:
@@ -477,17 +490,23 @@ def _valid(data: dict | None) -> bool:
 
 def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[tuple]]) -> dict[str, str]:
     """Os personagens de um round. Na defesa valem os cards da escolha (com o nome por escrito); a barra de cima só completa
-    quem eles não deram, e com uma exigência maior. No ataque, só a barra de cima."""
+    quem eles não deram, e com uma exigência maior. No ataque, só a barra de cima. O lado que o resto do programa não sabe ao
+    certo sai dos próprios ícones."""
     side = for_decision(ev)[1]
+    action, before, later = _the_action(data, lo, hi)
     if side == ATK:
-        return _by_bar(data, lo, hi, ATK, known)
-    cards_say = _by_cards([run for run in data.get("corridas") or [] if lo <= run[2] < hi])
+        return _by_bar(data, lo, hi, ATK, known, action, later)
+    since = before[0][1] if before else lo             # (os cards de antes dela são os do round abandonado)
+    cards_say = _by_cards([run for run in data.get("corridas") or [] if lo <= run[2] < hi and run[3] >= since])
     if not cards_say:
-        return {} if side is None else _by_bar(data, lo, hi, DEF, known)
+        side = side or _side_of(action)
+        if side is None:
+            return dict.fromkeys(PLAYERS, DOUBT) if action else {}
+        return _by_bar(data, lo, hi, side, known, action, later)
     out = {who: DOUBT if code == NO_NAME else code for who, code in cards_say.items()}
     for strict, wanted in ((FILL, [who for who in PLAYERS if cards_say.get(who, DOUBT) == DOUBT]),
                            (FILL_NEW, [who for who in PLAYERS if cards_say.get(who) == NO_NAME])):
-        bar = _by_bar(data, lo, hi, DEF, known, strict) if wanted else {}
+        bar = _by_bar(data, lo, hi, DEF, known, action, later, strict) if wanted else {}
         taken = {code for code in out.values() if code != DOUBT}
         out |= {who: bar[who] if bar[who] not in taken else DOUBT for who in wanted if who in bar}
     return {who: out[who] for who in PLAYERS if who in out}
@@ -495,7 +514,10 @@ def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[tuple]]
 
 # --- A barra de cima, na fase de ação (``na_acao``) ---
 
-FIRM_READS = 6                  # tela com pelo menos tantos quadros: duas assim bastam para ser um começo de ação de verdade
+FIRM_READS = 6                  # quadros para uma tela mostrar uma fase de ação de verdade (os 3 segundos finais do round, em
+CLEAR = 60                      # que o relógio vira "2.13", dão menos), com os ícones parecidos com personagens (centésimos)
+ACTION_MAX_S = 260.0            # a ação começa até isso antes do fim do round (3 minutos, os 45 s da bomba e a folga do banner)
+SIDE_GAP = 5.0                  # quanto os ícones têm que se parecer mais com os personagens de um lado (24 rounds: de 9 a 20)
 SURE_ORDER = 4                  # lugares com o jogador lido para a ordem de uma tela valer
 CHOICE_S = 150.0                # a escolha de operador acaba até isso antes do "2:xx" (a dronagem tem 45 s no meio)
 # a nota e a folga para a barra completar a defesa: quem os cards não deram, e quem acabou num card com o nome ilegível (pode
@@ -503,15 +525,37 @@ CHOICE_S = 150.0                # a escolha de operador acaba até isso antes do
 FILL, FILL_NEW = (0.65, 0.08), (0.75, 0.10)
 
 
-def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[tuple]],
-            strict: tuple[float, float] = (0.0, 0.0)) -> dict[str, str]:
-    """Jogador -> sigla, pelos ícones da barra na fase de ação do round (a última, se houve mais de uma)."""
-    rounds = by_action([row for row in data.get("acao") or [] if lo <= row[1] < hi and row[3] >= MIN_READS])
-    if not rounds:
+def _the_action(data: dict, lo: float, hi: float) -> tuple[list[list], list[list], list[list[list]]]:
+    """(as linhas da fase de ação do round, as da anterior a ela, as fases depois dela). Com mais de uma na janela (o round
+    abandonado e o que foi refeito) vale a última que as telas mostram de verdade."""
+    phases = by_action([row for row in data.get("acao") or [] if lo <= row[1] < hi and row[3] >= MIN_READS])
+    firm = [sum(row[3] >= FIRM_READS and _clear(row) for row in rows) for rows in phases]
+    recent = [i for i, rows in enumerate(phases) if hi - rows[0][1] <= ACTION_MAX_S]
+    most = max((firm[i] for i in recent), default=0)
+    real = [i for i in recent if firm[i] >= 2 or firm[i] and 2 * firm[i] >= most]
+    i = real[-1] if real else max(recent, key=lambda i: sum(row[3] for row in phases[i]), default=len(phases))
+    before = next((phases[j] for j in reversed(range(i)) if firm[j]), [])
+    return phases[i] if recent else [], before, phases[i + 1:]
+
+
+def _clear(row: list) -> bool:
+    return max(np.mean([icon[0][1] for icon in row[5][side]]) for side in SIDES) >= CLEAR
+
+
+def _side_of(rows: list[list]) -> str | None:
+    """O lado do nosso time pelos ícones: com os personagens de qual lado eles se parecem mais."""
+    if not rows:
+        return None
+    gap = np.mean([icon[0][1] - other[0][1] for row in rows for icon, other in zip(*(row[5][side] for side in SIDES))])
+    return ATK if gap >= SIDE_GAP else DEF if gap <= -SIDE_GAP else None
+
+
+def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[tuple]], rows: list[list],
+            later: list[list[list]] = (), strict: tuple[float, float] = (0.0, 0.0)) -> dict[str, str]:
+    """Jogador -> sigla, pelos ícones da barra na fase de ação do round (``rows``). Quem aparece com outro personagem numa fase
+    ``later``, mal lida para valer, fica em dúvida."""
+    if not rows:
         return {}
-    most = max(sum(r[3] for r in rows) for rows in rounds)
-    rows = next(rows for rows in reversed(rounds)
-                if sum(r[3] >= FIRM_READS for r in rows) >= 2 or 2 * sum(r[3] for r in rows) >= most)
     start = rows[0][1] - (MINUTE_S if rows[0][4] == 1 else 0.0)         # (lida só no "1:xx": a ação começou no minuto anterior)
     own, lent, around = [], [], False
     for row in rows:
@@ -524,27 +568,40 @@ def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[t
         if people:
             lent.append((people, icons, nicks))
             around = around or between
-    if own:                         # a ordem emprestada só entra se combina com a das telas lidas neste round
-        picks = {who: code for who, code in from_bar([row[:2] for row in own]).items() if code != DOUBT}
-        lent = [row for row in lent if not moved(*row[:2], picks)]
-    elif len(lent) < 2 and not around:
-        lent = []                   # uma tela só, e nenhum round de um dos lados para dizer que a ordem ainda é a mesma
-    notes: dict[str, list[float]] = {}
+    if not own and len(lent) < 2 and not around:
+        return dict.fromkeys(PLAYERS, DOUBT)    # uma tela só, e nenhum round de um dos lados para dizer que a ordem ainda é a mesma
+    notes: dict[str, list[float | None]] = {}
     for who, value in ((who, value) for row in own + lent for who, value in row[2].items()):
         notes.setdefault(who, []).append(value)
     got = from_bar([row[:2] for row in own + lent], strict)
+    # As ordens lidas no round e as emprestadas do mapa se desmentem: alguma tela trocou de transmissão (entre a escolha e a ação,
+    # ou desde o outro round), e só vale o que as duas contas dizem.
+    alone = from_bar([row[:2] for row in own])
+    sure = {who: code for who, code in alone.items() if code != DOUBT}
+    if own and any(moved(*row[:2], sure) for row in lent):
+        got = {who: code if alone.get(who) == code else DOUBT for who, code in got.items()}
     out = {}
     for who in PLAYERS:             # (os ícones apareceram: quem não deu para saber sai em dúvida)
         code = got.get(who, DOUBT)
-        same = not notes.get(who) or np.mean(notes[who]) >= 100 * SAME_PERSON
-        out[who] = DOUBT if not same else SENS if (side, code) == (ATK, "SEN") else code
+        out[who] = DOUBT if not _same_person(notes.get(who, [])) else SENS if (side, code) == (ATK, "SEN") else code
+    for phase in later:
+        other = _by_bar(data, lo, hi, side, known, phase)
+        out = {who: DOUBT if other.get(who, DOUBT) not in (DOUBT, code) else code for who, code in out.items()}
     return out
 
 
-def _order_in(data: dict, tile: int, lo: float, hi: float, start: float | None = None) -> tuple[dict[int, str], dict[str, float]]:
-    """(lugar -> jogador, jogador -> nota do nick) da tela, pelos nicks lidos nela na escolha do round (a que veio logo antes de
-    ``start``, o começo da ação); vazios se faltam nomes. Na escolha em que a ordem mudou (outra transmissão no lugar), vale a
-    última."""
+def _same_person(notes: list[float | None]) -> bool:
+    """O nick é o do jogador, e não o de um reserva. ``None``: o card dele não apareceu na tela, e o lugar foi dado pelos outros
+    quatro; só isso não diz que é ele que está jogando. (Sem nota nenhuma é o dono da tela, com o "YOU".)"""
+    read = [value for value in notes if value is not None]
+    return float(np.mean(read)) >= 100 * SAME_PERSON if read else not notes
+
+
+def _order_in(data: dict, tile: int, lo: float, hi: float,
+              start: float | None = None) -> tuple[dict[int, str], dict[str, float | None]]:
+    """(lugar -> jogador, jogador -> nota do nick, ``_same_person``) da tela, pelos nicks lidos nela na escolha do round (a que
+    veio logo antes de ``start``, o começo da ação); vazios se faltam nomes. Na escolha em que a ordem mudou (outra transmissão
+    no lugar), vale a última."""
     since, until = (lo, hi) if start is None else (max(lo, start - CHOICE_S), min(hi, start))
     runs = [run for run in data.get("corridas") or [] if run[0] == tile and lo <= run[2] < until and run[3] >= since]
     for row in data.get("lugares") or []:
@@ -564,7 +621,10 @@ def _order_in(data: dict, tile: int, lo: float, hi: float, start: float | None =
     if len(missing) == 1 and all(run[8][-1] >= max(run[8][:-1]) + 100 * YOU_GAP for run in runs if run[1] in missing):
         # um card que não apareceu (o da esquerda, na tela cortada) ou o "YOU" do dono: o lugar é de quem falta. O card que
         # apareceu com outro nick é de um reserva, e o titular que falta não está jogando
-        people = {**people, missing.pop(): next(who for who in PLAYERS if who not in people.values())}
+        place, who = missing.pop(), next(who for who in PLAYERS if who not in people.values())
+        people = {**people, place: who}
+        if all(run[1] != place for run in runs):
+            nicks[who] = None
     return people, nicks
 
 
@@ -577,11 +637,11 @@ def _known_orders(data: dict, windows: list[tuple[float, float]]) -> dict[int, l
     return out
 
 
-def _same_order(orders: list[tuple], at: float) -> tuple[dict[int, str], dict[str, float], bool]:
+def _same_order(orders: list[tuple], at: float) -> tuple[dict[int, str], dict[str, float | None], bool]:
     """(a ordem da tela no mapa, a nota dos nicks, se ela foi lida antes e depois de ``at``), se todos os rounds lidos
     concordam (ela só muda se outra transmissão entra no lugar)."""
     out: dict[int, str] = {}
-    notes: dict[str, list[float]] = {}
+    notes: dict[str, list[float | None]] = {}
     for _, people, nicks in orders:
         for k, who in people.items():
             if out.setdefault(k, who) != who:
@@ -591,7 +651,8 @@ def _same_order(orders: list[tuple], at: float) -> tuple[dict[int, str], dict[st
     if len(set(out.values())) < len(out):
         return {}, {}, False
     around = any(lo < at for lo, *_ in orders) and any(lo > at for lo, *_ in orders)
-    return out, {who: float(np.mean(values)) for who, values in notes.items()}, around
+    read = {who: [value for value in values if value is not None] for who, values in notes.items()}
+    return out, {who: float(np.mean(values)) if values else None for who, values in read.items()}, around
 
 
 def summary(maps, watcher: PickWatcher | None = None) -> str:

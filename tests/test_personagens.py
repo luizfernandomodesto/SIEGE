@@ -320,3 +320,30 @@ def test_the_summary_counts_the_full_rounds():
     maps = _maps("DEF", "DEF", "ATK")
     _decide(maps, *_screen(0, 20, 40), *_screen(1, 20, 40), *_screen(0, 220, 240))
     assert P.summary(maps) == "os 5 lidos em 1 de 3 rounds, 5 em dúvida (?)"
+
+
+def test_the_card_that_grew_at_the_end_of_the_choice():
+    """Nos 2 segundos finais da escolha o card cresce uns 5% e o passo não: o nick é recortado na escala do card. (Lair, TL 11/3,
+    ataque: na escala do passo o Spiritz saía com .71 e o Hotancold com .75.)"""
+    tile = _tile("fim")
+    _, step, _, size = P.cards(tile)
+    assert 1.03 < size / step < 1.07
+    watcher = P.PickWatcher()
+    for s in range(3):
+        watcher.nicks(10.0 + s, tile, 0)
+    row, = watcher.to_dict()["lugares"]
+    assert [P.PLAYERS[int(np.argmax(notes))] for notes in row[4]] == ["Hotancold", "GMZ", "Atom", "Spiritz", "Kason"]
+    assert min(max(notes) for notes in row[4]) >= 78 and np.mean([max(notes) for notes in row[4]]) >= 84
+    # ... nos cards parados nada muda (o exemplo do analista também é do fim da escolha)
+    assert [name for name, *_ in CASES if len(set(P.cards(_tile(name))[1::2])) > 1] == ["tela11"]
+
+
+def test_the_end_of_the_choice_does_not_spoil_the_nicks():
+    """Nos 2 segundos finais da escolha a imagem se aproxima e a nota dos nicks cai: valem os quadros em que eles se leem melhor."""
+    good, bad = np.full((P.CARDS, len(P.PLAYERS) + 1), 0.6), np.full((P.CARDS, len(P.PLAYERS) + 1), 0.6)
+    for k in range(P.CARDS):
+        good[k, k], bad[k, k] = 0.92, 0.75
+    bad[0] = 0.0                                                # o card da esquerda já saiu da tela
+    got = P._best_nicks([good, good, bad, bad])
+    assert np.allclose(got.max(axis=1), 0.92) and list(got.argmax(axis=1)) == list(range(P.CARDS))
+    assert not P._other_order(got, bad)

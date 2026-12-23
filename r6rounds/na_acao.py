@@ -176,7 +176,7 @@ class ActionWatcher:
         self._looked[index] = t
         t0 = time.perf_counter()
         try:
-            here, geo = self._clock(top, geo, index)
+            here, geo, icons = self._clock(top, geo, index)
             if not here:
                 return
             if now is not None and not _same_action(now["minute"], now["t0"], int(here), t):
@@ -187,7 +187,7 @@ class ActionWatcher:
             if len(now["notes"]) >= READS:
                 return
             now["t1"] = float(t)
-            now["notes"].append([notes(icon_crop(top, box)) for box in boxes(geo)])
+            now["notes"].append(icons or _icons(top, geo))
             if len(now["notes"]) >= MIN_READS:
                 self._good[index] = geo
             self.reads += 1
@@ -197,23 +197,30 @@ class ActionWatcher:
         finally:
             self.seconds += time.perf_counter() - t0
 
-    def _clock(self, top: np.ndarray, geo, index: int) -> tuple[str, tuple]:
-        """(``minute``, a geometria usada). O placar às vezes é achado no lugar errado (um número da imagem, os segundos do
-        relógio): nessa hora vale antes o lugar em que o relógio desta tela já foi lido."""
+    def _clock(self, top: np.ndarray, geo, index: int) -> tuple[str, tuple, list | None]:
+        """(``minute``, a geometria usada, os ícones se já foram lidos). O placar às vezes é achado no lugar errado (um número da
+        imagem, os segundos do relógio): nessa hora vale o lugar em que o relógio desta tela já foi lido. Com o relógio legível
+        nos dois (a largura da barra muda com a transmissão e o meio dela não), fica o lugar em que os ícones se parecem mais
+        com algum personagem."""
         good = self._good.get(index)
         tries = [geo]
         if good is not None and max(abs(a - b) for a, b in zip(good, geo)) > GEO_FAR:
             tries = [good, geo]
-        for g in tries:
-            got = minute(top, g)
-            if got:
-                return got, g
-        return "", geo
+        read = [(got, g) for g in tries for got in [minute(top, g)] if got]
+        if len(read) < 2:
+            return (*read[0], None) if read else ("", geo, None)
+        both = [(got, g, _icons(top, g)) for got, g in read]
+        return max(both, key=lambda one: sum(max(float(by[side].max()) for side in SIDES) for by in one[2]))
 
     def to_list(self) -> list[list]:
         return [[w["tile"], round(w["t0"], 2), round(w["t1"], 2), len(w["notes"]), w["minute"],
                  {side: [_top_ops(side, np.stack([frame[k][side] for frame in w["notes"]])) for k in range(5)] for side in SIDES}]
                 for w in self.windows if w["notes"]]
+
+
+def _icons(top: np.ndarray, geo) -> list[dict[str, np.ndarray]]:
+    """``notes`` de cada um dos nossos cinco ícones."""
+    return [notes(icon_crop(top, box)) for box in boxes(geo)]
 
 
 def _same_action(minute0: int, t0: float, minute1: int, t1: float) -> bool:
@@ -251,6 +258,9 @@ NOTE_MIN, GAP_MIN = 0.50, 0.03          # nota média do personagem nas telas, e
                                         # outro personagem para o jogador
 FEW = 2                                 # com até isso de telas a conta tem menos quadros diferentes, e a exigência é maior:
 FEW_NOTE_MIN, FEW_GAP_MIN = 0.60, 0.05
+LOW_NOTE, GAPS = 0.85, 3.0              # nota baixa pede folga maior (a nota mais 3 folgas): é o que segura o personagem novo no
+                                        # jogo, ainda sem molde, que sairia como o mais parecido com ele (com 5 telas, de 25% para
+                                        # 8% das vezes no ataque, sem perder nenhuma resposta certa do treino)
 ORDER_GAP = 0.10                        # a tela está noutra ordem: quanto a melhor troca de lugar dos mesmos cinco ganha da ordem
                                         # dos cards nela (nas lives de treino, na ordem certa, nunca mais de 0,05)
 CANDIDATES = 6                          # personagens testados por jogador
@@ -296,7 +306,8 @@ def _joint(tiles, strict: tuple[float, float]) -> dict[str, tuple[str, bool]]:
     out = {}
     for k, who in enumerate(who_all):
         second = next((total for total, combo in ranked if combo[k] != best[k]), top - 1.0)
-        out[who] = best[k], mean[who][best[k]] >= note_min and top - second >= gap_min
+        note, gap = mean[who][best[k]], top - second
+        out[who] = best[k], note >= note_min and gap >= gap_min and note + GAPS * gap >= LOW_NOTE
     return out
 
 

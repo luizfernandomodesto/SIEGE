@@ -148,6 +148,32 @@ def test_the_place_that_already_worked_is_tried_again():
     assert [(r[1], r[3]) for r in watcher.to_list()] == [(100.0, 8)]
 
 
+def _stretched(i: int, wide: float):
+    """A tela ``i`` com a barra ``wide`` px mais larga e o meio no mesmo lugar (outra transmissão na tela da grade)."""
+    top, geo = _top(i)
+    now = (geo[0] - wide / 2, geo[1] + wide / 2, geo[2], geo[3])
+    k = (now[1] - now[0]) / (geo[1] - geo[0])
+    return cv2.warpAffine(top, np.float32([[k, 0, now[0] - k * geo[0]], [0, 1, 0]]), top.shape[1::-1],
+                          borderMode=cv2.BORDER_REPLICATE), now
+
+
+@pytest.mark.parametrize("wide", (-7.0, 7.0))
+def test_the_old_place_does_not_win_over_the_one_that_fits_the_icons(wide):
+    """Outra transmissão entrou na tela: o relógio continua legível com a geometria velha (o meio da barra é o mesmo), mas os
+    ícones dela cairiam no lugar do vizinho."""
+    for i, side, truth in ((0, "atk", ATTACK), (2, "atk", ATTACK), (4, "def", DEFENCE)):
+        watcher = A.ActionWatcher()
+        top, geo = _stretched(i, wide)
+        for s in range(3):
+            watcher.look(100.0 + s, *_top(i), 0)
+        assert A.minute(top, _top(i)[1]) == "2"
+        for s in range(3):
+            watcher.look(350.0 + s, top, geo, 0)
+        last = watcher.to_list()[-1]
+        assert last[1] == 350.0
+        assert sum(_people(i)[k] in truth and icon[0][0] == truth[_people(i)[k]] for k, icon in enumerate(last[5][side])) >= 4
+
+
 def test_a_stretch_read_out_of_order_is_another_window():
     watcher = A.ActionWatcher()
     for t in (*range(1000, 1010), *range(500, 510)):
@@ -245,11 +271,64 @@ def test_the_abandoned_round_does_not_count():
     assert _decide(places, first + [_row(0, 170, "HSAKG", ATTACK, n=1)]) == [DEFENCE]       # um quadro só: engano do relógio
 
 
+def test_the_redone_round_read_worse_than_the_abandoned_one():
+    """O refeito lido em poucos quadros não devolve, com certeza, os personagens do abandonado."""
+    orders = ("HSAKG", "SAKGH", "HGAKS", "HGASK")
+    places = [_place(i, 5, order) for i, order in enumerate(orders)] + [_place(i, 110, order) for i, order in enumerate(orders)]
+    first = [_row(i, 60, order, DEFENCE) for i, order in enumerate(orders)]
+    assert _decide(places, first + [_row(i, 200, order, ATTACK, n=5) for i, order in enumerate(orders)]) == [DOUBTS]
+    assert _decide(places, first[:1] + [_row(0, 200, "HSAKG", ATTACK, n=6)]) == [ATTACK]        # uma tela só no vídeo todo
+    # ... os 3 segundos finais do round ("2.13") são os mesmos personagens
+    assert _decide(places, first + [_row(i, 200, order, DEFENCE, n=3) for i, order in enumerate(orders)]) == [DEFENCE]
+
+
+def test_an_action_too_far_from_the_end_is_of_another_round():
+    """A janela do 1º round começa até 7 minutos antes do banner; a ação dele, no máximo 4 e pouco."""
+    orders = ("HSAKG", "SAKGH", "HGAKS")
+    for t0, want in ((1030.0, {}), (1200.0, ATTACK)):
+        ev = RoundEvent(1420.0, 1423.0, 1, "W", "banner", 0.95)
+        ev.side = "ATK"
+        P.decide([MatchMap(1, [ev], name="Lair")],
+                 {"jogadores": list(P.PLAYERS), "corridas": [], "lugares": [_place(i, t0 - 60, o) for i, o in enumerate(orders)],
+                  "acao": [_row(i, t0, o, ATTACK) for i, o in enumerate(orders)]})
+        assert ev.picks == want
+
+
+def test_defence_of_the_redone_round():
+    """Só os cards do round abandonado foram lidos: valem os ícones do refeito."""
+    orders = ("HSAKG", "SAKGH", "HGAKS")
+    redone = dict(zip(DEFENCE, ("CAS", "ELA", "SMO", "JAG", "KAI")))
+    runs = [_run(i, k, WHO[c], 10, 40, DEFENCE[WHO[c]]) for i, order in enumerate(orders) for k, c in enumerate(order)]
+    first = [_row(i, 90, order, DEFENCE) for i, order in enumerate(orders)]
+    assert _decide([], first, sides=("DEF",), runs=runs) == [DEFENCE]
+    assert _decide([], first + [_row(i, 200, order, redone) for i, order in enumerate(orders)], sides=("DEF",), runs=runs) == [redone]
+
+
+def test_the_icons_tell_the_side_when_nothing_else_does():
+    places = [_place(i, 20, order) for i, order in enumerate(("HSAKG", "SAKGH"))]
+    rows = [_row(i, 90, order, ATTACK) for i, order in enumerate(("HSAKG", "SAKGH"))]
+    assert _decide(places, rows, sides=(None,)) == [DOUBTS]                             # os dois lados iguais: não dá para saber
+    assert _decide(places, [], sides=(None,)) == [{}]
+    for row in rows:
+        row[5] = {"atk": row[5]["atk"], "def": [[["MUT", 70], ["CAS", 60]]] * 5}
+    assert _decide(places, rows, sides=(None,)) == [ATTACK]
+
+
 def test_the_order_is_the_one_of_the_choice_right_before_the_action():
     """Na escolha do refeito a tela já era de outro jogador."""
     places = [_place(0, 5, "HSAKG"), _place(0, 110, "SAKGH")]
     assert _decide(places, [_row(0, 60, "HSAKG", DEFENCE), _row(0, 170, "SAKGH", ATTACK)]) == [ATTACK]
     assert _decide(places, [_row(0, 60, "HSAKG", DEFENCE)]) == [DEFENCE]
+
+
+def test_one_order_read_does_not_beat_the_other_screens():
+    """No round só a tela 0 leu os nicks, e ela passou a mostrar outra transmissão antes da ação: as outras telas desmentem."""
+    orders = ("HSAKG", "SAKGH", "HGAKS", "HGASK")
+    places = [_place(i, t, order) for t in (20, 520) for i, order in enumerate(orders)] + [_place(0, 270, "HSAKG")]
+    rest = [_row(i, 340, order, ATTACK) for i, order in enumerate(orders)][1:]
+    assert _decide(places, [_row(0, 340, "SAKGH", ATTACK), *rest], sides=("ATK",) * 3)[1] == DOUBTS
+    assert _decide(places, [_row(0, 340, "HSAKG", ATTACK), *rest], sides=("ATK",) * 3)[1] == ATTACK
+    assert _decide(places, [_row(0, 340, "SAKGH", ATTACK), rest[0]], sides=("ATK",) * 3)[1] == DOUBTS
 
 
 def test_a_round_read_only_later():
@@ -283,13 +362,27 @@ def test_one_or_two_screens_need_more():
     assert _decide(places, rows) == [ATTACK]
 
 
+def test_a_low_note_needs_a_bigger_gap():
+    """O personagem sem molde (novo no jogo) fica parecido com algum outro, com nota baixa e pouca folga: dúvida."""
+    places = [_place(i, 20, order) for i, order in enumerate(("HSAKG", "SAKGH", "HGAKS"))]
+    for note, want in ((66, "?"), (90, "ZOF")):
+        rows = [_row(i, 90, order, ATTACK) for i, order in enumerate(("HSAKG", "SAKGH", "HGAKS"))]
+        for row, k in zip(rows, (0, 4, 0)):
+            row[5]["atk"][k] = [["ZOF", note], ["MON", note - 4]]
+        assert _decide(places, rows)[0] == {**ATTACK, "Hotancold": want}
+
+
 def test_a_substitute_does_not_give_his_operator_to_who_is_missing():
     """O card apareceu com o nick de um reserva: o titular que falta não está jogando. O card que não apareceu (a tela cortada
-    na borda) é de quem falta."""
+    na borda) é de quem falta, se o nick dele foi lido noutra tela."""
     sub, hidden = _place(0, 20, "HSAKG"), _place(0, 20, "-SAKG")
     sub[4][0] = [70] * len(P.PLAYERS) + [30]
     assert _decide([sub], [_row(0, 90, "HSAKG", ATTACK)]) == [{**ATTACK, "Hotancold": "?"}]
-    assert _decide([hidden], [_row(0, 90, "HSAKG", ATTACK)]) == [ATTACK]
+    cut, whole, action = _row(0, 90, "HSAKG", ATTACK), _row(1, 90, "SAKGH", ATTACK), _place(1, 20, "SAKGH")
+    assert _decide([hidden], [cut]) == [{**ATTACK, "Hotancold": "?"}]
+    assert _decide([hidden, action], [cut, whole]) == [ATTACK]
+    action[4][4] = [70] * len(P.PLAYERS) + [30]                 # na outra tela o card dele tem o nick do reserva
+    assert _decide([hidden, action], [cut, whole]) == [{**ATTACK, "Hotancold": "?"}]
     you = _place(0, 20, "HSAKG")
     you[4][4] = [59, 50, 52, 46, 45, 90]                        # o "YOU" do dono da tela
     assert _decide([you], [_row(0, 90, "HSAKG", ATTACK)]) == [ATTACK]
@@ -306,6 +399,7 @@ def test_doubt_when_two_operators_look_the_same():
 def test_defence_completes_only_what_the_cards_did_not_give():
     runs = [_run(tile, k, WHO[c], 20, 40, "CAS" if c == "A" else DEFENCE[WHO[c]])
             for tile in (0, 1) for k, c in enumerate("HSAKG") if c != "K"]
+    runs += [_run(0, 3, "Kason", 18, 19, "?")]                  # o card do Kason só apareceu num instante, sem o nome
     action = [_row(0, 90, "HSAKG", DEFENCE), _row(1, 90, "HSAKG", DEFENCE)]
     assert _decide([], action, sides=("DEF",), runs=runs) == [{**DEFENCE, "Atom": "CAS"}]
     taken = {**DEFENCE, "Kason": "WAM", "GMZ": "ELA"}       # a barra daria ao Kason o personagem que o card deu ao GMZ
@@ -349,7 +443,7 @@ def _fake_cards(monkeypatch, screens):
     """``cards``/``nick_notes`` de mentira: a "imagem" é a ordem dos nicks ("-" = a plaquinha não apareceu; "x" = sem cards)."""
     def cards(tile):
         order = screens[int(tile[0, 0, 0])]
-        return None if order == "x" else ([(float(k), c != "-") for k, c in enumerate(order)], 240.0, float(tile[0, 0, 0]))
+        return None if order == "x" else ([(float(k), c != "-") for k, c in enumerate(order)], 240.0, float(tile[0, 0, 0]), 240.0)
 
     def cut(tile, x, top, *_):
         return np.array([[top, x]])
