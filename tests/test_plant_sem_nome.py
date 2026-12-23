@@ -1,9 +1,11 @@
 """O plant nosso que ficava "?" (``objective.name_planters``, da 0.17.53): o quadradinho do desativador no ícone do
 mesmo jogador em 2 telas ou mais (de quem é cada ícone: a ordem dos ícones do mapa) e o aviso "(F) DEFUSE" fraco numa
-tela só.
+tela só. As duas pistas juntas, com o aviso forte, trocam o nome dado.
 
 Dois rounds conferidos pelo analista (22/12), nas leituras de verdade: C9 29/5 Fortress round 12 (o Spiritz) e 5F 2/8
-Chalet round 8 (o Hotancold). E montados: quando uma pista contradiz a outra, continua "?"."""
+Chalet round 8 (o Hotancold). O C9 29/5 Chalet round 2, que saía Kason e pelas duas pistas é o Atom (o analista ainda
+não confirmou: se ele disser outro nome, este caso muda). E montados: quando uma pista contradiz a outra, continua
+"?"."""
 
 from __future__ import annotations
 
@@ -12,10 +14,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from r6rounds import donocard as D
 from r6rounds import icones as I
 from r6rounds import killfeed as KF
 from r6rounds import objective as OBJ
 from r6rounds import plantprompt, readings
+from r6rounds.rounds import MatchMap, RoundEvent
 
 CASES = Path(__file__).parent / "objetivo_reais"
 T = 600.0                                     # a hora do plant montado
@@ -72,6 +76,31 @@ def test_5f_2_8_com_um_aviso_noutra_tela_as_pistas_discordam(tile, name):
     assert _round("5f_8_2", "Chalet", 8, plant_aviso=prompts).objective == (name, "plant")
 
 
+def test_c9_29_5_chalet_round_2_pelas_duas_pistas_e_o_atom():
+    """A tela do Atom (1) mostrou o aviso em 14 quadros, de 9 a 0,5 s antes do plant (nota até 134), e o quadradinho
+    estava no ícone dele em 3 telas (a dele, a do GMZ e a do Spiritz). O Kason saía de 1 quadro da tela dele, 2 s antes.
+    Falta a confirmação do analista. Uma tela cheia de 4,5 s logo depois do round (519,5 s) abriu outro trecho em todas
+    as telas."""
+    rk = _round("c9_5_29_chalet", "Chalet", 2)
+    assert rk.objective == ("Atom", "plant")
+    assert rk.objective_note == ('pelo aviso "(F) DEFUSE" só na tela dele (tela 1) e pelo quadradinho no ícone dele em '
+                                 "outras 2 telas; sem isso saía Kason")
+    # uma das pistas sozinha não troca o nome dado
+    assert _round("c9_5_29_chalet", "Chalet", 2, plant_aviso=[]).objective == ("Kason", "plant")
+    assert _round("c9_5_29_chalet", "Chalet", 2, icones=None).objective == ("Kason", "plant")
+
+
+def test_5f_2_8_com_a_grade_rearrumada_antes_e_depois_do_round():
+    """As telas do GMZ (1) e do Spiritz (6) somem 40 s antes e depois do round 8: no trecho do plant nada mostra que
+    voltaram com o mesmo jogador, e a ordem dos outros rounds não vale nelas."""
+    data = readings.load(CASES / "5f_8_2.json.gz")
+    there = [p for p in data["kills"]["presenca"] if p[0] not in (1, 6)]
+    split = [[tile, a, b] for tile in (1, 6) for a, b in ((7294.5, 8600.0), (8640.0, 8670.0), (8710.0, 9628.5))]
+    assert _round("5f_8_2", "Chalet", 8, presenca=there + split).objective == (None, "plant")
+    whole = [[1, 7294.5, 9628.5], [6, 7294.5, 9628.5]]
+    assert _round("5f_8_2", "Chalet", 8, presenca=there + whole).objective == ("Hotancold", "plant")
+
+
 # ---- o lugar do ícone ----
 
 def _dx(slot: float, geo=GEO, box=BOX) -> float:
@@ -124,10 +153,14 @@ def test_the_slot_with_the_badge_before_the_plant_and_not_after():
 
 # ---- quem plantou ----
 
-def _name(slots=None, prompts=(), deaths=(), names=NAMES_AT, gone=(), dead=(), owners=OWNERS):
-    un = OBJ.Unnamed(None, _rec(slots or {}), dict(owners), set(gone), set(gone) | set(dead))
-    rows = [[T - s, tile, nota, 2, 0.5, 0.67] for tile, nota, secs in prompts for s in secs]
-    found = OBJ.name_planter(un, rows, OBJ.BarOrder(dict(names), list(deaths)), GEOMETRY, KF.NAMES)
+def _found(slots=None, prompts=(), deaths=(), names=NAMES_AT, gone=(), dead=(), owners=OWNERS, moved=(), corners=2):
+    plant = OBJ.OurPlant(None, _rec(slots or {}), dict(owners), set(gone), set(gone) | set(dead))
+    rows = [[T - s, tile, nota, corners, 0.5, 0.67] for tile, nota, secs in prompts for s in secs]
+    return OBJ.name_planter(plant, rows, OBJ.BarOrder(dict(names), list(deaths), set(moved)), GEOMETRY, KF.NAMES)
+
+
+def _name(*args, **kw):
+    found = _found(*args, **kw)
     return found and found[0]
 
 
@@ -167,6 +200,22 @@ def test_the_deaths_of_the_round_take_back_the_name_of_the_slot():
     assert _name(_badge_on("Spiritz", 0, 1), deaths=[_died("Spiritz", 0, 1), _died("Kason", 0, 1)]) == "Spiritz"
 
 
+def test_a_badge_off_the_slot_of_the_owner_is_not_his():
+    """Na tela 4 (do Spiritz) o quadradinho está no 3º ícone: é de outro, mesmo que a ordem do mapa dê a ele esse lugar
+    (a ordem de antes de a grade mudar)."""
+    old = {**NAMES_AT, (4, 2): "Spiritz"}
+    assert _name({**_badge_on("Spiritz", 0), 4: [2]}, names=old) is None
+    assert _name({**_badge_on("Spiritz", 0, 1), 4: [2]}, names=old) == "Spiritz"
+    assert _name({4: [2]}, prompts=[(4, 12, WEAK)], names=old) is None         # e desmente o aviso na tela dele
+
+
+def test_the_owner_icon_of_a_screen_that_may_have_changed_player_does_not_vote():
+    slots = _badge_on("Spiritz", 0, 4)
+    assert _name(slots) == "Spiritz"
+    assert _name(slots, moved=[4]) is None
+    assert _name(slots, moved=[4], names={**NAMES_AT, (4, 4): "Spiritz"}) == "Spiritz"   # confirmado no trecho
+
+
 def test_without_the_order_of_the_map_the_badge_names_no_one():
     assert _name(_badge_on("Spiritz", 0, 1, 2), names={}) is None
 
@@ -195,11 +244,31 @@ def test_a_prompt_on_the_tile_of_another_player_takes_back_the_badge():
     assert _name(_badge_on("Spiritz", 0, 1), prompts=[(4, 30, (2.0, 1.5))]) == "Spiritz"
 
 
-def test_a_name_already_given_never_changes():
-    def one(objective, note=""):
+STRONG = (6.0, 5.0, 4.0, 3.0, 2.0)
+
+
+def test_both_clues_together_are_sure():
+    """O aviso forte (nota 45, azul em 4 cantos) só na tela dele e o quadradinho no ícone dele em 2 das outras telas."""
+    def sure(slots, nota=45, corners=4, **kw):
+        found = _found(slots, prompts=[(4, nota, STRONG)], corners=corners, **kw)
+        return found and (found[0], found[2])
+
+    assert plantprompt.is_prompt(45, 4) and not plantprompt.is_prompt(12, 2)
+    assert sure(_badge_on("Spiritz", 0, 1)) == ("Spiritz", True)
+    assert sure(_badge_on("Spiritz", 0, 1, 4)) == ("Spiritz", True)
+    assert sure(_badge_on("Spiritz", 0, 4)) == ("Spiritz", False)              # a dele não conta entre as outras
+    assert sure(_badge_on("Spiritz", 0, 1), nota=12, corners=2) == ("Spiritz", False)      # o aviso fraco
+    assert sure({**_badge_on("Spiritz", 0, 1), **_badge_on("Atom", 2)}) is None
+    assert sure(_badge_on("Spiritz", 0, 1), dead=["Spiritz"]) == ("Spiritz", False)        # só pelo quadradinho
+    assert _found(_badge_on("Spiritz", 0, 1))[2] is False
+
+
+def test_a_name_already_given_only_changes_with_both_clues():
+    def one(objective, note="", prompts=()):
         ev = SimpleNamespace(kills=SimpleNamespace(objective=objective, objective_note=note))
-        un = OBJ.Unnamed(ev, _rec(_badge_on("Spiritz", 0, 1)), OWNERS, set(), set())
-        OBJ.name_planters([un], [], {id(ev): OBJ.BarOrder(NAMES_AT, [])}, GEOMETRY, KF.NAMES)
+        plant = OBJ.OurPlant(ev, _rec(_badge_on("Spiritz", 0, 1)), OWNERS, set(), set())
+        rows = [[T - s, 4, 45, 4, 0.5, 0.67] for s in prompts]
+        OBJ.name_planters([plant], rows, {id(ev): OBJ.BarOrder(NAMES_AT, [])}, GEOMETRY, KF.NAMES)
         return ev.kills.objective, ev.kills.objective_note
 
     note = "pelo quadradinho no ícone dele na barra de cima (2 telas)"
@@ -207,8 +276,72 @@ def test_a_name_already_given_never_changes():
     assert one((None, OBJ.PLANT), "tela 9: dono não conferido") == (("Spiritz", OBJ.PLANT),
                                                                    f"tela 9: dono não conferido; {note}")
     assert one(("Kason", OBJ.PLANT)) == (("Kason", OBJ.PLANT), "")
-    assert one((None, OBJ.DEFUSE)) == ((None, OBJ.DEFUSE), "")
-    assert one(()) == ((), "")
+    assert one((None, OBJ.DEFUSE), prompts=STRONG) == ((None, OBJ.DEFUSE), "")
+    assert one(("Kason", OBJ.DEFUSE), prompts=STRONG) == (("Kason", OBJ.DEFUSE), "")
+    assert one((), prompts=STRONG) == ((), "")
+    both = 'pelo aviso "(F) DEFUSE" só na tela dele (tela 4) e pelo quadradinho no ícone dele em outras 2 telas'
+    assert one((None, OBJ.PLANT), prompts=STRONG) == (("Spiritz", OBJ.PLANT), both)
+    assert one(("Kason", OBJ.PLANT), prompts=STRONG) == (("Spiritz", OBJ.PLANT), f"{both}; sem isso saía Kason")
+    assert one(("Spiritz", OBJ.PLANT), prompts=STRONG) == (("Spiritz", OBJ.PLANT), "")
+
+
+# ---- o dono da tela nos quadros que decidem, e a live de uma tela só (``decide`` até o nome) ----
+
+def _match():
+    rounds = [RoundEvent(t_start=t, t_end=t + 3, round_no=n, result=res, how="", confidence=1.0)
+              for n, t, res in ((1, T - 250.0, "W"), (2, T + 50.0, "L"))]
+    rounds[1].cause, rounds[1].side = "objetivo", "ATK"
+    return MatchMap(1, rounds, name="Bank")
+
+
+def _weak(tile: int, *secs: float) -> list:
+    return [[T - s, tile, 12, 2, 0.5, 0.67] for s in secs]
+
+
+def _by_prompt(prompts, presence, cards=()):
+    match = _match()
+    for ev in match.rounds:
+        ev.kills = KF.RoundKills()
+    plants: list = []
+    OBJ.decide([match], [_rec({})], dict(OWNERS), KF.NAMES, prompts=prompts, cards=list(cards), presence=presence,
+               plants=plants)
+    assert match.rounds[1].kills.objective == (None, "plant") and len(plants) == 1
+    OBJ.name_planters(plants, prompts, {}, None, KF.NAMES)
+    return match.rounds[1].kills.objective[0]
+
+
+def _card(tile: int, who: str, t0: float) -> list:
+    return [[t0 + i, tile, who, 0.6, f"{who}.100T", 806, 1] for i in range(2)]
+
+
+GRID = [[tile, 0.0, 1000.0] for tile in OWNERS if tile != 4]
+
+
+def test_the_weak_prompt_needs_the_same_owner_since_the_first_frame_it_counts():
+    """A grade rearrumada de 10,6 a 9,6 s antes do plant: o aviso, de 12 a 11 s antes, estava na tela 4 quando ela era do
+    GMZ (o card), e ela voltou com o Spiritz. Ninguém. (Os quadros do aviso forte vão só até 9 s antes.)"""
+    seen = _weak(4, 12.0, 11.5, 11.0)
+    back = GRID + [[4, 0.0, T - 10.6], [9, T - 10.1, T - 10.1], [4, T - 9.6, 1000.0]]
+    assert _by_prompt(seen, GRID + [[4, 0.0, 1000.0]], _card(4, "Spiritz", 100.0)) == "Spiritz"
+    assert _by_prompt(seen, back, _card(4, "GMZ", 100.0) + _card(4, "Spiritz", 700.0)) is None
+    assert _by_prompt(seen, back, _card(4, "Spiritz", 100.0) + _card(4, "Spiritz", 700.0)) == "Spiritz"
+
+
+def test_the_weak_prompt_uses_the_owner_of_the_segment_not_of_the_live():
+    """O card do trecho do plant dá o GMZ na tela 4, que na live é do Spiritz: a tela fica sem dono, e o aviso sem nome."""
+    seen = _weak(4, 8.0, 7.5, 7.0)
+    whole = GRID + [[4, 0.0, 1000.0]]
+    assert _by_prompt(seen, whole) == "Spiritz"
+    assert _by_prompt(seen, whole, _card(4, "GMZ", 100.0)) is None
+
+
+@pytest.mark.parametrize("single, name", [(False, "Spiritz"), (True, None)])
+def test_a_single_screen_live_gets_no_name_from_the_grid_clues(single, name):
+    """A mesma leitura decidida como grade e como live de uma tela só (em que a tela mostra um jogador só)."""
+    match = _match()
+    KF.decide([match], [], [_rec({})], prompts=_weak(4, 8.0, 7.5, 7.0), single=single,
+              cards=_card(4, "Spiritz", T - 200.0), presence=[[4, 0.0, 1000.0]])
+    assert match.rounds[1].kills.objective == (name, "plant")
 
 
 # ---- a ordem dos ícones no round (``killfeed._bar_order``) ----
@@ -245,6 +378,74 @@ def test_a_death_of_the_round_on_the_slot_of_another_player_drops_the_order():
     assert KF._bar_order(order, items, [moved]).names == {}
     # duas mortes juntas: o nome do feed pode ser o da outra, e a ordem fica
     assert KF._bar_order(order, items, [moved, _death("Kason", 501.0, at="Atom")]).names
+    # metade das telas da morte no lugar de outro já basta (as mortes de dois jogadores trocados numa parte da grade)
+    mine, other = _death("Atom", 500.0, tiles=(1, 2, 3))[0].slots, _death("Atom", 500.0, at="Hotancold")[0].slots
+    half, less = (SimpleNamespace(t=500.0, slots={**mine, **{k: other[k] for k in ks}}) for ks in ((3, 4), (4,)))
+    assert KF._bar_order(order, items, [(half, {"Atom"})]).names == {}
+    assert KF._bar_order(order, items, [(less, {"Atom"})]).names
     # a morte com dois nomes por perto não diz nada
     bar = KF._bar_order(order, items, [(moved[0], {"Atom", "GMZ"})])
     assert bar.names and bar.deaths == []
+
+
+# ---- a grade rearrumada no meio do mapa (``donocard.segments_now``) ----
+
+def test_the_segment_of_each_screen_around_the_plant():
+    presence = [[0, 0.0, 1000.0], [1, 0.0, 590.0], [9, 591.0, 595.0], [1, 596.0, 1000.0], [2, 0.0, 598.0],
+                [10, 598.5, 599.0], [2, 599.5, 1000.0], [3, 0.0, 500.0]]
+    assert D.segments_now(presence, 597.0, 603.0) == {0: (0.0, 1000.0), 1: (596.0, 1000.0), 10: (598.5, 599.0)}
+    assert D.segments_now(None, 597.0, 603.0) is None and D.segments_now([], 597.0, 603.0) is None
+
+
+def _swapped(who: str, t: float, swap: dict[int, int], tiles=(0, 1, 2, 3, 4)):
+    """A morte de ``who`` com as telas trocadas: a tela k mostra o que era da tela ``swap[k]``."""
+    return SimpleNamespace(t=t, slots={k: ORDER[swap.get(k, k)].index(who) for k in tiles}), {who}
+
+
+def test_players_back_in_another_order_do_not_get_the_old_names():
+    """Do 1º ao 3º round do mapa, uma ordem; aos 380 s a grade é rearrumada e as telas 0 e 1 (Atom e GMZ) voltam trocadas.
+    O plant é aos 600 s."""
+    swap = {0: 1, 1: 0}
+    before = _map_items()                                                       # de 100 a 340 s
+    now = {tile: (380.0, 1000.0) for tile in ORDER}
+    old = KF._bar_order(KF._icon_order(before), before, [], owners=OWNERS)
+    assert old.names[0, 2] == "Spiritz" and old.moved == set()                  # sem os trechos, como antes
+    # nenhuma morte depois da volta: nada mostra que as telas são as mesmas, e nenhum nome
+    bar = KF._bar_order(KF._icon_order(before), before, [], now, OWNERS)
+    assert bar.names == {} and bar.moved == set(ORDER)
+    # o dono de cada tela que não trocou morre no ícone do dono: a tela é a mesma, e a ordem dela vale
+    after = [_swapped(who, 650.0 + 10 * i, swap) for i, who in enumerate(("Atom", "GMZ", "Hotancold", "Kason", "Spiritz"))]
+    items = before + after
+    bar = KF._bar_order(KF._icon_order(items), items, [], now, OWNERS)
+    assert bar.moved == {0, 1}
+    assert {x: w for x, w in bar.names.items() if x[0] in (2, 3, 4) and x[1] != I.OWNER_SLOT} == {
+        x: w for x, w in NAMES_AT.items() if x[0] in (2, 3, 4)}
+    # nas trocadas só fica o que a própria morte dele no trecho mostra; o que mudou de dono (o Spiritz, do 3º ao 4º
+    # ícone da tela 0) não
+    assert all(ORDER[swap[x[0]]][x[1]] == w for x, w in bar.names.items() if x[0] in (0, 1))
+    assert (0, 2) not in bar.names and (1, 3) not in bar.names and bar.names[0, 0] == "Kason"
+    # a mesma tela de volta, sem troca (uma tela cheia no meio do mapa): tudo como antes
+    same = before + [_death(who, 650.0 + 10 * i) for i, who in enumerate(KF.NAMES)]
+    bar = KF._bar_order(KF._icon_order(same), same, [], now, OWNERS)
+    assert {x: w for x, w in bar.names.items() if x[1] != I.OWNER_SLOT} == NAMES_AT and bar.moved == set()
+
+
+def test_a_screen_away_or_changing_at_the_plant_gives_no_name():
+    items = _map_items()
+    now = {tile: (0.0, 1000.0) for tile in ORDER if tile != 2}
+    bar = KF._bar_order(KF._icon_order(items), items, [], now, OWNERS)
+    assert {x: w for x, w in bar.names.items() if x[1] != I.OWNER_SLOT} == {x: w for x, w in NAMES_AT.items() if x[0] != 2}
+
+
+def test_the_deaths_of_the_round_before_the_grid_changed_do_not_count():
+    """No próprio round, antes de a grade mudar, o Atom morreu com as telas em outra ordem: não desmente a de agora, nem
+    diz que ícone é dele."""
+    items = _map_items()
+    order = KF._icon_order(items)
+    moved = _death("Atom", 500.0, at="Kason")
+    after = _death("Hotancold", 580.0)
+    now = {tile: (550.0, 1000.0) for tile in ORDER}
+    assert KF._bar_order(order, items, [moved, after]).names == {}
+    bar = KF._bar_order(order, items + [after], [moved, after], now, OWNERS)
+    assert bar.names[0, 1] == "Hotancold"                                      # confirmado no trecho
+    assert bar.deaths == [({}, "Atom"), ({tile: row.index("Hotancold") for tile, row in ORDER.items()}, "Hotancold")]

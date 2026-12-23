@@ -438,6 +438,15 @@ def segments(presence: list | None) -> dict[int, list[tuple[float, float]]]:
     return {i: [(a, b) for a, b in segs] for i, segs in by.items()}
 
 
+def segments_now(presence: list | None, since: float, until: float) -> dict[int, tuple[float, float]] | None:
+    """Tela -> o trecho dela (``segments``) de ``since`` a ``until``. A tela fora da grade nessa hora, ou que troca de
+    trecho entre os dois, não entra. None sem a presença (leituras de antes da 0.17.15)."""
+    if not presence:
+        return None
+    by = {i: [(a, b) for a, b in segs if a <= until and b >= since] for i, segs in segments(presence).items()}
+    return {i: segs[0] for i, segs in by.items() if len(segs) == 1}
+
+
 def _rearranged(rows: list[tuple[int, float, float]], start: float, gone: float, back: float) -> bool:
     """A grade foi rearrumada enquanto a tela sumiu (de ``gone`` a ``back``; o trecho dela vinha de
     ``start``): apareceu no sumiço, ou junto com a volta, uma tela que não foi vista nenhuma vez junto

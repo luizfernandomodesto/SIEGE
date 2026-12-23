@@ -33,7 +33,8 @@ e M80 06/09 round 2 (plant deles):
    ganho, só uma tela com o aviso e nunca quem morreu no round.
 7. O plant nosso que ainda ficou "?" (``name_planters``, da 0.17.53): o quadradinho no ícone do mesmo jogador
    em 2 telas ou mais (qual ícone é de quem, pela ordem dos ícones do mapa), ou o aviso "(F) DEFUSE" fraco numa
-   tela só. Duas pistas que discordam: continua "?".
+   tela só. Duas pistas que discordam: continua "?". As duas juntas, com o aviso forte, trocam o nome que saiu da
+   barra de cima.
 
 O que foi visto vai para ``leituras.json.gz`` (``"kills"``): em ``"objetivo"``, para cada
 plant, as posições dos quadradinhos em cada tela, 3 s antes e 3 s depois; em ``"desarme"``,
@@ -191,7 +192,7 @@ PROMPT_BEFORE_S = 9.0                  # quadros olhados antes do plant...
 PROMPT_AFTER_S = 0.5                   # ... e depois (a tela de quem plantou pode estar atrasada)
 PROMPT_MIN_FRAMES = 2                  # quadros com o aviso numa tela (nos trechos: 5, 9 e 15)
 END_PROMPT_GAP_S = 2.0                 # plant junto com o fim do round: o aviso vai até perto do banner
-# O plant nosso que ficou "?" (``name_planters``):
+# O plant nosso que ficou "?", e o nome dado que as duas pistas juntas desmentem (``name_planters``):
 # - o aviso fraco: qualquer nota gravada (``plantprompt.KEEP``), nos WEAK_PROMPT_S antes do plant (plantar leva 7 s;
 #   mais cedo que isso ele aparece também na tela de quem só passou pelo lugar: Scarz 5/27 Clubhouse round 3, 25 s)
 WEAK_PROMPT_S = 12.0
@@ -1029,7 +1030,7 @@ def defuse_prompt_seen(prompts: list | None, lo: float, hi: float) -> bool:
 
 def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, ...],
            devices: list | None = None, slots: list | None = None, prompts: list | None = None,
-           cards: list | None = None, presence: list | None = None, unnamed: list | None = None) -> dict[int, str]:
+           cards: list | None = None, presence: list | None = None, plants: list | None = None) -> dict[int, str]:
     """Põe ``ev.kills.objective`` = (jogador ou None, PLANT/DEFUSE) nos rounds com os kills lidos:
     o plant nosso (jogador None se não deu para saber quem) ou a desativação nossa; () se nenhum.
     ``devices``: os quadros com o aparelho de desativar (``ObjectiveTracker.devices``; None nas
@@ -1046,7 +1047,7 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
     (``donocard.segment_owners``): o trecho que contradiz o dono da live deixa a tela sem dono
     nele, e a tela sem dono ganha o dos cards; cada round usa os donos da hora do plant (ou do fim
     do round, na desativação), com o motivo em ``objective_note`` quando isso muda o nome.
-    ``unnamed``: lista que ganha os plants nossos que ficaram "?" (``Unnamed``), para ``name_planters``.
+    ``plants``: lista que ganha os plants nossos vistos na barra (``OurPlant``), para ``name_planters``.
     Devolve o dono de cada tela na live.
 
     O plant do round é o primeiro plant nosso (``ours``) da janela depois da escolha de operador e
@@ -1132,14 +1133,15 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
                 _checked(rk, rec["t"], owners, table,
                          lambda now: _plant_by(rec, now, gone, dead, names, own, prompts, twice),
                          rec["t"] - max(LOOK_S, PROMPT_BEFORE_S), rec["t"] + max(LOOK_S, PROMPT_AFTER_S))
-            if unnamed is not None and rk.objective[0] is None:
+            if plants is not None:
                 now = owners
                 if table is not None:
                     from .donocard import owners_at
 
-                    now = owners_at(rec["t"], owners, table, rec["t"] - max(LOOK_S, PROMPT_BEFORE_S),
+                    # (o aviso fraco vale desde WEAK_PROMPT_S antes: o dono tem que ser o mesmo desde aí)
+                    now = owners_at(rec["t"], owners, table, rec["t"] - max(LOOK_S, WEAK_PROMPT_S),
                                     rec["t"] + max(LOOK_S, PROMPT_AFTER_S))
-                unnamed.append(Unnamed(ev, rec, now, gone, dead))
+                plants.append(OurPlant(ev, rec, now, gone, dead))
         elif icon == OUR_PLANT:
             rk.objective = (None, PLANT)
             if ev.result == "W" and prompts:
@@ -1171,9 +1173,10 @@ def _plant_by(rec: dict, owners: dict[int, str], gone: set[str], dead: set[str],
 
 
 @dataclass
-class Unnamed:
-    """Um plant nosso que ``decide`` deixou "?": o round, o registro dele, o dono de cada tela na hora, quem já tinha
-    morrido ``DEAD_BEFORE_S`` antes e quem tinha morrido até ele."""
+class OurPlant:
+    """Um plant nosso visto na barra (``decide``): o round, o registro dele, o dono de cada tela nos quadros que decidem
+    (de ``WEAK_PROMPT_S`` antes até ``LOOK_S`` depois), quem já tinha morrido ``DEAD_BEFORE_S`` antes e quem tinha
+    morrido até ele."""
     ev: object
     rec: dict
     owners: dict[int, str]
@@ -1185,9 +1188,11 @@ class Unnamed:
 class BarOrder:
     """De quem é cada ícone nosso da barra de cima num round (``killfeed._bar_order``): ``names`` = {(tela, lugar):
     jogador} pela ordem do mapa (vazio se as mortes do round a desmentem), e ``deaths`` = [({tela: lugar}, jogador)]
-    das mortes nossas do round com um nome só."""
+    das mortes nossas do round com um nome só. ``moved``: as telas que podem ter trocado de jogador no meio do mapa (a
+    grade foi rearrumada e nada no trecho do plant mostra que é a mesma)."""
     names: dict[tuple[int, int], str] = field(default_factory=dict)
     deaths: list[tuple[dict[int, int], str]] = field(default_factory=list)
+    moved: set[int] = field(default_factory=set)
 
 
 def badge_slots(rec: dict, geometry: list | None) -> dict[int, int]:
@@ -1235,9 +1240,10 @@ def _slot_names(tile: int, slot: int, owners: dict[int, str], deaths, names: tup
     return can
 
 
-def name_planter(un: Unnamed, prompts: list | None, bar: BarOrder, geometry: list | None,
-                 names: tuple[str, ...]) -> tuple[str, str] | None:
-    """Quem fez o plant nosso que ``decide`` deixou "?", e de onde veio o nome; None se ele continua "?".
+def name_planter(plant: OurPlant, prompts: list | None, bar: BarOrder, geometry: list | None,
+                 names: tuple[str, ...]) -> tuple[str, str, bool] | None:
+    """Quem fez o plant nosso pelas pistas que ``decide`` não usa, de onde veio o nome, e se as duas pistas juntas dão
+    esse nome (aí ele vale mais que o da barra de cima); None se elas não dizem quem foi.
 
     Duas pistas (medidas em 22/12 nos 222 plants nossos das 126 lives de treino, também nos que já tinham nome):
 
@@ -1248,14 +1254,21 @@ def name_planter(un: Unnamed, prompts: list | None, bar: BarOrder, geometry: lis
       nenhuma: o dono da tela, ou o nome da ordem dos ícones do mapa (``BarOrder.names``), se as mortes do round na
       tela deixam (``_slot_names``). 5F 2/8 Chalet round 8: o Hotancold (analista), nas telas do GMZ e do Spiritz.
 
-    Juntas: 157 certos e nenhum errado contra o gabarito e o analista. Se uma pista contradiz a outra (o aviso na
-    tela de um e o quadradinho no ícone de outro, ou num ícone que não pode ser dele), ninguém: continua "?"."""
-    t = un.rec["t"]
-    slots = badge_slots(un.rec, geometry)
-    can = {tile: _slot_names(tile, slot, un.owners, bar.deaths, names) for tile, slot in slots.items()}
+    Somadas: 157 certos e nenhum errado contra o gabarito e o analista. Se uma pista contradiz a outra (o aviso na
+    tela de um e o quadradinho no ícone de outro, ou num ícone que não pode ser dele), ninguém: continua "?".
+
+    As duas juntas: o aviso forte (``prompt_planter``) só na tela dele e o quadradinho no ícone dele em
+    ``BADGE_MIN_TILES`` ou mais das outras telas. Uma não depende da outra (de quem é a tela, e a ordem dos ícones nas
+    outras). Dos 32 plants de treino assim, 28 têm o autor no gabarito, sempre esse nome; nos outros 4 só um saía com
+    outro nome: C9 29/5 Chalet round 2, o Kason por 1 quadro da tela dele (3,0, 2 s antes). A do Atom mostrou o aviso em
+    14 quadros, de 9 a 0,5 s antes (nota até 134), e o quadradinho estava no ícone dele nas telas dele, do GMZ e do
+    Spiritz (sem gabarito; o analista ainda não confirmou)."""
+    t = plant.rec["t"]
+    slots = badge_slots(plant.rec, geometry)
+    can = {tile: _slot_names(tile, slot, plant.owners, bar.deaths, names) for tile, slot in slots.items()}
     voted: dict[int, str] = {}
     for tile, slot in slots.items():
-        who = un.owners.get(tile) if slot == OWNER_SLOT else bar.names.get((tile, slot))
+        who = plant.owners.get(tile) if slot == OWNER_SLOT and tile not in bar.moved else bar.names.get((tile, slot))
         if who is not None and who in can[tile]:
             voted[tile] = who
     seen: dict[int, set] = {}
@@ -1264,33 +1277,44 @@ def name_planter(un: Unnamed, prompts: list | None, bar: BarOrder, geometry: lis
             seen.setdefault(int(tile), set()).add(tf)
     if len(seen) == 1:
         (tile, frames), = seen.items()
-        who = _prompt_owner(tile, un.owners, un.dead, names) if len(frames) >= WEAK_PROMPT_FRAMES else None
+        who = _prompt_owner(tile, plant.owners, plant.dead, names) if len(frames) >= WEAK_PROMPT_FRAMES else None
         if who is not None:
             if set(voted.values()) - {who} or any(who not in c for c in can.values()):
                 return None
-            return who, f'pelo aviso "(F) DEFUSE" fraco, só na tela dele (tela {tile})'
+            others = sum(1 for k in voted if plant.owners.get(k) != who)
+            if others >= BADGE_MIN_TILES and prompt_planter(t, prompts, plant.owners, plant.dead, names) == who:
+                return who, (f'pelo aviso "(F) DEFUSE" só na tela dele (tela {tile}) e pelo quadradinho no ícone dele em '
+                             f"outras {others} telas"), True
+            return who, f'pelo aviso "(F) DEFUSE" fraco, só na tela dele (tela {tile})', False
     if len(voted) < BADGE_MIN_TILES or len(set(voted.values())) != 1:
         return None
     who = next(iter(voted.values()))
-    if who in un.gone or any(len(frames) >= PROMPT_MIN_FRAMES and un.owners.get(tile, who) != who
-                             for tile, frames in seen.items()):
+    if who in plant.gone or any(len(frames) >= PROMPT_MIN_FRAMES and plant.owners.get(tile, who) != who
+                                for tile, frames in seen.items()):
         return None
-    return who, f"pelo quadradinho no ícone dele na barra de cima ({len(voted)} telas)"
+    return who, f"pelo quadradinho no ícone dele na barra de cima ({len(voted)} telas)", False
 
 
-def name_planters(unnamed: list[Unnamed], prompts: list | None, bars: dict[int, BarOrder], geometry: list | None,
+def name_planters(plants: list[OurPlant], prompts: list | None, bars: dict[int, BarOrder], geometry: list | None,
                   names: tuple[str, ...]) -> None:
-    """Põe o nome nos plants nossos que ``decide`` deixou "?" (``name_planter``), com o motivo em ``objective_note``.
-    Nunca troca um nome dado. ``bars``: a barra de cada round (``id(ev)``; sem ela, só o aviso)."""
-    for un in unnamed:
-        rk = un.ev.kills
-        if rk.objective != (None, PLANT):
+    """Põe o nome nos plants nossos que ``decide`` deixou "?" (``name_planter``), com o motivo em ``objective_note``. O
+    nome dado só é trocado pelas duas pistas juntas. ``bars``: a barra de cada round (``id(ev)``; sem ela, só o
+    aviso)."""
+    for plant in plants:
+        rk = plant.ev.kills
+        if not rk.objective or rk.objective[1] != PLANT:
             continue
-        found = name_planter(un, prompts, bars.get(id(un.ev), BarOrder()), geometry, names)
-        if found is not None:
-            who, note = found
-            rk.objective = (who, PLANT)
-            rk.objective_note = f"{rk.objective_note}; {note}" if rk.objective_note else note
+        found = name_planter(plant, prompts, bars.get(id(plant.ev), BarOrder()), geometry, names)
+        if found is None:
+            continue
+        who, note, sure = found
+        before = rk.objective[0]
+        if before == who or (before is not None and not sure):
+            continue
+        if before is not None:
+            note += f"; sem isso saía {before}"
+        rk.objective = (who, PLANT)
+        rk.objective_note = f"{rk.objective_note}; {note}" if rk.objective_note else note
 
 
 def _checked(rk, t: float, owners: dict[int, str], table: list[dict], decide_with, since: float,
