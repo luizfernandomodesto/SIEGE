@@ -239,9 +239,9 @@ def _people(sheet: Sheet, line: int) -> tuple[dict[str, int], list[str]] | None:
 
 def _planter(sheet: Sheet, line: int) -> str:
     """Quem plantou, pela planilha: o do Objetivo no ataque ("" = ninguém marcado, ou dois), e eles na defesa."""
-    side = _plain(O._text(sheet.get(line, "side")))
+    side = O.side_of(sheet.get(line, "side"))
     done = [who for who in PLAYERS if O._ticked(sheet.get(line, f"obj:{who}"))]
-    return THEIRS if side == "defesa" else done[0] if len(done) == 1 and side == "ataque" else ""
+    return THEIRS if side == "Defesa" else done[0] if len(done) == 1 and side == "Ataque" else ""
 
 
 def _want(sheet: Sheet, m: MapIn, r: RoundOut) -> Want | str:

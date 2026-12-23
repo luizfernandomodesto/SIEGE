@@ -9,15 +9,15 @@ import csv
 from dataclasses import replace
 
 import pytest
-from test_oficial import WLS, block, link, map_out, reply, who
+from test_oficial import WLS, block, link, map_out, reply, translated, who
 from test_oficial_envio import FakeScript, half_done, sending, shopify
 from test_oficial_rede import Google, needs_node
 
 from r6rounds import oficial_envio as E
 from r6rounds import oficial_relogio as C
 from r6rounds.momentos import Moment
-from r6rounds.oficial import CLOCK_NEVER, CLOCK_NOT_YET, PLAYERS, Sheet
-from r6rounds.oficial_rede import UPDATE_CLOCK, UPDATE_PICKS, UPDATE_PICKS_AND_CLOCK
+from r6rounds.oficial import CLOCK_NEVER, CLOCK_NOT_YET, PLAYERS, SIDES, Sheet
+from r6rounds.oficial_rede import UPDATE_CLOCK, UPDATE_PICKS, UPDATE_PICKS_AND_CLOCK, UPDATE_TITLES
 
 BOMB = "(Border) Armory"
 
@@ -293,11 +293,33 @@ def test_with_the_tab_in_another_order_the_new_rounds_go_to_the_end(ready):
     s = sent(ready)                                            # (nada de novo: só o que já tem lugar)
     assert not s.warnings and not s.clashes and all(sorted(rows_of(ready, n)) == sorted(ROUND) for n in range(1, 7))
     s = sent(ready, bank())
-    assert s.warnings == [E.CLOCK_UNSORTED] and rows_of(ready, 4, "Bank") == ROUND
+    assert s.warnings == [E.CLOCK_UNSORTED.format("Dados das Taticas")] and rows_of(ready, 4, "Bank") == ROUND
     assert [r[2:4] for r in ready.clock[-5:]] == [["Bank", 4]] * 5 and not s.clashes
 
 
 # ------------------------------------------------------------------ o que espera
+
+def test_with_the_names_in_english(ready):
+    """A oficial traduzida (Player, Objective, Attack e Defense) e com o nome novo da aba: as mesmas horas, com o Side de lá."""
+    for start in (2, 14):
+        for n in range(12):
+            ready.put(start + n, "Side", list(SIDES)[n > 5])               # (a aba velha)
+    english = FakeScript()
+    english.data = translated(ready.data, "Round Data")
+    assert {r[4] for r in reserved(ready).clock} == set(SIDES) and {r[4] for r in reserved(english).clock} == set(SIDES.values())
+    new = live("Lair", team="SHOPIFY", video="c", date="2027-03-03")
+    for script in (ready, english):
+        s = sent(script, live(), new)
+        assert (s.error, s.notices, s.warnings, s.clashes) == ("", [], [], []) and s.tab_name == script.data["aba"]
+    assert english.clock == [[*r[:4], SIDES[r[4]], *r[5:]] for r in ready.clock] and rows_of(english, 9) == DEFENSE
+    # a linha com o lado na língua antiga acompanha a "Round Data" quando o round é mexido, e a ordem trocada cita o nome dela
+    row = next(r for r in english.clock if r[2:4] == ["Border", 1] and r[8] == "Plant")
+    row[4], row[9] = "Ataque", "?"
+    english.clock.sort(key=lambda r: (r[7], r[8]))
+    s = sent(english, live(), live("Villa", team="SHOPIFY", video="d", date="2027-03-02"))
+    assert (row in english.clock, {r[4] for r in english.clock}) == (False, set(SIDES.values()))
+    assert s.warnings == [E.CLOCK_UNSORTED.format("Round Data")]
+
 
 def test_rounds_he_did_not_fill_yet_wait(sheet):
     """Kills "?", linha "Not Played" e mapa sem a confirmação: a hora vai no envio de depois de ele resolver."""
@@ -616,7 +638,7 @@ def in_google(script, *, clock=True, notes=None):
     """A planilha do ``FakeScript`` na de mentira do ``oficial_falso.js``, com a aba como o Google a guarda."""
     from test_oficial_relogio_script import clock_tab
 
-    data = {"nome": "Dados das Taticas", "linhas": [list(script.data["cabecalho"]), *(list(r) for r in script.rows)]}
+    data = {"nome": script.data["aba"], "linhas": [list(script.data["cabecalho"]), *(list(r) for r in script.rows)]}
     tabs = clock_tab(script.clock, notes=notes)["abas"][-1:] if clock else []
     return Google({"fuso": "America/Sao_Paulo", "abas": [{"nome": "Outra", "linhas": [["x"]]}, data, *tabs]})
 
@@ -634,6 +656,35 @@ def test_with_the_real_script_the_tab_is_born_once(sheet):
     before = google.sheet
     s = sent(google, live(), live("Kafe", team="SHOPIFY", video="b"))
     assert google.sheet == before and [m.clock_new for m in s.maps] == [0, 0] and not s.clashes
+
+
+@needs_node
+def test_with_the_real_script_and_the_names_in_english(ready):
+    """A aba "Round Data", com Player, Objective e Attack: o mapa novo vai inteiro, a correção que ele marca também, e as horas
+    ficam com o Side dela. Com o código de antes, que não conhece os títulos, nada é gravado e a janela diz o que fazer."""
+    from test_oficial_rede import script_before_the_picks
+    from test_oficial_relogio_script import written
+
+    filled(ready, 2, Nome="Kason", Side="Attack")
+    names = translated(ready.data)["cabecalho"]
+    ready.data = dict(ready.data, cabecalho=names)
+    new = live("Lair", team="SHOPIFY", video="c", date="2027-03-03", changes={2: {"obj": who("GMZ")}})
+    old = in_google(ready)
+    old.code = script_before_the_picks(old.code)
+    s = sent(old, live(), new)
+    assert s.error == UPDATE_TITLES and not s.filled and s.maps[1].clock_new == 0 and not old.touched
+    ready.data["aba"] = "Round Data"
+    google = in_google(ready)
+    s = sent(google, live(), new)
+    assert (s.error, s.notices, s.warnings, s.tab_name) == ("", [], [], "Round Data")
+    assert [c.what for _, c in s.clashes] == ["Primeiro duelo"] and [m.clock_new for m in s.maps] == [60, 60]
+    s.replace(s.clashes)
+    assert not s.clashes and s.replaced == 1 and not s.error
+    sent(ready, live(), new)
+    lines = written(google)
+    assert lines == ready.clock and {r[4] for r in lines} == {"Attack", "Defense"}
+    s = sent(google, live(), new)
+    assert not s.clashes and not s.filled and [m.clock_new for m in s.maps] == [0, 0]
 
 
 @needs_node

@@ -28,7 +28,7 @@ from tkinter import font as tkfont
 
 from . import oficial_rede, theme
 from .homepage import Home
-from .oficial import MARKED, PICKS_SCRIPT, TAB, Sheet, SheetProblem
+from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem
 from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
 from .oficial_rede import OficialError
 from .oficial_relogio import NONE as NO_CLOCK
@@ -182,7 +182,7 @@ def headline(s: Sending) -> str:
         if not s.maps:
             return "Não há nenhum mapa para enviar."
         parts.append("Nada a preencher." if check else "Tudo o que o programa leu já está na "
-                     + (f'aba "{TAB}".' if clock else "planilha."))
+                     + (f'aba "{s.tab_name}".' if clock else "planilha."))
     parts += clock
     if check:
         asked = ' com "?"' if any(m.asked for m in s.maps) else ""
@@ -579,7 +579,7 @@ class SetupWindow(_Window):
                     clock = ClockTab.from_reply(oficial_rede.Oficial(url, key).read_clock())
                 except (OficialError, SheetProblem) as exc:
                     clock = exc
-            return sheet.filled_rounds, sheet.next_free(), home, sheet.script, clock
+            return sheet, home, clock
 
         self.panel.run(work, lambda value, problem: self._tested(value, problem, (url, key, link)))
 
@@ -597,15 +597,19 @@ class SetupWindow(_Window):
         if problem:
             self._say(f"Não deu certo: {problem}", "Err.TLabel")
             return
-        rounds, free, home, script, clock = value
+        sheet, home, clock = value
+        rounds, free = sheet.filled_rounds, sheet.next_free()
         place = (f"o próximo mapa novo entra na linha {free}" if free else
                  "não há mais linha livre para mapa novo (crie mais no fim da aba)")
         text = f"Ligado! A planilha tem {count(rounds, 'round preenchido', 'rounds preenchidos')}, e {place}. "
-        if isinstance(home, Exception):
+        if sheet.needs_new_script:
+            self._say(f"{text}O \"{SEND_TEXT}\" ainda não funciona: os títulos da planilha agora são em inglês, e o código que "
+                      f"está no Google é de antes disso. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
+        elif isinstance(home, Exception):
             if getattr(home, "code", "") == "versao":
                 home = f"o código que está no Google é de antes dele. Aqui mesmo, {oficial_rede.UPDATE_STEPS}"
             self._say(f"{text}O botão \"{SEND_TEXT}\" já funciona. O \"{HOME_TEXT}\" ainda não: {home}.", "Err.TLabel")
-        elif script < PICKS_SCRIPT:
+        elif sheet.script < PICKS_SCRIPT:
             self._say(f"{text}Os botões já funcionam, mas os personagens (Atom OP a Kas OP) e os horários das kills ainda "
                       f"não vão: o código que está no Google é de antes deles. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.",
                       "Err.TLabel")

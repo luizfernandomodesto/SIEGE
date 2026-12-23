@@ -802,7 +802,7 @@ def test_each_answer_file_is_recognized_by_its_titles(tmp_path):
 def test_the_tab_of_the_times_is_never_an_answer_key(tmp_path):
     """A aba "Kill Timings" da planilha oficial tem Date, Team, Map, Round, Side, W/L e Bomb em cada linha, uma por kill:
     com ela na planilha, os gabaritos de W/L, bans, kills, placar e bomb são exatamente os de antes."""
-    from test_oficial import HEADER, block
+    from test_oficial import HEADER, block, translated
 
     from r6rounds import answers
     from r6rounds.oficial_relogio import HEADER as CLOCK
@@ -831,6 +831,12 @@ def test_the_tab_of_the_times_is_never_an_answer_key(tmp_path):
         _ban_sheet(file, bans, tabs=[tab(name, rows), tab("Dados das Taticas", data)])
         assert repr(answers.read_answer_file(file)).replace(file.name, "antes.xlsx") == repr(want)
         assert len(answers.read_tables(file)) == 3 and len(answers.answer_tables(file)) == 2
+    # a aba com os nomes em inglês (23/12) é o mesmo gabarito
+    english = translated({"cabecalho": data[0], "linhas": data[1:]})
+    rows = [english["cabecalho"], *english["linhas"]]
+    assert "Player" in rows[0] and rows[1][rows[0].index("Side")] == "Attack"
+    _ban_sheet(tmp_path / "inglês.xlsx", bans, tabs=[tab("Round Data", rows), tab(TAB, clock)])
+    assert repr(answers.read_answer_file(tmp_path / "inglês.xlsx")).replace("inglês.xlsx", "antes.xlsx") == repr(want)
 
 
 def test_ban_answer_key_in_the_analyst_layout(tmp_path):

@@ -49,7 +49,7 @@ CLOCK_HEADER = ("quando", "mapa", "round", "jogador", "evento", "relógio", "pó
 CLOCK_LINES = 1500           # linhas da aba dos horários por gravação: as novas, as que mudam e as de antes delas
 WRITTEN = "gravado"
 NO_REPLY = "sem resposta do Google: pode ter sido gravado"
-CLOCK_UNSORTED = (f'a aba "{oficial_relogio.TAB}" não está na ordem da "{oficial.TAB}": os rounds novos foram para o fim dela')
+CLOCK_UNSORTED = f'a aba "{oficial_relogio.TAB}" não está na ordem da "{{}}": os rounds novos foram para o fim dela'
 TRIES = 3                    # leituras de novo seguidas, sem nada gravado entre elas
 PAUSE_S = 3.0                # espera antes de ler de novo (outra gravação em andamento, resposta perdida)
 # Recusas em que nada foi gravado e que outra leitura resolve: a planilha não está mais como foi lida
@@ -393,6 +393,11 @@ class Sending:
         return c.pick in self._arrived
 
     @property
+    def tab_name(self) -> str:
+        """O nome da aba que recebe o envio, como está na planilha."""
+        return getattr(self._sheet, "tab", oficial.TAB)
+
+    @property
     def has_picks(self) -> bool:
         """O programa procurou os personagens em algum mapa deste envio? (a pasta de uma versão antiga não os tem)"""
         return any(oficial.reads_picks(s.item.out.rounds) for s in self.maps if not s.outside)
@@ -403,7 +408,7 @@ class Sending:
             return
         missing = ", ".join(sheet.missing_picks)
         self.no_picks = ("" if not missing else UPDATE_PICKS if sheet.script < PICKS_SCRIPT else
-                         f'os personagens de {missing} não foram: não achei a coluna na aba "{oficial.TAB}", ou há duas com '
+                         f'os personagens de {missing} não foram: não achei a coluna na aba "{sheet.tab}", ou há duas com '
                          f"o mesmo título")
 
     def _count_on(self, plans) -> None:
@@ -884,7 +889,7 @@ class Sending:
             fails = 0
             self._clock_written(batch)
             if plan.unsorted and batch.new:
-                self._warn(CLOCK_UNSORTED)
+                self._warn(CLOCK_UNSORTED.format(self.tab_name))
             if not rest:
                 return                                         # (foi tudo: não precisa ler de novo)
 

@@ -32,7 +32,11 @@ from pathlib import Path
 from .answers import (KILL_PLAYERS, AnswerKey, _parse_date, _plain, _same_team, _squad, _unnamed, canonical_map,
                       opening_value, opponent_score, video_opponents)
 
-TAB = "Dados das Taticas"
+TAB = "Dados das Taticas"     # (ou o nome novo: vale o da aba que o script achou, ``Sheet.tab``)
+# A oficial foi traduzida em 23/12: "Nome" virou "Player", "Objetivo" virou "Objective" e o Side é "Attack" ou "Defense". Vale a
+# aba dos dois jeitos. O programa continua dizendo "Ataque" e "Defesa", e escreve na língua da aba (``Sheet.side``)
+SIDES = {"Ataque": "Attack", "Defesa": "Defense"}
+_SIDES = {_plain(name): ours for ours, theirs in SIDES.items() for name in (ours, theirs)}
 BLOCK = 12                   # linhas (rounds) por mapa
 CHOOSE = "ele ainda não escolheu"       # o mapa que espera só por isso, sem nenhuma dúvida
 PLAYERS = tuple(KILL_PLAYERS)          # Atom, GMZ, Hotancold, Spiritz, Kason
@@ -55,7 +59,8 @@ SHOWN_TEXT = 60              # o texto de uma célula, cortado, na tabela das so
 
 # Títulos das colunas (só letras e números, minúsculas) -> campo. Os mesmos que o script deixa gravar.
 _TITLES = {"teamname": "team", "roundurl": "url", "roundnumber": "round", "tier": "tier", "map": "map",
-           "bomb": "bomb", "side": "side", "worl": "result", "date": "date", "opkoropd": "op_kind", "nome": "op_name"}
+           "bomb": "bomb", "side": "side", "worl": "result", "date": "date", "opkoropd": "op_kind", "nome": "op_name",
+           "player": "op_name"}
 for _who in PLAYERS:
     _TITLES[f"{_who.lower()}kills"] = f"kills:{_who}"
     _TITLES[f"{_who.lower()}died"] = f"died:{_who}"
@@ -70,8 +75,8 @@ PICKS_SCRIPT = 3             # a versão do código do Google que grava nelas
 WRITABLE = frozenset((*FIELDS, *PICKS)) - {"round"}
 _NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "map": "Map",
           "bomb": "Bomb", "side": "Side", "result": "W OR L", "date": "Date", "op_kind": "OPK OR OPD",
-          "op_name": "Nome", "kills": "Kills", "died": "Died", "obj": "Objetivo"}
-# Colunas de fórmula ("Ban 1 Nosso", "Atom 1vX") e as dos personagens ("Gomez OP"): sozinhas, não contam como linha
+          "op_name": "Player", "kills": "Kills", "died": "Died", "obj": "Objective"}
+# Colunas de fórmula ("Ban 1 Nosso", "Ban 1 100T", "Atom 1vX") e as dos personagens ("Gomez OP"): sozinhas, não contam como linha
 # preenchida nem como round jogado
 _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spiritz|kas|kason)op")
 # "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos. E "um
@@ -405,6 +410,11 @@ def _letter(value) -> str:
     return {"w": "W", "win": "W", "won": "W", "l": "L", "loss": "L", "lost": "L"}.get(key, "")
 
 
+def side_of(value) -> str:
+    """O lado da célula, numa língua ou na outra, como o programa diz: "Ataque", "Defesa" ou "" para o resto."""
+    return _SIDES.get(_plain(_text(value)), "")
+
+
 def _day(value) -> dt.date | None:
     if isinstance(value, bool) or value is None:
         return None
@@ -516,7 +526,8 @@ class Sheet:
     ours: frozenset = frozenset()
 
     def __init__(self, header: list, rows: list[list], first: int = 2, max_row: int | None = None, formulas=(),
-                 script: int = PICKS_SCRIPT):
+                 script: int = PICKS_SCRIPT, tab: str = TAB):
+        self.tab = tab
         self.header = ["" if h is None else str(h) for h in header]
         self.script = script                     # a versão do código colado no Google: o de antes recusa os personagens
         self.first = first
@@ -526,6 +537,11 @@ class Sheet:
         self._ignored = {i for i, h in enumerate(self.header) if _FORMULA_RE.fullmatch(_plain(h))}
         self._ignored.add(self.columns["round"] - 1)
         self._known = {c - 1 for name, c in self.columns.items() if not name.startswith("kills:")}
+        # (com as duas línguas na coluna, ou nenhuma, é a nova: a lista da oficial só aceita ela)
+        side = self.columns["side"] - 1
+        seen = {_plain(_text(row[side])) for row in rows if side < len(row)}
+        old, new = ({_plain(name) for name in names} & seen for names in (SIDES, SIDES.values()))
+        self._sides = {} if old and not new else SIDES
         self._filled = [self._row_filled(row) for row in rows]
         self._starts = self._find_starts()
         self._blocks: dict[int, Block] = {}
@@ -546,7 +562,16 @@ class Sheet:
             raise SheetProblem("essa planilha é uma cópia que se atualiza sozinha (a linha 1 vem de uma fórmula): "
                                "use o link da planilha oficial")
         return cls(header, rows, int(reply.get("primeira") or 2), int(reply.get("maximo") or 0) or None, formulas,
-                   int(reply.get("versao") or 0))
+                   int(reply.get("versao") or 0), _text(reply.get("aba")) or TAB)
+
+    @property
+    def needs_new_script(self) -> bool:
+        """Os títulos são os em inglês, e o código colado no Google é de antes deles: recusa o pedido com uma dessas colunas."""
+        return self.script < PICKS_SCRIPT and any(re.fullmatch("player|.*objective", _plain(t)) for t in self.header)
+
+    def side(self, ours: str) -> str:
+        """O lado ("Ataque", "Defesa" ou "") na língua dos que já estão na aba."""
+        return self._sides.get(ours, ours)
 
     def _find_columns(self) -> dict[str, int]:
         found: dict[str, int] = {}
@@ -558,11 +583,11 @@ class Sheet:
             elif name:
                 found[name] = i
         if twice:
-            raise SheetProblem(f'a aba "{TAB}" tem duas colunas com o título {", ".join(twice)}: '
+            raise SheetProblem(f'a aba "{self.tab}" tem duas colunas com o título {", ".join(twice)}: '
                                f"não sei em qual gravar")
         missing = [_field_title(f) for f in FIELDS if f not in found]
         if missing:
-            raise SheetProblem(f'não achei na aba "{TAB}" {"a coluna" if len(missing) == 1 else "as colunas"} '
+            raise SheetProblem(f'não achei na aba "{self.tab}" {"a coluna" if len(missing) == 1 else "as colunas"} '
                                f'{", ".join(missing)}: o título mudou?')
         if self.script >= PICKS_SCRIPT:
             picks = [_PICK_TITLES.get(_plain(title)) for title in self.header]
@@ -1005,8 +1030,8 @@ class _Planner:
         duels = 0
         for r in out.rounds:
             row = block.start + r.round - 1
-            side = _plain(_text(self.sheet.get(row, "side")))
-            if r.side and side in ("ataque", "defesa") and side != _plain(r.side):
+            side = side_of(self.sheet.get(row, "side"))
+            if r.side and side and side != r.side:
                 sides.append(r.round)
             duel = opening_value(_text(self.sheet.get(row, "op_name")), _text(self.sheet.get(row, "op_kind")))
             if r.op and duel:
@@ -1167,7 +1192,7 @@ class _Planner:
         if self.sheet.last_row < self.sheet.max_row:
             return ("não achei um bloco livre nas linhas lidas da planilha: envie de novo depois de gravar os outros "
                     "mapas")
-        return (f'não há mais linhas livres na aba "{TAB}": crie mais linhas no fim dela, com o Round Number de 1 a '
+        return (f'não há mais linhas livres na aba "{self.sheet.tab}": crie mais linhas no fim dela, com o Round Number de 1 a '
                 f"12, e envie de novo")
 
 
@@ -1307,7 +1332,7 @@ class _Writer:
 
     def _round(self, row: int, r: RoundOut) -> None:
         with_kills = self._with_kills(row, r)    # (antes de o programa preencher)
-        self._simple(row, r, "side", "Lado", r.side)
+        self._simple(row, r, "side", "Lado", self.sheet.side(r.side))
         self._simple(row, r, "result", "W/L", r.result, mark=not with_kills)
         if not r.in_video:
             return                               # jogado antes da gravação: só o W/L e o lado, que vêm do placar
@@ -1327,9 +1352,14 @@ class _Writer:
                                 + (f'; pus "?" nas kills{read}: confira no vídeo' if marked else ""))
 
     def _simple(self, row: int, r: RoundOut, name: str, what: str, ours: str, mark: bool = False) -> None:
-        """W/L, lado e bomb: vazio (ou "?") preenche; diferente, sem contar maiúsculas, é sobreposição. ``mark``: na
-        dúvida, põe "?" na célula vazia."""
+        """W/L, lado e bomb: vazio (ou "?") preenche; diferente, sem contar maiúsculas nem a língua do lado, é sobreposição.
+        ``mark``: na dúvida, põe "?" na célula vazia."""
         value = self.sheet.get(row, name)
+        meaning = {"result": _letter, "side": side_of}.get(name)
+
+        def same(x) -> str:
+            return meaning and meaning(x) or _plain(_text(x))
+
         if not ours:
             if not _has(value):
                 unsure = mark and name in r.unsure
@@ -1339,7 +1369,7 @@ class _Writer:
             return
         if not _has(value) or _asked(value):
             self._fill(row, name, ours)
-        elif (_letter(value) or _plain(_text(value))) != (ours if name == "result" else _plain(ours)):
+        elif same(value) != same(ours):
             self._clash(r, what, _text(value), ours, [self._cell(row, name, ours)])
 
     def _picks(self, row: int, r: RoundOut) -> None:
@@ -1575,7 +1605,8 @@ class _Writer:
         que a troca apaga: o personagem, a Bomb..."""
         if not r.in_video and _plain(held).startswith("notin"):
             return                               # os dois dizem que o round não está no vídeo
-        wanted = dict(self.keys, side=r.side, result=r.result)
+        side = "" if side_of(self.sheet.get(row, "side")) == r.side else self.sheet.side(r.side)
+        wanted = dict(self.keys, side=side, result=r.result)
         op = r.op if r.in_video and r.op else ("", "")
         wanted.update(op_kind=op[0], op_name=op[1], url=r.url if r.in_video else "", bomb=r.bomb if r.in_video else "")
         wanted.update({name: r.picks.get(name.partition(":")[2], "") if r.in_video else "" for name in PICKS
@@ -1595,7 +1626,7 @@ class _Writer:
                 cells.append(self._cell(row, name, after))
             elif _placeholder(value):
                 cells.append(self._cell(row, name, ""))
-        words = [r.result or "W/L não lido", r.side, " ".join(op).strip()]
+        words = [r.result or "W/L não lido", self.sheet.side(r.side), " ".join(op).strip()]
         same, read, unsure = [], _kills_read(r), "kills" in r.unsure
         if not r.in_video or self._kills_locked(row, r):
             pass

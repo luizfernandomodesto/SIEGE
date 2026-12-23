@@ -8,7 +8,7 @@ import time
 from dataclasses import replace
 
 import pytest
-from test_oficial import FIVE, OPS, WLS, block, link, map_out, who
+from test_oficial import FIVE, OPS, WLS, block, link, map_out, translated, who
 from test_oficial_envio import KEY, URL, FakeScript, half_done, sent_file, shopify, video_result
 from test_oficial_relogio import live
 
@@ -175,6 +175,13 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     said = w.message.cget("text")
     assert "já funcionam, mas os personagens (Atom OP a Kas OP) e os horários das kills ainda não vão" in said
     assert "Nova versão" in said and script.log[-1] == "ler_homepage"         # (a aba dos horários ele não conhece)
+    data, script.data = script.data, translated(script.data)                  # ... e com os títulos em inglês ele recusa o envio
+    w.test()
+    pump(app)
+    said = w.message.cget("text")
+    assert '"Enviar para a oficial" ainda não funciona: os títulos da planilha agora são em inglês' in said and "Nova versão" in said
+    assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
+    script.data = data
     assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
     script.data["versao"] = 3
     w.test()

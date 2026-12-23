@@ -1391,7 +1391,7 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   cada vídeo da partida), uma está errada, e a janela manda conferir esse round no vídeo. Com dois vídeos da mesma partida,
   o que um soube serve para o outro. Pasta de uma versão antiga, que não lia os personagens, não põe nada nessas colunas. **Para os
   personagens irem, o código que está no Google tem que ser o da 0.17.53** (veja "Atualizar o código que está no
-  Google", mais embaixo). Com o antigo, vai todo o resto, e a janela avisa.
+  Google", mais embaixo). Com o antigo eles não vão, e a janela avisa.
 - **"?" no que o programa não soube** (desde a 0.17.52), para você achar e conferir no vídeo:
   - as **5 kills** do round em que a conta não fecha ("falta 1 kill", "perdido por eliminação com 5 kills") ou em que
     elas não foram lidas ("kills não lidas: ..."). A janela diz o que ele leu;
@@ -1406,13 +1406,16 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   célula": sem isso, a busca para também nos links do YouTube, que têm "?" no endereço. Não aperte "Substituir". O
   Objetivo volta a ser caixinha quando você apaga o "?". Se depois você enviar uma leitura em que o programa já sabe,
   ela entra no lugar do "?".
-- **1º duelo não lido** fica em branco, com aviso: as listas da planilha não aceitam "?" em OPK/OPD e Nome.
+- **1º duelo não lido** fica em branco, com aviso: as listas da planilha não aceitam "?" em OPK/OPD e Player.
 - **Dúvida sobre qual é o mapa na planilha** (outro dia, time que nunca apareceu, W/L, lados, duelos ou
   links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes de você marcar
   "Enviar este mapa".
 - **Célula que a planilha não aceita** (o valor não está na lista dela, ou ela é protegida): nada daquele
   vídeo é gravado, a janela diz qual é a célula, e os outros vídeos seguem. Se ela só não aceita o "?", ou só os
   personagens, vai todo o resto do vídeo, e a janela diz o que não foi.
+- **A planilha em inglês** (desde a 0.17.53): valem os títulos novos (Player, Objective, Ban 1 100T, Ban 1 Enemy) e os antigos (Nome,
+  Objetivo...), e "Attack" e "Ataque" são o mesmo lado. O programa escreve o Side na língua que a aba já usa. O nome da aba pode
+  ser "Dados das Taticas" ou "Round Data" (só um dos dois): troque o nome só depois de colar o código da 0.17.53 no Google.
 - **O Strat e o Tier ficam para você** (o Tier desde a 0.17.51), e também a **Bomb** e o **personagem** que ficaram com "?".
   Bans, HIGHLIGHT e "1vX" nunca são tocados.
 
@@ -1477,9 +1480,10 @@ O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo.
 
 **Quem ligou o programa à planilha antes da 0.17.53 precisa colar o código de novo, uma vez**: no ⚙, clique em **Copiar o
 código** e em **Abrir o Google Apps Script**; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve;
-depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, o
-"Enviar para a oficial" funciona como sempre, só sem os personagens e sem a hora das kills (a janela avisa); com o código de antes
-da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
+depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, com os
+títulos da planilha em inglês (Player, Objective), o "Enviar para a oficial" não grava: o código antigo não conhece essas colunas.
+Com os títulos antigos, ele funciona como sempre, só sem os personagens e sem a hora das kills (a janela avisa). Com o código de
+antes da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
 o resto fica como está.
 
 ### Ligar o programa à planilha
@@ -1515,7 +1519,7 @@ novo com outro projeto no Apps Script (o código de lá tem outra chave: colado 
 | A planilha é uma cópia que se atualiza sozinha | O link é o da cópia de gabarito: cole o da oficial no passo 1, copie o código de novo e faça a "Nova versão" da linha de cima |
 | O Google não abriu a planilha | A conta do script tem que poder editar a planilha, com a permissão das planilhas marcada |
 | A primeira linha livre da Homepage tem alguma coisa | Apague o que está na célula que a janela mostra (ou desmarque a caixinha) e envie de novo |
-| Não achei a aba | As abas têm que se chamar "Dados das Taticas", com os títulos na linha 1, e "(Scrim) Homepage", com os títulos (DAY, TEAM, MAP...) na linha de cima do primeiro mapa |
+| Não achei a aba | As abas têm que se chamar "Dados das Taticas" (ou "Round Data", com o código da 0.17.53), com os títulos na linha 1, e "(Scrim) Homepage", com os títulos (DAY, TEAM, MAP...) na linha de cima do primeiro mapa |
 | A aba "Kill Timings" tem outros títulos nas 12 primeiras colunas | Deixe os títulos como estavam (Date, Team, Map, Round, Side, W/L, Bomb, Player, Event, Clock, Post-plant, Link), na linha 1. As suas colunas ficam à direita deles |
 | O código que está no Google é de uma versão antiga, ou de antes dos personagens e da hora das kills | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
 
