@@ -1419,10 +1419,35 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
 Antes de gravar, o programa confere que cada célula ainda está como ele viu; se alguém mexeu no meio
 do caminho, ele lê a planilha de novo. O que foi gravado fica no `enviado_oficial.csv` da pasta do vídeo.
 
+### A hora de cada kill: a aba "Kill Timings" (desde a 0.17.53)
+
+Depois da "Dados das Taticas", o mesmo botão preenche a aba **Kill Timings** da planilha oficial: uma linha por kill nossa, por
+morte nossa e por plant, na ordem da "Dados das Taticas" (por data e adversário). As colunas são Date, Team, Map, Round, Side,
+W/L, Bomb, Player, Event ("Kill", "Died" ou "Plant"), **Clock** (o que o relógio do round marcava), **Post-plant** (o tempo desde
+o plant, porque depois dele o relógio some da tela) e Link (o vídeo uns 5 segundos antes). As duas da hora ficam separadas para a
+média não misturar uma com a outra. Se a aba não existir, o programa a cria.
+
+- **As kills e as mortes são as da "Dados das Taticas"**, com o que você corrigiu lá. O programa só dá a hora. A que ele não viu
+  fica "?" no Clock, e, quando as kills de lá não são as que ele leu, a janela diz em qual round e o que é diferente.
+- **Sozinho, ele preenche** a linha que está sem a hora ou com "?", põe a linha que falta e deixa o round na ordem do relógio. O
+  round novo entra no lugar da data dele. Side, W/L, Bomb e Link seguem a "Dados das Taticas".
+- **A hora que já está lá só muda se você marcar.** Quando a do programa é outra (1 segundo é a mesma), ou quando a kill dela não
+  está mais na "Dados das Taticas", é uma pergunta só por round, em **Relógio das kills**.
+- **Round que espera:** o que está com as kills "?" ou em branco na "Dados das Taticas", e o do mapa que ainda espera a sua
+  confirmação. A janela diz quantos são e por quê. Resolva e envie de novo.
+- **O plant deles** tem Player "Enemy". O nosso leva quem está no Objetivo da "Dados das Taticas".
+- **Você pode** ordenar e filtrar a aba e escrever nas colunas à direita do Link: o programa acha o round em qualquer lugar e nunca
+  apaga uma linha com algo seu do lado. Com a aba ordenada de outro jeito, os rounds novos vão para o fim dela.
+- **Live já rodada, de antes da 0.17.53:** clique primeiro em **Relógio das kills** para a pasta do conjunto, e depois em **Enviar
+  uma pasta para a oficial**. Só entram os horários, o resto fica como está. Sem isso, a janela avisa, e a aba não ganha "?".
+
+Um problema nesta aba nunca atrapalha a "Dados das Taticas", que já foi gravada: vira um aviso, e **Tentar de novo** manda só o
+que faltou. As linhas gravadas ficam no `enviado_relogio.csv` da pasta do vídeo.
+
 ### O outro botão: a Homepage (desde a 0.17.51)
 
 Estes botões só mexem na aba "(Scrim) Homepage", e o **Enviar para a oficial** só mexe na "Dados das
-Taticas". Você escolhe os mapas que vão:
+Taticas" e na "Kill Timings". Você escolhe os mapas que vão:
 
 - **Enviar para a Homepage**, na linha de cada mapa: vai só aquele mapa.
 - **Enviar todos para a Homepage**, embaixo dos mapas do vídeo: vão todos os do vídeo.
@@ -1453,9 +1478,9 @@ O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo.
 **Quem ligou o programa à planilha antes da 0.17.53 precisa colar o código de novo, uma vez**: no ⚙, clique em **Copiar o
 código** e em **Abrir o Google Apps Script**; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve;
 depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, o
-"Enviar para a oficial" funciona como sempre, só sem os personagens (a janela avisa); com o código de antes da 0.17.51, o
-"Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem os personagens: só eles entram, o
-resto fica como está.
+"Enviar para a oficial" funciona como sempre, só sem os personagens e sem a hora das kills (a janela avisa); com o código de antes
+da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
+o resto fica como está.
 
 ### Ligar o programa à planilha
 
@@ -1491,7 +1516,8 @@ novo com outro projeto no Apps Script (o código de lá tem outra chave: colado 
 | O Google não abriu a planilha | A conta do script tem que poder editar a planilha, com a permissão das planilhas marcada |
 | A primeira linha livre da Homepage tem alguma coisa | Apague o que está na célula que a janela mostra (ou desmarque a caixinha) e envie de novo |
 | Não achei a aba | As abas têm que se chamar "Dados das Taticas", com os títulos na linha 1, e "(Scrim) Homepage", com os títulos (DAY, TEAM, MAP...) na linha de cima do primeiro mapa |
-| O código que está no Google é de uma versão antiga, ou de antes dos personagens | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
+| A aba "Kill Timings" tem outros títulos nas 12 primeiras colunas | Deixe os títulos como estavam (Date, Team, Map, Round, Side, W/L, Bomb, Player, Event, Clock, Post-plant, Link), na linha 1. As suas colunas ficam à direita deles |
+| O código que está no Google é de uma versão antiga, ou de antes dos personagens e da hora das kills | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
 
 ## Rodar pelo código-fonte (avançado)
 
@@ -1551,6 +1577,7 @@ código-fonte: `resultados/`; pela linha de comando, `resultados\<nome do vídeo
 | `relogio_das_kills.xlsx` (na pasta escolhida) | Só com o botão **Relógio das kills**: o que o relógio do round marcava em cada kill e em cada morte nossa das lives já rodadas (ver "O relógio de cada kill") |
 | `relogio.json` | Só depois do botão **Relógio das kills**: o relógio de cada tela, lido da caixa-preta da live, para não ler de novo |
 | `enviado_oficial.csv` | Só depois de um envio com **Enviar para a oficial**: cada célula que o programa gravou na planilha oficial (quando, linha, mapa, round, coluna, antes, depois e situação). Aberto no Excel na hora do envio, o resto vai para `enviado_oficial_2.csv` |
+| `enviado_relogio.csv` | O mesmo, das linhas que o programa gravou na aba "Kill Timings": quando, mapa, round, jogador, evento, relógio, pós-plant, link e situação |
 | `enviado_homepage.csv` | O mesmo, para o **Enviar para a Homepage** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir. Quando o placar (TAB) aparece no vídeo, traz também **como cada round acabou**, pelo ícone da linha do tempo do placar (mira = kills, losango = objetivo, ampulheta = tempo), e o **nosso lado** no round (ATK/DEF, pelos rótulos ao lado das fileiras), com quantos placares leram aquilo: "round 5: W  ATK  objetivo: plantamos e ganhamos o round  (9 de 9 placares)". Objetivo + DEF + W = desativamos; objetivo + ATK = o plant foi nosso (ganhamos depois do plant se W, eles desativaram se L); objetivo + DEF + L = o plant foi deles; kills ou tempo = ninguém plantou (o losango aparece sempre que houve plant, mesmo quando o round acaba na última kill). Não muda W/L, mapa nem ban; com "Ler kills e mortes", entra na conta das mortes e do Objetivo (ver "Pelo ícone do placar"). No fim, **"Conferir os kills (a conta do round não fecha)"**: os rounds em que os kills lidos não podem estar certos (mais de 5 kills do time, round ganho por eliminação com menos de 5, round perdido por eliminação com 5), os consertados pelo TAB e o round cujo começo não está no vídeo, com a hora do vídeo em que o round acaba. Na live de uma tela só com o TAB lido (desde a 0.17.13), cada mapa traz a **"Conferência pelo TAB"**: em cada round com o TAB do fim dele e o do round anterior, "igual ao kill feed", "TAB diferente: Spiritz 2 kills (feed 1)" (o feed vale) ou o que ele consertou |
@@ -1616,6 +1643,8 @@ planilha.
   "Tentar de novo" só grava, sem ler as lives outra vez.
 - Dá para cancelar no meio. O que já foi lido fica no `relogio.json` de cada live, e na próxima vez a caixa-preta dela não é lida
   de novo. Nenhum arquivo que já estava na pasta muda.
+- **Para a planilha oficial:** depois deste botão, **Enviar uma pasta para a oficial** põe as horas na aba "Kill Timings" (ver
+  "A hora de cada kill").
 - Na linha de comando: `python -m r6rounds --relogio-das-kills resultados/setembro`.
 
 ## Dicas e limitações
