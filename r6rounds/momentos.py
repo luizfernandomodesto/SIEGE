@@ -144,7 +144,7 @@ class _Clocks:
         ela durou a vida inteira; ou se entrou embaixo (mais acima, só com as fileiras de baixo entrando junto: duas kills no
         mesmo quadro) numa tela que já mostrava o feed.
 
-        Medido em 8 lives de treino (22 a 23/12, 4.150 linhas contra a hora das outras telas): das que passam aqui, 99,5%
+        Medido em 8 lives de treino (22 a 23/12, 4.150 linhas contra a hora das outras telas): das que passam aqui, 99,6%
         estão a até 1 s da hora certa."""
         if WHOLE_LIFE[0] <= seen <= WHOLE_LIFE[1]:
             return True
