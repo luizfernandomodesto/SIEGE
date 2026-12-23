@@ -209,10 +209,15 @@ BORROW_SCALE = (0.5, 2.0)
 # achada noutro lugar dava uma régua 9 px acima (M80 8/27, tela de 834 px: 3 linhas em 392 quadros). Recusada, a tela
 # ainda pode herdar a régua no fim (``regua``).
 BORROW_OFF = 2.0
-# As linhas achadas nas telas que ficaram sem régua (hora, altura e borda direita, só as que acabam na direita da tela) vão
-# para o leituras.json.gz ("linhas_sem_regua"): sem elas, o que passou numa tela dessas não deixava rastro nenhum, e a
-# escolha da régua (``regua.choose``) não tinha como ser refeita sem o vídeo. No máximo LOOSE_KEEP por tela.
+# As linhas achadas nas telas que ficaram sem régua (hora, altura e borda direita, só as que acabam na direita da tela) são a
+# prova da régua herdada (``regua.choose``), e vão para o leituras.json.gz ("linhas_sem_regua"): sem elas, o que passou numa
+# tela dessas não deixava rastro nenhum, e a escolha não tinha como ser refeita sem o vídeo. No máximo LOOSE_KEEP por tela.
+# Aqui vale também a linha sem a arma larga que a medida pede (``lines``): na SR 8/31 Bank round 4, "Spoit.SR [pistola]
+# GMZ.100T" passou 5 s em 3 telas sem nenhuma linha achada. Para dizer qual das réguas já medidas é a da tela, LOOSE_LETTERS
+# letras em LOOSE_W px (na escala de leitura) bastam: nas telas medidas de 3 vídeos de treino, 1720 de 1994 delas caem na
+# régua da própria tela (com a arma, 1186 de 1346).
 LOOSE_KEEP = 3000
+LOOSE_W, LOOSE_LETTERS = 80, 6
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
 ROI = (0.45, 0.99, 0.14, 0.40)
@@ -606,6 +611,12 @@ def _roi(tile: np.ndarray) -> tuple[np.ndarray, int, int, float, np.ndarray] | N
 def lines(roi: np.ndarray, scale: float, x0: int, y0: int) -> list[tuple[int, int, int]]:
     """Linhas de texto com cara de linha do kill feed (nome, arma, nome):
     (y do centro, x esquerdo, x direito), em coordenadas da tela."""
+    return [r[:3] for r in _text_rows(roi, scale, x0, y0) if r[3]]
+
+
+def _text_rows(roi: np.ndarray, scale: float, x0: int, y0: int) -> list[tuple[int, int, int, bool]]:
+    """Os textos em linha da região, com LOOSE_LETTERS letras e LOOSE_W de largura: (y do centro, x esquerdo, x direito, tem a
+    arma e a largura de uma linha do kill feed?)."""
     s = scale
     k = max(3, int(round(5 * s))) | 1
     th = cv2.morphologyEx(roi, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
@@ -631,8 +642,8 @@ def lines(roi: np.ndarray, scale: float, x0: int, y0: int) -> list[tuple[int, in
     out = []
     for g in groups:
         wide = [c for c in g["comps"] if c[2] >= 13 * s and c[3] <= 8 * s]      # a arma
-        if g["x1"] - g["x0"] >= 90 * s and wide and len(g["comps"]) >= 6:
-            out.append((int(y0 + g["cy"]), x0 + g["x0"], x0 + g["x1"]))
+        if g["x1"] - g["x0"] >= LOOSE_W * s and len(g["comps"]) >= LOOSE_LETTERS:
+            out.append((int(y0 + g["cy"]), x0 + g["x0"], x0 + g["x1"], bool(wide) and bool(g["x1"] - g["x0"] >= 90 * s)))
     return out
 
 
@@ -810,7 +821,8 @@ class _TileFeed:
         self.width = REF_W
         self.right_lines = 0
         self.geo: tuple[int, float, float] | None = None
-        self.geo_rect: tuple | None = None      # a caixa em que a régua foi medida (``regua``)
+        self.geo_rect: tuple | None = None      # a caixa em que a régua foi medida (``regua``) ...
+        self.geo_times: list[float] = []        # ... e as horas das linhas que a mediram
         self.profile: int | None = None
         self.prof: Profile | None = None
         self.fit: list[float] | None = None     # nota de cada perfil na escolha
@@ -845,6 +857,7 @@ class _TileFeed:
         self.borrow_last: tuple | None = None
         self.borrowed: list | None = None
         self.inherited: list | None = None      # régua herdada no fim da passada (``KillFeedSearch._inherit``)
+        self.read_spans: list[tuple[float, float]] = []     # ... os trechos da live em que ela vale (só eles são lidos) ...
         self.repeats: list[list] = []           # ... e as linhas dela que saíram ([hora, quadros], ``regua.repeated``)
         self.loose_lines: list[list] = []       # [t, y, x] das linhas achadas enquanto não havia régua (``LOOSE_*``)
 
@@ -981,10 +994,10 @@ class _TileFeed:
         self.buffer.append((t, roi, x0, y0, native))
         found = lines(roi, 1.0, x0, y0)
         self.found += found
-        right = [(cy, x1) for cy, _, x1 in found if x1 >= 0.8 * width]
-        self.right_lines += len(right)
-        if right and len(self.loose_lines) < LOOSE_KEEP:
-            self.loose_lines += [[round(float(t), 2), int(cy), int(x1)] for cy, x1 in right]
+        self.right_lines += sum(x1 >= 0.8 * width for _, _, x1 in found)
+        if len(self.loose_lines) < LOOSE_KEEP:
+            self.loose_lines += [[round(float(t), 2), int(cy), int(x1)] for cy, _, x1, _ in _text_rows(roi, 1.0, x0, y0)
+                                 if x1 >= 0.8 * width]
         if self.right_lines >= CAL_LINES:
             self.calibrate()
         elif len(self.buffer) > CAL_MAX_FRAMES:
@@ -1019,6 +1032,7 @@ class _TileFeed:
         self.prof = profiles()[self.profile]
         self.geo = (xr, yb, self.prof.pitch)
         self.geo_rect = self.rect
+        self.geo_times = [ln[0] for ln in self.loose_lines]
         self.top = int(round(yb - 3 * self.prof.pitch - 7))
         buffered, self.buffer, self.found, self.loose_lines = self.buffer, [], [], []
         for item in buffered:
@@ -1224,6 +1238,7 @@ class _TileFeed:
             out["regua_de"] = self.borrowed
         if self.inherited is not None:
             out["regua_herdada"] = self.inherited
+            out["regua_trechos"] = [[round(float(a), 2), round(float(b), 2)] for a, b in self.read_spans]
             if self.repeats:
                 out["linhas_repetidas"] = self.repeats
         return out
@@ -1704,11 +1719,13 @@ class KillFeedSearch:
             feed.borrowed = [round(float(t), 2), c.index, xr, round(float(yb), 2), round(v, 2)]
             feed.fit = None
             feed.start(xr, yb, c.profile)
+            feed.geo_times = [float(t)]
 
     def _inherit(self) -> None:
         """No fim da passada, com as réguas todas medidas: a tela da grade que ficou sem régua (a grade de outro tamanho que
         durou pouco) herda a do mesmo jogador, medida noutra tela, se há prova de quem ele é (``regua``); e os quadros dela
-        guardados são lidos. A tela que se mediu sozinha fica com a régua dela, e a sem prova, sem régua."""
+        guardados são lidos, só nos trechos em que a prova vale: nos outros a mesma posição da grade pode ser de outro. A tela
+        que se mediu sozinha fica com a régua dela, e a sem prova, sem régua."""
         if self.fixed or self.presence is None:
             return
         if not any(f.prof is None and any(b is not None for b in f.buffer) and not self._full(f.rect) for f in self.feeds):
@@ -1720,30 +1737,43 @@ class KillFeedSearch:
         for r in getattr(self.cards, "reads", None) or []:
             if r[2] and len(r) > 6 and r[6]:            # (só o nick lido pela regra estrita)
                 reads.setdefault(int(r[1]), []).append((float(r[0]), r[2]))
-        tiles = [regua.Tile(f.index, tuple(f.geo_rect or f.rect), f.geo, f.profile, f.found, reads.get(f.index, []))
+        tiles = [regua.Tile(f.index, tuple(f.geo_rect or f.rect), f.geo, f.profile, [(y, 0, x, t) for t, y, x in f.loose_lines],
+                            reads.get(f.index, []), when=f.geo_times)
                  for f in self.feeds if not self._full(f.rect)]
         for index, r in regua.choose(tiles, self.presence.to_list()).items():
             feed = self.feeds[index]
-            first = next((b for b in feed.buffer if b is not None), None)
+            kept: list = []
+            for b in feed.buffer:
+                if b is None or not regua.within(b[0], r.spans):
+                    b = None                        # (o trecho pulado fecha as linhas, como o fim de um trecho lido)
+                if b is not None or (kept and kept[-1] is not None):
+                    kept.append(b)
+            first = kept[0] if kept else None
             # (a linha de cima tem de caber na região lida: na caixa 30 px fora do lugar ela não cabe)
             if first is None or r.yb - 3 * profiles()[r.profile].pitch - 7 < first[3]:
                 continue
-            feed.inherited = [r.source, r.xr, round(float(r.yb), 2), r.why, r.hits, r.seen, max(1, len(r.profiles))]
+            # (o último: 1 com prova de que a tela é desse jogador, e não só de que a régua é a dele)
+            feed.inherited = [r.source, r.xr, round(float(r.yb), 2), r.why, r.hits, r.seen, 1 if r.owner else max(2, len(r.profiles))]
+            feed.read_spans = r.spans
+            # (as linhas dos trechos que não são lidos continuam indo para as leituras)
+            loose = [ln for ln in feed.loose_lines if not regua.within(ln[0], r.spans)]
+            feed.buffer = kept
             profile = feed._fit_profile(r.xr, r.yb)
             if len(r.profiles) < 2 or profile not in r.profiles:
                 feed.fit, profile = None, r.profile
             feed.start(r.xr, r.yb, profile)
+            feed.loose_lines = loose
         self.inherit_s = time.time() - t0
 
     def _drop_repeated(self) -> None:
         """Tira das telas de régua herdada as linhas que estavam no ar na troca de grade (``regua.repeated``)."""
-        lent = {f.index for f in self.feeds if f.inherited is not None}
+        lent = {f.index: f.read_spans for f in self.feeds if f.inherited is not None}
         if not lent:
             return
         from . import regua
 
         shown = [regua.Shown(ln.tile, ln.birth, _last_seen(ln), ln.obs[0].pos if ln.obs else 0) for ln in self.lines]
-        out = regua.repeated(shown, self.presence.to_list(), lent)
+        out = regua.repeated(shown, _read_presence(self.presence.to_list(), lent), set(lent))
         for k in sorted(out):
             ln = self.lines[k]
             self.feeds[ln.tile].repeats.append([round(float(ln.birth), 2), int(ln.seen)])
@@ -3831,11 +3861,13 @@ class RoundKills:
     # grade: as mortes deles sem kill nossa que o feed mostra (``close_counts``): [(hora, "morte" ou "saiu")], a linha de
     # fogo amigo ou suicídio deles (``feeddeles``) e o adversário que saiu do jogo (``feedalt.who_left``)
     theirs: list = field(default_factory=list)
-    # grade: os trechos do round em que nenhuma tela lida mostrava o feed (``close_counts``): [(início, fim)]
+    # grade: os trechos do round em que nenhuma tela medida mostrava o feed (``close_counts``): [(início, fim)]
     unread: list = field(default_factory=list)
     # nada nosso lido no round, e não porque ele acabou sem duelo (``_not_read``): as kills não são 0, são "?"
     not_read: bool = False
-    # os trechos de ``unread`` em que a live mostrava outra coisa (``_elsewhere``): não havia feed para ler
+    # o que o aviso diz deles: menos o que uma tela de régua herdada leu, e à parte (``_elsewhere``) o trecho em que a live
+    # mostrava outra coisa, sem feed para ler
+    unseen: list = field(default_factory=list)
     elsewhere: list = field(default_factory=list)
 
     def kills_of(self, who: str) -> int:
@@ -4132,11 +4164,11 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
             seen = (f"; {_theirs_text(rk)}" if unkilled and rk.theirs else
                     f"; o TAB mostra {unkilled} morte{'s' if unkilled != 1 else ''} deles sem kill nossa"
                     if unkilled else "")
-            if rk.unread:
+            if rk.unseen:
                 from .video import format_time
 
                 for text, spans in (("a live mostrava outra coisa", rk.elsewhere),
-                                    ("o feed ficou sem leitura", [x for x in rk.unread if x not in rk.elsewhere])):
+                                    ("o feed ficou sem leitura", [x for x in rk.unseen if x not in rk.elsewhere])):
                     if spans:
                         seen += f"; {text} de " + ", ".join(f"{format_time(a)} a {format_time(b)}" for a, b in spans)
             if missing == 1:
@@ -6385,6 +6417,11 @@ UNREAD_S = 3.0            # o feed sem tela lida por tanto tempo no round: uma l
 PLANT_LEFT_S = 45.0       # do plant à explosão: o que foi plantado antes disso já acabou o round
 
 
+def _read_presence(presence: list | None, lent: dict[int, list]) -> list:
+    """Os trechos de cada tela (``presence``), com a de régua herdada só nos que foram lidos nela (``lent``: tela -> trechos)."""
+    return [r for r in presence or () if int(r[0]) not in lent] + [[i, a, b] for i, spans in lent.items() for a, b in spans]
+
+
 def _unread(presence: list | None, tiles: set[int], start: float, end: float) -> list[tuple[float, float]]:
     """Os trechos de ``start`` a ``end`` em que nenhuma das telas ``tiles`` (as com o feed medido) foi lida por UNREAD_S
     ou mais (``presence``: [tela, início, fim])."""
@@ -6482,8 +6519,8 @@ def close_counts(maps, kills: dict) -> int:
     said = kills.get("saiu") or {}
     # (a tela de régua herdada (``KillFeedSearch._inherit``) não fecha o trecho: ela só estava na grade porque as medidas
     # não estavam, e a kill que falta depois de lê-la é a que ela não leu)
-    lent = {int(t["tela"]) for t in kills.get("telas") or () if t.get("regua_herdada")}
-    tiles = set(tile_profiles(kills.get("telas"))) - lent
+    lent = {int(t["tela"]): t.get("regua_trechos") or [] for t in kills.get("telas") or () if t.get("regua_herdada")}
+    tiles = set(tile_profiles(kills.get("telas"))) - set(lent)
     added = 0
     for ev, lo, hi, quiet in _windows(maps):
         rk = ev.kills
@@ -6519,7 +6556,9 @@ def close_counts(maps, kills: dict) -> int:
         if result != WIN or not _by_elimination(ev) or sum(rk.kills.values()) + len(rk.theirs) >= ROUND_KILLS:
             continue
         rk.unread = gaps
-        rk.elsewhere = _elsewhere(kills, rk.unread)
+        # (o aviso, sem o que a tela herdada leu: ali não há o que procurar no vídeo)
+        rk.unseen = _unread(_read_presence(kills.get("presenca"), lent), tiles | set(lent), start, end) if lent else rk.unread
+        rk.elsewhere = _elsewhere(kills, rk.unseen)
         if not rk.unread or rk.redone is not None or sum(rk.kills.values()) + len(rk.theirs) != ROUND_KILLS - 1:
             continue                       # (o refeito: como ele acabou não se sabe, só como acabou o original)
         # (a linha vive AGAINST_LIFE_S: num trecho mais curto que isso, até a volta do feed, ela apareceria antes ou depois
@@ -7244,9 +7283,11 @@ def to_readings(search: KillFeedSearch) -> dict:
     # recálculos da grade em que a "tela cheia" era falsa e valeu a grade do quadro (``layout.GRID_ASPECT``)
     if getattr(search, "false_full", 0):
         out["cheia_falsa"] = search.false_full
-    # as linhas achadas nas telas da grade que ficaram sem régua (``LOOSE_KEEP``): [hora, altura, borda direita]
+    # as linhas achadas nas telas da grade que ficaram sem régua, ou nos trechos em que a herdada não vale (``LOOSE_KEEP``):
+    # [hora, altura, borda direita]
     if not single_screen(out["telas"], search.frame_w):
-        loose = {str(f.index): f.loose_lines for f in search.feeds if getattr(f, "loose_lines", None) and f.geo is None}
+        loose = {str(f.index): f.loose_lines for f in search.feeds
+                 if getattr(f, "loose_lines", None) and (f.geo is None or f.inherited is not None)}
         if loose:
             out["linhas_sem_regua"] = loose
     # o replay do fim dos rounds (``replaycard``), com o mesmo critério

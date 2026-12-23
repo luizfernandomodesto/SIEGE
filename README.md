@@ -421,15 +421,22 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    que a medida do feed pede: nada do que passava nelas era lido (SR 8/31 Bank round 4, sem o primeiro
    duelo; em 47 lives, 180 telas e 503 minutos). No fim da passada, a tela que ficou sem medida herda a
    do mesmo jogador, medida em outra tela da live, e os quadros dela, já guardados, são lidos. Quem é o
-   jogador sai da ordem das telas na grade (a mesma nas duas), do nick do card na escolha de operador e
-   das poucas linhas vistas na própria tela; se sobra mais de um jogador possível, ela continua sem
-   leitura, e a que se mediu sozinha nunca troca de medida. A linha que estava no feed na hora da troca
+   jogador sai da ordem das telas na grade (a mesma nas duas), e uma prova da própria tela tem de
+   confirmar: o nick do card na escolha de operador ou uma linha do feed que cai na medida. Se sobra mais
+   de uma medida possível, ou se as linhas da grade desmentem a ordem (quem caiu voltou no fim, ou entrou
+   uma tela de fora), ela continua sem leitura; a que se mediu sozinha nunca troca de medida. Cada prova
+   vale só no trecho da live em que apareceu, e só ele é lido ("regua_trechos"): a mesma posição da grade
+   de 4 é de um jogador num trecho e de outro no seguinte, quando quem saiu é outro (visto em 4 de 21
+   telas de treino com card em mais de um trecho). O Hotancold e o Kason têm a mesma medida: a tela de um
+   deles é lida, mas de quem é o "YOU" dela só o card diz. A medida que a tela nova empresta de outra pela
+   imagem, no meio da passada, agora também tem de cair a até 2 px de onde o tamanho da caixa diz
+   (`BORROW_OFF`); senão é recusada. A linha que estava no feed na hora da troca
    aparece nas duas grades: vale a da tela que se mediu, para a kill não contar duas vezes
    ("linhas_repetidas"). A "tela cheia" que aparecia por 5 a 10 s na
    troca de grade, sem existir, também acabou. As linhas vistas nas telas que ficaram sem medida vão para
    o `leituras.json.gz` ("linhas_sem_regua"), e o aviso do round diz **"a live mostrava outra coisa"**
    (navegador, menu, vídeo assistido) quando o quadro inteiro ficou sem o jogo, em vez de "o feed ficou
-   sem leitura".
+   sem leitura"; o trecho lido numa tela dessas não entra em nenhum dos dois.
    **Live de uma tela só** (a tela de um jogador em tela cheia, sem a grade): o
    programa reconhece sozinha (a maior parte dos quadros é de uma tela da largura
    do vídeo), sem caixinha para marcar. Os moldes dos nomes são do tamanho de uma
