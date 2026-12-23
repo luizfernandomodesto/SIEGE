@@ -180,8 +180,8 @@ class _Clocks:
         como se fosse a de antes (``_followed``): aí vale a hora em que a de antes foi empurrada para cima (``_pushed_at``), se
         dela até a linha sumir dá uma vida; senão a hora não é certa.
 
-        Medido nas 8 lives de treino gravadas também em grade (23/12, 1.427 campos contra as telas da grade): as 7 linhas que
-        essa regra muda ficam a até 0,5 s da hora certa; estavam de 1 a 4,5 s atrasadas."""
+        Medido nas 8 lives de treino gravadas também em grade (23/12, 1.427 campos contra as telas da grade): as 13 linhas que
+        essa regra muda ficam a até 0,5 s da hora certa; estavam a de 1 a 4,5 s dela."""
         whole = WHOLE_LIFE[0] <= seen <= WHOLE_LIFE[1]
         mine = next((x for x in self.near(tile, t - 0.01, t + 0.01) if x.seen == seen), None)
         if mine is not None and seen >= WHOLE_LIFE[0] and read is not None and read - t > UNREAD_S:
@@ -206,12 +206,14 @@ class _Clocks:
         """A linha de antes que o rastreio seguia no lugar de ``line`` até ela ser achada; None se ``line`` é nova. A linha nova
         entra embaixo com um desenho parecido com o da velha, que sobe: às vezes o rastreio segue a nova como se fosse a
         velha, e só quando a perde a acha com o texto dela, 2 a 4 s depois (DZ 12/10 Fortress round 3, tela única: a kill do
-        Atom em 1:15 saía 1:11). A de antes acaba quando ``line`` nasce, na fileira de onde ``line`` veio: a mesma, menos as
-        que entraram embaixo dela nessa hora."""
+        Atom em 1:15 saía 1:11). A de antes acaba quando ``line`` nasce, na fileira de onde ``line`` veio: a mesma, ou uma das
+        de baixo, se outras entraram embaixo dela nessa hora (com duas que servem, a mais nova: M80 10/12 Fortress round 10, a
+        linha do Spiritz achada de novo na fileira de cima)."""
         def host(x: _Track) -> _Track | None:
             below = len({y.row for y in self.near(tile, x.birth - DOUBLE_GAP_S, x.birth + DOUBLE_GAP_S) if y.row < x.row})
             return max((y for y in self.near(tile, x.birth - TRACK_MAX_S, x.birth - DOUBLE_GAP_S - 0.01)
-                        if 0 < x.birth - y.last <= FOUND_S and y.last_row == x.row - below), key=lambda y: y.last, default=None)
+                        if 0 < x.birth - y.last <= FOUND_S and x.row - below <= y.last_row <= x.row),
+                       key=lambda y: (y.last, y.birth), default=None)
 
         found = host(line)
         # a de cima continua a de antes: a de baixo é a nova
@@ -271,8 +273,9 @@ class _Clocks:
 
 def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int, float, bool]]]:
     """Onde e quando a linha de cada kill do evento (``FeedEvent.count``) entrou: [(tela, hora, se a hora é a de quando ela
-    entrou mesmo)]. ``over``: na live de uma tela só, quando o round acabou (depois disso a hora não vale). Vazio para a kill que veio só da conta do round (``killfeed.close_counts``) e para a linha velha achada de
-    novo depois do banner (``killfeed._late_events``)."""
+    entrou mesmo)]. ``over``: na live de uma tela só, quando o round acabou (depois disso a hora não vale). Vazio para a kill que
+    veio só da conta do round (``killfeed.close_counts``) e para a linha velha achada de novo depois do banner
+    (``killfeed._late_events``)."""
     if not (fe.spliced or fe.lines or fe.order) and fe.tiles:
         # quem saiu do jogo (``killfeed.apply_left``): a mensagem dá a hora, sem dizer a tela
         return [[(tile, fe.t, False) for tile in sorted({s[relogio.TILE] for s in clocks.spans})]]
