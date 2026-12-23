@@ -18,7 +18,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
-from . import __version__, effort, gui_oficial, theme
+from . import __version__, effort, gui_oficial, gui_relogio, theme
 from .tools import FROZEN, IS_WINDOWS
 
 # Fixos desde a 0.17.40 (pedido do analista): sem as opções "Vídeo privado?" (o login é tentado sozinho,
@@ -147,6 +147,7 @@ class App:
         self.next_row_id = 1
         self.cookies_path: str | None = None
         self.oficial = gui_oficial.OficialPanel(self)   # os botões e as janelas da planilha oficial
+        self.clock = gui_relogio.ClockPanel(self)       # o botão "Relógio das kills" e a janela dele
         cfg = _load_config()
 
         root.title(f"R6 Rounds {__version__}")
@@ -305,8 +306,13 @@ class App:
         results_box.rowconfigure(1, weight=1)
         overall = ttk.Frame(results_box)
         overall.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
-        ttk.Button(overall, text="Abrir planilha geral", command=self.open_combined).grid(row=0, column=0,
-                                                                                          sticky="nw")
+        # Um embaixo do outro: cabem na altura do resumo ao lado, que usa a largura que sobra.
+        sheets = ttk.Frame(overall)
+        sheets.grid(row=0, column=0, sticky="nw")
+        ttk.Button(sheets, text="Abrir planilha geral", command=self.open_combined).pack(fill="x")
+        clock = ttk.Button(sheets, text=gui_relogio.TITLE, command=self.clock.choose)
+        clock.pack(fill="x", pady=(6, 0))
+        Tooltip(clock, gui_relogio.TIP, self)
         # Os resultados de uma pasta inteira (também os de outra vez) para a planilha oficial, e a ligação com ela.
         # (Na linha de baixo, a toda a largura: numa janela de 900 px, o resumo ao lado usa a largura que sobra.)
         official = ttk.Frame(overall)
@@ -369,6 +375,7 @@ class App:
         self.theme_icon = theme.icon_image("sun" if dark else "moon", size, pal.icon, master=self.root)
         self.theme_button.configure(image=self.theme_icon)
         self.oficial.apply_theme()
+        self.clock.apply_theme()
         self.root.after(10, lambda: theme.set_title_bar(self.root, dark))
 
     def _cleanup(self) -> None:
@@ -1134,6 +1141,8 @@ class App:
                     messagebox.showerror("R6 Rounds", data)
                 elif kind.startswith("oficial"):
                     self.oficial.on_event(kind, data)
+                elif kind.startswith("relogio"):
+                    self.clock.on_event(kind, data)
                 elif kind.startswith("update"):
                     self.on_update_event(kind, data)
         except queue.Empty:

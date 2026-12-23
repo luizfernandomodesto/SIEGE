@@ -411,26 +411,32 @@ def summary(watcher: ClockWatcher) -> str:
 
 # ---------------------------------------------------------------------------- as lives rodadas antes de o relógio ser gravado
 
-def from_box(box) -> list[list]:
+def from_box(box, tell=None) -> list[list]:
     """Os trechos de uma live pela caixa-preta dela (``caixapreta.Box``): a barra de cima de cada tela está nela em resolução cheia, a
-    cada 1 a 10 segundos."""
+    cada 1 a 10 segundos. ``tell(quadro, total)``: o andamento; um erro levantado nele para a leitura."""
     from .caixapreta import _span
 
     icons, clock = IconWatcher(), ClockWatcher()
     kept = box.index["regiao"]
-    for i, t, image in box.frames("feed"):
-        for index, _, _, w, h, x, y, cw, ch in box.tiles(i):
-            if index < 0:
-                continue                         # tela que o kill feed não leu
-            x0, y0, x1, y1 = _span((0, 0, w, h), kept, (cw, ch))
-            part = image[y:y + ch, x:x + cw]
-            if (y1 - y0, x1 - x0) != part.shape[:2]:
-                part = cv2.resize(part, (x1 - x0, y1 - y0), interpolation=cv2.INTER_CUBIC)
-            tile = np.zeros((h, w, 3), np.uint8)
-            tile[y0:y1, x0:x1] = part[:h - y0, :w - x0]
-            bar = icons.look(t, tile, index)
-            if bar is not None:
-                clock.look(t, tile, bar[1], index, now=True)
+    frames, total = box.frames("feed"), len(box.videos.get("feed", {}).get("t", ()))
+    try:
+        for i, t, image in frames:
+            if tell is not None:
+                tell(i, total)
+            for index, _, _, w, h, x, y, cw, ch in box.tiles(i):
+                if index < 0:
+                    continue                         # tela que o kill feed não leu
+                x0, y0, x1, y1 = _span((0, 0, w, h), kept, (cw, ch))
+                part = image[y:y + ch, x:x + cw]
+                if (y1 - y0, x1 - x0) != part.shape[:2]:
+                    part = cv2.resize(part, (x1 - x0, y1 - y0), interpolation=cv2.INTER_CUBIC)
+                tile = np.zeros((h, w, 3), np.uint8)
+                tile[y0:y1, x0:x1] = part[:h - y0, :w - x0]
+                bar = icons.look(t, tile, index)
+                if bar is not None:
+                    clock.look(t, tile, bar[1], index, now=True)
+    finally:
+        frames.close()                               # (parada no meio: o ffmpeg e a pasta temporária dele saem já)
     return clock.to_list()
 
 

@@ -910,6 +910,46 @@ def row_objective(row: SheetRow) -> tuple | None:
     return (who[0], "") if who else ()
 
 
+def video_sheets(results_dir: Path) -> list[Path]:
+    """As planilhas de vídeo da pasta (e dos conjuntos dentro dela)."""
+    from .parts import without_part_folders
+
+    # vídeos do mesmo dia na ordem do caminho sem as subpastas do conjunto (<conjunto>_parte_N,
+    # 0.17.16): pelo nome do vídeo, como antes, e não pela ordem em que ficaram prontos
+    return sorted(results_dir.glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
+
+
+def up_to_date(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
+    """As linhas da planilha de UM vídeo (``read_sheet``) com o que mudou depois da análise dele: os nomes de hoje e o que o
+    analista deu para a live (data, adversário, rounds, primeiro duelo, kills e objetivo)."""
+    # planilha de vídeo feita antes da 0.17.11: "Nighthaven Labs" vira "Labs" também
+    rows = [r._replace(map=sheet_map_name(r.map)) for r in rows]
+    fixed = fixed_date(folder_or_id)
+    if fixed:
+        # live do Japão (ou com a data do título errada) analisada antes da lista: vale a da lista
+        rows = [r._replace(date=fixed) for r in rows]
+    opponent = fixed_opponent(folder_or_id)
+    if opponent:
+        # live com o adversário errado no título analisada antes da lista: vale o da lista
+        rows = [r._replace(opponent=opponent_name(opponent)) for r in rows]
+    if any(_VS_RE.search(r.opponent or "") or re.match(r"tryouts?\b", r.opponent or "", re.I) for r in rows):
+        # analisada antes da 0.17.29 com "vs" no meio do título ("Tryout ... vs G2") ou com o
+        # título sem adversário ("Tryout Kason/Hotancold and Vivas 05/05"): o adversário de agora
+        rows = [r._replace(opponent=opponent_name(r.opponent)) for r in rows]
+    # round de resultado (ou de primeiro duelo, de kills, ou de quem fez o objetivo) fixado pelo analista, na análise
+    # feita antes da lista
+    for fix in (with_round_fixes, with_opening_fixes, with_kill_fixes, with_objective_fixes):
+        rows = fix(rows, folder_or_id)
+    return rows
+
+
+def by_date(videos: list[list[SheetRow]]) -> list[SheetRow]:
+    """As linhas de todos os vídeos, do dia mais antigo para o mais novo; o vídeo sem data fica no fim."""
+    found = [((row.date is None, row.date or "", n_video, n_row), row)
+             for n_video, rows in enumerate(videos) for n_row, row in enumerate(rows)]
+    return [r for _, r in sorted(found, key=lambda x: x[0])]
+
+
 def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
                   kill_keys: list | None = None, listed: list | None = None) -> list[SheetRow]:
     """Todas as planilhas de vídeo da pasta (e dos conjuntos dentro dela), da data mais antiga para a mais nova.
@@ -919,35 +959,13 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
     gabaritos), a coluna Gabarito é refeita para todos os vídeos, até os antigos;
     com ``ban_keys`` (planilha de gabarito dos bans e do placar final), as colunas
     Gabarito bans e Gabarito placar."""
-    from .parts import without_part_folders
-
-    found = []
-    # vídeos do mesmo dia na ordem do caminho sem as subpastas do conjunto (<conjunto>_parte_N,
-    # 0.17.16): pelo nome do vídeo, como antes, e não pela ordem em que ficaram prontos
-    sheets = sorted(results_dir.glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
-    for n_video, sheet in enumerate(sheets):
+    videos = []
+    for sheet in video_sheets(results_dir):
         try:
             rows = read_sheet(sheet)
         except Exception:  # noqa: BLE001 - planilha corrompida/aberta: fica de fora desta vez
             continue
-        # planilha de vídeo feita antes da 0.17.11: "Nighthaven Labs" vira "Labs" também
-        rows = [r._replace(map=sheet_map_name(r.map)) for r in rows]
-        fixed = fixed_date(sheet.parent.name)
-        if fixed:
-            # live do Japão (ou com a data do título errada) analisada antes da lista: vale a da lista
-            rows = [r._replace(date=fixed) for r in rows]
-        opponent = fixed_opponent(sheet.parent.name)
-        if opponent:
-            # live com o adversário errado no título analisada antes da lista: vale o da lista
-            rows = [r._replace(opponent=opponent_name(opponent)) for r in rows]
-        if any(_VS_RE.search(r.opponent or "") or re.match(r"tryouts?\b", r.opponent or "", re.I) for r in rows):
-            # analisada antes da 0.17.29 com "vs" no meio do título ("Tryout ... vs G2") ou com o
-            # título sem adversário ("Tryout Kason/Hotancold and Vivas 05/05"): o adversário de agora
-            rows = [r._replace(opponent=opponent_name(r.opponent)) for r in rows]
-        # round de resultado (ou de primeiro duelo, de kills, ou de quem fez o objetivo) fixado pelo analista, na análise
-        # feita antes da lista
-        for fix in (with_round_fixes, with_opening_fixes, with_kill_fixes, with_objective_fixes):
-            rows = fix(rows, sheet.parent.name)
+        rows = up_to_date(rows, sheet.parent.name)
         lookup = video_lookup(rows, keys, ban_keys, kill_keys, listed)
         if ban_keys is not None:
             rows = with_ban_marks(rows, ban_keys, lookup)
@@ -955,9 +973,8 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
             rows = with_kill_marks(rows, kill_keys, keys, ban_keys, lookup)
         if keys is not None:
             rows = with_marks(rows, keys, lookup)
-        for n_row, row in enumerate(rows):
-            found.append(((row.date is None, row.date or "", n_video, n_row), row))
-    return [r for _, r in sorted(found, key=lambda x: x[0])]
+        videos.append(rows)
+    return by_date(videos)
 
 
 def combined_tsv(results_dir: Path, keys: list | None = None, ban_keys: list | None = None,
