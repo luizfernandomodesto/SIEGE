@@ -722,7 +722,8 @@ def _same_text(a: np.ndarray, b: np.ndarray) -> float:
 
 def joined_reading(kills: dict, crops: dict | None) -> dict | None:
     """A rede nas linhas que duraram mais que uma vida: {"rede": NET_TAG, "lista": [[linha, as 5 notas de quem
-    matou e as 5 de vítima na segunda metade, as 10 da primeira, a semelhança da vítima entre as duas metades]]}. Só
+    matou e as 5 de vítima na segunda metade, as 10 da primeira, a semelhança da vítima entre as duas metades, os
+    segundos de quadros perdidos até a segunda metade]]}. Só
     as linhas com um nome nosso (JOIN_SEEN) numa das metades; None sem recortes ou sem a rede.
 
     Duas kills seguidas na mesma fileira viram uma linha só no rastreio (``killfeed.CROP_OBS_AGAIN``): a 2ª só aparece na
@@ -751,7 +752,9 @@ def joined_reading(kills: dict, crops: dict | None) -> dict | None:
         if max(first.max(), second.max()) < JOIN_SEEN:
             continue
         same = max(_same_text(_net_input(x, p), _net_input(y, p)) for x in a[-2:] for y in b)
-        out.append([i, [round(float(x), 3) for x in second], [round(float(x), 3) for x in first], round(same, 3)])
+        lost = min(float(crops["emenda_t"][j]) - float(raw[i]["t"]) - int(crops["emenda_obs"][j]) * kf.JOIN_STEP_S for j in late[i])
+        out.append([i, [round(float(x), 3) for x in second], [round(float(x), 3) for x in first], round(same, 3),
+                    round(max(0.0, lost), 2)])
     return {"rede": NET_TAG, "lista": out}
 
 

@@ -2329,6 +2329,9 @@ class FeedEvent:
     # a nota de quem matou na melhor linha dela e a folga sobre o 2º nome
     needed_only: bool = field(default=False, compare=False)
     filled: bool = field(default=False, compare=False)
+    # grade: a kill lida na segunda metade de uma linha longa (``_joined_kills``): as linhas longas que a deram. Conta como
+    # kill (``filled``), mas a hora é estimada: não entra no primeiro duelo, nem pelos ícones
+    spliced: tuple = field(default=(), compare=False)
     score: float = field(default=0.0, compare=False)
     margin: float = field(default=0.0, compare=False)
     # as linhas do feed do evento (as do grupo que o deu, em todas as telas): a ÚLTIMA-F não olha a linha
@@ -3772,7 +3775,8 @@ def _spliced_text(rk: RoundKills) -> str:
     assim do treino a kill seguinte era de outro jogador (SR 8/31 Fortress round 1: era do mesmo Atom)."""
     from .video import format_time
 
-    long = [e for e in rk.events if e.count == 1 and not e.filled
+    counted = {id(ln) for e in rk.events for ln in e.spliced}        # (a 2ª kill delas já conta: ``_joined_kills``)
+    long = [e for e in rk.events if e.count == 1 and not e.filled and not any(id(ln) in counted for ln in e.lines)
             and len({ln.tile for ln in e.lines if ln.seen > REBORN_LIFE}) >= SPLICED_TILES]
     return "".join(f"; a linha da {e.kind} de {e.who} em {format_time(e.t)} ficou na tela o tempo de duas: "
                    "a que falta pode estar nela" for e in long)
@@ -4396,10 +4400,15 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
 def _own_kill(fe: FeedEvent, rk: RoundKills) -> bool:
     """(0.17.53) A morte da leitura com os nicks aprendidos está nas mesmas linhas da tela (metade ou mais das dela) de
     uma kill já contada do mesmo jogador: é a linha da kill, "Hotancold.100T -> Vulspur", lida ao contrário. Packer 1/6
-    Labs rounds 3 e 10 (conferidos nos recortes): o Hotancold ganhava uma morte na hora da própria kill."""
-    mine = {(x.tile, round(x.birth, 2)) for x in fe.lines or ()}
-    return bool(mine) and any(e.kind == "kill" and e.who == fe.who
-                              and 2 * len(mine & {(x.tile, round(x.birth, 2)) for x in e.lines or ()}) >= len(mine)
+    Labs rounds 3 e 10 (conferidos nos recortes): o Hotancold ganhava uma morte na hora da própria kill.
+
+    A mesma linha é a mesma tela, o mesmo nascimento e a mesma fileira: na troca de tiros, a kill e a morte dele entram às
+    vezes no mesmo quadro, uma em cima da outra (em 40 de 512 trocas do treino, em metade das telas ou mais)."""
+    def lines_of(e):
+        return {(x.tile, round(x.birth, 2), x.obs[0].pos if x.obs else None) for x in e.lines or ()}
+
+    mine = lines_of(fe)
+    return bool(mine) and any(e.kind == "kill" and e.who == fe.who and 2 * len(mine & lines_of(e)) >= len(mine)
                               for e in rk.events)
 
 
@@ -4459,7 +4468,7 @@ EXTRA_ICON_AFTER_S = 0.5    # até tanto depois
 
 def _by_color(e: FeedEvent) -> bool:
     """A kill da CONTA-F ou a morte extra: só é o primeiro duelo com a cor confirmando (``RoundKills._opens``)."""
-    return e.filled or (e.late and e.extra)
+    return (e.filled and not e.spliced) or (e.late and e.extra)
 
 
 def _side_index(feed: list[Line]) -> tuple[list[float], list[Line]]:
@@ -4631,33 +4640,41 @@ def _alive_at(rk: RoundKills, who: str, t: float) -> bool:
 # lugar da morte do Kason; Chalet round 5, duas kills seguidas do GMZ em 5 telas), e nenhuma falsa.
 JOIN_SURE, JOIN_VOTE, JOIN_TILES = 0.70, 0.45, 2
 JOIN_OTHER = 0.30             # um nome nosso como vítima na segunda metade com isto ou mais: não é kill nossa
-JOIN_SAME = 0.93              # a tela parada: o mesmo jogador matando nas duas metades, com a vítima igual a isto ou mais
 JOIN_NEAR_S, JOIN_GAP_S = 1.0, 3.0
 JOIN_LIFE, JOIN_STEP_S = 11, 0.5     # a linha fica 11 quadros no feed, um a cada meio segundo
+# A tela que travou mostra a mesma linha nas duas metades. Com a vítima igual a isto ou mais, é a mesma; mas com o fundo
+# mexendo 2 de cada 3 linhas ficam abaixo (mediana 0,87 a 0,89, e vítimas diferentes já deram 0,895). Por isso, com o
+# mesmo jogador matando nas duas metades, a linha tem de ter durado as duas vidas inteiras
+JOIN_SAME = 0.93
+JOIN_TWICE = 2 * JOIN_LIFE - 1
 
 
 def _joined_halves(lines_: list[Line], joined: dict, messages: set[int]) -> list[tuple[float, Line, str, float]]:
     """[(hora em que a 2ª linha nasceu, a linha longa, quem matou, nota)] das segundas metades que a rede lê como kill de
-    um dos nossos. A hora é a do sumiço da linha menos uma vida dela."""
+    um dos nossos. A hora é a do sumiço da linha menos uma vida dela, mais os quadros perdidos no meio. A linha de três
+    vidas fica de fora: o recorte é da 2ª, e a hora sairia a da 3ª."""
     out, n = [], len(NAMES)
-    for i, second, first, same in joined.get("lista", ()):
+    for i, second, first, same, lost in joined.get("lista", ()):
         if i in messages or not 0 <= i < len(lines_):
             continue
         ln = lines_[i]
         k = max(range(n), key=lambda j: second[j])
-        if ln.seen <= JOIN_LIFE or second[k] < JOIN_VOTE or max(second[n:]) >= JOIN_OTHER:
+        if not JOIN_LIFE < ln.seen <= JOIN_LIFE + CROP_OBS_AGAIN[0] or second[k] < JOIN_VOTE or max(second[n:]) >= JOIN_OTHER:
             continue
-        if first[k] >= JOIN_VOTE and same >= JOIN_SAME:
+        if same >= JOIN_SAME or (first[k] >= JOIN_VOTE and ln.seen < JOIN_TWICE):
             continue
-        out.append((ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S, ln, NAMES[k], second[k]))
+        out.append((ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S + lost, ln, NAMES[k], second[k]))
     return sorted(out, key=lambda h: h[0])
 
 
-def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line]) -> bool:
-    """Conta as kills das segundas metades (``_joined_halves``) do round: ver JOIN_SURE. Entram como as que completam a
-    conta (``FeedEvent.filled``): nunca são o primeiro duelo, e nunca passam das 5 do round."""
+def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line], opener: FeedEvent | None = None) -> bool:
+    """Conta as kills das segundas metades (``_joined_halves``) do round: ver JOIN_SURE. É a última regra do round: a hora é
+    estimada, e só assim a trava de JOIN_GAP_S vê a mesma kill contada por qualquer outra regra (a linha solta da CONTA-F, a
+    última do banner, a cópia que renasceu, a dos nicks aprendidos e ``opener``, a linha fraca que virou o primeiro duelo).
+    Nunca é o primeiro duelo (``FeedEvent.spliced``) e nunca passa das 5 do round."""
     put = False
     used = {id(ln) for e in rk.events for ln in e.lines or ()}
+    seen = [*rk.events, *([opener] if opener is not None else [])]
     while halves:
         t, _, who, _ = halves[0]
         group = [h for h in halves if h[2] == who and h[0] - t <= JOIN_NEAR_S + JOIN_STEP_S]
@@ -4669,11 +4686,13 @@ def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line]) -> bool
                  and (getattr(ln, "net_all", None) or (0,) * len(NAMES))[w] >= JOIN_VOTE}
         if max(h[3] for h in group) < JOIN_SURE or len(tiles | loose) < JOIN_TILES:
             continue
-        if any(e.kind == "kill" and e.who == who and abs(e.t - t) <= JOIN_GAP_S for e in rk.events):
+        if any(e.kind == "kill" and e.who == who and abs(e.t - t) <= JOIN_GAP_S for e in seen):
             continue
         if sum(rk.kills.values()) >= ROUND_KILLS or not _alive_at(rk, who, t):
             continue
-        rk.events.append(FeedEvent(t, "kill", who, 1, len(tiles | loose), {}, filled=True))
+        new = FeedEvent(t, "kill", who, 1, len(tiles | loose), {}, filled=True, spliced=tuple(h[1] for h in group))
+        rk.events.append(new)
+        seen.append(new)
         rk.kills[who] = rk.kills.get(who, 0) + 1
         put = True
     return put
@@ -5316,8 +5335,6 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.kills[fe.who] -= fe.count
                 if not rk.kills[fe.who]:
                     del rk.kills[fe.who]
-        if halves and _joined_kills(rk, [h for h in halves if start <= h[0] < hi], feed):
-            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         reason = getattr(ev, "reason_text", "") or ""
         loss = _team_loss(ev, reason) if getattr(ev, "result", None) == LOSS else None
         if weak and loss is not None and (loss[0] or loss[1]):
@@ -5379,6 +5396,10 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if labeled and _add_extra(rk, [fe for fe in labeled if start <= fe.t < hi], by_birth):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        if halves and _joined_kills(rk, [h for h in halves if start <= h[0] < hi], feed, opener):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+            if sum(rk.kills.values()) >= ROUND_KILLS:
+                rk.last_hint = None
         # o lado pela cor da kill da CONTA-F e da morte extra (elas só são o 1º duelo com a cor confirmando)
         for i, e in enumerate(rk.events):
             if _by_color(e) and e.side is None:
@@ -5706,7 +5727,8 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             if who is None:
                 who = next((e.who for e in rk.events if e.kind == "morte" and abs(e.t - first.t) <= ICON_NEAR_S), None)
         else:
-            kill = next((e for e in rk.events if e.kind == "kill" and abs(e.t - first.t) <= ICON_NEAR_S), None)
+            kill = next((e for e in rk.events if e.kind == "kill" and not e.spliced
+                         and abs(e.t - first.t) <= ICON_NEAR_S), None)
             who = None if kill is None else kill.who
             # (0.17.48) a kill que daria o nome está no feed, e o feed a mostra depois da 1ª morte nossa: o feed é
             # escrito na ordem em que as coisas acontecem, então a morte deles que os ícones viram antes não é essa

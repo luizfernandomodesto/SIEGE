@@ -19,7 +19,7 @@ import pytest
 from r6rounds import donocard as D
 from r6rounds import killfeed as KF
 from r6rounds import objective as OBJ
-from r6rounds import readings
+from r6rounds import feedalt, readings
 from r6rounds.banner import Reading
 from r6rounds.rounds import Detection, MatchMap, RoundEvent
 
@@ -753,7 +753,8 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     o plant/desativação ("objetivo", "desarme", "dono"), o aviso "(F) DEFUSE" ("plant_aviso"), os
     cards e os trechos ("dono_card", "presenca"), as linhas de mensagem do feed ("mensagens", que
     não viram kill) e os 10 ícones da barra de cima ("icones", 0.17.41); a leitura com os nicks aprendidos
-    ("labeled" e, desde a 0.17.44, "renames": nenhuma sem a "leitura_rotulada"); na live de uma tela só, o fogo
+    ("labeled" e, desde a 0.17.44, "renames": nenhuma sem a "leitura_rotulada"), a segunda metade das linhas longas
+    ("joined", 0.17.53); na live de uma tela só, o fogo
     amigo deles (``their_tk``). Uma chave esquecida num dos caminhos desligaria a parte nova só nele."""
     data = _jj_12_11()
     data["kills"]["plant_aviso"] = [[612.0, 3, 0.9, 4, 0.5, 0.7]]
@@ -764,8 +765,16 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     assert analysis == replayed == ((k["objetivo"], k["desarme"], k["dono"]),
                                     {"prompts": k["plant_aviso"], "cards": k["dono_card"], "presence": k["presenca"],
                                      "messages": [], "profiles": KF.tile_profiles(k["telas"]), "icons": None,
-                                     "labeled": None, "renames": None})
+                                     "labeled": None, "renames": None, "joined": None})
     assert analysis[1]["profiles"]          # o perfil de moldes de cada tela (a kill pela linha física)
+    # a segunda metade das linhas longas (0.17.53): a análise lê, usa e grava; a refação usa a gravada
+    halves = {"rede": feedalt.NET_TAG, "lista": [[0, [0.9] + [0.0] * 9, [0.0] * 10, 0.1, 0.0]]}
+    with monkeypatch.context() as m:
+        m.setattr(feedalt, "joined_reading", lambda kills, crops: halves)
+        analysis, _, stats = _decide_calls(m, data, single=False)
+    assert analysis[1]["joined"] == stats.readings["kills"][feedalt.JOIN_KEY] == halves
+    readings_ = {**data, "kills": {**data["kills"], feedalt.JOIN_KEY: halves}}
+    assert _decide_calls(monkeypatch, readings_, single=False)[1][1]["joined"] == halves
     data["kills"]["icones"] = {"formato": 1, "quadros": [[612.0, 3, 1, "x" * 40]], "geometria": [], "miniaturas": []}
     analysis, replayed, _ = _decide_calls(monkeypatch, data, single=False)
     assert analysis[1]["icons"] == replayed[1]["icons"] == data["kills"]["icones"]
