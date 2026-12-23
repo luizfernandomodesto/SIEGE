@@ -5,7 +5,8 @@
 - **O "Enviar para a oficial" preenche também a aba "Kill Timings"**, uma linha por kill, morte e plant, na ordem da "Dados das Taticas". Nas lives já rodadas, clique primeiro em "Relógio das kills" para a pasta do conjunto e depois em "Enviar uma pasta para a oficial".
   - Quem matou e quem morreu são os da "Dados das Taticas", com o que você corrigiu lá. O programa só dá a hora, e "?" no que ele não viu. Se as kills de lá não são as que ele leu, a janela diz o round e a diferença.
   - Linha sem a hora é preenchida sozinha. A hora que já está lá só muda se você marcar, numa pergunta só por round.
-  - Round com as kills "?" na "Dados das Taticas" espera você resolver: a janela diz quantos são.
+  - Round com as kills "?" na "Dados das Taticas" espera você resolver: a janela diz quais são.
+  - Durante o envio, não ordene a aba nem ponha ou tire linhas dela.
 - **Round com as kills "?"** (quase nada do feed foi lido): no relógio, uma linha diz "kills do round: ?", e as que apareceram saem embaixo dela, com a hora. Round jogado de novo no remake: a hora é a do que valeu.
 - **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
 - **Defesa:** sai da escolha de operador, com o nome do personagem e o nick na plaquinha. Vale a última escolha: quem troca no fim sai com o personagem certo.
