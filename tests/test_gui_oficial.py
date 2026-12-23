@@ -347,7 +347,7 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
     assert 'Os horários das kills de 1 round esperam (com as kills "?" ou em branco na planilha).' in said
     assert "1 vídeo ficou sem os horários das kills: veja por que no aviso dele, embaixo." in said
     assert 'Esperam os horários das kills: round 2 (com as kills "?" ou em branco na planilha)' in text_of(window)
-    assert "55 horários" in text_of(window) and 'clique em "Relógio das kills" para a pasta dela' in text_of(window)
+    assert "preenchidas, 55 horários gravados, " in text_of(window) and 'clique em "Relógio das kills" para a pasta dela' in text_of(window)
     assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
     assert "55 horário(s) de kill" in app.log_box.get("1.0", "end")
     window.close()
@@ -375,6 +375,7 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
     window = open_send(app, items(tmp_path, live()), key="sem a aba")
     assert window.head.cget("text").startswith(
         'Tudo o que o programa leu já está na aba "Dados das Taticas".\n60 horários gravados na aba "Kill Timings", em 1 mapa.\n')
+    assert "nenhuma célula vazia para preencher, 60 horários gravados" in text_of(window)
 
     # o que dá errado neles é um aviso, com o "Tentar de novo"; o resto foi
     script = FakeScript(shopify(), half_done())

@@ -268,9 +268,10 @@ def map_text(m) -> str:
     if m.left:
         done.append(f"{count(len(m.left), 'célula', 'células')} por preencher")
     if not done:
-        done.append("nenhuma célula vazia para preencher" if m.clashes or m.to_check else "já estava tudo na planilha")
+        done.append("nenhuma célula vazia para preencher" if m.clashes or m.to_check or m.clock_new else
+                    "já estava tudo na planilha")
     if m.clock_new:
-        done.append(count(m.clock_new, "horário", "horários"))
+        done.append(count(m.clock_new, "horário gravado", "horários gravados"))
     if m.to_check:
         done.append(f"{count(m.to_check, 'round', 'rounds')} para conferir")
     return text + ", ".join(done)
