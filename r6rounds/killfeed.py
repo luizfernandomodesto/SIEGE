@@ -208,8 +208,9 @@ BORROW_SCALE = (0.5, 2.0)
 # A régua emprestada tem de cair onde a conta da caixa diz (a linha de baixo da tela de origem, com o topo que falta numa ou
 # noutra caixa), a até BORROW_OFF px na escala de leitura: a barra de cima é transparente e muda com a cena, e a âncora
 # achada noutro lugar dava uma régua 9 px acima (M80 8/27, tela de 834 px: 3 linhas em 392 quadros). Recusada, a tela
-# ainda pode herdar a régua no fim (``regua``).
-BORROW_OFF = 2.0
+# ainda pode herdar a régua no fim (``regua``). A âncora certa também erra uns 3 px (SSG 8/30, tela de 836 px), e com eles os
+# nomes ainda são lidos: contra a conta inteira, com o topo que falta nas duas caixas, vale até BORROW_FULL.
+BORROW_OFF, BORROW_FULL = 2.0, 4.0
 # As linhas achadas nas telas que ficaram sem régua (hora, altura e borda direita, só as que acabam na direita da tela) são a
 # prova da régua herdada (``regua.choose``), e vão para o leituras.json.gz ("linhas_sem_regua"): sem elas, o que passou numa
 # tela dessas não deixava rastro nenhum, e a escolha não tinha como ser refeita sem o vídeo. No máximo LOOSE_KEEP por tela.
@@ -1399,7 +1400,7 @@ def _borrow_fits(yb: float, new: float, old_rect, rect) -> bool:
     """A linha de baixo ``new``, que a âncora deu para a tela ``rect``, está onde a conta da caixa diz (``BORROW_OFF``): na
     escala de leitura ela só sai do lugar (``yb``, na tela ``old_rect``) pelo topo que falta em cada caixa."""
     lost, gone = (max(0.0, w / ASPECT - h) * REF_W / w for _, _, w, h in (old_rect, rect))
-    return yb - gone - BORROW_OFF <= new <= yb + lost + BORROW_OFF
+    return yb - gone - BORROW_OFF <= new <= yb + lost + BORROW_OFF or abs(new - (yb + lost - gone)) <= BORROW_FULL
 
 
 def _iou(a, b) -> float:

@@ -439,6 +439,24 @@ def test_the_lines_of_the_change_of_grid_pair_up_by_age_and_life():
     assert out((0, 97.0, 99.5, 0), (5, 100.0, 102.0, 0), lent=()) == set()
 
 
+def test_the_line_cut_by_the_change_of_grid_is_known_when_the_old_box_stays_in_use():
+    """A caixa da grade velha fica em uso 1,5 a 5 s depois da troca (11-4 faze aos 6170,5: a linha some das cinco telas, e a grade
+    nova só vem aos 6174,0). A linha que ainda estaria no ar é a mesma, e contava duas vezes."""
+    def out(*lines, presence):
+        return R.repeated([R.Shown(*ln) for ln in lines], presence, {5})
+
+    into, back = [[0, 0.0, 99.0], [5, 99.5, 140.0]], [[0, 0.0, 60.0], [5, 60.5, 99.0], [0, 99.5, 300.0]]
+    # vista por último 1,5 s antes do fim da tela velha; com ela, a que entrou no meio da troca, que fica
+    assert out((0, 97.0, 97.5, 0), (5, 99.5, 101.5, 1), (5, 99.5, 103.0, 0), presence=into) == {1}
+    # 3 s antes, já no fim da vida
+    assert out((0, 95.5, 96.0, 0), (5, 99.5, 100.5, 0), presence=into) == {1}
+    # a que entrou no meio da troca, sozinha: as duas juntas passam de uma vida
+    assert out((0, 95.5, 96.0, 0), (5, 99.5, 101.5, 0), presence=into) == set()
+    # na volta sai a da tela herdada, e fica a da medida
+    assert out((5, 95.5, 96.0, 0), (0, 99.5, 100.5, 0), presence=back) == {0}
+    assert out((5, 95.5, 96.0, 0), (0, 99.5, 101.5, 0), presence=back) == set()
+
+
 def test_the_new_kill_seen_first_on_one_tile_of_the_new_grid_stays():
     """SR 8/31 Bank round 4: a morte do GMZ nasce aos 771,5 s numa tela da grade nova e aos 772,0, quando ela aparece, na
     outra. As duas são da mesma kill, e a leitura dela só sai com as duas."""
@@ -502,6 +520,9 @@ def test_a_borrowed_ruler_off_the_box_is_refused():
     assert KF._borrow_fits(91.75, 97.75, small, big) and KF._borrow_fits(91.75, 91.75, small, big)
     assert KF._borrow_fits(111.75, 111.75, (966, 546, 806, 454), (1200, 532, 708, 396))
     assert not KF._borrow_fits(97.75, 105.0, (648, 180, 626, 352), big)
+    # a âncora certa erra uns 3 px, e a tela era lida assim
+    assert KF._borrow_fits(103.75, 100.75, (328, 542, 626, 352), (120, 548, 832, 468))
+    assert KF._borrow_fits(96.75, 95.75, (328, 532, 626, 350), (118, 546, 836, 470))
     # a caixa nova sem o topo (24 px de 470)
     assert KF._borrow_fits(97.75, 80.0, (648, 180, 626, 352), (120, 570, 834, 446))
 

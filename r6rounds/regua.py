@@ -70,6 +70,9 @@ JOINT_S = 1.0                  # trechos lidos a menos que isso um do outro são
 EDGE_S = 1.0                   # a linha achada até isto depois de a tela aparecer, ou vista até isto antes de ela sumir ...
 LIFE_S = 8.0                   # ... é a mesma das outras telas, se as duas pontas cabem na vida de uma linha (com folga) ...
 WHOLE_S = 5.0                  # ... e do nascimento à última vez vista passa isto (11 quadros) quando ninguém corta a linha
+# a caixa da grade velha fica em uso por mais 1,5 a 5 s depois da troca numa em cada três trocas com linha no ar (54 lives de
+# treino), e nela a linha some antes do fim da tela: a que ainda estaria no ar também é a mesma, com a folga de um quadro
+STUCK_S = 5.5
 JOIN_S = 1.5                   # a linha nascida a até isto noutra tela é a mesma kill para o consenso (``killfeed.GROUP_GAP_S``)
 
 
@@ -435,6 +438,8 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
     - a tela herdada aparece com linhas que já estavam no ar na grade que sumiu (a mais velha é a de cima): saem;
     - ela some com linhas no ar, e a tela que se mediu sozinha aparece com elas: saem as da herdada, e a kill fica como
       era lida antes, na tela que volta;
+    - nos dois casos, também a que sumiu antes do fim da tela, se ainda estaria no ar quando a outra aparece e as duas somam
+      uma vida só (STUCK_S): a caixa velha continua em uso um pouco depois da troca, e nela já não há linha;
     - ela aparece depois das outras da mesma grade, com uma linha que elas já mostravam: sai se nasceu mais de JOIN_S
       depois. Menos que isso o consenso das telas já junta as duas numa kill só, e ela é mais uma prova (SR 8/31 Bank
       round 4, a morte do GMZ: numa tela aos 771,5 s, e na outra aos 772,0, quando ela aparece)."""
@@ -447,10 +452,11 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
     born = [ln.birth for ln in shown]           # (na grade que troca duas vezes seguidas, a hora da 1ª tela)
     out: set[int] = set()
 
-    def pairs(old: list[int], new: list[int]) -> tuple:
+    def pairs(old: list[int], new: list[int], end: float) -> tuple:
         """(quantas, ..., [(a de ``old``, a de ``new`` que a continua)]), da mais velha para a mais nova: as duas cabem numa
-        vida. De todos os jeitos de juntar o maior número delas, vale o que menos passa de WHOLE_S; no empate, o das velhas que
-        nasceram por último (a primeira a sumir é a mais velha) com as novas mais de cima."""
+        vida (LIFE_S; STUCK_S se a velha foi vista por último antes de ``end``). De todos os jeitos de juntar o maior número
+        delas, vale o que menos passa de WHOLE_S; no empate, o das velhas que nasceram por último (a primeira a sumir é a mais
+        velha) com as novas mais de cima."""
         olds, news = sorted(old, key=lambda k: born[k]), sorted(new, key=lambda k: (-shown[k].pos, shown[k].birth))
 
         @lru_cache(None)
@@ -459,7 +465,7 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
                 return 0, 0.0, 0, 0, ()
             found = [tail(i + 1, j), tail(i, j + 1)]
             life = shown[news[j]].end - born[olds[i]]
-            if life <= LIFE_S:
+            if life <= (LIFE_S if shown[olds[i]].end >= end else STUCK_S):
                 n, over, age, top, got = tail(i + 1, j + 1)
                 found.append((n + 1, over - max(0.0, life - WHOLE_S), age + i, top - j, ((olds[i], news[j]), *got)))
             return max(found)
@@ -474,18 +480,21 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
             for j, parts in spans.items():
                 before = max(((lo, hi) for lo, hi in parts if lo < a), default=None)
                 if j != i and before is not None and (before[1] > a + EDGE_S) == still:
-                    aired = [k for k in of.get(j, ()) if shown[k].birth < a - 0.01 and shown[k].end >= min(before[1], a) - EDGE_S]
-                    best = max(best, pairs(aired, [k for k in first if k not in out]), key=lambda r: r[:2])
+                    end = min(before[1], a) - EDGE_S
+                    aired = [k for k in of.get(j, ()) if shown[k].birth < a - 0.01
+                             and (shown[k].end >= end or not still and shown[k].birth + WHOLE_S >= a)]
+                    best = max(best, pairs(aired, [k for k in first if k not in out], end), key=lambda r: r[:2])
             for o, k in best[-1]:
                 born[k] = min(born[k], born[o])
                 if not still or shown[k].birth - born[k] > JOIN_S:
                     out.add(k)
-        last = [k for k in here if k not in out and shown[k].end >= b - EDGE_S]
+        left = [k for k in here if k not in out]
         best = (0, 0.0, 0, 0, ())
         for j, parts in spans.items():
             for lo, _ in parts if j not in inherited else ():
                 if b < lo <= b + LIFE_S and not any(x < lo - 0.01 and y >= b for x, y in parts):
                     back = [k for k in of.get(j, ()) if lo - 0.01 <= shown[k].birth <= lo + EDGE_S]
-                    best = max(best, pairs(last, back), key=lambda r: r[:2])
+                    last = [k for k in left if shown[k].end >= b - EDGE_S or shown[k].birth + WHOLE_S >= lo]
+                    best = max(best, pairs(last, back, b - EDGE_S), key=lambda r: r[:2])
         out |= {o for o, _ in best[-1]}
     return out
