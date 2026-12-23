@@ -1,4 +1,5 @@
-"""O personagem (operador) de cada jogador nosso em cada round, lido na escolha de operador (por enquanto só na defesa).
+"""O personagem (operador) de cada jogador nosso em cada round: na defesa, pelos cards da escolha de operador; no ataque, pelos
+ícones do alto da tela, na fase de ação.
 
 Pedido do analista (22/12): "identifique quais personagens meu time está usando em cada rodada. Na defesa é fácil, naquela
 parte em que o dono da tela está sempre à direita também mostra o ícone de cada personagem, o nome por escrito e o nome do
@@ -22,6 +23,11 @@ da maioria das telas em 5.911.
 
 Decisão (``decide``): o jogador pode trocar até o fim da escolha, então vale o que as telas mostram por último, com a mesma
 cautela da bomb (o atraso entre as telas, e na grade duas telas mostrando o mesmo no fim); senão sai "?".
+
+**Ataque** (analista, 22/12): a tela da escolha mostra o mesmo, "MAS VOCÊ NUNCA DEVE CONFIAR NELA", porque na dronagem os
+atacantes ainda trocam. Dela só sai QUEM está em cada lugar (``PickWatcher.nicks``): a ordem dos cards é a dos ícones da barra
+de cima daquela tela. O personagem sai só dos 5 ícones de cima, quando a fase de ação começa (``na_acao``). Na defesa a mesma
+leitura só completa quem os cards não deram.
 """
 
 from __future__ import annotations
@@ -437,8 +443,9 @@ def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[dict[in
     if not cards_say or not bar:
         return cards_say or bar
     taken = {code for code in cards_say.values() if code != DOUBT}
-    return {who: cards_say[who] if cards_say.get(who, DOUBT) != DOUBT or bar.get(who, DOUBT) in (DOUBT, *taken) else bar[who]
-            for who in PLAYERS if who in cards_say or who in bar}
+    fill = {who: code if code not in taken else DOUBT for who, code in bar.items()}
+    return {who: cards_say[who] if cards_say.get(who, DOUBT) != DOUBT else fill.get(who, DOUBT)
+            for who in PLAYERS if who in cards_say or who in fill}
 
 
 # --- A barra de cima, na fase de ação (``na_acao``) ---
@@ -473,6 +480,8 @@ def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[d
                 notes.setdefault(who, []).append(value)
         if tiles:
             break
+    else:
+        return dict.fromkeys(PLAYERS, DOUBT)        # os ícones apareceram, mas não dá para saber de quem é cada um
     return {who: DOUBT if notes.get(who) and np.mean(notes[who]) < 100 * SAME_PERSON else SENS if (side, code) == (ATK, "SEN") else code
             for who, code in from_bar(tiles).items()}
 
@@ -494,6 +503,9 @@ def _order_in(data: dict, tile: int, lo: float, hi: float) -> tuple[dict[int, st
         mine = [(run[8][PLAYERS.index(who)], run[4]) for run in runs if run[1] == k and run[8][-1] < 100 * YOU_MIN]
         if mine:
             nicks[who] = sum(v * n for v, n in mine) / sum(n for _, n in mine)
+    if len(people) == CARDS - 1:                    # um card não lido: o lugar que sobra é de quem falta
+        (k,), (who,) = set(range(CARDS)) - set(people), set(PLAYERS) - set(people.values())
+        people = {**people, k: who}
     return people, nicks
 
 

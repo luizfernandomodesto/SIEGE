@@ -319,4 +319,4 @@ def test_the_sheet_has_the_picks_last(tmp_path):
 def test_the_summary_counts_the_full_rounds():
     maps = _maps("DEF", "DEF", "ATK")
     _decide(maps, *_screen(0, 20, 40), *_screen(1, 20, 40), *_screen(0, 220, 240))
-    assert P.summary(maps) == "os 5 lidos em 1 de 2 rounds de defesa, 5 em dúvida (?)"
+    assert P.summary(maps) == "os 5 lidos em 1 de 3 rounds, 5 em dúvida (?)"

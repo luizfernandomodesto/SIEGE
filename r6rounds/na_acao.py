@@ -44,6 +44,7 @@ ICON = (24, 18)                         # largura e altura do molde (3/4 de cima
 SHIFT = (4, 1)                          # folga de posição para cada lado (px do molde)
 READS = 14                              # quadros lidos por tela em cada janela...
 EVERY_S = 1.0                           # ... a até um por segundo
+CLOCK_EVERY_S = 0.5                     # fora das janelas, o relógio de cada tela é olhado duas vezes por segundo
 WINDOW_S = 65.0                         # a janela do "2:xx" dura 60 s: depois disso é outro round
 CONFIRM_S = 3.0                         # o "2:xx" de um quadro só, sem outro até isso depois, foi um engano do relógio
 KEEP_OPS = 12                           # personagens gravados por ícone e lado (os de maior nota)
@@ -124,6 +125,7 @@ class ActionWatcher:
     def __init__(self):
         self.windows: list[dict] = []
         self._open: dict[int, dict] = {}           # tela -> a janela dela
+        self._looked: dict[int, float] = {}        # tela -> a última hora em que o relógio dela foi olhado
         self.reads = 0
         self.errors = 0
         self.error = ""
@@ -135,6 +137,9 @@ class ActionWatcher:
             now = None
         if now is not None and (len(now["notes"]) >= READS or t - now["t1"] < EVERY_S - 1e-3):
             return
+        if 0 <= t - self._looked.get(index, -1e9) < CLOCK_EVERY_S - 1e-3:
+            return
+        self._looked[index] = t
         t0 = time.perf_counter()
         try:
             if not in_action(top, geo):

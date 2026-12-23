@@ -316,8 +316,11 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    jogador nosso sai dos cards da escolha de operador: o nome do personagem em letras grandes e o
    nick na plaquinha de baixo, em todas as telas. Vale a última escolha, como na bomb. Vai nas 5
    últimas colunas da planilha ("Atom Personagem"...). "?" = visto, mas em dúvida: uma tela só da
-   grade no fim da escolha, telas que discordam, ou o card vazio até o fim. No ataque a coluna fica
-   vazia por enquanto. Ainda não vai para a planilha oficial.
+   grade no fim da escolha, telas que discordam, ou o card vazio até o fim. No ataque a tela da
+   escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar: dela só sai a
+   ordem dos jogadores. O personagem sai dos 5 ícones do lado do placar, lidos quando o relógio
+   passa a "2:" (só na fase de ação, `r6rounds/na_acao.py`), somando as telas. Ainda não vai para a
+   planilha oficial.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar

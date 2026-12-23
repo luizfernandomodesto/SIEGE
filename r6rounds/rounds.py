@@ -417,7 +417,7 @@ class RoundEvent:
     # A bomb do round como na coluna Bomb da planilha do analista ("(Chalet) Bar"), lida na tela
     # (bombsite.py); "" = não lida, "?" = vista na defesa, mas em dúvida.
     bomb: str = ""
-    # O personagem de cada jogador nosso ({"Atom": "MIR", ...}; personagens.py), por enquanto só na defesa; "?" = visto, mas
+    # O personagem de cada jogador nosso ({"Atom": "MIR", ...}; personagens.py), nos dois lados; "?" = visto, mas
     # em dúvida; quem não foi lido fica de fora.
     picks: dict = field(default_factory=dict)
     # Como o round acabou, pelo ícone da linha do tempo do placar: "kills", "objetivo",

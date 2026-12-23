@@ -265,7 +265,7 @@ KILL_DOUBT_COLUMNS = (("Conferir kills", "kill_doubt", 44),)
 BOMB_COLUMNS = (("Bomb", "bomb", 20),)
 # ... o link do vídeo no começo do round (``inicio_round``)...
 LINK_COLUMNS = (("Link do round", "link", 52),)
-# ... e, por último, o personagem de cada jogador nosso no round (0.17.53, ``personagens``; por enquanto só na defesa).
+# ... e, por último, o personagem de cada jogador nosso no round (0.17.53, ``personagens``).
 PICK_TITLES = tuple(f"{who} Personagem" for who in KILL_NAMES)
 PICK_COLUMNS = tuple((title, f"pick:{i}", 17) for i, title in enumerate(PICK_TITLES))
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
