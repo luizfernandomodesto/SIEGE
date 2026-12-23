@@ -349,7 +349,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    saiu continua vivo; nos outros conta como morto. **Mortes deles sem kill nossa (desde a
    0.17.49, `r6rounds/feeddeles.py`):** fogo amigo, queda ou explosivo do outro time é achado
    no feed, entra na conta do round e o aviso diz a hora. **Round refeito no remake (desde a
-   0.17.49):** o que acabou sem duelo porque o outro time saiu usa as kills do refeito.
+   0.17.49):** o que acabou sem duelo porque o outro time saiu usa as kills do refeito; o que o
+   placar prova que foi jogado de novo, também quando o original teve kill (desde a 0.17.53).
    **Round sem leitura do feed:** se nada nosso (nem kill, nem morte) foi lido no round e uma
    parte dele ficou sem leitura, ou o começo dele não está no vídeo, as kills saem "?" na
    planilha, nunca 0, e o aviso diz o trecho que faltou. O mesmo no round que acabou pela
@@ -1034,6 +1035,18 @@ conta, e as kills, as mortes, o primeiro duelo, o Objetivo, a bomb, os personage
 e o link são os do refeito. Desde a 0.17.53, vale também quando eles saem ainda na
 escolha de operador, antes de a ação poder começar. Essa exceção é só da grade: na live de
 uma tela só, o round fica com o que o feed do original mostrou.
+
+**Último round de antes do remake jogado de novo (desde a 0.17.53).** Se o placar
+prova que ele não valeu, dele nada conta: as kills, as mortes, o primeiro duelo, o
+Objetivo, a bomb, os personagens e o link são os do refeito. A prova é o jogo novo
+abrir com o placar de antes do round (a tela "ROUND N" em 2 ou mais telas da grade,
+sem nenhum placar com menos rounds antes dela), com o round logo em seguida, e a
+tela do round seguinte nunca ter aparecido no jogo de antes. DZ ACAD 7/13, Chalet
+round 9: alguém caiu, todos saíram, e o "WON ROUND 9" de 28:47 veio da saída; o jogo
+novo abriu em 2-0 (os rounds 7 e 8) em 34:41, e o round de verdade acabou em 38:44.
+Sem essa prova (o round 7 refeito, que não tem placar na abertura), vale o refeito só
+quando o feed do original foi lido e não tem kill nem morte nossa. O round seguinte
+sem banner lido (o 10 dessa live) é lido a partir do fim do refeito.
 
 **Placar recriado errado.** Num remake, quem recria a partida pode errar o
 placar (ex.: 1-2 em vez de 2-1). Nesses casos sempre valem os rounds analisados

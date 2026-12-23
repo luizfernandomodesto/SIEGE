@@ -3,7 +3,8 @@ banner dele lido numa tela só, ou em nenhuma. E o round sem nada nosso lido e c
 nunca 0.
 
 ``tests/data/round_refeito.json.gz``: o 1º mapa de duas lives reais de treino (banners, placares, lobbies e revelações dos bans; na
-primeira, também as telas e os trechos que a leitura das kills viu).
+primeira, também as telas e os trechos que a leitura das kills viu). ``round_refeito_chalet.json.gz``: o 1º mapa de outra, com as
+linhas do kill feed do fim dele (1560 a 2700 s).
 """
 import copy
 import gzip
@@ -22,6 +23,8 @@ from r6rounds.rounds import (LOSS, UNKNOWN, WIN, ScoreObs, _recreated_opening, _
 from r6rounds.video import VideoSource
 
 DATA = json.loads(gzip.open(Path(__file__).parent / "data" / "round_refeito.json.gz", "rt", encoding="utf-8").read())
+DATA["dz_acad_7_13_chalet"] = json.loads(gzip.open(Path(__file__).parent / "data" / "round_refeito_chalet.json.gz", "rt",
+                                                  encoding="utf-8").read())
 LINK = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t={}s"
 
 
@@ -281,6 +284,69 @@ def test_a_misread_first_opening_does_not_count_the_round_that_was_starting():
     first = next(s for s in placares if s["kind"] == "intro" and s["t"] == 498.5)
     match = _one_map(_data("5f_7_7_labs", placares=sorted([*placares, {**first, "tile": 6, "them": 2}], key=lambda s: s["t"])))
     assert match.letters == "WLWLLWLLWLLW"
+
+
+# --------------------------------------------------------------------------
+# DZ ACAD 7/13 Chalet round 9: o jogo novo recria só a 2ª metade, com o placar de antes do round
+# --------------------------------------------------------------------------
+
+def _chalet(cut=None, more=(), kills=True):
+    base = _data("dz_acad_7_13_chalet", kills=kills)
+    scores = [s for s in base["placares"] if cut is None or not cut(s)] + list(more)
+    base["placares"] = sorted(scores, key=lambda s: s["t"])
+    return _one_map(base)
+
+
+def _again(match):
+    (new,) = [ev for ev in match.discarded if ev.redone == 9]
+    return new
+
+
+def test_the_round_played_again_in_the_second_half_game_has_its_own_kills_and_link(tmp_path):
+    # Alguém caiu e todos saíram: o "WON ROUND 9" de 1727,5 s veio da saída, sem kill nenhuma. Lobby aos 1772 s, o jogo novo
+    # abre em 2-0 (os rounds 7 e 8) aos 2081 s, e o round de verdade acaba aos 2324 s.
+    match = _chalet()
+    assert match.letters == "LLWWWWWWWWWL" and match.remake
+    r9, r10 = match.rounds[8:10]
+    assert _again(match).replayed and _again(match).t_start == 2324.0 and r9.t_start == 1727.5
+    rk = r9.kills
+    assert rk.kills == {"Atom": 1, "Hotancold": 2, "Spiritz": 2} and rk.died == {"GMZ", "Spiritz"}
+    assert rk.opening == ("Spiritz", "OPK") and rk.redone == 2324.0
+    rows = sheet_rows([match], _source(tmp_path))
+    assert rows[8].kills == (1, "FALSE", 0, "TRUE", 2, "FALSE", 2, "TRUE", 0, "FALSE")
+    assert "round refeito no remake" in rows[8].kill_doubt and oficial._kills_read(oficial._round_out(rows[8], rows[8].link, 9))
+    assert [row.link for row in rows[7:11]] == [LINK.format(t) for t in (1376, 2080, 2332, 2504)]
+    # o round 10, sem banner nem abertura lidos, vem logo depois do refeito: a passada do feed lê do banner dele ao do 11
+    assert r10.placeholder and [(ev is r10, lo, hi) for ev, _, lo, hi in KF._holes([match])] == [(True, 2325.0, 2679.5)]
+    assert any(lo == 2325.0 and hi == 2679.5 for _, lo, hi in KF.reading_windows([match]))
+
+
+def test_the_link_of_the_round_played_again_does_not_need_the_kills(tmp_path):
+    rows = sheet_rows([_chalet(kills=False)], _source(tmp_path))
+    assert rows[8].link == LINK.format(2080) and rows[8].result == WIN
+
+
+def _opening(s):
+    return s["kind"] == "intro" and 2050 < s["t"] < 2100
+
+
+@pytest.mark.parametrize("case", ["sem a abertura", "abertura numa tela só", "o original acabou mesmo", "refeito desde o 1º round"])
+def test_without_the_proof_in_the_score_the_round_was_not_played_again(case):
+    first = next(s for s in DATA["dz_acad_7_13_chalet"]["placares"] if _opening(s))
+    cut, more = None, []
+    if case == "sem a abertura":
+        cut = _opening
+    elif case == "abertura numa tela só":
+        cut = lambda s: _opening(s) and s["tile"] != first["tile"]     # noqa: E731
+    elif case == "o original acabou mesmo":                            # a tela do round 10 depois do banner do 9
+        more = [{**first, "t": 1739.0, "us": 7, "them": 2, "tile": tile} for tile in (0, 1)]
+    else:                                                              # o jogo novo passou pelo placar 1-0 antes
+        more = [{**first, "t": 1950.0, "us": 1, "them": 0}]
+    match = _chalet(cut, more)
+    assert not _again(match).replayed and match.letters == "LLWWWWWWWWWL"
+    # sem a prova do placar vale a do feed: o original foi lido na ação inteira, sem kill nem morte nossa. Os 4 s que sobram
+    # no começo da ação (1633,5 a 1637,5 s, sem linha nenhuma) não são falta de leitura
+    assert match.rounds[8].kills.redone == 2324.0
 
 
 # --------------------------------------------------------------------------

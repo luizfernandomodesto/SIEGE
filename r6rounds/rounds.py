@@ -448,6 +448,9 @@ class RoundEvent:
     # Round descartado que refez, no jogo recriado, o último round de antes do remake (``_merge_half_remake``): o número
     # dele na partida. As kills dele valem se o original acabou sem duelo (``killfeed._from_redone``). None = os outros.
     redone: int | None = None
+    # ... e o placar prova que ele foi jogado de novo, e não refeito às pressas para recriar o placar (``_reopened``): do
+    # original nada conta (kills, mortes, primeiro duelo, Objetivo, bomb, personagens e link são os do refeito)
+    replayed: bool = False
 
     @property
     def main_text(self) -> str:
@@ -1914,6 +1917,28 @@ def _resumes_with_any_score(a: MatchMap, b: MatchMap, max_rounds: int) -> bool:
             and played + max(real) - resumed_at + 1 <= max_rounds)
 
 
+def _reopened(a: MatchMap, b: MatchMap, ea: RoundEvent, eb: RoundEvent, lobbies: list[float] | None) -> bool:
+    """O último round de antes do remake (``ea``) foi abandonado e jogado de novo (``eb``)? A mesma prova do jogo recriado
+    com a numeração da partida (``drop_replayed_rounds``), no jogo que recria só a 2ª metade: ele já abriu com o placar de
+    ANTES do round (a tela de abertura dele em várias telas, ``_recreated_opening``, e nenhum placar com menos rounds antes
+    dela), o primeiro banner dele é o do round, e no jogo de antes a tela do round seguinte não apareceu. Quem recria a
+    partida para continuar depois do round põe o placar com ele, ou refaz às pressas os rounds desde o primeiro.
+
+    DZ ACAD 7/13 Chalet round 9: alguém caiu, todos saíram, e o "WON ROUND 9" de 1727 s veio da saída; o lobby em 1772 s, o
+    jogo novo abriu em 2-0 (os rounds 7 e 8) aos 2081 s, em 4 telas, e o round acabou aos 2324 s. O round 7 refeito não tem
+    essa prova (a abertura do round 1 não mostra placar): ele continua com a do feed (``killfeed._from_redone``)."""
+    if ea.round_no is None or (ea.round_no + 1) in a.intro_rounds:
+        return False
+    if eb.round_no != min(e.round_no for e in b.rounds if not e.placeholder):
+        return False
+    scores = a.scores + b.scores
+    opening = _recreated_opening(eb.round_no, ea.t_end, eb.t_start, lobbies, scores)
+    if not opening:
+        return False
+    since = max(t for t in lobbies if ea.t_end <= t <= eb.t_start)
+    return not any(since < o.t < opening[0].t and o.us + o.them < eb.round_no - 1 for o in scores)
+
+
 def _not_the_game(b: MatchMap) -> bool:
     """Depois do lobby, um banner só e nenhuma tela "ROUND N" do jogo (nem a do
     round dele, antes, nem a do seguinte, depois): não é o jogo recriado, é o
@@ -1953,6 +1978,10 @@ def _merge_half_remake(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[
                 eb.notes.insert(0, f"round {pos} refeito no remake (no jogo novo: round {pos - half}); "
                                    "vale o resultado original")
                 eb.redone = pos if pos == played else None
+                if eb.redone is not None and ea.result == eb.result and _reopened(a, b, ea, eb, lobbies):
+                    eb.replayed = True
+                    eb.notes.insert(1, f"o jogo novo abriu com o placar de antes do round {pos}: do original nada mais "
+                                       "conta (kills, bomb e link são os do refeito)")
                 discarded.append(eb)
             continue
         replaces_fake = ea is not None and not ea.placeholder

@@ -3862,7 +3862,7 @@ def redone_notes(ev) -> list[str]:
         return []
     from .video import format_time
 
-    return [f"kills do round refeito no remake (acabou em {format_time(t)}): o original acabou sem kill nem morte nossa"]
+    return [f"kills do round refeito no remake (acabou em {format_time(t)}): o que foi abandonado não conta"]
 
 
 def their_teamkill_notes(ev) -> list[str]:
@@ -4092,14 +4092,24 @@ def _holes(maps) -> list[tuple[object, object, float, float]]:
 
     Com um round descartado no meio (a tentativa abandonada antes de o jogo ser recriado, ``rounds.drop_abandoned_ends``),
     o trecho começa na tela de abertura do round jogado de novo, lida depois dele; sem ela, não há como separar os dois.
-    (A ação começa uns 65 s depois da abertura e ``QUIET_S`` depois do banner: o começo é o que dá os ``QUIET_INTRO_S``.)"""
+    (A ação começa uns 65 s depois da abertura e ``QUIET_S`` depois do banner: o começo é o que dá os ``QUIET_INTRO_S``.)
+
+    O round de antes refeito no jogo recriado (``RoundEvent.redone``) também fica no meio, e é o fim dele que vale: o trecho
+    começa no banner do refeito. DZ ACAD 7/13 Chalet round 10: o 9 acabou aos 1727 s e, refeito, aos 2324 s; o 10 veio logo
+    depois, sem banner nem abertura lidos, e a passada do feed pulava o round inteiro."""
     out = []
     for match in maps:
+        played = {}                          # o round refeito -> o fim do último refeito dele
+        for ev in getattr(match, "discarded", []):
+            if not ev.placeholder and ev.redone is not None:
+                played[ev.redone] = max(played.get(ev.redone, 0.0), ev.t_end, ev.t_start + END_PAD_S)
         gone = [ev.t_end for ev in getattr(match, "discarded", []) if not ev.placeholder]
         for before, ev, after in zip(match.rounds, match.rounds[1:], match.rounds[2:]):
             if not ev.placeholder or ev.before_recording or before.placeholder or after.placeholder:
                 continue
             lo, hi = max(before.t_end, before.t_start + END_PAD_S), after.t_start + END_PAD_S
+            if lo < played.get(before.round_no, 0.0) < hi:
+                lo = played[before.round_no]
             left = max((t for t in gone if lo < t < hi), default=None)
             opening = match.intro_times.get(ev.round_no) if left is not None and ev.round_no is not None else None
             if opening is not None and left < opening < hi:
@@ -5728,6 +5738,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
 # pequenas, trecho sem leitura), "nenhum duelo" pode ser só falta de leitura, e as kills do refeito não são as do round
 REDONE_TILES = 2
 REDONE_STEP_S = 30.0
+REDONE_REST_S = 10.0     # o que sobra no começo da ação, mais curto que isso, entra no pedaço seguinte (``_action_read``)
 REDONE_END_S = 12.0      # e, no fim do round, também nestes últimos segundos (as mensagens de quem saiu)
 
 
@@ -5739,14 +5750,18 @@ def _action_read(lines_, lo: float | None, t_end: float) -> bool:
     treino a 1ª kill ou morte mais cedo veio 79,5 s depois do banner anterior, e o único round que acabou antes de
     ``QUIET_S`` (SSG 17/8 Kafe round 5, 37,5 s) foi abandonado e jogado de novo. Conta o tempo desde o banner do round
     anterior, e não o da janela do round, que também pode começar num round descartado, na tela de abertura ou no começo da
-    gravação: aí a ação pode ter existido."""
+    gravação: aí a ação pode ter existido.
+
+    O que sobra no começo da ação, com menos de ``REDONE_REST_S``, não é um pedaço à parte: nesses poucos segundos o normal é
+    ninguém ter linha no feed ainda, e o round abandonado parecia não lido (DZ ACAD 7/13 Chalet round 9: sobravam 4 s)."""
     if lo is None:
         return True
     begin, hi = lo + QUIET_S, t_end
     spans = [(t_end - REDONE_END_S, t_end)]
     while not spans[1:] or hi > begin:
-        spans.append((max(hi - REDONE_STEP_S, begin) - 5.0, hi))    # (a ação que mal começou: o fim da preparação também)
-        hi -= REDONE_STEP_S
+        cut = hi - REDONE_STEP_S if hi - REDONE_STEP_S - begin >= REDONE_REST_S else begin
+        spans.append((cut - 5.0, hi))         # (a ação que mal começou: o fim da preparação também)
+        hi = cut
     return all(len({ln.tile for ln in lines_ if a <= ln.birth <= b + 1.0}) >= REDONE_TILES for a, b in spans)
 
 
@@ -5759,6 +5774,9 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     de 1585 s é o da saída deles. O lobby veio em 1626 s, e o round foi jogado de novo no jogo novo (banner em 1902 s):
     o duelo do round é o de lá. O round que teve kill ou morte nossa foi jogado, e fica como está; o que ficou vazio por
     falta de leitura (``_action_read``) também.
+
+    A não ser que o placar prove que o round foi jogado de novo (``RoundEvent.replayed``, ``rounds._reopened``): aí nada do
+    original conta, nem a kill de antes de todos saírem ("se o round foi refeito, nada dele conta", o analista).
 
     Só quando a passada do feed leu o trecho do refeito (``presence``): as leituras de antes da 0.17.49 pulavam esse trecho
     e só têm as linhas que ainda estavam na tela depois do banner dele, as últimas do round. No mesmo 5F 5/25, lido na
@@ -5775,9 +5793,10 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     begin = {id(ev): None if since.get(id(ev), QUIET_S) < QUIET_S else lo for ev, lo, _ in round_windows(maps)}
     todo = []
     for n, i, k in _redone_rounds(maps):
-        ev = maps[n].rounds[i]
-        if (empty(ev.kills) and id(ev) in begin and _action_read(lines_, begin[id(ev)], ev.t_start)
-                and was_read(maps[n], ev, maps[n].discarded[k])):
+        ev, again = maps[n].rounds[i], maps[n].discarded[k]
+        left = again.replayed or (empty(ev.kills) and id(ev) in begin
+                                  and _action_read(lines_, begin[id(ev)], ev.t_start))
+        if left and was_read(maps[n], ev, again):
             todo.append((n, i, k))
     if not todo:
         return
@@ -5792,9 +5811,9 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
             match.intro_times = {**match.intro_times, old.round_no: intro}
         match.rounds[i], match.discarded[k] = new, old
     run(other)
-    for n, i, _ in todo:
+    for n, i, k in todo:
         new = other[n].rounds[i]
-        if new.kills is not None and not empty(new.kills):
+        if new.kills is not None and (maps[n].discarded[k].replayed or not empty(new.kills)):
             new.kills.redone = new.t_start
             maps[n].rounds[i].kills = new.kills
             maps[n].rounds[i].early_end = new.early_end     # (o original acabou cedo pela saída deles)

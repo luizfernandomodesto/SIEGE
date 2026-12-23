@@ -417,7 +417,7 @@ def test_the_hole_that_can_not_be_split_stays_unread(case):
 # --- o último round antes do remake, refeito no jogo novo ---
 
 
-def _redone(lines_, *, original="W", again="W", redone=2, decide=True, action=55.0):
+def _redone(lines_, *, original="W", again="W", redone=2, decide=True, action=55.0, replayed=False):
     """Round 1 em 300; round 2 em 430 (acabou com o outro time saindo do jogo) refeito no jogo novo em 760; round 3 em 1000."""
     def ev(t, n, result):
         return RoundEvent(t_start=t, t_end=t + 3.0, round_no=n, result=result, how="", confidence=1.0)
@@ -425,7 +425,7 @@ def _redone(lines_, *, original="W", again="W", redone=2, decide=True, action=55
     first = 430.0 - KF.QUIET_S - action
     match = MatchMap(1, [ev(first, 1, "W"), ev(430.0, 2, original), ev(1000.0, 3, "L")], name="Fortress")
     new = ev(760.0, 1, again)
-    new.redone = redone
+    new.redone, new.replayed = redone, replayed
     match.discarded = [new]
     if decide:
         KF.decide([match], _background() + lines_)
@@ -565,6 +565,57 @@ def test_the_original_without_feed_read_does_not_take_the_kills_of_the_round_pla
     assert rk.redone is None and not rk.kills and not rk.died and rk.opening is None
     # com a ação inteira lida, vale o refeito
     assert _redone(_redone_lines((340.0, 380.0, 409.0, 425.0)), action=100.0).rounds[1].kills.kills == {"Atom": 1}
+
+
+def test_the_round_that_the_score_proves_played_again_has_nothing_of_the_original():
+    """O placar prova que o round foi jogado de novo (``RoundEvent.replayed``): a morte de antes de todos saírem e a ação não
+    lida do original não seguram o refeito ("se o round foi refeito, nada dele conta"). Sem o refeito lido, nada muda."""
+    death = [_line(tile, 410.0, victim={"Spiritz": 0.90}) for tile in range(3)]
+    for lines_ in (_redone_lines() + death, _redone_lines(original=())):
+        rk = _redone(lines_, replayed=True).rounds[1].kills
+        assert (rk.kills, rk.died, rk.opening, rk.redone) == ({"Atom": 1}, {"GMZ"}, ("Atom", "OPK"), 760.0)
+    # o refeito lido e sem kill nem morte nossa: a do original também não conta
+    rk = _redone(death, replayed=True).rounds[1].kills
+    assert (rk.kills, rk.died, rk.opening, rk.redone) == ({}, set(), None, 760.0)
+    match = _redone([], decide=False, replayed=True)
+    KF.decide([match], _background() + _redone_lines() + death, presence=[[0, 0.0, 431.0], [0, 758.0, 1005.0]])
+    rk = match.rounds[1].kills
+    assert (rk.kills, rk.died, rk.redone) == ({}, {"Spiritz"}, None)
+
+
+@pytest.mark.parametrize("action, births, read", [
+    (94.0, (426.0, 390.0, 360.0), True),                # sobram 4 s no começo da ação: sem linha neles é o normal
+    (94.0, (426.0, 390.0), False),                      # o pedaço de antes, com os 4 s junto, não foi lido
+    (102.0, (426.0, 390.0, 360.0), False),              # 12 s já são um pedaço: sem linha nenhuma, não prova
+    (102.0, (426.0, 390.0, 360.0, 335.0), True),
+])
+def test_the_few_seconds_left_at_the_start_of_the_action_are_not_a_piece(action, births, read):
+    lines_ = [_line(tile, t) for t in births for tile in range(3)]
+    assert KF._action_read(lines_, 430.0 - action - KF.QUIET_S, 430.0) is read
+
+
+def test_the_hole_after_the_round_played_again_starts_at_its_end():
+    """DZ ACAD 7/13 Chalet round 10, sem banner lido: o 9 acabou na saída de todos e foi refeito no jogo novo. O trecho do 10
+    começa no banner do refeito, e a passada do feed o lê."""
+    def ev(t, n, result):
+        return RoundEvent(t_start=t, t_end=t + 3.0, round_no=n, result=result, how="", confidence=1.0)
+
+    hidden = ev(1000.0, 3, "W")
+    hidden.placeholder = True
+    match = MatchMap(1, [ev(300.0, 1, "W"), ev(430.0, 2, "W"), hidden, ev(1200.0, 4, "L")], name="Chalet",
+                     intro_times={4: 1010.0})
+    new = ev(760.0, 2, "W")
+    match.discarded = [new]
+    assert KF._holes([match]) == []                                           # um banner no meio, de não se sabe o quê
+    new.redone = 2
+    assert [(a.round_no, b.round_no, lo, hi) for a, b, lo, hi in KF._holes([match])] == [(3, 4, 763.0, 1201.0)]
+    lines_ = _redone_lines()[:-3] + [_line(tile, 900.0, kill={"Hotancold": 0.90}) for tile in range(3)]
+    lines_ += [_line(tile, 1150.0, victim={"Kason": 0.90}) for tile in range(3)]
+    KF.decide([match], _background() + lines_)
+    r2, r3, r4 = match.rounds[1:]
+    assert r2.kills.kills == {"Atom": 1} and r2.kills.died == {"GMZ"} and r2.kills.redone == 760.0
+    assert r3.kills.kills == {"Hotancold": 1} and not r3.kills.died and r3.placeholder
+    assert r4.kills.died == {"Kason"} and not r4.kills.kills
 
 
 def test_the_round_played_again_is_read_from_the_video():

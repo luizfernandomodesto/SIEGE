@@ -120,11 +120,13 @@ def _next_seen(match, n: int, after: float) -> tuple[float | None, int]:
 
 def _played_again(match):
     """O mapa com o round refeito no remake no lugar do original, quando as kills do round são as dele
-    (``killfeed._from_redone``): do original nada conta, e o link é o do começo do refeito."""
+    (``killfeed._from_redone``) ou o placar prova que ele foi jogado de novo (``rounds._reopened``): do original nada
+    conta, e o link é o do começo do refeito."""
     from .killfeed import _redone_rounds
 
     again = {i: match.discarded[k] for _, i, k in _redone_rounds([match])
-             if getattr(match.rounds[i].kills, "redone", None) == match.discarded[k].t_start}
+             if match.discarded[k].replayed
+             or getattr(match.rounds[i].kills, "redone", None) == match.discarded[k].t_start}
     if again:
         match = copy.copy(match)
         match.rounds = [again.get(i, ev) for i, ev in enumerate(match.rounds)]
