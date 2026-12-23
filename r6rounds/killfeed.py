@@ -5039,6 +5039,128 @@ def _trade_kills(rk: RoundKills, feed: list[Line], start: float, apart: tuple[li
     return put
 
 
+# (0.17.53) ``_net_joint``: a rede das telas que mostram a mesma linha do feed, juntas. Na tela pequena (504 px, a lista de
+# canais do Discord aberta) nenhuma tela lê o nome com certeza, mas todas dão o mesmo na frente, e os moldes dão o nome errado
+# (numa das telas do CAG 11/4 Villa, "Spiritz" 0,66 a 0,69 em quase toda linha). Vale a média geométrica das telas (uma tela que
+# não vê o nome derruba a conta): o nome com JOINT_NET, JOINT_OTHER vezes a de "outro" e JOINT_SECOND vezes a do 2º nome, e a
+# outra ponta da linha do adversário com JOINT_THEIRS.
+# No censo das lives de treino (23/12, 51 lives), só com as 3 telas que pior liam cada linha: 10.687 de 11.196 linhas nossas com
+# o nome certo, 1 errada (duas mortes emendadas numa tela) e o resto sem nome; das 5.146 deles, nenhuma virou nossa. Os nicks
+# deles parecidos com um nosso ("RXXEXXC.SCARZ" e a linha sem matador lidos "Hotancold" 0,3 a 0,7) têm "outro" de 0,12 para
+# cima, e as linhas nossas de verdade ficam abaixo de 0,04.
+JOINT_TILES = 3
+JOINT_NET = 0.45
+JOINT_OTHER = 10.0
+JOINT_SECOND = 4.0
+JOINT_THEIRS = 0.80
+JOINT_FULL = 2                # telas com a linha inteira (ANOTHER_LIFE quadros): não é a velha achada de novo
+
+
+def _same_rows(a: Line, b: Line) -> bool:
+    """As linhas de duas telas andam nas mesmas fileiras (na maioria dos quadros em que as duas foram vistas)."""
+    rows = {o.t: o.pos for o in a.obs}
+    both = [rows[o.t] == o.pos for o in b.obs if o.t in rows]
+    return 2 * sum(both) > len(both) if both else a.obs[0].pos == b.obs[0].pos
+
+
+def _joint_name(lines_: list[Line]) -> tuple[str, str] | None:
+    """O rótulo ("kill" ou "morte", nome) que a rede das telas dá junta (JOINT_*); None sem certeza."""
+    size = len(NAMES)
+
+    def head(at: int) -> list[float]:
+        """A média geométrica de cada nome num papel (quem matou: 0; a vítima: ``size``), e a de "outro" no fim."""
+        out = []
+        for i in range(size + 1):
+            ps = [ln.net_all[at + i] if i < size else 1 - sum(ln.net_all[at:at + size]) for ln in lines_]
+            out.append(float(np.exp(np.mean(np.log(np.maximum(ps, 1e-3))))))
+        return out
+
+    hit, by = head(size), head(0)
+    for kind, mine, other in (("morte", hit, by), ("kill", by, hit)):
+        w = max(range(size), key=lambda i: mine[i])
+        second = max(mine[i] for i in range(size) if i != w)
+        if (mine[w] >= JOINT_NET and mine[w] >= JOINT_OTHER * mine[size] and mine[w] >= JOINT_SECOND * second
+                and other[size] >= JOINT_THEIRS):
+            return kind, NAMES[w]
+    return None
+
+
+def _joint_reads(feed: list[Line]) -> list[tuple[str, str, tuple[Line, ...]]]:
+    """As linhas do feed nascidas na fileira de baixo em JOINT_TILES telas ou mais, na mesma hora (LINE_GAP_S) e nas mesmas
+    fileiras (``_same_rows``), com o rótulo que a rede das telas dá junta (``_joint_name``), por nascimento."""
+    lines_ = sorted((ln for ln in feed if getattr(ln, "net_all", None) is not None and ln.obs and ln.obs[0].pos == 0
+                     and SOLO_SEEN <= ln.seen <= REBORN_LIFE), key=lambda ln: (ln.birth, ln.tile))
+    births = [ln.birth for ln in lines_]
+    used: set[int] = set()
+    out = []
+    for n, ln in enumerate(lines_):
+        if n in used:
+            continue
+        group = {ln.tile: n}
+        for m in range(n + 1, bisect_right(births, ln.birth + LINE_GAP_S)):
+            if m not in used and lines_[m].tile not in group and _same_rows(ln, lines_[m]):
+                group[lines_[m].tile] = m
+        mine = tuple(lines_[m] for m in group.values())
+        if len(mine) < JOINT_TILES or sum(m.seen >= ANOTHER_LIFE for m in mine) < JOINT_FULL:
+            continue
+        used.update(group.values())
+        key = _joint_name(list(mine))
+        if key is not None:
+            out.append((*key, mine))
+    return out
+
+
+def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]], feed: list[Line],
+               apart: tuple[list[float], list[Line]], owners: dict[int, str] | None = None,
+               opener: FeedEvent | None = None, friendly: list[FeedEvent] | tuple = ()) -> bool:
+    """Põe no round a kill e a morte que nenhuma tela leu sozinha, mas que a rede das telas dá junta (``_joint_reads``), numa
+    linha que nenhum evento contado tem (nem com outro nome). As guardas são as de ``_net_solo``: quem matou está vivo (a
+    linha da morte dele não entrou antes em nenhuma das telas) e o round não passa de ROUND_KILLS; quem morreu ainda não tinha
+    morrido, não mata depois e não é o 5º num round ganho; não é fogo amigo. Outra kill dele a até REBORN_S só vale com uma
+    tela mostrando as duas linhas, uma vida inteira depois da outra (``_another``). Entra antes da CONTA-F (``_fill_kills``),
+    que completava a conta com o nome dos moldes de uma tela só.
+
+    CAG 11/4 Villa (telas de 504 px, só 3 das 5 com a régua). Round 10: "Kason.100T -> DDMan.CAG" (rede 0,60, 0,61 e 0,55
+    para o Kason; moldes: Kason numa tela e Spiritz em outra) era completada como a 4ª kill do Spiritz, e a morte do Kason
+    logo depois (0,56, 0,77 e 0,74) não contava: o OPK dele saía do Atom. Round 9: a 2ª kill do Kason, 6 s depois da 1ª,
+    faltava, porque uma tela dizia "Spiritz" pelos moldes."""
+    put = False
+    won = (getattr(ev, "fixed_from", None) or getattr(ev, "result", None)) == WIN
+    for kind, who, lines_ in reads:
+        t = min(ln.birth for ln in lines_)
+        if kind == "kill" and sum(rk.kills.values()) >= ROUND_KILLS:
+            continue
+        if kind == "morte" and (who in rk.died or won and len(rk.died) >= len(NAMES) - 1):
+            continue
+        if any(x is ln for e in rk.events for x in e.lines for ln in lines_) or any(
+                _same_line(ln, e) for e in rk.events for ln in lines_):
+            continue
+        if any(e.kind == kind and e.who == who and abs(e.t - t) <= REBORN_S
+               for e in (*friendly, *((opener,) if opener is not None else ()))):
+            continue
+        fe = FeedEvent(t, kind, who, 1, len(lines_), {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in lines_}, solo=True,
+                       lines=lines_)
+        if kind == "kill":
+            if any(e.kind == "kill" and e.who == who and abs(e.t - t) <= REBORN_S
+                   and not any(_another(ln, m) or _another(m, ln) for ln in lines_ for m in e.lines) for e in rk.events):
+                continue
+            if any(e.kind == "morte" and e.who == who and m.tile == ln.tile and m.birth < ln.birth
+                   for e in rk.events for m in e.lines for ln in lines_):
+                continue                            # a mesma tela mostra a morte dele antes: quem já morreu não mata
+            if not _alive_at(rk, who, t) or _same_team(fe, apart) or any(
+                    _friendly(ln, who, rk, [m for m in feed if m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S],
+                              owners or {}) for ln in lines_):
+                continue
+            rk.kills[who] = rk.kills.get(who, 0) + 1
+        else:
+            if any(e.kind == "kill" and e.who == who and e.t > t + ULTIMA_DEAD_S for e in rk.events):
+                continue
+            rk.died.add(who)
+        rk.events.append(fe)
+        put = True
+    return put
+
+
 def _since_banner(maps) -> dict[int, float]:
     """Round (``id``) -> os segundos desde o banner do round anterior, nos rounds seguidos do mesmo mapa com o banner
     dos dois lido."""
@@ -5384,6 +5506,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     late = {} if single else _late_events(evs, windows)
     fresh = {} if single else _fresh_late_events(evs, windows)
     solo = [] if single else _solo_lines(feed, owners)
+    joint = [] if single else _joint_reads(feed)
     banner = None if single else _BannerLines(feed, owners, said)
     halves = _joined_halves(lines_, joined, set(messages or ())) if joined and not single else []
     side_index = None
@@ -5526,6 +5649,12 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             if apart_index is None:
                 apart_index = _apart_index(feed)
             if _trade_kills(rk, feed, start, apart_index, owners, opener, friendly):
+                rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        mine = [x for x in joint if start <= min(ln.birth for ln in x[2]) <= ev.t_start + EDGE_S]
+        if mine:
+            if apart_index is None:
+                apart_index = _apart_index(feed)
+            if _net_joint(ev, rk, mine, feed, apart_index, owners, opener, friendly):
                 rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if banner is not None and _needs_last_kill(ev, rk):
             # a última kill do round ganho por eliminação: a linha nova logo depois do banner (R4, LATE_NEW_S) ou,
