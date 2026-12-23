@@ -228,6 +228,19 @@ def test_a_tab_that_failed_to_be_born_leaves_nothing_behind():
         assert values(google.sheet) == before
 
 
+def test_a_new_tab_someone_already_wrote_in_is_not_taken_away():
+    google = Google(sheet())
+    assert save(google, ROUNDS[1], create=True)["ok"]
+    born = google.order.index("createFilter") + 2
+    checked = google.order.index("setValues", born)
+    assert checked - born > 5
+    for n in range(born, checked + 1):
+        google = Google(sheet(), falhas={"edicao": {"antes_da": n, "l": 3, "c": 8, "v": "dele", "aba": 2}})
+        assert save(google, ROUNDS[1], create=True)["erro"] == "mudou"
+        assert written(google) == [["", "", "", "", "", "", "", "dele", "", "", "", ""]]
+        assert read(google)["livre"] == 4                            # a aba ficou, com os títulos: o programa lê de novo
+
+
 def test_a_tab_that_could_not_be_taken_away_is_said():
     google = Google(sheet(), falhas={"do_metodo": {"nome": "createFilter", "vez": 1, "seguidas": 9}})
     assert save(google, ROUNDS[1], create=True)["desfeito"] is True and len(google.sheet["abas"]) == 2
@@ -538,7 +551,7 @@ def test_many_swaps_and_new_rows_at_once():
     c = [*ROUNDS[3][:1], line(3, "Atom", clock="?"), *ROUNDS[3][1:]]
     e = [line(5, "Atom", clock="2:01"), *ROUNDS[5][1:]]
     new = round_(6)
-    swaps = [(at(ROUNDS[5], 18), e), (at(ROUNDS[1], 2), a), (at(ROUNDS[3], 10)[::-1], c), (at(ROUNDS[2], 6), b)]
+    swaps = [(at(ROUNDS[5], 18), e), (at(ROUNDS[1], 2)[::-1], a), (at(ROUNDS[3], 10)[::-1], c), (at(ROUNDS[2], 6), b)]
     # (entram três linhas e saem três: as novas começam onde começariam)
     assert save(google, new, swaps) == good(20, 22)
     want = [*a, *b, *c, *ROUNDS[4], *e, *new]
@@ -574,6 +587,11 @@ def test_the_rows_of_a_round_may_be_far_apart():
     notes = {v(r[12]): v(r[7]) for r in tab(google)["linhas"] if v(r[12])}
     assert notes == {"a": "Spiritz", "b": "Kason"} and {c[0] for c in google.touched} == {
         lines[tuple(ROUNDS[2][0])], max(b[0] for b in before) + 1}
+    # sem nada ao lado também: a linha é dele, na ordem que ele escolheu
+    google = Google(clock_tab(rows))
+    turned = [ROUNDS[2][3], ROUNDS[2][2], ROUNDS[2][1], more[1]]
+    assert save(google, swaps=[(before, turned)]) == good(4)
+    assert written(google) == [more[1] if row == ROUNDS[2][0] else row for row in rows]
     # e a que sai: só a linha dela
     google = Google(clock_tab(rows))
     assert save(google, swaps=[(before, ROUNDS[2][1:])])["ok"]
