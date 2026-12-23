@@ -1173,7 +1173,7 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
                + ["o TAB mostra morte deles sem kill nossa"] * (False in unkilled)
                + ["o feed mostra morte ou saída deles sem kill nossa"] * (True in unkilled)
                + ["os kills são os do round refeito no remake"] * redone
-               + ["a 1ª linha do feed é fogo amigo deles"] * theirs + ["nada nosso foi lido no feed"] * unread)
+               + ["a 1ª linha do feed é fogo amigo deles"] * theirs + ["o feed não foi lido, ou quase nada dele"] * unread)
         lines.append("Conferir os kills (a conta do round não fecha" + "".join(f", ou {w}" for w in why) + "):")
         for m, ev in counts:
             when = "" if ev.placeholder else f" (o round acaba em {format_time(ev.t_start)})"

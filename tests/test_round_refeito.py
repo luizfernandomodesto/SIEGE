@@ -298,7 +298,7 @@ def test_a_round_whose_window_was_not_read_has_no_zeros(tmp_path):
     assert [ev.round_no for ev in match.rounds[:6] if ev.kills.not_read] == [5]
     r5 = match.rounds[4]
     assert r5.kills.unread == [(1098.0, 1281.0)]
-    assert kill_doubt(r5) == UNREAD_5 and "nada nosso foi lido no feed):" in summary_text(_source(tmp_path), maps)
+    assert kill_doubt(r5) == UNREAD_5 and "o feed não foi lido, ou quase nada dele):" in summary_text(_source(tmp_path), maps)
     rows = sheet_rows(maps, _source(tmp_path))
     assert rows[4].kills == ("?", "") * 5 and (rows[4].op_name, rows[4].op_kind) == ("", "")
     assert sum(match.rounds[5].kills.kills.values()) == 5 and "?" not in rows[5].kills
