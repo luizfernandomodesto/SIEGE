@@ -10,7 +10,8 @@ baixado, e nada do que está na pasta da live muda.
 - Live já com o relógio nas leituras: vale a aba "Relógio das kills" da planilha dela.
 - Sem a caixa-preta inteira: na live de uma tela só, as fotos da barra de cima do kills_linhas.npz (uma por linha do feed); nas
   outras, "?" no que faltar.
-- O que foi lido da caixa-preta fica em ``relogio.json``, na pasta da live: na próxima vez ela não é lida de novo.
+- O que foi lido da caixa-preta fica em ``relogio.json``, na pasta da live: na próxima vez ela não é lida de novo, e ele vale
+  também se ela já foi apagada.
 """
 
 from __future__ import annotations
@@ -255,16 +256,18 @@ def _spans(folder: Path, kills: dict, live: Live, tell) -> list:
     """Os trechos do relógio (``relogio``) de uma live que não os tem nas leituras: da caixa-preta; sem ela, ou com ela pela
     metade, das fotos da live de uma tela só."""
     path = next((p for p in (folder / BOX_FILE, box_path(folder)) if p.exists()), None)
-    spans = []
+    kept, spans = folder / SPANS_FILE, []
     if path is None:
-        live.how = NO_BOX
+        saved = _saved(kept)                       # (apagada depois de lida: vale o que ficou guardado dela)
+        live.how = NO_BOX if saved is None else BOX
+        spans, live.problem = saved or ([], "")
     else:
         live.how = BOX
         try:
-            spans, live.problem = _box_spans(path, folder / SPANS_FILE, tell)
+            spans, live.problem = _box_spans(path, kept, tell)
         except _Broken as exc:
             live.problem, live.detail = str(exc), f"{type(exc.__cause__).__name__}: {exc.__cause__}" if exc.__cause__ else ""
-    if (path is None or live.problem) and "ocr" in kills:            # live de uma tela só
+    if (live.how == NO_BOX or live.problem) and "ocr" in kills:      # live de uma tela só
         try:
             photos = relogio.from_photos(readings.load_kill_crops(folder), kills["linhas"])
         except Exception as exc:  # noqa: BLE001 - o arquivo das fotos estragado: fica como sem elas
@@ -275,16 +278,25 @@ def _spans(folder: Path, kills: dict, live: Live, tell) -> list:
     return spans
 
 
-def _box_spans(path: Path, kept: Path, tell) -> tuple[list, str]:
-    """Os trechos do relógio lidos da caixa-preta (ou do ``SPANS_FILE``, se ela já foi lida) e, se ela não tem a live toda, o que
-    dizer dela."""
-    stamp = {"leitor": READER, "caixa_preta": path.stat().st_size}
+def _saved(kept: Path, **stamp) -> tuple[list, str] | None:
+    """O que já foi lido da caixa-preta (``SPANS_FILE``), com o que dizer dela; None se não há, se é de outra leitura do relógio
+    ou se não é o do ``stamp``."""
     try:
         saved = json.loads(kept.read_text(encoding="utf-8"))
-        if all(saved.get(key) == value for key, value in stamp.items()):
+        if all(saved.get(key) == value for key, value in {"leitor": READER, **stamp}.items()):
             return saved["trechos"], saved.get("falta", "")
     except (OSError, ValueError, KeyError, AttributeError):
         pass
+    return None
+
+
+def _box_spans(path: Path, kept: Path, tell) -> tuple[list, str]:
+    """Os trechos do relógio lidos da caixa-preta (ou do ``SPANS_FILE``, se ela já foi lida) e, se ela não tem a live toda, o que
+    dizer dela."""
+    size = path.stat().st_size
+    saved = _saved(kept, caixa_preta=size)
+    if saved is not None:
+        return saved
     left = total = 0
 
     def watch(i: int, n: int) -> None:
@@ -308,8 +320,8 @@ def _box_spans(path: Path, kept: Path, tell) -> tuple[list, str]:
         return spans, "a caixa-preta dela só foi lida até um pedaço; tente de novo"
     try:
         tmp = kept.with_suffix(".tmp")
-        tmp.write_text(json.dumps({**stamp, **({"falta": missing} if missing else {}), "trechos": spans}, separators=(",", ":")),
-                       encoding="utf-8")
+        tmp.write_text(json.dumps({"leitor": READER, "caixa_preta": size, **({"falta": missing} if missing else {}), "trechos": spans},
+                                  separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, kept)
     except OSError:           # (sem espaço ou pasta só de leitura: na próxima vez ela é lida de novo)
         pass

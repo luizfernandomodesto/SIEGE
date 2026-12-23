@@ -123,6 +123,22 @@ def test_the_second_time_the_box_is_not_read_again(tmp_path, monkeypatch):
     assert len(calls) == 4
 
 
+def test_the_box_deleted_after_being_read(tmp_path, monkeypatch):
+    """A caixa-preta é o arquivo grande da live: apagada depois de lida, vale o que ficou no relogio.json."""
+    folders = [put(tmp_path, live) for live in (GRID, ONE)]
+    first = relogio_lives.make(tmp_path)
+    rows, said = table(first.path), first.text()
+    for folder in folders:
+        (folder / "caixa_preta.zip").unlink()
+    monkeypatch.setattr(relogio, "from_photos", lambda *_: pytest.fail("leu as fotos"))
+    again = relogio_lives.make(tmp_path)
+    assert table(again.path) == rows and again.text() == said and again.named(relogio_lives.BOX) == [ONE, GRID]
+    # guardado por outra leitura do relógio: não vale
+    monkeypatch.undo()
+    monkeypatch.setattr(relogio_lives, "READER", relogio_lives.READER + 1)
+    assert relogio_lives.make(folders[0]).named(relogio_lives.NO_BOX) == [GRID]
+
+
 def test_the_kills_are_the_ones_in_the_sheet(tmp_path):
     """A leitura de hoje só dá a hora: a kill que só ela tem não aparece, e a que só a planilha tem sai "?"."""
     folder = put(tmp_path, ONE)

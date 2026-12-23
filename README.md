@@ -1615,7 +1615,7 @@ planilha.
 - **Feche a `relogio_das_kills.xlsx` no Excel antes.** Com ela aberta o programa avisa logo no começo; se ela for aberta no meio,
   "Tentar de novo" só grava, sem ler as lives outra vez.
 - Dá para cancelar no meio. O que já foi lido fica no `relogio.json` de cada live, e na próxima vez a caixa-preta dela não é lida
-  de novo. Nenhum arquivo que já estava na pasta muda.
+  de novo (vale também se você já apagou a caixa-preta). Nenhum arquivo que já estava na pasta muda.
 - Na linha de comando: `python -m r6rounds --relogio-das-kills resultados/setembro`.
 
 ## Dicas e limitações
