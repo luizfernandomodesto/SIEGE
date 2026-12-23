@@ -33,6 +33,16 @@ OVERLAY_EMPTY = 0.5
 # delas, QUICK_INSIDE: um pedaço de uma tela escura não é grade nova) e a mesma grade (QUICK_EDGE px) em
 # 2 quadros seguidos, ela vale na hora, e o brilho máximo recomeça desses 2 quadros.
 QUICK_IOU, QUICK_INSIDE, QUICK_EDGE = 0.5, 0.9, 6
+# A "tela cheia" falsa (``quick``, na live em grade): na troca, o brilho máximo dos últimos quadros soma as duas grades, os
+# vãos somem e a conta dá o quadro inteiro, por 5 ou 10 s, com a grade à vista em cada quadro (SR 8/31 aos 838 s, SSG 8/30
+# aos 8284 s); nesse tempo nada é lido, e a troca rápida não acontecia, porque toda tela da grade está "dentro" da tela
+# cheia. Então, quando a conta dá o quadro inteiro e o próprio quadro mostra uma grade, vale a do quadro; e com a tela
+# cheia em uso a grade nova vale como em qualquer troca (2 quadros seguidos). Grade: 2 caixas ou mais, pelo menos uma
+# 16:9 (a até GRID_ASPECT) do tamanho de uma tela de grade (GRID_W, fração da largura do quadro: 440 a 1100 px em 1080p).
+# Na live de uma tela só (``single``, que o kill feed diz pelo que já leu) fica como antes: ali o quadro inteiro é a
+# tela, e uma cena escura cortada em caixas não é grade.
+GRID_ASPECT, GRID_W = 0.12, (0.229, 0.573)
+FULL_FRAME = 0.9          # caixa única com essa fração do quadro (largura e altura): o quadro inteiro
 
 
 @dataclass
@@ -165,6 +175,17 @@ def _same_grid(a, b) -> bool:
     return len(a) == len(b) and all(any(max(abs(p - q) for p, q in zip(r, o)) <= QUICK_EDGE for o in b) for r in a)
 
 
+def _whole(rects, w: int, h: int) -> bool:
+    """A conta deu o quadro inteiro (vídeo de uma tela só, ou grade não achada)."""
+    return len(rects) == 1 and rects[0][2] >= FULL_FRAME * w and rects[0][3] >= FULL_FRAME * h
+
+
+def _is_grid(rects, w: int) -> bool:
+    """As caixas são de uma grade (``GRID_ASPECT``, ``GRID_W``)."""
+    return len(rects) >= 2 and any(abs(r[2] / r[3] - 16 / 9) <= GRID_ASPECT and GRID_W[0] * w <= r[2] <= GRID_W[1] * w
+                                   for r in rects)
+
+
 def _iou(a, b) -> float:
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
@@ -188,6 +209,8 @@ class LayoutTracker:
         self.quick = False              # troca de grade vista num quadro só (``QUICK_*``)
         self.pending: list | None = None    # a grade nova do quadro anterior (``quick``)
         self.quick_changes = 0
+        self.single = False             # live de uma tela só, pelo que já foi lido (``GRID_*``, só com ``quick``)
+        self.false_full = 0             # recálculos em que a "tela cheia" era falsa (``GRID_*``)
 
     def update(self, frame: np.ndarray) -> list[Tile]:
         if self.fixed:
@@ -200,17 +223,25 @@ class LayoutTracker:
         self.count += 1
         if not self.tiles or self.count % self.every == 0:
             peak = np.max(np.stack(self.buffer), axis=0)
-            self.tiles = self._assign_ids(_full_rects(find_tiles(peak), scale))
+            rects = _full_rects(find_tiles(peak), scale)
+            if self.quick and not self.single and len(self.buffer) > 1 and _whole(rects, w, h):
+                own = _full_rects(find_tiles(small), scale)
+                if _is_grid(own, w):
+                    rects = own
+                    self.buffer = deque([small], maxlen=self.buffer.maxlen)
+                    self.false_full += 1
+            self.tiles = self._assign_ids(rects)
             self.pending = None
         elif self.quick:
-            self._quick(small, scale)
+            self._quick(small, scale, w, h)
         return self.tiles
 
-    def _quick(self, small: np.ndarray, scale: float) -> None:
-        """A grade deste quadro, se mudou (``QUICK_*``)."""
+    def _quick(self, small: np.ndarray, scale: float, w: int, h: int) -> None:
+        """A grade deste quadro, se mudou (``QUICK_*``); com a tela cheia em uso, qualquer grade é nova (``GRID_*``)."""
         found = find_tiles(small)
         rects = _full_rects(found, scale) if len(found) >= 2 else []
-        if not rects or not any(self._new(r) for r in rects):
+        from_full = not self.single and _is_grid(rects, w) and _whole([t.rect for t in self.tiles], w, h)
+        if not rects or not (from_full or any(self._new(r) for r in rects)):
             self.pending = None
             return
         if self.pending is not None and _same_grid(self.pending, rects):

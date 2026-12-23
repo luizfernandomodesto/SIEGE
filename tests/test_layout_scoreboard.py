@@ -87,6 +87,51 @@ def test_quick_sees_a_new_grid_in_two_frames():
     assert tracker.quick_changes == 0
 
 
+FIVE = [(10, 180, 626, 352), (648, 180, 626, 352), (1284, 180, 626, 352), (328, 542, 626, 352), (966, 542, 626, 352)]
+FOUR = [(118, 66, 836, 468), (966, 66, 836, 468), (118, 546, 836, 470), (966, 546, 836, 470)]
+WHOLE = [(0, 0, 1920, 1080)]
+
+
+def _watched(shown, *, quick=True, single=False, warm=12):
+    """Quantas telas o kill feed usa em cada quadro de ``shown`` (a grade de cada um), depois de ``warm`` com a de 5."""
+    tracker = LayoutTracker()
+    tracker.quick, tracker.single = quick, single
+    for _ in range(warm):
+        tracker.update(_grid(FIVE))
+    return [len(tracker.update(_grid(rects))) for rects in shown], tracker
+
+
+@pytest.mark.parametrize("warm", [12, 15, 18, 19])
+def test_a_false_full_screen_never_replaces_the_grid_on_the_screen(warm):
+    """SR 8/31 aos 838 s e SSG 8/30 aos 8284 s: na troca de grade, o brilho máximo dos últimos quadros não tem mais vãos,
+    a conta dava o quadro inteiro e por 5 a 10 s o feed ficava sem leitura, com a grade à vista em cada quadro."""
+    # um quadro claro de passagem (a troca de janela) e a mesma grade de volta
+    seen, tracker = _watched([WHOLE] + [FIVE] * 24, warm=warm)
+    assert seen[2:] == [5] * 23
+    # a grade de 5 vira a de 4 e volta: as contas do meio não dão tela cheia, e a grade nova vale em 2 ou 3 quadros
+    seen, _ = _watched([FOUR] * 15 + [FIVE] * 15, warm=warm)
+    assert 1 not in seen and seen[3:15] == [4] * 12 and seen[18:] == [5] * 12
+
+
+def test_a_real_full_screen_is_still_one_tile_and_the_grid_comes_back_in_two_frames():
+    # alguém amplia a tela dele: vale a tela cheia (no próximo recálculo); fechada, a grade volta em 2 quadros
+    seen, tracker = _watched([WHOLE] * 25 + [FIVE] * 9)
+    assert seen[20:25] == [1] * 5 and seen[26:] == [5] * 8
+    assert tracker.quick_changes == 1
+
+
+def test_the_false_full_screen_rule_is_only_for_the_kill_feed_of_a_grid():
+    # sem ``quick`` (a varredura do W/L e dos bans) e na live de uma tela só, fica como antes
+    for kw in (dict(quick=False), dict(single=True)):
+        seen, tracker = _watched([WHOLE] + [FIVE] * 24, **kw)
+        assert seen.count(1) == 10 and tracker.false_full == 0
+    # a tela única com uma cena cortada em caixas (2 quadros seguidos, e no quadro da conta): continua uma tela só
+    tracker = LayoutTracker()
+    tracker.quick = tracker.single = True
+    boxes = [(100, 100, 800, 450), (1000, 100, 700, 600)]
+    assert [len(tracker.update(_grid(r))) for r in [WHOLE] * 7 + [boxes] * 4 + [WHOLE] * 9] == [1] * 20
+
+
 @pytest.fixture(scope="module")
 def reader():
     from r6rounds.banner import BannerReader

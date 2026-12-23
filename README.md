@@ -416,6 +416,18 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    recorte vai junto. No SSG 6/16 parte 1, a grade subiu 24 px depois do round 1
    e o feed deixou de ser lido até o fim. No M80 6/15, a primeira posição durou
    pouco, e quase tudo saiu "Gomez".
+   **A grade de outro tamanho (desde a 0.17.53, `r6rounds/regua.py`):** quando alguém cai ou fecha a
+   tela, o Discord rearruma a grade por um ou dois minutos, e as telas novas não juntam as 30 linhas
+   que a medida do feed pede: nada do que passava nelas era lido (SR 8/31 Bank round 4, sem o primeiro
+   duelo; em 47 lives, 180 telas e 503 minutos). No fim da passada, a tela que ficou sem medida herda a
+   do mesmo jogador, medida em outra tela da live, e os quadros dela, já guardados, são lidos. Quem é o
+   jogador sai da ordem das telas na grade (a mesma nas duas), do nick do card na escolha de operador e
+   das poucas linhas vistas na própria tela; se sobra mais de um jogador possível, ela continua sem
+   leitura, e a que se mediu sozinha nunca troca de medida. A "tela cheia" que aparecia por 5 a 10 s na
+   troca de grade, sem existir, também acabou. As linhas vistas nas telas que ficaram sem medida vão para
+   o `leituras.json.gz` ("linhas_sem_regua"), e o aviso do round diz **"a live mostrava outra coisa"**
+   (navegador, menu, vídeo assistido) quando o quadro inteiro ficou sem o jogo, em vez de "o feed ficou
+   sem leitura".
    **Live de uma tela só** (a tela de um jogador em tela cheia, sem a grade): o
    programa reconhece sozinha (a maior parte dos quadros é de uma tela da largura
    do vídeo), sem caixinha para marcar. Os moldes dos nomes são do tamanho de uma

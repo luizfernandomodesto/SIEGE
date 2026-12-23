@@ -204,6 +204,15 @@ FEED_X, FEED_OK, FEED_MARGIN = 2, 1.5, 0.5
 # (a mesma grade) se medem como sempre.
 BORROW_MIN, BORROW_GAP, BORROW_PX, BORROW_FRAMES, BORROW_TRIES = 0.60, 0.15, 2, 2, 240
 BORROW_SCALE = (0.5, 2.0)
+# A régua emprestada tem de cair onde a conta da caixa diz (a linha de baixo da tela de origem, com o topo que falta numa ou
+# noutra caixa), a até BORROW_OFF px na escala de leitura: a barra de cima é transparente e muda com a cena, e a âncora
+# achada noutro lugar dava uma régua 9 px acima (M80 8/27, tela de 834 px: 3 linhas em 392 quadros). Recusada, a tela
+# ainda pode herdar a régua no fim (``regua``).
+BORROW_OFF = 2.0
+# As linhas achadas nas telas que ficaram sem régua (hora, altura e borda direita, só as que acabam na direita da tela) vão
+# para o leituras.json.gz ("linhas_sem_regua"): sem elas, o que passou numa tela dessas não deixava rastro nenhum, e a
+# escolha da régua (``regua.choose``) não tinha como ser refeita sem o vídeo. No máximo LOOSE_KEEP por tela.
+LOOSE_KEEP = 3000
 
 # Região onde o kill feed pode estar (fração da tela: x0, x1, y0, y1).
 ROI = (0.45, 0.99, 0.14, 0.40)
@@ -798,6 +807,7 @@ class _TileFeed:
         self.width = REF_W
         self.right_lines = 0
         self.geo: tuple[int, float, float] | None = None
+        self.geo_rect: tuple | None = None      # a caixa em que a régua foi medida (``regua``)
         self.profile: int | None = None
         self.prof: Profile | None = None
         self.fit: list[float] | None = None     # nota de cada perfil na escolha
@@ -831,6 +841,8 @@ class _TileFeed:
         self.borrow_tries = 0
         self.borrow_last: tuple | None = None
         self.borrowed: list | None = None
+        self.inherited: list | None = None      # régua herdada no fim da passada (``KillFeedSearch._inherit``)
+        self.loose_lines: list[list] = []       # [t, y, x] das linhas achadas enquanto não havia régua (``LOOSE_*``)
 
     def follow(self, rect, t: float = 0.0) -> None:
         """A caixa achada para esta tela neste quadro: se a tela mudou de lugar (``MOVE_*``),
@@ -859,7 +871,7 @@ class _TileFeed:
             if _shift(self.rect, self.moving[0]) is None:
                 # só a regra solta aceitou: a caixa de antes estava errada, e os quadros e as
                 # linhas recortados nela (em outra régua) não entram na medida nem na leitura
-                self.found, self.right_lines, self.buffer = [], 0, []
+                self.found, self.right_lines, self.buffer, self.loose_lines = [], 0, [], []
                 self.loose_moved = True
             self.rect = self.moving[0]
             self.since = self.seen
@@ -965,7 +977,10 @@ class _TileFeed:
         self.buffer.append((t, roi, x0, y0, native))
         found = lines(roi, 1.0, x0, y0)
         self.found += found
-        self.right_lines += sum(x1 >= 0.8 * width for _, _, x1 in found)
+        right = [(cy, x1) for cy, _, x1 in found if x1 >= 0.8 * width]
+        self.right_lines += len(right)
+        if right and len(self.loose_lines) < LOOSE_KEEP:
+            self.loose_lines += [[round(float(t), 2), int(cy), int(x1)] for cy, x1 in right]
         if self.right_lines >= CAL_LINES:
             self.calibrate()
         elif len(self.buffer) > CAL_MAX_FRAMES:
@@ -999,8 +1014,9 @@ class _TileFeed:
         self.profile = profile
         self.prof = profiles()[self.profile]
         self.geo = (xr, yb, self.prof.pitch)
+        self.geo_rect = self.rect
         self.top = int(round(yb - 3 * self.prof.pitch - 7))
-        buffered, self.buffer, self.found = self.buffer, [], []
+        buffered, self.buffer, self.found, self.loose_lines = self.buffer, [], [], []
         for item in buffered:
             if item is None:
                 self._flush()
@@ -1202,6 +1218,8 @@ class _TileFeed:
             out["ancora_recusada"] = self.refused
         if self.borrowed is not None:
             out["regua_de"] = self.borrowed
+        if self.inherited is not None:
+            out["regua_herdada"] = self.inherited
         return out
 
 
@@ -1355,6 +1373,13 @@ def _find_scaled(frame: np.ndarray, anchor: np.ndarray, arect, rect) -> tuple[fl
     return float(best), wx + lx - ax0, wy + ly - ay0
 
 
+def _borrow_fits(yb: float, new: float, old_rect, rect) -> bool:
+    """A linha de baixo ``new``, que a âncora deu para a tela ``rect``, está onde a conta da caixa diz (``BORROW_OFF``): na
+    escala de leitura ela só sai do lugar (``yb``, na tela ``old_rect``) pelo topo que falta em cada caixa."""
+    lost, gone = (max(0.0, w / ASPECT - h) * REF_W / w for _, _, w, h in (old_rect, rect))
+    return yb - gone - BORROW_OFF <= new <= yb + lost + BORROW_OFF
+
+
 def _iou(a, b) -> float:
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
@@ -1474,6 +1499,8 @@ class KillFeedSearch:
         self.frame_w = 0
         self.fixed = False              # a tela marcada à mão (não muda de lugar: sem âncora)
         self.quick_grids: list[float] = []  # quando a grade nova foi vista num quadro só (``layout.QUICK_*``)
+        self.false_full = 0             # "telas cheias" falsas trocadas pela grade do quadro (``layout.GRID_*``)
+        self.inherit_s = 0.0            # tempo da régua herdada (``_inherit``)
         self.objective = ObjectiveTracker()
         # os 10 ícones da barra de cima de cada tela (``icones``, gravados a partir da 0.17.39; ``_icon_rules``)
         self.icons = IconWatcher()
@@ -1649,6 +1676,8 @@ class KillFeedSearch:
             v, dx, dy = m
             f = REF_W / c.anchor_rect[2]
             xr, yb, _ = c.geo
+            if not _borrow_fits(yb, yb + dy * f, c.anchor_rect, feed.rect):
+                continue
             got.append((v, c, int(round(xr + dx * f)), yb + dy * f))
         got.sort(key=lambda g: -g[0])
         ok = bool(got) and got[0][0] >= BORROW_MIN
@@ -1669,6 +1698,41 @@ class KillFeedSearch:
             feed.borrowed = [round(float(t), 2), c.index, xr, round(float(yb), 2), round(v, 2)]
             feed.fit = None
             feed.start(xr, yb, c.profile)
+
+    def _inherit(self) -> None:
+        """No fim da passada, com as réguas todas medidas: a tela da grade que ficou sem régua (a grade de outro tamanho que
+        durou pouco) herda a do mesmo jogador, medida noutra tela, se há prova de quem ele é (``regua``); e os quadros dela
+        guardados são lidos. A tela que se mediu sozinha fica com a régua dela, e a sem prova, sem régua."""
+        if self.fixed or self.presence is None:
+            return
+        if not any(f.prof is None and any(b is not None for b in f.buffer) and not self._full(f.rect) for f in self.feeds):
+            return
+        from . import regua
+
+        t0 = time.time()
+        reads: dict[int, list] = {}
+        for r in getattr(self.cards, "reads", None) or []:
+            if r[2] and len(r) > 6 and r[6]:            # (só o nick lido pela regra estrita)
+                reads.setdefault(int(r[1]), []).append((float(r[0]), r[2]))
+        tiles = [regua.Tile(f.index, tuple(f.geo_rect or f.rect), f.geo, f.profile, f.found, reads.get(f.index, []))
+                 for f in self.feeds if not self._full(f.rect)]
+        for index, r in regua.choose(tiles, self.presence.to_list()).items():
+            feed = self.feeds[index]
+            first = next((b for b in feed.buffer if b is not None), None)
+            # (a linha de cima tem de caber na região lida: na caixa 30 px fora do lugar ela não cabe)
+            if first is None or r.yb - 3 * profiles()[r.profile].pitch - 7 < first[3]:
+                continue
+            feed.inherited = [r.source, r.xr, round(float(r.yb), 2), r.why, r.hits, r.seen]
+            profile = feed._fit_profile(r.xr, r.yb)
+            if len(r.profiles) < 2 or profile not in r.profiles:
+                feed.fit, profile = None, r.profile
+            feed.start(r.xr, r.yb, profile)
+        self.inherit_s = time.time() - t0
+
+    def _single(self) -> bool:
+        """Live de uma tela só, pelo que já foi lido (``single_screen``, sem montar o resumo das telas)."""
+        total = sum(f.frames for f in self.feeds)
+        return total > 0 and sum(f.frames for f in self.feeds if self._full(f.rect)) >= FULL_SCREEN_SHARE * total
 
     def _relook(self, feed: _TileFeed, t: float, blink: _Blink) -> np.ndarray | None:
         """Tela que pisca (``BLINK_*``), preta no quadro lido: o quadro de BLINK_S depois, se ali ela
@@ -1735,9 +1799,11 @@ class KillFeedSearch:
                             tracker.quick = True
                     quick = getattr(tracker, "quick_changes", 0)
                     seen, shown = [], []            # (``shown``: o que a caixa-preta grava deste quadro)
+                    tracker.single, false_full = self._single(), getattr(tracker, "false_full", 0)
                     tiles = tracker.update(frame)
                     if getattr(tracker, "quick_changes", 0) != quick:
                         self.quick_grids.append(round(float(t), 2))
+                    self.false_full += getattr(tracker, "false_full", 0) - false_full
                     # na grade (2 telas ou mais, nenhuma da largura do quadro), a tela que pisca
                     grid = len(tiles) >= 2 and all(not self._full(tile.rect) for tile in tiles)
                     for tile in tiles:
@@ -1813,6 +1879,8 @@ class KillFeedSearch:
                 done += hi - lo
             for feed in self.feeds:
                 feed.calibrate(final=True)
+            self._inherit()
+            for feed in self.feeds:
                 feed.end_segment()
         finally:
             if self._blink is not None:
@@ -3737,6 +3805,8 @@ class RoundKills:
     unread: list = field(default_factory=list)
     # nada nosso lido no round, e não porque ele acabou sem duelo (``_not_read``): as kills não são 0, são "?"
     not_read: bool = False
+    # os trechos de ``unread`` em que a live mostrava outra coisa (``_elsewhere``): não havia feed para ler
+    elsewhere: list = field(default_factory=list)
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -4035,8 +4105,10 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
             if rk.unread:
                 from .video import format_time
 
-                seen += "; o feed ficou sem leitura de " + ", ".join(
-                    f"{format_time(a)} a {format_time(b)}" for a, b in rk.unread)
+                for text, spans in (("a live mostrava outra coisa", rk.elsewhere),
+                                    ("o feed ficou sem leitura", [x for x in rk.unread if x not in rk.elsewhere])):
+                    if spans:
+                        seen += f"; {text} de " + ", ".join(f"{format_time(a)} a {format_time(b)}" for a, b in spans)
             if missing == 1:
                 seen += _spliced_text(rk)
             out.append(f"round ganho por eliminação com {total} kill{'s' if total != 1 else ''} "
@@ -6328,6 +6400,34 @@ def _not_read(ev, unread: list[tuple[float, float]], end: float) -> bool:
             or any(min(b, end) - max(a, end - HOLE_FIRST_S) >= AGAINST_LIFE_S for a, b in unread))
 
 
+ELSEWHERE_S = 15.0        # quadro inteiro sem a barra de cima do jogo por tanto tempo: a live mostrava outra coisa
+ELSEWHERE_SHARE = 0.8     # ... em pelo menos isso do trecho sem leitura
+ELSEWHERE_BAR = 0.1       # ... com a barra em menos que isso dos quadros (a de um jogo de verdade é achada em uns 70%)
+
+
+def _elsewhere(kills: dict, unread: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Os trechos de ``unread`` em que a live mostrava outra coisa, e não o jogo: a grade sumiu, o quadro inteiro virou uma
+    tela só por ELSEWHERE_S seguidos ou mais, e a barra de cima do jogo (o placar com os 10 ícones) não apareceu nela
+    (``ELSEWHERE_BAR``). A tela de um jogador ampliada mostra a barra, e a "tela cheia" falsa da troca de grade durava 5
+    ou 10 s (``layout.GRID_ASPECT``). [] nas leituras sem os ícones (de antes da 0.17.39)."""
+    icons, tiles = (kills.get("icones") or {}).get("quadros"), kills.get("telas") or []
+    if not unread or not icons:
+        return []
+    width = max((t["retangulo"][0] + t["retangulo"][2] for t in tiles), default=0)
+    whole = {int(t["tela"]) for t in tiles if t["retangulo"][2] >= FULL_SCREEN_W * width}
+    shown = [(float(a), float(b)) for t, a, b in kills.get("presenca") or () if int(t) in whole and b - a >= ELSEWHERE_S]
+    bars = [float(r[0]) for r in icons if int(r[1]) in whole and int(r[2])]
+    out = []
+    for a, b in unread:
+        spans = [(max(a, lo), min(b, hi)) for lo, hi in shown if min(b, hi) - max(a, lo) > 0]
+        long = sum(hi - lo for lo, hi in spans)
+        game = sum(lo <= t <= hi for t in bars for lo, hi in spans)
+        if (spans and long >= ELSEWHERE_SHARE * (b - a) and max(hi - lo for lo, hi in spans) >= ELSEWHERE_S
+                and game < ELSEWHERE_BAR * FPS * long):
+            out.append((a, b))
+    return out
+
+
 def close_counts(maps, kills: dict) -> int:
     """Depois da decisão da grade (``decide`` e ``apply_left``), o que mais o feed diz do round ganho por eliminação com
     menos de ROUND_KILLS kills nossas:
@@ -6350,7 +6450,10 @@ def close_counts(maps, kills: dict) -> int:
 
     Quantas kills entraram."""
     said = kills.get("saiu") or {}
-    tiles = set(tile_profiles(kills.get("telas")))
+    # (a tela de régua herdada (``KillFeedSearch._inherit``) não fecha o trecho: ela só estava na grade porque as medidas
+    # não estavam, e a kill que falta depois de lê-la é a que ela não leu)
+    lent = {int(t["tela"]) for t in kills.get("telas") or () if t.get("regua_herdada")}
+    tiles = set(tile_profiles(kills.get("telas"))) - lent
     added = 0
     for ev, lo, hi, quiet in _windows(maps):
         rk = ev.kills
@@ -6386,6 +6489,7 @@ def close_counts(maps, kills: dict) -> int:
         if result != WIN or not _by_elimination(ev) or sum(rk.kills.values()) + len(rk.theirs) >= ROUND_KILLS:
             continue
         rk.unread = gaps
+        rk.elsewhere = _elsewhere(kills, rk.unread)
         if not rk.unread or rk.redone is not None or sum(rk.kills.values()) + len(rk.theirs) != ROUND_KILLS - 1:
             continue                       # (o refeito: como ele acabou não se sabe, só como acabou o original)
         # (a linha vive AGAINST_LIFE_S: num trecho mais curto que isso, até a volta do feed, ela apareceria antes ou depois
@@ -7107,6 +7211,14 @@ def to_readings(search: KillFeedSearch) -> dict:
     quick = getattr(search, "quick_grids", None)
     if quick:
         out["grade_rapida"] = quick
+    # recálculos da grade em que a "tela cheia" era falsa e valeu a grade do quadro (``layout.GRID_ASPECT``)
+    if getattr(search, "false_full", 0):
+        out["cheia_falsa"] = search.false_full
+    # as linhas achadas nas telas da grade que ficaram sem régua (``LOOSE_KEEP``): [hora, altura, borda direita]
+    if not single_screen(out["telas"], search.frame_w):
+        loose = {str(f.index): f.loose_lines for f in search.feeds if getattr(f, "loose_lines", None) and f.geo is None}
+        if loose:
+            out["linhas_sem_regua"] = loose
     # o replay do fim dos rounds (``replaycard``), com o mesmo critério
     replay = getattr(search, "replay", None)
     if replay is not None and replay.frames and single_screen(out["telas"], search.frame_w):
