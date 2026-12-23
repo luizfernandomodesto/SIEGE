@@ -1422,7 +1422,8 @@ Spiritz morreu 1:30
   linha para cada kill, morte e plant, com Data, Adversário, Mapa, Round, Lado, Resultado, Jogador, Evento (Kill, Morreu ou
   Plant), Relógio e Link (o vídeo uns 5 segundos antes). A primeira aba e os botões de copiar não mudam.
 - **O número de linhas é sempre o das colunas Kills e Died.** Quem matou 2 e morreu tem 3 linhas. A kill ou a morte sem hora
-  sai com "?": a que veio da conta do TAB, a morte que só o fim do round mostrou, a que as telas mostram em horas diferentes.
+  sai com "?": a que veio da conta do TAB, a morte que só o fim do round mostrou, a que as telas mostram em horas diferentes, a linha que só
+  apareceu depois do banner do round.
 - **De onde sai a hora:** da tela em que a linha apareceu no kill feed, com o relógio dessa mesma tela. As telas da grade
   chegam com atrasos diferentes, então a hora de uma não serve para a outra. Com várias telas, vale a hora em que elas
   concordam. Pode ficar 1 segundo diferente do que você vê: o programa olha o feed duas vezes por segundo.
