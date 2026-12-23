@@ -6,6 +6,7 @@ parada na tela (5F 2/8) e C9 29/5 Fortress round 8 (a kill do Atom no lugar da m
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -197,7 +198,7 @@ def test_the_count_that_closes_drops_the_guess_of_the_last_kill():
     assert sum(_count(ev).values()) == 5 and ev.kills.last_hint is None
 
 
-@pytest.mark.parametrize("gap, ok", [(2.5, False), (-2.5, False), (4.0, True), (-4.0, True)])
+@pytest.mark.parametrize("gap, ok", [(2.5, False), (-2.5, False), (4.5, False), (-4.5, False), (5.0, True), (-5.0, True)])
 def test_the_kill_already_counted_is_the_same(gap, ok):
     long = [_line(k, 200.0, n=22) for k in range(2)]                            # (a 2ª linha: 205,5)
     lines = _kills(n=2) + long + [_line(k, 205.5 + gap, kill={"GMZ": 0.92}) for k in (2, 3, 4)]
@@ -205,6 +206,19 @@ def test_the_kill_already_counted_is_the_same(gap, ok):
     assert _count(_decided(lines, halves)) == {"Kason": 2, "GMZ": 2 if ok else 1}
     other = _kills(n=2) + long + [_line(k, 205.5 + gap, kill={"Spiritz": 0.92}) for k in (2, 3, 4)]
     assert _count(_decided(other, halves)) == {"Kason": 2, "Spiritz": 1, "GMZ": 1}     # (de outro jogador, é outra)
+
+
+def test_a_late_tile_does_not_count_the_kill_again():
+    """A tela atrasa até 4 s (LAG_MAX_S): a kill do GMZ nas telas 0 a 2 e, atrasada e emendada, nas 3 e 4; e a emendada
+    em dois grupos de telas, um atrasado."""
+    first = _dead(range(3), 200.0) + [_line(k, 205.5, kill={"GMZ": 0.92}) for k in range(3)]
+    for lag in (3.5, 4.0):
+        long = _dead((3, 4), 200.0 + lag, n=22)
+        halves = [(ln, _notes("GMZ"), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long]
+        assert _count(_decided(_kills(n=2) + first + long, halves, result="L")) == {"Kason": 2, "GMZ": 1}
+    long = _dead((0, 1), 200.0, n=22) + _dead((2, 3), 203.5, n=22)
+    halves = [(ln, _notes("GMZ"), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long]
+    assert _count(_decided(_kills(n=2) + long, halves, result="L")) == {"Kason": 2, "GMZ": 1}
 
 
 # ---------------------------------------------------------------- a mesma kill achada por outra regra conta uma vez só
@@ -252,6 +266,140 @@ def test_not_twice_with_the_kill_of_the_learned_nicks():
     assert _count(ev) == {"Kason": 2, "Atom": 1}
 
 
+@pytest.mark.parametrize("after", [2.0, 3.5])
+def test_not_twice_with_the_kill_found_again_after_the_banner(after):
+    """As telas 2 a 4 só acham a kill depois do banner, uma fileira acima (LATE): até 4,5 s depois da hora estimada."""
+    long = _dead((0, 1), BANNER - 6.5, n=22)                                    # (a 2ª linha: 1 s antes do banner)
+    again = [_line(k, BANNER + after, pos=1, kill={"GMZ": 0.92}) for k in (2, 3, 4)]
+    lines = _kills(n=2) + _dead((2,), BANNER - 6.5) + long + again
+    ev = _decided(lines, [(ln, _notes("GMZ"), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long], result="L")
+    assert _count(ev) == {"Kason": 2, "GMZ": 1}
+
+
+def test_not_twice_with_the_new_line_after_the_banner():
+    long = _dead((0, 1), BANNER - 6.0, n=22)
+    lines = (_background() + _kills(n=2) + _dead((2, 3, 4), BANNER - 6.0) + long
+             + [_line(k, BANNER + 3.0, kill={"GMZ": 0.92}) for k in (2, 3, 4)])
+    ev = _decided(lines, [(ln, _notes("GMZ"), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long])
+    assert _count(ev) == {"Kason": 2, "GMZ": 1}
+
+
+def _alone(events=(), feed=(), tiles=(3, 4), score=0.97, **kw):
+    """Quantas kills o GMZ ganha de ``_joined_kills`` com a 2ª metade dele em 205,5 nas telas ``tiles``."""
+    rk = KF.RoundKills({}, set(), list(events))
+    KF._joined_kills(rk, [(205.5, _line(k, 200.0, n=22), "GMZ", score) for k in tiles], list(feed), **kw)
+    return rk.kills.get("GMZ", 0)
+
+
+def _kill(t, who="GMZ", tiles=(0, 1, 2), kind="kill", **kw):
+    lines = tuple(_line(k, t, **({"kill": {who: 0.9}} if kind == "kill" else {"victim": {who: 0.9}})) for k in tiles)
+    return KF.FeedEvent(t, kind, who, 1, len(tiles), lines=lines, **kw)
+
+
+@pytest.mark.parametrize("flag", ["late", "solo", "last"])
+def test_the_kill_found_again_holds_for_a_whole_line(flag):
+    assert _alone([_kill(212.5, **{flag: True})]) == 0
+    assert _alone([_kill(213.0, **{flag: True})]) == 1
+    assert _alone([_kill(200.5, **{flag: True})]) == 1                          # (antes dela: é outra)
+    assert _alone([_kill(212.5)]) == 1
+
+
+@pytest.mark.parametrize("n, ok", [(18, False), (20, False), (21, True)])
+def test_a_frozen_line_already_counted_is_the_same_kill(n, ok):
+    """A linha travada na tela já é a kill do GMZ pelos moldes, e a rede só o lê bem na segunda metade."""
+    long = [_line(k, 200.0, n=n, kill={"GMZ": 0.92}) for k in range(3)]
+    for lost in (0.0, 1.5):                                                     # (com quadros perdidos, a hora vai adiante)
+        halves = [(ln, _notes("GMZ", p=0.75), _notes("GMZ", p=0.40), 0.87, lost) for ln in long]
+        assert _count(_decided(_kills(n=2) + long, halves)) == {"Kason": 2, "GMZ": 2 if ok else 1}
+    # (a linha que já é a kill de outro jogador: a segunda metade é outra)
+    other = [_line(k, 200.0, n=n, kill={"Spiritz": 0.92}) for k in range(3)]
+    halves = [(ln, _notes("GMZ", p=0.75), _notes("Spiritz"), 0.3, 0.0) for ln in other]
+    assert _count(_decided(_kills(n=2) + other, halves)) == {"Kason": 2, "Spiritz": 1, "GMZ": 1}
+
+
+def test_the_same_line_read_with_another_name_is_one_kill():
+    long = _dead((3, 4), 200.0, n=22)
+    lines = _kills(n=2) + _dead(range(3), 200.0) + [_line(k, 205.5, kill={"Kason": 0.92}) for k in range(3)] + long
+    halves = [(ln, _notes("GMZ", p=0.72), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long]
+    assert _count(_decided(lines, halves, result="L")) == {"Kason": 3}
+    assert [_alone([_kill(205.5 + d, "Kason")]) for d in (-1.0, 1.0, -1.5, 1.5)] == [0, 0, 1, 1]
+    assert _alone([_kill(205.5, "Kason", tiles=(0, 1, 2, 3))]) == 1             # (a tela 3 mostra as duas)
+    assert _alone([KF.FeedEvent(205.5, "kill", "Kason", 1, 0)]) == 1            # (sem linha, não se sabe)
+    assert _alone([_kill(205.5, "Kason", kind="morte")]) == 1                   # (a troca de tiros)
+    # e a segunda metade lida com um nome em duas telas e com outro nas outras duas
+    long = _dead(range(4), 200.0, n=22)
+    halves = [(ln, _notes(w), _notes(None, "Hotancold"), 0.3, 0.0) for ln, w in zip(long, ("GMZ", "GMZ", "Atom", "Atom"))]
+    assert sum(_count(_decided(_kills(n=2) + long, halves)).values()) == 3
+    both = [_line(1, 200.0, n=22, pos=1), long[2]]                              # (a tela 1 mostra as duas)
+    halves[2:] = [(ln, _notes("Atom"), _notes(None, "Hotancold"), 0.3, 0.0) for ln in both]
+    assert _count(_decided(_kills(n=2) + long[:3] + both[:1], halves)) == {"Kason": 2, "GMZ": 1, "Atom": 1}
+
+
+def test_who_died_on_the_weak_line_that_opens_the_round_does_not_kill():
+    weak = [_line(0, 140.0, pos=1, victim={"GMZ": 0.70})]
+    long = [_line(k, 200.0, n=22) for k in (3, 4)]
+    lines = weak + _dead(range(3), 140.5) + _kills(n=2) + long
+    ev = _decided(lines, [(ln, _notes("GMZ"), _notes(), 0.1, 0.0) for ln in long])
+    assert ev.kills.opening == ("Gomez", KF.OPD) and "GMZ" in ev.kills.died
+    assert _count(ev) == {"Kason": 2}
+    assert _alone(opener=_kill(140.0, kind="morte")) == 0
+    assert _alone(opener=_kill(140.0, "Atom", kind="morte")) == 1
+    assert _alone(opener=_kill(205.0, kind="morte")) == 1                       # (a troca de tiros)
+    assert _alone(opener=_kill(140.0)) == 1 and _alone(opener=_kill(205.0)) == 0
+
+
+def _loose(who="GMZ", dead=None, p=0.9, q=0.9, **kw):
+    ln = _line(0, 205.5, **kw)
+    ln.net_all = _notes(who, p=p)
+    if dead:
+        ln.net_all[N + KF.NAMES.index(dead)] = q
+    return ln
+
+
+def test_what_the_loose_line_that_confirms_must_be():
+    assert _alone(tiles=(3,)) == 0 and _alone(tiles=(3,), feed=[_loose()]) == 1
+    assert _alone(tiles=(3,), feed=[_loose(n=1)]) == 0 and _alone(tiles=(3,), feed=[_loose(n=2)]) == 1
+    assert _alone(tiles=(3,), feed=[_loose(dead="Spiritz", q=0.31)]) == 0       # (vítima nossa: não é kill)
+    assert _alone(tiles=(3,), feed=[_loose(dead="Spiritz", q=0.29)]) == 1
+    # (já contada para outro jogador; na mesma tela e fileira, noutra hora, é outra linha)
+    assert _alone([_kill(205.5, "Kason", tiles=(0, 3))], [_loose()], tiles=(3,)) == 0
+    assert _alone([_kill(150.0, "Kason", tiles=(0, 3))], [_loose()], tiles=(3,)) == 1
+
+
+def test_the_loose_line_already_counted_by_the_learned_nicks_does_not_confirm():
+    """As linhas dos eventos dos nicks aprendidos são outros objetos: a mesma linha é a mesma tela, hora e fileira."""
+    long, loose = _dead((0,), 200.0, n=15), [_line(k, 202.5) for k in (2, 3, 4)]
+    for ln in loose:
+        ln.net_all = _notes("Atom", p=0.5)
+    lines = _kills(n=2) + long + _dead((1,), 200.0) + loose
+    halves = [(long[0], _notes("Atom", p=0.72), _notes(None, "Hotancold"), 0.3, 0.0)]
+    assert _count(_decided(lines, halves, result="L")) == {"Kason": 2, "Atom": 1}
+    labeled = [_kill(202.5, "Spiritz", tiles=(2, 3, 4))]
+    assert _count(_decided(lines, halves, result="L", labeled=labeled)) == {"Kason": 2, "Spiritz": 1}
+
+
+def test_the_kill_taken_out_by_the_color_does_not_come_back():
+    """A linha com as duas caixinhas da mesma cor (fogo amigo), lida em 3 telas; nas outras 2 ela está emendada."""
+    team = [_line(k, 205.5, kill={"Atom": 0.92}) for k in (2, 3, 4)]
+    for ln in team:
+        ln.side_apart = 0.0
+    long = _dead((0, 1), 200.0, n=22)
+    lines = _kills(n=2) + _dead((2, 3, 4), 200.0) + team + long
+    halves = [(ln, _notes("Atom", p=0.8), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long]
+    assert _count(_decided(lines, halves, result="L")) == {"Kason": 2}
+    assert _alone(friendly=[_kill(205.5)]) == 0 and _alone(friendly=[_kill(205.5, "Atom")]) == 1
+
+
+def test_a_death_of_them_at_the_same_time_takes_it_out():
+    """De propósito (``close_counts``): a hora é estimada, e com uma morte deles sem kill nossa ali fica o de antes."""
+    long = _dead(range(3), 200.0, n=22)
+    ev = _decided(_kills(n=3) + long, [(ln, _notes("GMZ"), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long])
+    assert _count(ev) == {"Kason": 3, "GMZ": 1}
+    said = {"saiu": {"lista": [], "deles": [[205.0, 0.9]]}, "telas": [], "presenca": []}
+    KF.close_counts([MatchMap(1, [ev], name="Bank")], said)
+    assert _count(ev) == {"Kason": 3}
+
+
 # ---------------------------------------------------------------- nunca o primeiro duelo
 
 def test_it_never_opens_the_round():
@@ -283,6 +431,49 @@ def test_it_does_not_name_the_first_duel_of_the_icons():
         KF.decide([MatchMap(1, [ev], name="Clubhouse")], feed, [], icons=icons, joined=j)
         out.append((ev.kills.opening, _count(ev)))
     assert out == [(("Kason", KF.OPD), {}), (("Kason", KF.OPD), {"Atom": 1})]
+
+
+def test_it_does_not_hide_the_death_the_icons_gave(monkeypatch):
+    """A tela do Kason perde a barra em 302,0 (a morte dele, que o feed não deu) e a 1ª linha é a morte do Hotancold em
+    305,0. A kill emendada dele, de antes, não diz que os ícones erraram quem morreu."""
+    from tests.test_icones import _feed, _icon_rows
+
+    monkeypatch.setattr(KF, "you_owners", lambda *_a: {2: "Kason"})
+    long = [_feed(k, 290.0) for k in (0, 1)]
+    for ln in long:
+        ln.seen = 22
+    feed = long + [_feed(k, 305.0, victim="Hotancold") for k in (0, 1, 3)]
+    rows = _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2}), (305.0, {0: 3, 1: 0, 2: 1, 3: 4, 4: 1})], lost=(2, 302.5))
+    out = []
+    for joined in (None, {"rede": "x", "lista": [[i, _notes("Kason"), _notes(), 0.4, 0.0] for i in (0, 1)]}):
+        ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result="W", how="", confidence=1.0, cause="kills")
+        KF.decide([MatchMap(1, [ev], name="Clubhouse")], feed, [], icons={"quadros": rows}, joined=joined)
+        out.append((ev.kills.opening, _count(ev)))
+    assert out == [(("Kason", KF.OPD), {}), (("Kason", KF.OPD), {"Kason": 1})]
+
+
+def test_it_does_not_hide_the_first_death_of_the_wiped_team():
+    """Round perdido por eliminação: a morte do Kason em 140, que só a rede leu, é a 1ª do round (``_wiped_lines``), e a
+    kill emendada do Atom em 125,5 não a tira do primeiro duelo."""
+    early = [_line(k, 140.0, n=9) for k in range(3)]
+    for ln in early:
+        ln.net_all = _notes(None, "Kason", p=0.6)
+        ln.net_p = np.array(ln.net_all)
+    long = [_line(k, 120.0, n=22) for k in (3, 4)]
+    lines = long + early + _kills("Spiritz", n=2)
+    ev = _decided(lines, [(ln, _notes("Atom"), _notes(), 0.3, 0.0) for ln in long], result="L")
+    assert _count(ev) == {"Spiritz": 2, "Atom": 1}
+    assert ev.kills.opening == _decided(lines, result="L").kills.opening == ("Kason", KF.OPD)
+
+
+def test_the_doubt_does_not_point_to_the_line_the_learned_nicks_counted():
+    long = [_line(k, 200.0, n=22) for k in range(3)]
+    first = replace(_kill(200.0, "Spiritz"), lines=tuple(_line(k, 200.0, n=22, kill={"Spiritz": 0.9}) for k in range(3)))
+    says = []
+    for kills, halves in ((3, ()), (2, [(ln, _notes("GMZ"), _notes(), 0.3, 0.0) for ln in long])):
+        says.append(" ".join(KF.round_doubts(_decided(_kills(n=kills) + long, halves, labeled=[first]))))
+    assert all("falta 1" in s for s in says)
+    assert "o tempo de duas" in says[0] and "o tempo de duas" not in says[1]
 
 
 def test_the_doubt_does_not_point_to_the_line_already_counted():
@@ -319,3 +510,15 @@ def test_a_death_on_the_line_of_the_players_own_kill_is_not_a_death():
     assert _extra(kill, _event("morte", (0, 1, 2), pos=1)) == {"Hotancold"}
     # a linha da kill de outro jogador nosso é outra coisa: fica como antes
     assert _extra(_event("kill", range(4), who="Kason"), _event("morte", (0, 1, 7))) == {"Hotancold"}
+
+
+def test_a_death_on_the_weak_line_that_opens_the_round_is_not_a_death():
+    """A kill do Atom em 140 é a linha fraca que abre o round (``order_only``): os nicks aprendidos leem a morte dele nela."""
+    lines = [_line(0, 140.0, pos=1, kill={"Atom": 0.70})] + _dead(range(3), 140.5) + _kills(n=2)
+    for pos, died in ((1, set()), (2, {"Atom"})):                               # (noutra fileira, é outra linha)
+        labeled = [KF.FeedEvent(140.0, "morte", "Atom", 1, 1, lines=(_line(0, 140.0, pos=pos, victim={"Atom": 0.9}),))]
+        ev = _decided(lines, labeled=labeled)
+        assert ev.kills.opening == ("Atom", KF.OPK) and set(ev.kills.died) == {"Hotancold"} | died
+    rk = KF.RoundKills({}, set(), [])
+    KF._add_extra(rk, [_kill(140.0, kind="morte")], opener=_kill(140.0, kind="morte"))
+    assert rk.died == {"GMZ"}                                                   # (só a kill dele)
