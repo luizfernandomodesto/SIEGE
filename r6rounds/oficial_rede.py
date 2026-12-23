@@ -211,7 +211,8 @@ class Oficial:
         self._seen: dict[tuple[int, int], object] = {}
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
         self._clock_free = 0                 # a primeira linha livre da aba dos horários, na última leitura dela
-        self.clock_first = 0                 # onde começaram as linhas novas da última gravação dela (0 = não teve)
+        self._clock_rows: dict[int, list] = {}          # e as linhas dela: {número: os 12 valores}
+        self.clock_first: list[int] = []     # onde começou cada bloco de linhas novas da última gravação dela
         self.unverified: list[tuple[int, int, object]] = []
         self.notice = ""
 
@@ -273,33 +274,43 @@ class Oficial:
         valores]) e "livre" (a primeira linha embaixo delas). ``code`` "versao": o script colado é de antes dela."""
         reply = self._call({"acao": "ler_relogio"}, writing=False, old=UPDATE_CLOCK)
         rows, free = reply.get("linhas"), reply.get("livre")
-        if reply.get("existe") is not False and not (
-                isinstance(reply.get("cabecalho"), list) and isinstance(rows, list) and isinstance(free, int)
-                and all(isinstance(row, list) and len(row) == 13 for row in rows)):
+        if reply.get("existe") is False:
+            self._clock_free, self._clock_rows = 2, {}
+            return reply
+        if not (isinstance(reply.get("cabecalho"), list) and isinstance(rows, list) and isinstance(free, int)
+                and all(isinstance(row, list) and len(row) == 13 for row in rows) and None not in sum(rows[:1], [])):
             raise OficialError("resposta", "o script do Google respondeu sem as linhas da aba dos horários")
-        self._clock_free = free if reply.get("existe") else 2
+        above: list = []
+        for i, row in enumerate(rows):       # (são milhares: o valor igual ao da linha de cima vem como null)
+            above = rows[i] = [above[j] if value is None else value for j, value in enumerate(row)]
+        self._clock_free, self._clock_rows = free, {row[0]: row[1:] for row in rows}
         return reply
 
     def write_clock(self, new_rows, swaps=(), create: bool = False) -> int:
-        """Grava na aba "Relógio das kills" e devolve quantas linhas. ``new_rows``: as que entram embaixo da última, cada
-        uma com os 12 valores. ``swaps``: um par (antes, depois) por round, com as linhas dele como vieram em ``read_clock``
-        e as que ficam no lugar delas. ``create``: a aba ainda não existe. É tudo ou nada, e só vale para a última leitura:
-        se a aba mudou depois dela (até por este mesmo pedido, mandado duas vezes), ``code`` "mudou" e nada é gravado."""
-        self.unverified, self.notice, self.clock_first = [], "", 0
-        new = [[_plain(value) for value in row] for row in new_rows]
+        """Grava na aba "Relógio das kills" e devolve quantas linhas. ``new_rows``: pares (linha, as que entram embaixo dela,
+        cada uma com os 12 valores), com os números da última leitura (1: logo embaixo do título). ``swaps``: um par (antes,
+        depois) por round, com as linhas dele como vieram em ``read_clock`` e as que ficam no lugar delas. ``create``: a aba
+        ainda não existe. É tudo ou nada, e só vale para a última leitura: se a aba mudou depois dela (até por este mesmo
+        pedido, mandado duas vezes), ``code`` "mudou" e nada é gravado."""
+        self.unverified, self.notice, self.clock_first = [], "", []
+        blocks = [(int(after), [[_plain(value) for value in row] for row in rows]) for after, rows in new_rows]
         pairs = [{"antes": [[_plain(value) for value in row] for row in before],
                   "depois": [[_plain(value) for value in row] for row in after]} for before, after in swaps]
-        if not new and not pairs:
+        if not pairs and not any(rows for _, rows in blocks):
             return 0
         if not self._clock_free:
             raise OficialError("mudou", "a aba dos horários ainda não foi lida")
+        near = [[self._clock_rows.get(row, [""] * 12) for row in (after, after + 1)] for after, _ in blocks]
         reply = self._call({"acao": "gravar_relogio", "versao_da_aba": "nova" if create else "existe",
-                            "livre": self._clock_free, "novas": new, "trocas": pairs}, writing=True, old=UPDATE_CLOCK)
+                            "livre": self._clock_free, "trocas": pairs, "novas": [
+                                {"depois_de": after, "acima": above, "abaixo": below, "linhas": rows}
+                                for (after, rows), (above, below) in zip(blocks, near, strict=True) if rows]},
+                           writing=True, old=UPDATE_CLOCK)
         self.notice = str(reply.get("aviso") or "")
-        self.unverified = _cells(reply.get("nao_conferidas"))
-        self.clock_first = reply.get("primeira") or 0
+        first = iter(reply.get("primeiras") or ())
+        self.clock_first = [next(first, 0) if rows else 0 for _, rows in blocks]
         done = reply.get("gravadas")
-        return done if isinstance(done, int) else len(new) + sum(len(pair["depois"]) for pair in pairs)
+        return done if isinstance(done, int) else sum(len(rows) for _, rows in blocks) + sum(len(p["depois"]) for p in pairs)
 
     def _check_kills(self, sent: list, rows: set[int]) -> None:
         """A última trava (regra do analista, 22/12): nenhuma gravação deixa um round com mais de 5 kills do time."""
