@@ -1233,11 +1233,13 @@ def _pick_row(rankings: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
 
 @dataclass(frozen=True)
 class EarlyRoom:
-    """Uma sala do tempo que não é a última: de quando a quando as telas são dela, até quando as revelações são
-    e se, depois dela, os bans foram sempre postos à mão (nenhum jogo novo refez a fase de ban)."""
+    """Uma sala do tempo que não é a última: de quando a quando as telas são dela, de quando a quando as
+    revelações contam para ela e se, depois dela, os bans foram sempre postos à mão (nenhum jogo novo refez a
+    fase de ban)."""
 
     since: float
     until: float
+    banner: float
     shown: float
     by_hand: bool
 
@@ -1245,14 +1247,15 @@ class EarlyRoom:
 def _early_rooms(match, half: int) -> list[EarlyRoom]:
     """As salas de um tempo do mapa que vieram antes da última, na ordem do vídeo (vazia, se a sala não foi
     recriada nele). Sem o lobby no vídeo, a revelação entre os dois banners pode ser do jogo novo: as da
-    sala vão só até o banner anterior."""
+    sala vão só até o banner anterior. Na sala que já é recriada elas contam do 1º banner dela em diante: a fase
+    de ban do começo do jogo novo não dá para pôr numa fase da partida (``_reveal_counts``)."""
     banners = [t for t, _ in _banners(match)]
     games = [g for g in _new_games(match) if g.half == half]
-    out, since = [], -1e18
+    out, since, banner = [], -1e18, -1e18
     for i, game in enumerate(games):
         shown = game.since if game.since < game.banner else max(t for t in banners if t < game.banner)
-        out.append(EarlyRoom(since, game.since, shown, not any(g.fresh for g in games[i:])))
-        since = game.since
+        out.append(EarlyRoom(since, game.since, banner, shown, not any(g.fresh for g in games[i:])))
+        since, banner = game.since, game.banner
     return out
 
 
@@ -1270,14 +1273,18 @@ def _room_order(match, observations: list[BanObs], reveals: list, not_before: fl
     A revelação é o próprio ban sendo feito, antes de qualquer HUD. Se os 2 da fase apareceram, a ordem é a dela:
     o HUD ao contrário é de uma sala refeita depois, com os bans postos à mão, sem o lobby no vídeo (SSG 5/26,
     Chalet: GRIM e SNA revelados no round 1, SNA e GRIM no HUD dos rounds 2 a 5, GRIM e SNA de novo na sala
-    recriada no round 5). Nas lives de treino as duas ordens batem em 777 de 779 fileiras."""
-    phases = _phase_reveals(match, [r for r in reveals if room.since <= r.t < room.shown], not_before)
+    recriada no round 5). Nas lives de treino as duas ordens batem em 777 de 779 fileiras.
+
+    Um nome sozinho numa fase de 2 bans tanto pode ser o 1º como o 2º (nas lives de treino, o 2º em 44 das 56
+    fileiras em que só um apareceu): fica votando nas duas vagas, e a vaga dele só sai do HUD."""
+    phases = _phase_reveals(match, [r for r in reveals if room.banner <= r.t < room.shown], not_before)
     votes = _cell_votes(_room_items(match, observations, half, room), half, top_atk,
                         _revealed_cells(phases, in_order=True)[0][half])
     out = []
     for row in (0, 1):
         cells = [votes[CELLS.index((row, col))] for col in range(3)]
-        out.append([name if cell.reveal[name] or cell.count[name] >= MIN_VOTES else UNKNOWN
+        alone = cells[0].reveal.keys() & cells[1].reveal.keys()
+        out.append([name if cell.count[name] >= MIN_VOTES or cell.reveal[name] and name not in alone else UNKNOWN
                     for (name, _), cell in zip(_pick_row([c.ranking() for c in cells]), cells)])
     return out
 

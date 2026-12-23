@@ -20,7 +20,7 @@
 - Esse conserto vale para live rodada na 0.17.48 ou mais nova: as antigas não guardaram essa parte da linha.
 - **Morte inventada na linha da própria kill.** No Packer 1/6 Labs r3 e r10, a linha "Hotancold matou" também era lida como "Hotancold morreu". As duas mortes saem.
 - **Sala recriada com os bans em outra ordem:** se os operadores são os mesmos, agora vale a ordem da sala inicial, como você decidiu. Com operador diferente, ou se a ordem inicial não aparece no vídeo, vale a da sala nova. O relatório avisa quando isso acontece.
-- Em 9 mapas das lives de treino a ordem muda, e neles a planilha ainda tem a da sala nova: o "Gabarito bans" vai dar ERROU até você trocar.
+- Em 10 mapas (9 das lives de treino e, da prova cega, o M80 15/6 Fortress) a ordem muda, e neles a planilha ainda tem a da sala nova: o "Gabarito bans" vai dar ERROU até você trocar. O WC 22/5 Clubhouse, que já dava ERROU, é o mesmo caso. O DZ 7/12 Lair passa a bater com a planilha.
 - W/L, placar, bans, 1º duelo, objetivo e bomb não mudam em nenhuma das 168 lives. Kills e mortes só mudam nesses 4 rounds de treino e em 2 da prova cega, todos conferidos nas fotos do kill feed.
 
 ### Versão 0.17.52

@@ -144,16 +144,19 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    dizem quando os 2 bans do round 1 (ou do 7) não apareceram nela: a sala pode ter sido refeita antes
    do round 2 sem o lobby aparecer no vídeo (SSG 5/26 Chalet: GRIM e SNA na revelação do round 1, SNA e
    GRIM nos ícones dos rounds 2 a 5 e GRIM e SNA de novo na sala do round 5; sai GRIM, SNA, LIO).
-   Nas lives de treino em que a ordem dos mesmos operadores mudou (9 mapas), a planilha tinha a da sala nova.
+   Com um só dos 2 bans na revelação, não dá para saber se ele foi o 1º ou o 2º: a vaga dele sai dos
+   ícones da sala inicial e, se eles não foram lidos, vale a ordem da sala nova.
+   Nas lives de treino a ordem dos mesmos operadores mudou em 10 mapas, e nos 10 a planilha tinha a da sala
+   nova (num deles, o WC 5/22 Clubhouse, o programa já dava a inicial, porque não leu a sala do round 6).
 
    É conferido por tempo do mapa e por time, e vale também para o jogo novo que recomeçou do
    round 1. Quando a sala inicial caiu antes do 3º ban, ou só parte dela foi lida, bastam
    2 bans na ordem: na sala posta à mão o outro é o que sobra; na que refez a fase de bans,
    só se os 2 primeiros forem os mesmos (SSG 8/30 Villa: SNA e ACE antes, SNA e HIB no jogo
    novo: outros operadores, vale a nova). Até a 0.17.52 valia sempre a ordem da sala nova.
-   Para isso o programa lê a escolha de operador das duas salas (5 a 15 s a mais de análise
-   na live com sala recriada; nada nas outras), e o relatório avisa: "a sala foi recriada com
-   os mesmos bans em outra ordem (...); vale a da sala inicial".
+   Para isso o programa lê a escolha de operador das duas salas (em geral 5 a 15 s a mais de
+   análise na live com sala recriada, até uns 40 s; nada nas outras), e o relatório avisa: "a sala
+   foi recriada com os mesmos bans em outra ordem (...); vale a da sala inicial".
 
    **Tela de revelação parada:** uma
    revelação de verdade fica no máximo uns 10 s numa tela; o mesmo par de nomes por
