@@ -133,7 +133,13 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    WC 7/30 Kafe; quando ela aparece, pode ter outros: SSG 8/30 Villa); e as seguintes
    do jogo novo caem na fase certa da partida (o round 4 dele é o 10 da partida) e contam.
    Recriada com o placar (o jogo novo segue a numeração), só não conta a revelação
-   entre o banner de antes e o do round refeito. **Tela de revelação parada:** uma
+   entre o banner de antes e o do round refeito. **Ordem dos bans na sala recriada:** quem
+   recria a sala com o placar de antes põe os bans à mão, os mesmos operadores, mas às vezes
+   em outra ordem. Vale a ordem da sala nova, mesmo que ela só tenha jogado o último round:
+   nas lives de treino a ordem mudou em 11 salas recriadas, e o gabarito tem a da sala nova
+   nas 11 (no C9 5/29 Fortress ela só jogou o round 12). Qual sala vale é um número só, em
+   `bans.py` (`NEW_ORDER_MIN_ROUNDS`: 1 = sempre a última; 2 = a que jogou um round só não
+   muda a ordem; 13 = sempre a 1ª). **Tela de revelação parada:** uma
    revelação de verdade fica no máximo uns 10 s numa tela; o mesmo par de nomes por
    mais de 20 s na mesma tela é a tela de alguém congelada (CAG 7/5 Border: "KAID |
    SOLID SNAKE" por 4 minutos), e esse par não conta naquela fase. Nomes curtos

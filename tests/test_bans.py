@@ -587,6 +587,49 @@ def test_a_recreated_room_is_read_first_and_before_its_own_banner():
     assert (bans_["nosso_atk"], bans_["deles_def"]) == (["THA", "SLE", "ASH"], ["BAN", "MIR", "KAI"])
 
 
+@pytest.mark.parametrize("least, lobbies, order, windows", [
+    # hoje: a ordem da última sala, até a que só jogou o último round (o 6)
+    (1, [2050.0], "ASH SLE THA", [2170, 810, 1110, 1810, 210, 510]),
+    # a sala de um round só não muda a ordem: a escolha de operador dela é a última a ser lida...
+    (2, [2050.0], "SLE THA ASH", [810, 1110, 1810, 210, 510, 2170]),
+    # ... a de dois rounds (5 e 6) muda; duas salas de um round só, nenhuma muda
+    (2, [1400.0], "THA SLE ASH", [1470, 1810, 810, 1110, 210, 510]),
+    (2, [1400.0, 2050.0], "SLE THA ASH", [810, 1110, 210, 510, 1470, 1810, 2170]),
+    # sempre a 1ª sala
+    (13, [1400.0], "SLE THA ASH", [810, 1110, 210, 510, 1470, 1810]),
+])
+def test_which_room_gives_the_ban_order_is_decided_by_one_number(monkeypatch, least, lobbies, order, windows):
+    """``NEW_ORDER_MIN_ROUNDS``: a sala recriada que jogou menos rounds que isso não muda a ordem dos bans,
+    e as leituras dela, mesmo sendo mais, não contam. Só contam se das outras salas há poucas."""
+    monkeypatch.setattr(bans, "NEW_ORDER_MIN_ROUNDS", least)
+    m = _map((1, 200.0), (2, 500.0), (3, 800.0), (4, 1100.0), (5, 1800.0), (6, 2500.0))
+    m.lobbies = lobbies
+    theirs = ["MIR", "KAI", "BAN"]
+    first = [_obs(820 + i, ["SLE", "THA", "ASH"], theirs) for i in range(bans.SETTLED_VOTES)]
+    late = [_obs(1500 + i, ["THA", "SLE", "ASH"], theirs) for i in range(20) if 1400.0 in lobbies]
+    late += [_obs(2200 + i, ["ASH", "SLE", "THA"], theirs) for i in range(30) if 2050.0 in lobbies]
+    assert " ".join(bans.decide(m, first + late).by_side()["nosso_atk"]) == order
+    assert [lo for _, lo, _ in bans.reading_order(m)[1]] == windows
+    assert bans.decide(m, first[1:] + late).by_side()["nosso_atk"] != ["SLE", "THA", "ASH"]
+
+
+def test_a_room_that_does_not_change_the_order_still_gives_the_bans_of_the_next_half(monkeypatch):
+    """Com a ordem sempre da 1ª sala: a que entrou no round 5 não muda os bans do 1º tempo, mas os do 2º
+    foram feitos nela, e as escolhas de operador do 2º tempo contam (e são lidas na ordem de sempre)."""
+    from r6rounds.reveal import Reveal
+
+    monkeypatch.setattr(bans, "NEW_ORDER_MIN_ROUNDS", 13)
+    m = _map(*[(n, 300.0 * n) for n in range(1, 5)], *[(n, 600.0 + 300.0 * n) for n in range(5, 13)])
+    m.lobbies = [1400.0]
+    first = [_obs(920 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(20)]
+    second = [_obs(3320 + i, ["VAL", "ECH", "MUT"], ["ZOF", "NOM", "IQ"], top_atk=False) for i in range(20)]
+    assert bans.decide(m, first + second).by_side()["nosso_def"] == ["VAL", "ECH", "MUT"]
+    phases = ((2440.0, "ECH", "ZOF"), (2450.0, "VAL", "NOM"), (3330.0, "MUT", "IQ"))     # rounds 7, 7 e 10
+    shown = [Reveal(t, tile, ours, DEF, theirs, ATK) for t, ours, theirs in phases for tile in range(5)]
+    assert bans.decide(m, first + second, shown).by_side()["nosso_def"] == ["VAL", "ECH", "MUT"]
+    assert [r for r, _, _ in bans.reading_order(m)[2]] == [10, 11, 12, 7, 8, 9]
+
+
 def test_a_room_that_starts_again_from_round_1_still_reads_every_window():
     """A janela nova não passa por cima da do banner anterior, e sem lobby no vídeo não há janela nova."""
     m = _map((1, 200.0), (2, 500.0))

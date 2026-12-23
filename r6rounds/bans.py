@@ -160,6 +160,17 @@ WINDOW_TO_S = 75.0
 # não tinha escolha de operador nenhuma lida (WC 5/22, Clubhouse: os bans mudam de ordem no round 6).
 NEW_GAME_FROM_S = 330.0
 NEW_GAME_TO_S = 50.0
+# Na sala recriada com o placar de antes os bans são postos à mão, e a ordem pode mudar. De qual sala vale a
+# ordem (a que o gabarito anota): a da última sala que jogou pelo menos tantos rounds da partida. É o único
+# lugar que decide isso (``_order_rooms``):
+#     1 = sempre a última sala, até a que só jogou o round 12;
+#     2 = a sala que jogou um round só não muda a ordem;
+#    13 = sempre a 1ª sala.
+# Nas 36 salas recriadas no meio do mapa das lives de treino, a ordem mudou em 11 e o gabarito tem a da sala
+# nova nas 11 (em 12 ela não mudou, em 13 uma das duas ordens não foi lida), jogasse a sala nova 11 rounds ou
+# um só: no C9 5/29, Fortress, ela só jogou o round 12, os atacantes que eles baniram foram de SNA, GLA, MON
+# para MON, SNA, GLA, e o gabarito tem MON, SNA, GLA (é o único exemplo de um round só com as duas lidas).
+NEW_ORDER_MIN_ROUNDS = 1
 # Quantas leituras (quadro x tela) concordando bastam para uma vaga; com todas
 # as vagas de um tempo assim, as outras escolhas de operador dele não são lidas.
 SETTLED_VOTES = 8
@@ -740,17 +751,19 @@ def op_select_windows(match) -> list[tuple[int, float, float]]:
 def reading_order(match) -> dict[int, list[tuple[int, float, float]]]:
     """Tempo -> as escolhas de operador na ordem de leitura (``PRIORITY``); com a sala recriada no meio do
     tempo, primeiro as do jogo novo, que são as que valem (``_assign``): as de antes bastavam para
-    parar de ler, e a ordem nova dos bans ficava sem ser vista."""
+    parar de ler, e a ordem nova dos bans ficava sem ser vista. As da sala que não muda a ordem
+    (``_order_rooms``) ficam para o fim."""
     windows = op_select_windows(match)
+    order, others = _order_rooms(match)
     out = {}
     for half in (1, 2):
         out[half] = [w for r in PRIORITY[half] for w in windows if w[0] == r]
-        since = max((g.since for g in _new_games(match) if g.half == half), default=-1e18)
-        out[half].sort(key=lambda w: w[1] < since)
+        since = max((g.since for g in order if g.half == half), default=-1e18)
+        out[half].sort(key=lambda w: (any(lo <= w[1] < hi for lo, hi in others[half]), w[1] < since))
     return out
 
 
-def _assign(match, observations: list[BanObs]) -> dict[int, list[tuple[int, BanObs]]]:
+def _assign(match, observations: list[BanObs], revealed=()) -> dict[int, list[tuple[int, BanObs]]]:
     """Leituras de cada tempo do mapa: (round da escolha de operador, leitura).
 
     No tempo em que a partida foi recriada com outra numeração (``remake_half``), o
@@ -761,20 +774,27 @@ def _assign(match, observations: list[BanObs]) -> dict[int, list[tuple[int, BanO
 
     Recriada seguindo a numeração (sala nova com o placar de antes), os bans são postos na sala
     à mão: os mesmos operadores, mas nem sempre na mesma ordem, e o HUD (e o gabarito) mostram
-    a do jogo novo. Do último jogo novo de cada tempo em diante (``_new_games``) valem só as
-    leituras dele, se são bastantes (``SETTLED_VOTES``)."""
+    a do jogo novo. Do último jogo novo de cada tempo em diante (``_order_rooms``) valem só as
+    leituras dele, se são bastantes (``SETTLED_VOTES``). As da sala que não muda a ordem só contam se as
+    outras são poucas e a tela de revelação não mostrou os bans do tempo (``revealed``: os tempos em que
+    ela mostrou, de ``_revealed_halves``)."""
     by_half: dict[int, list[tuple[int, BanObs]]] = {1: [], 2: []}
     for round_no, lo, hi in op_select_windows(match):
         for obs in observations:
             if lo <= obs.t <= hi:
                 by_half[half_of(round_no)].append((round_no, obs))
+    order, others = _order_rooms(match)
+    for half, items in by_half.items():
+        kept = [(r, obs) for r, obs in items if not any(lo <= obs.t < hi for lo, hi in others[half])]
+        if len(kept) >= SETTLED_VOTES or half in revealed:
+            by_half[half] = kept                # sem as da sala que não muda a ordem
     remade = remake_half(match)
     if remade is not None:
         new_game = min(ev.t_start for ev in _remakes(match) if _renumbered(ev) and half_of(ev.round_no) == remade)
         after = [(r, obs) for r, obs in by_half[remade] if obs.t >= new_game]
         if after:
             by_half[remade] = after
-    for game in _new_games(match):
+    for game in order:
         after = [(r, obs) for r, obs in by_half[game.half] if obs.t >= game.since]
         if len(after) >= SETTLED_VOTES:
             by_half[game.half] = after          # na ordem do vídeo: fica o último jogo novo
@@ -1000,6 +1020,22 @@ def _new_games(match) -> list[NewGame]:
     return out
 
 
+def _order_rooms(match) -> tuple[list[NewGame], dict[int, list[tuple[float, float]]]]:
+    """(as salas recriadas que dão a ordem dos bans, na ordem do vídeo; tempo -> de quando a quando ficam
+    na tela as que não dão), pela conta de rounds de ``NEW_ORDER_MIN_ROUNDS``. A que recomeçou do round 1
+    refez a fase de ban na tela, não à mão: vale sempre. A que não dá a ordem não a dá no tempo em que
+    entrou; os bans do tempo seguinte já foram feitos nela."""
+    games = _new_games(match)
+    order, others = [], {1: [], 2: []}
+    for game, after in zip(games, [*games[1:], None]):
+        played = sum(game.banner <= t and (after is None or t < after.banner) for t, _ in _banners(match))
+        if game.fresh or played >= NEW_ORDER_MIN_ROUNDS:
+            order.append(game)
+        else:
+            others[game.half].append((game.since, after.since if after else float("inf")))
+    return order, others
+
+
 _NEW_GAME_ROUND = re.compile(r"\(no jogo novo: round \d+\)")
 
 
@@ -1107,6 +1143,14 @@ def _counted_phases(match, reveals: list, not_before: float) -> dict[int, list]:
     new_games = _new_game_phases(match, reveals)
     return {phase: [r for r in items if _reveal_counts(match, r.t, phase, new_games)]
             for phase, items in _phase_reveals(match, reveals, not_before).items()}
+
+
+def _revealed_halves(match, reveals: list, not_before: float) -> set[int]:
+    """Os tempos em que a tela de revelação mostrou os 3 bans de cada time."""
+    phases = _counted_phases(match, reveals, not_before)
+    return {half for half, pair in ((1, (1, 4)), (2, (7, 10)))
+            if all(len(_phase_names(phases.get(phase, []), row, phase)) == len(PHASE_COLS[phase])
+                   for phase in pair for row in (0, 1))}
 
 
 def _typed_bans(match, reveals: list, not_before: float,
@@ -1218,7 +1262,7 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
     """Os 12 bans de um mapa a partir das leituras (mesma conta ao vivo e ao refazer das
     leituras gravadas). ``reveals``: telas de revelação lidas (``reveal.Reveal``), que
     pesam muito mais que os ícones; ``not_before``: o fim do mapa anterior."""
-    by_half = _assign(match, observations)
+    by_half = _assign(match, observations, _revealed_halves(match, reveals or [], not_before))
     typed = _typed_bans(match, reveals or [], not_before, by_half)
     revealed, reveal_sides, _ = _revealed(match, reveals or [], not_before, typed)
     ev1, ev2 = _side_evidence(by_half[1]), _side_evidence(by_half[2])

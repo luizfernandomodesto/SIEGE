@@ -468,6 +468,23 @@ def test_in_a_recreated_room_the_ban_order_is_the_new_games(name, map_name, befo
     assert " ".join(again.bans.sheet_values()) == before
 
 
+def test_a_room_that_only_played_the_last_round_still_gives_the_ban_order(monkeypatch):
+    """C9 5/29, Fortress: a sala caiu depois do round 11 e a nova só jogou o 12. A revelação deu, dos
+    atacantes que eles baniram, SNAKE e GLAZ no round 7 e MONTAGNE no 10; na sala nova os bans foram
+    postos em outra ordem, MON, SNA, GLA, e é essa que o gabarito do analista tem. Com a regra virada (a
+    sala de um round só não muda a ordem), sai a da revelação, embora só a sala nova tenha sido lida."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "c9_5_29.json.gz")
+    [fortress] = readings.replay(data)
+    [game] = bans._new_games(fortress)
+    assert (fortress.name, game.half, game.round_no, game.fresh) == ("Fortress", 2, 12, False)
+    assert " ".join(fortress.bans.sheet_values()) == "KAI BAN CLA MON SNA GLA MON YIN SNA ELA THO CLA"
+    monkeypatch.setattr(bans, "NEW_ORDER_MIN_ROUNDS", 2)
+    [fortress] = readings.replay(data)
+    assert " ".join(fortress.bans.sheet_values()) == "KAI BAN CLA SNA GLA MON MON YIN SNA ELA THO CLA"
+
+
 def test_bans_typed_in_a_recreated_room_can_swap_phases():
     """SSG 5/26, Lair: antes da queda a revelação do round 7 deu DEIMOS e CAPITÃO e a do round 10,
     SOLID SNAKE (45 s depois do round 9, e o lobby só 3:26 depois: ela é do jogo de antes, não a fase
