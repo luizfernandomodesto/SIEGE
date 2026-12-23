@@ -333,3 +333,18 @@ def test_the_given_planter_gets_the_name_in_the_plant():
                    obj=("FALSE", "FALSE", "TRUE", "FALSE", "FALSE"), moments=(M.Moment("?", "plant", "0:41", 60.0),))
     assert [(c.who, c.event, c.clock) for c in clock_rows([row])] == [("Hotancold", "Plant", "0:41")]
     assert [(c.who, c.event) for c in clock_rows([row._replace(obj=("?",) * 5)])] == [("?", "Plant")]
+
+
+def test_the_old_line_found_again_after_the_banner_has_no_clock():
+    """A linha velha que as telas mostram de novo depois do banner (``FeedEvent.late`` com ``old_lines``): as duas concordam na
+    hora em que ela voltou, que não é a da morte."""
+    rows = {0: [(1163.0, 1, 11)], 2: [(1163.0, 1, 9)]}
+    seen = _event("morte", "Hotancold", rows)
+    assert _decided(_rk([seen], died={"Hotancold"})) == ["Hotancold morreu 0:17"]
+    again = _event("morte", "Hotancold", rows, late=True, old_lines=True)
+    assert _decided(_rk([again], died={"Hotancold"})) == ["Hotancold morreu ?"]
+    # (a dos nicks aprendidos, ``_add_extra``, também é "late", mas é de dentro do round)
+    learned = _event("morte", "Hotancold", rows, late=True, old_lines=True, extra=True)
+    assert _decided(_rk([learned], died={"Hotancold"})) == ["Hotancold morreu 0:17"]
+    assert _decided(_rk([again], died={"Hotancold"}, icon_seen=[("Hotancold", 1158.0)], icon_times={1158.0: {0: 1158.0}})) == [
+        "Hotancold morreu 0:22"]

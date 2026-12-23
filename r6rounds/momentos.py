@@ -179,10 +179,16 @@ class _Clocks:
 
 def _hits(fe, clocks: _Clocks) -> list[list[tuple[int, float, bool]]]:
     """Onde e quando a linha de cada kill do evento (``FeedEvent.count``) entrou: [(tela, hora, se a hora é a de quando ela
-    entrou mesmo)]. Vazio para a kill que veio só da conta do round (``killfeed.close_counts``)."""
+    entrou mesmo)]. Vazio para a kill que veio só da conta do round (``killfeed.close_counts``) e para a linha velha achada de
+    novo depois do banner (``killfeed._late_events``)."""
     if not (fe.spliced or fe.lines or fe.order) and fe.tiles:
         # quem saiu do jogo (``killfeed.apply_left``): a mensagem dá a hora, sem dizer a tela
         return [[(tile, fe.t, False) for tile in sorted({s[relogio.TILE] for s in clocks.spans})]]
+    if fe.late and fe.old_lines and not fe.extra:
+        # a linha velha achada de novo depois do banner: as telas a mostram de novo juntas, e a hora em que elas concordam é
+        # a de quando ela voltou, não a da kill (SSG 6/16 Lair round 7: 4 s depois do banner, em duas telas). A morte que só
+        # os nicks aprendidos deram (``extra``) também é ``late``, mas é uma linha de dentro do round, com a hora dela
+        return [[] for _ in range(max(1, fe.count))]
     if fe.spliced:
         # a segunda metade de uma linha longa: entrou uma vida antes de a linha sumir (estimado)
         return [[(ln.tile, ln.birth + ln.seen / FPS - FEED_LIFE_S, False) for ln in fe.spliced]]
