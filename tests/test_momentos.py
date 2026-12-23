@@ -371,3 +371,94 @@ def test_with_the_same_clock_the_line_above_comes_first():
     # sem uma tela que mostre as duas, fica a dos jogadores
     kason = _event("kill", "Kason", {1: [(1102.0, 0, 9)]})
     assert _decided(_rk([atom, kason])) == ["Atom kill 1:20", "Kason kill 1:20"]
+
+
+# --- A linha que já estava no feed, seguida como se fosse a de antes ---------------------------------------------------------
+def _single(events, tracks, died=(), t=1190.0, spans=((0, 1001.0, 1170.0, 90, 1180.0, 179.0),)):
+    """Uma live de uma tela só: ``events``: [(o quê, quem, a linha dela em ``tracks``, segundos até o nome ser lido nela)];
+    ``tracks``: as linhas do feed como o rastreio as viu, {nome: (nasceu, em quantos quadros, fileiras dos primeiros)}."""
+    raw = {name: KF.Line(0, birth, n, [KF.Obs(birth + k / 2, rows[min(k, len(rows) - 1)], [], (0.0, False, 0.0, False))
+                                       for k in range(min(n, 6))]) for name, (birth, n, rows) in tracks.items()}
+    found = []
+    for kind, who, name, read in events:
+        ln = raw[name]
+        line = KF.Line(0, ln.birth, ln.seen, [o for o in ln.obs if o.t >= min(ln.birth + read, ln.obs[-1].t)])
+        found.append(KF.FeedEvent(ln.birth, kind, who, 1, 1, {0: (ln.birth, -ln.obs[0].pos)}, lines=(line,)))
+    match = MatchMap(1, [_round(_rk(found, died=set(died)), t=t)], name="Lair")
+    M.decide([match], {"linhas": [{"tela": 0, "t": ln.birth, "n": ln.seen, "obs": [[o.t, o.pos] for o in ln.obs]}
+                                  for ln in raw.values()], "relogio": [list(s) for s in spans], "ocr": []})
+    return [m.text() for m in M.round_fields(match.rounds[0])]
+
+
+def test_the_new_line_followed_as_the_old_one():
+    """DZ 12/10 Fortress round 3 (tela única, conferido no vídeo): a kill do Atom entra em 1:15, o rastreio a segue como se fosse a
+    linha de antes, que sobe e ganha outra trilha, e só 4 s depois a acha com o texto dela: saía 1:11."""
+    tracks = {"a de antes": (1103.5, 10, [0]), "a de antes, empurrada": (1104.5, 10, [1]), "a do Atom": (1108.5, 3, [0])}
+    assert _single([("kill", "Atom", "a do Atom", 0.5)], tracks) == ["Atom kill 1:15"]
+    # sem a empurrada, nada diz que ela já estava lá: a de antes acabou e outra entrou
+    del tracks["a de antes, empurrada"]
+    assert _single([("kill", "Atom", "a do Atom", 0.5)], tracks) == ["Atom kill 1:11"]
+    # a que ganhou a trilha em cima junto com outra embaixo dela não foi empurrada: são duas linhas novas
+    tracks |= {"outra": (1104.5, 10, [1]), "e mais uma": (1104.5, 8, [0])}
+    assert _single([("kill", "Atom", "a do Atom", 0.5)], tracks) == ["Atom kill 1:11"]
+
+
+def test_the_line_found_again_above_the_new_one():
+    """SR 16/12 Fortress round 10: a morte do Kason, seguida como a linha de antes, só ganha trilha própria quando a kill do Atom
+    entra e a empurra para a 2ª fileira. A de cima é a que já estava lá; a de baixo entrou nessa hora mesmo."""
+    tracks = {"a de antes": (1100.0, 10, [0]), "empurrada": (1101.0, 9, [1, 1, 1, 2]), "empurrada de novo": (1102.5, 8, [1]),
+              "a do Kason": (1105.0, 5, [1, 1, 1, 1, 2]), "a do Atom": (1105.5, 4, [0])}
+    assert _single([("morte", "Kason", "a do Kason", 0.5), ("kill", "Atom", "a do Atom", 0.0)], tracks, died={"Kason"}) == [
+        "Kason morreu 1:17", "Atom kill 1:14"]
+    # DZ 12/10 Fortress round 1 (conferido no vídeo): a trilha achada de novo em cima ainda emenda com a linha seguinte
+    tracks = {"a de antes": (1165.0, 8, [0]), "empurrada": (1168.0, 3, [1, 1, 2]), "a do GMZ": (1169.5, 19, [1, 2]),
+              "a do Atom": (1169.5, 9, [0, 1])}
+    assert _single([("kill", "GMZ", "a do GMZ", 0.5), ("morte", "Atom", "a do Atom", 0.5)], tracks, died={"Atom"}) == [
+        "GMZ kill 0:12", "Atom morreu 0:10"]
+
+
+def test_the_name_read_only_in_the_second_half_of_a_long_line():
+    """CAG 4/12 Villa round 5: "Nina has found the bombs" e, no lugar dela, a kill do Kason, numa trilha só de 17 quadros: a hora
+    é a de quando a mensagem subiu, e não a da mensagem."""
+    tracks = {"mensagem e kill": (1100.0, 17, [0]), "a mensagem, empurrada": (1103.0, 4, [1])}
+    assert _single([("kill", "Kason", "mensagem e kill", 2.5)], tracks) == ["Kason kill 1:17"]
+    # lida desde o começo, a linha é a kill, e a outra veio depois
+    assert _single([("kill", "Kason", "mensagem e kill", 0.5)], tracks) == ["Kason kill 1:20"]
+    # sem a empurrada não dá para saber quando ela entrou
+    assert _single([("kill", "Kason", "mensagem e kill", 2.5)], {"mensagem e kill": (1100.0, 17, [0])}) == ["Kason kill ?"]
+    # duas linhas numa trilha só, e a de quem morreu achada no fim dela (JJ 9/12 Bank round 1): não se sabe quando entrou
+    tracks = {"duas": (1100.0, 19, [0]), "a do Hotancold": (1109.5, 4, [0, 1])}
+    assert _single([("morte", "Hotancold", "a do Hotancold", 1.5)], tracks, died={"Hotancold"}) == ["Hotancold morreu ?"]
+
+
+def test_the_feed_seen_only_in_a_glimpse():
+    """JJ 11/12 Border round 9 (tela única): o feed aparece por 1,5 s com duas linhas de 4 s antes, sem nada logo antes nem depois."""
+    tracks = {"em cima": (1100.0, 2, [1]), "embaixo": (1100.0, 3, [0])}
+    events = [("kill", "Hotancold", "em cima", 0.5), ("morte", "Atom", "embaixo", 0.5)]
+    assert _single(events, tracks, died={"Atom"}) == ["Atom morreu ?", "Hotancold kill ?"]
+    # o feed some porque o round acabou: a hora vale
+    assert _single(events, tracks, died={"Atom"}, t=1102.0) == ["Hotancold kill 1:20", "Atom morreu 1:20"]
+    # com outra linha seguida logo depois, a tela mostrava o feed
+    assert _single(events, tracks | {"outra": (1101.5, 10, [0])}, died={"Atom"}) == ["Hotancold kill 1:20", "Atom morreu 1:20"]
+
+
+def test_the_line_entered_before_the_frame_that_saw_it():
+    """A passada do feed lê um quadro a cada meio segundo: vista em 1:19,9 numa tela só, a linha entrou em 1:20 (em média 0,25 s
+    antes); com várias telas, a que a viu antes está mais perto. Conferido em 32 campos da tela única: 27 iguais à tela, eram 18."""
+    assert _decided(_rk([_event("kill", "Atom", {0: [(1100.1, 0, 11)]})]), SPANS[:1]) == ["Atom kill 1:20"]
+    assert _decided(_rk([_event("kill", "Atom", {0: [(1100.1, 0, 11)], 1: [(1102.1, 0, 11)], 2: [(1100.3, 0, 11)]})])) == [
+        "Atom kill 1:20"]
+    assert _decided(_rk([_event("kill", "Atom", {0: [(1100.2, 0, 11)], 1: [(1102.2, 0, 11)], 2: [(1100.4, 0, 11)]})])) == [
+        "Atom kill 1:19"]
+
+
+def test_the_kill_in_the_same_frame_as_the_plant():
+    """CAG 6/28 Lair round 5 (conferido no vídeo): a kill do Atom entrou 0,25 s antes do vermelho, com o relógio parado em 0:44;
+    saía "0:43", uma hora que nunca apareceu, e depois do plant. Um quadro depois do plant já é "plant +0:00"."""
+    spans = [[0, 1001.0, 1139.5, 70, 1183.75, 179.0]]
+    atom = lambda t: _rk([_event("kill", "Atom", {0: [(t, 0, 11)]})], objective=())
+    plant = [_plant(1140.0, (0,), support=35)]
+    assert _decided(atom(1140.0), spans, plant, side="defesa", cause="objetivo") == ["Atom kill 0:44", "Adversário plant 0:44"]
+    assert _decided(atom(1139.5), spans, plant, side="defesa", cause="objetivo") == ["Atom kill 0:44", "Adversário plant 0:44"]
+    assert _decided(atom(1140.5), spans, plant, side="defesa", cause="objetivo") == [
+        "Adversário plant 0:44", "Atom kill plant +0:00"]

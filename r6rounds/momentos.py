@@ -25,10 +25,11 @@ colunas Kills e Died da planilha.
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
 from . import relogio
-from .killfeed import DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _windows, redone_start
+from .killfeed import CROP_OBS_LATE, DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _windows, redone_start
 
 KILL, DEATH, PLANT = "kill", "morreu", "plant"
 DOUBT = "?"
@@ -40,7 +41,14 @@ PLANT_MAX_S = 50.0           # o desativador leva 45 s: depois disso o round já
 PLANTING_S = 8.0             # quem começou a plantar antes de 0:00 ainda pode acabar uns 7 s depois, com o relógio parado em 0:00
 FAR_S = 60.0                 # o relógio da tela lido até tanto tempo antes ou depois, no mesmo round
 WHOLE_LIFE = (10, 12)        # uma linha fica 5,5 s no feed (11 quadros da passada): vista isso tudo, foi vista desde o começo
+LIFE_S = (4.5, 5.5)          # ... e da 1ª à última vez que ela é vista passa isto
+UNREAD_S = 0.6               # o nome lido mais tarde que isso não foi lido no 1º recorte da linha (meio segundo depois de ela nascer)
+FOUND_S = 1.0                # a linha perdida é achada de novo até tanto tempo depois
+TRACK_MAX_S = 20.0           # a trilha mais longa que se olha para trás (várias linhas emendadas)
+GLIMPSE_S = 2.0              # o feed que só apareceu por tão pouco tempo: a linha já podia estar nele
 ARRIVED_S = 0.75             # a tela que só passou a mostrar o feed tão pouco antes da linha: ela já podia estar lá
+SAME_TIME_S = 0.3            # a linha vista no mesmo quadro que o plant (um quadro depois já são 0,5 s)
+ENDING_S = 3.0               # tela única: o feed que some tão perto do banner some porque o round acabou
 HIDDEN_S = 0.75              # tela única: a linha que só aparece tanto tempo depois do banner é de antes dele
 
 
@@ -129,31 +137,114 @@ def summary(maps) -> str:
             f"{sum(m.kind == PLANT for m in all_)} plant(s)")
 
 
+class _Track(NamedTuple):
+    """Uma linha do feed numa tela, como o rastreio a seguiu (``killfeed._TileFeed``)."""
+
+    birth: float
+    row: int                 # a fileira em que nasceu (0 = a de baixo)
+    seen: int                # em quantos quadros
+    last: float              # quando foi vista por último
+    last_row: int            # ... e em que fileira (a das observações guardadas)
+
+
 class _Clocks:
     """O relógio de cada tela (``relogio``) e as linhas do feed de cada uma, numa live."""
 
     def __init__(self, kills: dict):
         self.spans = kills.get("relogio") or []
         self.plants = kills.get("objetivo") or []
-        self.born: dict[int, list[tuple[float, int]]] = {}       # tela -> as linhas do feed nela (quando e em que fileira nasceram)
+        self.single = "ocr" in kills                             # live de uma tela só: a linha guarda quando o nome foi lido
+        self.tracks: dict[int, list[_Track]] = {}                # tela -> as linhas do feed nela, na ordem em que nasceram
         for ln in kills.get("linhas") or []:
             if ln["obs"]:
-                self.born.setdefault(ln["tela"], []).append((ln["t"], ln["obs"][0][1]))
+                obs = ln["obs"]
+                self.tracks.setdefault(ln["tela"], []).append(_Track(
+                    ln["t"], obs[0][1], ln["n"], obs[-1][0] + max(0, ln["n"] - len(obs)) / FPS, obs[-1][1]))
+        for found in self.tracks.values():
+            found.sort()
         self.shown: dict[int, list[float]] = {}                  # tela -> quando ela passou a mostrar o feed
         for tile, start, _ in kills.get("presenca") or []:
             self.shown.setdefault(int(tile), []).append(float(start))
 
-    def entered(self, tile: int, t: float, pos: int, seen: int = 0) -> bool:
-        """A linha achada em ``t`` na fileira ``pos`` (0 = a de baixo), vista ``seen`` vezes, entrou no feed nessa hora? Sim, se
-        ela durou a vida inteira; ou se entrou embaixo (mais acima, só com as fileiras de baixo entrando junto: duas kills no
-        mesmo quadro) numa tela que já mostrava o feed.
+    def near(self, tile: int, lo: float, hi: float) -> list[_Track]:
+        """As linhas da tela nascidas de ``lo`` a ``hi``."""
+        found = self.tracks.get(tile, [])
+        return found[bisect_left(found, lo, key=lambda x: x.birth):bisect_right(found, hi, key=lambda x: x.birth)]
 
-        Medido em 8 lives de treino (22 a 23/12, 4.150 linhas contra a hora das outras telas): das que passam aqui, 99,6%
-        estão a até 1 s da hora certa."""
-        if WHOLE_LIFE[0] <= seen <= WHOLE_LIFE[1]:
-            return True
-        near = {p for b, p in self.born.get(tile, ()) if abs(b - t) <= DOUBLE_GAP_S}
-        return all(p in near for p in range(pos)) and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ()))
+    def entered(self, tile: int, t: float, row: int, seen: int = 0, read: float | None = None) -> tuple[float, bool]:
+        """(a hora em que entrou no feed a linha achada em ``t`` na fileira ``row`` (0 = a de baixo) e vista ``seen`` vezes, se
+        essa hora é certa). ``read``: na live de uma tela só, quando o nome foi lido nela pela 1ª vez.
+
+        A hora é a de ``t`` se a linha durou a vida inteira; ou se entrou embaixo (mais acima, só com as fileiras de baixo
+        entrando junto: duas kills no mesmo quadro) numa tela que já mostrava o feed. Menos quando ela já estava lá, seguida
+        como se fosse a de antes (``_followed``): aí vale a hora em que a de antes foi empurrada para cima (``_pushed_at``), se
+        dela até a linha sumir dá uma vida; senão a hora não é certa.
+
+        Medido nas 8 lives de treino gravadas também em grade (23/12, 1.427 campos contra as telas da grade): as 7 linhas que
+        essa regra muda ficam a até 0,5 s da hora certa; estavam de 1 a 4,5 s atrasadas."""
+        whole = WHOLE_LIFE[0] <= seen <= WHOLE_LIFE[1]
+        mine = next((x for x in self.near(tile, t - 0.01, t + 0.01) if x.seen == seen), None)
+        if mine is not None and seen >= WHOLE_LIFE[0] and read is not None and read - t > UNREAD_S:
+            # o nome só apareceu depois de a linha de antes subir: a trilha é a de antes, e a nova entrou no lugar dela
+            late = read - t >= CROP_OBS_LATE[0] / FPS                  # (nos dois primeiros recortes era outra linha)
+            at = self._pushed_at(tile, mine, mine, t + CROP_OBS_LATE[-1] / FPS if late else read)
+            if at is not None or late and not whole:
+                return (t, False) if at is None else (at, True)
+        if whole:
+            return t, True
+        # (a que durou mais que uma vida são duas linhas: na fileira de cima, a 1ª delas também pode ser a achada de novo)
+        host = self._followed(tile, mine) if mine is not None and (seen < WHOLE_LIFE[0] or mine.row) else None
+        if host is not None:
+            at = self._pushed_at(tile, host, mine, t - DOUBLE_GAP_S)
+            if at is not None or host.seen > WHOLE_LIFE[1]:            # (duas linhas numa trilha só: não se sabe quando a 2ª entrou)
+                return (t, False) if at is None else (at, True)
+        rows = {x.row for x in self.near(tile, t - DOUBLE_GAP_S, t + DOUBLE_GAP_S)}
+        return t, (all(p in rows for p in range(row))
+                   and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ())))
+
+    def _followed(self, tile: int, line: _Track) -> _Track | None:
+        """A linha de antes que o rastreio seguia no lugar de ``line`` até ela ser achada; None se ``line`` é nova. A linha nova
+        entra embaixo com um desenho parecido com o da velha, que sobe: às vezes o rastreio segue a nova como se fosse a
+        velha, e só quando a perde a acha com o texto dela, 2 a 4 s depois (DZ 12/10 Fortress round 3, tela única: a kill do
+        Atom em 1:15 saía 1:11). A de antes acaba quando ``line`` nasce, na fileira de onde ``line`` veio: a mesma, menos as
+        que entraram embaixo dela nessa hora."""
+        def host(x: _Track) -> _Track | None:
+            below = len({y.row for y in self.near(tile, x.birth - DOUBLE_GAP_S, x.birth + DOUBLE_GAP_S) if y.row < x.row})
+            return max((y for y in self.near(tile, x.birth - TRACK_MAX_S, x.birth - DOUBLE_GAP_S - 0.01)
+                        if 0 < x.birth - y.last <= FOUND_S and y.last_row == x.row - below), key=lambda y: y.last, default=None)
+
+        found = host(line)
+        # a de cima continua a de antes: a de baixo é a nova
+        if found is not None and any(x.row > line.row and host(x) is found
+                                     for x in self.near(tile, line.birth - DOUBLE_GAP_S, line.birth + DOUBLE_GAP_S)):
+            return None
+        return found
+
+    def _pushed_at(self, tile: int, host: _Track, line: _Track, until: float) -> float | None:
+        """A hora (até ``until``) em que uma linha nova entrou embaixo enquanto o rastreio seguia ``host``: a velha apareceu na
+        fileira de cima sem nenhuma nascer embaixo dela. Só com a vida de uma linha certa daí até ``line`` sumir (se ela emenda
+        duas linhas, não se sabe quando a 1ª sumiu: basta ela ainda estar viva quando foi achada)."""
+        def fits(at: float) -> bool:
+            if line.seen > WHOLE_LIFE[1] and line is not host:
+                return line.birth - at <= LIFE_S[0]
+            return LIFE_S[0] <= line.last - at <= LIFE_S[1]
+
+        found = [x.birth for x in self.near(tile, host.birth + 0.01, min(until, host.last))
+                 if x is not host and x.row >= 1 and fits(x.birth)
+                 and not any(y.row < x.row for y in self.near(tile, x.birth - DOUBLE_GAP_S, x.birth + DOUBLE_GAP_S))]
+        return found[-1] if found else None
+
+    def glimpse(self, tile: int, t: float, seen: int) -> float | None:
+        """A última hora do relance em que a linha achada em ``t`` foi vista: a tela mostrou o feed por até ``GLIMPSE_S``, com nada
+        nele logo antes nem logo depois; None se não é isso (JJ 11/12 Border round 9, tela única: duas linhas vistas por 1,5 s,
+        4 s depois de entrarem)."""
+        around = self.near(tile, t - TRACK_MAX_S, t + GLIMPSE_S + FOUND_S)
+        mine = [x for x in around if abs(x.birth - t) <= DOUBLE_GAP_S]
+        end = max((x.last for x in mine), default=t)
+        if not seen or end - t > GLIMPSE_S or any(x not in mine and x.last >= t - FOUND_S and x.birth <= end + FOUND_S
+                                                  for x in around):
+            return None
+        return end
 
     def end(self, tile: int, t: float, plant: float | None) -> float | None:
         """O segundo do vídeo em que o relógio da ação da ``tile`` chegaria a 0:00, na reta que vale em ``t``; None sem
@@ -178,9 +269,9 @@ class _Clocks:
         return None
 
 
-def _hits(fe, clocks: _Clocks) -> list[list[tuple[int, float, bool]]]:
+def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int, float, bool]]]:
     """Onde e quando a linha de cada kill do evento (``FeedEvent.count``) entrou: [(tela, hora, se a hora é a de quando ela
-    entrou mesmo)]. Vazio para a kill que veio só da conta do round (``killfeed.close_counts``) e para a linha velha achada de
+    entrou mesmo)]. ``over``: na live de uma tela só, quando o round acabou (depois disso a hora não vale). Vazio para a kill que veio só da conta do round (``killfeed.close_counts``) e para a linha velha achada de
     novo depois do banner (``killfeed._late_events``)."""
     if not (fe.spliced or fe.lines or fe.order) and fe.tiles:
         # quem saiu do jogo (``killfeed.apply_left``): a mensagem dá a hora, sem dizer a tela
@@ -193,19 +284,26 @@ def _hits(fe, clocks: _Clocks) -> list[list[tuple[int, float, bool]]]:
     if fe.spliced:
         # a segunda metade de uma linha longa: entrou uma vida antes de a linha sumir (estimado)
         return [[(ln.tile, ln.birth + ln.seen / FPS - FEED_LIFE_S, False) for ln in fe.spliced]]
-    tiles: dict[int, list[tuple[float, int, int]]] = {}
+    tiles: dict[int, list[tuple[float, int, int, float | None]]] = {}
     for ln in fe.lines:
         if ln.obs:
-            tiles.setdefault(ln.tile, []).append((ln.birth, ln.obs[0].pos, ln.seen))
+            tiles.setdefault(ln.tile, []).append((ln.birth, ln.obs[0].pos, ln.seen, ln.obs[0].t if clocks.single else None))
     for tile, (t, minus) in fe.order.items():
-        tiles.setdefault(tile, [(t, -minus, 0)])
+        tiles.setdefault(tile, [(t, -minus, 0, None)])
     out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
     for tile, found in tiles.items():
-        found = [(t, pos, clocks.entered(tile, t, pos, n)) for t, pos, n in sorted(found, key=lambda x: (x[0], -x[1]))]
+        got = []
+        for line in sorted(found, key=lambda x: (x[0], -x[1])):
+            t, ok = clocks.entered(tile, *line)
+            if over is not None:
+                end = clocks.glimpse(tile, line[0], line[2])
+                ok = ok and t <= over + HIDDEN_S and (end is None or end >= over - ENDING_S)
+            got.append((t, ok))
+        found = sorted(got, key=lambda x: x[0])
         if len(found) > len(out):                # (a linha perdida e achada de novo na mesma tela)
-            found = [x for x in found if x[2]] or found
+            found = [x for x in found if x[1]] or found
         if len(found) >= len(out) or len(out) == 1:
-            for k, (t, _, ok) in enumerate(found[:len(out)]):
+            for k, (t, ok) in enumerate(found[:len(out)]):
                 out[k].append((tile, t, ok))
     return out
 
@@ -223,7 +321,14 @@ def _agreed(found: list[tuple[float, float, bool]]) -> tuple[float, float] | Non
     best = [g for g in groups if len(g) == most]
     if most == 1 and len(best) > 1:
         return None
-    return best[0][0][:2]
+    left, t = best[0][0][:2]
+    return left + entered_before(most), t
+
+
+def entered_before(tiles: int) -> float:
+    """Quanto antes do quadro em que foi vista a linha entrou, em média: a passada do feed lê um quadro a cada meio segundo; com
+    várias telas (cada uma num ponto do meio segundo), a que a viu antes estava mais perto da hora certa."""
+    return 1 / FPS / (tiles + 1)
 
 
 def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
@@ -238,10 +343,10 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
     # na live de uma tela só, o começo do banner é o fim do round nela: a linha que só aparece bem depois estava escondida, e
     # a hora dela é a de quando a tela voltou a mostrar o feed (9 de umas 2.000 nas de treino; na grade cada tela tem um atraso)
     alone = len({s[relogio.TILE] for s in clocks.spans}) == 1
-    over = (rk.redone if rk.redone is not None else ev.t_start) + HIDDEN_S if alone else float("inf")
+    over = (rk.redone if rk.redone is not None else ev.t_start) if alone else None
 
     def clock_of(left: float) -> str:
-        if left_at_plant is None or left >= left_at_plant - 0.5:
+        if left_at_plant is None or left >= left_at_plant:
             return relogio.text(max(0.0, left)) if left >= max(last_read, -AGREE_S) else DOUBT
         gone = left_at_plant - left
         return after_plant(gone) if gone <= PLANT_MAX_S else DOUBT
@@ -251,10 +356,14 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
         for tile, t, ok in hits:
             end = clocks.end(tile, t, plant_t)
             if end is not None and end - t <= relogio.ACTION_S + 1.0:
-                found.append((end - t, t, ok and t <= over))
+                found.append((end - t, t, ok))
         return _agreed(found)
 
     def put(who: str, kind: str, got: tuple[float, float] | None, t: float | None, fe=None) -> None:
+        if got is not None and left_at_plant is not None and 0 < left_at_plant - got[0] <= SAME_TIME_S:
+            # no mesmo quadro que o plant: o relógio parou no dele, e a linha sai antes (CAG 6/28 Lair round 5: a kill do Atom
+            # entrou 0,25 s antes do vermelho, os dois em 0:44, e saía "0:43", depois do plant)
+            got = left_at_plant, got[1]
         if got is None or clock_of(got[0]) == DOUBT:
             rows.append((None, Moment(who, kind, DOUBT, t), None))
         else:
@@ -266,14 +375,14 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
         if sum(e.count for e in mine) < rk.kills.get(w, 0):
             mine += [e for e in rk.order_only if e.kind == "kill" and e.who == w][:1]
         for e in mine:
-            for hits in _hits(e, clocks):
+            for hits in _hits(e, clocks, over):
                 put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None), e)
         if w not in rk.died:
             continue
         # a morte: a linha dela (a que mais telas viram) ou, sem ela, os ícones da barra de cima apagando
         deaths = [e for e in rk.events + rk.order_only if e.kind == "morte" and e.who == w]
-        tries = [(_hits(e, clocks)[0], e) for e in sorted(deaths, key=lambda e: (e.order_only, -e.tiles, e.t))]
-        tries += [([(tile, t, True) for tile, t in rk.icon_times.get(at, {}).items()], None)
+        tries = [(_hits(e, clocks, over)[0], e) for e in sorted(deaths, key=lambda e: (e.order_only, -e.tiles, e.t))]
+        tries += [([(tile, t, over is None or t <= over + HIDDEN_S) for tile, t in rk.icon_times.get(at, {}).items()], None)
                   for who, at in rk.icon_deaths + rk.icon_seen if who == w]
         got, fe = next(((x, e) for x, e in ((timed(hits), e) for hits, e in tries) if x is not None), (None, None))
         known = [e.t for e in deaths] + [t for who, t in rk.icon_deaths if who == w]
@@ -288,8 +397,8 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
     def when(row) -> tuple:
         left, m, _ = row
         if left is None and m.t is None:
-            return 1, 0.0
-        return 0, -left if left is not None else m.t - ref
+            return 1, 0.0, 0
+        return 0, -left if left is not None else m.t - ref, m.kind == PLANT
 
     rows.sort(key=when)
     # com o mesmo relógio, a linha de cima do feed é a primeira, como no primeiro duelo (SSG 8/30 Chalet round 5: a kill do
