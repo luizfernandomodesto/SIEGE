@@ -15,7 +15,7 @@ import pytest
 
 from r6rounds import inicio_round
 from r6rounds import killfeed as KF
-from r6rounds import oficial, readings
+from r6rounds import oficial, readings, report
 from r6rounds.answers import round_kills
 from r6rounds.report import kill_doubt, needs_review, sheet_rows, summary_text
 from r6rounds.rounds import (LOSS, UNKNOWN, WIN, ScoreObs, _recreated_opening, _replayed_opening, _score_allows,
@@ -319,6 +319,34 @@ def test_the_round_played_again_in_the_second_half_game_has_its_own_kills_and_li
     # o round 10, sem banner nem abertura lidos, vem logo depois do refeito: a passada do feed lê do banner dele ao do 11
     assert r10.placeholder and [(ev is r10, lo, hi) for ev, _, lo, hi in KF._holes([match])] == [(True, 2325.0, 2679.5)]
     assert any(lo == 2325.0 and hi == 2679.5 for _, lo, hi in KF.reading_windows([match]))
+
+
+@pytest.mark.parametrize("presence", ["o refeito sem tela lida", "sem a presença gravada"])
+def test_the_round_played_again_without_its_feed_read_warns_that_the_kills_are_of_the_abandoned_one(presence, tmp_path):
+    # Uma kill nossa antes de todos saírem, e o trecho do refeito sem leitura (o vídeo em tela cheia, ou a leitura de antes da
+    # 0.17.15, que não gravava ``presenca``): do refeito só há as linhas que ainda estavam na tela no banner dele.
+    data = _data("dz_acad_7_13_chalet", kills=True)
+    kills = data["kills"]
+    _copy_kill(kills, 2321.5, (0, 11, 12), 1700.0)
+    for i, line in enumerate(kills["linhas"]):
+        if 1735 < line["t"] < 2318:                 # (para depois do mapa: fora de qualquer round)
+            line["t"] += 5000
+            for obs in line["obs"] + kills["segunda_leitura"]["linhas"].get(str(i), []):
+                obs[0] += 5000
+    spans = kills.pop("presenca")
+    if presence == "o refeito sem tela lida":
+        kills["presenca"] = [[t, a, min(b, 1735.0)] for t, a, b in spans if a < 1735] + [p for p in spans if p[1] >= 2324]
+    match = _one_map(data)
+    rk = match.rounds[8].kills
+    assert rk.kills == {"Hotancold": 1} and not rk.died and rk.redone is None and rk.abandoned == 2324.0
+    row = sheet_rows([match], _source(tmp_path))[8]
+    assert row.link == LINK.format(2080) and row.kill_doubt.endswith(
+        "kills não lidas: o round foi jogado de novo no remake (acabou em 38:44), mas o feed dele não foi lido (estas "
+        "são as da tentativa abandonada)")
+    assert "kills" in oficial._round_out(row._replace(kill_doubt=KF.round_notes(match.rounds[8])[-1]), row.link, 9).unsure
+    text = report.summary_text(_source(tmp_path), [match])
+    assert "ou os kills são os da tentativa abandonada antes do remake" in text and "kills são os do round refeito" not in text
+    assert "se o feed dele foi lido)" in text and _chalet().rounds[8].kills.abandoned is None
 
 
 def test_the_link_of_the_round_played_again_does_not_need_the_kills(tmp_path):

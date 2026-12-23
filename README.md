@@ -1045,8 +1045,10 @@ tela do round seguinte nunca ter aparecido no jogo de antes. DZ ACAD 7/13, Chale
 round 9: alguém caiu, todos saíram, e o "WON ROUND 9" de 28:47 veio da saída; o jogo
 novo abriu em 2-0 (os rounds 7 e 8) em 34:41, e o round de verdade acabou em 38:44.
 Sem essa prova (o round 7 refeito, que não tem placar na abertura), vale o refeito só
-quando o feed do original foi lido e não tem kill nem morte nossa. O round seguinte
-sem banner lido (o 10 dessa live) é lido a partir do fim do refeito.
+quando o feed do original foi lido e não tem kill nem morte nossa. Se o feed do refeito
+não foi lido (leitura antiga, vídeo em tela cheia), as kills continuam as da tentativa
+abandonada, e a coluna "Conferir kills" avisa. O round seguinte sem banner lido (o 10
+dessa live) é lido a partir do fim do refeito.
 
 **Placar recriado errado.** Num remake, quem recria a partida pode errar o
 placar (ex.: 1-2 em vez de 2-1). Nesses casos sempre valem os rounds analisados

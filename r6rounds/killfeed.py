@@ -3682,6 +3682,9 @@ class RoundKills:
     over: list = field(default_factory=list)
     # as kills são as do round refeito no jogo recriado (``_from_redone``): a hora do banner dele; None = do próprio round
     redone: float | None = None
+    # ... e o contrário: o placar prova que o round foi jogado de novo (``RoundEvent.replayed``), mas o feed do refeito não
+    # foi lido, e as kills são as da tentativa abandonada: a hora do banner do refeito (``abandoned_notes``)
+    abandoned: float | None = None
 
     # grade: as mortes deles sem kill nossa que o feed mostra (``close_counts``): [(hora, "morte" ou "saiu")], a linha de
     # fogo amigo ou suicídio deles (``feeddeles``) e o adversário que saiu do jogo (``feedalt.who_left``)
@@ -3851,8 +3854,8 @@ def _by_elimination(ev, early: bool = True) -> bool | None:
 
 def round_notes(ev, total: int | None = None) -> list[str]:
     """Os avisos do round que não são conta errada (vão para a coluna "Conferir kills" e para o
-    resultado.txt): ``unkilled_notes``, ``their_teamkill_notes`` e ``redone_notes``."""
-    return unkilled_notes(ev, total) + their_teamkill_notes(ev) + redone_notes(ev)
+    resultado.txt): ``unkilled_notes``, ``their_teamkill_notes``, ``redone_notes`` e ``abandoned_notes``."""
+    return unkilled_notes(ev, total) + their_teamkill_notes(ev) + redone_notes(ev) + abandoned_notes(ev)
 
 
 def redone_notes(ev) -> list[str]:
@@ -3863,6 +3866,18 @@ def redone_notes(ev) -> list[str]:
     from .video import format_time
 
     return [f"kills do round refeito no remake (acabou em {format_time(t)}): o que foi abandonado não conta"]
+
+
+def abandoned_notes(ev) -> list[str]:
+    """O aviso do round jogado de novo no jogo recriado sem o feed do refeito lido (``RoundKills.abandoned``): o link é o do
+    refeito, e as kills ainda são as da tentativa abandonada. [] no resto."""
+    rk = getattr(ev, "kills", None)
+    if getattr(rk, "abandoned", None) is None or rk.not_read:
+        return []
+    from .video import format_time
+
+    return [f"kills não lidas: o round foi jogado de novo no remake (acabou em {format_time(rk.abandoned)}), mas o "
+            "feed dele não foi lido (estas são as da tentativa abandonada)"]
 
 
 def their_teamkill_notes(ev) -> list[str]:
@@ -5776,11 +5791,13 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     falta de leitura (``_action_read``) também.
 
     A não ser que o placar prove que o round foi jogado de novo (``RoundEvent.replayed``, ``rounds._reopened``): aí nada do
-    original conta, nem a kill de antes de todos saírem ("se o round foi refeito, nada dele conta", o analista).
+    original conta, nem a kill de antes de todos saírem ("se o round foi refeito, nada dele conta", o analista). Sem o feed do
+    refeito lido, ficam as do original, com o aviso (``RoundKills.abandoned``).
 
     Só quando a passada do feed leu o trecho do refeito (``presence``): as leituras de antes da 0.17.49 pulavam esse trecho
     e só têm as linhas que ainda estavam na tela depois do banner dele, as últimas do round. No mesmo 5F 5/25, lido na
-    0.17.27, elas davam o primeiro duelo ao GMZ (o gabarito diz Atom), e o round ficava sem nada até a 0.17.48."""
+    0.17.27, elas davam o primeiro duelo ao GMZ (o gabarito diz Atom), e o round ficava sem nada até a 0.17.48. (A leitura de
+    antes da 0.17.15 não tem ``presence``: o que o original tem não sai por ela.)"""
     def empty(rk) -> bool:
         return rk is not None and not (rk.kills or rk.died or rk.events or rk.order_only or rk.icon_opening or rk.objective)
 
@@ -5794,8 +5811,10 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     todo = []
     for n, i, k in _redone_rounds(maps):
         ev, again = maps[n].rounds[i], maps[n].discarded[k]
-        left = again.replayed or (empty(ev.kills) and id(ev) in begin
-                                  and _action_read(lines_, begin[id(ev)], ev.t_start))
+        if again.replayed and ev.kills is not None:
+            ev.kills.abandoned = again.t_start              # (sai com as kills dele, se o refeito foi lido)
+        left = again.replayed and presence or (empty(ev.kills) and id(ev) in begin
+                                               and _action_read(lines_, begin[id(ev)], ev.t_start))
         if left and was_read(maps[n], ev, again):
             todo.append((n, i, k))
     if not todo:
@@ -5813,7 +5832,7 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     run(other)
     for n, i, k in todo:
         new = other[n].rounds[i]
-        if new.kills is not None and (maps[n].discarded[k].replayed or not empty(new.kills)):
+        if new.kills is not None and (maps[n].discarded[k].replayed and presence or not empty(new.kills)):
             new.kills.redone = new.t_start
             maps[n].rounds[i].kills = new.kills
             maps[n].rounds[i].early_end = new.early_end     # (o original acabou cedo pela saída deles)

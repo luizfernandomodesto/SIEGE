@@ -428,7 +428,7 @@ def _redone(lines_, *, original="W", again="W", redone=2, decide=True, action=55
     new.redone, new.replayed = redone, replayed
     match.discarded = [new]
     if decide:
-        KF.decide([match], _background() + lines_)
+        KF.decide([match], _background() + lines_, presence=[[0, 0.0, 1005.0]] if replayed else None)
     return match
 
 
@@ -577,10 +577,14 @@ def test_the_round_that_the_score_proves_played_again_has_nothing_of_the_origina
     # o refeito lido e sem kill nem morte nossa: a do original também não conta
     rk = _redone(death, replayed=True).rounds[1].kills
     assert (rk.kills, rk.died, rk.opening, rk.redone) == ({}, set(), None, 760.0)
-    match = _redone([], decide=False, replayed=True)
-    KF.decide([match], _background() + _redone_lines() + death, presence=[[0, 0.0, 431.0], [0, 758.0, 1005.0]])
-    rk = match.rounds[1].kills
-    assert (rk.kills, rk.died, rk.redone) == ({}, {"Spiritz"}, None)
+    # nem o trecho pulado pela leitura, nem a leitura de antes da 0.17.15, que não diz o que leu: as linhas do refeito são as
+    # que sobraram na tela depois do banner dele. Ficam as do original, com o aviso
+    for presence in ([[0, 0.0, 431.0], [0, 758.0, 1005.0]], None):
+        match = _redone([], decide=False, replayed=True)
+        KF.decide([match], _background() + _redone_lines() + death, presence=presence)
+        rk = match.rounds[1].kills
+        assert (rk.kills, rk.died, rk.redone, rk.abandoned) == ({}, {"Spiritz"}, None, 760.0)
+        assert "kills não lidas: o round foi jogado de novo no remake (acabou em 12:40)" in KF.round_notes(match.rounds[1])[-1]
 
 
 @pytest.mark.parametrize("action, births, read", [

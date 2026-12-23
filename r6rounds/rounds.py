@@ -1980,8 +1980,9 @@ def _merge_half_remake(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[
                 eb.redone = pos if pos == played else None
                 if eb.redone is not None and ea.result == eb.result and _reopened(a, b, ea, eb, lobbies):
                     eb.replayed = True
-                    eb.notes.insert(1, f"o jogo novo abriu com o placar de antes do round {pos}: do original nada mais "
-                                       "conta (kills, bomb e link são os do refeito)")
+                    eb.notes.insert(1, f"o jogo novo abriu com o placar de antes do round {pos}: ele foi jogado de novo, e "
+                                       "do original só vale o resultado, igual nos dois (o link é o do refeito, e as "
+                                       "kills e a bomb também, se o feed dele foi lido)")
                 discarded.append(eb)
             continue
         replaces_fake = ea is not None and not ea.placeholder
