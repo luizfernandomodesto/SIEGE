@@ -30,7 +30,15 @@
 - **Morte inventada na linha da própria kill.** No Packer 1/6 Labs r3 e r10, a linha "Hotancold matou" também era lida como "Hotancold morreu". As duas mortes saem.
 - **Sala recriada com os bans em outra ordem:** se os operadores são os mesmos, agora vale a ordem da sala inicial, como você decidiu. Com operador diferente, ou se a ordem inicial não aparece no vídeo, vale a da sala nova. O relatório avisa quando isso acontece.
 - Em 10 mapas (9 das lives de treino e, da prova cega, o M80 15/6 Fortress) a ordem muda, e neles a planilha ainda tem a da sala nova: o "Gabarito bans" vai dar ERROU até você trocar. O WC 22/5 Clubhouse, que já dava ERROU, é o mesmo caso. O DZ 7/12 Lair passa a bater com a planilha.
-- W/L, placar, bans, 1º duelo, objetivo e bomb não mudam em nenhuma das 168 lives. Kills e mortes só mudam nesses 4 rounds de treino e em 2 da prova cega, todos conferidos nas fotos do kill feed.
+- **Quem mata dois quase ao mesmo tempo tem as duas kills contadas** (M80 27/8 Bank round 3 e Labs round 7).
+- **Mensagem do jogo não vira mais kill nem morte:** "X has left the game", "Friendly Fire turned off until Action Phase" e "X has found the bombs". E a morte que só ficou 1 segundo na tela, no fim do round, agora conta.
+- **Round em que o kill feed não foi lido sai com "?" nas kills**, e não com 0.
+- **Round jogado de novo no remake da segunda metade:** o placar prova que ele foi refeito, e nada da tentativa abandonada conta (DZ Acad 13/7 Chalet round 9).
+- **Quando alguém cai e a grade muda de tamanho por um ou dois minutos,** o programa agora lê o kill feed das telas novas, se uma linha do feed ou o nick do card confirma de quem é a medida (SR 31/8 Bank round 4: aparece o primeiro duelo perdido pelo GMZ). Sem essa confirmação, a tela continua sem leitura. Vale para live rodada de novo.
+- **Quem plantou:** no 5F 26/8 Villa round 9 agora sai o Hotancold, e no 5F 20/8 Fortress round 5, o Kason. Antes os dois saíam Atom, por causa do ícone do vizinho.
+- **Bomb do ataque pela lista da tela de escolha (LOCATIONS):** o losango laranja é a bomb achada, e o cadeado, uma que não pode ser. Vale para live rodada de novo. A bomb que ele não achou sai "?", e não vazia.
+- **Exceções que você deu:** M80 21/6 Kafe round 1 (GMZ 2, Hotancold 1, Kason 2) e CAG 4/11 Bank round 7 (quem desativou foi o Hotancold).
+- **Conferência nas 168 lives:** nenhum round que a 0.17.52 acertava ficou errado, fora a ordem dos bans nos mapas acima. W/L e placar não mudam em nenhuma. Na prova cega, 4 células que saíam erradas agora saem certas.
 
 ### Versão 0.17.52
 
