@@ -47,7 +47,7 @@ class FakeScript:
         self.busy = 0                                 # tantas leituras seguidas pegam outra gravação em andamento
         self.home: dict | None = None                 # a resposta de "ler_homepage"; None: o script é o de antes dela
         self.fresh: list = []                         # as linhas novas de cada gravação da Homepage
-        self.clock: list[list] | None = None          # as linhas da aba "Relógio das kills" (12 valores); None: ela não existe
+        self.clock: list[list] | None = None          # as linhas da aba "Kill Timings" (12 valores); None: ela não existe
         self.clock_plays: list = []                   # o que acontece em cada gravação dela: "gravou", "nada", uma recusa ou uma função
 
     @property
@@ -145,7 +145,7 @@ class FakeScript:
             out[group["depois_de"]] += group["linhas"]
         done = [row for part in (*ask["novas"], *ask["trocas"]) for row in part.get("linhas") or part["depois"]]
         for row in done:
-            assert len(row) == 12 and bool(row[9]) != bool(row[10]) and row[8] in ("Kill", "Morreu", "Plant"), row
+            assert len(row) == 12 and bool(row[9]) != bool(row[10]) and row[8] in ("Kill", "Died", "Plant"), row
         self.clock = [row for n in sorted(out) for row in out[n]]
         if play == "gravou":
             raise TimeoutError("demorou")

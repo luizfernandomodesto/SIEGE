@@ -1,7 +1,7 @@
-"""O relógio das kills na planilha oficial: a aba "Relógio das kills", uma linha por kill, por morte e por plant.
+"""O relógio das kills na planilha oficial: a aba "Kill Timings", uma linha por kill, por morte e por plant.
 
 Pedido do analista (23/12): "Fazer a aba nova", organizada "por data e adversario", como a "Dados das Taticas". Ela já existe na
-oficial, com o lugar de cada kill, morte e plant reservado: o Relógio e o Pós-plant em branco. O botão "Enviar para a oficial"
+oficial, com o lugar de cada kill, morte e plant reservado: Clock e Post-plant em branco. O botão "Enviar para a oficial"
 preenche, depois de terminar a "Dados das Taticas", que não muda. Aqui só a lógica, sem rede e sem janela: entram a "Dados das
 Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada kill (``RoundOut.moments``) e a aba lida
 (``Tab``); sai o que vai nela (``plan`` -> ``Plan``). Quem conversa com o Google é o ``oficial_envio``.
@@ -11,7 +11,7 @@ Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada k
 - Esperam (``Plan.waits``): o round com as kills "?" ou em branco lá, o "Not Played" e o mapa sem a confirmação dele. A pergunta
   sobre as kills que ele ainda não respondeu não segura a hora: o round que ele corrigiu volta com essa pergunta em todo
   envio, e nunca teria a hora. Se ele mandar trocar as kills, as linhas do programa mudam junto (``follow``).
-- O round é achado na aba pela Data, Team, Mapa e Round, em qualquer lugar e em qualquer ordem (ele pode ordenar e filtrar). O
+- O round é achado na aba por Date, Team, Map e Round, em qualquer lugar e em qualquer ordem (ele pode ordenar e filtrar). O
   mesmo time e mapa duas vezes no dia: o link diz de qual partida é cada linha.
 - Entra sem perguntar: a hora na linha reservada ou com "?", a linha que falta (o plant deles), a ordem do relógio dentro do
   round, e o Side, o W/L, a Bomb e o Link, que são cópia da "Dados das Taticas" e do vídeo.
@@ -32,14 +32,16 @@ from typing import NamedTuple
 
 from . import oficial as O
 from .answers import _plain, canonical_map
-from .momentos import DEATH, DOUBT, KILL, PLANT, Moment, fields
+from .momentos import DEATH, DOUBT, KILL, PLANT, THEIRS, Moment, fields
 from .oficial import PLAYERS, Clash, MapOut, RoundOut, Sheet, SheetProblem
 
-TAB = "Relógio das kills"
+TAB = "Kill Timings"                     # (o nome e os títulos em inglês foram pedido dele; a janela fala português)
 WHAT = "Relógio das kills"               # o grupo da tabela das sobreposições
 SCRIPT = 3                               # a versão do código do Google que conhece a aba
-HEADER = ("Data", "Team", "Mapa", "Round", "Side", "W/L", "Bomb", "Jogador", "Evento", "Relógio", "Pós-plant", "Link")
-EVENTS = {KILL: "Kill", DEATH: "Morreu", PLANT: "Plant"}
+HEADER = ("Date", "Team", "Map", "Round", "Side", "W/L", "Bomb", "Player", "Event", "Clock", "Post-plant", "Link")
+EVENTS = {KILL: "Kill", DEATH: "Died", PLANT: "Plant"}
+ENEMY = "Enemy"                          # quem plantou, quando foi o outro time
+_SHOWN = {EVENTS[DEATH]: "Morreu", ENEMY: THEIRS}                    # na janela
 SLACK_S = 1                              # até isso de diferença é a mesma hora
 LINK_SLACK_S = 5                         # ... e o mesmo ponto do vídeo
 MAX_TEXT = 60                            # o maior texto que o script aceita numa célula da aba
@@ -48,7 +50,7 @@ _CLOCK_RE = re.compile(r"0*([0-3]):([0-5]\d)")
 _KEY = ("date", "team", "map")           # o que diz de que round é a linha
 _COPIED = ("side", "result", "bomb")     # cópia da "Dados das Taticas": muda junto com ela, sem perguntar
 _EVENTS = {_plain(name): name for name in EVENTS.values()}
-_WHO = {_plain(name): name for name in (*PLAYERS, "Adversário")}
+_WHO = {_plain(name): name for name in (*PLAYERS, ENEMY)}
 _NAMES = dict(zip(("date", "team", "map", "round", "side", "result", "bomb"), HEADER))
 
 # Por que os horários de um round esperam
@@ -71,14 +73,15 @@ class Row(NamedTuple):
     result: str
     bomb: str
     who: str
-    event: str                           # "Kill", "Morreu" ou "Plant"
+    event: str                           # "Kill", "Died" ou "Plant"
     clock: str                           # "2:20", "?" ou "" (depois do plant, ou a linha só reservada)
     after: str                           # "0:12", o tempo desde o plant, ou ""
     link: str
 
     def text(self) -> str:
-        """"Spiritz Kill 2:20", "Spiritz Morreu 0:12 depois do plant"."""
-        return f"{self.who} {self.event} " + (f"{self.after} depois do plant" if self.after else self.clock)
+        """Como a janela mostra: "Spiritz Kill 2:20", "Spiritz Morreu 0:12 depois do plant"."""
+        who, event = (_SHOWN.get(x, x) for x in (self.who, self.event))
+        return f"{who} {event} " + (f"{self.after} depois do plant" if self.after else self.clock)
 
     @property
     def time(self) -> tuple[int, int] | None:
@@ -238,7 +241,7 @@ def _planter(sheet: Sheet, line: int) -> str:
     """Quem plantou, pela planilha: o do Objetivo no ataque ("" = ninguém marcado, ou dois), e eles na defesa."""
     side = _plain(O._text(sheet.get(line, "side")))
     done = [who for who in PLAYERS if O._ticked(sheet.get(line, f"obj:{who}"))]
-    return "Adversário" if side == "defesa" else done[0] if len(done) == 1 and side == "ataque" else ""
+    return THEIRS if side == "defesa" else done[0] if len(done) == 1 and side == "ataque" else ""
 
 
 def _want(sheet: Sheet, m: MapIn, r: RoundOut) -> Want | str:
@@ -261,7 +264,7 @@ def _want(sheet: Sheet, m: MapIn, r: RoundOut) -> Want | str:
     common = (day.isoformat(), team, name, r.round, _text(sheet.get(line, "side")),
               O._letter(value) or (DOUBT if O._asked(value) else ""), _text(sheet.get(line, "bomb")))
     start = _url(r.url) or _url(sheet.get(line, "url"))
-    rows = [Row(*common, k.who, EVENTS[k.kind], *_times(k.clock), _url(k.link) or start)
+    rows = [Row(*common, ENEMY if k.who == THEIRS else k.who, EVENTS[k.kind], *_times(k.clock), _url(k.link) or start)
             for k in fields(kills, died, moments)]
     links = frozenset(at for at in (O._link(r.url), O._link(sheet.get(line, "url"))) if at)
     return Want(m.at, m.label, m.start, r.round, rows, r.url, _differs(r, kills, died), links)

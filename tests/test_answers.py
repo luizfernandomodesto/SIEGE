@@ -800,7 +800,7 @@ def test_each_answer_file_is_recognized_by_its_titles(tmp_path):
 
 
 def test_the_tab_of_the_times_is_never_an_answer_key(tmp_path):
-    """A aba "Relógio das kills" da planilha oficial tem Data, Team, Mapa, Round, Side, W/L e Bomb em cada linha, uma por kill:
+    """A aba "Kill Timings" da planilha oficial tem Date, Team, Map, Round, Side, W/L e Bomb em cada linha, uma por kill:
     com ela na planilha, os gabaritos de W/L, bans, kills, placar e bomb são exatamente os de antes."""
     from test_oficial import HEADER, block
 
@@ -811,7 +811,7 @@ def test_the_tab_of_the_times_is_never_an_answer_key(tmp_path):
 
     def tab(name, rows):
         def cell(value):
-            return (_serial(dt.date.fromisoformat(value)), "n") if isinstance(value, str) and value[4:5] == "-" else (
+            return (_serial(dt.date.fromisoformat(value)), "n") if isinstance(value, str) and value[:4].isdigit() else (
                 (str(int(value)), "n") if isinstance(value, (int, float)) else (value, "s"))
         return name, [(f"{_column_letter(i)}{r}", *cell(v), None) for r, row in enumerate(rows, start=1)
                       for i, v in enumerate(row) if v != ""]

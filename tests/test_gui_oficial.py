@@ -181,12 +181,12 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     pump(app)
     said = w.message.cget("text")
     assert "A Homepage tem 1 mapa, e o próximo entra na linha 8" in said and "personagens" not in said
-    assert 'A aba "Relógio das kills" é criada no primeiro envio que tiver a hora das kills' in said
+    assert 'A aba "Kill Timings" é criada no primeiro envio que tiver a hora das kills' in said
     script.clock = [["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", "", who, "Kill", clock, "", ""]
                     for who, clock in (("Atom", ""), ("GMZ", ""), ("Kason", "2:20"))]
     w.test()
     pump(app)
-    assert 'A aba "Relógio das kills" tem 3 linhas, 2 à espera da hora' in w.message.cget("text")
+    assert 'A aba "Kill Timings" tem 3 linhas, 2 à espera da hora' in w.message.cget("text")
     assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
     monkeypatch.setattr(script, "_relogio", lambda ask: {"ok": False, "erro": "cabecalho", "mensagem": "a aba tem outros títulos"})
     w.test()
@@ -336,7 +336,7 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
     old = replace(map_out("Kafe", team="SHOPIFY", video="velha"), no_clock=CLOCK_NOT_YET)
     window = open_send(app, items(tmp_path, live(changes={2: doubt}), old))
     said = window.head.cget("text").splitlines()
-    assert '55 horários na aba "Relógio das kills", em 1 mapa.' in said
+    assert '55 horários na aba "Kill Timings", em 1 mapa.' in said
     assert 'Os horários das kills de 1 round esperam (com as kills "?" ou em branco na planilha).' in said
     assert "1 vídeo ficou sem os horários das kills: veja por que no aviso dele, embaixo." in said
     assert "55 horários" in text_of(window) and 'clique em "Relógio das kills" para a pasta dela' in text_of(window)
@@ -353,7 +353,7 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
     window.mark_all.invoke()
     window.replace_button.invoke()
     pump(app)
-    assert script.clock[0][9] == "2:20" and '1 round acertado na aba "Relógio das kills".' in window.head.cget("text")
+    assert script.clock[0][9] == "2:20" and '1 round acertado na aba "Kill Timings".' in window.head.cget("text")
     assert not window.tree.get_children()
     window.close()
     # a versão nova leu as kills que estavam "?": com a troca, os horários do round vão atrás
@@ -361,12 +361,12 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
     window.mark_all.invoke()
     window.replace_button.invoke()
     pump(app)
-    assert '1 troca feita.\n5 horários na aba "Relógio das kills", em 1 mapa.' in window.head.cget("text")
+    assert '1 troca feita.\n5 horários na aba "Kill Timings", em 1 mapa.' in window.head.cget("text")
     window.close()
     script.clock = None
     window = open_send(app, items(tmp_path, live()), key="sem a aba")
     assert window.head.cget("text").startswith(
-        'Tudo o que o programa leu já está na aba "Dados das Taticas".\n60 horários na aba "Relógio das kills", em 1 mapa.\n')
+        'Tudo o que o programa leu já está na aba "Dados das Taticas".\n60 horários na aba "Kill Timings", em 1 mapa.\n')
 
     # o que dá errado neles é um aviso, com o "Tentar de novo"; o resto foi
     script = FakeScript(shopify(), half_done())
