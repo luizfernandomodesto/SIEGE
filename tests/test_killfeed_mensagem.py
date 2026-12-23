@@ -53,9 +53,13 @@ def _read(tile, t, net, kind="kill", who="Kason", n=11):
     return ln
 
 
-def _decide(lines_, labeled=None):
+def _decide(lines_, labeled=None, known=KF.NAMES):
+    """``known``: os nossos que a rede lê no resto da live."""
     ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result="L", how="", confidence=1.0, cause="objetivo")
-    KF.decide([MatchMap(1, [ev], name="Bank")], _background() + lines_, labeled=labeled)
+    rest = [_line(tile, 2000.0 + 10.0 * i) for i in range(len(known)) for tile in range(KF.NET_KNOWN_LINES)]
+    for ln, who in zip(rest, [w for w in known for _ in range(KF.NET_KNOWN_LINES)]):
+        ln.net_all = _net(who)
+    KF.decide([MatchMap(1, [ev], name="Bank")], _background() + rest + lines_, labeled=labeled)
     return ev.kills
 
 
@@ -120,3 +124,43 @@ def test_another_line_born_in_the_same_frame_does_not_answer_for_it():
 
 def test_a_line_without_reading_is_never_silent():
     assert not KF._net_silent([]) and not KF._net_silent(None) and not KF._net_silent([None])
+
+
+def test_the_silence_says_nothing_of_a_nick_the_net_does_not_know():
+    """O Kason com um nick novo: a rede não lê nome nosso em nenhuma linha dele na live. As kills e as mortes que os moldes
+    ou os nicks aprendidos acham dele continuam contando; dos outros, que ela lê, a linha calada continua fora."""
+    others = [w for w in KF.NAMES if w != "Kason"]
+    lines_ = [_line(tile, 200.0) for tile in range(3)]
+    again = [_line(tile, 200.0, kill={"Kason": 0.90}) for tile in range(3)]
+    extra = [KF.FeedEvent(200.0, "kill", "Kason", 1, 3, lines=tuple(again))]
+    for ln in lines_:
+        ln.net_all = _net()
+    assert _decide(lines_, labeled=extra, known=others).kills == {"Kason": 1}
+    assert _decide([_read(tile, 200.0, _net()) for tile in range(3)], known=others).kills == {"Kason": 1}
+    assert _decide([_read(tile, 200.0, _net(), "morte") for tile in range(3)], known=others).died == {"Kason"}
+    assert not _decide([_read(tile, 200.0, _net(), who="GMZ") for tile in range(3)], known=others).kills
+
+
+def test_the_names_the_net_reads_in_the_live():
+    """Matando ou morrendo, com certeza, em NET_KNOWN_LINES linhas ou mais, cada uma com outra tela no mesmo momento; a
+    linha sem a leitura da rede não conta."""
+    n = KF.NET_KNOWN_LINES
+    lines_ = [_read(tile, 100.0, _net("Atom")) for tile in range(n)]
+    lines_ += [_read(tile, 200.0 + KF.GROUP_GAP_S * (tile > 0), _net(victim="GMZ")) for tile in range(n)]
+    lines_ += [_read(tile, 300.0, _net("Kason")) for tile in range(n - 1)]                      # faltam telas
+    lines_ += [_read(0, 400.0 + 10.0 * i, _net("Hotancold")) for i in range(3 * n)]             # uma tela só, sozinha
+    lines_ += [_read(tile, 500.0, _net("Spiritz", p=KF.NET_KNOWN - 0.01)) for tile in range(n)]
+    lines_ += [_read(tile, 600.0, None) for tile in range(n)]
+    assert KF._net_knows(lines_) == {"Atom", "GMZ"}
+    assert KF._net_knows([]) == set()
+
+
+@pytest.mark.parametrize("nets", [_net("Kason"), _net("Kason", p=0.60)])
+def test_the_message_does_not_swallow_the_kill_that_comes_right_after(nets):
+    """A mensagem lida "Kason matou" em 2 telas e, 3 s depois, uma kill dele de verdade em outras 2: contada, a mensagem
+    fazia da kill uma cópia dela (a mesma linha vista atrasada, ``_lagged``), e depois as duas saíam."""
+    message = [_read(tile, 200.0, _net(), n=10) for tile in (0, 1)]
+    kill = [_read(tile, 203.0, nets, n=10) for tile in (3, 4)]
+    rk = _decide(message + kill)
+    assert rk.kills == {"Kason": 1} and rk.opening == ("Kason", "OPK")
+    assert [(e.t, e.tiles) for e in rk.events] == [(203.0, 2)]

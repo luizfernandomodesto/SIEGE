@@ -2867,6 +2867,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
     # (R2) as linhas por nascimento, para ``_silent`` na kill de uma tela só com a rede (G1)
     sidx = sorted(labs, key=lambda n: lines_[n].birth)
     sbirths = [lines_[n].birth for n in sidx]
+    known = _net_knows(lines_) if grid else set()       # os nomes em que o silêncio da rede vale (``_net_silent``)
     for (kind, who), items in by.items():
         items.sort(key=lambda x: x[0].birth)
         groups: list[list] = []
@@ -2882,6 +2883,10 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             for ln in lines_:
                 by_tile.setdefault(ln.tile, []).append(ln)
         for g in groups:
+            if who in known and _net_silent([ln for ln, _ in g], owners):
+                # a mensagem do jogo sai já aqui: contada, ela faria da kill de verdade que o mesmo jogador faz logo
+                # depois uma cópia dela (REBORN_*, ``_lagged``), e as duas sumiam
+                continue
             reborn, late = False, None
             if grid and kind == "kill":
                 near = [m for m in counted if g[0][0].birth - m.birth <= REBORN_WINDOW_S]
@@ -3031,7 +3036,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                                  score=float(q0[0]), margin=float(q0[1]), lines=tuple(ln for ln, _ in g)))
     out += _order_only(pending, accepted)
     if grid:
-        out = [e for e in out if not _net_silent(e.lines, owners)]
+        # (e a linha calada que ficou sozinha do grupo dela: a que só ordena, a que sobrou das cópias)
+        out = [e for e in out if e.who not in known or not _net_silent(e.lines, owners)]
         against = _against(out, lines_)
         out = [e for e in out if id(e) not in against]
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
@@ -3040,6 +3046,25 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
 # (0.17.53) A linha sem nome nosso para a rede (``_net_silent``): todas as notas dela abaixo disto. No treino as mensagens
 # lidas como kill ou morte dão até 0,07, e a kill de verdade mais fraca, 0,23
 NET_SILENT = 0.10
+# o nome que a rede lê nesta live (``_net_knows``): com esta nota, neste número de linhas ou mais, cada uma com outra tela
+NET_KNOWN = 0.70
+NET_KNOWN_LINES = 3
+
+
+def _net_knows(lines_: list[Line]) -> set[str]:
+    """Os nossos que a rede lê na live, matando ou morrendo. O silêncio dela (``_net_silent``) só prova que a linha não é
+    de alguém se ela conhece o nick dele: num nick novo ela não vê nome nosso em linha nenhuma, e sem isto todas as kills
+    e mortes que a leitura com os nicks aprendidos acha dele sairiam. A linha só conta com outra tela lendo o mesmo nome no
+    mesmo momento: o nome nosso que uma tela só lê, sem outra nem perto, aparece até 7 vezes por live, e pode ser engano.
+    Nas lives de treino ela lê cada um dos 5 em 93 linhas assim ou mais."""
+    reads: dict[str, list[Line]] = {}
+    for ln in lines_:
+        p = getattr(ln, "net_all", None)
+        if p is not None and max(p) >= NET_KNOWN:
+            reads.setdefault(NAMES[p.index(max(p)) % len(NAMES)], []).append(ln)
+    return {who for who, lns in reads.items()
+            if sum(any(o.tile != ln.tile and abs(o.birth - ln.birth) <= GROUP_GAP_S for o in lns)
+                   for ln in lns) >= NET_KNOWN_LINES}
 
 
 def _two_ours(ln: Line, owners: dict[int, str] | None = None) -> bool:
@@ -3065,8 +3090,11 @@ def _net_silent(lines, owners: dict[int, str] | None = None) -> bool:
     game" (M80 5/26 Border round 4, o Kason morto sem ter morrido). Tem que ser em TODAS as telas: uma tela sozinha às
     vezes fica muda numa linha de verdade (2 de 47 mil linhas, com outras 4 telas vendo o nome).
 
-    A linha com dois nomes nossos nos moldes (``_two_ours``) nunca é mensagem, que só tem um: é o nosso fogo amigo, em que
-    a rede é mais fraca (as 3 linhas de verdade com menos nota do treino, 0,23 a 0,28, são fogo amigo nosso)."""
+    Só vale para o nome que a rede lê na live (``_net_knows``).
+
+    A linha com dois nomes nossos nos moldes (``_two_ours``) nunca é mensagem, que só tem um: é o nosso fogo amigo. A
+    vítima com a nossa tag confunde a rede: as 3 linhas de verdade com menos nota do treino são um fogo amigo nosso (0,28)
+    e duas kills do Hotancold no "Panbazou.100T", que jogava pela C9 com a nossa tag (0,23 e 0,25)."""
     nets = [getattr(ln, "net_all", None) for ln in lines or ()]
     return (bool(nets) and all(p is not None and max(p) < NET_SILENT for p in nets)
             and not any(_two_ours(ln, owners) for ln in lines))
@@ -5927,7 +5955,9 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     if labeled:
         # (a leitura com os nicks aprendidos não tem a rede: vale a das mesmas linhas na leitura de sempre)
         same = {_line_key(ln): ln for ln in feed}
-        labeled = [fe for fe in labeled if not _net_silent([same.get(_line_key(x)) for x in fe.lines or ()], owners)
+        known = _net_knows(feed)
+        labeled = [fe for fe in labeled if fe.who not in known
+                   or not _net_silent([same.get(_line_key(x)) for x in fe.lines or ()], owners)
                    or any(_two_ours(x, owners) for x in fe.lines)]
     # as kills que só valem para a conta do round (CONTA-F) ficam de fora de tudo o mais, também da ÚLTIMA-F
     needed = [fe for fe in evs if fe.needed_only]

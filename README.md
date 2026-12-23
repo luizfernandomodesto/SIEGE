@@ -286,7 +286,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    todas as linhas e não vê nenhum nome nosso (tudo abaixo de 0,10) não conta; a linha em que
    os moldes leem dois dos nossos (fogo amigo) fica, porque mensagem só tem um nome. Nas kills de
    verdade do treino, a mais fraca dá 0,23; nas mensagens, no máximo 0,07. Em 2195 rounds de
-   treino mudam 4, e nos 4 a linha era uma mensagem do jogo.
+   treino mudam 4, e nos 4 a linha era uma mensagem do jogo. A regra só vale para o jogador que a
+   rede lê na live (3 linhas ou mais, com outra tela junto): se ele estiver com um nick novo, que
+   ela não conhece, as kills e as mortes dele continuam contando pelos moldes e pelos nicks
+   aprendidos.
    **Leitor de nomes por rede neural (grade, desde a 0.17.46):** uma rede pequena
    (`r6rounds/assets/leitor_linhas.onnx`, ONNX Runtime na CPU) lê a fileira inteira do
    feed e dá quem matou e a vítima (os 5 nomes nossos ou "outro"); treinada só com lives
