@@ -286,10 +286,17 @@ def is_clock_tab(table: list[list[str]]) -> bool:
     return bool(table) and [_plain(c) for c in table[0][:len(header)]] == header
 
 
+def _has_a_line_for_each_kill(table: list[list[str]]) -> bool:
+    """É a aba "Relógio das kills" das planilhas do programa ou a "Kill Timings" da oficial? Os outros títulos delas são os de um
+    gabarito, mas estes três juntos só há nelas (nas primeiras linhas, se ele puser alguma coisa em cima dos títulos)."""
+    titles = [{_plain(c) for c in row} for row in table[:5]]
+    return any({"jogador", "evento", "relogio"} <= t or {"player", "event", "clock"} <= t for t in titles)
+
+
 def answer_tables(path: str | Path) -> list[list[list[str]]]:
-    """As abas em que o gabarito é procurado: todas, menos a "Relógio das kills" da planilha do próprio programa, que tem uma
-    linha por kill e viraria uma partida por linha."""
-    return [t for t in read_tables(path) if not is_clock_tab(t)]
+    """As abas em que o gabarito é procurado: todas, menos a "Relógio das kills" da planilha do programa e a "Kill Timings" da
+    oficial, que têm uma linha por kill (cada uma viraria uma partida)."""
+    return [t for t in read_tables(path) if not _has_a_line_for_each_kill(t)]
 
 
 def _header(row: list[str]) -> dict[str, int] | None:

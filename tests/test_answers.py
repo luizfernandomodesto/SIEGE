@@ -799,6 +799,46 @@ def test_each_answer_file_is_recognized_by_its_titles(tmp_path):
     assert read_answer_file(tmp_path / "tudo.xlsx").kind == "W/L, 1 mapa(s) + bans, 1 mapa(s)"
 
 
+def test_the_tab_of_the_times_is_never_an_answer_key(tmp_path):
+    """A aba "Kill Timings" da planilha oficial tem Date, Team, Map, Round, Side, W/L e Bomb em cada linha, uma por kill:
+    com ela na planilha, os gabaritos de W/L, bans, kills, placar e bomb são exatamente os de antes."""
+    from test_oficial import HEADER, block, translated
+
+    from r6rounds import answers
+    from r6rounds.oficial_relogio import HEADER as CLOCK
+    from r6rounds.oficial_relogio import TAB
+    from r6rounds.report import _column_letter
+
+    def tab(name, rows):
+        def cell(value):
+            return (_serial(dt.date.fromisoformat(value)), "n") if isinstance(value, str) and value[:4].isdigit() else (
+                (str(int(value)), "n") if isinstance(value, (int, float)) else (value, "s"))
+        return name, [(f"{_column_letter(i)}{r}", *cell(v), None) for r, row in enumerate(rows, start=1)
+                      for i, v in enumerate(row) if v != ""]
+
+    kills = {n: {"Atom Kills": n % 3, "GMZ Kills": 1, "Kason Died": True, "Bomb": "(Fortress) Bedroom / Commanders"}
+             for n in range(1, 13)}
+    data = [HEADER, *block("LOS", "2026-11-01", "Fortress", 1, "WLWLWLWLWLWL", kills)]
+    # (como estaria na oficial: com o resultado trocado e outra bomb, o que se vê se ela for lida)
+    clock = [CLOCK, *(["2026-11-01", "LOS", "Fortress", n, "Defesa", "L", "(Fortress) Kitchen / Cafeteria", who, "Kill", "2:20", "",
+                       "https://www.youtube.com/watch?v=abcdefghijk&amp;t=300s"] for n in range(1, 13) for who in ("Atom", "GMZ"))]
+    bans = [(dt.date(2026, 11, 1), "LOS", "Fortress", LOS_SHEET, "6x6")]
+    _ban_sheet(tmp_path / "antes.xlsx", bans, tabs=[tab("Dados das Taticas", data)])
+    want = answers.read_answer_file(tmp_path / "antes.xlsx")
+    assert want.kind.count("1 mapa(s)") == 3 and want.keys[0].results[1] == "W"
+    for i, (rows, name) in enumerate(((clock, TAB), ([["minhas contas"], *clock], TAB), (clock, "Cópia"))):
+        file = tmp_path / f"depois{i}.xlsx"
+        _ban_sheet(file, bans, tabs=[tab(name, rows), tab("Dados das Taticas", data)])
+        assert repr(answers.read_answer_file(file)).replace(file.name, "antes.xlsx") == repr(want)
+        assert len(answers.read_tables(file)) == 3 and len(answers.answer_tables(file)) == 2
+    # a aba com os nomes em inglês (23/12) é o mesmo gabarito
+    english = translated({"cabecalho": data[0], "linhas": data[1:]})
+    rows = [english["cabecalho"], *english["linhas"]]
+    assert "Player" in rows[0] and rows[1][rows[0].index("Side")] == "Attack"
+    _ban_sheet(tmp_path / "inglês.xlsx", bans, tabs=[tab("Round Data", rows), tab(TAB, clock)])
+    assert repr(answers.read_answer_file(tmp_path / "inglês.xlsx")).replace("inglês.xlsx", "antes.xlsx") == repr(want)
+
+
 def test_ban_answer_key_in_the_analyst_layout(tmp_path):
     from r6rounds.answers import load_ban_keys
 

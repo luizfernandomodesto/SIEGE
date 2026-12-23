@@ -54,6 +54,14 @@ UPDATE_SCRIPT = ("o código que está no Google é de uma versão antiga, que n�
 # não tomar o lugar das perguntas numa tela baixa: os passos estão na janela que ele manda abrir)
 UPDATE_PICKS = ("os personagens (Atom OP a Kas OP) não foram: o código que está no Google é de antes deles. Troque o código "
                 "em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
+# (o mesmo para a aba dos horários, que o código antigo não conhece; e um aviso só quando faltam os dois)
+UPDATE_CLOCK = ("os horários das kills não foram: o código que está no Google é de antes deles. Troque o código em \"Ligação "
+                "com a planilha...\" (os passos estão lá) e envie de novo")
+UPDATE_PICKS_AND_CLOCK = ("os personagens (Atom OP a Kas OP) e os horários das kills não foram: o código que está no Google é "
+                          "de antes deles. Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
+# (o código de antes não grava nas colunas que mudaram de nome quando a aba foi traduzida, em 23/12)
+UPDATE_TITLES = ("o código que está no Google é de antes dos títulos em inglês (Player, Objective). Troque o código em \"Ligação com "
+                 "a planilha...\" (os passos estão lá) e envie de novo")
 
 _WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode acessar\" tem que estar como "
         "\"Qualquer pessoa\" (e não \"Qualquer pessoa com Conta do Google\") e \"Executar como\" como \"Eu\"")
@@ -62,9 +70,10 @@ _WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode ac
 class OficialError(RuntimeError):
     """O que deu errado, com a mensagem pronta para mostrar (sem a chave e sem o endereço).
 
-    ``code``: os do script ("chave", "aba", "cabecalho", "coluna", "linha", "formula", "valor", "mudou",
-    "ocupado", "interno") e os daqui: "versao" (o script colado é de antes da Homepage), "login" (o script não está aberto para o programa), "endereco" (não há
-    script nele), "rede", "tempo", "resposta" (não veio a resposta do script).
+    ``code``: os do script ("chave", "aba", "cabecalho", "coluna", "linha", "formula", "valor", "mudou", "ocupado", "interno", e
+    "mexeram": alguém trocou as linhas da aba dos horários de lugar no meio da gravação) e os daqui: "versao" (o script colado é
+    de antes da Homepage, ou da aba dos horários), "login" (o script não está aberto para o programa), "endereco" (não há script
+    nele), "rede", "tempo", "resposta" (não veio a resposta do script).
     ``changed``: as células citadas pelo script, com o valor de agora.
     ``unsure``: era uma gravação e não dá para saber se foi feita: leia a planilha de novo.
     ``undone``: a planilha recusou alguma célula no meio da gravação, e tudo voltou como estava."""
@@ -204,7 +213,11 @@ class Oficial:
         self._kills: dict[int, str] = {}
         self._people: dict[int, str] = {}
         self._seen: dict[tuple[int, int], object] = {}
+        self._script = 0                     # a versão do código colado no Google
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
+        self._clock_free = 0                 # a primeira linha livre da aba dos horários, na última leitura dela
+        self._clock_rows: dict[int, list] = {}          # e as linhas dela: {número: os 12 valores}
+        self.clock_first: list[int] = []     # onde começou cada bloco de linhas novas da última gravação dela
         self.unverified: list[tuple[int, int, object]] = []
         self.notice = ""
 
@@ -219,6 +232,7 @@ class Oficial:
         self._titles = {i: str(t) for i, t in enumerate(reply["cabecalho"], 1) if _norm(t) in (_HOME_KEYS if self._homepage else _ROW_KEYS)}
         self._kills, self._people = ({} if self._homepage else {i: str(t) for i, t in enumerate(reply["cabecalho"], 1)
                                                                 if _norm(t) in keys} for keys in (_KILL_KEYS, _PEOPLE_KEYS))
+        self._script = int(reply.get("versao") or 0)
         first = int(reply.get("primeira") or 2)
         self._last = first + len(reply["linhas"]) - 1
         self._seen = {(first + r, col): row[col - 1] for r, row in enumerate(reply["linhas"])
@@ -245,6 +259,8 @@ class Oficial:
                 *(((row, col), before) for row, col, before, _ in sent), *expected.items())):
             raise OficialError("mudou", "a planilha mudou depois que o programa mostrou o que ia trocar")
         self._check_kills(sent, rounds)
+        if 0 < self._script < 3 and any(re.search("^player$|objective$", _norm(titles.get(col, ""))) for _, col in written):
+            raise OficialError("versao", UPDATE_TITLES)
         names = {**{col: columns[col] for _, col, _ in guard if col in columns}, **titles}
         used = written | {(row, col) for row, col, _ in guard}
         request = {"acao": "gravar", "titulos": {str(col): str(names.get(col, "")) for col in
@@ -261,6 +277,49 @@ class Oficial:
         done = reply.get("gravadas")
         return done if isinstance(done, int) else len(sent)
 
+    def read_clock(self) -> dict:
+        """A aba "Kill Timings": {"existe": False}, ou "existe", "cabecalho", "linhas" ([o número da linha, os 12
+        valores]) e "livre" (a primeira linha embaixo delas). ``code`` "versao": o script colado é de antes dela."""
+        reply = self._call({"acao": "ler_relogio"}, writing=False, old=UPDATE_CLOCK)
+        rows, free = reply.get("linhas"), reply.get("livre")
+        if reply.get("existe") is False:
+            self._clock_free, self._clock_rows = 2, {}
+            return reply
+        if not (isinstance(reply.get("cabecalho"), list) and isinstance(rows, list) and isinstance(free, int)
+                and all(isinstance(row, list) and len(row) == 13 for row in rows) and None not in sum(rows[:1], [])):
+            raise OficialError("resposta", "o script do Google respondeu sem as linhas da aba dos horários")
+        above: list = []
+        for i, row in enumerate(rows):       # (são milhares: o valor igual ao da linha de cima vem como null)
+            above = rows[i] = [above[j] if value is None else value for j, value in enumerate(row)]
+        self._clock_free, self._clock_rows = free, {row[0]: row[1:] for row in rows}
+        return reply
+
+    def write_clock(self, new_rows, swaps=(), create: bool = False) -> int:
+        """Grava na aba "Kill Timings" e devolve quantas linhas. ``new_rows``: pares (linha, as que entram embaixo dela,
+        cada uma com os 12 valores), com os números da última leitura (1: logo embaixo do título). ``swaps``: um par (antes,
+        depois) por round, com as linhas dele como vieram em ``read_clock`` e as que ficam no lugar delas. ``create``: a aba
+        ainda não existe. É tudo ou nada, e só vale para a última leitura: se a aba mudou depois dela (até por este mesmo
+        pedido, mandado duas vezes), ``code`` "mudou" e nada é gravado."""
+        self.unverified, self.notice, self.clock_first = [], "", []
+        blocks = [(int(after), [[_plain(value) for value in row] for row in rows]) for after, rows in new_rows]
+        pairs = [{"antes": [[_plain(value) for value in row] for row in before],
+                  "depois": [[_plain(value) for value in row] for row in after]} for before, after in swaps]
+        if not pairs and not any(rows for _, rows in blocks):
+            return 0
+        if not self._clock_free:
+            raise OficialError("mudou", "a aba dos horários ainda não foi lida")
+        near = [[self._clock_rows.get(row, [""] * 12) for row in (after, after + 1)] for after, _ in blocks]
+        reply = self._call({"acao": "gravar_relogio", "versao_da_aba": "nova" if create else "existe",
+                            "livre": self._clock_free, "trocas": pairs, "novas": [
+                                {"depois_de": after, "acima": above, "abaixo": below, "linhas": rows}
+                                for (after, rows), (above, below) in zip(blocks, near, strict=True) if rows]},
+                           writing=True, old=UPDATE_CLOCK)
+        self.notice = str(reply.get("aviso") or "")
+        first = iter(reply.get("primeiras") or ())
+        self.clock_first = [next(first, 0) if rows else 0 for _, rows in blocks]
+        done = reply.get("gravadas")
+        return done if isinstance(done, int) else sum(len(rows) for _, rows in blocks) + sum(len(p["depois"]) for p in pairs)
+
     def _check_kills(self, sent: list, rows: set[int]) -> None:
         """A última trava (regra do analista, 22/12): nenhuma gravação deixa um round com mais de 5 kills do time."""
         new = {(row, col): after for row, col, _, after in sent}
@@ -271,7 +330,8 @@ class Oficial:
                 raise OficialError("valor", f"o time ficaria com {sum(then):g} kills no round da linha {row}, e o máximo é "
                                             f"{TEAM_KILLS}: nada deste vídeo foi gravado")
 
-    def _call(self, payload: dict, *, writing: bool) -> dict:
+    def _call(self, payload: dict, *, writing: bool, old: str = UPDATE_SCRIPT) -> dict:
+        """``old``: o que dizer se o script colado no Google é de antes deste pedido."""
         body = json.dumps({"chave": self._key, **payload}, separators=(",", ":")).encode("ascii")   # (acento vai como \u00e3)
         raw, problem = b"", None
         try:
@@ -287,17 +347,17 @@ class Oficial:
         if not isinstance(reply, dict):
             raise _page_problem(raw, writing)
         if reply.get("ok") is not True:
-            raise self._refusal(reply)
+            raise self._refusal(reply, old)
         return reply
 
-    def _refusal(self, reply: dict) -> OficialError:
+    def _refusal(self, reply: dict, old: str = UPDATE_SCRIPT) -> OficialError:
         code = str(reply.get("erro") or "interno")
         if code == "chave":
             return OficialError("chave", "a chave do programa não é a do script do Google: copie o código de novo na "
                                          "janela, cole no projeto do Apps Script, salve e, em Implantar > Gerenciar "
                                          "implantações, edite e escolha \"Nova versão\"")
         if code == "interno" and str(reply.get("mensagem") or "").startswith(_OLD_SCRIPT):
-            return OficialError("versao", UPDATE_SCRIPT)
+            return OficialError("versao", old)
         message = str(reply.get("mensagem") or f"o script do Google recusou o pedido ({code})")
         for secret in (self._key, self._url):
             message = message.replace(secret, "...") if secret else message

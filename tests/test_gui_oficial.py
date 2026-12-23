@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 
 import pytest
-from test_oficial import FIVE, OPS, WLS, block, link, map_out, who
+from test_oficial import FIVE, OPS, WLS, block, link, map_out, translated, who
 from test_oficial_envio import KEY, URL, FakeScript, half_done, sent_file, shopify, video_result
+from test_oficial_relogio import live, timed
 
 from r6rounds import gui, gui_oficial, oficial_rede
+from r6rounds.oficial import CLOCK_NOT_YET
 from r6rounds.oficial_envio import Item
 
 SHEET = "https://docs.google.com/spreadsheets/d/planilha_de_mentira_0123456789_abcdefghijklm/edit#gid=1"
@@ -66,7 +69,7 @@ def items(folder, *maps):
 
 
 def open_send(app, found, key="video"):
-    app.oficial._open(key, "vs Five Fears - 3/5", lambda: found)
+    app.oficial._open(key, "vs Five Fears - 3/5", lambda say: found)
     pump(app)
     return app.oficial.windows[key]
 
@@ -161,7 +164,7 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     assert off(w.test_button) and off(button(app.results, gui_oficial.SEND_TEXT))
     pump(app)
     assert "24 rounds preenchidos" in w.message.cget("text") and "linha 26" in w.message.cget("text")
-    assert script.log == ["ler", "ler_homepage"] and oficial_rede.configured() and not off(w.test_button)
+    assert script.log == ["ler", "ler_homepage", "ler_relogio"] and oficial_rede.configured() and not off(w.test_button)
     # o código colado no Google é o de antes da Homepage: a ligação vale, e ele fica sabendo como atualizar
     said = w.message.cget("text")
     assert "\"Enviar para a Homepage\" ainda não" in said and "Nova versão" in said and "o projeto que você já criou" in said
@@ -170,13 +173,33 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     w.test()
     pump(app)
     said = w.message.cget("text")
-    assert "Os botões já funcionam, mas os personagens (Atom OP a Kas OP) ainda não vão" in said and "Nova versão" in said
+    assert "já funcionam, mas os personagens (Atom OP a Kas OP) e os horários das kills ainda não vão" in said
+    assert "Nova versão" in said and script.log[-1] == "ler_homepage"         # (a aba dos horários ele não conhece)
+    data, script.data = script.data, translated(script.data)                  # ... e com os títulos em inglês ele recusa o envio
+    w.test()
+    pump(app)
+    said = w.message.cget("text")
+    assert '"Enviar para a oficial" ainda não funciona: os títulos da planilha agora são em inglês' in said and "Nova versão" in said
+    assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
+    script.data = data
     assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
     script.data["versao"] = 3
     w.test()
     pump(app)
     said = w.message.cget("text")
     assert "A Homepage tem 1 mapa, e o próximo entra na linha 8" in said and "personagens" not in said
+    assert 'A aba "Kill Timings" é criada no primeiro envio que tiver a hora das kills' in said
+    script.clock = [["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", "", who, "Kill", clock, "", ""]
+                    for who, clock in (("Atom", ""), ("GMZ", ""), ("Kason", "2:20"))]
+    w.test()
+    pump(app)
+    assert 'A aba "Kill Timings" tem 3 linhas, 2 à espera da hora' in w.message.cget("text")
+    assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
+    monkeypatch.setattr(script, "_relogio", lambda ask: {"ok": False, "erro": "cabecalho", "mensagem": "a aba tem outros títulos"})
+    w.test()
+    pump(app)
+    said = w.message.cget("text")
+    assert "já funcionam, mas os horários das kills ainda não vão: a aba tem outros títulos." in said
     # quem já ligou atualiza o projeto que criou: o botão abre a lista dos projetos, e não um projeto novo
     assert "Abra o projeto que você criou da outra vez" not in labels(w.win)
     w.close()
@@ -310,6 +333,94 @@ def test_the_picks_are_a_group_of_their_own_and_the_old_script_is_said(app, monk
     pump(app)
     window = open_send(app, found, key="outro")
     assert window.trouble.cget("text").startswith("Não enviei: não consegui falar com o Google")
+
+
+def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypatch, tmp_path):
+    """Os horários vão junto: quantos foram, quantos rounds esperam e por quê; o que ele pôs diferente é um grupo da tabela."""
+    doubt = {"doubt": "round ganho por eliminação com 3 kills (faltam 2)", "unsure": frozenset({"kills"})}
+    script = FakeScript(shopify(), half_done())
+    connect(monkeypatch, script)
+    old = replace(map_out("Kafe", team="SHOPIFY", video="velha"), no_clock=CLOCK_NOT_YET)
+    window = open_send(app, items(tmp_path, live(changes={2: doubt}), old))
+    said = window.head.cget("text").splitlines()
+    assert '55 horários gravados na aba "Kill Timings", em 1 mapa.' in said
+    assert 'Os horários das kills de 1 round esperam (com as kills "?" ou em branco na planilha).' in said
+    assert "1 vídeo ficou sem os horários das kills: veja por que no aviso dele, embaixo." in said
+    assert 'Esperam os horários das kills: round 2 (com as kills "?" ou em branco na planilha)' in text_of(window)
+    assert "preenchidas, 55 horários gravados, " in text_of(window) and 'clique em "Relógio das kills" para a pasta dela' in text_of(window)
+    assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
+    assert "55 horário(s) de kill" in app.log_box.get("1.0", "end")
+    window.close()
+
+    script.clock[0][9] = "2:55"
+    window = open_send(app, items(tmp_path, live(changes={2: doubt})), key="de novo")
+    [group] = window.tree.get_children()
+    [line] = window.tree.get_children(group)
+    assert window.tree.item(group, "text") == "Relógio das kills (1)"
+    assert [str(v) for v in window.tree.item(line, "values")] == ["1", "Relógio das kills", "GMZ Kill 2:55", "GMZ Kill 2:20", ""]
+    window.mark_all.invoke()
+    window.replace_button.invoke()
+    pump(app)
+    assert script.clock[0][9] == "2:20" and '1 round acertado na aba "Kill Timings".' in window.head.cget("text")
+    assert not window.tree.get_children()
+    window.close()
+    # a versão nova leu as kills que estavam "?": com a troca, os horários do round vão atrás
+    window = open_send(app, items(tmp_path, live()), key="versão nova")
+    window.mark_all.invoke()
+    window.replace_button.invoke()
+    pump(app)
+    assert '1 troca feita.\n5 horários gravados na aba "Kill Timings", em 1 mapa.' in window.head.cget("text")
+    window.close()
+    script.clock = None
+    window = open_send(app, items(tmp_path, live()), key="sem a aba")
+    assert window.head.cget("text").startswith(
+        'Tudo o que o programa leu já está na aba "Dados das Taticas".\n60 horários gravados na aba "Kill Timings", em 1 mapa.\n')
+    assert "nenhuma célula vazia para preencher, 60 horários gravados" in text_of(window)
+
+    # o que dá errado neles é um aviso, com o "Tentar de novo"; o resto foi
+    script = FakeScript(shopify(), half_done())
+    script.clock_plays = [{"erro": "interno", "mensagem": "a planilha não deixou"}] * 3
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, live()), key="recusa")
+    assert window.trouble.cget("text") == "Os horários das kills não foram: a planilha não deixou."
+    assert "células vazias preenchidas em 1 mapa" in window.head.cget("text") and window.again_button.winfo_ismapped()
+    script.clock_plays = []
+    window.again()
+    pump(app)
+    assert len(script.clock) == 60 and not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
+    window.close()
+
+    # o vídeo que a planilha não aceita aparece no alto, em vermelho: o aviso dele se perde numa pasta grande
+    script = FakeScript(shopify(), half_done())
+    script.clock_plays = [{"erro": "valor", "mensagem": "a linha 3 não serve"}] * 2
+    connect(monkeypatch, script)
+    lost = live("Kafe", team="SHOPIFY", video="b", changes={n: {"moments": tuple(m._replace(clock="?") for m in timed(n))}
+                                                            for n in range(1, 13)})
+    window = open_send(app, items(tmp_path, live(video="a"), lost), key="um vídeo")
+    assert window.trouble.cget("text") == ("1 vídeo ficou sem os horários das kills, porque a planilha não os aceitou: o motivo "
+                                           "está embaixo dele.")
+    assert "Os horários das kills não foram: a linha 3 não serve" in text_of(window) and window.again_button.winfo_ismapped()
+    assert "1 mapa ficou sem os horários das kills: veja por que no aviso dele, embaixo." in window.head.cget("text")
+
+
+def test_mark_all_does_not_answer_two_opposite_questions(app, monkeypatch, tmp_path):
+    """Ele corrigiu o autor de uma kill depois do envio: trocar as kills pelas do programa e acertar o relógio com a planilha são
+    respostas contrárias. "Marcar todas" fica com a das kills, e a do relógio some com ela."""
+    script = FakeScript(shopify(), half_done())
+    connect(monkeypatch, script)
+    open_send(app, items(tmp_path, live())).close()
+    script.put(14, "GMZ Kills", 0)
+    script.put(14, "Spiritz Kills", 1)
+    script.clock[-1][10] = "0:55"
+    window = open_send(app, items(tmp_path, live()), key="de novo")
+    assert [(name, len(lines)) for name, lines in window.groups.values()] == [("Kills", 1), ("Relógio das kills", 2)]
+    assert "resolva as kills primeiro" in window.detail.cget("text")
+    window.mark_all.invoke()
+    assert sorted(key[1:3] for key in window.marked) == [(1, "Kills"), (12, "Relógio das kills")]
+    window.replace_button.invoke()
+    pump(app)
+    assert not window.items and script.get(14, "GMZ Kills") == 1 and script.clock[0][7:10] == ["GMZ", "Kill", "2:20"]
+    assert "primeiro" not in window.detail.cget("text")
 
 
 def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
@@ -486,7 +597,7 @@ def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypat
     assert "120 células vazias preenchidas em 1 mapa" in window.head.cget("text")
     assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
 
-    def broken():
+    def broken(_say):
         raise RuntimeError(f"segredo {KEY}")
 
     app.oficial._open("outro", "vs X", broken)
@@ -642,8 +753,8 @@ def test_closing_the_program_finishes_the_write_and_stops(app, monkeypatch, tmp_
     connect(monkeypatch, script)
     closed = threading.Event()
     script.before_write.append(lambda: closed.wait(10))
-    app.oficial._open("video", "vs Five Fears - 3/5", lambda: items(tmp_path, map_out(video="live 1"),
-                                                                    map_out("Kafe", team="SHOPIFY", video="live 2")))
+    app.oficial._open("video", "vs Five Fears - 3/5", lambda say: items(
+        tmp_path, map_out(video="live 1"), map_out("Kafe", team="SHOPIFY", video="live 2")))
     end = time.monotonic() + 10
     while script.log != ["ler", "gravar"] and time.monotonic() < end:
         app.root.update()
@@ -719,7 +830,7 @@ def test_homepage_differences_are_marked_like_the_others(app, monkeypatch, tmp_p
     script.home = homepage(HIS, his)
     connect(monkeypatch, script)
     out = replace(map_out(), bans=bans)
-    app.oficial._open("video", "vs Five Fears - 3/5", lambda: items(tmp_path, out), gui_oficial.TO_HOME)
+    app.oficial._open("video", "vs Five Fears - 3/5", lambda say: items(tmp_path, out), gui_oficial.TO_HOME)
     pump(app)
     window = app.oficial.windows["homepage", "video"]
     assert [name for name, _ in window.groups.values()] == ["Placar", "Bans", "Link do mapa"]

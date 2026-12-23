@@ -32,7 +32,11 @@ from pathlib import Path
 from .answers import (KILL_PLAYERS, AnswerKey, _parse_date, _plain, _same_team, _squad, _unnamed, canonical_map,
                       opening_value, opponent_score, video_opponents)
 
-TAB = "Dados das Taticas"
+TAB = "Dados das Taticas"     # (ou o nome novo: vale o da aba que o script achou, ``Sheet.tab``)
+# A oficial foi traduzida em 23/12: "Nome" virou "Player", "Objetivo" virou "Objective" e o Side é "Attack" ou "Defense". Vale a
+# aba dos dois jeitos. O programa continua dizendo "Ataque" e "Defesa", e escreve na língua da aba (``Sheet.side``)
+SIDES = {"Ataque": "Attack", "Defesa": "Defense"}
+_SIDES = {_plain(name): ours for ours, theirs in SIDES.items() for name in (ours, theirs)}
 BLOCK = 12                   # linhas (rounds) por mapa
 CHOOSE = "ele ainda não escolheu"       # o mapa que espera só por isso, sem nenhuma dúvida
 PLAYERS = tuple(KILL_PLAYERS)          # Atom, GMZ, Hotancold, Spiritz, Kason
@@ -55,7 +59,8 @@ SHOWN_TEXT = 60              # o texto de uma célula, cortado, na tabela das so
 
 # Títulos das colunas (só letras e números, minúsculas) -> campo. Os mesmos que o script deixa gravar.
 _TITLES = {"teamname": "team", "roundurl": "url", "roundnumber": "round", "tier": "tier", "map": "map",
-           "bomb": "bomb", "side": "side", "worl": "result", "date": "date", "opkoropd": "op_kind", "nome": "op_name"}
+           "bomb": "bomb", "side": "side", "worl": "result", "date": "date", "opkoropd": "op_kind", "nome": "op_name",
+           "player": "op_name"}
 for _who in PLAYERS:
     _TITLES[f"{_who.lower()}kills"] = f"kills:{_who}"
     _TITLES[f"{_who.lower()}died"] = f"died:{_who}"
@@ -70,8 +75,8 @@ PICKS_SCRIPT = 3             # a versão do código do Google que grava nelas
 WRITABLE = frozenset((*FIELDS, *PICKS)) - {"round"}
 _NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "map": "Map",
           "bomb": "Bomb", "side": "Side", "result": "W OR L", "date": "Date", "op_kind": "OPK OR OPD",
-          "op_name": "Nome", "kills": "Kills", "died": "Died", "obj": "Objetivo"}
-# Colunas de fórmula ("Ban 1 Nosso", "Atom 1vX") e as dos personagens ("Gomez OP"): sozinhas, não contam como linha
+          "op_name": "Player", "kills": "Kills", "died": "Died", "obj": "Objective"}
+# Colunas de fórmula ("Ban 1 Nosso", "Ban 1 100T", "Atom 1vX") e as dos personagens ("Gomez OP"): sozinhas, não contam como linha
 # preenchida nem como round jogado
 _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spiritz|kas|kason)op")
 # "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos. E "um
@@ -84,6 +89,12 @@ TEAM_KILLS = 5                           # nenhum round tem mais kills nossas qu
 _UNSURE_RE = re.compile(r"\bfaltam? \d|perdido por eliminação com \d|o máximo é \d|kills não lidas")
 UNSURE = "?"                             # o que vai para a célula na dúvida, para ele achar e conferir (analista, 22/12)
 MARKED = "Objetivo já marcado"           # a sobreposição do Objetivo que ele já marcou: o "Marcar todas" não a marca
+# Por que um vídeo não tem a hora das kills (``MapOut.no_clock``)
+CLOCK_NOT_READ = "nenhuma kill do vídeo ficou com a hora do round"
+CLOCK_NOT_YET = ('a live foi rodada antes de o programa ler o relógio: clique em "Relógio das kills" para a pasta dela (o botão '
+                 'embaixo de "Abrir planilha geral") e envie de novo')
+CLOCK_NEVER = ("a live foi rodada antes de o programa ler o relógio, e não tem a caixa-preta (só as rodadas desde a 0.17.49 têm): "
+               "só rodando o vídeo de novo")
 _KEY_FIELDS = ("team", "map", "date")                 # os que valem para o bloco todo
 _ROUND_FIELDS = ("map", "date", "side", "result", "op_kind", "op_name")
 
@@ -115,6 +126,7 @@ class RoundOut:
     # o que o programa viu e não sabe qual é ("result", "bomb", "kills", "obj", "pick:Atom"): vai "?" para a planilha
     unsure: frozenset[str] = frozenset()
     picks: dict[str, str] = field(default_factory=dict)      # {"Atom": "mir"}: só os personagens que o programa sabe
+    moments: tuple = ()                      # o relógio de cada kill, morte e plant (``momentos.Moment``): ``oficial_relogio``
 
 
 @dataclass(frozen=True)
@@ -128,6 +140,7 @@ class MapOut:
     video: str = ""                          # título do vídeo ou nome da pasta dele
     bans: tuple[str, ...] = ()               # os 12, na ordem de ``bans.SHEET_TITLES``; () = não lidos
     problem: str = ""                        # por que o mapa não pôde ser lido (planilha.xlsx corrompida...)
+    no_clock: str = ""                       # por que nenhuma kill do vídeo tem a hora do round ("" = tem, ou não há kills)
 
 
 def maps_from_result(result) -> list[MapOut]:
@@ -144,16 +157,17 @@ def maps_from_result(result) -> list[MapOut]:
         rows = lines[at:at + len(match.rounds)]
         at += len(match.rounds)
         if rows:
-            out.append(_map_out(rows, {}, video))
+            out.append(_map_out(rows, {}, video, "" if _timed(lines) or not any(r.kills for r in lines) else CLOCK_NOT_READ))
     return out
 
 
-def maps_from_folder(folder) -> list[MapOut]:
+def maps_from_folder(folder, clock: bool = True) -> list[MapOut]:
     """Os mapas das planilhas de vídeo da pasta e das subpastas, do dia mais antigo para o mais novo
     (o mesmo dia: um vídeo depois do outro), com as correções da planilha geral (``report.combined_rows``:
     data e adversário das listas do analista, round de resultado fixado).
 
-    A planilha que não abre não some calada: vira um mapa com ``problem``, que o plano mostra."""
+    A planilha que não abre não some calada: vira um mapa com ``problem``, que o plano mostra. ``clock``: numa live antiga,
+    procura os horários das kills que o botão "Relógio das kills" já leu (``_with_clock``)."""
     from .parts import without_part_folders
     from .report import SHEET_FILE, combined_rows, read_sheet
 
@@ -168,6 +182,7 @@ def maps_from_folder(folder) -> list[MapOut]:
             why = f"a {SHEET_FILE} da pasta {video} não abriu ({type(exc).__name__})"
             out.append((("", n_video), MapOut("", None, "", (), video, problem=why)))
             continue
+        rows, no_clock = _with_clock(rows, sheet.parent) if clock else (rows, "")
         groups: list[list] = []
         for row in rows:
             if groups and groups[-1][-1].map == row.map and row.round > groups[-1][-1].round:
@@ -176,7 +191,7 @@ def maps_from_folder(folder) -> list[MapOut]:
                 groups.append([row])
         links = {} if any(getattr(row, "link", "") for row in rows) else _folder_links(sheet.parent)
         for group in groups:
-            out.append(((group[0].date or "9999", n_video), _map_out(group, links, video)))
+            out.append(((group[0].date or "9999", n_video), _map_out(group, links, video, no_clock)))
     return [m for _, m in sorted(out, key=lambda x: x[0])]
 
 
@@ -202,14 +217,32 @@ def _folder_links(folder: Path) -> dict[tuple[str, int], str]:
         return {}
 
 
-def _map_out(rows, links: dict, video: str) -> MapOut:
+def _timed(rows) -> bool:
+    """Alguma kill, morte ou plant destas linhas tem a hora do round?"""
+    return any(m.clock != UNSURE for row in rows for m in row.moments)
+
+
+def _with_clock(rows: list, folder: Path) -> tuple[list, str]:
+    """As linhas de um vídeo com a hora de cada kill, e por que não há nenhuma. A live rodada antes de o programa ler o relógio
+    (0.17.53) tem a que o botão "Relógio das kills" já leu; a caixa-preta não é aberta aqui."""
+    if _timed(rows) or not any(row.kills for row in rows):
+        return rows, ""
+    from . import relogio_lives
+
+    found = relogio_lives.kept(rows, folder)
+    if found is not None:
+        return found, "" if _timed(found) else CLOCK_NOT_READ
+    return rows, CLOCK_NOT_YET if relogio_lives.can_read(folder) else CLOCK_NEVER
+
+
+def _map_out(rows, links: dict, video: str, no_clock: str = "") -> MapOut:
     """As linhas da planilha do programa (``report.SheetRow``) de um mapa -> ``MapOut``. ``links``: os de uma
     pasta antiga, que não tem a coluna."""
     first = rows[0]
     rounds = tuple(_round_out(row, getattr(row, "link", "") or links.get((canonical_map(row.map), row.round), ""), i)
                    for i, row in enumerate(rows, start=1))
     bans = next((tuple(row.bans) for row in reversed(rows) if any(getattr(row, "bans", ()) or ())), ())
-    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans)
+    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans, no_clock=no_clock)
 
 
 def _round_out(row, url: str, position: int) -> RoundOut:
@@ -242,7 +275,8 @@ def _round_out(row, url: str, position: int) -> RoundOut:
                     row.side if row.side in ("Ataque", "Defesa") else "", url,
                     (opening[1], opening[0]) if opening else None, kills, died, obj,
                     NOT_IN_VOD not in (row.note or ""), doubt, bomb=_bomb(bomb, row.map), unsure=unsure,
-                    picks={who: sigla for who, pick in read.items() if (sigla := _pick(pick))})
+                    picks={who: sigla for who, pick in read.items() if (sigla := _pick(pick))},
+                    moments=tuple(getattr(row, "moments", ()) or ()))
 
 
 def _bomb(value: str, name: str) -> str:
@@ -377,6 +411,11 @@ def _letter(value) -> str:
     return {"w": "W", "win": "W", "won": "W", "l": "L", "loss": "L", "lost": "L"}.get(key, "")
 
 
+def side_of(value) -> str:
+    """O lado da célula, numa língua ou na outra, como o programa diz: "Ataque", "Defesa" ou "" para o resto."""
+    return _SIDES.get(_plain(_text(value)), "")
+
+
 def _day(value) -> dt.date | None:
     if isinstance(value, bool) or value is None:
         return None
@@ -488,7 +527,8 @@ class Sheet:
     ours: frozenset = frozenset()
 
     def __init__(self, header: list, rows: list[list], first: int = 2, max_row: int | None = None, formulas=(),
-                 script: int = PICKS_SCRIPT):
+                 script: int = PICKS_SCRIPT, tab: str = TAB):
+        self.tab = tab
         self.header = ["" if h is None else str(h) for h in header]
         self.script = script                     # a versão do código colado no Google: o de antes recusa os personagens
         self.first = first
@@ -498,6 +538,11 @@ class Sheet:
         self._ignored = {i for i, h in enumerate(self.header) if _FORMULA_RE.fullmatch(_plain(h))}
         self._ignored.add(self.columns["round"] - 1)
         self._known = {c - 1 for name, c in self.columns.items() if not name.startswith("kills:")}
+        # (com as duas línguas na coluna, ou nenhuma, é a nova: a lista da oficial só aceita ela)
+        side = self.columns["side"] - 1
+        seen = {_plain(_text(row[side])) for row in rows if side < len(row)}
+        old, new = ({_plain(name) for name in names} & seen for names in (SIDES, SIDES.values()))
+        self._sides = {} if old and not new else SIDES
         self._filled = [self._row_filled(row) for row in rows]
         self._starts = self._find_starts()
         self._blocks: dict[int, Block] = {}
@@ -518,7 +563,16 @@ class Sheet:
             raise SheetProblem("essa planilha é uma cópia que se atualiza sozinha (a linha 1 vem de uma fórmula): "
                                "use o link da planilha oficial")
         return cls(header, rows, int(reply.get("primeira") or 2), int(reply.get("maximo") or 0) or None, formulas,
-                   int(reply.get("versao") or 0))
+                   int(reply.get("versao") or 0), _text(reply.get("aba")) or TAB)
+
+    @property
+    def needs_new_script(self) -> bool:
+        """Os títulos são os em inglês, e o código colado no Google é de antes deles: recusa o pedido com uma dessas colunas."""
+        return self.script < PICKS_SCRIPT and any(re.fullmatch("player|.*objective", _plain(t)) for t in self.header)
+
+    def side(self, ours: str) -> str:
+        """O lado ("Ataque", "Defesa" ou "") na língua dos que já estão na aba."""
+        return self._sides.get(ours, ours)
 
     def _find_columns(self) -> dict[str, int]:
         found: dict[str, int] = {}
@@ -530,11 +584,11 @@ class Sheet:
             elif name:
                 found[name] = i
         if twice:
-            raise SheetProblem(f'a aba "{TAB}" tem duas colunas com o título {", ".join(twice)}: '
+            raise SheetProblem(f'a aba "{self.tab}" tem duas colunas com o título {", ".join(twice)}: '
                                f"não sei em qual gravar")
         missing = [_field_title(f) for f in FIELDS if f not in found]
         if missing:
-            raise SheetProblem(f'não achei na aba "{TAB}" {"a coluna" if len(missing) == 1 else "as colunas"} '
+            raise SheetProblem(f'não achei na aba "{self.tab}" {"a coluna" if len(missing) == 1 else "as colunas"} '
                                f'{", ".join(missing)}: o título mudou?')
         if self.script >= PICKS_SCRIPT:
             picks = [_PICK_TITLES.get(_plain(title)) for title in self.header]
@@ -977,8 +1031,8 @@ class _Planner:
         duels = 0
         for r in out.rounds:
             row = block.start + r.round - 1
-            side = _plain(_text(self.sheet.get(row, "side")))
-            if r.side and side in ("ataque", "defesa") and side != _plain(r.side):
+            side = side_of(self.sheet.get(row, "side"))
+            if r.side and side and side != r.side:
                 sides.append(r.round)
             duel = opening_value(_text(self.sheet.get(row, "op_name")), _text(self.sheet.get(row, "op_kind")))
             if r.op and duel:
@@ -1139,7 +1193,7 @@ class _Planner:
         if self.sheet.last_row < self.sheet.max_row:
             return ("não achei um bloco livre nas linhas lidas da planilha: envie de novo depois de gravar os outros "
                     "mapas")
-        return (f'não há mais linhas livres na aba "{TAB}": crie mais linhas no fim dela, com o Round Number de 1 a '
+        return (f'não há mais linhas livres na aba "{self.sheet.tab}": crie mais linhas no fim dela, com o Round Number de 1 a '
                 f"12, e envie de novo")
 
 
@@ -1279,7 +1333,7 @@ class _Writer:
 
     def _round(self, row: int, r: RoundOut) -> None:
         with_kills = self._with_kills(row, r)    # (antes de o programa preencher)
-        self._simple(row, r, "side", "Lado", r.side)
+        self._simple(row, r, "side", "Lado", self.sheet.side(r.side))
         self._simple(row, r, "result", "W/L", r.result, mark=not with_kills)
         if not r.in_video:
             return                               # jogado antes da gravação: só o W/L e o lado, que vêm do placar
@@ -1299,9 +1353,14 @@ class _Writer:
                                 + (f'; pus "?" nas kills{read}: confira no vídeo' if marked else ""))
 
     def _simple(self, row: int, r: RoundOut, name: str, what: str, ours: str, mark: bool = False) -> None:
-        """W/L, lado e bomb: vazio (ou "?") preenche; diferente, sem contar maiúsculas, é sobreposição. ``mark``: na
-        dúvida, põe "?" na célula vazia."""
+        """W/L, lado e bomb: vazio (ou "?") preenche; diferente, sem contar maiúsculas nem a língua do lado, é sobreposição.
+        ``mark``: na dúvida, põe "?" na célula vazia."""
         value = self.sheet.get(row, name)
+        meaning = {"result": _letter, "side": side_of}.get(name)
+
+        def same(x) -> str:
+            return meaning and meaning(x) or _plain(_text(x))
+
         if not ours:
             if not _has(value):
                 unsure = mark and name in r.unsure
@@ -1311,7 +1370,7 @@ class _Writer:
             return
         if not _has(value) or _asked(value):
             self._fill(row, name, ours)
-        elif (_letter(value) or _plain(_text(value))) != (ours if name == "result" else _plain(ours)):
+        elif same(value) != same(ours):
             self._clash(r, what, _text(value), ours, [self._cell(row, name, ours)])
 
     def _picks(self, row: int, r: RoundOut) -> None:
@@ -1547,7 +1606,8 @@ class _Writer:
         que a troca apaga: o personagem, a Bomb..."""
         if not r.in_video and _plain(held).startswith("notin"):
             return                               # os dois dizem que o round não está no vídeo
-        wanted = dict(self.keys, side=r.side, result=r.result)
+        side = "" if side_of(self.sheet.get(row, "side")) == r.side else self.sheet.side(r.side)
+        wanted = dict(self.keys, side=side, result=r.result)
         op = r.op if r.in_video and r.op else ("", "")
         wanted.update(op_kind=op[0], op_name=op[1], url=r.url if r.in_video else "", bomb=r.bomb if r.in_video else "")
         wanted.update({name: r.picks.get(name.partition(":")[2], "") if r.in_video else "" for name in PICKS
@@ -1567,7 +1627,7 @@ class _Writer:
                 cells.append(self._cell(row, name, after))
             elif _placeholder(value):
                 cells.append(self._cell(row, name, ""))
-        words = [r.result or "W/L não lido", r.side, " ".join(op).strip()]
+        words = [r.result or "W/L não lido", self.sheet.side(r.side), " ".join(op).strip()]
         same, read, unsure = [], _kills_read(r), "kills" in r.unsure
         if not r.in_video or self._kills_locked(row, r):
             pass

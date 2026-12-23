@@ -1391,7 +1391,7 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   cada vídeo da partida), uma está errada, e a janela manda conferir esse round no vídeo. Com dois vídeos da mesma partida,
   o que um soube serve para o outro. Pasta de uma versão antiga, que não lia os personagens, não põe nada nessas colunas. **Para os
   personagens irem, o código que está no Google tem que ser o da 0.17.53** (veja "Atualizar o código que está no
-  Google", mais embaixo). Com o antigo, vai todo o resto, e a janela avisa.
+  Google", mais embaixo). Com o antigo eles não vão, e a janela avisa.
 - **"?" no que o programa não soube** (desde a 0.17.52), para você achar e conferir no vídeo:
   - as **5 kills** do round em que a conta não fecha ("falta 1 kill", "perdido por eliminação com 5 kills") ou em que
     elas não foram lidas ("kills não lidas: ..."). A janela diz o que ele leu;
@@ -1406,23 +1406,56 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   célula": sem isso, a busca para também nos links do YouTube, que têm "?" no endereço. Não aperte "Substituir". O
   Objetivo volta a ser caixinha quando você apaga o "?". Se depois você enviar uma leitura em que o programa já sabe,
   ela entra no lugar do "?".
-- **1º duelo não lido** fica em branco, com aviso: as listas da planilha não aceitam "?" em OPK/OPD e Nome.
+- **1º duelo não lido** fica em branco, com aviso: as listas da planilha não aceitam "?" em OPK/OPD e Player.
 - **Dúvida sobre qual é o mapa na planilha** (outro dia, time que nunca apareceu, W/L, lados, duelos ou
   links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes de você marcar
   "Enviar este mapa".
 - **Célula que a planilha não aceita** (o valor não está na lista dela, ou ela é protegida): nada daquele
   vídeo é gravado, a janela diz qual é a célula, e os outros vídeos seguem. Se ela só não aceita o "?", ou só os
   personagens, vai todo o resto do vídeo, e a janela diz o que não foi.
+- **A planilha em inglês** (desde a 0.17.53): valem os títulos novos (Player, Objective, Ban 1 100T, Ban 1 Enemy) e os antigos (Nome,
+  Objetivo...), e "Attack" e "Ataque" são o mesmo lado. O programa escreve o Side na língua que a aba já usa. O nome da aba pode
+  ser "Dados das Taticas" ou "Round Data" (só um dos dois): troque o nome só depois de colar o código da 0.17.53 no Google.
 - **O Strat e o Tier ficam para você** (o Tier desde a 0.17.51), e também a **Bomb** e o **personagem** que ficaram com "?".
   Bans, HIGHLIGHT e "1vX" nunca são tocados.
 
 Antes de gravar, o programa confere que cada célula ainda está como ele viu; se alguém mexeu no meio
 do caminho, ele lê a planilha de novo. O que foi gravado fica no `enviado_oficial.csv` da pasta do vídeo.
 
+### A hora de cada kill: a aba "Kill Timings" (desde a 0.17.53)
+
+Depois da "Dados das Taticas", o mesmo botão preenche a aba **Kill Timings** da planilha oficial: uma linha por kill nossa, por
+morte nossa e por plant, na ordem da "Dados das Taticas" (por data e adversário). As colunas são Date, Team, Map, Round, Side,
+W/L, Bomb, Player, Event ("Kill", "Died" ou "Plant"), **Clock** (o que o relógio do round marcava), **Post-plant** (o tempo desde
+o plant, porque depois dele o relógio some da tela) e Link (o vídeo uns 5 segundos antes). As duas da hora ficam separadas para a
+média não misturar uma com a outra. Se a aba não existir, o programa a cria.
+
+- **As kills e as mortes são as da "Dados das Taticas"**, com o que você corrigiu lá. O programa só dá a hora. A que ele não viu
+  fica "?" no Clock, e, quando as kills de lá não são as que ele leu, a janela diz em qual round e o que é diferente.
+- **Sozinho, ele preenche** a linha que está sem a hora ou com "?", põe a linha que falta e deixa o round na ordem do relógio. O
+  round novo entra no lugar da data dele. Side, W/L, Bomb e Link seguem a "Dados das Taticas".
+- **A hora que já está lá só muda se você marcar.** Quando a do programa é outra (1 segundo é a mesma), ou quando a kill dela não
+  está mais na "Dados das Taticas", é uma pergunta só por round, em **Relógio das kills**. Se o mesmo round também tem pergunta das
+  kills, resolva essa primeiro ("Marcar todas" já deixa a do relógio de fora): trocadas as kills, a hora vai atrás.
+- **Round que espera:** o que está com as kills "?" ou em branco na "Dados das Taticas", e o do mapa que ainda espera a sua
+  confirmação. A janela diz quais são e por quê. Resolva e envie de novo.
+- **O plant deles** tem Player "Enemy". O nosso leva quem está no Objetivo da "Dados das Taticas"; sem ninguém marcado lá, "?", e o
+  nome entra no envio de depois de você marcar.
+- **Você pode** ordenar e filtrar a aba e escrever nas colunas à direita do Link: o programa acha o round em qualquer lugar e nunca
+  apaga uma linha com algo seu do lado. Com a aba ordenada de outro jeito, os rounds novos vão para o fim dela. Comentário do Google
+  o programa não vê: o que você quer guardar ao lado de uma kill vai numa coluna à direita do Link ou numa nota (Inserir > Nota).
+- **Durante o envio, não ordene a aba nem ponha ou tire linhas dela.** O programa confere tudo antes e depois de gravar, mas não tem
+  como trancar a planilha: se alguém ordenar bem no instante da gravação, a janela avisa e diz como voltar.
+- **Live já rodada, de antes da 0.17.53:** clique primeiro em **Relógio das kills** para a pasta do conjunto, e depois em **Enviar
+  uma pasta para a oficial**. Só entram os horários, o resto fica como está. Sem isso, a janela avisa, e a aba não ganha "?".
+
+Um problema nesta aba nunca atrapalha a "Dados das Taticas", que já foi gravada: vira um aviso, e **Tentar de novo** manda só o
+que faltou. As linhas gravadas ficam no `enviado_relogio.csv` da pasta do vídeo.
+
 ### O outro botão: a Homepage (desde a 0.17.51)
 
 Estes botões só mexem na aba "(Scrim) Homepage", e o **Enviar para a oficial** só mexe na "Dados das
-Taticas". Você escolhe os mapas que vão:
+Taticas" e na "Kill Timings". Você escolhe os mapas que vão:
 
 - **Enviar para a Homepage**, na linha de cada mapa: vai só aquele mapa.
 - **Enviar todos para a Homepage**, embaixo dos mapas do vídeo: vão todos os do vídeo.
@@ -1452,10 +1485,11 @@ O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo.
 
 **Quem ligou o programa à planilha antes da 0.17.53 precisa colar o código de novo, uma vez**: no ⚙, clique em **Copiar o
 código** e em **Abrir o Google Apps Script**; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve;
-depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, o
-"Enviar para a oficial" funciona como sempre, só sem os personagens (a janela avisa); com o código de antes da 0.17.51, o
-"Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem os personagens: só eles entram, o
-resto fica como está.
+depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, com os
+títulos da planilha em inglês (Player, Objective), o "Enviar para a oficial" não grava: o código antigo não conhece essas colunas.
+Com os títulos antigos, ele funciona como sempre, só sem os personagens e sem a hora das kills (a janela avisa). Com o código de
+antes da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
+o resto fica como está.
 
 ### Ligar o programa à planilha
 
@@ -1490,8 +1524,12 @@ novo com outro projeto no Apps Script (o código de lá tem outra chave: colado 
 | A planilha é uma cópia que se atualiza sozinha | O link é o da cópia de gabarito: cole o da oficial no passo 1, copie o código de novo e faça a "Nova versão" da linha de cima |
 | O Google não abriu a planilha | A conta do script tem que poder editar a planilha, com a permissão das planilhas marcada |
 | A primeira linha livre da Homepage tem alguma coisa | Apague o que está na célula que a janela mostra (ou desmarque a caixinha) e envie de novo |
-| Não achei a aba | As abas têm que se chamar "Dados das Taticas", com os títulos na linha 1, e "(Scrim) Homepage", com os títulos (DAY, TEAM, MAP...) na linha de cima do primeiro mapa |
-| O código que está no Google é de uma versão antiga, ou de antes dos personagens | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
+| Não achei a aba | As abas têm que se chamar "Dados das Taticas" (ou "Round Data", com o código da 0.17.53), com os títulos na linha 1, e "(Scrim) Homepage", com os títulos (DAY, TEAM, MAP...) na linha de cima do primeiro mapa |
+| A aba "Kill Timings" tem outros títulos nas 12 primeiras colunas | Deixe os títulos como estavam (Date, Team, Map, Round, Side, W/L, Bomb, Player, Event, Clock, Post-plant, Link), na linha 1. As suas colunas ficam à direita deles |
+| Uma aba parece ser a dos horários com outro nome | Escreva exatamente "Kill Timings" no nome dela. O programa não cria outra: os horários ficariam divididos em duas |
+| Alguém ordenou a aba "Kill Timings" enquanto o programa gravava | No Google, Arquivo > Histórico de versões: volte para a versão de antes do envio (a planilha inteira volta, também o que alguém escreveu depois) e envie de novo, sem mexer na aba até o fim |
+| O Google parou no meio e deixou linhas em branco na "Kill Timings" | Os horários foram. Pode apagar as linhas que a janela diz |
+| O código que está no Google é de uma versão antiga, ou de antes dos personagens e da hora das kills | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
 
 ## Rodar pelo código-fonte (avançado)
 
@@ -1549,8 +1587,9 @@ código-fonte: `resultados/`; pela linha de comando, `resultados\<nome do vídeo
 | `planilha.xlsx` | Planilha com 23 colunas (A a W): **Adversário**, **Round**, **Side** (o seu lado no round: "Ataque" ou "Defesa", pelos rótulos ATK/DEF do placar do TAB, que troca depois do round 6; no mapa em que nenhum placar deu o lado, ou em que só um deu, vem da fase de bans: no tempo em que você defende, os seus bans são atacantes; vazio na prorrogação e no mapa sem o lado do placar e sem pelo menos 4 bans lidos, e, no mapa recriado (remake) em que o placar só deu o lado num dos dois jogos, nos rounds do outro jogo; vale também para o round que não está no vídeo), **Mapa**, **Resultado** (só a letra: W, L ou ?), **Data**, **Placar final** (só na última linha de cada partida, na visão do seu time: vitórias x derrotas, "5x7" = perdeu de 7 a 5), **Observação** ("NOT IN THE VOD" para round antes do começo da gravação, "REMAKE" no round em que a partida recriada começou), **Gabarito** (ACERTOU em verde / ERROU em vermelho, round a round, quando há gabarito daquele round: é o Resultado contra o W OR L da planilha de gabaritos), **Gabarito placar** (na linha do Placar final: ACERTOU, ou "ERROU: gabarito 7x5" com o placar da planilha de gabaritos, a coluna RESULT da linha do mapa; o Placar final errado fica em vermelho), os **12 bans** do mapa, só na última linha dele (a do placar final), com a sigla de 3 letras do operador, na ordem da planilha de gabarito dos bans, seja qual for o lado em que se começou: **Nosso DEF 1-3** (os defensores que nós banimos), **Deles ATK 1-3** (os atacantes que eles baniram), **Nosso ATK 1-3** e **Deles DEF 1-3** (cada grupo na ordem em que os bans foram feitos); `-` = não baniu, `?` = não deu para ler (não apareceu, ou menos de 3 leituras a favor); e **Gabarito bans** (ACERTOU em verde, ou "ERROU: Nosso DEF 2, Deles ATK 1" em vermelho com as colunas erradas, e esses bans em vermelho), quando há gabarito dos bans daquele mapa. Com os kills lidos ("Ler kills e mortes"), mais 20 colunas: **Atom Kills**, **Atom Died**, **Atom Objetivo**, **GMZ Kills**, **GMZ Died**, **GMZ Objetivo**, ... (Hotancold, Spiritz, Kason): o número de kills, TRUE/FALSE se morreu e TRUE/FALSE se plantou ou desativou o desativador no round ("?" nos 5 quando houve plant ou desativação nossa sem saber quem), em todo round lido (vazio = não lido); **Gabarito kills** (ACERTOU, ou "ERROU: Atom Kills, GMZ Died" com as colunas erradas, que ficam em vermelho); **OPK OR OPD** e **Nome**, nessa ordem, como na planilha de gabaritos (o primeiro duelo do round, pela primeira linha do kill feed: o jogador nosso que matou primeiro, OPK, ou que morreu primeiro, OPD; o GMZ sai "Gomez", como na planilha de kills), **Gabarito OP**, **Gabarito objetivo** (ACERTOU, também quando ninguém plantou nem desativou nos dois; "ERROU: Kason Objetivo" com as colunas erradas, que ficam em vermelho; "CONFERIR: Kason Objetivo" ou "CONFERIR: ?", em laranja, quando o programa tem um plant ou uma desativação que o gabarito não tem; o round que o gabarito não preencheu conta como "ninguém", e o plant sem dono ("?") num round com nome no gabarito é ACERTOU; vazio só no round que não está no vídeo) e **Conferir kills** (vazio quando a conta do round fecha; senão o aviso, em vermelho, de que os kills do round não podem estar certos: "6 kills do time no round (o máximo é 5)", "round ganho por eliminação com 4 kills (falta 1)" ou "round perdido por eliminação com 5 kills do time"; não muda nenhum número, só avisa onde olhar. Na live de uma tela só, quando o TAB mostra que os 5 adversários morreram e as kills que faltam são mortes deles sem kill nossa, o aviso é "round ganho por eliminação com 4 kills: o TAB mostra 1 morte deles sem kill nossa (fogo amigo, suicídio ou kill não lida?)"; e, desde a 0.17.15, quando a 1ª linha do feed do round é um adversário matando outro, "a 1ª linha do feed do round é fogo amigo deles (...): o primeiro duelo é a 1ª linha com um dos nossos; conferir" (o OPK OR OPD e o Nome continuam os da 1ª linha com um dos nossos). Desde a 0.17.13, também "kills pelo TAB: Spiritz 1 (o feed leu 2)" no round em que o TAB consertou os kills, "TAB do round: ..." quando ele não consertou, e "o começo do round não está no vídeo" no primeiro round gravado de um mapa que começou antes da gravação, sem a tela de abertura nem o placar antes do banner). Depois dele, desde a 0.17.48, a **Bomb** do round, escrita como na planilha do analista ("(Chalet) Bar"): na defesa, a que está embaixo da tela na escolha de operador; no ataque, a do aviso que aparece no meio da tela quando o time acha a bomb ou, sem o nome nele, a que tem o losango na lista da tela de escolha ("?" quando ela não foi achada, na defesa ou no ataque; vazia no round que não está no vídeo e na live analisada antes da 0.17.48). Depois, **Link do round**: o vídeo no YouTube no começo daquele round (vazio em arquivo do PC e no round de antes da gravação). As 5 últimas, desde a 0.17.53, são o personagem de cada jogador: **Atom Personagem**, **GMZ Personagem**, **Hotancold Personagem**, **Spiritz Personagem** e **Kason Personagem**, com a sigla dos bans em minúsculas ("mir", "jag"...; Sens = "sen", Sentry = "sent"); `?` = visto, mas em dúvida; vazio = não lido. Adversário, mapa e data repetidos em cada linha; uma linha por round, um mapa depois do outro (2 mapas de 12 rounds = 24 linhas), com uma linha preta grossa embaixo do último round de cada mapa. Com a planilha de gabaritos escolhida, os mapas saem **na ordem do gabarito** (cada mapa leva os seus rounds junto; mapa sem gabarito vai para o fim); o `rounds.csv` e o `resultado.txt` continuam na ordem do vídeo. O adversário sai do título da live (o nome antes da data, ou depois se não houver nada antes: "SR 6/22" → SHOPIFY, "11 - 4 - CAG" → CAG, "vs WC - 7/30" → WILDCARD; as abreviações conhecidas viram o nome completo); a data é a de publicação da live no YouTube (não a do título), no padrão internacional AAAA-MM-DD. O Mapa sai como na planilha do analista: **Labs** (e não "Nighthaven Labs", que continua na janela, no relatório e no `rounds.csv`). Na janela, na frente de cada mapa, os botões de copiar colunas desta planilha (só daquele mapa, uma linha por round, com os mesmos valores): **Copiar OPK/OPD** (OPK OR OPD e Nome, as colunas AN e AO), **Copiar W/L** (a letra, com "NOT IN THE VOD" do lado quando for o caso), **Copiar data** e **Copiar Killfeed / objetivos** (as 15 colunas de X a AL: Kills, Died e Objetivo de cada jogador; vazias nos rounds não lidos); e embaixo **Abrir planilha**. Com os kills lidos, a planilha tem uma segunda aba, **Relógio das kills** (também na geral): ver "O relógio de cada kill" |
 | `planilha_geral.xlsx` (na pasta `resultados` e na do conjunto) | Todos os vídeos já analisados juntos, nas mesmas colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito, Gabarito placar, Gabarito bans, Gabarito kills, Gabarito OP e Gabarito objetivo são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** (o botão Copiar planilha geral saiu na 0.17.23) |
 | `relogio_das_kills.xlsx` (na pasta escolhida) | Só com o botão **Relógio das kills**: o que o relógio do round marcava em cada kill e em cada morte nossa das lives já rodadas (ver "O relógio de cada kill") |
-| `relogio.json` | Só depois do botão **Relógio das kills**: o relógio de cada tela, lido da caixa-preta da live, para não ler de novo |
+| `relogio.json` | Só depois do botão **Relógio das kills**: o relógio de cada tela, lido da caixa-preta da live, e a hora de cada kill, para não ler de novo (o envio para a oficial usa este arquivo) |
 | `enviado_oficial.csv` | Só depois de um envio com **Enviar para a oficial**: cada célula que o programa gravou na planilha oficial (quando, linha, mapa, round, coluna, antes, depois e situação). Aberto no Excel na hora do envio, o resto vai para `enviado_oficial_2.csv` |
+| `enviado_relogio.csv` | O mesmo, das linhas que o programa gravou na aba "Kill Timings": quando, mapa, round, jogador, evento, relógio, pós-plant, link e situação |
 | `enviado_homepage.csv` | O mesmo, para o **Enviar para a Homepage** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir. Quando o placar (TAB) aparece no vídeo, traz também **como cada round acabou**, pelo ícone da linha do tempo do placar (mira = kills, losango = objetivo, ampulheta = tempo), e o **nosso lado** no round (ATK/DEF, pelos rótulos ao lado das fileiras), com quantos placares leram aquilo: "round 5: W  ATK  objetivo: plantamos e ganhamos o round  (9 de 9 placares)". Objetivo + DEF + W = desativamos; objetivo + ATK = o plant foi nosso (ganhamos depois do plant se W, eles desativaram se L); objetivo + DEF + L = o plant foi deles; kills ou tempo = ninguém plantou (o losango aparece sempre que houve plant, mesmo quando o round acaba na última kill). Não muda W/L, mapa nem ban; com "Ler kills e mortes", entra na conta das mortes e do Objetivo (ver "Pelo ícone do placar"). No fim, **"Conferir os kills (a conta do round não fecha)"**: os rounds em que os kills lidos não podem estar certos (mais de 5 kills do time, round ganho por eliminação com menos de 5, round perdido por eliminação com 5), os consertados pelo TAB e o round cujo começo não está no vídeo, com a hora do vídeo em que o round acaba. Na live de uma tela só com o TAB lido (desde a 0.17.13), cada mapa traz a **"Conferência pelo TAB"**: em cada round com o TAB do fim dele e o do round anterior, "igual ao kill feed", "TAB diferente: Spiritz 2 kills (feed 1)" (o feed vale) ou o que ele consertou |
@@ -1616,6 +1655,8 @@ planilha.
   "Tentar de novo" só grava, sem ler as lives outra vez.
 - Dá para cancelar no meio. O que já foi lido fica no `relogio.json` de cada live, e na próxima vez a caixa-preta dela não é lida
   de novo (vale também se você já apagou a caixa-preta). Nenhum arquivo que já estava na pasta muda.
+- **Para a planilha oficial:** depois deste botão, **Enviar uma pasta para a oficial** põe as horas na aba "Kill Timings" (ver
+  "A hora de cada kill").
 - Na linha de comando: `python -m r6rounds --relogio-das-kills resultados/setembro`.
 
 ## Dicas e limitações

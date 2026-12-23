@@ -124,6 +124,66 @@ def test_columns_are_found_by_the_title_in_any_order():
     assert O.titles(plain.fills)[COL["OPK OR \nOPD"] + 1] == "OPK OR \nOPD"
 
 
+def translated(data, tab="Dados das Taticas"):
+    """A mesma aba com os nomes de 23/12: "Player", "Objective", "Ban 1 100T" e o Side "Attack" ou "Defense"."""
+    names = {"Nome": "Player", "Ban 1 Nosso": "Ban 1 100T", "Ban 1 Inimigo": "Ban 1 Enemy"}
+    header = [names.get(h, h).replace("Objetivo", "Objective").replace("Objetive", "Objective") for h in data["cabecalho"]]
+    side = COL["Side"]
+    return dict(data, aba=tab, cabecalho=header, linhas=[[*r[:side], O.SIDES.get(r[side], r[side]), *r[side + 1:]]
+                                                         for r in data["linhas"]])
+
+
+def test_the_translated_sheet_gets_the_same():
+    """Preencher, perguntar, confirmar e trocar: tudo igual nas duas línguas, cada aba com as palavras dela."""
+    wrong = {1: {"Side": "Defesa"}, 2: {"W OR L": "W", "Nome": "Kason", "OPK OR OPD": "OPD"}, 3: {"GMZ Objetive": True},
+             4: {"Side": "Not Played", "W OR L": "Not Played"}, 5: {"Side": "", "Kason Objetivo": "?"}}
+    data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS), block("Five Fears", "2027-03-05", "Border", 1, WLS, wrong))
+    maps = [map_out(changes={3: {"obj": who("Atom")}}), map_out("Kafe"), map_out("Bank", "SHOPIFY", "2027-03-02")]
+    old, new = (O.plan(O.Sheet.from_reply(d), maps) for d in (data, translated(data)))
+
+    def cells(plan):
+        return [[(c.row, c.col, O.SIDES.get(c.before, c.before), O.SIDES.get(c.after, c.after)) for c in some]
+                for some in (plan.fills, *(x.cells for x in plan.clashes))]
+
+    for a, b in zip(old, new, strict=True):
+        assert (a.kind, a.rows, a.confirm, a.notes) == (b.kind, b.rows, b.confirm, b.notes) and cells(a) == cells(b)
+    border, kafe = new[:2]
+    assert {(x.round, x.what) for x in border.clashes} >= {(1, "Lado"), (2, "W/L"), (2, "Primeiro duelo"), (4, "Round inteiro")}
+    assert next((x.sheet, x.program) for x in border.clashes if x.what == "Lado") == ("Defense", "Attack")
+    assert written(border.fills)[18, "Side"] == "Attack" and {
+        v for (_, title), v in written(kafe.fills).items() if title == "Side"} == {"Attack", "Defense"}
+    assert {c.column for p in new for c in p.fills} >= {"Player", "Atom Kills"}
+
+
+def test_the_side_goes_in_the_language_of_the_sheet():
+    def sides(*blocks, **kw):
+        p, = O.plan(sheet_of(*blocks), [map_out("Kafe")])
+        return {v for (_, title), v in written(p.fills).items() if title == "Side"}
+
+    english = ("Attack", "Defense")
+    assert sides(block("Shopify", "2027-03-01", "Bank", 1, WLS)) == {"Ataque", "Defesa"}
+    assert sides(block("Shopify", "2027-03-01", "Bank", 1, WLS, sides=english)) == set(english) == sides(block())
+    # as duas misturadas: escreve na nova, e "Ataque" e "Attack" são o mesmo lado
+    mixed = block("Shopify", "2027-03-01", "Bank", 1, WLS, sides=english), block("Five Fears", "2027-03-05", "Border", 1, WLS)
+    assert sides(*mixed) == set(english)
+    p = O.plan(sheet_of(*mixed), [map_out()])[0]
+    assert not p.clashes and not p.confirm and not any(c.column == "Side" for c in p.fills)
+    p = O.plan(sheet_of(*mixed), [map_out(side="Defesa")])[0]          # (do lado errado em 6 rounds: pergunta se é a partida)
+    assert "6 lados" in p.confirm
+
+
+def test_the_name_of_the_tab_is_the_one_the_script_found():
+    data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS), spare=0)
+    for tab in ("Round Data", "Dados das Taticas"):
+        sheet = O.Sheet.from_reply(dict(data, aba=tab))
+        with pytest.raises(O.SheetProblem, match=f'não há mais linhas livres na aba "{tab}"'):
+            O.plan(sheet, [map_out()])
+        with pytest.raises(O.SheetProblem, match=f'não achei na aba "{tab}" a coluna Player: o título mudou'):
+            O.Sheet.from_reply(dict(data, aba=tab, cabecalho=[h if h != "Nome" else "Quem" for h in HEADER]))
+    with pytest.raises(O.SheetProblem, match="duas colunas com o título Nome"):
+        O.Sheet.from_reply(dict(data, cabecalho=[h if h != "HIGHLIGHT" else "Player" for h in HEADER]))
+
+
 def test_the_tier_column_may_go_away():
     data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS))
     sheet = O.Sheet.from_reply(dict(data, cabecalho=[h if h != "Tier" else "Nível" for h in HEADER]))
@@ -132,7 +192,7 @@ def test_the_tier_column_may_go_away():
 
 def test_a_column_that_changed_its_title_stops_everything():
     data = reply(block("Shopify", "2027-03-01", "Bank", 1, WLS))
-    for change, name in (("Kason\nKills", "Kason Kills"), ("Date", "Date"), ("GMZ\nObjetive", "GMZ Objetivo")):
+    for change, name in (("Kason\nKills", "Kason Kills"), ("Date", "Date"), ("GMZ\nObjetive", "GMZ Objective")):
         header = [h if h != change else "Outra coisa" for h in HEADER]
         with pytest.raises(O.SheetProblem, match=f"não achei .*{name}"):
             O.Sheet.from_reply(dict(data, cabecalho=header))

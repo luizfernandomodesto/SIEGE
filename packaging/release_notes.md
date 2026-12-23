@@ -2,6 +2,11 @@
 
 - **Relógio das kills:** cada kill nossa e cada morte nossa agora sai com o que o relógio do round marcava ("Spiritz kill 2:20", "Spiritz morreu 1:30"; depois do plant, "plant +0:12"), no resultado.txt, no relatório e numa segunda aba da planilha; a primeira aba não muda.
 - **Nas lives já rodadas, o botão novo "Relógio das kills"**, embaixo de "Abrir planilha geral": escolha a pasta do conjunto, e ele faz a `relogio_das_kills.xlsx` sem baixar nada, lendo o relógio na caixa-preta de cada live (as rodadas desde a 0.17.49). As kills são as que já estão na planilha; sem a caixa-preta, a hora sai "?".
+- **O "Enviar para a oficial" preenche também a aba "Kill Timings"**, uma linha por kill, morte e plant, na ordem da "Dados das Taticas". Nas lives já rodadas, clique primeiro em "Relógio das kills" para a pasta do conjunto e depois em "Enviar uma pasta para a oficial".
+  - Quem matou e quem morreu são os da "Dados das Taticas", com o que você corrigiu lá. O programa só dá a hora, e "?" no que ele não viu. Se as kills de lá não são as que ele leu, a janela diz o round e a diferença.
+  - Linha sem a hora é preenchida sozinha. A hora que já está lá só muda se você marcar, numa pergunta só por round.
+  - Round com as kills "?" na "Dados das Taticas" espera você resolver: a janela diz quais são.
+  - Durante o envio, não ordene a aba nem ponha ou tire linhas dela.
 - **Round com as kills "?"** (quase nada do feed foi lido): no relógio, uma linha diz "kills do round: ?", e as que apareceram saem embaixo dela, com a hora. Round jogado de novo no remake: a hora é a do que valeu.
 - **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
 - **Defesa:** sai da escolha de operador, com o nome do personagem e o nick na plaquinha. Vale a última escolha: quem troca no fim sai com o personagem certo.
@@ -12,10 +17,11 @@
   - Onde você já escreveu outro personagem, nada muda sem você marcar. É uma pergunta só por round, em "Personagens", e ela mostra só os jogadores que mudam. A troca é do round inteiro, porque dois jogadores nunca têm o mesmo personagem.
   - O que ele procurou e não soube vai como "?", nunca em cima do que você escreveu.
   - Com a mesma sigla em dois jogadores do round (uma sua e uma do programa, por exemplo), a janela manda conferir o round no vídeo.
+- **A planilha oficial em inglês:** o envio e o gabarito entendem os títulos novos (Player, Objective, Ban 1 100T...) e os antigos, e "Attack" é o mesmo que "Ataque". O programa escreve o Side na língua que a aba já usa. A aba "Dados das Taticas" pode virar "Round Data", mas só depois de colar o código novo no Google.
 - **Enviar dois vídeos da mesma partida de uma vez** (a grade e a tela única) podia parar tudo com "a planilha está mudando", quando um vídeo não soube a bomb ou as kills de um round e o outro soube. Agora um espera pelo outro, e vai até o fim.
 - **Tropeço do Google no meio do envio:** quando ele falha e desfaz a gravação sem dizer por quê, o programa tenta mais uma vez antes de deixar o "?" ou o vídeo de fora.
 - **"Round inteiro" (a linha "Not Played" ou "Not in the VOD"):** a pergunta agora mostra também o que você já tinha escrito na linha e que a troca apaga.
-- **Cole o código no Google de novo, uma vez, para os personagens irem:** no ⚙, Copiar o código e Abrir o Google Apps Script; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve; depois Implantar > Gerenciar implantações > lápis > Nova versão > Implantar. O endereço é o mesmo. Até lá o envio funciona como sempre, só sem os personagens, e a janela avisa. Depois de colar, envie de novo o que já tinha ido: só os personagens entram.
+- **Cole o código no Google de novo, uma vez, antes de enviar para a oficial:** no ⚙, Copiar o código e Abrir o Google Apps Script; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve; depois Implantar > Gerenciar implantações > lápis > Nova versão > Implantar. O endereço é o mesmo. Até lá, o "Enviar para a oficial" não grava, porque o código antigo não conhece os títulos em inglês da planilha (a janela avisa). Depois de colar, envie de novo o que já tinha ido: só os personagens e a hora das kills entram.
 - **"?" quer dizer que ele viu e ficou em dúvida:** as telas discordam, o nome não deu para ler, dois personagens ficaram parecidos demais, ou o nick não é de nenhum dos 5 (alguém jogando no lugar de um titular). Dá para achar com Ctrl+F. Vazio quer dizer que ele não viu.
 - As lives já rodadas não têm os personagens: é preciso rodar o vídeo de novo. Ao enviar uma pasta antiga, essas 5 colunas ficam como estão, sem nem um "?".
 - **Link do round:** em pasta de versão antiga, o round que não está no vídeo repetia o link do round seguinte. Agora fica vazio, e no envio para a oficial ele também vai sem link.

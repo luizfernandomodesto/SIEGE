@@ -81,6 +81,8 @@ class Google:
         self.touched: list = []
         self.calls: dict = {}
         self.order: list[str] = []
+        self.deleted: list = []                              # os valores das linhas apagadas, e o nome das abas pedidas
+        self.opened: list[str] = []
 
     def run(self, *bodies) -> list[dict]:
         data = {"codigo": self.code, "planilha": self.sheet, "pedidos": list(bodies), "falhas": self.faults}
@@ -89,7 +91,7 @@ class Google:
         assert out.returncode == 0, out.stderr.decode()
         reply = json.loads(out.stdout)
         self.sheet, self.touched, self.calls = reply["planilha"], reply["tocadas"], reply["chamadas"]
-        self.order = reply["ordem"]
+        self.order, self.deleted, self.opened = reply["ordem"], reply["apagadas"], reply["abertas"]
         for r in reply["respostas"]:
             assert KEY not in r["texto"] and SHEET not in r["texto"]
         return reply["respostas"]
@@ -160,6 +162,61 @@ def test_the_tab_may_change_accents_but_not_the_name():
     book["abas"][1]["nome"] = "Rounds"
     reply = Google(book).ask(acao="ler")
     assert (reply["ok"], reply["erro"]) == (False, "aba") and "Dados das Taticas" in reply["mensagem"]
+
+
+def translated(book: dict, name="Round Data") -> dict:
+    """A aba como ficou em 23/12: títulos e lado em inglês. (O nome da aba muda depois.)"""
+    lines = book["abas"][1]["linhas"]
+    new = {"Nome": "Player", "Atom\nObjetive": "Atom\nObjective", "Kason\nObjetivo": "Kason\nObjective", "Ban 1 Nosso": "Ban 1 100T"}
+    lines[0] = [new.get(title, title) for title in lines[0]]
+    for line in lines[1:]:
+        line[COL["Side"] - 1] = {"v": "", "regra": {"tipo": "VALUE_IN_LIST", "valores": ["Attack", "Defense"]}}
+    book["abas"][1]["nome"] = name
+    return book
+
+
+@needs_node
+@pytest.mark.parametrize("name", ["Dados das Taticas", "Round Data", "ROUND DATA"])
+def test_the_tab_in_english(name):
+    """Só o nome da aba, "Player" e "Objective" são novos: o resto continua fechado, e a lista do lado só tem as duas palavras."""
+    google = Google(translated(sheet(), name))
+    reply = google.ask(acao="ler")
+    assert reply["aba"] == name and reply["cabecalho"][COL["Nome"] - 1] == "Player" and reply["versao"] == 3
+    titles = {str(COL[old]): new for old, new in (("Nome", "Player"), ("AtomObjetive", "Atom\nObjective"),
+                                                  ("KasonObjetivo", "Kason\nObjective"), ("Side", "Side"))}
+    cells = [[14, COL["Nome"], "", "Atom"], [14, COL["AtomObjetive"], False, True], [14, COL["KasonObjetivo"], False, True],
+             [14, COL["Side"], "", "Attack"]]
+    assert google.write(cells, titles)["ok"] and google.cell(14, COL["Nome"]) == "Atom" and google.cell(14, COL["Side"]) == "Attack"
+    for col, title, value in (("Side", "Side", "Ataque"), ("Ban 1 Nosso", "Ban 1 100T", "MIR"), ("Strat", "Strat", "x")):
+        reply = google.write([[15, COL[col], "", value]], {str(COL[col]): title})
+        assert reply["erro"] == ("valor" if col == "Side" else "coluna"), title
+
+
+@needs_node
+def test_two_tabs_with_the_old_and_the_new_name_are_refused():
+    book = sheet()
+    book["abas"].append({"nome": "Round Data", "linhas": copy.deepcopy(book["abas"][1]["linhas"])})
+    google = Google(book)
+    for reply in (google.ask(acao="ler"), google.write([[14, COL["Nome"], "", "Atom"]])):
+        assert reply["erro"] == "aba" and '"Dados das Taticas" e "Round Data"' in reply["mensagem"] and not google.touched
+
+
+@needs_node
+def test_the_older_script_is_said_before_writing_the_english_titles():
+    """O código da 0.17.52 recusaria a coluna "Player" com uma frase que não diz o que fazer."""
+    google = Google(translated(sheet(), "Dados das Taticas"))
+    google.code = script_before_the_picks(google.code)
+    link = Oficial(URL, KEY, post=google)
+    link.read()
+    titles = {COL["Nome"]: "Player", COL["AtomObjetive"]: "Atom\nObjective", COL["Bomb"]: "Bomb"}
+    for cell in ((14, COL["Nome"], "", "Atom"), (14, COL["AtomObjetive"], False, True)):
+        with pytest.raises(OficialError) as err:
+            link.write(titles, [cell])
+        assert err.value.code == "versao" and str(err.value) == oficial_rede.UPDATE_TITLES and not google.touched
+    assert link.write(titles, [(14, COL["Bomb"], "", "CEO")]) == 1                    # o que não mudou de nome vai
+    google.code = oficial_rede.script_text(LINK, KEY)
+    link.read()
+    assert link.write(titles, [(14, COL["Nome"], "", "Atom"), (14, COL["AtomObjetive"], False, True)]) == 2
 
 
 @needs_node
@@ -317,10 +374,14 @@ def test_the_script_writes_the_picks():
 
 
 def script_before_the_picks(code: str) -> str:
-    """O código do Google da 0.17.51 e da 0.17.52, de antes dos personagens."""
-    for new, old in (("const VERSAO = 3;", "const VERSAO = 2;"), (",\n    'atomop', 'gomezop', 'hotop', 'spiop', 'kasop']", "]")):
+    """O código do Google da 0.17.51 e da 0.17.52, de antes dos personagens, da aba dos horários e dos nomes em inglês."""
+    for new, old in (("const VERSAO = 3;", "const VERSAO = 2;"), (",\n    'atomop', 'gomezop', 'hotop', 'spiop', 'kasop']", "]"),
+                     ("'nome', 'player'", "'nome'"), ("'objetivo', 'objective']", "'objetivo']"), (", 'Round Data']", "]")):
         assert code.count(new) == 1
         code = code.replace(new, old)
+    for name in ("ler_relogio", "gravar_relogio"):                   # nem conhece a aba "Kill Timings"
+        assert code.count(f"pedido.acao === '{name}'") == 1
+        code = code.replace(f"pedido.acao === '{name}'", "false")
     return code
 
 
