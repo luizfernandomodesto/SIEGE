@@ -225,7 +225,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    kill vai para o round em que aconteceu (do fim do round anterior até o banner
    dele), menos nos primeiros 75 s depois do banner do round anterior (escolha de
    operador e preparação: o primeiro duelo de verdade mais cedo, em junho, veio 84 s
-   depois do banner) ou 30 s depois da tela de abertura. Com essas três regras, o
+   depois do banner; até a 0.17.52, o round de mais de 7 min ficava sem essa pausa) ou
+   30 s depois da tela de abertura. Com essas três regras, o
    primeiro duelo de junho foi de 441 para 468 certos em 528 (27 a mais, nenhum a
    menos). Round sem banner fica sem kills, e o seguinte também, se a tela de
    abertura dele não apareceu. Finalizar um derrubado aparece no feed com o nome
@@ -320,8 +321,13 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    X, e nunca como 1º duelo.
    **A mesma linha não conta duas vezes (desde a 0.17.48):** cada linha fica uns 5,5 s no feed.
    A que reaparece antes disso é a mesma (uma mensagem do jogo passou na frente, a tela
-   piscou); a que nasce quando a anterior já viveu inteira é outra kill. **Mais de 5 kills
-   (desde a 0.17.48):** o round que passa de 5 perde as kills com menos provas, até caber.
+   piscou); a que nasce quando a anterior já viveu inteira é outra kill. Desde a 0.17.53, duas
+   outras são a mesma: a que some junto com a linha inteira da kill contada, vista noutra tela em
+   que nada de novo entrou; e a de uma kill que nas outras telas entrou no lugar de um aviso do
+   jogo (a linha delas nasceu com o aviso, 1 s ou mais antes de o nome aparecer). Elas só voltam no
+   round ganho em que falta uma kill, e, se uma tela mostra as duas ao mesmo tempo, são duas.
+   **Mais de 5 kills (desde a 0.17.48):** o round que passa de 5 perde as kills com menos provas,
+   até caber.
    Desde a 0.17.49 isso é uma trava no fim de todos os caminhos (grade, tela única, TAB, envio
    para a oficial): nenhum round sai com mais de 5 kills nossas, e o que perdeu uma leva aviso.
    **Duas kills na mesma linha (grade, desde a 0.17.53):** quando uma linha some e outra entra no

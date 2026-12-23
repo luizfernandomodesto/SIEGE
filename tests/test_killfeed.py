@@ -1680,14 +1680,15 @@ def test_two_kills_together_need_a_tile_showing_both_lines_alive():
 def test_a_tile_seeing_the_line_late_is_a_copy_unless_its_own_line_was_already_there():
     """CAG 7/5 Fortress round 10 (perdido por eliminação): a tela 9 viu a kill do GMZ de 2695,5 atrasada
     (a linha dela que vinha antes era a morte do Atom) e ela sumiu junto com a das outras telas: cópia (a
-    0.17.32 dava 5 kills do time num round perdido por eliminação). SSG 6/16 parte 1 Fortress round 9:
-    as telas 4 e 5 já mostravam a 1ª kill do Spiritz na mesma fileira (sem rótulo numa delas) e a linha
-    que veio logo depois, junto com ela, passa da vida de uma linha: é outra kill, e conta."""
+    0.17.32 dava 5 kills do time num round perdido por eliminação). SSG 6/16 parte 1 Fortress round 9: a
+    linha das telas 4 e 5 vem de um aviso de 5714,0, antes da kill do Spiritz (5716,0), e com a que veio logo
+    depois passa da vida de uma linha; mas a 2ª acaba em 5721,0 com a das telas 2 e 3, nascida em 5716,0: é
+    a mesma kill (``_same_end``; até a 0.17.52 contava como outra)."""
     cag = _feed_kills("cag_7_5_fortress_r10")
     assert [(t, who, reborn) for t, who, _, reborn, _ in cag] == [
         (2687.5, "GMZ", False), (2695.5, "GMZ", False), (2698.5, "GMZ", True)]
     assert _feed_kills("ssg_6_16_p1_fortress_r9") == [(5716.0, "Spiritz", 1, False, 0),
-                                                     (5718.5, "Spiritz", 1, False, 0)]
+                                                     (5718.5, "Spiritz", 1, True, 0)]
 
 
 def test_the_same_kill_on_tiles_that_lag_behind_is_one_kill():
