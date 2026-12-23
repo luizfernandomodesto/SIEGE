@@ -853,7 +853,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         bombsite.decide_redone(maps, data.get("bomba"), bombsite.message_times(data))
         personagens.decide_redone(maps, data.get("personagens"))
         for match in maps:
-            read = sum(ev.kills is not None for ev in match.rounds)
+            read = sum(ev.kills is not None and not ev.kills.not_read for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
         if "replay_grade" in data:
             log(f"  Replay (grade): {replaycard.grid_summary(maps, data.get('replay_grade'))}")

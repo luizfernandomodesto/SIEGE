@@ -333,13 +333,14 @@ def test_a_round_never_ends_with_the_kills_of_the_two():
     "round ganho por eliminação com 3 kills (falta 1)", "round ganho por eliminação com 0 kills (faltam 5)", KF.START_MISSING,
     # (ele pode ter morrido antes de sair, numa kill que o programa não viu)
     "round ganho por eliminação com 4 kills: um adversário saiu do jogo em 1:53:59", "6 kills do time no round (o máximo é 5)",
-    ""])
+    # (o time foi eliminado, e as mortes vieram do placar)
+    "o round inteiro sem leitura do feed (18:18 a 21:21): kills não lidas", ""])
 def test_fewer_kills_mean_nothing_when_the_program_missed_some(doubt):
     """O programa sabe que não viu todos: ele não pede para trocar os kills da planilha por menos."""
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {
         1: {"Atom Kills": 3, "Hotancold Kills": 1, "Kason Died": True, "Spiritz Died": True}}))
     p = the_plan(sheet, map_out(changes={1: {"doubt": doubt}}))
-    missed = "falta" in doubt or "saiu" in doubt or doubt == KF.START_MISSING
+    missed = any(x in doubt for x in ("falta", "saiu", "sem leitura")) or doubt == KF.START_MISSING
     assert [(x.what, x.sheet, x.program) for x in p.clashes] == (
         [("Kills", "Atom 3, Hotancold 1", "Atom 3, GMZ 1, Hotancold 1")] if missed else
         [("Kills", "Atom 3, Hotancold 1", "Atom 2, GMZ 1"), ("Spiritz Died", "morreu", "não morreu")])

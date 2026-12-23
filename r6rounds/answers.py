@@ -1631,7 +1631,7 @@ def round_kills(match) -> dict[int, tuple | None]:
     out = {}
     for n, ev in enumerate(match.rounds, start=1):
         rk = getattr(ev, "kills", None)
-        out[n] = None if rk is None else (dict(rk.kills), set(rk.died), rk.opening)
+        out[n] = None if rk is None or getattr(rk, "not_read", False) else (dict(rk.kills), set(rk.died), rk.opening)
     return out
 
 

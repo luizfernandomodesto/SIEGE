@@ -350,6 +350,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    0.17.49, `r6rounds/feeddeles.py`):** fogo amigo, queda ou explosivo do outro time é achado
    no feed, entra na conta do round e o aviso diz a hora. **Round refeito no remake (desde a
    0.17.49):** o que acabou sem duelo porque o outro time saiu usa as kills do refeito.
+   **Round sem leitura do feed:** se nenhuma tela da grade foi lida na ação inteira do round, as
+   kills dele saem "?" na planilha, nunca 0, e o aviso diz o trecho que ficou sem leitura.
    **Grade que muda de tamanho (desde a 0.17.49):** as telas pequenas (até uns 450 px) também
    são lidas, e a kill que está na tela na hora da troca conta uma vez só.
    **Bomb (desde a 0.17.48):** na defesa, a faixa embaixo dos cards da escolha de operador
@@ -1043,8 +1045,9 @@ diferente; aí vale o dos rounds analisados).
 rounds diferentes nunca vêm com menos de 1 minuto entre eles, e cada round
 aparece em várias telas da grade; banner colado em outro e visto numa tela só é
 ignorado. Também não é remake um round "jogado de novo" que aparece numa tela
-só quando o original apareceu em várias. Os ignorados ficam listados no
-relatório. (Em vídeo de uma POV só essa regra não vale.)
+só quando o original apareceu em várias, a não ser que o placar prove que ele foi
+jogado de novo (veja "Remake com o placar recriado"). Os ignorados ficam listados
+no relatório. (Em vídeo de uma POV só essa regra não vale.)
 Highlight assistido **ainda no lobby** (5F 6/8, Lair: "WON ROUND 5" um minuto
 depois do lobby, visto em 3 telas do highlight): se o primeiro banner depois do
 lobby não é do round 1, o programa olha se o lobby ainda estava na tela (em
@@ -1110,6 +1113,14 @@ células a mais ou na fileira errada), e o 0-0 continua sem leitura.
 round N aparece de novo minutos depois, com o lobby no meio, o primeiro é descartado e o placar
 entre os dois é ignorado. Como o lobby recriado pode mostrar os rounds antigos
 em outra ordem, a linha do tempo dele só vale para os rounds jogados depois.
+O link, as kills, o 1º duelo, a bomb e os personagens são os do round jogado de
+novo, a partir da tela "ROUND N" que vem depois do lobby: nada da tentativa
+abandonada conta. A prova de que ele foi jogado de novo é essa tela em 2 ou mais
+telas da grade e, logo depois do segundo banner, o placar com um ponto a mais: aí
+vale mesmo com o banner lido numa tela só (SSG 17/8, Kafe round 5: o falso em 2
+telas em 15:04, o de verdade em uma em 21:21). Se o banner de verdade não foi lido
+em tela nenhuma (5F 7/7, Labs round 3), o falso sai do mesmo jeito, e o resultado
+vem do placar.
 
 **Gravação que começou com a partida em andamento.** Toda partida começa em
 0-0, então o primeiro placar que aparece no vídeo diz o que aconteceu antes:

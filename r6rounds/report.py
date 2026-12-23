@@ -319,10 +319,13 @@ SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
 def kill_values(ev: RoundEvent) -> tuple:
-    """Kills (número) e Died (TRUE/FALSE, como a caixinha da planilha) de cada jogador; () se não lidos."""
+    """Kills (número) e Died (TRUE/FALSE, como a caixinha da planilha) de cada jogador; () se não lidos. No round com a
+    ação inteira sem leitura do feed (``killfeed._not_read``), as kills são "?", nunca 0, e o Died só sai para quem morreu."""
     rk = ev.kills
     if rk is None:
         return ()
+    if getattr(rk, "not_read", False):
+        return tuple(x for who in KILL_NAMES for x in ("?", "TRUE" if who in rk.died else ""))
     out = []
     for who in KILL_NAMES:
         out += [rk.kills_of(who), "TRUE" if who in rk.died else "FALSE"]
@@ -807,7 +810,7 @@ def with_kill_marks(rows: list[SheetRow], kill_keys: list, keys: list | None = N
         key, _ = find_key(kill_keys, group[0].map, group[0].date, opponent, exact)
         ours = {}
         for n, r in enumerate(group, start=1):
-            if not r.kills:
+            if not r.kills or "?" in r.kills:          # (o "?": o feed não foi lido no round)
                 ours[n] = None
                 continue
             kills = {who: int(r.kills[2 * i] or 0) for i, who in enumerate(KILL_NAMES)}

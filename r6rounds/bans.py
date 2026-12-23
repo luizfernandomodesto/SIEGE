@@ -942,14 +942,16 @@ def _remake_gaps(match) -> list[tuple[float, float]]:
     partida: do lobby (sem ele, do banner anterior) ao banner do round refeito (a fase de
     ban do começo do jogo novo, que não dá para pôr numa fase da partida). A que vem antes
     do lobby ainda é do jogo de antes e conta (Packer 5/24, Labs: ACE | CLASH 32 s depois do
-    round 3, e o lobby 1:40 depois dele)."""
+    round 3, e o lobby 1:40 depois dele). O round refeito sem banner lido leva a hora do banner do
+    seguinte: ele acaba na tela de abertura do seguinte, e a revelação de depois dela conta."""
     banners = _banners(match)
     gaps = []
     for ev in _remakes(match):
         if _renumbered(ev):
             continue
         before = [bt for bt, _ in banners if bt < ev.t_start]
-        gaps.append((_old_game_end(match, ev, before[-1] if before else -1e18), ev.t_start))
+        end = ev.t_start if not ev.placeholder else min(ev.t_start, match.intro_times.get(ev.round_no + 1, ev.t_start))
+        gaps.append((_old_game_end(match, ev, before[-1] if before else -1e18), end))
     return gaps
 
 

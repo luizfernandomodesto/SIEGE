@@ -3667,6 +3667,8 @@ class RoundKills:
     theirs: list = field(default_factory=list)
     # grade: os trechos do round em que nenhuma tela lida mostrava o feed (``close_counts``): [(início, fim)]
     unread: list = field(default_factory=list)
+    # grade: a ação inteira do round ficou sem leitura do feed (``_not_read``): as kills não são 0, são "?"
+    not_read: bool = False
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -3760,7 +3762,7 @@ class RoundKills:
     def text(self) -> str:
         parts = []
         for w in NAMES:
-            parts.append(f"{w} {self.kills_of(w)}{' X' if w in self.died else ''}")
+            parts.append(f"{w} {'?' if self.not_read else self.kills_of(w)}{' X' if w in self.died else ''}")
         opening = self.opening
         text = ", ".join(parts) + (f"; primeiro duelo: {' '.join(opening)}" if opening else "")
         if self.objective:
@@ -3922,6 +3924,11 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
         total = sum(rk.kills.values())
     if unkilled is None:
         unkilled = unkilled_deaths(ev)
+    if rk.not_read:
+        from .video import format_time
+
+        return ["o round inteiro sem leitura do feed (" + ", ".join(
+            f"{format_time(a)} a {format_time(b)}" for a, b in rk.unread) + "): kills não lidas"]
     out = []
     if total > ROUND_KILLS:
         out.append(f"{total} kills do time no round (o máximo é {ROUND_KILLS})")
@@ -4053,7 +4060,11 @@ HOLE_OPEN_S = 10.0       # da tela do banner à de abertura do round seguinte pa
 
 def _holes(maps) -> list[tuple[object, object, float, float]]:
     """Os rounds sem banner lido entre dois rounds com banner: (o round, o seguinte, começo e fim do trecho dos dois).
-    Dois rounds sem banner seguidos não dão para separar."""
+    Dois rounds sem banner seguidos não dão para separar.
+
+    Com um round descartado no meio (a tentativa abandonada antes de o jogo ser recriado, ``rounds.drop_abandoned_ends``),
+    o trecho começa na tela de abertura do round jogado de novo, lida depois dele; sem ela, não há como separar os dois.
+    (A ação começa uns 65 s depois da abertura e ``QUIET_S`` depois do banner: o começo é o que dá os ``QUIET_INTRO_S``.)"""
     out = []
     for match in maps:
         gone = [ev.t_end for ev in getattr(match, "discarded", []) if not ev.placeholder]
@@ -4061,7 +4072,11 @@ def _holes(maps) -> list[tuple[object, object, float, float]]:
             if not ev.placeholder or ev.before_recording or before.placeholder or after.placeholder:
                 continue
             lo, hi = max(before.t_end, before.t_start + END_PAD_S), after.t_start + END_PAD_S
-            if 0 < hi - lo <= HOLE_MAX_S and not any(lo < t < hi for t in gone):
+            left = max((t for t in gone if lo < t < hi), default=None)
+            opening = match.intro_times.get(ev.round_no) if left is not None and ev.round_no is not None else None
+            if opening is not None and left < opening < hi:
+                lo, left = max(left, opening - INTRO_PAD_S - QUIET_S + QUIET_INTRO_S), None
+            if 0 < hi - lo <= HOLE_MAX_S and left is None:
                 out.append((ev, after, lo, hi))
     return out
 
@@ -6098,6 +6113,9 @@ def _left_alive(ev, left: list, ends: list[float]) -> None:
 
 
 UNREAD_S = 3.0            # o feed sem tela lida por tanto tempo no round: uma linha inteira (5,5 s) pode ter passado
+# Com esta parte da ação sem tela lida e nenhuma linha nossa, as kills do round não foram lidas. No treino os rounds sem
+# leitura não têm nada lido (1,00), e o mais perto deles (0,75) teve 29 linhas
+NOT_READ_MIN = 0.9
 
 
 def _unread(presence: list | None, tiles: set[int], start: float, end: float) -> list[tuple[float, float]]:
@@ -6119,6 +6137,14 @@ def _unread(presence: list | None, tiles: set[int], start: float, end: float) ->
     return out
 
 
+def _not_read(rk: RoundKills, unread: list[tuple[float, float]], start: float, end: float) -> bool:
+    """A ação do round (de ``start`` ao banner) ficou sem leitura do feed? Sem tela nenhuma lida nela (``unread``), "nenhuma
+    kill" é falta de leitura, e não 0. SSG 17/8 Kafe round 5: o jogo foi recriado, a leitura de então pulou o round jogado de
+    novo inteiro, e ele saía com 0 para todos. (As mortes do time eliminado, que o placar dá, continuam valendo.)"""
+    seen = rk.kills or rk.events or rk.order_only or rk.icon_deaths or rk.icon_seen or rk.icon_opening
+    return not seen and end > start and sum(b - a for a, b in unread) >= NOT_READ_MIN * (end - start)
+
+
 def close_counts(maps, kills: dict) -> int:
     """Depois da decisão da grade (``decide`` e ``apply_left``), o que mais o feed diz do round ganho por eliminação com
     menos de ROUND_KILLS kills nossas:
@@ -6136,6 +6162,8 @@ def close_counts(maps, kills: dict) -> int:
       Labs round 7: o Atom sozinho desde 12638,5, o vídeo em tela cheia de 12664 a 12672 e a morte do LikEfac nesse trecho
       (as dos outros 4 estão no feed; a do Jume, a última, ainda aparece na volta).
 
+    E o round com a ação inteira sem leitura do feed, ganho ou perdido, fica marcado (``_not_read``): kills "?", nunca 0.
+
     Quantas kills entraram."""
     said = kills.get("saiu") or {}
     tiles = set(tile_profiles(kills.get("telas")))
@@ -6147,6 +6175,12 @@ def close_counts(maps, kills: dict) -> int:
         if rk.redone is not None:           # (as kills são as do round refeito: o trecho é o dele, não o do original)
             lo, hi, quiet = max(ev.t_end, rk.redone - ROUND1_MAX_S), rk.redone + END_PAD_S, QUIET_S
         start, end = lo + quiet, ev.t_start if rk.redone is None else rk.redone
+        gaps = _unread(kills.get("presenca"), tiles, start, end)
+        if _not_read(rk, gaps, start, end):
+            rk.unread, rk.not_read = gaps, True
+            if rk.objective == () and our_objective(ev.result, *for_decision(ev)) is None:
+                rk.objective = None        # (só o ícone do placar diz que ninguém plantou nem desativou)
+            continue
         # (quem saiu: um só no round, como em ``apply_left``: mais gente saindo é a partida que acabou ou foi recriada)
         gone = [(t, who) for t, who, *_ in said.get("lista") or () if max(start, end - LEFT_S) <= t <= end - LEFT_END_S]
         # (sem olhar a hora das nossas: a kill e a queda deles podem vir juntas, como no SSG 7/31 Labs round 2, 4067,5 e 4068)
@@ -6164,7 +6198,7 @@ def close_counts(maps, kills: dict) -> int:
         result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
         if result != WIN or not _by_elimination(ev) or sum(rk.kills.values()) + len(rk.theirs) >= ROUND_KILLS:
             continue
-        rk.unread = _unread(kills.get("presenca"), tiles, start, end)
+        rk.unread = gaps
         if not rk.unread or rk.redone is not None or sum(rk.kills.values()) + len(rk.theirs) != ROUND_KILLS - 1:
             continue                       # (o refeito: como ele acabou não se sabe, só como acabou o original)
         # (a linha vive AGAINST_LIFE_S: num trecho mais curto que isso, até a volta do feed, ela apareceria antes ou depois
