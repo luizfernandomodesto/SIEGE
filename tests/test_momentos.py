@@ -318,3 +318,18 @@ def test_the_given_kills_get_their_fields_in_the_combined_sheet():
     fixed, = with_kill_fixes([row], "M80_6_21_CtfI9QzdeJs")
     assert [(c.who, c.event, c.clock) for c in clock_rows([fixed])] == [
         ("GMZ", "Kill", "1:10"), ("GMZ", "Kill", "?"), ("Hotancold", "Kill", "?"), ("Kason", "Kill", "?"), ("Kason", "Kill", "?")]
+
+
+def test_the_given_planter_gets_the_name_in_the_plant():
+    """``video.OBJECTIVE_FIXES`` põe o nome depois da leitura: o plant nosso que estava "?" sai com ele, na live e na planilha de
+    um vídeo já rodado; o plant deles nunca ganha o nome de quem desativou."""
+    from r6rounds.report import SheetRow
+
+    rk = _rk([], objective=("Kason", "plant"), moments=[M.Moment("?", "plant", "0:41", 60.0)])
+    assert [m.text() for m in M.round_fields(_round(rk))] == ["Kason plant 0:41"]
+    rk = _rk([], objective=("Kason", "defuse"), moments=[M.Moment(M.THEIRS, "plant", "0:41", 60.0)])
+    assert [m.text() for m in M.round_fields(_round(rk))] == ["Adversário plant 0:41"]
+    row = SheetRow(date=None, opponent="", map="Bank", round=7, result="W", kills=(0, "FALSE") * 5,
+                   obj=("FALSE", "FALSE", "TRUE", "FALSE", "FALSE"), moments=(M.Moment("?", "plant", "0:41", 60.0),))
+    assert [(c.who, c.event, c.clock) for c in clock_rows([row])] == [("Hotancold", "Plant", "0:41")]
+    assert [(c.who, c.event) for c in clock_rows([row._replace(obj=("?",) * 5)])] == [("?", "Plant")]

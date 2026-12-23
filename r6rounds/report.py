@@ -594,8 +594,9 @@ def clock_rows(rows: list[SheetRow]) -> list[ClockRow]:
             continue
         kills = {who: row.kills[2 * i] for i, who in enumerate(KILL_NAMES) if isinstance(row.kills[2 * i], int)}
         died = [who for i, who in enumerate(KILL_NAMES) if str(row.kills[2 * i + 1]).upper() == "TRUE"]
+        planter = next((who for who, done in zip(KILL_NAMES, row.obj) if done == "TRUE"), None)
         out += [ClockRow(row.date, row.opponent, row.map, row.round, row.side, row.result, m.who, CLOCK_EVENTS[m.kind],
-                         m.clock, m.link or row.link) for m in moment_fields(kills, died, row.moments)]
+                         m.clock, m.link or row.link) for m in moment_fields(kills, died, row.moments, planter)]
     return out
 
 

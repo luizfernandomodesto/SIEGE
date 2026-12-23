@@ -62,15 +62,18 @@ def after_plant(seconds: float) -> str:
     return f"plant +{relogio.text(seconds)}"
 
 
-def fields(kills: dict[str, int], died, moments) -> list[Moment]:
+def fields(kills: dict[str, int], died, moments, planter: str | None = None) -> list[Moment]:
     """Os campos do round: exatamente ``kills[jogador]`` kills e uma morte para cada um de ``died``, na ordem do relógio, e o
     plant. É a garantia do pedido ("todas as kills devem ter esse campo") e vale para qualquer conta que mude as kills depois
     da leitura do feed (o TAB, as dadas pelo analista em ``video.KILL_FIXES``): o que falta sai "?", no fim; e, sobrando
-    momento, sai o da mesma linha lida de novo (até ``REBORN_S`` depois) ou, sem saber qual sobra, todos os do jogador viram "?"."""
+    momento, sai o da mesma linha lida de novo (até ``REBORN_S`` depois) ou, sem saber qual sobra, todos os do jogador viram "?".
+    ``planter``: quem plantou, pelo Objetivo do round, para o plant nosso que estava sem nome (o que o analista deu depois da
+    leitura, ``video.OBJECTIVE_FIXES``)."""
+    moments = [m._replace(who=planter) if planter and (m.kind, m.who) == (PLANT, DOUBT) else m for m in moments or ()]
     need = {**{(w, KILL): int(n) for w, n in kills.items() if n}, **{(w, DEATH): 1 for w in died}}
     out: list[Moment] = []
     for key, n in need.items():
-        mine = [m for m in moments or () if (m.who, m.kind) == key]
+        mine = [m for m in moments if (m.who, m.kind) == key]
         while len(mine) > n:
             again = next((b for a, b in zip(mine, mine[1:]) if None not in (a.t, b.t) and 0 <= b.t - a.t <= REBORN_S), None)
             if again is None:
@@ -79,8 +82,8 @@ def fields(kills: dict[str, int], died, moments) -> list[Moment]:
             mine.remove(again)
         out += mine
         need[key] = n - len(mine)
-    place = {id(m): i for i, m in enumerate(moments or ())}
-    out = sorted(out + [m for m in moments or () if m.kind == PLANT], key=lambda m: place[id(m)])
+    place = {id(m): i for i, m in enumerate(moments)}
+    out = sorted(out + [m for m in moments if m.kind == PLANT], key=lambda m: place[id(m)])
     order = {w: i for i, w in enumerate(NAMES)}
     return out + [Moment(w, kind) for (w, kind), n in sorted(need.items(), key=lambda x: (order.get(x[0][0], 9), x[0][1]))
                   for _ in range(n)]
@@ -91,7 +94,7 @@ def round_fields(ev) -> list[Moment]:
     rk = getattr(ev, "kills", None)
     if rk is None:
         return []
-    return fields(rk.kills, rk.died, rk.moments)
+    return fields(rk.kills, rk.died, rk.moments, rk.objective[0] if rk.objective and rk.objective[1] == PLANT else None)
 
 
 def decide(maps, kills: dict | None) -> None:
