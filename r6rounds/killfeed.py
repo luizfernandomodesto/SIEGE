@@ -2939,8 +2939,11 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             n = cnt[1] if len(cnt) >= 2 else cnt[0]
             copies = 0
             if grid and kind == "kill" and n > 1:
-                # duas kills juntas: alguma tela mostra as duas linhas vivas ao mesmo tempo (REBORN_*)
-                copies = n - min(n, max(_together(v) for v in tiles.values()))
+                # duas kills juntas: alguma tela mostra as duas linhas vivas ao mesmo tempo (REBORN_*); o resto da
+                # linha de uma kill já contada, em cima da nova, não é uma delas (``_leftover``)
+                copies = n - min(n, max(_together([ln for ln in v if not _leftover(
+                    ln, counted, [o for o in by_tile[tile] if keyof.get(id(o)) in (None, (kind, who))])] or v[:1])
+                    for tile, v in tiles.items()))
                 n -= copies
             if grid and kind == "kill" and n == 1 and not reborn and _double(g, who, by_tile, keyof):
                 # o mesmo jogador matou duas vezes em seguida (as duas linhas no mesmo grupo): 2 telas mostram as
@@ -3352,6 +3355,35 @@ def _found_again(o: Line, earlier: list[Line]) -> bool:
 
 PUSHED_S = 0.5          # a linha subida nasce a até isto do último quadro da velha (``_pushed``)
 WHOLE_S = 4.0           # a linha vista por pelo menos isto viveu inteira (o feed segura cada uma por 5 s)
+FEED_LIFE_S = 5.0       # a vida de uma linha no feed (11 quadros)
+
+
+def _leftover(ln: Line, before: list[Line], tile_lines: list[Line]) -> bool:
+    """``ln`` é o resto da linha de uma kill já contada do mesmo jogador (``before``) na mesma tela, e não outra kill? A kill
+    nova entra embaixo, o rastreio segue com ela na faixa da velha, e a velha, apagando na fileira de cima, nasce de novo por
+    cima da nova: a tela mostrava duas linhas e o grupo da kill nova contava 2.
+
+    Ela nasce acima da fileira de baixo (a linha nova sempre entra embaixo), quando a velha já sumiu, a até REBORN_TRACK_S do
+    fim dela, contando os pedaços que a tela mostrou no meio (``tile_lines``: as linhas da tela sem rótulo ou com o mesmo
+    rótulo), e some junto com a velha: uma vida (FEED_LIFE_S) depois de ela nascer. O último quadro da velha pode ser o
+    primeiro da ``ln``: ali o rastreio da velha já leu a linha nova.
+
+    5F 8/20 Lair round 3: "Hotancold.100T -> Fenz.5F" (7573,5) e "Hotancold.100T -> JJP1PMFUL.5F" (7576,0); a do Fenz nasceu de
+    novo por cima da do JJP em 7575,5 na tela 9 e em 7576,5 na tela 4: 3 kills em vez de 2."""
+    if not ln.obs or ln.obs[0].pos < 1:
+        return False
+    for m in before:
+        if (m.tile != ln.tile or m is ln or m.birth >= ln.birth or _last_seen(m) > ln.birth
+                or _last_seen(ln) > m.birth + FEED_LIFE_S + 1 / FPS):
+            continue
+        end = _last_seen(m)
+        for o in sorted(tile_lines, key=lambda o: o.birth):
+            if (o is not ln and o is not m and o.obs and o.obs[0].pos >= 1 and end < o.birth <= end + REBORN_TRACK_S
+                    and _last_seen(o) <= ln.birth):
+                end = _last_seen(o)
+        if ln.birth - end <= REBORN_TRACK_S:
+            return True
+    return False
 
 
 def _together(lines_: list[Line]) -> int:
@@ -4901,10 +4933,7 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str, Line]], feed:
         if any((getattr(m, "net_all", None) or (0.0,) * (2 * len(NAMES)))[at] >= OTHER_ROLE
                and not (kind == "morte" and _older_kill(m, ln, who, rk)) for m in near):
             continue
-        if any(any(m.tile != ln.tile and m.obs and m.obs[0].pos == ln.obs[0].pos and abs(m.birth - ln.birth) <= LINE_GAP_S
-                   for m in e.lines)
-               and not any(m.tile == ln.tile and abs(m.birth - ln.birth) <= GROUP_GAP_S for m in e.lines)
-               for e in rk.events):
+        if any(_same_line(ln, e) for e in rk.events):
             continue
         if _unseen(ln, feed) or kind == "kill" and _friendly(ln, who, rk, near, owners):
             continue
@@ -4913,6 +4942,70 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str, Line]], feed:
             rk.kills[who] = rk.kills.get(who, 0) + 1
         else:
             rk.died.add(who)
+        put = True
+    return put
+
+
+def _same_line(ln: Line, e: FeedEvent) -> bool:
+    """O evento ``e`` é a mesma linha física de ``ln`` lida em outra tela (a mesma hora e a mesma fileira), sem linha na tela
+    dela: a tela de ``ln`` leu outro nome nela."""
+    return (any(m.tile != ln.tile and m.obs and m.obs[0].pos == ln.obs[0].pos and abs(m.birth - ln.birth) <= LINE_GAP_S
+                for m in e.lines)
+            and not any(m.tile == ln.tile and abs(m.birth - ln.birth) <= GROUP_GAP_S for m in e.lines))
+
+
+# (0.17.53) ``_trade_kills``: os dois se mataram. As telas mostram juntas, uma em cima da outra, a linha da kill e a da morte
+# de quem matou: TRADE_TILES telas ou mais, a rede com SOLO_NET em quem matou numa delas e OTHER_NET nas outras, e a vítima
+# do adversário (SOLO_OTHER)
+TRADE_TILES = 2
+
+
+def _trade_kills(rk: RoundKills, feed: list[Line], start: float, apart: tuple[list[float], list[Line]],
+                 owners: dict[int, str] | None = None, opener: FeedEvent | None = None,
+                 friendly: list[FeedEvent] | tuple = ()) -> bool:
+    """Põe no round a kill de quem morreu na troca de tiros: "A -> B" e, logo embaixo, "B -> A". As duas linhas entram quase
+    juntas, a da kill já apaga quando as telas a acham, e o nome dela ficava sem confirmação: a mesma linha nasce em horas e
+    fileiras diferentes em cada tela (``_net_alone``) e as outras telas leem, na mesma hora, o mesmo nome morrendo
+    (``_net_solo``). Só contava a morte.
+
+    A prova é a tela mostrar as duas linhas ao mesmo tempo, a da kill em cima da linha da morte contada: ele matou antes de
+    morrer. TRADE_TILES telas ou mais a mostram assim, com a rede (``Line.net_all``) vendo quem matou e uma vítima de fora. Não
+    conta com outra kill dele a até REBORN_S (pode ser a linha dela, ainda no feed), com a linha já contada em outro evento,
+    nesta tela ou em outra (``_same_line``), no fogo amigo (``_friendly``, ``_same_team``) nem passando das 5 do round.
+
+    Outlast 6/4 Kafe round 5: a kill do Hotancold em cima da linha da morte dele nas 4 telas; no round perdido só a morte
+    contava."""
+    put, size = False, len(NAMES)
+    used = {id(x) for e in rk.events for x in e.lines}
+    deaths = [e for e in rk.events if e.kind == "morte" and e.lines]
+    for d in deaths:
+        w = NAMES.index(d.who)
+        if sum(rk.kills.values()) >= ROUND_KILLS or any(
+                e.kind == "kill" and e.who == d.who and abs(e.t - d.t) <= REBORN_S
+                for e in (*rk.events, *friendly, *((opener,) if opener is not None else ()))):
+            continue
+        found: dict[int, Line] = {}
+        for o in d.lines:
+            rows = {x.t: x.pos for x in o.obs}
+            for ln in feed:
+                p = getattr(ln, "net_all", None)
+                if (ln.tile != o.tile or p is None or id(ln) in used or ln.seen < SOLO_SEEN or ln.birth < start
+                        or p[w] < OTHER_NET or 1 - sum(p[size:2 * size]) < SOLO_OTHER):
+                    continue
+                both = [x.pos > rows[x.t] for x in ln.obs if x.t in rows]
+                if both and all(both) and (o.tile not in found or p[w] > found[o.tile].net_all[w]):
+                    found[o.tile] = ln
+        if len(found) < TRADE_TILES or max(ln.net_all[w] for ln in found.values()) < SOLO_NET:
+            continue
+        lines_ = sorted(found.values(), key=lambda ln: ln.birth)
+        fe = FeedEvent(lines_[0].birth, "kill", d.who, 1, len(lines_),
+                       {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in lines_}, solo=True, lines=tuple(lines_))
+        if _same_team(fe, apart) or any(_same_line(ln, e) for ln in lines_ for e in rk.events) or any(
+                _friendly(ln, d.who, rk, [m for m in feed if m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S],
+                          owners or {}) for ln in lines_):
+            continue
+        rk.events.append(fe)
+        rk.kills[d.who] = rk.kills.get(d.who, 0) + 1
         put = True
     return put
 
@@ -5399,6 +5492,11 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         if solo and _net_solo(ev, rk, [x for x in solo if start <= x[3].birth <= ev.t_start + EDGE_S], feed,
                               owners, opener, friendly):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+        if not single and any(e.kind == "morte" for e in rk.events):
+            if apart_index is None:
+                apart_index = _apart_index(feed)
+            if _trade_kills(rk, feed, start, apart_index, owners, opener, friendly):
+                rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if banner is not None and _needs_last_kill(ev, rk):
             # a última kill do round ganho por eliminação: a linha nova logo depois do banner (R4, LATE_NEW_S) ou,
             # sem ela, a linha do banner pelo voto com fundo (ÚLTIMA-F); nenhuma das duas é o primeiro duelo
