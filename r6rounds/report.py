@@ -723,24 +723,26 @@ def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
     if table is None:
         return rows
     kinds = {name: kind for kind, name in CLOCK_EVENTS.items()}
-    blocks: dict[tuple, list] = {}      # (mapa, round) -> os momentos de cada vez que ele aparece (o mapa jogado duas vezes)
-    last = None
+    found: dict[tuple[str, str], list[Moment]] = {}
     for raw in table[1:]:
-        cells = [c.strip() for c in raw] + [""] * (len(header) - len(raw))
-        row = ClockRow(*cells[:len(header)])
-        if row.event not in kinds:
-            continue
-        key = (row.map, row.round)
-        if key != last:
-            blocks.setdefault(key, []).append([])
-            last = key
-        at = re.search(r"[?&]t=(\d+)s", row.link)
-        blocks[key][-1].append(Moment(row.who, kinds[row.event], row.clock,
-                                      int(at.group(1)) + LINK_BEFORE_S if at else None, row.link))
+        row = ClockRow(*([c.strip() for c in raw] + [""] * len(header))[:len(header)])
+        if row.event in kinds:
+            at = re.search(r"[?&]t=(\d+)s", row.link)
+            found.setdefault((row.map, row.round), []).append(
+                Moment(row.who, kinds[row.event], row.clock, int(at.group(1)) + LINK_BEFORE_S if at else None, row.link))
     out = []
-    for row in rows:
-        found = blocks.get((row.map, str(row.round))) if row.kills else None
-        out.append(row._replace(moments=tuple(found.pop(0))) if found else row)
+    for i, row in enumerate(rows):
+        key = (row.map, str(row.round))
+        mine = found.get(key, []) if row.kills else []
+        if any((r.map, str(r.round)) == key and r.kills for r in rows[i + 1:]):
+            # o mapa jogado duas vezes no vídeo: cada round fica com os seus, na ordem (um por kill e por morte, e o plant)
+            n = sum(k for k in row.kills[::2] if isinstance(k, int)) + sum(d == "TRUE" for d in row.kills[1::2])
+            end = 0
+            while end < len(mine) and (n > 0 or mine[end].kind == PLANT):
+                n -= mine[end].kind != PLANT
+                end += 1
+            mine, found[key] = mine[:end], mine[end:]
+        out.append(row._replace(moments=tuple(mine)) if mine else row)
     return out
 
 

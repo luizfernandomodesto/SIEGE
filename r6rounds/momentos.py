@@ -37,6 +37,8 @@ AGREE_S = 1.0                # as telas que concordam na hora (a passada do feed
 LINK_BEFORE_S = 5.0          # o link abre o vídeo um pouco antes
 CLOCK_BACK_S = 3.0           # o relógio lido tanto tempo depois do "plant": não era o plant
 PLANT_MAX_S = 50.0           # o desativador leva 45 s: depois disso o round já acabou
+WHOLE_LIFE = (10, 12)        # uma linha fica 5,5 s no feed (11 quadros da passada): vista isso tudo, foi vista desde o começo
+ARRIVED_S = 0.75             # a tela que só passou a mostrar o feed tão pouco antes da linha: ela já podia estar lá
 
 
 class Moment(NamedTuple):
@@ -127,16 +129,25 @@ class _Clocks:
     def __init__(self, kills: dict):
         self.spans = kills.get("relogio") or []
         self.plants = kills.get("objetivo") or []
-        self.born: dict[int, list[tuple[float, int, int]]] = {}       # tela -> (nascimento, posição, vezes vista)
+        self.born: dict[int, list[tuple[float, int]]] = {}       # tela -> as linhas do feed nela (quando e em que fileira nasceram)
         for ln in kills.get("linhas") or []:
             if ln["obs"]:
-                self.born.setdefault(ln["tela"], []).append((ln["t"], ln["obs"][0][1], ln["n"]))
+                self.born.setdefault(ln["tela"], []).append((ln["t"], ln["obs"][0][1]))
+        self.shown: dict[int, list[float]] = {}                  # tela -> quando ela passou a mostrar o feed
+        for tile, start, _ in kills.get("presenca") or []:
+            self.shown.setdefault(int(tile), []).append(float(start))
 
-    def entered(self, tile: int, t: float, pos: int) -> bool:
-        """A linha achada em ``t`` na fileira ``pos`` (0 = a de baixo) entrou no feed nessa hora? A linha nova entra embaixo;
-        mais acima, só se as fileiras de baixo entraram junto com ela (duas kills no mesmo quadro)."""
-        near = {p for b, p, _ in self.born.get(tile, ()) if abs(b - t) <= DOUBLE_GAP_S}
-        return all(p in near for p in range(pos))
+    def entered(self, tile: int, t: float, pos: int, seen: int = 0) -> bool:
+        """A linha achada em ``t`` na fileira ``pos`` (0 = a de baixo), vista ``seen`` vezes, entrou no feed nessa hora? Sim, se
+        ela durou a vida inteira; ou se entrou embaixo (mais acima, só com as fileiras de baixo entrando junto: duas kills no
+        mesmo quadro) numa tela que já mostrava o feed.
+
+        Medido em 8 lives de treino (22 a 23/12, 4.150 linhas contra a hora das outras telas): das que passam aqui, 99,5%
+        estão a até 1 s da hora certa."""
+        if WHOLE_LIFE[0] <= seen <= WHOLE_LIFE[1]:
+            return True
+        near = {p for b, p in self.born.get(tile, ()) if abs(b - t) <= DOUBLE_GAP_S}
+        return all(p in near for p in range(pos)) and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ()))
 
     def end(self, tile: int, t: float, plant: float | None) -> float | None:
         """O segundo do vídeo em que o relógio da ação da ``tile`` chegaria a 0:00, na reta que vale em ``t``; None sem
@@ -157,19 +168,22 @@ class _Clocks:
 
 def _hits(fe, clocks: _Clocks) -> list[list[tuple[int, float, bool]]]:
     """Onde e quando a linha de cada kill do evento (``FeedEvent.count``) entrou: [(tela, hora, se a hora é a de quando ela
-    entrou mesmo)]."""
+    entrou mesmo)]. Vazio para a kill que veio só da conta do round (``killfeed.close_counts``)."""
+    if not (fe.spliced or fe.lines or fe.order) and fe.tiles:
+        # quem saiu do jogo (``killfeed.apply_left``): a mensagem dá a hora, sem dizer a tela
+        return [[(tile, fe.t, False) for tile in sorted({s[relogio.TILE] for s in clocks.spans})]]
     if fe.spliced:
         # a segunda metade de uma linha longa: entrou uma vida antes de a linha sumir (estimado)
         return [[(ln.tile, ln.birth + ln.seen / FPS - FEED_LIFE_S, False) for ln in fe.spliced]]
-    tiles: dict[int, list[tuple[float, int]]] = {}
+    tiles: dict[int, list[tuple[float, int, int]]] = {}
     for ln in fe.lines:
         if ln.obs:
-            tiles.setdefault(ln.tile, []).append((ln.birth, ln.obs[0].pos))
+            tiles.setdefault(ln.tile, []).append((ln.birth, ln.obs[0].pos, ln.seen))
     for tile, (t, minus) in fe.order.items():
-        tiles.setdefault(tile, [(t, -minus)])
+        tiles.setdefault(tile, [(t, -minus, 0)])
     out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
     for tile, found in tiles.items():
-        found = [(t, pos, clocks.entered(tile, t, pos)) for t, pos in sorted(found, key=lambda x: (x[0], -x[1]))]
+        found = [(t, pos, clocks.entered(tile, t, pos, n)) for t, pos, n in sorted(found, key=lambda x: (x[0], -x[1]))]
         if len(found) > len(out):                # (a linha perdida e achada de novo na mesma tela)
             found = [x for x in found if x[2]] or found
         if len(found) >= len(out) or len(out) == 1:
@@ -226,7 +240,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
             mine += [e for e in rk.order_only if e.kind == "kill" and e.who == w][:1]
         for e in mine:
             for hits in _hits(e, clocks):
-                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t))
+                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None))
         if w not in rk.died:
             continue
         # a morte: a linha dela (a que mais telas viram) ou, sem ela, os ícones da barra de cima apagando
@@ -274,10 +288,11 @@ def _plant(clocks: _Clocks, ev, rk, lo: float, hi: float) -> tuple[str, str, flo
         shown = [s for s in near if str(s[relogio.TILE]) in rec["telas"]] or near
         if not shown:
             return who, DOUBT, None, t
-        # a tela mais adiantada foi a 1ª com o retângulo, até meio segundo depois do plant
+        # a tela mais adiantada foi a 1ª com o retângulo, até meio segundo depois do plant, e o relógio lido por último foi
+        # antes dele: o meio dos dois
         left = min(s[relogio.END] for s in shown) - t
         if any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in action):
             continue
-        left = max(left, min([left + 1 / FPS] + [s[relogio.END] - s[relogio.T1] for s in shown]))
+        left = (left + max(left, min([left + 1 / FPS] + [s[relogio.END] - s[relogio.T1] for s in shown]))) / 2
         return who, relogio.text(left) if 0 <= left <= relogio.ACTION_S else DOUBT, left, t
     return (who, DOUBT, None, None) if mine or kind == DEFUSE else None
