@@ -774,6 +774,9 @@ class Line:
     # vítima de nome curto deixa o molde da vítima casar em cima do nome de quem matou, e o lado sai 0 sem a linha
     # ser do mesmo time (Tryout 5/7 Fortress round 1, "Spiritz.100T -> PD.5F"). None sem recorte assim
     side_apart: float | None = field(default=None, repr=False, compare=False)
+    # a tela da linha herdou a régua no fim da passada (``KillFeedSearch._inherit``): a tela do mesmo jogador que deu a
+    # régua (-1: a régua é a de dois jogadores, e não se sabe qual). None nas telas que se mediram (``you_owners``)
+    lent: int | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -842,6 +845,7 @@ class _TileFeed:
         self.borrow_last: tuple | None = None
         self.borrowed: list | None = None
         self.inherited: list | None = None      # régua herdada no fim da passada (``KillFeedSearch._inherit``)
+        self.repeats: list[list] = []           # ... e as linhas dela que saíram ([hora, quadros], ``regua.repeated``)
         self.loose_lines: list[list] = []       # [t, y, x] das linhas achadas enquanto não havia régua (``LOOSE_*``)
 
     def follow(self, rect, t: float = 0.0) -> None:
@@ -1220,6 +1224,8 @@ class _TileFeed:
             out["regua_de"] = self.borrowed
         if self.inherited is not None:
             out["regua_herdada"] = self.inherited
+            if self.repeats:
+                out["linhas_repetidas"] = self.repeats
         return out
 
 
@@ -1722,12 +1728,27 @@ class KillFeedSearch:
             # (a linha de cima tem de caber na região lida: na caixa 30 px fora do lugar ela não cabe)
             if first is None or r.yb - 3 * profiles()[r.profile].pitch - 7 < first[3]:
                 continue
-            feed.inherited = [r.source, r.xr, round(float(r.yb), 2), r.why, r.hits, r.seen]
+            feed.inherited = [r.source, r.xr, round(float(r.yb), 2), r.why, r.hits, r.seen, max(1, len(r.profiles))]
             profile = feed._fit_profile(r.xr, r.yb)
             if len(r.profiles) < 2 or profile not in r.profiles:
                 feed.fit, profile = None, r.profile
             feed.start(r.xr, r.yb, profile)
         self.inherit_s = time.time() - t0
+
+    def _drop_repeated(self) -> None:
+        """Tira das telas de régua herdada as linhas que estavam no ar na troca de grade (``regua.repeated``)."""
+        lent = {f.index for f in self.feeds if f.inherited is not None}
+        if not lent:
+            return
+        from . import regua
+
+        shown = [regua.Shown(ln.tile, ln.birth, _last_seen(ln), ln.obs[0].pos if ln.obs else 0) for ln in self.lines]
+        out = regua.repeated(shown, self.presence.to_list(), lent)
+        for k in sorted(out):
+            ln = self.lines[k]
+            self.feeds[ln.tile].repeats.append([round(float(ln.birth), 2), int(ln.seen)])
+        # (no lugar: as telas guardam esta mesma lista)
+        self.lines[:] = [ln for k, ln in enumerate(self.lines) if k not in out]
 
     def _single(self) -> bool:
         """Live de uma tela só, pelo que já foi lido (``single_screen``, sem montar o resumo das telas)."""
@@ -1888,6 +1909,7 @@ class KillFeedSearch:
             self.seconds += time.time() - t0
             self.video_s += done
         self.lines.sort(key=lambda ln: (ln.birth, ln.tile))
+        self._drop_repeated()
         return self.lines
 
 
@@ -1899,9 +1921,15 @@ def _quantile(vals: list[float]) -> float:
 
 def you_owners(lines_: list[Line]) -> dict[int, str]:
     """Tela -> jogador que aparece como 'YOU' nela: o nome que quase não aparece
-    nessa tela, mas aparece bastante nas outras (por eliminação)."""
+    nessa tela, mas aparece bastante nas outras (por eliminação). A tela que herdou a régua (``Line.lent``) não entra
+    na conta, porque tem poucas linhas e os nomes que faltam nela não dizem nada: no TL 11/3 as telas de uma grade de
+    16 s tiravam o dono da tela do Kason, e as kills dele sumiam da live toda. O dono dela é o da tela que deu a régua."""
     count: dict[int, dict[str, int]] = {}
+    lent: dict[int, int] = {}
     for ln in lines_:
+        if ln.lent is not None:
+            lent[ln.tile] = ln.lent
+            continue
         c = count.setdefault(ln.tile, dict.fromkeys(NAMES, 0))
         for i, w in enumerate(NAMES):
             if any((o.names[i][0] >= FULL_MIN and o.names[i][1]) or (o.names[i][2] >= FULL_MIN and o.names[i][3])
@@ -1918,7 +1946,9 @@ def you_owners(lines_: list[Line]) -> dict[int, str]:
     taken = {}
     for tile, w in owners.items():
         taken.setdefault(w, []).append(tile)
-    return {tile: w for tile, w in owners.items() if len(taken[w]) == 1}
+    out = {tile: w for tile, w in owners.items() if len(taken[w]) == 1}
+    out.update({tile: out[source] for tile, source in lent.items() if source in out})
+    return out
 
 
 def _scores(ln: Line, you: str | None) -> list[list[tuple]]:
@@ -7299,7 +7329,11 @@ def line_crops(search: KillFeedSearch) -> dict | None:
 
 
 def from_readings(data: dict) -> list[Line]:
-    return [Line.from_dict(d) for d in data.get("linhas", [])]
+    out = [Line.from_dict(d) for d in data.get("linhas", [])]
+    lent = {int(t["tela"]): int(h[0]) if h[6:7] == [1] else -1 for t in data.get("telas") or () if (h := t.get("regua_herdada"))}
+    for ln in out:
+        ln.lent = lent.get(ln.tile)
+    return out
 
 
 def cap_kills(maps) -> None:

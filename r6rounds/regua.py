@@ -19,7 +19,10 @@ caiu só abre um buraco. São todas as correspondências que mantêm a ordem, me
 - as poucas linhas achadas na tela caem na régua de outra tela (``read_lines``).
 
 A tela só ganha a régua se todas as correspondências que sobram dão a mesma régua; senão fica sem, como antes. A tela que
-se mediu sozinha nunca troca de régua."""
+se mediu sozinha nunca troca de régua.
+
+A linha que estava no ar na hora da troca aparece nas duas grades, e a kill contaria duas vezes: a da tela herdada sai
+(``repeated``), e vale a da tela que se mediu sozinha."""
 
 from __future__ import annotations
 
@@ -44,9 +47,12 @@ LINE_ICON = 1.17               # ... ou a borda antes do ícone de operador (tan
 LINE_MIN = 3                   # linhas (com a que ficou parada contando até LINE_CAP) para elas provarem a régua ...
 LINE_CAP = 12
 LINE_LEAD = 2.0                # ... e pelo menos o dobro das que caem em outra
-LINE_SHARE = 0.5               # ... e metade das que acabam na direita da tela
-LINE_AGAINST = 6               # com tantas linhas na direita da tela e menos de um quarto na régua dada, ela não vale
+LINE_SHARE = 0.6               # ... e esta parte das que acabam na direita da tela
+LINE_AGAINST = 3               # com tantas linhas na direita da tela e menos de um quarto na régua dada, ela não vale
 LINE_AGAINST_SHARE = 0.25
+EDGE_S = 1.0                   # a linha achada até isto depois de a tela aparecer, ou vista até isto antes de ela sumir ...
+LIFE_S = 8.0                   # ... é a mesma das outras telas, se as duas pontas cabem na vida de uma linha (com folga) ...
+JOIN_S = 1.5                   # a linha nascida a até isto noutra tela é a mesma kill para o consenso (``killfeed.GROUP_GAP_S``)
 
 
 @dataclass
@@ -321,3 +327,65 @@ def _allowed(tile: Tile, main: tuple[int, ...], spans, by: dict[int, Tile]) -> s
         if told is not None:
             ok &= {j for j, r in rulers.items() if any(same(r, q) for q in told)}
     return ok
+
+
+# ---- a linha que estava no ar na troca de grade
+
+@dataclass
+class Shown:
+    """Uma linha lida: a tela, quando nasceu, quando foi vista por último, e a fileira (0: a de baixo) em que nasceu."""
+    tile: int
+    birth: float
+    end: float
+    pos: int = 0
+
+
+def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int]:
+    """As linhas (índices) das telas de régua herdada que são de antes ou de depois da troca de grade:
+
+    - a tela herdada aparece com linhas que já estavam no ar na grade que sumiu (a mais velha é a de cima): saem;
+    - ela some com linhas no ar, e a tela que se mediu sozinha aparece com elas: saem as da herdada, e a kill fica como
+      era lida antes, na tela que volta;
+    - ela aparece depois das outras da mesma grade, com uma linha que elas já mostravam: sai se nasceu mais de JOIN_S
+      depois. Menos que isso o consenso das telas já junta as duas numa kill só, e ela é mais uma prova (SR 8/31 Bank
+      round 4, a morte do GMZ: numa tela aos 771,5 s, e na outra aos 772,0, quando ela aparece)."""
+    spans: dict[int, list[tuple[float, float]]] = {}
+    for i, a, b in presence or ():
+        spans.setdefault(int(i), []).append((float(a), float(b)))
+    of: dict[int, list[int]] = {}
+    for k, ln in enumerate(shown):
+        of.setdefault(ln.tile, []).append(k)
+    born = [ln.birth for ln in shown]           # (na grade que troca duas vezes seguidas, a hora da 1ª tela)
+    out: set[int] = set()
+
+    def pairs(old: list[int], new: list[int]) -> list[tuple[int, int]]:
+        """As linhas de ``new`` que continuam as de ``old``, da mais velha para a mais nova: as duas cabem numa vida."""
+        got, rest = [], sorted(new, key=lambda k: (-shown[k].pos, shown[k].birth))
+        for o in sorted(old, key=lambda k: born[k]):
+            if rest and shown[rest[0]].end - born[o] <= LIFE_S:
+                got.append((o, rest.pop(0)))
+        return got
+
+    for a, i, b in sorted((a, i, b) for i in inherited if i in of for a, b in spans.get(i, ())):
+        here = [k for k in of[i] if a - 0.01 <= shown[k].birth <= b + 0.01]
+        first = [k for k in here if shown[k].birth <= a + EDGE_S]
+        for still in (False, True):             # a grade que sumiu, e as telas que continuam na tela
+            best: list[tuple[int, int]] = []
+            for j, parts in spans.items():
+                before = max(((lo, hi) for lo, hi in parts if lo < a), default=None)
+                if j != i and before is not None and (before[1] > a + EDGE_S) == still:
+                    aired = [k for k in of.get(j, ()) if shown[k].birth < a - 0.01 and shown[k].end >= min(before[1], a) - EDGE_S]
+                    best = max(best, pairs(aired, [k for k in first if k not in out]), key=len)
+            for o, k in best:
+                born[k] = min(born[k], born[o])
+                if not still or shown[k].birth - born[k] > JOIN_S:
+                    out.add(k)
+        last = [k for k in here if k not in out and shown[k].end >= b - EDGE_S]
+        best = []
+        for j, parts in spans.items():
+            for lo, _ in parts if j not in inherited else ():
+                if b < lo <= b + LIFE_S and not any(x < lo - 0.01 and y >= b for x, y in parts):
+                    back = [k for k in of.get(j, ()) if lo - 0.01 <= shown[k].birth <= lo + EDGE_S]
+                    best = max(best, pairs(last, back), key=len)
+        out |= {o for o, _ in best}
+    return out

@@ -423,7 +423,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    do mesmo jogador, medida em outra tela da live, e os quadros dela, já guardados, são lidos. Quem é o
    jogador sai da ordem das telas na grade (a mesma nas duas), do nick do card na escolha de operador e
    das poucas linhas vistas na própria tela; se sobra mais de um jogador possível, ela continua sem
-   leitura, e a que se mediu sozinha nunca troca de medida. A "tela cheia" que aparecia por 5 a 10 s na
+   leitura, e a que se mediu sozinha nunca troca de medida. A linha que estava no feed na hora da troca
+   aparece nas duas grades: vale a da tela que se mediu, para a kill não contar duas vezes
+   ("linhas_repetidas"). A "tela cheia" que aparecia por 5 a 10 s na
    troca de grade, sem existir, também acabou. As linhas vistas nas telas que ficaram sem medida vão para
    o `leituras.json.gz` ("linhas_sem_regua"), e o aviso do round diz **"a live mostrava outra coisa"**
    (navegador, menu, vídeo assistido) quando o quadro inteiro ficou sem o jogo, em vez de "o feed ficou

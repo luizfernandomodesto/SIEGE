@@ -142,8 +142,9 @@ class _Grid:
         return [Tile(i, *r) for i, r in enumerate(rects)]
 
 
-def _passed(monkeypatch, main_s=80, small_s=20):
-    """A passada: ``main_s`` segundos na grade medida, ``small_s`` na de outro tamanho (uma linha nela), e a volta."""
+def _passed(monkeypatch, main_s=80, small_s=20, carried=0):
+    """A passada: ``main_s`` segundos na grade medida, ``small_s`` na de outro tamanho (uma linha nela), e a volta.
+    ``carried``: por quantos quadros a linha que estava no ar na troca continua na grade de outro tamanho."""
     from r6rounds import video
 
     big = list(FEEDS)
@@ -153,7 +154,7 @@ def _passed(monkeypatch, main_s=80, small_s=20):
 
     def line(n):
         if grid(n) is SMALL:
-            return 10 <= n - 2 * main_s < 20
+            return 10 <= n - 2 * main_s < 20 or n - 2 * main_s < carried
         return n % 24 < 14
 
     drawn = {}
@@ -180,13 +181,87 @@ def test_the_tile_that_was_never_measured_is_read_with_the_ruler_of_the_same_pla
     search = _passed(monkeypatch)
     new = [f for f in search.feeds if f.rect[2] == 504]
     assert len(search.feeds) == 10 and len(new) == 5
-    assert [(f.inherited[0], f.geo[0]) for f in new] == [(i, search.feeds[i].geo[0]) for i in range(5)]
+    assert [(f.inherited[0], f.inherited[6], f.geo[0]) for f in new] == [(i, 1, search.feeds[i].geo[0]) for i in range(5)]
     assert all(f.info()["regua_herdada"] == f.inherited and f.info().get("regua_de") is None for f in new)
     born = {ln.tile: ln.birth for ln in search.lines if ln.tile >= 5}
     assert born == {f.index: 85.0 for f in new}
     # as medidas continuam com a régua delas, sem nada escrito
     assert all("regua_herdada" not in f.info() for f in search.feeds[:5])
     assert KF.to_readings(search).get("linhas_sem_regua") is None
+
+
+def test_the_line_on_the_air_when_the_grid_changes_is_not_a_second_kill(monkeypatch):
+    """A linha nasce aos 72 s na grade medida, a grade troca aos 77 s, e ela ainda passa 2 s na nova: a kill é uma só."""
+    search = _passed(monkeypatch, main_s=77, small_s=26, carried=4)
+    main = [ln for ln in search.lines if ln.tile < 5 and ln.birth == 72.0]
+    assert len(main) == 5 and all(KF._last_seen(ln) == 76.5 for ln in main)
+    assert {ln.birth for ln in search.lines if ln.tile >= 5} == {82.0}          # (só a que nasceu nela)
+    assert all(f.info()["linhas_repetidas"] == [[77.0, 4]] for f in search.feeds[5:])
+
+
+def test_the_lines_of_the_change_of_grid_pair_up_by_age_and_life():
+    """``repeated``: a velha que já estava no ar sai da tela herdada, e a kill que entrou no meio da troca fica."""
+    grid = [[0, 0.0, 99.5], [5, 100.0, 140.0], [0, 140.5, 300.0]]
+
+    def out(*lines, presence=grid, lent=(5,)):
+        return R.repeated([R.Shown(*ln) for ln in lines], presence, set(lent))
+
+    # nascida 3 s antes da troca, e vista mais 2 s na tela nova
+    assert out((0, 97.0, 99.5, 0), (5, 100.0, 102.0, 0)) == {1}
+    # a que dura uma vida inteira depois da troca é outra kill: a velha não chega lá
+    assert out((0, 97.0, 99.5, 0), (5, 100.0, 105.5, 0)) == set()
+    # as duas no ar: sai a de cima, que é a velha
+    assert out((0, 97.0, 99.5, 0), (5, 100.0, 102.0, 1), (5, 100.0, 105.5, 0)) == {1}
+    # a velha que já tinha sumido antes da troca não leva nenhuma
+    assert out((0, 92.0, 97.0, 0), (5, 100.0, 102.0, 0)) == set()
+    # a que sumiu com a tela herdada volta na medida: vale a da medida
+    assert out((5, 136.0, 140.0, 0), (0, 140.5, 142.0, 0)) == {0}
+    # a tela que continua ao lado: a que nasceu nela até JOIN_S antes é mais uma prova da mesma kill; a mais velha, repetida
+    beside = [[0, 0.0, 90.0], [4, 91.0, 140.0], [5, 100.0, 140.0]]
+    assert out((4, 99.0, 104.0, 0), (5, 100.0, 104.0, 0), presence=beside) == set()
+    assert out((4, 97.0, 102.0, 0), (5, 100.0, 102.0, 0), presence=beside) == {1}
+    # sem tela herdada, nada sai
+    assert out((0, 97.0, 99.5, 0), (5, 100.0, 102.0, 0), lent=()) == set()
+
+
+def test_the_new_kill_seen_first_on_one_tile_of_the_new_grid_stays():
+    """SR 8/31 Bank round 4: a morte do GMZ nasce aos 771,5 s numa tela da grade nova e aos 772,0, quando ela aparece, na
+    outra. As duas são da mesma kill, e a leitura dela só sai com as duas."""
+    shown = [R.Shown(5, 771.5, 776.5, 0), R.Shown(9, 772.0, 776.5, 0)]
+    assert R.repeated(shown, [[0, 400.0, 770.5], [5, 771.0, 828.0], [9, 772.0, 813.0]], {5, 9}) == set()
+
+
+def test_a_grid_that_changes_twice_in_a_row_still_knows_the_old_line():
+    """A linha nascida na grade medida passa por duas grades de outro tamanho: a hora dela é a da primeira."""
+    shown = [R.Shown(0, 97.0, 99.5, 0), R.Shown(5, 100.0, 101.0, 0), R.Shown(6, 101.5, 103.0, 0)]
+    assert R.repeated(shown, [[0, 0.0, 99.5], [5, 100.0, 101.0], [6, 101.5, 140.0]], {5, 6}) == {1, 2}
+
+
+def _line(tile, t, who):
+    """Uma linha da tela em que ``who`` matou alguém (a nota de cada nome: a dele cheia, as outras fracas)."""
+    names = [(0.2, False, 0.9 if w == who else 0.2, w == who) for w in KF.NAMES]
+    return KF.Line(tile, t, 8, [KF.Obs(t + k / 2, 0, list(names), (0.2, False, 0.2, False)) for k in range(4)])
+
+
+def test_the_tiles_with_an_inherited_ruler_do_not_hide_who_owns_the_others():
+    """TL 11/3: as telas de uma grade de 16 s, com 2 ou 3 linhas cada, entravam na conta de quem é o dono de cada tela, e a
+    do Kason ficava sem dono: as kills dele, escritas "YOU" nela, sumiam da live toda. O dono delas é o da tela que deu a
+    régua."""
+    # cada um dos 5 matou 12 vezes, e na tela dele aparece "YOU"
+    lines = [_line(tile, 10.0 * k + i, who) for k in range(12) for i, who in enumerate(KF.NAMES) for tile in range(5) if tile != i]
+    owners = {i: who for i, who in enumerate(KF.NAMES)}
+    assert KF.you_owners(lines) == owners
+    # as 5 telas herdadas de uma grade curta, com 2 linhas
+    short = [_line(5 + tile, 700.0 + k, KF.NAMES[0]) for tile in range(5) for k in range(2)]
+    assert KF.you_owners(lines + short) != {**owners, **{5 + i: who for i, who in owners.items()}}
+    tiles = [{"tela": i, "retangulo": [0, 0, 626, 352], "perfil": i} for i in range(5)] + [
+        {"tela": 5 + i, "retangulo": [0, 0, 504, 284], "perfil": i, "regua_herdada": [i, 540, 112.75, "ordem", 0, 0, 1]}
+        for i in range(5)]
+    data = {"telas": tiles, "linhas": [ln.to_dict() for ln in lines + short]}
+    assert KF.you_owners(KF.from_readings(data)) == {**owners, **{5 + i: who for i, who in owners.items()}}
+    # a régua que pode ser de dois jogadores não diz de quem é a tela
+    tiles[7]["regua_herdada"][6] = 2
+    assert KF.you_owners(KF.from_readings(data)) == {**owners, **{5 + i: who for i, who in owners.items() if i != 2}}
 
 
 def test_the_lines_of_a_tile_left_without_a_ruler_are_written(monkeypatch):
@@ -270,6 +345,6 @@ def test_a_tile_with_an_inherited_ruler_does_not_close_the_unread_stretch(monkey
            RoundEvent(t_start=200.0, t_end=203.0, round_no=2, result="W", how="", confidence=1.0, cause="kills")]
     evs[1].kills = KF.RoundKills()
     tiles = [{"tela": 0, "retangulo": [10, 180, 626, 352], "perfil": 0},
-             {"tela": 1, "retangulo": [118, 66, 836, 468], "perfil": 0, "regua_herdada": [0, 540, 112.75, "ordem", 0, 0]}]
+             {"tela": 1, "retangulo": [118, 66, 836, 468], "perfil": 0, "regua_herdada": [0, 540, 112.75, "ordem", 0, 0, 1]}]
     KF.close_counts([MatchMap(1, evs, name="Mapa")], _kills([[0, 0.0, 300.0]], BARS, tiles))
     assert seen["tiles"] == {0}
