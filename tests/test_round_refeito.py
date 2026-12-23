@@ -326,6 +326,52 @@ def test_the_link_of_the_round_played_again_does_not_need_the_kills(tmp_path):
     assert rows[8].link == LINK.format(2080) and rows[8].result == WIN
 
 
+def _copy_kill(kills: dict, src: float, tiles, at: float, who: str | None = None) -> None:
+    """Copia as linhas da kill nascida em ``src`` nas telas ``tiles`` para o segundo ``at``. ``who``: com o nome trocado pelo dele."""
+    alt, names = kills["segunda_leitura"], KF.NAMES
+    lines_ = [(str(i), x) for i, x in enumerate(kills["linhas"]) if x["t"] == src and x["tela"] in tiles]
+    for i, line in [(i, x) for i, x in lines_ if i in alt["rede_media"]]:
+        old = max(range(len(names)), key=alt["rede_media"][i].__getitem__)
+        order = list(range(len(names)))
+        if who is not None:
+            order[old], order[names.index(who)] = names.index(who), old
+
+        def moved(obs):
+            return [[o[0] + at - src, o[1], *(v for n in order for v in o[2 + 4 * n:6 + 4 * n]), *o[2 + 4 * len(names):]] for o in obs]
+
+        def net(vals):
+            return [vals[n] for n in order] + [vals[n + len(names)] for n in order]
+
+        new = len(kills["linhas"])
+        kills["linhas"].append({**line, "t": at, "obs": moved(line["obs"])})
+        alt["linhas"][str(new)] = moved(alt["linhas"][i])
+        alt["linhas_rede"].append(new)
+        alt["rede_media"][str(new)], alt["rede_todas"][str(new)] = net(alt["rede_media"][i]), net(alt["rede_todas"][i])
+
+
+def test_the_round_after_the_one_played_again_is_read_with_one_more_screen_on_the_grid():
+    # O round 10 dessa live, com a resposta do analista: Hotancold, Kason, Spiritz, GMZ e Atom mataram um cada, nessa ordem, e
+    # ninguém nosso morreu. Nas últimas kills entrou uma tela a mais: as 4 telas de até 2330 s são 5, de outro tamanho, em
+    # 2501,5 s. A leitura gravada não tem esse trecho (a passada do feed o pulava): as linhas são de outras kills da live.
+    data = _data("dz_acad_7_13_chalet", kills=True)
+    kills = data["kills"]
+    big, small = (0, 11, 12), (6, 7, 8, 9, 10)
+    _copy_kill(kills, 2321.5, big, 2440.0)
+    _copy_kill(kills, 2602.5, small, 2470.0)
+    _copy_kill(kills, 2636.5, small, 2478.0)
+    _copy_kill(kills, 2672.0, small, 2484.0, "GMZ")
+    _copy_kill(kills, 2672.0, small, 2491.0)
+    kills["presenca"] += [[t, 2330.5, 2465.0] for t in big] + [[t, 2466.0, 2501.0] for t in small]
+    before, match = _chalet(), _one_map(data)
+    rk = match.rounds[9].kills
+    assert rk.kills == dict.fromkeys(KF.NAMES, 1) and not rk.died and rk.opening == ("Hotancold", "OPK")
+    assert [(e.t, e.who) for e in rk.events] == [(2440.0, "Hotancold"), (2470.0, "Kason"), (2478.0, "Spiritz"), (2484.0, "GMZ"),
+                                                 (2491.0, "Atom")]
+    for i in (8, 10):                       # o 9 (o refeito) e o 11 não mudam
+        a, b = before.rounds[i].kills, match.rounds[i].kills
+        assert (a.kills, a.died, a.opening) == (b.kills, b.died, b.opening)
+
+
 def _opening(s):
     return s["kind"] == "intro" and 2050 < s["t"] < 2100
 
