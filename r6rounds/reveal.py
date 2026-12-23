@@ -12,7 +12,9 @@ adversário; "NO BAN" quando o time não baniu ninguém. É uma confirmação mu
 mais forte que os ícones de 8 px do HUD (que se confundem: YIN/ZOF, MIR/LES...):
 na decisão (``bans.decide``) o nome revelado ganha dos ícones na vaga, por mais
 leituras que eles tenham; os ícones só põem na ordem os 2 nomes revelados dos
-rounds 1 e 7 (aí cada leitura desta tela vale ``REVEAL_WEIGHT`` leituras deles).
+rounds 1 e 7 (aí cada leitura desta tela vale ``REVEAL_WEIGHT`` leituras deles), a não
+ser que mostrem os mesmos 2 operadores trocados: aí vale a ordem em que esta tela os
+mostrou, que é a dos bans sendo feitos (``bans._reveal_order``).
 
 A procura acontece na varredura principal, que já decodifica o vídeo inteiro:
 nenhum quadro a mais. Em cada tela, um filtro de ~0,2 ms (duas fileiras de

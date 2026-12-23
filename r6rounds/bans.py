@@ -35,6 +35,9 @@ perdia para 146 leituras erradas de ROOK no HUD). Os ícones só põem na ordem 
 
 Com a sala recriada no meio do mapa, os bans podem voltar em outra ordem. Com os mesmos
 operadores vale a ordem da sala inicial; com outros, a sala nova (``_first_order``).
+A sala também pode ser refeita sem aparecer no vídeo: se os ícones mostram os 2 bans do
+round 1 (ou do 7) trocados em relação à tela de revelação, vale a ordem da revelação, que
+é a dos bans sendo feitos (``_reveal_order``).
 
 Esta passada vem depois da montagem dos rounds e não muda nada nela.
 """
@@ -1183,7 +1186,9 @@ def _revealed(match, reveals: list, not_before: float, typed: dict | None = None
     Só valem nomes lidos pelo menos ``reveal.MIN_READS`` vezes, e não as telas paradas
     (``stuck_reveals``). Nas fases de 2 bans
     (rounds 1 e 7) os dois nomes revelados valem nas duas vagas: a ordem é a dos
-    ícones e, se eles não mostram, a das revelações (o 1º revelado na 1ª vaga)."""
+    ícones e, se eles não mostram, a das revelações (o 1º revelado na 1ª vaga). Os ícones
+    com os mesmos 2 nomes trocados não mandam: ``decide`` volta à ordem das revelações
+    (``_reveal_order``)."""
     by_phase = _counted_phases(match, reveals, not_before)
     cells, sides = _revealed_cells(by_phase, typed)
     return cells, sides, {phase: len(items) for phase, items in by_phase.items()}
@@ -1312,6 +1317,28 @@ def _first_order(names: list[str], rooms: list[tuple[list[str], bool]]) -> list[
     return names
 
 
+def _reveal_order(items: list, row: int, phase: int, side: str) -> list[str] | None:
+    """Os 2 bans de uma fileira na ordem em que a tela de revelação os mostrou numa fase de 2 bans (rounds 1 e 7:
+    um ban de cada time por tela, uma tela depois da outra). ``items``: as leituras da fase que contam
+    (``_counted_phases``); ``side``: o lado que a fileira bane no tempo.
+
+    None se a revelação não diz a ordem: só um nome lido o bastante (``_phase_names``; a vaga de um nome sozinho
+    não se sabe), um nome do outro lado, ou os dois sem um sair da tela antes de o outro entrar (nas lives de
+    treino o 2º entra pelo menos 9 s depois de o 1º sair, em 805 fileiras de 805).
+
+    Resposta do analista (23/12) sobre o 5F 8/26, Kafe: a revelação do round 1 mostrou GRIM e depois SNAKE; o HUD
+    do jogo, SNA e GRIM, sem nenhum lobby no vídeo entre os dois. "O certo é grim primeiro e depois snake": a
+    revelação é o próprio ban sendo feito, e o HUD com os mesmos operadores em outra ordem é de uma sala refeita,
+    apareça ela no vídeo ou não. Nas lives de treino a ordem da revelação é a da planilha em todas as fileiras em
+    que os 2 nomes apareceram."""
+    names = [key for key, _ in _phase_names(items, row, phase)]
+    if len(names) != 2 or any(name_side not in (None, side) for _, name_side in names):
+        return None
+    first, second = ([r.t for r in items if ((r.ours, r.ours_side) if row == 0 else (r.theirs, r.theirs_side)) == key]
+                     for key in names)
+    return [name for name, _ in names] if max(first) < min(second) else None
+
+
 def decide(match, observations: list[BanObs], reveals: list | None = None,
            not_before: float = -1e18) -> MapBans:
     """Os 12 bans de um mapa a partir das leituras (mesma conta ao vivo e ao refazer das
@@ -1319,10 +1346,13 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
     pesam muito mais que os ícones; ``not_before``: o fim do mapa anterior.
 
     No tempo em que a sala foi recriada, a última diz quem foi banido e, se os operadores são os
-    mesmos, a sala inicial diz a ordem (``_first_order``)."""
+    mesmos, a sala inicial diz a ordem (``_first_order``). Sem sala recriada à vista, a sala inicial é a da
+    tela de revelação: se o HUD mostra os 2 bans do round 1 (ou do 7) trocados, vale a ordem dela
+    (``_reveal_order``)."""
     by_half = _assign(match, observations)
     typed = _typed_bans(match, reveals or [], not_before, by_half)
     revealed, reveal_sides, _ = _revealed(match, reveals or [], not_before, typed)
+    shown = _counted_phases(match, reveals or [], not_before)
     ev1, ev2 = _side_evidence(by_half[1]), _side_evidence(by_half[2])
     # fileira de cima com atacantes no 1º tempo = nós defendemos (e banimos atacantes)
     score_def_first = ev1[True] + ev2[False] + reveal_sides[1][True] + reveal_sides[2][False]
@@ -1372,9 +1402,18 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
             label = _group_label(half, row, we_defended_first)
             last = [name for name, _, _ in row_bans]
             order = _first_order(last, [(rows[row], by_hand) for rows, by_hand in early])
+            why = "a sala foi recriada com os mesmos bans em outra ordem ({}); vale a da sala inicial"
+            if not early:
+                # nenhuma sala recriada à vista: a inicial é a da revelação, e o HUD com os mesmos 2 operadores
+                # trocados é de uma sala refeita sem aparecer no vídeo (com outro operador, fica como está)
+                phase = 1 if half == 1 else 7
+                first = _reveal_order(shown.get(phase, []), row, phase, ATK if (row == 0) == top_atk else DEF)
+                if first and [cell_votes[i].hud_top() for i in idx[:2]] == first[::-1]:
+                    order = _first_order(last, [(first + [UNKNOWN], False)])
+                    why = ("os ícones mostram os mesmos bans da tela de revelação em outra ordem ({}), e não se viu a "
+                           "sala ser recriada; vale a ordem da revelação")
             if order != last:
-                notes.append(f"{label}: a sala foi recriada com os mesmos bans em outra ordem ({' '.join(last)}); "
-                             "vale a da sala inicial")
+                notes.append(f"{label}: " + why.format(" ".join(last)))
                 row_bans = [row_bans.pop([b[0] for b in row_bans].index(name)) for name in order]
             for col, (name, n, note) in enumerate(row_bans):
                 values.append(name)

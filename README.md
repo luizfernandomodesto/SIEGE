@@ -121,7 +121,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    cada time) os dois nomes revelados ficam nas 2 primeiras vagas, na ordem dos
    ícones (cada leitura da revelação vale 10 deles nessa conta) ou, se eles não
    mostram, na ordem em que foram revelados (nesses rounds
-   o jogo revela um ban de cada time por vez: duas telas seguidas). Num mapa com
+   o jogo revela um ban de cada time por vez: duas telas seguidas). Os ícones com os
+   mesmos 2 operadores trocados não mudam a ordem da revelação (veja "Sala refeita sem
+   aparecer no vídeo", mais abaixo). Num mapa com
    remake em que o jogo novo conta os rounds de outro jeito (o round 8 da partida é o
    round 2 dele), o jogo novo refaz as fases de ban com a numeração dele. Nos ícones,
    daquele tempo em diante só os das escolhas de operador do jogo novo dizem quem foi
@@ -157,6 +159,20 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    Para isso o programa lê a escolha de operador das duas salas (em geral 5 a 15 s a mais de
    análise na live com sala recriada, até uns 40 s; nada nas outras), e o relatório avisa: "a sala
    foi recriada com os mesmos bans em outra ordem (...); vale a da sala inicial".
+
+   **Sala refeita sem aparecer no vídeo:** a sala também pode ser refeita sem o lobby aparecer, e aí
+   o programa não vê sala recriada nenhuma (5F 8/26 Kafe: a revelação do round 1 mostrou GRIM e depois
+   SNAKE, o fim do round 1 só veio 7 minutos depois, sem lobby no meio, e os ícones mostram SNA, GRIM).
+   A regra é a mesma, pela resposta do analista em 23/12 ("o certo é grim primeiro e depois snake"): se
+   a revelação do round 1 (ou do 7) mostrou os 2 bans do time, um depois do outro, e os ícones mostram
+   os mesmos 2 operadores trocados, vale a ordem da revelação (sai GRIM, SNA, ACE), e o relatório avisa:
+   "os ícones mostram os mesmos bans da tela de revelação em outra ordem (...), e não se viu a sala
+   ser recriada; vale a ordem da revelação". Fica a ordem dos ícones, como antes, com operador
+   diferente nos ícones (não dá para saber se é ícone mal lido ou sala refeita com outro ban), com um
+   nome só na revelação (não dá para saber se ele foi o 1º ou o 2º) e sem revelação. Nas lives de
+   treino, em todas as fileiras em que a revelação mostrou os 2 bans a ordem dela é a da planilha; os
+   ícones com os mesmos 2 trocados, sem sala recriada à vista, só apareceram neste mapa. Não custa
+   tempo de análise: usa só o que já foi lido.
 
    **Tela de revelação parada:** uma
    revelação de verdade fica no máximo uns 10 s numa tela; o mesmo par de nomes por

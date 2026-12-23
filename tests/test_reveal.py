@@ -205,7 +205,13 @@ def test_reveal_of_the_wrong_side_for_the_row_is_ignored():
 
 def test_two_ban_phase_keeps_the_hud_order_or_the_reveal_order():
     """Round 7 (2 bans de cada time): os dois nomes revelados entram nas 2 primeiras vagas;
-    a ordem é a dos ícones quando eles mostram, senão a das revelações."""
+    a ordem é a dos ícones quando eles mostram, senão a das revelações.
+
+    Menos quando os ícones mostram os mesmos 2 operadores trocados: aí vale a ordem da revelação. Este teste
+    cobrava a dos ícones (THE, ACE e KAI, MIR); a resposta esperada mudou pela resposta do analista em 23/12 sobre
+    o 5F 8/26, Kafe ("o certo é grim primeiro e depois snake"): a revelação é o ban sendo feito, e o HUD com os
+    mesmos operadores em outra ordem é de uma sala refeita, apareça ela no vídeo ou não. Com outro operador nos
+    ícones (a última parte) fica como era."""
     match = _map()
     t = 200.0 * 6 + 20
     reveals = _reveals(t, "ACE", ATK, "MIR", DEF) + _reveals(t + 10, "THE", ATK, "KAI", DEF)
@@ -213,10 +219,83 @@ def test_two_ban_phase_keeps_the_hud_order_or_the_reveal_order():
     assert alone.values[6:8] == ["ACE", "THE"] and alone.values[9:11] == ["MIR", "KAI"]
     hud = _second_half_obs(match, 20, ["THE", "ACE", "GLA"], ["KAI", "MIR", "SMO"])
     both = bans.decide(match, hud, reveals)
-    assert both.values[6:] == ["THE", "ACE", "GLA", "KAI", "MIR", "SMO"]
+    assert both.values[6:] == ["ACE", "THE", "GLA", "MIR", "KAI", "SMO"]
     wrong = _second_half_obs(match, 20, ["THE", "ZOF", "GLA"], ["KAI", "LES", "SMO"])
     fixed = bans.decide(match, wrong, reveals)
     assert fixed.values[6:] == ["THE", "ACE", "GLA", "KAI", "MIR", "SMO"]
+
+
+def test_the_hud_with_the_same_two_bans_swapped_keeps_the_reveal_order():
+    """Sem sala recriada à vista, a ordem dos 2 bans do round 7 é a da revelação quando o HUD mostra os mesmos 2
+    operadores trocados (resposta do analista em 23/12), e o aviso diz o que foi visto. Um time de cada vez: aqui
+    só os nossos estão trocados."""
+    match = _map()
+    t = 200.0 * 6 + 20
+    reveals = _reveals(t, "ACE", ATK, "MIR", DEF) + _reveals(t + 10, "THE", ATK, "KAI", DEF)
+    hud = _second_half_obs(match, 20, ["THE", "ACE", "GLA"], ["MIR", "KAI", "SMO"])
+    result = bans.decide(match, hud, reveals)
+    assert result.values[6:] == ["ACE", "THE", "GLA", "MIR", "KAI", "SMO"]
+    assert result.notes == ["Nosso ATK: os ícones mostram os mesmos bans da tela de revelação em outra ordem (THE ACE "
+                            "GLA), e não se viu a sala ser recriada; vale a ordem da revelação"]
+    assert result.votes[6:9] == [23, 23, 20]                # as leituras vão junto com o nome
+    # poucas leituras do HUD ao contrário também não trocam a ordem da revelação (antes, uma já trocava)
+    assert bans.decide(match, hud[:1], reveals).values[6:8] == ["ACE", "THE"]
+    # com a sala recriada à vista (lobby antes do round 10) a ordem é a mesma, pela regra dela e com o aviso dela
+    match.lobbies = [200.0 * 9 + 60]
+    seen = bans.decide(match, hud, reveals)
+    assert seen.values == result.values
+    assert seen.notes == ["Nosso ATK: a sala foi recriada com os mesmos bans em outra ordem (THE ACE GLA); vale a da "
+                          "sala inicial"]
+
+
+def test_the_hud_order_stays_when_the_reveal_does_not_give_the_order_or_the_operators_differ():
+    """Os casos do contrário, que ficam como eram: operador diferente no HUD (não dá para saber se é ícone mal lido ou
+    sala refeita com outro ban), um nome só na revelação (a vaga de um nome sozinho não se sabe: nas lives de treino
+    ele é o 2º ban em 44 fileiras e o 1º em 12), poucas leituras de um dos nomes, a tela de um dos nomes parada
+    (``stuck_reveals``: não conta), ou os dois nomes na tela ao mesmo tempo (a revelação não diz qual veio antes)."""
+    match = _map()
+    t = 200.0 * 6 + 20
+    first, second = _reveals(t, "ACE", ATK, "MIR", DEF), _reveals(t + 10, "THE", ATK, "KAI", DEF)
+    hud = _second_half_obs(match, 20, ["THE", "ACE", "GLA"], ["KAI", "MIR", "SMO"])
+    swapped = ["THE", "ACE", "GLA", "KAI", "MIR", "SMO"]
+    assert bans.decide(match, hud, first + second).values[6:] == ["ACE", "THE", "GLA", "MIR", "KAI", "SMO"]
+    for other in (["THE", "ZOF", "GLA"], ["ZOF", "ACE", "GLA"]):            # um dos 2 ícones é outro operador
+        mixed = _second_half_obs(match, 20, other, ["KAI", "LES", "SMO"])
+        result = bans.decide(match, mixed, first + second)
+        assert result.values[6:] == swapped and not any("vale a ordem da revelação" in n for n in result.notes)
+    for shown in (first, second, first + second[:1], first[:1] + second, []):    # um nome só, ou lido uma vez só
+        result = bans.decide(match, hud, shown)
+        assert result.values[6:] == swapped and result.notes == []
+    parked = [Reveal(t + 10 + 3.0 * k, 2, "THE", ATK, "KAI", DEF) for k in range(9)]    # 24 s na mesma tela
+    assert bans.stuck_reveals(first + parked) == {("THE", "KAI")}
+    result = bans.decide(match, hud, first + parked)
+    assert result.values[6:] == swapped and result.notes == []
+    together = first + _reveals(t + 1, "THE", ATK, "KAI", DEF)             # o 2º entra antes de o 1º sair
+    result = bans.decide(match, hud, together)
+    assert result.values[6:] == swapped and result.notes == []
+    phases = bans._counted_phases(match, together, -1e18)
+    assert bans._reveal_order(phases[7], 0, 7, ATK) is None
+    phases = bans._counted_phases(match, first + second, -1e18)
+    assert bans._reveal_order(phases[7], 0, 7, ATK) == ["ACE", "THE"]
+    assert bans._reveal_order(phases[7], 1, 7, DEF) == ["MIR", "KAI"]
+    assert bans._reveal_order(phases[7], 0, 7, DEF) is None                 # nomes do outro lado
+    assert bans._reveal_order(first, 0, 7, ATK) is None
+
+
+def test_a_reveal_that_does_not_count_does_not_give_the_order():
+    """A proteção da partida recriada continua valendo: no mapa que começou num remake, a revelação de antes do 1º
+    banner pode ser da sala de antes e não conta (``_reveal_counts``). Ela também não diz a ordem: fica a dos
+    ícones. Sem o remake, a mesma revelação manda."""
+    t = 200.0 * 4 + bans.WINDOW_FROM_S                      # escolha de operador do round 5
+    hud = [_obs(t + 0.25 * i, True, ["THE", "ACE", "GLA"], ["KAI", "MIR", "SMO"]) for i in range(20)]
+    reveals = _reveals(60.0, "ACE", ATK, "MIR", DEF) + _reveals(70.0, "THE", ATK, "KAI", DEF)
+    result = bans.decide(_map(), hud, reveals)
+    assert result.values[:6] == ["ACE", "THE", "GLA", "MIR", "KAI", "SMO"] and len(result.notes) == 2
+    remade = _map()
+    remade.rounds[0].notes.append("REMAKE: a partida foi recriada com o placar aqui")
+    assert bans._new_games(remade) == [] and not bans._counted_phases(remade, reveals, -1e18)[1]
+    result = bans.decide(remade, hud, reveals)
+    assert result.values[:6] == ["THE", "ACE", "GLA", "KAI", "MIR", "SMO"] and result.notes == []
 
 
 def test_reveals_are_split_between_maps_and_saved_with_the_readings():
@@ -493,6 +572,54 @@ def test_the_first_order_is_the_reveals_even_against_the_hud_of_that_room():
     late = dict(data, revelacoes=[d for d in data["revelacoes"] if d["t"] > 7400.0])
     [again] = [m for m in readings.replay(late) if m.name == "Chalet"]
     assert again.bans.by_side()["nosso_atk"] == ["SNA", "GRIM", "LIO"]
+
+
+def test_the_reveal_order_wins_the_swapped_hud_even_without_a_recreated_room_in_the_video():
+    """5F 8/26, Kafe: a revelação do round 1 mostrou, dos atacantes que nós banimos, GRIM (3586 s) e depois SOLID
+    SNAKE (3602 s), nas 5 telas. O HUD da escolha do round 4 mostra SNA, GRIM, ACE (87 leituras). Nenhum lobby
+    aparece entre os banners do mapa, e o banner do round 1 só vem 7 min depois da revelação: a sala foi refeita
+    sem aparecer no vídeo, e o programa não via sala recriada nenhuma (saía a ordem do HUD, SNA GRIM ACE, que era
+    também a da planilha).
+
+    Resposta do analista em 23/12: "O certo é grim primeiro e depois snake"; a planilha estava ao contrário e foi
+    corrigida. A revelação é o próprio ban sendo feito: com os mesmos operadores em outra ordem no HUD, vale a dela.
+    Os defensores que eles baniram (WAM, KAI) estão na mesma ordem nos dois."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "5f_8_26.json.gz")
+    [kafe] = readings.replay(data)
+    assert kafe.name == "Kafe" and bans._new_games(kafe) == [] and bans._early_rooms(kafe, 1) == []
+    assert " ".join(kafe.bans.sheet_values()) == "WAM AZA MIR GRIM MON HIB GRIM SNA ACE WAM KAI PUL"
+    assert kafe.bans.notes == ["Nosso ATK: os ícones mostram os mesmos bans da tela de revelação em outra ordem (SNA "
+                               "GRIM ACE), e não se viu a sala ser recriada; vale a ordem da revelação"]
+    observations = [bans.BanObs.from_dict(d) for d in data["bans"]]
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    round_1 = bans._counted_phases(kafe, reveals, -1e18)[1]
+    assert bans._reveal_order(round_1, 0, 1, ATK) == ["GRIM", "SNA"]
+    assert bans._reveal_order(round_1, 1, 1, DEF) == ["WAM", "KAI"]
+    hud = bans._cell_votes(bans._assign(kafe, observations)[1], 1, True)
+    assert [(hud[i].hud_top(), hud[i].total) for i in range(6)] == [
+        ("SNA", 87), ("GRIM", 87), ("ACE", 87), ("WAM", 87), ("KAI", 87), ("PUL", 87)]
+    assert bans.decide(kafe, observations, reveals).values == kafe.bans.values      # a conta direta e a do refazer
+
+    def nosso_atk(**changed):
+        [again] = readings.replay(dict(data, **changed))
+        return again.bans.by_side()["nosso_atk"], again.bans.notes
+
+    # os casos do contrário ficam como eram: um nome só na revelação (só a 1ª tela, só a 2ª), nenhuma revelação do
+    # round 1, as duas telas misturadas no tempo
+    alone = [[r for r in data["revelacoes"] if not lo < r["t"] < hi] for lo, hi in ((3595, 3700), (3500, 3595), (0, 4000))]
+    mixed = [dict(r, t=r["t"] - 14.0) if 3595 < r["t"] < 3700 else r for r in data["revelacoes"]]
+    for shown in (*alone, mixed):
+        assert nosso_atk(revelacoes=shown) == (["SNA", "GRIM", "ACE"], [])
+    # ... e operador diferente no HUD: o revelado ganha do ícone na vaga, e a ordem continua a dos ícones
+    for cell, name, note in ((1, "GRIM", "Nosso ATK 2: GRIM pela tela de revelação (os ícones davam IQ)"),
+                             (0, "SNA", "Nosso ATK 1: SNA pela tela de revelação (os ícones davam IQ)")):
+        other = [dict(d, atk=[[["IQ", pick[0][1]], *pick[1:]] if i == cell and pick[0][0] == name else pick
+                             for i, pick in enumerate(d["atk"])]) if d["t"] < 5000 else d for d in data["bans"]]
+        assert nosso_atk(bans=other) == (["SNA", "GRIM", "ACE"], [note])
+    # sem o HUD do 1º tempo a ordem já era a da revelação
+    assert nosso_atk(bans=[d for d in data["bans"] if d["t"] > 5000])[0] == ["GRIM", "SNA", "ACE"]
 
 
 def test_the_first_order_can_come_from_the_reveal_screens_alone():
