@@ -5721,7 +5721,8 @@ def close_counts(maps, kills: dict) -> int:
 ICON_MIN_TILES = 3        # morte vista em pelo menos 3 telas
 ICON_TIE_S = 1.0          # 1º duelo: a 1ª morte do outro lado a menos de 1 s = empate, fica o do feed
 ICON_EARLY_S = 0.5        # ... e ela tem que vir pelo menos meio segundo antes da 1ª linha do feed
-ICON_NEAR_S = 3.0         # o nome de quem matou (OPK) ou morreu (OPD, sem o ícone do dono) na linha do feed a até 3 s
+ICON_NEAR_S = 3.0         # o nome de quem matou (OPK) ou morreu (OPD, sem o ícone do dono) na linha do feed a até 3 s;
+                          # e a folga da kill de depois, que diz que ele não morreu ali (``_alive_after``)
 ICON_OWNER_LAG_S = 0.5    # OPD dos dois lados: o ícone do dono vale até meio segundo depois da 1ª linha do feed
 ICON_BURST = 3            # 3 ou mais mortes no mesmo meio segundo: a barra mudou (a grade trocou de telas)
 ICON_BURST_S = 0.5
@@ -5739,12 +5740,16 @@ def _icon_deaths(icons: dict, owners: dict[int, str], start: float, banner: floa
 
 def _alive_after(rk: RoundKills, who: str, t: float) -> bool:
     """O feed mostra ``who`` vivo depois de ``t`` (a hora de uma morte nossa dos ícones): uma kill dele mais de
-    ``ULTIMA_DEAD_S`` depois, sem a morte dele no feed a até ``ICON_NEAR_S`` de ``t``. Com a morte no feed, a kill de
-    depois é a do adversário que ele tinha derrubado e que só morre mais tarde (Packer 8/19 Villa round 5: o GMZ morre
-    em 8148,0 e a kill dele entra em 8168,0), e não desmente nada. A kill da LATE e a emendada, de hora incerta, não
-    contam."""
+    ``ICON_NEAR_S`` depois. A folga é a mesma entre os ícones e o feed das outras regras daqui, e não a de 1 s entre
+    duas linhas do feed: o ícone apaga antes de a linha entrar (nas mortes das 23 lives de treino que os dois viram,
+    meio segundo na mediana e 1 s ou mais em 9%), e na troca de kills a dele entra depois de ele morrer (Tryout 5/5
+    Lair round 7: o ícone do Hotancold apaga em 16478,5, a morte entra em 16479,0 e a kill dele em 16480,0).
+
+    A morte dele no feed a até ``ICON_NEAR_S`` de ``t`` confirma a dos ícones, e aí a kill de depois é a de quem ele
+    tinha derrubado, que só morre mais tarde. Isso só pesa no primeiro duelo: na conta das mortes, quem tem a morte no
+    feed já está em ``RoundKills.died``. A kill da LATE e a emendada, de hora incerta, não contam."""
     own = [e for e in rk.events if e.who == who]
-    return (any(e.kind == "kill" and not e.late and not e.spliced and e.t > t + ULTIMA_DEAD_S for e in own)
+    return (any(e.kind == "kill" and not e.late and not e.spliced and e.t > t + ICON_NEAR_S for e in own)
             and not any(e.kind == "morte" and abs(e.t - t) <= ICON_NEAR_S for e in own))
 
 
@@ -5761,10 +5766,11 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       quem morreu (como acima, ou a morte do feed a até ``ICON_NEAR_S``), OPK de quem matou (a kill do feed a até
       ``ICON_NEAR_S``). Sem o nome, fica o do feed. Medido nas 4 lives da icones_parte_1 parte 1: 8 rounds, os 8
       certos.
-    - Quem ainda mata depois dela não morreu nela (``_alive_after``): o ícone do dono e a barra perdida não dão a
-      morte nem o primeiro duelo dele. A tela de um vivo também perde a barra por uns segundos quando um companheiro
-      morre (Packer 8/19 Villa round 8: o Atom, na morte do Kason, com 3 kills depois), e na barra medida fora do lugar
-      o 5º ícone é o de outro (5F 8/21 Chalet round 2: o Kason, na morte do Spiritz, e a última kill do round é dele).
+    - Quem ainda mata mais de ``ICON_NEAR_S`` depois dela não morreu nela (``_alive_after``): o ícone do dono e a
+      barra perdida não dão a morte nem o primeiro duelo dele, a não ser que a morte dele esteja no feed nessa hora.
+      A tela de um vivo também perde a barra por uns segundos quando um companheiro morre (Packer 8/19 Villa round 8:
+      o Atom, na morte do Kason, com 3 kills depois), e na barra medida fora do lugar o 5º ícone é o de outro (5F 8/21
+      Chalet round 2: o Kason, na morte do Spiritz, e a última kill do round é dele).
       Medido nas 23 lives de treino com os ícones: das 8 mortes só pelos ícones, saem as 5 falsas e ficam as 3 certas;
       nada mais muda. O rótulo do nick (``icon_seen``) fica: sem o do Hotancold no Shopify 6/4 Bank round 12, os nicks
       aprendidos mudam e a morte do Kason no Fortress round 2 vira do Atom, que mata no fim.

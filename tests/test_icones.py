@@ -280,11 +280,36 @@ def test_who_still_kills_later_did_not_die_there():
         assert _icon_round(both[:3], icons, owners={3: "GMZ"}).icon_deaths == [("GMZ", 302.0)]
         rk = _icon_round(both, icons, owners={3: "GMZ"})
         assert rk.icon_deaths == [] and "GMZ" not in rk.died
-    # na mesma hora (a troca de kills) ou com a morte dele no feed (a kill de quem ele tinha derrubado): vale
-    trade = both[:3] + [_feed(k, 303.0, killer="GMZ") for k in range(3)]
-    assert _icon_round(trade, icon, owners={3: "GMZ"}).icon_deaths == [("GMZ", 302.0)]
-    dead = both + [_feed(k, 302.5, victim="GMZ") for k in range(3)]
-    assert "GMZ" in _icon_round(dead, icon, owners={3: "GMZ"}).died
+
+
+@pytest.mark.parametrize("kill,dead", [(303.0, True), (303.5, True), (305.0, True), (305.5, False)])
+def test_the_trade_does_not_deny_the_death(kill, dead):
+    """Na troca de kills a dele entra no feed logo depois de ele morrer, e o ícone apaga antes de as duas linhas
+    entrarem: a kill a até ``ICON_NEAR_S`` do ícone não desmente a morte (Tryout 5/5 Lair round 7: 1,5 s)."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, kill, killer="GMZ") for k in range(3)]
+    bar = {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2})], lost=(3, 302.5))}
+    icon = {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 4, 4: 2})])}
+    for icons in (bar, icon):
+        rk = _icon_round(feed, icons, owners={3: "GMZ"})
+        assert rk.icon_deaths == ([("GMZ", 302.0)] if dead else []) and ("GMZ" in rk.died) == dead
+
+
+def _icon_events(events, icons, owners):
+    """``_icon_rules`` num round com os eventos do feed já prontos."""
+    rk = KF.RoundKills(events=events, died={e.who for e in events if e.kind == "morte"})
+    ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result="W", how="", confidence=1.0, cause="kills", kills=rk)
+    KF._icon_rules([(ev, 0.0, 500.0, 75.0)], icons, owners, maps=[0])
+    return rk
+
+
+def test_a_kill_of_uncertain_time_does_not_deny_the_death():
+    """A kill da LATE (achada de novo depois do banner) e a emendada têm a hora de quando foram achadas, não a de
+    quando ele matou: não dizem que ele estava vivo depois."""
+    icons = {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 4, 4: 2})])}
+    first = KF.FeedEvent(200.0, "kill", "Atom", 1, 3)
+    for sure, extra in ((True, {}), (False, {"late": True}), (False, {"spliced": ((3, 300.0),)})):
+        rk = _icon_events([first, KF.FeedEvent(310.0, "kill", "GMZ", 1, 3, **extra)], icons, {3: "GMZ"})
+        assert rk.icon_deaths == ([] if sure else [("GMZ", 302.0)])
 
 
 def test_who_still_kills_later_is_not_the_first_duel():
@@ -302,6 +327,12 @@ def test_who_still_kills_later_is_not_the_first_duel():
     assert _icon_round(feed, icons, owners={3: "Hotancold"}).opening == ("Hotancold", "OPD")
     later = [_feed(k, 310.0, killer="Hotancold") for k in range(3)]
     assert _icon_round(feed + later, icons, owners={3: "Hotancold"}).opening == ("Atom", "OPD")
+    # com a morte dele no feed logo depois, os ícones estão certos: a kill de 310 é a de quem ele tinha derrubado
+    died = [_feed(k, 201.5, victim="Hotancold") for k in range(3)]
+    assert _icon_round(feed + died + later, icons, owners={3: "Hotancold"}).opening == ("Hotancold", "OPD")
+    # a morte dele no feed noutra hora não confirma essa
+    died = [_feed(k, 320.0, victim="Hotancold") for k in range(3)]
+    assert _icon_round(feed + later + died, icons, owners={3: "Hotancold"}).opening == ("Atom", "OPD")
 
 
 def _real_rounds():
@@ -309,14 +340,15 @@ def _real_rounds():
     return {c["nome"]: c for c in json.loads(gzip.decompress(path.read_bytes()))["casos"]}
 
 
-@pytest.mark.parametrize("name", ["packer_8_19_villa_r8", "5f_8_21_chalet_r2", "packer_8_19_villa_r5",
+@pytest.mark.parametrize("name", ["packer_8_19_villa_r8", "5f_8_21_chalet_r2", "tryout_5_5_lair_r7",
                                   "jj_12_11_fim_do_round", "5_fears_5_7_fim_do_round"])
 def test_real_rounds_alive_later_and_dead_at_the_end(name):
     """Rounds reais de treino, com os ícones das 5 telas e os eventos do feed:
 
     - Packer 8/19 Villa round 8 (o Atom, 3 kills depois) e 5F 8/21 Chalet round 2 (o Kason, a última kill do round): os
       ícones davam a morte de um vivo, conferidos linha a linha no feed das 5 telas;
-    - Packer 8/19 Villa round 5: o GMZ morre e a kill dele entra 20 s depois; a morte continua;
+    - Tryout 5/5 Lair round 7: a troca de kills do Hotancold, com a linha da morte dele tirada do feed: a kill entra
+      1,5 s depois de o ícone apagar, e os ícones continuam dando a morte;
     - JJ 12/11 Border round 6 e 5 Fears 5/7 Fortress round 4: morte de verdade no fim do round (1,5 s antes do banner),
       com a linha dela tirada do feed: os ícones continuam dando, pela barra perdida e pelo ícone do dono."""
     case = _real_rounds()[name]
@@ -329,4 +361,5 @@ def test_real_rounds_alive_later_and_dead_at_the_end(name):
                    maps=[0])
     assert [w for w, _t in rk.icon_deaths] == case["dao"] and rk.died == in_feed | set(case["dao"])
     assert case["vivo"] not in rk.died
-    assert all(case["banner"] - t <= 2.0 for _w, t in rk.icon_deaths)
+    if name.endswith("fim_do_round"):
+        assert all(case["banner"] - t <= 2.0 for _w, t in rk.icon_deaths)
