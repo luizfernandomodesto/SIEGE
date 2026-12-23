@@ -19,6 +19,8 @@
 - **Duas kills seguidas que viravam uma.** Quando uma linha do kill feed some e outra entra no mesmo lugar no mesmo instante, o programa via uma linha só, comprida. Agora ele lê também a segunda metade dela. No 5F 2/8 Chalet r5 o GMZ passa de 2 para 3 kills, e no C9 29/5 Fortress r8 o Atom passa de 1 para 2: os dois rounds agora fecham a conta certa.
 - Esse conserto vale para live rodada na 0.17.48 ou mais nova: as antigas não guardaram essa parte da linha.
 - **Morte inventada na linha da própria kill.** No Packer 1/6 Labs r3 e r10, a linha "Hotancold matou" também era lida como "Hotancold morreu". As duas mortes saem.
+- **Sala recriada com os bans em outra ordem:** se os operadores são os mesmos, agora vale a ordem da sala inicial, como você decidiu. Com operador diferente, ou se a ordem inicial não aparece no vídeo, vale a da sala nova. O relatório avisa quando isso acontece.
+- Em 10 mapas das lives de treino a ordem muda, e neles a planilha ainda tem a da sala nova: o "Gabarito bans" vai dar ERROU até você trocar.
 - W/L, placar, bans, 1º duelo, objetivo e bomb não mudam em nenhuma das 168 lives. Kills e mortes só mudam nesses 4 rounds de treino e em 2 da prova cega, todos conferidos nas fotos do kill feed.
 
 ### Versão 0.17.52

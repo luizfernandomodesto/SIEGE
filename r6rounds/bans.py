@@ -33,6 +33,9 @@ perdia para 146 leituras erradas de ROOK no HUD). Os ícones só põem na ordem 
 2 nomes revelados dos rounds 1 e 7, em que cada leitura da revelação vale
 ``REVEAL_WEIGHT`` leituras do HUD.
 
+Com a sala recriada no meio do mapa, os bans podem voltar em outra ordem. Com os mesmos
+operadores vale a ordem da sala inicial; com outros, a sala nova (``_first_order``).
+
 Esta passada vem depois da montagem dos rounds e não muda nada nela.
 """
 
@@ -160,17 +163,6 @@ WINDOW_TO_S = 75.0
 # não tinha escolha de operador nenhuma lida (WC 5/22, Clubhouse: os bans mudam de ordem no round 6).
 NEW_GAME_FROM_S = 330.0
 NEW_GAME_TO_S = 50.0
-# Na sala recriada com o placar de antes os bans são postos à mão, e a ordem pode mudar. De qual sala vale a
-# ordem (a que o gabarito anota): a da última sala que jogou pelo menos tantos rounds da partida. É o único
-# lugar que decide isso (``_order_rooms``):
-#     1 = sempre a última sala, até a que só jogou o round 12;
-#     2 = a sala que jogou um round só não muda a ordem;
-#    13 = sempre a 1ª sala.
-# Nas 36 salas recriadas no meio do mapa das lives de treino, a ordem mudou em 11 e o gabarito tem a da sala
-# nova nas 11 (em 12 ela não mudou, em 13 uma das duas ordens não foi lida), jogasse a sala nova 11 rounds ou
-# um só: no C9 5/29, Fortress, ela só jogou o round 12, os atacantes que eles baniram foram de SNA, GLA, MON
-# para MON, SNA, GLA, e o gabarito tem MON, SNA, GLA (é o único exemplo de um round só com as duas lidas).
-NEW_ORDER_MIN_ROUNDS = 1
 # Quantas leituras (quadro x tela) concordando bastam para uma vaga; com todas
 # as vagas de um tempo assim, as outras escolhas de operador dele não são lidas.
 SETTLED_VOTES = 8
@@ -750,20 +742,18 @@ def op_select_windows(match) -> list[tuple[int, float, float]]:
 
 def reading_order(match) -> dict[int, list[tuple[int, float, float]]]:
     """Tempo -> as escolhas de operador na ordem de leitura (``PRIORITY``); com a sala recriada no meio do
-    tempo, primeiro as do jogo novo, que são as que valem (``_assign``): as de antes bastavam para
-    parar de ler, e a ordem nova dos bans ficava sem ser vista. As da sala que não muda a ordem
-    (``_order_rooms``) ficam para o fim."""
+    tempo, primeiro as do jogo novo, que são as que dizem quem foi banido (``_assign``). As de antes, que
+    dizem a ordem (``_first_order``), vêm depois; cada sala é lida até ter leituras de sobra (``settled``)."""
     windows = op_select_windows(match)
-    order, others = _order_rooms(match)
     out = {}
     for half in (1, 2):
         out[half] = [w for r in PRIORITY[half] for w in windows if w[0] == r]
-        since = max((g.since for g in order if g.half == half), default=-1e18)
-        out[half].sort(key=lambda w: (any(lo <= w[1] < hi for lo, hi in others[half]), w[1] < since))
+        since = max((g.since for g in _new_games(match) if g.half == half), default=-1e18)
+        out[half].sort(key=lambda w: w[1] < since)
     return out
 
 
-def _assign(match, observations: list[BanObs], revealed=()) -> dict[int, list[tuple[int, BanObs]]]:
+def _assign(match, observations: list[BanObs]) -> dict[int, list[tuple[int, BanObs]]]:
     """Leituras de cada tempo do mapa: (round da escolha de operador, leitura).
 
     No tempo em que a partida foi recriada com outra numeração (``remake_half``), o
@@ -773,28 +763,22 @@ def _assign(match, observations: list[BanObs], revealed=()) -> dict[int, list[tu
     KAI e BAN).
 
     Recriada seguindo a numeração (sala nova com o placar de antes), os bans são postos na sala
-    à mão: os mesmos operadores, mas nem sempre na mesma ordem, e o HUD (e o gabarito) mostram
-    a do jogo novo. Do último jogo novo de cada tempo em diante (``_order_rooms``) valem só as
-    leituras dele, se são bastantes (``SETTLED_VOTES``). As da sala que não muda a ordem só contam se as
-    outras são poucas e a tela de revelação não mostrou os bans do tempo (``revealed``: os tempos em que
-    ela mostrou, de ``_revealed_halves``)."""
+    à mão: os mesmos operadores, mas nem sempre na mesma ordem, e o HUD mostra a do jogo novo.
+    Do último jogo novo de cada tempo em diante (``_new_games``) valem só as leituras dele, se são
+    bastantes (``SETTLED_VOTES``): elas dizem quem foi banido. A ordem, com os mesmos operadores, é a
+    da sala inicial (``_first_order``)."""
     by_half: dict[int, list[tuple[int, BanObs]]] = {1: [], 2: []}
     for round_no, lo, hi in op_select_windows(match):
         for obs in observations:
             if lo <= obs.t <= hi:
                 by_half[half_of(round_no)].append((round_no, obs))
-    order, others = _order_rooms(match)
-    for half, items in by_half.items():
-        kept = [(r, obs) for r, obs in items if not any(lo <= obs.t < hi for lo, hi in others[half])]
-        if len(kept) >= SETTLED_VOTES or half in revealed:
-            by_half[half] = kept                # sem as da sala que não muda a ordem
     remade = remake_half(match)
     if remade is not None:
         new_game = min(ev.t_start for ev in _remakes(match) if _renumbered(ev) and half_of(ev.round_no) == remade)
         after = [(r, obs) for r, obs in by_half[remade] if obs.t >= new_game]
         if after:
             by_half[remade] = after
-    for game in order:
+    for game in _new_games(match):
         after = [(r, obs) for r, obs in by_half[game.half] if obs.t >= game.since]
         if len(after) >= SETTLED_VOTES:
             by_half[game.half] = after          # na ordem do vídeo: fica o último jogo novo
@@ -1020,22 +1004,6 @@ def _new_games(match) -> list[NewGame]:
     return out
 
 
-def _order_rooms(match) -> tuple[list[NewGame], dict[int, list[tuple[float, float]]]]:
-    """(as salas recriadas que dão a ordem dos bans, na ordem do vídeo; tempo -> de quando a quando ficam
-    na tela as que não dão), pela conta de rounds de ``NEW_ORDER_MIN_ROUNDS``. A que recomeçou do round 1
-    refez a fase de ban na tela, não à mão: vale sempre. A que não dá a ordem não a dá no tempo em que
-    entrou; os bans do tempo seguinte já foram feitos nela."""
-    games = _new_games(match)
-    order, others = [], {1: [], 2: []}
-    for game, after in zip(games, [*games[1:], None]):
-        played = sum(game.banner <= t and (after is None or t < after.banner) for t, _ in _banners(match))
-        if game.fresh or played >= NEW_ORDER_MIN_ROUNDS:
-            order.append(game)
-        else:
-            others[game.half].append((game.since, after.since if after else float("inf")))
-    return order, others
-
-
 _NEW_GAME_ROUND = re.compile(r"\(no jogo novo: round \d+\)")
 
 
@@ -1145,14 +1113,6 @@ def _counted_phases(match, reveals: list, not_before: float) -> dict[int, list]:
             for phase, items in _phase_reveals(match, reveals, not_before).items()}
 
 
-def _revealed_halves(match, reveals: list, not_before: float) -> set[int]:
-    """Os tempos em que a tela de revelação mostrou os 3 bans de cada time."""
-    phases = _counted_phases(match, reveals, not_before)
-    return {half for half, pair in ((1, (1, 4)), (2, (7, 10)))
-            if all(len(_phase_names(phases.get(phase, []), row, phase)) == len(PHASE_COLS[phase])
-                   for phase in pair for row in (0, 1))}
-
-
 def _typed_bans(match, reveals: list, not_before: float,
                 by_half: dict[int, list[tuple[int, BanObs]]]) -> dict[int, tuple[NewGame, dict[int, list]]]:
     """Tempo -> (jogo novo, fase -> leituras da revelação de antes dele), nos tempos em que os bans
@@ -1223,6 +1183,12 @@ def _revealed(match, reveals: list, not_before: float, typed: dict | None = None
     (rounds 1 e 7) os dois nomes revelados valem nas duas vagas: a ordem é a dos
     ícones e, se eles não mostram, a das revelações (o 1º revelado na 1ª vaga)."""
     by_phase = _counted_phases(match, reveals, not_before)
+    cells, sides = _revealed_cells(by_phase, typed)
+    return cells, sides, {phase: len(items) for phase, items in by_phase.items()}
+
+
+def _revealed_cells(by_phase: dict[int, list], typed: dict | None = None) -> tuple[dict, dict]:
+    """Os votos das vagas e dos lados (as duas primeiras partes de ``_revealed``) das leituras de cada fase."""
     cells: dict[int, dict] = {1: defaultdict(Counter), 2: defaultdict(Counter)}
     sides: dict[int, dict] = {1: {True: 0.0, False: 0.0}, 2: {True: 0.0, False: 0.0}}
     for phase, items in by_phase.items():
@@ -1237,7 +1203,7 @@ def _revealed(match, reveals: list, not_before: float, typed: dict | None = None
                 if side is not None:
                     # nossa fileira (0) com um atacante = fileira de cima bane atacantes
                     sides[half][(side == ATK) == (row == 0)] += REVEAL_SIDE_WEIGHT * reads
-    return cells, sides, {phase: len(items) for phase, items in by_phase.items()}
+    return cells, sides
 
 
 def _pick_row(rankings: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
@@ -1257,12 +1223,85 @@ def _pick_row(rankings: list[list[tuple[str, int]]]) -> list[tuple[str, int]]:
     return [c if c is not None else (UNKNOWN, 0) for c in chosen]
 
 
+# --------------------------------------------------------------------------
+# Sala recriada: vale a ordem dos bans da sala inicial
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class EarlyRoom:
+    """Uma sala do tempo que não é a última: de quando a quando as telas são dela, até quando as revelações são
+    e se, depois dela, os bans foram sempre postos à mão (nenhum jogo novo refez a fase de ban)."""
+
+    since: float
+    until: float
+    shown: float
+    by_hand: bool
+
+
+def _early_rooms(match, half: int) -> list[EarlyRoom]:
+    """As salas de um tempo do mapa que vieram antes da última, na ordem do vídeo (vazia, se a sala não foi
+    recriada nele). Sem o lobby no vídeo, a revelação entre os dois banners pode ser do jogo novo: as da
+    sala vão só até o banner anterior."""
+    banners = [t for t, _ in _banners(match)]
+    games = [g for g in _new_games(match) if g.half == half]
+    out, since = [], -1e18
+    for i, game in enumerate(games):
+        shown = game.since if game.since < game.banner else max(t for t in banners if t < game.banner)
+        out.append(EarlyRoom(since, game.since, shown, not any(g.fresh for g in games[i:])))
+        since = game.since
+    return out
+
+
+def _room_items(match, observations: list[BanObs], half: int, room: EarlyRoom) -> list[tuple[int, BanObs]]:
+    """As leituras do HUD de uma sala: (round da escolha de operador, leitura)."""
+    return [(r, obs) for r, lo, hi in op_select_windows(match) if half_of(r) == half
+            for obs in observations if lo <= obs.t <= hi and room.since <= obs.t < room.until]
+
+
+def _room_order(match, observations: list[BanObs], reveals: list, not_before: float, half: int, top_atk: bool,
+                room: EarlyRoom) -> list[list[str]]:
+    """Os 3 bans de cada fileira na ordem de uma sala, só com o que foi visto nela (HUD e tela de
+    revelação); "?" na vaga que não foi lida, ou com menos de ``MIN_VOTES`` leituras do HUD e sem revelação."""
+    phases = _phase_reveals(match, [r for r in reveals if room.since <= r.t < room.shown], not_before)
+    votes = _cell_votes(_room_items(match, observations, half, room), half, top_atk, _revealed_cells(phases)[0][half])
+    out = []
+    for row in (0, 1):
+        cells = [votes[CELLS.index((row, col))] for col in range(3)]
+        out.append([name if cell.reveal[name] or cell.count[name] >= MIN_VOTES else UNKNOWN
+                    for (name, _), cell in zip(_pick_row([c.ranking() for c in cells]), cells)])
+    return out
+
+
+def _first_order(names: list[str], rooms: list[tuple[list[str], bool]]) -> list[str]:
+    """Os bans de uma fileira na ordem que vale. Decisão do analista (23/12): "se a ordem dos bans mudou, mas os
+    operadores se mantiveram iguais", vale a da sala inicial, a 1ª em que a ordem foi lida.
+
+    ``names``: a fileira na última sala; ``rooms``: a de cada sala de antes (``_room_order``) e se os bans
+    foram postos à mão depois dela. Com outros operadores, ou sem a ordem lida, fica a da última.
+
+    Lida só em parte: a sala posta à mão repete os operadores (nas lives de treino, em todas), e com 2 vagas
+    sabidas a outra é a do que sobra (5F 8/26, Villa: revelação do round 7 WAM e AZA, na sala nova MIR, AZA,
+    WAM: a inicial é WAM, AZA, MIR). A que recomeçou do round 1 refez os bans: os 2 primeiros só trocam de
+    ordem entre eles (SSG 8/30, Villa: SNA e ACE antes, SNA e HIB no jogo novo, e ACE só no 3º: outros
+    operadores, vale a nova)."""
+    for order, by_hand in rooms:
+        n = 3 if by_hand or order[2] != UNKNOWN else 2          # as vagas que dá para comparar
+        known = [name for name in order[:n] if name != UNKNOWN]
+        left = list((Counter(names[:n]) - Counter(known)).elements())
+        if len(known) >= 2 and len(left) == n - len(known) and (by_hand or not left):      # os mesmos operadores
+            return [name if name != UNKNOWN else left.pop() for name in order[:n]] + names[n:]
+    return names
+
+
 def decide(match, observations: list[BanObs], reveals: list | None = None,
            not_before: float = -1e18) -> MapBans:
     """Os 12 bans de um mapa a partir das leituras (mesma conta ao vivo e ao refazer das
     leituras gravadas). ``reveals``: telas de revelação lidas (``reveal.Reveal``), que
-    pesam muito mais que os ícones; ``not_before``: o fim do mapa anterior."""
-    by_half = _assign(match, observations, _revealed_halves(match, reveals or [], not_before))
+    pesam muito mais que os ícones; ``not_before``: o fim do mapa anterior.
+
+    No tempo em que a sala foi recriada, a última diz quem foi banido e, se os operadores são os
+    mesmos, a sala inicial diz a ordem (``_first_order``)."""
+    by_half = _assign(match, observations)
     typed = _typed_bans(match, reveals or [], not_before, by_half)
     revealed, reveal_sides, _ = _revealed(match, reveals or [], not_before, typed)
     ev1, ev2 = _side_evidence(by_half[1]), _side_evidence(by_half[2])
@@ -1276,6 +1315,8 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
     for half in (1, 2):
         top_atk = we_defended_first if half == 1 else not we_defended_first
         cell_votes = _cell_votes(by_half[half], half, top_atk, revealed[half])
+        early = [(_room_order(match, observations, reveals or [], not_before, half, top_atk, room), room.by_hand)
+                 for room in _early_rooms(match, half)]
         for row in (0, 1):
             idx = [CELLS.index((row, col)) for col in range(3)]
             if half in typed:
@@ -1292,36 +1333,54 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
                     if reads:
                         cell_votes[idx[c]].reveal[name] += reads
             picks = _pick_row([cell_votes[i].ranking() for i in idx])
+            row_bans = []                   # (sigla, leituras, aviso) de cada vaga
             for (name, _), i in zip(picks, idx):
                 cell = cell_votes[i]
                 n, total = cell.reads(name) if name != UNKNOWN else 0, cell.total
-                label = f"{_group_label(half, row, we_defended_first)} {CELLS[i][1] + 1}"
+                note = None
                 if name != UNKNOWN and cell.reveal[name]:
                     hud = cell.hud_top()
                     if hud is None:
-                        notes.append(f"{label}: {name} pela tela de revelação")
+                        note = f"{name} pela tela de revelação"
                     elif hud != name:
-                        notes.append(f"{label}: {name} pela tela de revelação (os ícones davam {hud})")
+                        note = f"{name} pela tela de revelação (os ícones davam {hud})"
                 elif n and n < MIN_VOTES:
-                    notes.append(f"{label}: só {n} leitura(s) ({name}), fica ?")
+                    note = f"só {n} leitura(s) ({name}), fica ?"
                     name = UNKNOWN
                 elif n and n / total < 0.5:
-                    notes.append(f"{label}: {name} em só {n} de {total} leituras")
+                    note = f"{name} em só {n} de {total} leituras"
+                row_bans.append((name, n, note))
+            label = _group_label(half, row, we_defended_first)
+            last = [name for name, _, _ in row_bans]
+            order = _first_order(last, [(rows[row], by_hand) for rows, by_hand in early])
+            if order != last:
+                notes.append(f"{label}: a sala foi recriada com os mesmos bans em outra ordem ({' '.join(last)}); "
+                             "vale a da sala inicial")
+                row_bans = [row_bans.pop([b[0] for b in row_bans].index(name)) for name in order]
+            for col, (name, n, note) in enumerate(row_bans):
                 values.append(name)
                 votes.append(n)
+                if note:
+                    notes.append(f"{label} {col + 1}: {note}")
     return MapBans(values, we_defended_first, votes, notes)
 
 
-def settled(match, observations: list[BanObs], half: int) -> bool:
-    """Todas as vagas do tempo já têm leituras de sobra concordando?"""
-    by_half = _assign(match, observations)
-    items = by_half[half]
+def settled(match, observations: list[BanObs], half: int, room: EarlyRoom | None = None) -> bool:
+    """Todas as vagas do tempo já têm leituras de sobra concordando? ``room``: só com as leituras dessa sala
+    (``_early_rooms``); a que acabou antes do 3º ban só tem as vagas dos 2 primeiros."""
+    cells = range(len(CELLS))
+    if room is None:
+        items = _assign(match, observations)[half]
+    else:
+        items = _room_items(match, observations, half, room)
+        if not any(r in FULL_ROUNDS[half] and room.since <= lo < room.until for r, lo, _ in op_select_windows(match)):
+            cells = [i for i in cells if CELLS[i][1] < 2]
     if not items:
         return False
     ev = _side_evidence(items)
     top_atk = ev[True] > ev[False]
     votes = _cell_votes(items, half, top_atk)
-    for i in range(len(CELLS)):
+    for i in cells:
         ranking = votes[i].ranking()
         if not ranking or ranking[0][1] < SETTLED_VOTES or ranking[0][1] < SETTLED_SHARE * votes[i].total:
             return False
@@ -1366,15 +1425,18 @@ class BanSearch:
             empty = looked = 0
             # a janela a mais de cada sala recriada (o round dela aparece duas vezes) não conta para desistir
             give_up = EMPTY_STOP + len(windows) - len({r for r, _, _ in windows})
+            rooms = _early_rooms(match, half)
             for r, lo, hi in windows:
+                # com a sala recriada, as escolhas das duas: a última diz quem foi banido, a inicial, a ordem
+                room = next((room for room in rooms if room.since <= lo < room.until), None)
+                if settled(match, self.observations, half, room):
+                    continue
                 before = len(self.observations)
                 look = self._window(lo, hi, photo=looked < SHOTS_PER_HALF)
                 looked += 1
                 look.reads = len(self.observations) - before
                 match.ban_log.append(look.text(match.number, r, lo, hi))
                 match.ban_shots += look.photos(match.number, r)
-                if settled(match, self.observations, half):
-                    break
                 empty = empty + 1 if look.reads == 0 else 0
                 if empty >= give_up:
                     break

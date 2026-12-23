@@ -283,6 +283,8 @@ def test_scan_finds_the_reveal_screen_without_reading_any_frame_more(tmp_path, r
 # (Kafe) foi recriado na 2ª metade (ver test_remake_without_the_new_game_ban_phase...).
 # No WC 7/30 (Border) o gabarito anota MIR no 3º ban de defesa nosso, mas a revelação do
 # round 4 mostra WAMAI | NOMAD (foto revelacao_mapa2_round04_04588s.jpg da análise).
+# M80 6/15 (Fortress): deles, BAN e KAI na sala inicial e KAI e BAN na nova. O gabarito tem a da nova; desde a
+# 0.17.53 sai a inicial, por decisão do analista (23/12): os mesmos operadores em outra ordem, vale a inicial.
 REAL_BANS = {
     "dz_12_10": [  # Border, Fortress, Kafe
         "WAM AZA CLA SNA GRIM LIO YIN GLA GRIM THO AZA ELA",
@@ -355,7 +357,7 @@ REAL_BANS = {
     ],
     "m80_6_15": [  # Consulate, Fortress (remake na 2ª metade), Nighthaven Labs (leituras da 0.14.11)
         "KAI SMO BAN MON BLI DOK MON SNA GRIM AZA KAI BAN",
-        "KAI AZA WAR MON ACE SNA MON SNA YIN KAI BAN SMO",
+        "KAI AZA WAR MON ACE SNA MON SNA YIN BAN KAI SMO",
         "KAI MIR BAN THE ACE GRIM MON GRIM DOK BAN MIR KAI",
     ],
     "cag_7_5": [  # Fortress, Nighthaven Labs, Border (tela parada no round 1)
@@ -442,7 +444,7 @@ def test_the_new_game_ban_phase_ends_at_its_first_banner_even_a_redone_round():
     assert values[:4] + values[5:] == "THO ELA DEN DOK YIN MON SNA DEI THO CAS CLA".split()
 
 
-@pytest.mark.parametrize("name, map_name, before, after", [
+@pytest.mark.parametrize("name, map_name, first, new", [
     ("packer_5_24", "Nighthaven Labs", "KAI MIR BAN YIN SNA GRIM GRIM NOM ACE BAN KAI CLA",
      "KAI MIR BAN YIN SNA GRIM GRIM NOM ACE KAI BAN CLA"),
     ("ssg_5_21", "Border", "AZA MIR SOL SNA DEI BLI GLA YIN SNA AZA MIR SMO",
@@ -450,53 +452,78 @@ def test_the_new_game_ban_phase_ends_at_its_first_banner_even_a_redone_round():
     ("ssg_5_26", "Chalet", "AZA THO SMO SNA DEI BLI SNA GRIM LIO AZA THO ELA",
      "AZA THO SMO SNA DEI BLI GRIM SNA LIO AZA THO ELA"),
 ])
-def test_in_a_recreated_room_the_ban_order_is_the_new_games(name, map_name, before, after):
+def test_in_a_recreated_room_the_ban_order_is_the_first_rooms(name, map_name, first, new):
     """Packer 5/24 Labs (remake no round 4), SSG 5/21 Border (no 2) e SSG 5/26 Chalet (no 5): a sala
-    foi recriada com o placar de antes e os bans postos à mão, os mesmos operadores em outra ordem. O
-    HUD do jogo novo (e o gabarito do analista) mostram a ordem nova; as leituras de antes do remake,
-    que são mais, davam a velha. Só com as leituras de antes, a decisão continua a de antes."""
+    foi recriada com o placar de antes e os bans postos à mão, os mesmos operadores em outra ordem.
+
+    Vale a ordem da sala inicial. Até a 0.17.52 valia a da nova (é a que a planilha tinha nestes mapas), e
+    este teste cobrava ela; mudou por decisão do analista em 23/12. O aviso diz qual era a da nova; sem as
+    leituras da sala inicial, vale ela."""
     from r6rounds import readings
 
     data = readings.load(DATA / "bans_reais" / f"{name}.json.gz")
     match = next(m for m in readings.replay(data) if m.name == map_name)
-    assert " ".join(match.bans.sheet_values()) == after
+    assert " ".join(match.bans.sheet_values()) == first
+    groups = [(first.split()[i:i + 3], new.split()[i:i + 3]) for i in (0, 3, 6, 9)]
+    said = [note.split("(")[1].split(")")[0] for note in match.bans.notes if "vale a da sala inicial" in note]
+    assert said and sorted(said) == sorted(" ".join(later) for before, later in groups if before != later)
     [game] = [g for g in bans._new_games(match) if g.half == 1]
     assert game.round_no in (2, 4, 5) and not game.fresh and bans.remake_half(match) != 1
-    end = next(t for t, n in bans._banners(match) if n == 6)
-    old = [o for o in data["bans"] if not game.since <= o["t"] <= end]
-    again = next(m for m in readings.replay(dict(data, bans=old)) if m.name == map_name)
-    assert " ".join(again.bans.sheet_values()) == before
+    late = dict(data, bans=[o for o in data["bans"] if not match.rounds[0].t_start - 600 <= o["t"] < game.since],
+                revelacoes=[r for r in data["revelacoes"] if not match.rounds[0].t_start - 600 <= r["t"] < game.since])
+    again = next(m for m in readings.replay(late) if m.name == map_name)
+    assert not any("vale a da sala inicial" in note for note in again.bans.notes)
 
 
-def test_a_room_that_only_played_the_last_round_still_gives_the_ban_order(monkeypatch):
+def test_the_first_order_can_come_from_the_reveal_screens_alone():
     """C9 5/29, Fortress: a sala caiu depois do round 11 e a nova só jogou o 12. A revelação deu, dos
     atacantes que eles baniram, SNAKE e GLAZ no round 7 e MONTAGNE no 10; na sala nova os bans foram
-    postos em outra ordem, MON, SNA, GLA, e é essa que o gabarito do analista tem. Com a regra virada (a
-    sala de um round só não muda a ordem), sai a da revelação, embora só a sala nova tenha sido lida."""
+    postos em outra ordem, MON, SNA, GLA. Da sala inicial nenhuma escolha de operador foi lida, mas a revelação
+    basta: vale SNA, GLA, MON (até a 0.17.52, MON, SNA, GLA; decisão do analista em 23/12)."""
     from r6rounds import readings
 
     data = readings.load(DATA / "bans_reais" / "c9_5_29.json.gz")
     [fortress] = readings.replay(data)
     [game] = bans._new_games(fortress)
     assert (fortress.name, game.half, game.round_no, game.fresh) == ("Fortress", 2, 12, False)
-    assert " ".join(fortress.bans.sheet_values()) == "KAI BAN CLA MON SNA GLA MON YIN SNA ELA THO CLA"
-    monkeypatch.setattr(bans, "NEW_ORDER_MIN_ROUNDS", 2)
-    [fortress] = readings.replay(data)
+    [room] = bans._early_rooms(fortress, 2)
+    assert room.by_hand and not bans._room_items(fortress, [bans.BanObs.from_dict(d) for d in data["bans"]], 2, room)
     assert " ".join(fortress.bans.sheet_values()) == "KAI BAN CLA SNA GLA MON MON YIN SNA ELA THO CLA"
+    [fortress] = readings.replay(dict(data, revelacoes=[]))
+    assert " ".join(fortress.bans.sheet_values()) == "KAI BAN CLA MON SNA GLA MON YIN SNA ELA THO CLA"
+
+
+def test_the_first_order_can_be_completed_only_when_the_bans_were_typed():
+    """SSG 8/30, Villa: a sala caiu depois do round 7 e o jogo novo recomeçou do round 1. Antes, SNAKE e ACE; no
+    jogo novo, SNAKE e HIBANA, e ACE só no 3º ban: outros operadores na fase, vale a ordem do jogo novo (SNA,
+    HIB, ACE), e não a inicial completada com o que sobra (SNA, ACE, HIB)."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "ssg_8_30.json.gz")
+    villa = readings.replay(data)[0]
+    [room] = bans._early_rooms(villa, 2)
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    order = bans._room_order(villa, [bans.BanObs.from_dict(d) for d in data["bans"]], reveals, -1e18, 2, False, room)
+    assert not room.by_hand and order == [["WAM", "AZA", "?"], ["SNA", "ACE", "?"]]
+    assert villa.bans.by_side()["deles_atk"] == ["SNA", "HIB", "ACE"]
 
 
 def test_bans_typed_in_a_recreated_room_can_swap_phases():
     """SSG 5/26, Lair: antes da queda a revelação do round 7 deu DEIMOS e CAPITÃO e a do round 10,
     SOLID SNAKE (45 s depois do round 9, e o lobby só 3:26 depois: ela é do jogo de antes, não a fase
     de ban do novo). Na sala nova os bans foram postos à mão: DEI, SNA, CAP. O HUD de lá mostra a
-    vaga de cada um, mas lia o CAPITÃO como DOKKAEBI; a revelação diz quem são os três."""
+    vaga de cada um, mas lia o CAPITÃO como DOKKAEBI; a revelação diz quem são os três. São os mesmos
+    operadores: vale a ordem da sala inicial (decisão do analista em 23/12; até a 0.17.52 saía a da nova)."""
     from r6rounds import readings
 
     data = readings.load(DATA / "bans_reais" / "ssg_5_26.json.gz")
     lair = readings.replay(data)[1]
     assert lair.name == "Lair" and bans.remake_half(lair) == 2
-    assert lair.bans.by_side()["nosso_atk"] == ["DEI", "SNA", "CAP"]
-    assert lair.bans.by_side()["deles_def"] == ["MIR", "BAN", "KAI"]
+    assert lair.bans.by_side()["nosso_atk"] == ["DEI", "CAP", "SNA"]
+    assert lair.bans.by_side()["deles_def"] == ["KAI", "BAN", "MIR"]
+    assert [note for note in lair.bans.notes if "vale a da sala inicial" in note] == [
+        "Nosso ATK: a sala foi recriada com os mesmos bans em outra ordem (DEI SNA CAP); vale a da sala inicial",
+        "Deles DEF: a sala foi recriada com os mesmos bans em outra ordem (MIR BAN KAI); vale a da sala inicial"]
     reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
     assert [seen for *_, seen in bans._new_game_phases(lair, reveals)] == [False]
     observations = [bans.BanObs.from_dict(d) for d in data["bans"]]
@@ -556,14 +583,15 @@ def test_a_stuck_reveal_screen_does_not_count():
 def test_after_a_remake_only_the_new_game_icons_count_in_that_half():
     """M80 6/15, Fortress: recriada só com a 2ª metade (o jogo novo refez os rounds 7-9).
     Antes do remake deles BAN e KAI (revelação do round 7 e ícones dos rounds 7-9); o
-    jogo novo baniu KAI e BAN (ícones dos rounds 11 e 12), e o gabarito anota os do jogo
-    novo. Na 0.14.11 os ícones de antes (mais leituras) davam BAN KAI."""
+    jogo novo baniu KAI e BAN (ícones dos rounds 11 e 12). Quem foi banido vem só dos ícones do
+    jogo novo; a ordem, com os mesmos operadores, é a da sala inicial, BAN e KAI (decisão do analista em
+    23/12; até a 0.17.52 saía a do jogo novo, a do gabarito)."""
     from r6rounds import readings
 
     data = readings.load(DATA / "bans_reais" / "m80_6_15.json.gz")
     fortress = readings.replay(data)[1]
     assert fortress.name == "Fortress" and bans.remake_half(fortress) == 2
-    assert fortress.bans.by_side()["deles_def"] == ["KAI", "BAN", "SMO"]
+    assert fortress.bans.by_side()["deles_def"] == ["BAN", "KAI", "SMO"]
     observations = [bans.BanObs.from_dict(d) for d in data["bans"]]
     second = bans._assign(fortress, observations)[2]
     assert second and {r for r, _ in second} == {11, 12}
@@ -575,7 +603,8 @@ def test_remake_with_the_same_round_numbers_keeps_the_reveal_screens():
     SNAKE, AZAMI | ACE, MIRA | MONTAGNE) são as da partida e valem; antes, o remake no 1º
     tempo jogava fora todas. O 2º ban de ataque nosso (THA, sem revelação: a do round 1
     era uma tela com chiado) veio dos ícones, que liam YIN: só sai certo analisando de
-    novo, com o molde do HUD do THATCHER (ver test_bans)."""
+    novo, com o molde do HUD do THATCHER (ver test_bans). Os 2 primeiros deles na sala de antes eram
+    AZA e WAM, e na nova WAM e AZA: vale a ordem inicial (decisão do analista em 23/12)."""
     from r6rounds import readings
 
     data = readings.load(DATA / "bans_reais" / "ol_9_29.json.gz")
@@ -586,7 +615,7 @@ def test_remake_with_the_same_round_numbers_keeps_the_reveal_screens():
     _, _, phases = bans._revealed(villa, reveals, -1e18)
     assert set(phases) == {4, 7, 10}
     values = villa.bans.sheet_values()
-    assert values[:7] + values[8:] == "WAM AZA MIR SNA ACE MON SNA ACE WAM AZA KAI".split()
+    assert values[:7] + values[8:] == "WAM AZA MIR SNA ACE MON SNA ACE AZA WAM KAI".split()
     assert [" ".join(m.bans.sheet_values()) for m in maps[1:]] == [
         "KAI BAN MIR THE ACE SNA ACE THE GRIM KAI BAN MIR",          # Clubhouse
         "WAM AZA MIR SNA ACE DEI SNA GLA MON AZA WAM THO",           # Chalet

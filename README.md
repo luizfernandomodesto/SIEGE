@@ -124,9 +124,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    o jogo revela um ban de cada time por vez: duas telas seguidas). Num mapa com
    remake em que o jogo novo conta os rounds de outro jeito (o round 8 da partida é o
    round 2 dele), o jogo novo refaz as fases de ban com a numeração dele. Nos ícones,
-   daquele tempo em diante só valem os das escolhas de operador do jogo novo, se elas
-   foram lidas (M80 6/15, Fortress: antes do remake deles BAN e KAI, no jogo novo KAI e
-   BAN; o gabarito anota os do jogo novo). Na revelação: a da fase de ban do começo do
+   daquele tempo em diante só os das escolhas de operador do jogo novo dizem quem foi
+   banido, se elas foram lidas. Na revelação: a da fase de ban do começo do
    jogo novo (entre o último banner antes do remake e o 1º do jogo novo) não dá para
    pôr numa fase da partida e não conta; a de antes do remake naquele tempo só conta se
    a do jogo novo não apareceu (aí o jogo novo repetiu os bans: DZ ACAD 7/13 Chalet,
@@ -135,11 +134,22 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    Recriada com o placar (o jogo novo segue a numeração), só não conta a revelação
    entre o banner de antes e o do round refeito. **Ordem dos bans na sala recriada:** quem
    recria a sala com o placar de antes põe os bans à mão, os mesmos operadores, mas às vezes
-   em outra ordem. Vale a ordem da sala nova, mesmo que ela só tenha jogado o último round:
-   nas lives de treino a ordem mudou em 11 salas recriadas, e o gabarito tem a da sala nova
-   nas 11 (no C9 5/29 Fortress ela só jogou o round 12). Qual sala vale é um número só, em
-   `bans.py` (`NEW_ORDER_MIN_ROUNDS`: 1 = sempre a última; 2 = a que jogou um round só não
-   muda a ordem; 13 = sempre a 1ª). **Tela de revelação parada:** uma
+   em outra ordem. A regra, decidida pelo analista em 23/12:
+   - os mesmos operadores, em outra ordem: vale a ordem da **sala inicial** (C9 5/29 Fortress:
+     SNA, GLA, MON antes da queda e MON, SNA, GLA na sala nova; sai SNA, GLA, MON);
+   - operador diferente: vale a sala nova;
+   - a ordem da sala inicial não apareceu no vídeo: vale a da sala nova.
+
+   É conferido por tempo do mapa e por time, e vale também para o jogo novo que recomeçou do
+   round 1. Quando a sala inicial caiu antes do 3º ban, ou só parte dela foi lida, bastam
+   2 bans na ordem: na sala posta à mão o outro é o que sobra; na que refez a fase de bans,
+   só se os 2 primeiros forem os mesmos (SSG 8/30 Villa: SNA e ACE antes, SNA e HIB no jogo
+   novo: outros operadores, vale a nova). Até a 0.17.52 valia sempre a ordem da sala nova.
+   Para isso o programa lê a escolha de operador das duas salas (5 a 15 s a mais de análise
+   na live com sala recriada; nada nas outras), e o relatório avisa: "a sala foi recriada com
+   os mesmos bans em outra ordem (...); vale a da sala inicial".
+
+   **Tela de revelação parada:** uma
    revelação de verdade fica no máximo uns 10 s numa tela; o mesmo par de nomes por
    mais de 20 s na mesma tela é a tela de alguém congelada (CAG 7/5 Border: "KAID |
    SOLID SNAKE" por 4 minutos), e esse par não conta naquela fase. Nomes curtos

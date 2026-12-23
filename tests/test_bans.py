@@ -571,7 +571,7 @@ def test_a_recreated_room_is_read_first_and_before_its_own_banner():
     """Sala recriada no meio do 1º tempo (lobby visto aos 1400 s, entre os banners dos rounds 4 e 5): a
     escolha de operador do round 5 vem depois do lobby, longe do banner do 4; a janela dela é contada do
     banner do 5. As do jogo novo são lidas primeiro (as de antes bastavam para parar de ler), e de tudo o
-    que foi lido valem as do jogo novo."""
+    que foi lido são elas que dizem quem foi banido."""
     m = _map((1, 200.0), (2, 500.0), (3, 800.0), (4, 1100.0), (5, 1800.0), (6, 2100.0))
     normal = [(5, 1110.0, 1175.0), (6, 1810.0, 1875.0)]
     assert bans.op_select_windows(m)[-3:] == [*normal, (7, 2110.0, 2175.0)]
@@ -581,53 +581,106 @@ def test_a_recreated_room_is_read_first_and_before_its_own_banner():
     assert bans.op_select_windows(m)[-1] == new
     assert bans.reading_order(m)[1][:3] == [new, normal[1], (4, 810.0, 875.0)]
     old = [_obs(820 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(40)]
-    late = [_obs(1600 + i, ["THA", "SLE", "ASH"], ["BAN", "MIR", "KAI"]) for i in range(bans.SETTLED_VOTES)]
+    late = [_obs(1600 + i, ["THA", "SLE", "BUC"], ["BAN", "MIR", "VIG"]) for i in range(bans.SETTLED_VOTES)]
     assert bans.decide(m, old + late[1:]).by_side()["nosso_atk"] == ["SLE", "THA", "ASH"]     # poucas: valem todas
     bans_ = bans.decide(m, old + late).by_side()
-    assert (bans_["nosso_atk"], bans_["deles_def"]) == (["THA", "SLE", "ASH"], ["BAN", "MIR", "KAI"])
+    assert (bans_["nosso_atk"], bans_["deles_def"]) == (["THA", "SLE", "BUC"], ["BAN", "MIR", "VIG"])
 
 
-@pytest.mark.parametrize("least, lobbies, order, windows", [
-    # hoje: a ordem da última sala, até a que só jogou o último round (o 6)
-    (1, [2050.0], "ASH SLE THA", [2170, 810, 1110, 1810, 210, 510]),
-    # a sala de um round só não muda a ordem: a escolha de operador dela é a última a ser lida...
-    (2, [2050.0], "SLE THA ASH", [810, 1110, 1810, 210, 510, 2170]),
-    # ... a de dois rounds (5 e 6) muda; duas salas de um round só, nenhuma muda
-    (2, [1400.0], "THA SLE ASH", [1470, 1810, 810, 1110, 210, 510]),
-    (2, [1400.0, 2050.0], "SLE THA ASH", [810, 1110, 210, 510, 1470, 1810, 2170]),
-    # sempre a 1ª sala
-    (13, [1400.0], "SLE THA ASH", [810, 1110, 210, 510, 1470, 1810]),
+# Decisão do analista (23/12): "Se a ordem dos bans mudou, mas os operadores se mantiveram iguais", vale a ordem
+# inicial. Até a 0.17.52 valia a ordem da última sala, e estes testes cobravam ela.
+@pytest.mark.parametrize("first, by_hand, last, order", [
+    ("SLE THA ASH", True, "ASH SLE THA", "SLE THA ASH"),      # os mesmos operadores: a ordem da sala inicial
+    ("SLE THA ASH", False, "ASH SLE THA", "SLE THA ASH"),     # ... também se a nova recomeçou do round 1
+    ("SLE THA ASH", True, "ASH SLE BUC", "ASH SLE BUC"),      # outro operador: a sala nova
+    ("? ? ?", True, "ASH SLE THA", "ASH SLE THA"),            # sala inicial não lida: a sala nova
+    ("SLE ? ?", True, "ASH SLE THA", "ASH SLE THA"),          # lida de menos para saber a ordem: a sala nova
+    ("? ? ASH", True, "THA ASH SLE", "THA ASH SLE"),
+    ("SLE THA ?", True, "THA SLE ASH", "SLE THA ASH"),        # caiu antes do 3º ban: a ordem dos 2 que tinha
+    ("SLE THA ?", False, "THA SLE ASH", "SLE THA ASH"),
+    ("SLE THA ?", True, "ASH THA SLE", "SLE THA ASH"),        # posta à mão, com os mesmos: sobra o 3º
+    ("SLE ? ASH", True, "ASH THA SLE", "SLE THA ASH"),
+    ("SLE THA ?", False, "SLE ASH THA", "SLE ASH THA"),       # refez os bans: 2 primeiros diferentes, a sala nova
+    ("SLE THA ?", True, "THA BUC ASH", "THA BUC ASH"),
+    ("SLE THA ASH", True, "THA ? ASH", "THA ? ASH"),          # a nova com uma vaga sem leitura: não dá para comparar
+    ("SLE - ASH", True, "ASH SLE -", "SLE - ASH"),            # "sem ban" também tem lugar
+    ("- - ASH", True, "- ASH -", "- - ASH"),
 ])
-def test_which_room_gives_the_ban_order_is_decided_by_one_number(monkeypatch, least, lobbies, order, windows):
-    """``NEW_ORDER_MIN_ROUNDS``: a sala recriada que jogou menos rounds que isso não muda a ordem dos bans,
-    e as leituras dela, mesmo sendo mais, não contam. Só contam se das outras salas há poucas."""
-    monkeypatch.setattr(bans, "NEW_ORDER_MIN_ROUNDS", least)
+def test_the_ban_order_is_the_first_rooms_when_the_operators_are_the_same(first, by_hand, last, order):
+    assert " ".join(bans._first_order(last.split(), [(first.split(), by_hand)])) == order
+
+
+def test_with_more_than_one_recreated_room_the_order_is_the_first_one_that_was_read():
+    rooms = [(["?"] * 3, True), (["THA", "ASH", "SLE"], True), (["SLE", "THA", "ASH"], True)]
+    assert bans._first_order(["ASH", "SLE", "THA"], rooms) == ["THA", "ASH", "SLE"]
+    # a 1ª sala com outros operadores: vale a 1ª que já tinha os da última
+    rooms[0] = (["BUC", "THA", "SLE"], True)
+    assert bans._first_order(["ASH", "SLE", "THA"], rooms) == ["THA", "ASH", "SLE"]
+
+
+def test_a_recreated_room_keeps_the_ban_order_of_the_first_room():
+    """Sala recriada nos rounds 5 e 6: vale a ordem da inicial, mesmo com menos leituras e lida só até onde dá
+    para dizer a ordem; o time que trocou um operador fica com a da sala nova. O aviso diz o que aconteceu."""
     m = _map((1, 200.0), (2, 500.0), (3, 800.0), (4, 1100.0), (5, 1800.0), (6, 2500.0))
-    m.lobbies = lobbies
-    theirs = ["MIR", "KAI", "BAN"]
-    first = [_obs(820 + i, ["SLE", "THA", "ASH"], theirs) for i in range(bans.SETTLED_VOTES)]
-    late = [_obs(1500 + i, ["THA", "SLE", "ASH"], theirs) for i in range(20) if 1400.0 in lobbies]
-    late += [_obs(2200 + i, ["ASH", "SLE", "THA"], theirs) for i in range(30) if 2050.0 in lobbies]
-    assert " ".join(bans.decide(m, first + late).by_side()["nosso_atk"]) == order
-    assert [lo for _, lo, _ in bans.reading_order(m)[1]] == windows
-    assert bans.decide(m, first[1:] + late).by_side()["nosso_atk"] != ["SLE", "THA", "ASH"]
+    m.lobbies = [1400.0, 2050.0]
+    first = [_obs(820 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(bans.MIN_VOTES)]
+    late = [_obs(1500 + i, ["THA", "SLE", "ASH"], ["KAI", "MIR", "VIG"]) for i in range(20)]
+    late += [_obs(2200 + i, ["ASH", "SLE", "THA"], ["VIG", "KAI", "MIR"]) for i in range(30)]
+    assert [(room.since, room.until) for room in bans._early_rooms(m, 1)] == [(-1e18, 1400.0), (1400.0, 2050.0)]
+    result = bans.decide(m, first + late)
+    assert result.by_side()["nosso_atk"] == ["SLE", "THA", "ASH"]           # a inicial
+    assert result.by_side()["deles_def"] == ["KAI", "MIR", "VIG"]           # VIG no lugar do BAN: a 1ª com os três
+    assert result.votes[:6] == [30] * 6
+    assert result.notes == [
+        "Nosso ATK: a sala foi recriada com os mesmos bans em outra ordem (ASH SLE THA); vale a da sala inicial",
+        "Deles DEF: a sala foi recriada com os mesmos bans em outra ordem (VIG KAI MIR); vale a da sala inicial"]
+    # uma leitura a menos na inicial: não diz a ordem, e vale a da sala seguinte; sem nenhuma, a da nova
+    assert bans.decide(m, first[1:] + late).by_side()["nosso_atk"] == ["THA", "SLE", "ASH"]
+    assert bans.decide(m, late[20:]).by_side()["nosso_atk"] == ["ASH", "SLE", "THA"]
+    # só com os 2 primeiros bans lidos na sala inicial (escolha do round 2), o 3º é o que sobra
+    early = [_obs(220 + i, ["THA", "ASH", "-"], ["MIR", "KAI", "-"]) for i in range(5)]
+    assert bans.decide(m, early + late).by_side()["nosso_atk"] == ["THA", "ASH", "SLE"]
+    # sem sala recriada não há ordem inicial: todas as leituras do tempo contam juntas
+    m.lobbies = []
+    assert bans._early_rooms(m, 1) == [] and not bans.decide(m, first + late).notes
 
 
-def test_a_room_that_does_not_change_the_order_still_gives_the_bans_of_the_next_half(monkeypatch):
-    """Com a ordem sempre da 1ª sala: a que entrou no round 5 não muda os bans do 1º tempo, mas os do 2º
-    foram feitos nela, e as escolhas de operador do 2º tempo contam (e são lidas na ordem de sempre)."""
-    from r6rounds.reveal import Reveal
+def test_a_room_that_starts_again_from_round_1_also_keeps_the_first_order():
+    """A sala caiu na escolha de operador do round 7 e o jogo novo refez a fase de ban: nosso time baniu os
+    mesmos 2 em outra ordem (vale a inicial, e o 3º ban é o do jogo novo); eles trocaram um (vale a nova, mesmo
+    que o operador de antes volte no 3º ban)."""
+    m = _map(*[(n, 300.0 * n) for n in range(1, 7)], *[(n, 600.0 + 300.0 * n) for n in range(7, 13)])
+    m.lobbies = [1870.0]
+    [room] = bans._early_rooms(m, 2)
+    assert bans._new_games(m)[0].fresh and not room.by_hand
+    first = [_obs(1820 + i, ["VAL", "ECH", "-"], ["ZOF", "NOM", "-"], top_atk=False) for i in range(20)]
+    second = [_obs(3320 + i, ["ECH", "VAL", "MUT"], ["ZOF", "IQ", "NOM"], top_atk=False) for i in range(20)]
+    result = bans.decide(m, first + second).by_side()
+    assert (result["nosso_def"], result["deles_atk"]) == (["VAL", "ECH", "MUT"], ["ZOF", "IQ", "NOM"])
 
-    monkeypatch.setattr(bans, "NEW_ORDER_MIN_ROUNDS", 13)
+
+def test_the_order_of_the_first_half_does_not_change_the_second():
+    """A sala que entrou no round 5 não muda a ordem dos bans do 1º tempo, mas os do 2º foram feitos nela."""
     m = _map(*[(n, 300.0 * n) for n in range(1, 5)], *[(n, 600.0 + 300.0 * n) for n in range(5, 13)])
     m.lobbies = [1400.0]
     first = [_obs(920 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(20)]
+    first += [_obs(2000 + i, ["ASH", "THA", "SLE"], ["MIR", "KAI", "BAN"]) for i in range(20)]
     second = [_obs(3320 + i, ["VAL", "ECH", "MUT"], ["ZOF", "NOM", "IQ"], top_atk=False) for i in range(20)]
-    assert bans.decide(m, first + second).by_side()["nosso_def"] == ["VAL", "ECH", "MUT"]
-    phases = ((2440.0, "ECH", "ZOF"), (2450.0, "VAL", "NOM"), (3330.0, "MUT", "IQ"))     # rounds 7, 7 e 10
-    shown = [Reveal(t, tile, ours, DEF, theirs, ATK) for t, ours, theirs in phases for tile in range(5)]
-    assert bans.decide(m, first + second, shown).by_side()["nosso_def"] == ["VAL", "ECH", "MUT"]
-    assert [r for r, _, _ in bans.reading_order(m)[2]] == [10, 11, 12, 7, 8, 9]
+    result = bans.decide(m, first + second).by_side()
+    assert (result["nosso_atk"], result["nosso_def"]) == (["SLE", "THA", "ASH"], ["VAL", "ECH", "MUT"])
+    assert bans._early_rooms(m, 2) == []
+
+
+def test_without_the_lobby_the_reveal_between_the_two_rooms_does_not_count_for_the_first():
+    """Sem o lobby no vídeo não dá para saber de que sala é a revelação entre os dois banners: a da sala
+    inicial vai só até o banner anterior."""
+    m = _map((1, 200.0), (2, 500.0), (3, 800.0))
+    m.rounds[2].notes.append("REMAKE: a partida foi recriada com o placar aqui")
+    [room] = bans._early_rooms(m, 1)
+    assert (room.until, room.shown, room.by_hand) == (800.0, 500.0, True)
+    m.lobbies = [600.0]
+    [room] = bans._early_rooms(m, 1)
+    assert (room.until, room.shown) == (600.0, 600.0)
 
 
 def test_a_room_that_starts_again_from_round_1_still_reads_every_window():
@@ -746,6 +799,11 @@ def _windows_read(monkeypatch, found, lobbies=()):
 
 def test_rounds_4_to_6_and_10_to_12_are_read_first_and_agreeing_reads_stop_the_half(monkeypatch):
     assert _windows_read(monkeypatch, lambda r: 20) == [4, 10]
+    # sala recriada no round 5: a nova diz quem foi banido e a inicial, a ordem; cada uma é lida até bastar
+    assert _windows_read(monkeypatch, lambda r: 20, [850.0]) == [5, 4, 10]
+    assert _windows_read(monkeypatch, lambda r: 5, [850.0]) == [5, 6, 4, 5, 10, 11]
+    # recriada no round 3: a inicial só tem os 2 primeiros bans, e uma escolha de operador basta
+    assert _windows_read(monkeypatch, lambda r: 20, [450.0]) == [4, 2, 10]
 
 
 def test_half_without_any_legible_hud_is_given_up_after_three_op_selects(monkeypatch):
