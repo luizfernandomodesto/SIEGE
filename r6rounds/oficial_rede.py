@@ -54,6 +54,11 @@ UPDATE_SCRIPT = ("o código que está no Google é de uma versão antiga, que n�
 # não tomar o lugar das perguntas numa tela baixa: os passos estão na janela que ele manda abrir)
 UPDATE_PICKS = ("os personagens (Atom OP a Kas OP) não foram: o código que está no Google é de antes deles. Troque o código "
                 "em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
+# (o mesmo para a aba dos horários, que o código antigo não conhece; e um aviso só quando faltam os dois)
+UPDATE_CLOCK = ("os horários das kills não foram: o código que está no Google é de antes deles. Troque o código em \"Ligação "
+                "com a planilha...\" (os passos estão lá) e envie de novo")
+UPDATE_PICKS_AND_CLOCK = ("os personagens (Atom OP a Kas OP) e os horários das kills não foram: o código que está no Google é "
+                          "de antes deles. Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
 
 _WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode acessar\" tem que estar como "
         "\"Qualquer pessoa\" (e não \"Qualquer pessoa com Conta do Google\") e \"Executar como\" como \"Eu\"")
@@ -63,8 +68,8 @@ class OficialError(RuntimeError):
     """O que deu errado, com a mensagem pronta para mostrar (sem a chave e sem o endereço).
 
     ``code``: os do script ("chave", "aba", "cabecalho", "coluna", "linha", "formula", "valor", "mudou",
-    "ocupado", "interno") e os daqui: "versao" (o script colado é de antes da Homepage), "login" (o script não está aberto para o programa), "endereco" (não há
-    script nele), "rede", "tempo", "resposta" (não veio a resposta do script).
+    "ocupado", "interno") e os daqui: "versao" (o script colado é de antes da Homepage, ou da aba dos horários), "login" (o
+    script não está aberto para o programa), "endereco" (não há script nele), "rede", "tempo", "resposta" (não veio a resposta do script).
     ``changed``: as células citadas pelo script, com o valor de agora.
     ``unsure``: era uma gravação e não dá para saber se foi feita: leia a planilha de novo.
     ``undone``: a planilha recusou alguma célula no meio da gravação, e tudo voltou como estava."""
@@ -205,6 +210,7 @@ class Oficial:
         self._people: dict[int, str] = {}
         self._seen: dict[tuple[int, int], object] = {}
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
+        self._clock_free = 0                 # a primeira linha livre da aba dos horários, na última leitura dela
         self.unverified: list[tuple[int, int, object]] = []
         self.notice = ""
 
@@ -261,6 +267,38 @@ class Oficial:
         done = reply.get("gravadas")
         return done if isinstance(done, int) else len(sent)
 
+    def read_clock(self) -> dict:
+        """A aba "Relógio das kills": {"existe": False}, ou "existe", "cabecalho", "linhas" ([o número da linha, os 12
+        valores]) e "livre" (a primeira linha embaixo delas). ``code`` "versao": o script colado é de antes dela."""
+        reply = self._call({"acao": "ler_relogio"}, writing=False, old=UPDATE_CLOCK)
+        rows, free = reply.get("linhas"), reply.get("livre")
+        if reply.get("existe") is not False and not (
+                isinstance(reply.get("cabecalho"), list) and isinstance(rows, list) and isinstance(free, int)
+                and all(isinstance(row, list) and len(row) == 13 for row in rows)):
+            raise OficialError("resposta", "o script do Google respondeu sem as linhas da aba dos horários")
+        self._clock_free = free if reply.get("existe") else 2
+        return reply
+
+    def write_clock(self, new_rows, swaps=(), create: bool = False) -> int:
+        """Grava na aba "Relógio das kills" e devolve quantas linhas. ``new_rows``: as que entram embaixo da última, cada
+        uma com os 12 valores. ``swaps``: um par (antes, depois) por round, com as linhas dele como vieram em ``read_clock``
+        e as que ficam no lugar delas. ``create``: a aba ainda não existe. É tudo ou nada, e só vale para a última leitura:
+        se a aba mudou depois dela (até por este mesmo pedido, mandado duas vezes), ``code`` "mudou" e nada é gravado."""
+        self.unverified, self.notice = [], ""
+        new = [[_plain(value) for value in row] for row in new_rows]
+        pairs = [{"antes": [[_plain(value) for value in row] for row in before],
+                  "depois": [[_plain(value) for value in row] for row in after]} for before, after in swaps]
+        if not new and not pairs:
+            return 0
+        if not self._clock_free:
+            raise OficialError("mudou", "a aba dos horários ainda não foi lida")
+        reply = self._call({"acao": "gravar_relogio", "versao_da_aba": "nova" if create else "existe",
+                            "livre": self._clock_free, "novas": new, "trocas": pairs}, writing=True, old=UPDATE_CLOCK)
+        self.notice = str(reply.get("aviso") or "")
+        self.unverified = _cells(reply.get("nao_conferidas"))
+        done = reply.get("gravadas")
+        return done if isinstance(done, int) else len(new) + sum(len(pair["depois"]) for pair in pairs)
+
     def _check_kills(self, sent: list, rows: set[int]) -> None:
         """A última trava (regra do analista, 22/12): nenhuma gravação deixa um round com mais de 5 kills do time."""
         new = {(row, col): after for row, col, _, after in sent}
@@ -271,7 +309,8 @@ class Oficial:
                 raise OficialError("valor", f"o time ficaria com {sum(then):g} kills no round da linha {row}, e o máximo é "
                                             f"{TEAM_KILLS}: nada deste vídeo foi gravado")
 
-    def _call(self, payload: dict, *, writing: bool) -> dict:
+    def _call(self, payload: dict, *, writing: bool, old: str = UPDATE_SCRIPT) -> dict:
+        """``old``: o que dizer se o script colado no Google é de antes deste pedido."""
         body = json.dumps({"chave": self._key, **payload}, separators=(",", ":")).encode("ascii")   # (acento vai como \u00e3)
         raw, problem = b"", None
         try:
@@ -287,17 +326,17 @@ class Oficial:
         if not isinstance(reply, dict):
             raise _page_problem(raw, writing)
         if reply.get("ok") is not True:
-            raise self._refusal(reply)
+            raise self._refusal(reply, old)
         return reply
 
-    def _refusal(self, reply: dict) -> OficialError:
+    def _refusal(self, reply: dict, old: str = UPDATE_SCRIPT) -> OficialError:
         code = str(reply.get("erro") or "interno")
         if code == "chave":
             return OficialError("chave", "a chave do programa não é a do script do Google: copie o código de novo na "
                                          "janela, cole no projeto do Apps Script, salve e, em Implantar > Gerenciar "
                                          "implantações, edite e escolha \"Nova versão\"")
         if code == "interno" and str(reply.get("mensagem") or "").startswith(_OLD_SCRIPT):
-            return OficialError("versao", UPDATE_SCRIPT)
+            return OficialError("versao", old)
         message = str(reply.get("mensagem") or f"o script do Google recusou o pedido ({code})")
         for secret in (self._key, self._url):
             message = message.replace(secret, "...") if secret else message
