@@ -42,6 +42,7 @@ from .banner import LOSS, WIN, channel_min, normalize, reason_side
 from .cause import KILLS, NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective, wiped_out
 from .icones import IconWatcher
 from .objective import ObjectiveTracker
+from .relogio import ClockWatcher
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 NAMES_FILE = ASSETS / "killfeed_nomes.npz"
@@ -1466,6 +1467,8 @@ class KillFeedSearch:
         self.objective = ObjectiveTracker()
         # os 10 ícones da barra de cima de cada tela (``icones``, gravados a partir da 0.17.39; ``_icon_rules``)
         self.icons = IconWatcher()
+        # o relógio do round em cada tela (``relogio``, gravado a partir da 0.17.53)
+        self.clock = ClockWatcher()
 
     def _feed(self, rect, t: float = 0.0, frame=None) -> _TileFeed | None:
         """A tela (posição na grade) dessa caixa. A caixa achada no quadro varia uns
@@ -1591,6 +1594,8 @@ class KillFeedSearch:
         bar = self.icons.look(t, tile, feed.index)
         if bar is not None and self.picks is not None:
             self.picks.action.look(t, *bar, feed.index)
+        if bar is not None:
+            self.clock.look(t, tile, bar[1], feed.index)
         if self.cards is not None:
             self.cards.look(t, tile, feed.index, self.frame_w)
         if self.grid_replay is not None and not self._full(feed.rect):
@@ -1610,6 +1615,9 @@ class KillFeedSearch:
         native = (full, f, bar_crop(tile), color, f) if f < NATIVE_MAX_F else (roi, 1.0, None, color, f)
         measured = feed.prof is not None
         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
+        # uma linha nova no feed (vista pela segunda vez): o relógio desta tela é lido já
+        if bar is not None and any(e["seen"] == 2 and e["last"] == t for e in feed.active):
+            self.clock.look(t, tile, bar[1], feed.index, now=True)
         if feed.prof is None and not self.fixed and not self._full(feed.rect):
             self._borrow(feed, t, frame)
         # a âncora: só no quadro em que o feed foi medido (a régua saiu dos quadros até este)
@@ -6361,6 +6369,10 @@ def to_readings(search: KillFeedSearch) -> dict:
     picks = getattr(search, "picks", None)
     if picks is not None:
         out["personagens"] = picks.to_dict()
+    # o relógio do round em cada tela (``relogio``, a partir da 0.17.53), mesmo sem nenhum trecho (a chave diz que ele foi lido)
+    clock = getattr(search, "clock", None)
+    if clock is not None:
+        out["relogio"] = clock.to_list()
     return out
 
 

@@ -239,18 +239,22 @@ PHOTOS_KEY = "barra_icones"
 DEAD_MAX, LIVE_MIN = (100, 108), (112, 132)      # (nossos, deles): o V da faixa de baixo de quem morreu e de quem vive
 
 
-def photo_code(bar: np.ndarray) -> str | None:
-    """``slot_code`` da foto da barra (``killfeed.top_bar``); None sem os dois números do placar nela."""
+def photo_tile(bar: np.ndarray) -> np.ndarray:
+    """A foto da barra (``killfeed.top_bar``) de volta no lugar dela numa tela preta: a região e a geometria são as de sempre."""
     from .killfeed import BAR
 
     h, w = bar.shape[:2]
-    # a foto de volta no lugar dela numa tela preta: a região e a geometria são as de sempre
     th, tw = int(round(h / (BAR[3] - BAR[2]))), int(round(w / (BAR[1] - BAR[0])))
     tile = np.zeros((th, tw, 3), np.uint8)
     x0, y0 = int(BAR[0] * tw), int(BAR[2] * th)
     part = bar[:th - y0, :tw - x0]
     tile[y0:y0 + part.shape[0], x0:x0 + part.shape[1]] = part
-    top = region(tile)
+    return tile
+
+
+def photo_code(bar: np.ndarray) -> str | None:
+    """``slot_code`` da foto da barra (``killfeed.top_bar``); None sem os dois números do placar nela."""
+    top = region(photo_tile(bar))
     if top is None:
         return None
     hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
