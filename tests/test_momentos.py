@@ -138,7 +138,7 @@ def test_the_scoreboard_says_nobody_planted():
 def test_the_plant_after_the_clock_reached_zero():
     spans = [[0, 1001.0, 1179.0, 90, 1180.0, 179.0]]
     rk = _rk([_event("kill", "GMZ", {0: [(1195.0, 0, 11)]})], objective=("GMZ", "plant"))
-    assert _decided(rk, spans, [_plant(1185.0, (0,))]) == ["GMZ plant 0:00", "GMZ kill plant +0:10"]
+    assert _decided(rk, spans, [_plant(1185.0, (0,))], t=1200.0) == ["GMZ plant 0:00", "GMZ kill plant +0:10"]
 
 
 @pytest.mark.parametrize("objective, side, shown", [
@@ -348,3 +348,14 @@ def test_the_old_line_found_again_after_the_banner_has_no_clock():
     assert _decided(_rk([learned], died={"Hotancold"})) == ["Hotancold morreu 0:17"]
     assert _decided(_rk([again], died={"Hotancold"}, icon_seen=[("Hotancold", 1158.0)], icon_times={1158.0: {0: 1158.0}})) == [
         "Hotancold morreu 0:22"]
+
+
+def test_the_line_hidden_until_after_the_banner_in_a_single_screen():
+    """Na live de uma tela só, a linha que só aparece bem depois do começo do banner é de antes dele (a tela escondia o feed)."""
+    spans = [[0, 1001.0, 1099.5, 70, 1180.0, 179.0]]
+    event = lambda t: _rk([_event("kill", "Atom", {0: [(t, 0, 7)]})])
+    assert _decided(event(1100.5), spans, t=1100.0) == ["Atom kill 1:19"]
+    assert _decided(event(1102.0), spans, t=1100.0) == ["Atom kill ?"]
+    # (na grade a tela pode chegar atrasada: o banner é o da mais adiantada, e o relógio é o da própria tela)
+    late = [[0, 1001.0, 1099.5, 70, 1180.0, 179.0], [1, 1003.0, 1101.5, 70, 1182.0, 179.0]]
+    assert _decided(_rk([_event("kill", "Atom", {1: [(1102.0, 0, 7)]})]), late, t=1100.0) == ["Atom kill 1:20"]

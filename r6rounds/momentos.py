@@ -41,6 +41,7 @@ PLANTING_S = 8.0             # quem começou a plantar antes de 0:00 ainda pode 
 FAR_S = 60.0                 # o relógio da tela lido até tanto tempo antes ou depois, no mesmo round
 WHOLE_LIFE = (10, 12)        # uma linha fica 5,5 s no feed (11 quadros da passada): vista isso tudo, foi vista desde o começo
 ARRIVED_S = 0.75             # a tela que só passou a mostrar o feed tão pouco antes da linha: ela já podia estar lá
+HIDDEN_S = 0.75              # tela única: a linha que só aparece tanto tempo depois do banner é de antes dele
 
 
 class Moment(NamedTuple):
@@ -234,6 +235,10 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
     last_read = min((s[relogio.END] - s[relogio.T1] for s in action), default=0.0)
     last_read -= relogio.SLACK_S if plant is None or left_at_plant is not None else AGREE_S
     rows: list[tuple[float | None, Moment]] = []         # (o que o relógio marcaria, o campo)
+    # na live de uma tela só, o começo do banner é o fim do round nela: a linha que só aparece bem depois estava escondida, e
+    # a hora dela é a de quando a tela voltou a mostrar o feed (9 de umas 2.000 nas de treino; na grade cada tela tem um atraso)
+    alone = len({s[relogio.TILE] for s in clocks.spans}) == 1
+    over = (rk.redone if rk.redone is not None else ev.t_start) + HIDDEN_S if alone else float("inf")
 
     def clock_of(left: float) -> str:
         if left_at_plant is None or left >= left_at_plant - 0.5:
@@ -246,7 +251,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
         for tile, t, ok in hits:
             end = clocks.end(tile, t, plant_t)
             if end is not None and end - t <= relogio.ACTION_S + 1.0:
-                found.append((end - t, t, ok))
+                found.append((end - t, t, ok and t <= over))
         return _agreed(found)
 
     def put(who: str, kind: str, got: tuple[float, float] | None, t: float | None) -> None:
