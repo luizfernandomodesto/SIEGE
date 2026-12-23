@@ -28,7 +28,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 from . import relogio
-from .killfeed import DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _windows, redone_start
+from .killfeed import DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _windows, redone_start
 
 KILL, DEATH, PLANT = "kill", "morreu", "plant"
 DOUBT = "?"
@@ -234,7 +234,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
     # o último relógio lido no round: bem depois dele, sem a hora do plant, a tela já podia estar sem relógio
     last_read = min((s[relogio.END] - s[relogio.T1] for s in action), default=0.0)
     last_read -= relogio.SLACK_S if plant is None or left_at_plant is not None else AGREE_S
-    rows: list[tuple[float | None, Moment]] = []         # (o que o relógio marcaria, o campo)
+    rows: list[tuple] = []                                # (o que o relógio marcaria, o campo, o evento do feed se é um só)
     # na live de uma tela só, o começo do banner é o fim do round nela: a linha que só aparece bem depois estava escondida, e
     # a hora dela é a de quando a tela voltou a mostrar o feed (9 de umas 2.000 nas de treino; na grade cada tela tem um atraso)
     alone = len({s[relogio.TILE] for s in clocks.spans}) == 1
@@ -254,11 +254,11 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
                 found.append((end - t, t, ok and t <= over))
         return _agreed(found)
 
-    def put(who: str, kind: str, got: tuple[float, float] | None, t: float | None) -> None:
+    def put(who: str, kind: str, got: tuple[float, float] | None, t: float | None, fe=None) -> None:
         if got is None or clock_of(got[0]) == DOUBT:
-            rows.append((None, Moment(who, kind, DOUBT, t)))
+            rows.append((None, Moment(who, kind, DOUBT, t), None))
         else:
-            rows.append((got[0], Moment(who, kind, clock_of(got[0]), got[1])))
+            rows.append((got[0], Moment(who, kind, clock_of(got[0]), got[1]), fe if fe is not None and fe.count == 1 else None))
 
     for w in NAMES:
         # as kills: as do feed e, faltando uma na conta, a linha fraca que virou o primeiro duelo (``RoundKills.order_only``)
@@ -267,31 +267,41 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
             mine += [e for e in rk.order_only if e.kind == "kill" and e.who == w][:1]
         for e in mine:
             for hits in _hits(e, clocks):
-                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None))
+                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None), e)
         if w not in rk.died:
             continue
         # a morte: a linha dela (a que mais telas viram) ou, sem ela, os ícones da barra de cima apagando
         deaths = [e for e in rk.events + rk.order_only if e.kind == "morte" and e.who == w]
-        tries = [_hits(e, clocks)[0] for e in sorted(deaths, key=lambda e: (e.order_only, -e.tiles, e.t))]
-        tries += [[(tile, t, True) for tile, t in rk.icon_times.get(at, {}).items()]
+        tries = [(_hits(e, clocks)[0], e) for e in sorted(deaths, key=lambda e: (e.order_only, -e.tiles, e.t))]
+        tries += [([(tile, t, True) for tile, t in rk.icon_times.get(at, {}).items()], None)
                   for who, at in rk.icon_deaths + rk.icon_seen if who == w]
-        got = next((x for x in map(timed, tries) if x is not None), None)
+        got, fe = next(((x, e) for x, e in ((timed(hits), e) for hits, e in tries) if x is not None), (None, None))
         known = [e.t for e in deaths] + [t for who, t in rk.icon_deaths if who == w]
-        put(w, DEATH, got, known[0] if known else None)
+        put(w, DEATH, got, known[0] if known else None, fe)
     if plant is not None:
         who, clock, left, t = plant
-        rows.append((left, Moment(who, PLANT, clock, t)))
+        rows.append((left, Moment(who, PLANT, clock, t), None))
     # na ordem em que aconteceram: pelo relógio e, onde ele falta, pela hora do vídeo (a reta do round é a mediana das outras)
-    ends = sorted(left + m.t for left, m in rows if left is not None and m.t is not None)
+    ends = sorted(left + m.t for left, m, _ in rows if left is not None and m.t is not None)
     ref = ends[len(ends) // 2] if ends else 0.0
 
     def when(row) -> tuple:
-        left, m = row
+        left, m, _ = row
         if left is None and m.t is None:
             return 1, 0.0
         return 0, -left if left is not None else m.t - ref
 
-    return [m for _, m in sorted(rows, key=when)]
+    rows.sort(key=when)
+    # com o mesmo relógio, a linha de cima do feed é a primeira, como no primeiro duelo (SSG 8/30 Chalet round 5: a kill do
+    # Kason e a do GMZ, as duas em 1:53)
+    for _ in range(len(rows) ** 2):
+        for i, ((_, a, x), (_, b, y)) in enumerate(zip(rows, rows[1:])):
+            if a.clock == b.clock and x is not None and y is not None and x is not y and _came_first(y, x):
+                rows[i:i + 2] = rows[i + 1], rows[i]
+                break
+        else:
+            break
+    return [m for _, m, _ in rows]
 
 
 def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple[str, str, float | None, float | None] | None:

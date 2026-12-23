@@ -359,3 +359,15 @@ def test_the_line_hidden_until_after_the_banner_in_a_single_screen():
     # (na grade a tela pode chegar atrasada: o banner é o da mais adiantada, e o relógio é o da própria tela)
     late = [[0, 1001.0, 1099.5, 70, 1180.0, 179.0], [1, 1003.0, 1101.5, 70, 1182.0, 179.0]]
     assert _decided(_rk([_event("kill", "Atom", {1: [(1102.0, 0, 7)]})]), late, t=1100.0) == ["Atom kill 1:20"]
+
+
+def test_with_the_same_clock_the_line_above_comes_first():
+    """Duas kills no mesmo segundo saem na ordem do feed (a linha de cima é a mais velha), e não na dos jogadores."""
+    atom = _event("kill", "Atom", {0: [(1100.0, 0, 9)], 2: [(1100.0, 0, 9)]})
+    kason = _event("kill", "Kason", {0: [(1100.0, 1, 9)], 2: [(1100.0, 1, 9)]})
+    spiritz = _event("morte", "Spiritz", {0: [(1100.0, 2, 9)], 2: [(1100.0, 2, 9)]})
+    got = _decided(_rk([atom, kason, spiritz], died={"Spiritz"}))
+    assert got == ["Spiritz morreu 1:20", "Kason kill 1:20", "Atom kill 1:20"]
+    # sem uma tela que mostre as duas, fica a dos jogadores
+    kason = _event("kill", "Kason", {1: [(1102.0, 0, 9)]})
+    assert _decided(_rk([atom, kason])) == ["Atom kill 1:20", "Kason kill 1:20"]
