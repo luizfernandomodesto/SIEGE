@@ -219,12 +219,29 @@ def test_a_broken_live_does_not_stop_the_others(tmp_path, broken):
     assert {x[2] for x in clocks(result.path, "DARKZERO", 8)} == (set() if broken == "planilha" else {"?"})
 
 
+def test_a_box_read_only_in_part_is_read_again_the_next_time(tmp_path, monkeypatch):
+    """O ffmpeg que para no meio ou nem abre (sem memória, antivírus): o que saiu não fica guardado como se fosse a live toda."""
+    from r6rounds.caixapreta import Box
+
+    folder = put(tmp_path, ONE)
+    real, some = Box.frames, [0]
+    monkeypatch.setattr(Box, "frames", lambda self, *a: (x for n, x in enumerate(real(self, *a)) if n < some[0]))
+    result = relogio_lives.make(tmp_path)
+    assert "não deu para completar (OSError: os quadros da caixa-preta não abriram)" in result.text()
+    some[0] = 12
+    assert relogio_lives.make(tmp_path).named(relogio_lives.BOX) == [ONE] and not (folder / relogio_lives.SPANS_FILE).exists()
+    monkeypatch.setattr(Box, "frames", real)
+    near(clocks(relogio_lives.make(tmp_path).path, "CYCLOPS", 1), SEEN[ONE])
+    assert (folder / relogio_lives.SPANS_FILE).exists()
+
+
 def test_stopping_writes_nothing_and_keeps_what_was_read(tmp_path):
     put(tmp_path, ONE)
     put(tmp_path, GRID)
     said = []
     with pytest.raises(relogio_lives.Stopped):
-        relogio_lives.make(tmp_path, lambda text, done: said.append(text), lambda: any("Live 2 de 2" in text and "%" in text for text in said))
+        relogio_lives.make(tmp_path, lambda text, done: said.append(text),
+                           lambda: any("Live 2 de 2" in text and "%" in text for text in said))
     assert not (tmp_path / relogio_lives.SHEET).exists()
     assert (tmp_path / ONE / relogio_lives.SPANS_FILE).exists() and not (tmp_path / GRID / relogio_lives.SPANS_FILE).exists()
 

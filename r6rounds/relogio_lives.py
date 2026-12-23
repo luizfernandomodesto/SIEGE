@@ -178,7 +178,18 @@ def _spans(folder: Path, kills: dict, tell) -> tuple[list, str]:
         except (OSError, ValueError, KeyError, AttributeError):
             pass
         box = readings.load_black_box(path)
-        spans = relogio.from_box(box, lambda i, n: tell(f"lendo o relógio na caixa-preta, {100 * i // n}%", BOX_SHARE * i / n))
+        left = total = len(box.videos.get("feed", {}).get("t", ()))
+
+        def watch(i: int, n: int) -> None:
+            nonlocal left
+            tell(f"lendo o relógio na caixa-preta, {100 * i // n}%", BOX_SHARE * i / n)
+            left = n - i - 1
+
+        spans = relogio.from_box(box, watch)
+        if total and left == total:
+            raise OSError("os quadros da caixa-preta não abriram")
+        if left:                  # (o ffmpeg parou no meio: vale o que deu para ler, e na próxima vez ela é lida de novo)
+            return spans, BOX
         try:
             tmp = kept.with_suffix(".tmp")
             tmp.write_text(json.dumps({**stamp, "trechos": spans}, separators=(",", ":")), encoding="utf-8")
