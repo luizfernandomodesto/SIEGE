@@ -278,6 +278,20 @@ def read_tables(path: str | Path) -> list[list[list[str]]]:
     return _csv_rows(data)
 
 
+def is_clock_tab(table: list[list[str]]) -> bool:
+    """A aba "Relógio das kills" das planilhas do programa (``report.CLOCK_COLUMNS``)."""
+    from .report import CLOCK_COLUMNS
+
+    header = [_plain(title) for title, _ in CLOCK_COLUMNS]
+    return bool(table) and [_plain(c) for c in table[0][:len(header)]] == header
+
+
+def answer_tables(path: str | Path) -> list[list[list[str]]]:
+    """As abas em que o gabarito é procurado: todas, menos a "Relógio das kills" da planilha do próprio programa, que tem uma
+    linha por kill e viraria uma partida por linha."""
+    return [t for t in read_tables(path) if not is_clock_tab(t)]
+
+
 def _header(row: list[str]) -> dict[str, int] | None:
     found: dict[str, int] = {}
     for i, cell in enumerate(row):
@@ -340,7 +354,7 @@ def _day_first(texts: list[str]) -> bool:
 
 def load_answer_keys(path: str | Path) -> list[AnswerKey]:
     """Lê a planilha de gabaritos de W/L (todas as abas)."""
-    return _answer_keys_from(read_tables(path)) or []
+    return _answer_keys_from(answer_tables(path)) or []
 
 
 def _list_unmapped(listed: list | None, opponent: str, date, seen: set) -> None:
@@ -531,7 +545,7 @@ def ban_value(text: str) -> str:
 
 def load_ban_keys(path: str | Path) -> list[BanKey]:
     """Lê a planilha de gabarito dos bans (todas as abas; uma linha por mapa)."""
-    return _ban_keys_from(read_tables(path)) or []
+    return _ban_keys_from(answer_tables(path)) or []
 
 
 def _ban_keys_from(tables: list[list[list[str]]], listed: list | None = None) -> list[BanKey] | None:
@@ -666,7 +680,7 @@ def opening_value(name: str, kind: str) -> tuple[str, str] | None:
 
 def load_kill_keys(path: str | Path) -> list[KillKey]:
     """Lê a planilha de gabarito dos kills (todas as abas; uma linha por round)."""
-    return _kill_keys_from(read_tables(path)) or []
+    return _kill_keys_from(answer_tables(path)) or []
 
 
 def _kill_keys_from(tables: list[list[list[str]]], listed: list | None = None) -> list[KillKey] | None:
@@ -978,7 +992,7 @@ def _read_keys(local: Path) -> tuple:
     hit = _parsed.get(name)
     if hit and hit[0] == stamp:
         return hit[1]
-    tables = read_tables(local)
+    tables = answer_tables(local)
     listed: list = []
     keys = (_answer_keys_from(tables, listed), _ban_keys_from(tables, listed), _kill_keys_from(tables, listed),
             listed)

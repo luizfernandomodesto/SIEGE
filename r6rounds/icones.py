@@ -239,18 +239,22 @@ PHOTOS_KEY = "barra_icones"
 DEAD_MAX, LIVE_MIN = (100, 108), (112, 132)      # (nossos, deles): o V da faixa de baixo de quem morreu e de quem vive
 
 
-def photo_code(bar: np.ndarray) -> str | None:
-    """``slot_code`` da foto da barra (``killfeed.top_bar``); None sem os dois números do placar nela."""
+def photo_tile(bar: np.ndarray) -> np.ndarray:
+    """A foto da barra (``killfeed.top_bar``) de volta no lugar dela numa tela preta: a região e a geometria são as de sempre."""
     from .killfeed import BAR
 
     h, w = bar.shape[:2]
-    # a foto de volta no lugar dela numa tela preta: a região e a geometria são as de sempre
     th, tw = int(round(h / (BAR[3] - BAR[2]))), int(round(w / (BAR[1] - BAR[0])))
     tile = np.zeros((th, tw, 3), np.uint8)
     x0, y0 = int(BAR[0] * tw), int(BAR[2] * th)
     part = bar[:th - y0, :tw - x0]
     tile[y0:y0 + part.shape[0], x0:x0 + part.shape[1]] = part
-    top = region(tile)
+    return tile
+
+
+def photo_code(bar: np.ndarray) -> str | None:
+    """``slot_code`` da foto da barra (``killfeed.top_bar``); None sem os dois números do placar nela."""
+    top = region(photo_tile(bar))
     if top is None:
         return None
     hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
@@ -390,6 +394,7 @@ class IconDeath:
     lost: list[str] = field(default_factory=list)     # dono das telas que perderam a barra logo depois
     out: list[str] = field(default_factory=list)      # ... e das que, delas, voltaram com o ícone dele apagado
     lit: list[str] = field(default_factory=list)      # dono das telas com o ícone dele aceso depois dela (``_lit_after``)
+    times: dict[int, float] = field(default_factory=dict)     # tela -> a hora em que o ícone apagou nela
 
 
 def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = None) -> list[IconDeath]:
@@ -423,7 +428,8 @@ def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = N
             out.append(IconDeath(when, side, got,
                                  [owners.get(k) for k, v in got.items() if side == "nosso" and v == OWNER_SLOT
                                   and v not in dim[k] and sharp(series[k], v, next(g[0] for g in grp if g[1] == k))],
-                                 *_owner_tiles(series, when, owners)))
+                                 *_owner_tiles(series, when, owners),
+                                 times={g[1]: g[0] for g in grp}))
     out.sort(key=lambda d: (d.t, d.side))
     return out
 

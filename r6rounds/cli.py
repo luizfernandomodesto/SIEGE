@@ -23,6 +23,7 @@ exemplos:
   python -m r6rounds LINK --cookies cookies.txt        (vídeo privado)
   python -m r6rounds LINK --inicio 53:00 --fim 1:40:00
   python -m r6rounds partida.mp4
+  python -m r6rounds --relogio-das-kills resultados\\junho      (lives já rodadas)
 """
 
 
@@ -82,6 +83,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--saida", default="resultados", metavar="PASTA", help="pasta dos resultados")
     g.add_argument("--pasta-videos", default="videos", metavar="PASTA", help="onde guardar os vídeos baixados")
     g.add_argument("--apagar-video", action="store_true", help="apaga o vídeo baixado depois de analisar")
+    g.add_argument("--relogio-das-kills", metavar="PASTA",
+                   help="não analisa vídeo nenhum: faz a relogio_das_kills.xlsx de um conjunto já rodado, com o que o "
+                        "relógio do round marcava em cada kill e em cada morte nossa (nas lives antigas, lido da "
+                        "caixa-preta)")
     return p
 
 
@@ -129,6 +134,8 @@ def expand_inputs(items: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.relogio_das_kills:
+        return clock_sheet(args.relogio_das_kills)
     interactive_mode = not args.videos
     if interactive_mode:
         interactive(args)
@@ -177,6 +184,33 @@ def main(argv: list[str] | None = None) -> int:
     if interactive_mode:
         _ask("\nPressione Enter para fechar.")
     return status
+
+
+def clock_sheet(folder: str) -> int:
+    """A planilha "Relógio das kills" de um conjunto já rodado (o botão da janela)."""
+    import re
+
+    from .relogio_lives import make
+
+    if not Path(folder).is_dir():
+        print(f"ERRO: pasta não encontrada: {folder}", file=sys.stderr)
+        return 2
+    said = ""
+
+    def say(text: str, done: float) -> None:
+        nonlocal said
+        text = re.sub(r", \d+%$", "", text)                        # (uma linha por live, e não uma por quadro)
+        if text != said:
+            said = text
+            print(f"[{100 * done:3.0f}%] {text}", flush=True)
+
+    try:
+        result = make(folder, say)
+    except KeyboardInterrupt:
+        print("\nInterrompido.")
+        return 130
+    print("\n" + result.text())
+    return 0 if result.saved else 1
 
 
 def _run_all(videos, reader, settings, args) -> int:

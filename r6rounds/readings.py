@@ -46,7 +46,7 @@ REPLAY_CROPS_FIELDS = ("cartoes", "leitura", "origem")
 # fundo preto do tamanho do maior, com o tamanho dele, e o índice em ``kills.replay_grade.leituras``
 REPLAY_GRID_FIELDS = ("grade_cartoes", "grade_tamanho", "grade_leitura", "grade_origem")
 # Pedaços do vídeo dos momentos que importam (``caixapreta``, a partir da 0.17.49): três vídeos pequenos num .zip, para
-# ver ou ler de novo o que a leitura não guardou. O programa não usa.
+# ver ou ler de novo o que a leitura não guardou (e o relógio das kills das lives já rodadas, ``relogio_lives``).
 FORMAT = 1
 
 
@@ -354,4 +354,9 @@ def replay(data: dict) -> list[MatchMap]:
             from .personagens import decide_redone as redone_picks
 
             redone_picks(maps, kills["personagens"])
+        # "relogio" (o relógio do round em cada tela, relogio), a partir da 0.17.53: o que ele marcava em cada kill e em cada
+        # morte nossa. Por último: só olha o que as decisões acima deixaram
+        from .momentos import decide as decide_moments
+
+        decide_moments(maps, kills)
     return maps

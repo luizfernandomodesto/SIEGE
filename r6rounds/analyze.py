@@ -688,7 +688,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (cada trecho é lido até SINGLE_TAIL_S depois do fim numa tela só e GRID_TAIL_S na grade, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, replaycard, tabkd
+    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, relogio, replaycard, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -724,6 +724,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     if data.get("personagens"):
         personagens.decide(maps, data["personagens"])
         log(f"  Personagens: {personagens.summary(maps, search.picks)}")
+    if "relogio" in data:
+        log(f"  Relógio do round: {relogio.summary(search.clock)}")
     # a decisão sai das linhas como o leituras.json.gz as guarda (``Line.to_dict``: notas com 3 casas, horas com 2), as
     # mesmas da refação (``readings.replay``). Com as notas cheias, uma folga ou um empate no limite saía diferente na
     # análise e na refação (Shopify 6/4 Bank round 1: folga de quem matou 0,02975 gravada x KILLER_MARGIN 0,03; e a
@@ -873,6 +875,14 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             stats.kills_note = silent_text(silent)
             data["aviso"] = stats.kills_note
             log(f"Kill feed: aviso: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")
+    # o que o relógio do round marcava em cada kill e em cada morte nossa, por último: só olha o que já foi decidido
+    from . import momentos
+
+    try:
+        momentos.decide(maps, data)
+        log(f"  Relógio das kills: {momentos.summary(maps)}")
+    except Exception as exc:      # noqa: BLE001 (é só mais um campo: o que já foi lido vale, e ele sai "?")
+        log(f"  Relógio das kills: parou no meio ({type(exc).__name__}: {exc})")
     if stats.readings is not None:
         stats.readings["kills"] = data
         if crops is not None:
