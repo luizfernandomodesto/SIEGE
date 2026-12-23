@@ -52,6 +52,7 @@ SLOT_Y = (-0.45, 1.45)                 # o ícone: de 0,45 acima do topo do núm
 BOTTOM = 0.3                           # a faixa de baixo do ícone (o x de quem morreu, o traço de quem vive)
 GEO_KEEP, GEO_MIN = 15, 5              # pares achados guardados por tela; mínimo para ler os ícones
 COLOR_S, COLOR_V = 90, 90              # pixel colorido (fundo do ícone vivo)
+BADGE_FRAC = (-0.15, 0.25)             # o quadradinho (``badge_slot``) em volta do lugar do ícone, em passos
 THUMB_S = 60.0                         # miniatura dos nossos 5 ícones de cada tela a cada 60 s (quem é quem)
 THUMB = 8                              # 8 x 8 px, BGR
 CODE = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"   # 64 níveis por caractere
@@ -113,6 +114,27 @@ def slot_boxes(geo, height: int) -> list[tuple[int, int, int, int]]:
     xs = [ours - g * (SLOT0 + PITCH * (4 - k)) for k in range(5)] + [theirs + g * (SLOT0 + PITCH * k) for k in range(5)]
     hw = HALF * g
     return [(int(round(x - hw)), y0, int(round(x + hw)), y1) for x in xs]
+
+
+def badge_slot(geo, box, dx: float) -> int | None:
+    """Em qual dos nossos 5 ícones (0 a 4; o 4 é o do dono da tela) está o quadradinho do desativador: ``dx`` é a
+    distância da borda direita dele ao centro do retângulo vermelho do plant, em alturas do retângulo
+    (``objective.badges``), ``box`` o retângulo na tela e ``geo`` os números do placar na região (``score_pair``).
+
+    O centro do retângulo é o meio dos dois números: a largura da tela sai daí (a gravada muda com a grade), e o
+    quadradinho fica encostado na borda direita do ícone. Medido em 254 quadradinhos das lives de treino: a sobra
+    depois do lugar inteiro fica em 0,06 (de -0,11 a 0,20 em 98% deles); um pedaço amarelo do desenho do ícone cai
+    de -0,46 a -0,27, e fora de ``BADGE_FRAC`` não é quadradinho (None)."""
+    ours, theirs = geo[0], geo[1]
+    x, _y, w, h = box
+    g, mid = theirs - ours, (ours + theirs) / 2
+    share = REGION[1] - REGION[0]
+    if g <= 0:
+        return None
+    px = REGION_W * (REGION[0] + share * mid / REGION_W) / (share * (x + w / 2))   # px da região por px da tela
+    k = 4 - ((dx * h * px - (mid - ours)) / g - (SLOT0 - HALF)) / PITCH
+    slot = round(k)
+    return slot if 0 <= slot <= OWNER_SLOT and BADGE_FRAC[0] <= k - slot <= BADGE_FRAC[1] else None
 
 
 def _q(v: float, scale: float) -> str:

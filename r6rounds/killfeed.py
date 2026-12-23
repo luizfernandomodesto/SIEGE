@@ -5548,15 +5548,19 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                     _wiped_lines(rk, [ln for ln in feed if start <= ln.birth < hi])
         ev.kills = rk
     if objective is not None:
-        from .objective import decide as decide_objective
+        from .objective import decide as decide_objective, name_planters
 
+        unnamed: list = []        # os plants nossos que ficaram "?"
+        bars: dict = {}
         tile_owners = decide_objective(maps, objective, owners, NAMES, devices, slots, prompts,
-                                       cards=cards, presence=presence)
+                                       cards=cards, presence=presence, unnamed=unnamed)
         if icons and icons.get("quadros") and not single:
             # os 10 ícones da barra (0.17.39 em diante): mortes nossas que faltam e o primeiro duelo (depois do
             # Objetivo: ele continua o de antes)
-            _icon_rules(windows, icons, tile_owners or owners,
-                        maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows])
+            bars = _icon_rules(windows, icons, tile_owners or owners,
+                               maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows])
+        if not single:
+            name_planters(unnamed, prompts, bars, (icons or {}).get("geometria"), NAMES)
     else:
         _objective_by_icon(maps, single)
 
@@ -5733,7 +5737,7 @@ def _icon_deaths(icons: dict, owners: dict[int, str], start: float, banner: floa
     return [d for i, d in enumerate(found) if i not in burst]
 
 
-def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None) -> None:
+def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None) -> dict:
     """Os 10 ícones da barra de cima (``icones.IconWatcher``, leituras da 0.17.39 em diante; ideia do analista): o
     ícone de quem morre apaga em todas as telas no mesmo meio segundo; o 5º dos nossos é o do dono da tela, e a tela
     de quem morre perde a barra (a câmera da morte).
@@ -5759,7 +5763,10 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       dela; vale para as mortes e para o OPD da regra do tipo, mas não vira rótulo do nick aprendido (``icon_seen``).
       Medido nas lives da icones_parte_1 e _2 (20/12, contra a 0.17.44): treino Died +7, 1º duelo +2; prova cega
       Died +2, 1º duelo +1; nenhuma célula pior. Como rótulo, as notas do nick aprendido mudavam e a prova cega
-      perdia 1 kill e 1 primeiro duelo (SSG 5/4)."""
+      perdia 1 kill e 1 primeiro duelo (SSG 5/4).
+
+    Devolve de quem é cada ícone em cada round ({``id`` do round: ``_bar_order``}), para o nome dos plants que
+    ficaram "?" (``objective.name_planters``)."""
     from .icones import OWNER_SLOT, tile_series
 
     series = tile_series(icons["quadros"])
@@ -5773,6 +5780,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         pre.append((own, guessed, _icon_deaths(icons, own, lo + quiet, ev.t_start, series)))
     # a ordem dos ícones de cada mapa, com as mortes nossas dos ícones e as do feed
     by_map: dict[int, list] = {}
+    by_round: dict[int, list] = {}
     for k, (ev, *_rest) in enumerate(windows):
         if pre[k] is None or maps is None:
             continue
@@ -5781,7 +5789,10 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             if d.side == "nosso":
                 near = {e.who for e in feed_deaths if abs(e.t - d.t) <= ICON_ORDER_NEAR_S}
                 by_map.setdefault(maps[k], []).append((d, near))
+                by_round.setdefault(k, []).append((d, near))
     order = {m: _icon_order(items) for m, items in by_map.items()}
+    bars = {id(ev): _bar_order(order.get(maps[k], {}), by_map.get(maps[k], []), by_round.get(k, []))
+            for k, (ev, *_rest) in enumerate(windows) if maps is not None}
     for k, (ev, lo, hi, quiet) in enumerate(windows):
         if pre[k] is None:
             continue
@@ -5866,6 +5877,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         if kind == OPD and who not in rk.died:
             rk.died.add(who)
             rk.icon_deaths.append((who, first.t))
+    return bars
 
 
 # Live de uma tela só: a morte de antes da 1ª linha do feed, pelas fotos da barra de cima (``photo_opening``)
@@ -6041,6 +6053,9 @@ ICON_ORDER_NEAR_S = 1.0   # o voto: uma morte só do feed a até 1 s do apagão
 ICON_ORDER_LINK = 2       # dois (tela, lugar) são do mesmo jogador se apagaram juntos pelo menos 2 vezes no mapa
 ICON_ORDER_MIN = 2        # o nome pela ordem: pelo menos 2 telas com o lugar do mesmo jogador ...
 ICON_ORDER_FRAC = 2 / 3   # ... e 2/3 das telas da morte
+ICON_ORDER_FIRM = 3       # o lugar que dá nome a quem plantou (``_bar_order``): 3+ mortes do jogador no mapa...
+ICON_ORDER_FIRM_X = 2     # ... e pelo menos o dobro das de outro nome
+ICON_PAIR_S = 2.0         # duas mortes nossas a até 2 s: o nome do feed pode ser da outra
 
 
 def _icon_order(items) -> dict:
@@ -6088,6 +6103,40 @@ def _icon_order(items) -> dict:
         if v > best_v:
             best_v, best = v, {comps[i]: perm[i] for i in range(len(comps))}
     return best
+
+
+def _bar_order(order: dict, items: list, deaths: list):
+    """De quem é cada ícone nosso num round (``objective.BarOrder``), para o quadradinho de quem plantou: os lugares
+    da ordem do mapa (``order``, de ``_icon_order(items)``) com o nome firme (``ICON_ORDER_FIRM`` mortes ou mais dele,
+    o dobro das de outro), se as mortes do round (``deaths``, parte de ``items``) não desmentem a ordem, e essas
+    mortes.
+
+    A ordem muda no meio do mapa em algumas lives (C9 29/5 Fortress round 12: o Atom estava no 4º lugar da tela do
+    GMZ e no round 12 morreu no 2º): basta uma morte sozinha no round (``ICON_PAIR_S``) com metade das telas ou mais no
+    lugar de outro jogador e a ordem do mapa não vale nele. Medido em 22/12 nas lives de treino, dando o nome de cada
+    morte sozinha pela ordem feita sem ela, com 2 telas ou mais iguais: 865 certos e nenhum errado (sem essa guarda,
+    883 e 6)."""
+    from .icones import OWNER_SLOT
+    from .objective import BarOrder
+
+    names: dict = {}
+    for g, who in order.items():
+        his = others = 0
+        for d, near in items:
+            if len(near) == 1 and 2 * sum(1 for x in d.slots.items() if x in g) > len(d.slots):
+                his += who in near
+                others += who not in near
+        if his >= ICON_ORDER_FIRM and his >= ICON_ORDER_FIRM_X * others:
+            names.update({x: who for x in g})
+    every = {x: who for g, who in order.items() for x in g}
+    for d, near in deaths:
+        if len(near) != 1 or any(e is not d and abs(e.t - d.t) <= ICON_PAIR_S for e, _ in deaths):
+            continue
+        given = [every[x] for x in d.slots.items() if x[1] != OWNER_SLOT and x in every]
+        if given and 2 * sum(1 for w in given if w not in near) >= len(given):
+            names = {}
+            break
+    return BarOrder(names, [(dict(d.slots), next(iter(near))) for d, near in deaths if len(near) == 1])
 
 
 def _order_name(d, order: dict) -> str | None:
