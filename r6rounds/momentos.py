@@ -37,6 +37,8 @@ AGREE_S = 1.0                # as telas que concordam na hora (a passada do feed
 LINK_BEFORE_S = 5.0          # o link abre o vídeo um pouco antes
 CLOCK_BACK_S = 3.0           # o relógio lido tanto tempo depois do "plant": não era o plant
 PLANT_MAX_S = 50.0           # o desativador leva 45 s: depois disso o round já acabou
+PLANTING_S = 8.0             # quem começou a plantar antes de 0:00 ainda pode acabar uns 7 s depois, com o relógio parado em 0:00
+FAR_S = 60.0                 # o relógio da tela lido até tanto tempo antes ou depois, no mesmo round
 WHOLE_LIFE = (10, 12)        # uma linha fica 5,5 s no feed (11 quadros da passada): vista isso tudo, foi vista desde o começo
 ARRIVED_S = 0.75             # a tela que só passou a mostrar o feed tão pouco antes da linha: ela já podia estar lá
 
@@ -156,6 +158,12 @@ class _Clocks:
             span = relogio.span_at(self.spans, tile, at)
             if span is not None and relogio.is_action(self.spans, span) is not False:
                 return span[relogio.END]
+            # o relógio coberto nessa hora (a tela de quem morreu): a reta do mesmo round, até ``FAR_S`` antes ou depois
+            same = [(max(s[relogio.T0] - at, at - s[relogio.T1]), s[relogio.END]) for s in self.spans
+                    if s[relogio.TILE] == tile and s[relogio.END] - relogio.ACTION_S - 1 <= at <= s[relogio.END] + PLANTING_S
+                    and relogio.is_action(self.spans, s)]
+            if same and min(same)[0] <= FAR_S:
+                return min(same)[1]
             # (sem o atraso entre as duas telas medido, o relógio da outra não serve)
             others = {s[relogio.TILE] for s in self.spans} - {tile}
             if any(relogio.at(self.spans, o, at) is not None and relogio.lag(self.spans, tile, o, at) is not None
@@ -215,7 +223,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
 
     def clock_of(left: float) -> str:
         if left_at_plant is None or left >= left_at_plant - 0.5:
-            return relogio.text(left) if left >= 0 else DOUBT
+            return relogio.text(max(0.0, left)) if left >= -AGREE_S else DOUBT
         gone = left_at_plant - left
         return after_plant(gone) if gone <= PLANT_MAX_S else DOUBT
 
@@ -287,12 +295,14 @@ def _plant(clocks: _Clocks, ev, rk, lo: float, hi: float) -> tuple[str, str, flo
         near = [s for s in action if s[relogio.T0] <= t + LAG_MAX_S]
         shown = [s for s in near if str(s[relogio.TILE]) in rec["telas"]] or near
         if not shown:
+            if action:                       # o relógio deste round só começou depois: é o plant de um round anterior
+                continue
             return who, DOUBT, None, t
         # a tela mais adiantada foi a 1ª com o retângulo, até meio segundo depois do plant, e o relógio lido por último foi
         # antes dele: o meio dos dois
         left = min(s[relogio.END] for s in shown) - t
-        if any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in action):
+        if left < -PLANTING_S or any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in action):
             continue
         left = (left + max(left, min([left + 1 / FPS] + [s[relogio.END] - s[relogio.T1] for s in shown]))) / 2
-        return who, relogio.text(left) if 0 <= left <= relogio.ACTION_S else DOUBT, left, t
+        return who, relogio.text(max(0.0, left)) if left <= relogio.ACTION_S else DOUBT, left, t
     return (who, DOUBT, None, None) if mine or kind == DEFUSE else None

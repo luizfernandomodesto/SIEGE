@@ -108,6 +108,20 @@ def test_after_the_plant_the_time_since_it():
         "Kason kill 0:27", "Kason morreu 0:24", "Kason plant ?"]
 
 
+def test_the_plant_of_another_round_is_not_this_one():
+    """O vídeo que começa no meio do round anterior: a janela do 1º round pega o plant dele."""
+    before = [[0, 801.0, 860.0, 30, 875.0, 74.0]]
+    rk = _rk([_event("kill", "GMZ", {0: [(1100.0, 0, 11)]})], objective=())
+    assert _decided(rk, before + SPANS, [_plant(900.0, (0,))]) == ["GMZ kill 1:20"]
+    assert _decided(rk, SPANS, [_plant(900.0, (0,))]) == ["GMZ kill 1:20"]
+
+
+def test_the_plant_after_the_clock_reached_zero():
+    spans = [[0, 1001.0, 1179.0, 90, 1180.0, 179.0]]
+    rk = _rk([_event("kill", "GMZ", {0: [(1195.0, 0, 11)]})], objective=("GMZ", "plant"))
+    assert _decided(rk, spans, [_plant(1185.0, (0,))]) == ["GMZ plant 0:00", "GMZ kill plant +0:10"]
+
+
 @pytest.mark.parametrize("objective, side, shown", [
     (("Atom", "plant"), "ataque", "Atom plant 0:40"), ((None, "plant"), "ataque", "? plant 0:40"),
     ((), "defesa", "Adversário plant 0:40"), (("GMZ", "defuse"), "defesa", "Adversário plant 0:40"), ((), "ataque", "? plant 0:40")])
