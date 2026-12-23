@@ -111,7 +111,7 @@ def test_the_tab_is_created_at_the_end_with_everything_in_place(sheet_zone, scri
     assert google.ask(acao="ler_relogio") == {"ok": True, "versao": 3, "existe": False} and not google.touched
     rows = [*FULL, line(6, "?", "Plant", "?", bomb="", wl="?", side="", t=None), line(6, "Adversário", "Plant", "0:00"),
             line(7, clock="3:59", map_="Nighthaven Labs")]
-    assert save(google, rows, create=True) == {"ok": True, "gravadas": 23, "nao_conferidas": [], "aviso": ""}
+    assert save(google, rows, create=True) == {"ok": True, "gravadas": 23, "primeira": 2, "nao_conferidas": [], "aviso": ""}
     assert set(google.opened) == {TAB} and not google.deleted      # nenhuma outra aba é aberta
     assert [t["nome"] for t in google.sheet["abas"]] == ["Outra", "Dados das Taticas", TAB]
     assert values(google.sheet) == others
@@ -243,7 +243,7 @@ def test_new_rows_go_below_the_last_one_and_the_text_stays_text():
     others = values(google.sheet)
     rows = [line(1, team="1907", bomb="3-2", map_="Kafe"), line(1, team="1907", bomb="2:20", who="GMZ", clock="0:07"),
             line(2, team="100 Thieves", bomb="TRUE", who="?", clock="?")]
-    assert save(google, rows) == {"ok": True, "gravadas": 3, "nao_conferidas": [], "aviso": ""}
+    assert save(google, rows) == {"ok": True, "gravadas": 3, "primeira": 22, "nao_conferidas": [], "aviso": ""}
     assert {tuple(c) for c in google.touched} == set(itertools.product(range(22, 25), range(1, 13)))
     assert written(google) == FULL + rows and values(google.sheet) == others
     lines = tab(google)["linhas"]
@@ -266,7 +266,7 @@ def test_a_full_tab_grows_and_the_filter_goes_with_it():
     book["abas"][2]["filtro"]["criterios"] = {"8": "só o Atom"}
     google = Google(book)
     rows = [row for n in range(6, 9) for row in round_(n)]
-    assert save(google, rows) == {"ok": True, "gravadas": 12, "nao_conferidas": [], "aviso": ""}
+    assert save(google, rows) == {"ok": True, "gravadas": 12, "primeira": 22, "nao_conferidas": [], "aviso": ""}
     grown = tab(google)
     assert len(grown["linhas"]) == 33 + 500 and written(google) == FULL + rows          # sobra folga para os próximos envios
     assert grown["filtro"] == {"l": 1, "c": 1, "nl": 533, "nc": 12, "criterios": {"8": "só o Atom"}}
@@ -307,7 +307,7 @@ def test_a_swap_changes_only_the_rows_that_changed():
     old = [list(row) for row in ROUNDS[2]]
     old[1][9] = "?"
     google = Google(book)
-    assert save(google, swaps=[(at(old, 6), ROUNDS[2])]) == {"ok": True, "gravadas": 4, "nao_conferidas": [], "aviso": ""}
+    assert save(google, swaps=[(at(old, 6), ROUNDS[2])]) == {"ok": True, "gravadas": 4, "primeira": 0, "nao_conferidas": [], "aviso": ""}
     assert {c[0] for c in google.touched} == {7} and "insertRowsAfter" not in google.calls and "deleteRow" not in google.calls
     assert written(google) == FULL and [r[12]["v"] for r in tab(google)["linhas"][5:9]] == list("abcd")
 
@@ -333,7 +333,7 @@ def test_a_kill_that_leaves_takes_only_its_own_row(out):
     google = Google(clock_tab(notes={**notes, 10: "round 3"}))
     less = [row for i, row in enumerate(ROUNDS[2]) if i != out]
     reply = save(google, swaps=[(at(ROUNDS[2], 6), less)])
-    assert reply == {"ok": True, "gravadas": 3, "nao_conferidas": [], "aviso": ""}
+    assert reply == {"ok": True, "gravadas": 3, "primeira": 0, "nao_conferidas": [], "aviso": ""}
     assert written(google) == swapped(2, less)
     assert google.deleted == [[""] * 16]                             # o que saiu já estava em branco
     assert [v(r[12]) for r in tab(google)["linhas"][5:9]] == [*notes.values(), "round 3"]
@@ -347,7 +347,7 @@ def test_a_row_with_something_of_his_is_never_deleted(mine):
     less = [ROUNDS[2][0], *ROUNDS[2][2:]]                            # a morte do Atom, na linha 7, saiu
     more = [*ROUNDS[1], line(1, "Atom", clock="?")]                  # (e o round 1 ganhou uma: tudo desce um)
     reply = save(google, [line(6)], [(at(ROUNDS[2], 6), less), (at(ROUNDS[1], 2), more)])
-    assert reply["ok"] and reply["gravadas"] == 9 and not google.deleted
+    assert reply["ok"] and (reply["gravadas"], reply["primeira"]) == (9, 23) and not google.deleted
     assert "a linha 8 da aba" in reply["aviso"] and "ficou em branco: tem algo seu à direita" in reply["aviso"]
     row = tab(google)["linhas"][7]
     want = mine if isinstance(mine, dict) else {"v": mine}
@@ -374,12 +374,25 @@ def test_many_swaps_and_new_rows_at_once():
     e = [line(5, "Atom", clock="2:01"), *ROUNDS[5][1:]]
     new = round_(6)
     swaps = [(at(ROUNDS[5], 18), e), (at(ROUNDS[1], 2), a), (at(ROUNDS[3], 10)[::-1], c), (at(ROUNDS[2], 6), b)]
-    assert save(google, new, swaps) == {"ok": True, "gravadas": 20, "nao_conferidas": [], "aviso": ""}
+    # (entram três linhas e saem três: as novas começam onde começariam)
+    assert save(google, new, swaps) == {"ok": True, "gravadas": 20, "primeira": 22, "nao_conferidas": [], "aviso": ""}
     want = [*a, *b, *c, *ROUNDS[4], *e, *new]
     assert written(google) == want and google.deleted == [[""] * 16] * 3
     right = {v(r[12]): [v(r[7]), v(r[3])] for r in tab(google)["linhas"] if v(r[12])}
     assert right == {"linha 2": ["Spiritz", 1], "linha 6": ["Spiritz", 2], "linha 13": ["Kason", 3], "linha 14": ["Spiritz", 4],
                      "linha 21": ["Kason", 5]}
+
+
+def test_the_same_map_twice_in_a_day_only_changes_the_match_asked():
+    """Dois rounds com a mesma Data, Team, Mapa e Round: o programa separa pelo link, e o script só mexe nas linhas pedidas."""
+    other = [[*row[:11], row[11].replace("abcdefghijk", "outro_video")] for row in ROUNDS[2]]
+    google = Google(clock_tab([*ROUNDS[2], *other]))
+    more = [*other, line(2, "Atom", clock="?")]
+    assert save(google, [line(3)], [(at(other, 6), more)], free=10)["primeira"] == 11
+    assert written(google) == [*ROUNDS[2], *more, line(3)]
+    google = Google(clock_tab([*ROUNDS[2], *other]))
+    assert save(google, [line(3)], [(at(ROUNDS[2], 2), ROUNDS[2][:2])], free=10)["primeira"] == 8
+    assert written(google) == [*ROUNDS[2][:2], *other, line(3)]
 
 
 def test_the_rows_of_a_round_may_be_far_apart():
@@ -461,7 +474,7 @@ def test_broken_requests_are_refused():
         reply = google.ask(**{"acao": "gravar_relogio", "versao_da_aba": "existe", "livre": 22, "novas": [line(6)], **extra})
         assert reply["erro"] == "valor", extra
     assert not google.touched
-    assert google.ask(acao="gravar_relogio") == {"ok": True, "gravadas": 0, "nao_conferidas": [], "aviso": ""}
+    assert google.ask(acao="gravar_relogio") == {"ok": True, "gravadas": 0, "primeira": 0, "nao_conferidas": [], "aviso": ""}
     assert "openById" not in google.calls
 
 
@@ -609,7 +622,7 @@ def test_client_reads_writes_and_reads_again():
     seen = link.read_clock()
     assert seen["linhas"] == at(ROUNDS[1], 2) and seen["livre"] == 6
     more = [*ROUNDS[1], line(1, "Atom", clock="?")]
-    assert link.write_clock(ROUNDS[2], [(seen["linhas"], more)]) == 9
+    assert link.write_clock(ROUNDS[2], [(seen["linhas"], more)]) == 9 and link.clock_first == 7
     with pytest.raises(OficialError) as err:                         # a leitura de antes não vale mais
         link.write_clock(ROUNDS[2])
     assert err.value.code == "mudou"

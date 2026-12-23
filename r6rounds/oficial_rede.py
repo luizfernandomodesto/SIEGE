@@ -211,6 +211,7 @@ class Oficial:
         self._seen: dict[tuple[int, int], object] = {}
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
         self._clock_free = 0                 # a primeira linha livre da aba dos horários, na última leitura dela
+        self.clock_first = 0                 # onde começaram as linhas novas da última gravação dela (0 = não teve)
         self.unverified: list[tuple[int, int, object]] = []
         self.notice = ""
 
@@ -284,7 +285,7 @@ class Oficial:
         uma com os 12 valores. ``swaps``: um par (antes, depois) por round, com as linhas dele como vieram em ``read_clock``
         e as que ficam no lugar delas. ``create``: a aba ainda não existe. É tudo ou nada, e só vale para a última leitura:
         se a aba mudou depois dela (até por este mesmo pedido, mandado duas vezes), ``code`` "mudou" e nada é gravado."""
-        self.unverified, self.notice = [], ""
+        self.unverified, self.notice, self.clock_first = [], "", 0
         new = [[_plain(value) for value in row] for row in new_rows]
         pairs = [{"antes": [[_plain(value) for value in row] for row in before],
                   "depois": [[_plain(value) for value in row] for row in after]} for before, after in swaps]
@@ -296,6 +297,7 @@ class Oficial:
                             "livre": self._clock_free, "novas": new, "trocas": pairs}, writing=True, old=UPDATE_CLOCK)
         self.notice = str(reply.get("aviso") or "")
         self.unverified = _cells(reply.get("nao_conferidas"))
+        self.clock_first = reply.get("primeira") or 0
         done = reply.get("gravadas")
         return done if isinstance(done, int) else len(new) + sum(len(pair["depois"]) for pair in pairs)
 

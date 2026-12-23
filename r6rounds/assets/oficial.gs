@@ -601,7 +601,7 @@ function gravarRelogio_(pedido) {
   }));
   const antes = [].concat(...trocas.map((t) => t.antes));
   const depois = novas.concat(...trocas.map((t) => t.depois));
-  if (!depois.length && !antes.length) return { ok: true, gravadas: 0, nao_conferidas: [], aviso: '' };
+  if (!depois.length && !antes.length) return { ok: true, gravadas: 0, primeira: 0, nao_conferidas: [], aviso: '' };
   if ((antes.length + depois.length) * LARGURA_DO_RELOGIO > MAXIMO_DE_CELULAS) {
     throw recusa_('valor', 'linhas demais num envio só (' + (antes.length + depois.length) + ')');
   }
@@ -714,6 +714,7 @@ function escreverRelogio_(p, livre, novas, trocas) {
   tentar_(() => SpreadsheetApp.flush());
   return {
     ok: true, gravadas: novas.length + trocas.reduce((n, t) => n + t.depois.length, 0),
+    primeira: novas.length ? agora(plano.ultima - novas.length + 1) : 0,         // onde as novas começam
     nao_conferidas: naoConferidas.map((d) => [agora(d[0]), d[1], d[2]]), aviso: avisos.filter((a) => a).join('; '),
   };
 }
