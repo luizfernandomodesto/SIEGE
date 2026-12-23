@@ -708,7 +708,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             bombs=bombsite.BombWatcher(),
                             # ... e os personagens do nosso time: na mesma tela da escolha (defesa) e na barra de cima
                             # com a fase de ação já começada (ataque)
-                            picks=personagens.PickWatcher(reader, donocard.select_spans(_windows(maps))),
+                            picks=personagens.PickWatcher(reader, [lo for _, lo, _, _ in _windows(maps)]),
                             # a caixa-preta: só olha os quadros já lidos
                             box=box)
     if box is not None:

@@ -14,7 +14,9 @@ só diz QUEM está em cada lugar (os nicks); QUAL personagem sai só destes íco
    ``ActionWatcher`` lê ``READS`` quadros por tela em cada janela e guarda a média da metade de maior nota.
 3. Quem está em cada lugar: a ordem dos ícones é a mesma dos cards da escolha naquela tela (o dono é o último), e não muda
    durante o mapa. Vale a ordem lida nos nicks da escolha do próprio round; sem ela, a de outro round do mapa.
-4. A decisão (``choices``): as notas de todas as telas somadas por jogador, com cinco personagens diferentes.
+4. A decisão (``choices``): as notas de todas as telas somadas por jogador, com cinco personagens diferentes. A tela em que
+   os mesmos cinco estão noutra ordem (o dono morreu e ela assiste um colega, ou outra transmissão entrou no lugar) sai da
+   conta se as outras são a maioria; senão, quem ficou em lugares diferentes sai em dúvida.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import cv2
 import numpy as np
 
 from .donocard import NAMES as PLAYERS
-from .icones import slot_boxes
+from .icones import HALF, PITCH, SLOT0, SLOT_Y
 
 MOLDS_FILE = Path(__file__).resolve().parent / "assets" / "barra.npz"
 SIDES = ("atk", "def")
@@ -45,7 +47,12 @@ SHIFT = (4, 1)                          # folga de posição para cada lado (px 
 READS = 14                              # quadros lidos por tela em cada janela...
 EVERY_S = 1.0                           # ... a até um por segundo
 CLOCK_EVERY_S = 1.0                     # fora das janelas, o relógio de cada tela é olhado uma vez por segundo
+READ_S = 25.0                           # só até isso depois do começo da ação: mais tarde o dono da tela já pode ter morrido,
+                                        # e ela passa a mostrar os ícones na ordem do colega que ele assiste
 WINDOW_S = 65.0                         # a janela do "2:xx" dura 60 s: depois disso é outro round
+ROUND_GAP_S = 40.0                      # começos separados por mais que isso são de rounds diferentes (o abandonado e o refeito)
+MIN_READS = 3                           # quadros lidos na janela para a tela contar (nos 3 segundos finais de um round o
+                                        # relógio vira "2.13", e dá uma leitura)
 CONFIRM_S = 3.0                         # o "2:xx" de um quadro só, sem outro até isso depois, foi um engano do relógio
 KEEP_OPS = 12                           # personagens gravados por ícone e lado (os de maior nota)
 # o defuser: a marca amarela (ou laranja, conforme as opções) tampa o canto de baixo do ícone de quem o carrega. A nota é a
@@ -63,6 +70,12 @@ def molds() -> tuple[dict[str, np.ndarray], dict[str, tuple[list[str], np.ndarra
             rows = z[side].reshape(len(z[side]), -1).astype(np.float32)
             icons[side] = [str(c) for c in z[f"{side}_de"]], _norm(rows), _norm(rows[:, _uncovered()])
     return digits, icons
+
+
+@lru_cache(maxsize=1)
+def _stacked() -> tuple[np.ndarray, np.ndarray]:
+    """Os moldes dos dois lados juntos (inteiros, e sem o canto do defuser)."""
+    return tuple(np.concatenate([molds()[1][side][k] for side in SIDES]) for k in (1, 2))
 
 
 @lru_cache(maxsize=1)
@@ -95,6 +108,17 @@ def in_action(top: np.ndarray, geo) -> bool:
     return got["2"] >= CLOCK_MIN and got["2"] - max(v for d, v in got.items() if d != "2") >= CLOCK_GAP
 
 
+def boxes(geo) -> list[tuple[int, int, int, int]]:
+    """Os nossos 5 ícones (x0, y0, x1, y1), da esquerda para a direita (o 5º é o do dono). São as caixas do
+    ``icones.slot_boxes`` sem o corte na borda: com a barra colada no alto da tela, a caixa cortada virava um ícone achatado, e
+    saía outro personagem (SSG 8/30 Chalet)."""
+    ours, theirs, y, h = geo
+    g = theirs - ours
+    y0, y1 = (int(round(y + k * h)) for k in SLOT_Y)
+    return [(int(round(x - HALF * g)), y0, int(round(x + HALF * g)), y1)
+            for x in (ours - g * (SLOT0 + PITCH * (4 - k)) for k in range(5))]
+
+
 def icon_crop(top: np.ndarray, box) -> np.ndarray:
     """O ícone (sem a faixa de baixo) em ``ICON`` px, com a folga ``SHIFT`` em volta."""
     x0, y0, x1, y1 = box
@@ -109,10 +133,12 @@ def notes(crop: np.ndarray) -> dict[str, np.ndarray]:
     img = crop.astype(np.float32)
     w, h = ICON
     views = np.stack([img[dy:dy + h, dx:dx + w].ravel() for dy in range(2 * SHIFT[1] + 1) for dx in range(2 * SHIFT[0] + 1)])
-    whole, clear = _norm(views), _norm(views[:, _uncovered()])
-    # (einsum, e não @: a conta é pequena, e a biblioteca de matrizes disputaria os núcleos com o resto da análise)
-    return {side: (np.einsum("ij,kj->ik", whole, rows) + np.einsum("ij,kj->ik", clear, bare)).max(axis=0) / 2
-            for side, (_, rows, bare) in molds()[1].items()}
+    whole, bare = _stacked()
+    # (cv2.gemm, e não @: a conta é pequena, e a biblioteca de matrizes disputaria os núcleos com o resto da análise)
+    both = (cv2.gemm(_norm(views), whole, 1, None, 0, flags=cv2.GEMM_2_T)
+            + cv2.gemm(_norm(views[:, _uncovered()]), bare, 1, None, 0, flags=cv2.GEMM_2_T)).max(axis=0) / 2
+    first = len(molds()[1][SIDES[0]][0])
+    return {SIDES[0]: both[:first], SIDES[1]: both[first:]}
 
 
 class ActionWatcher:
@@ -126,30 +152,42 @@ class ActionWatcher:
         self.windows: list[dict] = []
         self._open: dict[int, dict] = {}           # tela -> a janela dela
         self._looked: dict[int, float] = {}        # tela -> a última hora em que o relógio dela foi olhado
+        self._good: dict[int, tuple] = {}          # tela -> a geometria com que o relógio dela foi lido
         self.reads = 0
         self.errors = 0
         self.error = ""
         self.seconds = 0.0
 
+    def began(self, index: int) -> float | None:
+        """Quando a última fase de ação começou nesta tela (None sem nenhuma lida)."""
+        now = self._open.get(index)
+        return now["t0"] if now is not None and len(now["notes"]) >= MIN_READS else None
+
     def look(self, t: float, top: np.ndarray, geo, index: int) -> None:
         now = self._open.get(index)
-        if now is not None and (t - now["t0"] > WINDOW_S or (len(now["notes"]) == 1 and t - now["t1"] > CONFIRM_S)):
+        if now is not None and (not 0 <= t - now["t0"] <= WINDOW_S or (len(now["notes"]) == 1 and t - now["t1"] > CONFIRM_S)):
             now = None
-        if now is not None and (len(now["notes"]) >= READS or t - now["t1"] < EVERY_S - 1e-3):
+        if now is not None and (len(now["notes"]) >= READS or t - now["t1"] < EVERY_S - 1e-3 or t - now["t0"] > READ_S):
             return
         if 0 <= t - self._looked.get(index, -1e9) < CLOCK_EVERY_S - 1e-3:
             return
         self._looked[index] = t
         t0 = time.perf_counter()
         try:
-            if not in_action(top, geo):
+            # a geometria do momento e, se o placar da tela está sendo achado no lugar errado (um número da imagem, o
+            # relógio), a última com que o relógio foi lido nela
+            tries = [geo] + [old for old in [self._good.get(index)] if old is not None and old != geo]
+            geo = next((g for g in tries if in_action(top, g)), None)
+            if geo is None:
                 return
             if now is None:
-                now = self._open[index] = {"tile": int(index), "t0": float(t), "notes": []}
+                now = self._open[index] = {"tile": int(index), "t0": float(t), "t": [], "notes": []}
                 self.windows.append(now)
             now["t1"] = float(t)
-            boxes = slot_boxes(geo, top.shape[0])[:5]
-            now["notes"].append([notes(icon_crop(top, box)) for box in boxes])
+            now["notes"].append([notes(icon_crop(top, box)) for box in boxes(geo)])
+            now["t"].append(float(t))
+            if len(now["notes"]) >= MIN_READS:
+                self._good[index] = geo
             self.reads += 1
         except Exception as exc:      # noqa: BLE001 (o personagem é só mais uma coluna: o kill feed segue)
             self.errors += 1
@@ -159,11 +197,15 @@ class ActionWatcher:
 
     def to_list(self) -> list[list]:
         rows = []
+        starts = [w["t0"] for w in self.windows if len(w["notes"]) >= MIN_READS]
         for w in self.windows:
-            if w["notes"]:
-                sides = {side: [_top_ops(side, np.stack([frame[k][side] for frame in w["notes"]])) for k in range(5)]
+            # os quadros até ``READ_S`` depois do começo da ação (a primeira tela que marcou "2:xx")
+            first = min((t0 for t0 in starts if 0 <= w["t0"] - t0 <= ROUND_GAP_S), default=w["t0"])
+            frames = [(t, got) for t, got in zip(w["t"], w["notes"]) if t - first <= READ_S]
+            if frames:
+                sides = {side: [_top_ops(side, np.stack([got[k][side] for _, got in frames])) for k in range(5)]
                          for side in SIDES}
-                rows.append([w["tile"], round(w["t0"], 2), round(w["t1"], 2), len(w["notes"]), sides])
+                rows.append([w["tile"], round(frames[0][0], 2), round(frames[-1][0], 2), len(frames), sides])
         return rows
 
 
@@ -180,16 +222,34 @@ def _top_ops(side: str, frames: np.ndarray) -> list[list]:
 
 # ---------------------------------------------------------------------------- decisão
 
-NOTE_MIN = 0.50                         # nota média do personagem nas telas
-GAP_MIN = 0.03                          # quanto a melhor distribuição ganha da melhor com outro personagem para o jogador
+NOTE_MIN, GAP_MIN = 0.50, 0.03          # nota média do personagem nas telas, e quanto a melhor distribuição ganha da melhor com
+                                        # outro personagem para o jogador
+FEW = 2                                 # com até isso de telas a conta tem menos quadros diferentes, e a exigência é maior:
+FEW_NOTE_MIN, FEW_GAP_MIN = 0.60, 0.05
+ORDER_GAP = 0.10                        # a tela está noutra ordem: quanto a melhor troca de lugar dos mesmos cinco ganha da ordem
+                                        # dos cards nela (nas lives de treino, na ordem certa, nunca mais de 0,05)
 CANDIDATES = 6                          # personagens testados por jogador
 DOUBT = "?"
 
 
-def choices(tiles: list[tuple[dict[int, str], list[list]]]) -> dict[str, str]:
-    """Jogador -> sigla, ou ``DOUBT``. ``tiles``: de cada tela, (lugar -> jogador, as notas dos cinco ícones de um lado).
+def choices(tiles: list[tuple[dict[int, str], list[list]]], strict: tuple[float, float] = (0.0, 0.0)) -> dict[str, str]:
+    """Jogador -> sigla, ou ``DOUBT``. ``tiles``: de cada tela, (lugar -> jogador, as notas dos cinco ícones de um lado);
+    ``strict``: a nota e a folga pedidas, se maiores que as de sempre.
 
     Cada tela mostra os cinco: a nota de um personagem para um jogador é a média das telas, e os cinco são diferentes."""
+    got = _joint(tiles, strict)
+    away = [moved(people, icons, {who: code for who, (code, _) in got.items()}) for people, icons in tiles]
+    if any(away):
+        agree = [tile for tile, who in zip(tiles, away) if not who]
+        if 2 * len(agree) > len(tiles):
+            got = _joint(agree, strict)
+        else:
+            got = {who: (code, sure and not any(who in out for out in away)) for who, (code, sure) in got.items()}
+    return {who: code if sure else DOUBT for who, (code, sure) in got.items()}
+
+
+def _joint(tiles, strict: tuple[float, float]) -> dict[str, tuple[str, bool]]:
+    """Jogador -> (sigla, se a nota e a folga bastam), pela soma das telas."""
     notes_of: dict[str, list[dict[str, float]]] = {}
     for people, icons in tiles:
         for k, who in people.items():
@@ -201,16 +261,27 @@ def choices(tiles: list[tuple[dict[int, str], list[list]]]) -> dict[str, str]:
         codes = {code for got in seen for code in got}
         mean[who] = {code: sum(got.get(code, min(got.values())) for got in seen) / len(seen) for code in codes}
     options = [sorted(mean[who], key=lambda code: (-mean[who][code], code))[:CANDIDATES] for who in who_all]
-    best, second = None, {}
-    ranked = []
-    for combo in itertools.product(*options):
-        if len(set(combo)) == len(combo):
-            ranked.append((sum(mean[who][code] for who, code in zip(who_all, combo)), combo))
-    if not ranked:
+    ranked = [(sum(mean[who][code] for who, code in zip(who_all, combo)), combo)
+              for combo in itertools.product(*options) if len(set(combo)) == len(combo)]
+    if not who_all or not ranked:
         return {}
     ranked.sort(key=lambda r: (-r[0], r[1]))
     top, best = ranked[0]
-    for k in range(len(who_all)):
-        second[k] = next((s for s, combo in ranked if combo[k] != best[k]), top - 1.0)
-    return {who: code if mean[who][code] >= NOTE_MIN and top - second[k] >= GAP_MIN else DOUBT
-            for k, (who, code) in enumerate(zip(who_all, best))}
+    note_min, gap_min = (max(a, b) for a, b in zip(strict, (FEW_NOTE_MIN, FEW_GAP_MIN) if len(tiles) <= FEW else (NOTE_MIN, GAP_MIN)))
+    out = {}
+    for k, who in enumerate(who_all):
+        second = next((total for total, combo in ranked if combo[k] != best[k]), top - 1.0)
+        out[who] = best[k], mean[who][best[k]] >= note_min and top - second >= gap_min
+    return out
+
+
+def moved(people: dict[int, str], icons: list[list], picks: dict[str, str]) -> set[str]:
+    """Quem, nesta tela, está com o ícone de outro dos cinco: os mesmos personagens, com folga, noutra ordem."""
+    here = [(k, who) for k, who in people.items() if who in picks]
+    table = [[dict((c, n / 100) for c, n in icons[k]).get(picks[other], min(n for _, n in icons[k]) / 100) for _, other in here]
+             for k, _ in here]
+    total = {order: sum(row[i] for row, i in zip(table, order)) for order in itertools.permutations(range(len(here)))}
+    best = max(total, key=lambda order: (total[order], order == tuple(range(len(here)))))
+    if total[best] - total[tuple(range(len(here)))] < ORDER_GAP:
+        return set()
+    return {here[k][1] for k, i in enumerate(best) if i != k} | {here[i][1] for k, i in enumerate(best) if i != k}
