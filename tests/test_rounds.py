@@ -1016,7 +1016,7 @@ def test_banner_missing_but_decided_by_the_score_is_searched_before_the_next_rou
 
 # ---------------------------------------------------------------- remake só da 2ª metade
 
-def _kafe_half_remake(new_results="WLWL", reenacted=False, intro_score=(1, 1), lobbies=(2332.0,)):
+def _kafe_half_remake(new_results="WLWL", reenacted=False, intro_score=(1, 1), lobbies=(2332.0,), loose=()):
     """"vs WC - 7/30", Kafe (conferido pelo analista): 8 rounds jogados (L W L W L W L W),
     nosso time saiu no começo do round 9 (sem round falso), lobby em 38:49 e o jogo
     recriado volta com 1-1 em 39:55: refez só os rounds 7 e 8 (a 2ª metade) e o
@@ -1041,7 +1041,7 @@ def _kafe_half_remake(new_results="WLWL", reenacted=False, intro_score=(1, 1), l
         us, them = us + (res == WIN), them + (res == LOSS)
         scores.append(ScoreObs(t + 8, us, them, "Kafe", tile=1))
         t += 230
-    return build_rounds(dets, scores, max_rounds=12, lobbies=list(lobbies))
+    return build_rounds(dets + list(loose), scores, max_rounds=12, lobbies=list(lobbies))
 
 
 def test_half_remake_after_the_side_swap():
@@ -1800,3 +1800,139 @@ def test_a_false_last_banner_in_the_preparation_does_not_erase_the_round_played_
     dets = sum((_banner(t, n, res, tile=tile) for t, n, res in banners for tile in range(3)), [])
     (m,) = build_rounds(dets, [], max_rounds=12, lobbies=[times[-1] + 260.0])
     assert m.letters == pattern + "W"
+
+
+# ------------------------------------------------ leitura sem resultado não é o fim do round (CAG 9/28 Villa, round 3)
+
+def _loose(t, round_no, text, conf=0.4, tiles=(12,)):
+    """Texto lido no lugar do banner, sem WON/LOST nem motivo (a tela de abertura "ROUND N", uma mensagem do jogo)."""
+    return [Detection(t, Reading(round_no, None, conf, text), tile=tile) for tile in tiles]
+
+
+def _villa(loose=(), pattern="WWLLWLWLWWLL", scores=(), lobbies=(100.0,), tiles=3):
+    """Rounds de 256 s com o banner nas mesmas telas (``tiles``) e a tela do round seguinte 11 s depois."""
+    dets, seen = list(loose), list(scores)
+    for n, res in enumerate(pattern, start=1):
+        t = 300.0 + 256 * (n - 1)
+        dets += sum((_banner(t, n, res, how="texto 'WON'" if res == WIN else "texto 'LOST'", tile=tile)
+                     for tile in range(tiles)), [])
+        seen.append(ScoreObs(t + 11, pattern[:n].count(WIN), pattern[:n].count(LOSS), "Villa", kind="intro"))
+    return build_rounds(dets, seen, max_rounds=12, lobbies=list(lobbies))
+
+
+def _ends(match):
+    return [ev.t_start for ev in match.rounds]
+
+
+VILLA_ENDS = [300.0 + 256 * n for n in range(12)]
+
+
+@pytest.mark.parametrize("n, after, round_no, text", [
+    (3, 120.0, None, "1FfinngRoomo"),      # como foi lido no CAG 9/28 Villa: sem número, 136 s antes do banner
+    (3, 120.0, 3, "ROUND3"),
+    (1, -120.0, 1, "ROUND1"),              # a tela de abertura do round 1
+    (12, 70.0, 12, "ROUND12"),             # no último round, o banner de verdade saía como vídeo assistido depois do fim
+])
+def test_a_reading_without_result_is_not_the_end_of_the_round(n, after, round_no, text):
+    from r6rounds.killfeed import reading_windows
+
+    start = VILLA_ENDS[n - 2] if n > 1 else VILLA_ENDS[0]
+    clean, = _villa()
+    match, = _villa(_loose(start + after, round_no, text, tiles=(12,) if n < 12 else (0, 1)))
+    assert match.letters == "WWLLWLWLWWLL" and not match.discarded and not match.remake
+    assert _ends(match) == VILLA_ENDS and match.rounds[n - 1].tiles_agree == 3
+    # as kills são lidas até o banner, e o round seguinte começa nele
+    assert ([(ev.round_no, lo, hi) for ev, lo, hi in reading_windows([match])]
+            == [(ev.round_no, lo, hi) for ev, lo, hi in reading_windows([clean])])
+
+
+def test_the_opening_of_a_second_map_is_not_the_end_of_its_first_round():
+    first, second = "WLWLWLWLWLWW", "LWWL"
+    dets = _grid_map(first, 100.0)
+    t = _end(100.0, first) + 700.0
+    dets += _grid_map(second, t, tiles=(4, 5, 6)) + _loose(t - 180.0, 1, "ROUND1", tiles=(5,))
+    maps = build_rounds(dets, max_rounds=12, lobbies=[t - 500.0])
+    assert letters(maps) == [first, second] and maps[1].rounds[0].t_start == t
+
+
+def test_the_opening_of_the_recreated_game_is_not_the_end_of_its_round():
+    """O jogo recriado conta os rounds de novo: a abertura "ROUND 3" dele (o round 9 do mapa) também não é o fim."""
+    clean, = _kafe_half_remake()
+    kafe, = _kafe_half_remake(loose=_loose(2440.0, 3, "ROUND3", tiles=(1,)))
+    assert kafe.letters == "LWLWLWLW" + "WLWL" and kafe.remake
+    assert _ends(kafe) == _ends(clean) and kafe.rounds[8].t_start == 2650
+
+
+def test_an_unread_banner_with_no_other_after_it_still_ends_the_round():
+    """O banner de verdade com o WON/LOST ilegível: não há outro com o resultado, ele fica e o placar dá a letra."""
+    pattern = "WWLLWLWLWWLL"
+    dets, scores = [], []
+    for n, res in enumerate(pattern, start=1):
+        t = VILLA_ENDS[n - 1]
+        dets += (_loose(t, n, f"ROUND{n}", tiles=(0, 1, 2)) if n in (3, 12)
+                 else sum((_banner(t, n, res, tile=tile) for tile in range(3)), []))
+        scores += [ScoreObs(t + 11 + k, pattern[:n].count(WIN), pattern[:n].count(LOSS), "Villa") for k in (0, 1)]
+    match, = build_rounds(dets, scores, max_rounds=12, lobbies=[100.0])
+    assert match.letters == pattern and _ends(match) == VILLA_ENDS
+
+
+@pytest.mark.parametrize("case", ["placar", "telas", "cor", "nota"])
+def test_the_reading_without_result_stays_when_the_other_banner_is_not_better(case):
+    """O round acabou no primeiro (o placar de depois dele já apareceu), ou o segundo não vale mais que ele: numa tela
+    só, com o resultado pela cor, ou com a nota pior. Fica como sempre."""
+    first, later = 812.0, 950.0
+    tiles, how, conf = (0, 1, 2), "texto 'LOST'", 0.85
+    loose = _loose(first, 3, "ROUND3", tiles=(0,) if case == "cor" else (0, 1, 2))
+    if case == "telas":
+        tiles = (1,)
+    if case == "cor":
+        how = "cor do brilho"
+    if case == "nota":
+        conf = 0.3
+    dets = loose + [Detection(later + 0.5 * k, Reading(3, LOSS, conf, "LOST ROUND 3", how=how), tile=tile)
+                    for tile in tiles for k in range(3)]
+    for n, res, t in ((1, WIN, 300.0), (2, WIN, 556.0), (4, LOSS, 1200.0), (5, WIN, 1456.0)):
+        dets += sum((_banner(t, n, res, tile=tile) for tile in range(3)), [])
+    scores = [ScoreObs(first + 11, 2, 1, "Villa", kind="intro")] if case == "placar" else []
+    scores.append(ScoreObs(1211.0, 2, 2, "Villa", kind="intro"))
+    match, = build_rounds(dets, scores, max_rounds=12, lobbies=[100.0])
+    assert match.letters == "WWLLW" and match.rounds[2].t_start == first
+
+
+def test_the_abandoned_round_before_a_remake_is_still_a_remake():
+    """Round abandonado sem o WON/LOST lido, lobby, e o mesmo round de novo: partida recriada, como sempre."""
+    real = "WLWLWWLWLWWL"
+    dets = sum((_banner(30 + (n - 1) * ROUND_S, n, real[n - 1], tile=tile) for n in range(1, 4) for tile in range(3)), [])
+    t_fake = 30 + 3 * ROUND_S
+    dets += _loose(t_fake, 4, "ROUND4", tiles=(0, 1))
+    for n in range(4, 13):
+        dets += sum((_banner(t_fake + 600 + (n - 4) * ROUND_S, n, real[n - 1], tile=tile) for tile in range(3)), [])
+    match, = build_rounds(dets, max_rounds=12, lobbies=[t_fake + 200])
+    assert match.letters == real and match.remake
+    (gone,) = match.discarded
+    assert gone.t_start == t_fake and "REMAKE" in match.rounds[3].notes[0]
+
+
+def test_only_the_reading_of_the_same_round_goes_away():
+    from r6rounds.rounds import RoundEvent, drop_unread_ends
+
+    def ev(t, n, result=None):
+        dets = _loose(t, n, "ROUND") if result is None else _banner(t, n, result)
+        return group_detections(dets)[0]
+
+    def left(*events, **kw):
+        out = drop_unread_ends(list(events), lobbies=kw.pop("lobbies", []), **kw)
+        assert all(isinstance(e, RoundEvent) for e in out)
+        return [(e.t_start, e.round_no) for e in out]
+
+    assert left(ev(100, 2, WIN), ev(200, None), ev(400, 3, LOSS)) == [(100, 2), (400, 3)]
+    # o round 3 sem número, e o 4 depois: os dois são rounds
+    assert left(ev(100, 2, WIN), ev(200, None), ev(400, 4, LOSS)) == [(100, 2), (200, None), (400, 4)]
+    assert left(ev(100, 2, WIN), ev(200, 3), ev(400, 4, LOSS)) == [(100, 2), (200, 3), (400, 4)]
+    # outro banner no meio, ou o lobby: fica
+    assert left(ev(200, 3), ev(300, 7, WIN), ev(400, 3, LOSS)) == [(200, 3), (300, 7), (400, 3)]
+    assert left(ev(200, 3), ev(400, 3, LOSS), lobbies=[300.0]) == [(200, 3), (400, 3)]
+    assert left(ev(200, 3), ev(400, 3, LOSS), lobbies=None) == [(200, 3), (400, 3)]
+    # depois do round 12 vem o round 1 de outro mapa; duas leituras soltas do mesmo round saem as duas
+    assert left(ev(100, 12, WIN), ev(200, None), ev(400, 1, LOSS)) == [(100, 12), (400, 1)]
+    assert left(ev(200, 1), ev(300, 1), ev(400, 1, LOSS)) == [(400, 1)]

@@ -1189,6 +1189,38 @@ def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None =
     return kept, replaced
 
 
+def drop_unread_ends(events: list[RoundEvent], scores: list[ScoreObs] | None = None,
+                     lobbies: list[float] | None = None, max_rounds: int = 12) -> list[RoundEvent]:
+    """O fim do round é o banner com o resultado: uma leitura sem WON/LOST nem motivo, vista antes dele no mesmo
+    round, é outro texto (a tela de abertura "ROUND 1", uma mensagem do jogo), e não o fim.
+
+    CAG 9/28 Villa round 3: "1FfinngRoomo", lido numa tela só, sem número, 2 minutos depois do round 2, ficava com o
+    lugar do banner "LOST ROUND 3", lido em 3 telas 136 s depois (``split_maps`` jogava fora o segundo). O W/L saía certo
+    pelo placar, mas o round acabava no meio: as kills dali até o banner não eram lidas, e o link, a bomb e os
+    personagens saíam da hora errada.
+
+    A leitura sai quando o banner seguinte (nenhum outro no meio) é o do mesmo lugar na sequência (o mesmo número; sem
+    número, o round seguinte ao de antes) e vale mais que ela: resultado lido pelo texto, em tantas telas ou mais, com
+    nota maior. Fica, como antes, se o lobby apareceu entre os dois (partida recriada) ou se o placar de depois do round
+    foi lido entre eles: aí o round acabou mesmo ali, e o banner de depois é um vídeo dele (em 5.569 pares de rounds
+    seguidos das leituras de treino, esse placar nunca foi lido antes do banner do próprio round). A leitura tirada não
+    vai para os descartados: a janela das kills começa no fim do round descartado, e este round não acabou ali."""
+    events = sorted(events, key=lambda e: e.t_start)
+    kept: list[RoundEvent] = []
+    for i in range(len(events) - 1, -1, -1):
+        ev, banner = events[i], kept[-1] if kept else None
+        if ev.result == UNKNOWN and banner is not None and banner.round_no is not None:
+            before = next((e.round_no for e in reversed(events[:i]) if e.round_no is not None), 0)
+            n = ev.round_no if ev.round_no is not None else before + 1 if before < max_rounds else 1
+            if (n == banner.round_no and banner.how.startswith("texto") and banner.tiles_agree >= ev.tiles_total
+                    and banner.confidence > max(d.reading.confidence for d in ev.readings)
+                    and not lobby_between(lobbies, ev.t_end, banner.t_start)
+                    and not any(ev.t_end < o.t < banner.t_start and o.us + o.them == n for o in scores or [])):
+                continue
+        kept.append(ev)
+    return kept[::-1]
+
+
 def _step(before: tuple[int, int], after: tuple[int, int]) -> str | None:
     """W ou L quando o placar andou exatamente um ponto de ``before`` para ``after``."""
     du, dt = after[0] - before[0], after[1] - before[1]
@@ -1342,6 +1374,7 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     events = drop_seen_in_lobby(events, in_lobby, ignored)
     events = drop_right_after_lobby(events, lobbies, ignored, max_rounds)
     events, replaced = drop_replayed_rounds(events, lobbies, ignored)
+    events = drop_unread_ends(events, scores, lobbies, max_rounds)
     events = drop_after_the_end(events, max_rounds, ignored, lobbies)
     events = drop_outnumbered(events, lobbies, ignored)
     scores = list(scores or [])
