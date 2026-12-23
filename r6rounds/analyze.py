@@ -774,7 +774,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             cap_kills(maps)
             mark_unread(maps, data)
             for match in maps:
-                read = sum(ev.kills is not None for ev in match.rounds)
+                read = sum(ev.kills is not None and not ev.kills.not_read for ev in match.rounds)
                 log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
             if search.tab.frames:
                 log(f"  TAB: {tabkd.summary(maps, data.get('tab'))}")

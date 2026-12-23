@@ -358,9 +358,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    **Grade que muda de tamanho (desde a 0.17.49):** as telas pequenas (até uns 450 px) também
    são lidas, e a kill que está na tela na hora da troca conta uma vez só.
    **Round quase sem leitura (desde a 0.17.53):** as kills também saem "?" no round com alguma
-   linha nossa, mas com quase toda a ação sem tela lida, e no que não tem nenhuma linha do
-   feed (a live de uma tela só). O Died só sai TRUE para quem se sabe que morreu. O round lido
-   em que ninguém nosso matou continua com 0.
+   linha nossa, mas com quase toda a ação sem tela lida (o aviso diz as kills que apareceram no
+   resto), e no que não tem nenhuma linha do feed (a live de uma tela só). O Died só sai TRUE
+   para quem se sabe que morreu. O round lido em que ninguém nosso matou continua com 0.
    **Bomb (desde a 0.17.48):** na defesa, a faixa embaixo dos cards da escolha de operador
    (vale a última escolha do time, vista em 2 leituras); no ataque, o aviso que aparece no
    meio de todas as telas quando alguém do time acha a bomb. O nome é comparado com os das 4

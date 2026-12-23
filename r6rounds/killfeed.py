@@ -7058,7 +7058,10 @@ def mark_unread(maps, kills: dict) -> int:
     found = 0
     for ev, lo, hi, quiet in _windows(maps):
         rk = ev.kills
-        if rk is None or rk.not_read or rk.tab is not None or sum(rk.kills.values()) >= ROUND_KILLS:
+        if rk is None or rk.not_read or sum(rk.kills.values()) >= ROUND_KILLS:
+            continue
+        # (o TAB confirma o 0 ou deu as kills; as que ele mostra e o round não ficou com elas não confirmam nada)
+        if rk.tab is not None and (rk.feed_kills is not None or not any(rk.tab["kills"].values())):
             continue
         if rk.redone is not None:           # (as kills são as do round refeito, como em ``close_counts``)
             lo, quiet = max(ev.t_end, rk.redone - ROUND1_MAX_S), QUIET_S
@@ -7083,14 +7086,17 @@ def mark_unread(maps, kills: dict) -> int:
 
 
 def _blind_doubt(ev) -> str | None:
-    """O aviso do round com alguma linha nossa e quase toda a ação sem leitura (``mark_unread``)."""
+    """O aviso do round com alguma linha nossa e quase toda a ação sem leitura (``mark_unread``), com as kills que apareceram
+    no resto dele (Falcons 11/5 Clubhouse round 8: 4 nos últimos 11 s): na planilha elas são "?", e só aqui dá para vê-las."""
     from .video import format_time
 
     rk = getattr(ev, "kills", None)
     if rk is None or not rk.not_read or _nothing_ours(rk):
         return None
+    seen = ", ".join(f"{w} {rk.kills_of(w)}" for w in NAMES if rk.kills_of(w))
     return (f"{UNREAD_KILLS}: quase toda a ação do round ficou sem leitura do feed ("
-            + ", ".join(f"{format_time(a)} a {format_time(b)}" for a, b in rk.unread) + ")")
+            + ", ".join(f"{format_time(a)} a {format_time(b)}" for a, b in rk.unread) + ")"
+            + (f"; as kills que apareceram no resto: {seen}" if seen else ""))
 
 
 def _last_unit(fe: FeedEvent) -> tuple[int, int]:

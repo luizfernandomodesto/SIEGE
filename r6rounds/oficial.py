@@ -1293,10 +1293,10 @@ class _Writer:
         self._objective(row, r, with_kills)
         if r.doubt and (kept or len(self.p.fills) + len(self.p.clashes) > before):
             marked = "kills" in r.unsure and not with_kills and _kills_read(r)
+            read = f" (o programa leu {_kills_text(r.kills)})" if marked and any(r.kills.values()) else ""
             self.p.notes.append(f"round {r.round}: {r.doubt}"
                                 + ("; o que a planilha tem a mais ficou como está" if kept else "")
-                                + (f'; pus "?" nas kills (o programa leu {_kills_text(r.kills)}): confira no vídeo'
-                                   if marked else ""))
+                                + (f'; pus "?" nas kills{read}: confira no vídeo' if marked else ""))
 
     def _simple(self, row: int, r: RoundOut, name: str, what: str, ours: str, mark: bool = False) -> None:
         """W/L, lado e bomb: vazio (ou "?") preenche; diferente, sem contar maiúsculas, é sobreposição. ``mark``: na

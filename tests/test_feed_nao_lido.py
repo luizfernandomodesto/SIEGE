@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from r6rounds import answers, killfeed as KF, oficial, readings, report
+from r6rounds import analyze, answers, killfeed as KF, oficial, readings, report
 from r6rounds.rounds import MatchMap, RoundEvent
 from test_bombsite import _analysis
 from test_oficial import block, kills_of, sheet_of, the_plan
@@ -93,9 +93,19 @@ def test_the_five_kills_and_the_numbers_of_the_tab_stay():
     ev, maps = _round(kills={"Atom": 3, "Kason": 2})
     KF.mark_unread(maps, {"linhas": []})
     assert not ev.kills.not_read
-    ev, maps = _round(tab={"kills": {}})
-    KF.mark_unread(maps, {"linhas": []})
-    assert not ev.kills.not_read
+    for tab in ({"tab": {"kills": {}}}, {"tab": {"kills": {"Atom": 2}}, "feed_kills": {}, "kills": {"Atom": 2}}):
+        ev, maps = _round(**tab)
+        KF.mark_unread(maps, {"linhas": []})
+        assert not ev.kills.not_read
+
+
+def test_the_kills_only_the_tab_shows_do_not_leave_the_zero():
+    """O TAB mostra kills que o feed não leu, e a conta não deu para consertar: o 0 é de ninguém."""
+    ev, maps = _round(tab={"kills": {"Atom": 2}, "died": [], "motivo": "não usado"})
+    assert KF.mark_unread(maps, {"ocr": [], "linhas": [{"t": 60.0}]}) == 1
+    assert report.kill_values(ev)[::2] == ("?",) * 5
+    assert report.kill_doubt(ev) == ("kills não lidas: nenhuma linha nossa no feed do round, que ficou sem leitura de 2:41 a 5:00; "
+                                     "TAB do round: Atom 2, GMZ 0, Hotancold 0, Spiritz 0, Kason 0 (não usado)")
 
 
 def test_a_kill_seen_at_the_end_does_not_say_that_the_rest_was_read():
@@ -105,8 +115,9 @@ def test_a_kill_seen_at_the_end_does_not_say_that_the_rest_was_read():
     assert ev.kills.opening is None                       # (o começo da ação não foi lido)
     # (sem o time eliminado no banner, só se sabe das mortes vistas: o resto fica em branco, e não "não morreu")
     assert report.kill_values(ev) == ("?", "", "?", "", "?", "", "?", "", "?", "TRUE")
-    assert KF.round_doubts(ev) == [
-        "kills não lidas: quase toda a ação do round ficou sem leitura do feed (2:41 a 4:50)"]
+    # (e o aviso diz as kills que apareceram: na planilha elas são "?")
+    assert KF.round_doubts(ev) == ["kills não lidas: quase toda a ação do round ficou sem leitura do feed (2:41 a 4:50); "
+                                   "as kills que apareceram no resto: Atom 1"]
 
 
 def test_the_first_round_of_a_map_looks_at_the_action_only():
@@ -165,7 +176,8 @@ def test_the_button_of_the_official_sheet_puts_the_question_mark():
     assert kills_of(p, 1) == dict.fromkeys(oficial.PLAYERS, "?")
     assert kills_of(p, 1, "Died") == dict.fromkeys(oficial.PLAYERS, True)
     assert "?" not in kills_of(p, 2).values()
-    assert any(n.startswith("round 1: kills não lidas: ") and 'pus "?" nas kills' in n for n in p.notes)
+    assert any(n.startswith("round 1: kills não lidas: ") and n.endswith('; pus "?" nas kills: confira no vídeo')
+               for n in p.notes)
 
 
 def test_the_question_mark_never_goes_over_what_he_filled():
@@ -182,6 +194,13 @@ def test_the_analysis_and_the_replay_mark_it_after_everything_else(monkeypatch, 
     monkeypatch.setattr(KF, "mark_unread", lambda maps, kills: calls.append(sorted(kills)[0] and "marca"))
     _analysis(monkeypatch, [], [(1, 250.0)], [], {}, texts)
     assert calls == ["teto", "marca"] * (len(calls) // 2) and len(calls) >= 4
+
+
+def test_the_log_of_the_single_screen_does_not_count_the_round_that_was_not_read(monkeypatch):
+    said, real = [], analyze.read_kills
+    monkeypatch.setattr(analyze, "read_kills", lambda *a, **k: real(*a, **{**k, "log": said.append}))
+    _analysis(monkeypatch, [], [(1, 250.0)], [], {}, [[0, 0, "Atom.100T", 0.9]])
+    assert "  Mapa 1: kills lidos em 0 de 3 rounds" in said           # (o OCR não leu nenhuma linha dos 3)
 
 
 def test_a_whole_live_read_again_without_one_round():
