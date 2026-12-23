@@ -219,7 +219,7 @@ def _url(link: str) -> str:
 
 
 def _times(clock: str) -> tuple[str, str]:
-    """O campo do momento ("2:20", "plant +0:12" ou "?") -> (Relógio, Pós-plant)."""
+    """O campo do momento ("2:20", "plant +0:12" ou "?") -> (Clock, Post-plant)."""
     value = _minutes(clock.removeprefix("plant +"))
     return (DOUBT, "") if not value else ("", value) if clock.startswith("plant +") else (value, "")
 
