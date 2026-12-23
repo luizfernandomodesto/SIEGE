@@ -26,7 +26,7 @@ cautela da bomb (o atraso entre as telas, e na grade duas telas mostrando o mesm
 
 **Ataque** (analista, 22/12): a tela da escolha mostra o mesmo, "MAS VOCÊ NUNCA DEVE CONFIAR NELA", porque na dronagem os
 atacantes ainda trocam. Dela só sai QUEM está em cada lugar (``PickWatcher.nicks``): a ordem dos cards é a dos ícones da barra
-de cima daquela tela. O personagem sai só dos 5 ícones de cima, quando a fase de ação começa (``na_acao``). Na defesa a mesma
+de cima daquela tela. O personagem sai só dos 5 ícones de cima, na fase de ação (``na_acao``). Na defesa a mesma
 leitura só completa quem os cards não deram.
 """
 
@@ -45,7 +45,7 @@ from .bombsite import MIN_BOTTOM, MIN_TILE_W, RANDOM, last_shown
 from .cause import ATK, DEF, for_decision
 from .donocard import NAMES as PLAYERS
 from .donocard import _plate_top, plate_row
-from .na_acao import MIN_READS, ROUND_GAP_S, SIDES, ActionWatcher, moved
+from .na_acao import MIN_READS, MINUTE_S, SIDES, ActionWatcher, by_action, moved
 from .na_acao import choices as from_bar
 from .reveal import ATK as ATK_OPS
 from .reveal import DEF as DEF_OPS
@@ -471,7 +471,7 @@ def _valid(data: dict | None) -> bool:
             and all(len(run) == 9 and 0 <= run[1] < CARDS and len(run[8]) == notes for run in data.get("corridas") or [])
             and all(len(row) == 5 and len(row[4]) == CARDS and all(len(k) == notes for k in row[4])
                     for row in data.get("lugares") or [])
-            and all(len(row) == 5 and all(len(row[4].get(side) or []) == CARDS and all(row[4][side]) for side in SIDES)
+            and all(len(row) == 6 and all(len(row[5].get(side) or []) == CARDS and all(row[5][side]) for side in SIDES)
                     for row in data.get("acao") or []))
 
 
@@ -497,7 +497,7 @@ def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[tuple]]
 
 FIRM_READS = 6                  # tela com pelo menos tantos quadros: duas assim bastam para ser um começo de ação de verdade
 SURE_ORDER = 4                  # lugares com o jogador lido para a ordem de uma tela valer
-CHOICE_S = 150.0                # a escolha de operador acaba até isso antes da ação (a dronagem tem 45 s no meio)
+CHOICE_S = 150.0                # a escolha de operador acaba até isso antes do "2:xx" (a dronagem tem 45 s no meio)
 # a nota e a folga para a barra completar a defesa: quem os cards não deram, e quem acabou num card com o nome ilegível (pode
 # ser um operador novo, sem molde, e aí a barra daria o mais parecido com ele)
 FILL, FILL_NEW = (0.65, 0.08), (0.75, 0.10)
@@ -505,22 +505,18 @@ FILL, FILL_NEW = (0.65, 0.08), (0.75, 0.10)
 
 def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[tuple]],
             strict: tuple[float, float] = (0.0, 0.0)) -> dict[str, str]:
-    """Jogador -> sigla, pelos ícones da barra no começo da fase de ação do round (a última, se houve mais de uma)."""
-    rounds: list[list[list]] = []
-    for row in sorted((r for r in data.get("acao") or [] if lo <= r[1] < hi and r[3] >= MIN_READS), key=lambda r: r[1]):
-        if rounds and row[1] - rounds[-1][-1][1] <= ROUND_GAP_S:
-            rounds[-1].append(row)
-        else:
-            rounds.append([row])
+    """Jogador -> sigla, pelos ícones da barra na fase de ação do round (a última, se houve mais de uma)."""
+    rounds = by_action([row for row in data.get("acao") or [] if lo <= row[1] < hi and row[3] >= MIN_READS])
     if not rounds:
         return {}
     most = max(sum(r[3] for r in rows) for rows in rounds)
     rows = next(rows for rows in reversed(rounds)
                 if sum(r[3] >= FIRM_READS for r in rows) >= 2 or 2 * sum(r[3] for r in rows) >= most)
+    start = rows[0][1] - (MINUTE_S if rows[0][4] == 1 else 0.0)         # (lida só no "1:xx": a ação começou no minuto anterior)
     own, lent, around = [], [], False
     for row in rows:
-        icons = row[4][SIDES[side == DEF]]
-        people, nicks = _order_in(data, row[0], lo, hi, rows[0][1])
+        icons = row[5][SIDES[side == DEF]]
+        people, nicks = _order_in(data, row[0], lo, hi, start)
         if people:
             own.append((people, icons, nicks))
             continue

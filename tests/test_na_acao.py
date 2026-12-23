@@ -46,9 +46,10 @@ def _watch(*screens, t0=100.0, n=5) -> list[list]:
 
 
 def test_the_clock_tells_the_action_phase():
-    """"2:xx" só existe na fase de ação. Na dronagem a barra mostra as armas, e nada é lido."""
-    assert [A.in_action(*_top(i)) for i in range(10)] == [True] * 8 + [False] * 2
-    assert _watch(DRONE, LATER) == []
+    """"2:xx" e "1:xx" só existem na fase de ação. Na dronagem a barra mostra as armas, e nada é lido."""
+    assert [A.minute(*_top(i)) for i in range(10)] == ["2"] * 8 + ["", "1"]
+    assert _watch(DRONE) == []
+    assert [(r[1], r[3], r[4]) for r in _watch(LATER)] == [(100.0, 5, 1)]
 
 
 @pytest.mark.parametrize("i", range(8))
@@ -67,8 +68,8 @@ def _best_icons(i, top, geo, side) -> dict[str, str]:
 def test_the_screens_together():
     rows = _watch(0, 1, 2, 3)
     assert [(r[0], r[1], r[2], r[3]) for r in rows] == [(i, 100.0, 104.0, 5) for i in range(4)]
-    assert A.choices([(_people(r[0]), r[4]["atk"]) for r in rows]) == ATTACK
-    assert A.choices([(_people(r[0]), r[4]["def"]) for r in _watch(4, 5, 6, 7)]) == DEFENCE
+    assert A.choices([(_people(r[0]), r[5]["atk"]) for r in rows]) == ATTACK
+    assert A.choices([(_people(r[0]), r[5]["def"]) for r in _watch(4, 5, 6, 7)]) == DEFENCE
     assert A.choices([]) == {}
 
 
@@ -82,15 +83,17 @@ def test_the_bar_on_the_edge_of_the_screen():
             assert cut > 0
             for s in range(3):
                 watcher.look(100.0 + s, top[cut:], (*geo[:2], geo[2] - cut, geo[3]), i)
-        assert A.choices([(_people(r[0]), r[4][side]) for r in watcher.to_list()]) == truth
+        assert A.choices([(_people(r[0]), r[5][side]) for r in watcher.to_list()]) == truth
 
 
-def test_reads_a_few_frames_of_each_window():
+def test_reads_a_few_frames_of_each_action():
     watcher = A.ActionWatcher()
     for s in range(200):
         watcher.look(100 + s / 5, *_top(0), 0)
     assert [(r[1], r[3]) for r in watcher.to_list()] == [(100.0, A.READS)]
-    watcher.look(100 + A.WINDOW_S + 1, *_top(0), 0)             # outro round
+    watcher.look(170.0, *_top(LATER), 0)                        # o "1:xx" do mesmo round
+    assert len(watcher.windows) == 1
+    watcher.look(175.0, *_top(0), 0)                            # o relógio voltou ao "2:xx": outro round
     assert len(watcher.windows) == 2
 
 
@@ -99,17 +102,39 @@ def test_a_clock_misread_once_does_not_take_the_window():
     for t in (60, *range(100, 110)):
         watcher.look(float(t), *_top(0), 0)
     assert [(r[1], r[3]) for r in watcher.to_list()] == [(60.0, 1), (100.0, 10)]
+    watcher = A.ActionWatcher()                                 # os segundos lidos no lugar do minuto: de 10 em 10 s
+    for t in (10, 11, 20, 21, 30, 31):
+        watcher.look(float(t), *_top(0), 0)
+    assert max(r[3] for r in watcher.to_list()) < A.MIN_READS
 
 
-def test_reads_only_the_first_seconds_of_the_action():
-    """Mais tarde o dono da tela já pode ter morrido, e ela mostra os ícones na ordem de quem ele assiste."""
+def test_any_moment_after_the_operators_are_locked_will_do():
+    """Do "operators locked" até o fim do round os personagens e a ordem são os mesmos (analista, 23/12): a tela que não foi
+    lida no começo da ação é lida mais tarde, e é do mesmo round."""
     watcher = A.ActionWatcher()
-    for s in range(4):
+    for s in range(20):
         watcher.look(100.0 + s, *_top(0), 0)
-    for s in range(130, 140):                                   # a mesma tela, já com a imagem de outro jogador
-        watcher.look(float(s), *_top(1), 0)
-        watcher.look(float(s), *_top(2), 2)                     # e uma que só apareceu agora
-    assert [(r[0], r[1], r[2], r[3]) for r in watcher.to_list()] == [(0, 100.0, 103.0, 4)]
+        watcher.look(145.0 + s, *_top(1), 1)                    # "2:xx", 45 s depois
+        watcher.look(190.0 + s, *_top(LATER), 2)                # "1:xx"
+    rows = watcher.to_list()
+    assert [(r[0], r[1], r[3], r[4]) for r in rows] == [(0, 100.0, A.READS, 2), (1, 145.0, A.READS, 2), (2, 190.0, A.READS, 1)]
+    assert A.by_action(rows) == [rows]
+    assert A.choices([(people, r[5]["atk"]) for people, r in zip((_people(0), _people(1), _people(3)), rows)]) == ATTACK
+
+
+def test_the_actions_of_a_window_are_told_apart():
+    """O round abandonado e o que foi refeito, na mesma janela: o relógio só anda para trás."""
+    def rows(*what):
+        return [[i, t, t + 5, 6, minute, {}] for i, (t, minute) in enumerate(what)]
+
+    def groups(*what):
+        return [[row[0] for row in part] for part in A.by_action(rows(*what))]
+
+    assert groups((60, 2), (62, 2), (118, 2), (180, 1)) == [[0, 1, 2, 3]]
+    assert groups((60, 2), (170, 2)) == [[0], [1]]
+    assert groups((60, 2), (150, 1), (170, 2), (240, 1)) == [[0, 1], [2, 3]]
+    assert groups((60, 1), (100, 2)) == [[0], [1]]
+    assert groups((60, 1), (130, 1)) == [[0], [1]]
 
 
 def test_the_place_that_already_worked_is_tried_again():
@@ -151,9 +176,9 @@ def _icons(order: str, picks: dict, note=90, rest=60) -> list[list]:
     return [[[picks[WHO[c]], note]] + [[code, rest] for code in others if code != picks[WHO[c]]] for c in order]
 
 
-def _row(tile, t0, order, picks, n=14, note=90, rest=60) -> list:
+def _row(tile, t0, order, picks, n=14, note=90, rest=60, minute=2) -> list:
     icons = _icons(order, picks, note, rest)
-    return [tile, t0, t0 + n, n, {"atk": icons, "def": icons}]
+    return [tile, t0, t0 + n, n, minute, {"atk": icons, "def": icons}]
 
 
 def _place(tile, t0, order, note=92) -> list:
@@ -227,8 +252,19 @@ def test_the_order_is_the_one_of_the_choice_right_before_the_action():
     assert _decide(places, [_row(0, 60, "HSAKG", DEFENCE)]) == [DEFENCE]
 
 
+def test_a_round_read_only_later():
+    """A barra só foi lida no "1:xx": a escolha dele é a de antes do "2:xx"."""
+    places = [_place(0, 3, "HSAKG"), _place(1, 3, "SAKGH")]
+    late = [_row(0, 200, "HSAKG", ATTACK, minute=1), _row(1, 210, "SAKGH", ATTACK, minute=1)]
+    assert _decide(places, late) == [ATTACK]
+    first = [_row(0, 90, "HSAKG", ATTACK), late[1]]             # uma tela no começo, a outra mais tarde: as duas contam
+    assert _decide(places, first) == [ATTACK]
+    first[0] = _row(0, 90, "HSAKG", {**ATTACK, "Atom": "NOM"}, note=70)
+    assert _decide(places, first)[0]["Atom"] == "SNA"
+
+
 def test_the_screens_have_to_agree():
-    """Uma tela com os mesmos personagens noutra ordem (o dono morreu, ou outra transmissão entrou no lugar)."""
+    """Uma tela com os mesmos personagens noutra ordem (outra transmissão entrou no lugar)."""
     places = [_place(0, 20, "HSAKG"), _place(1, 20, "SAKGH"), _place(2, 20, "HGAKS")]
     wrong = _row(0, 90, "SAKGH", ATTACK, note=92)               # os cards diziam HSAKG
     assert _decide(places, [wrong, _row(1, 90, "SAKGH", ATTACK, note=80)]) == [DOUBTS]
@@ -239,9 +275,9 @@ def test_the_screens_have_to_agree():
 
 
 def test_one_or_two_screens_need_more():
-    icons = _row(0, 90, "HSAKG", ATTACK)[4]
+    icons = _row(0, 90, "HSAKG", ATTACK)[5]
     icons["atk"][0] = [["ZOF", 80], ["MON", 76]]
-    rows = [[i, 90, 104, 14, icons] for i in range(3)]
+    rows = [[i, 90, 104, 14, 2, icons] for i in range(3)]
     places = [_place(i, 20, "HSAKG") for i in range(3)]
     assert _decide(places, rows[:2]) == [{**ATTACK, "Hotancold": "?"}]
     assert _decide(places, rows) == [ATTACK]
@@ -262,7 +298,7 @@ def test_a_substitute_does_not_give_his_operator_to_who_is_missing():
 def test_doubt_when_two_operators_look_the_same():
     icons = _icons("HSAKG", ATTACK)
     icons[0] = [["ZOF", 80], ["MON", 79]]
-    row = [0, 90, 104, 14, {"atk": icons, "def": icons}]
+    row = [0, 90, 104, 14, 2, {"atk": icons, "def": icons}]
     assert _decide([_place(0, 20, "HSAKG")], [row]) == [{**ATTACK, "Hotancold": "?"}]
     assert _decide([_place(0, 20, "HSAKG")], [_row(0, 90, "HSAKG", ATTACK, note=45)])[0]["Atom"] == "?"
 

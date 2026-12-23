@@ -5,18 +5,21 @@ NUNCA DEVE CONFIAR NELA": durante a dronagem os atacantes ainda podem trocar. Os
 dronagem ("OPERATORS LOCKED"); dali em diante valem os cinco ícones da parte de cima, ao lado do placar. Então a tela grande
 só diz QUEM está em cada lugar (os nicks); QUAL personagem sai só destes ícones, com a fase de ação já começada.
 
-1. A fase (``clock``): o relógio entre os dois números do placar. "2:xx" só existe na fase de ação (a escolha e a dronagem
-   têm menos de um minuto): os 60 segundos em que o 1º algarismo é o 2 começam 1 segundo depois de a ação começar. Nos 24
-   rounds dos dois mapas de treino passados inteiros a janela saiu em 24, com 57 a 60 s, em 3 a 5 telas no mesmo segundo.
-   (Na dronagem a barra do ataque mostra a ARMA de cada um no lugar do personagem; ela volta ao personagem quando trava.)
+1. A fase (``minute``): o relógio entre os dois números do placar. "2:xx" e "1:xx" só existem na fase de ação (a escolha e a
+   dronagem têm menos de um minuto), e do "operators locked" até o fim do round os personagens são os mesmos: vale qualquer
+   um desses momentos (analista, 23/12). Medido em 24 rounds de treino lidos do começo ao fim (12.761 leituras): a ordem dos
+   ícones não muda em nenhuma tela até o fim do round, nem depois de o dono dela morrer, e lendo só depois dos primeiros 25
+   segundos, ou só no "1:xx", saem os mesmos personagens. (Na dronagem a barra do ataque mostra a ARMA de cada um no lugar do
+   personagem; ela volta ao personagem quando trava.)
 2. Os ícones (``notes``): cada um dos cinco vira um recorte de tamanho padrão, comparado com os moldes
    (``assets/barra.npz``: o ícone oficial e a média dos recortes das lives de treino), na cor e com uma folga de posição.
-   ``ActionWatcher`` lê ``READS`` quadros por tela em cada janela e guarda a média da metade de maior nota.
-3. Quem está em cada lugar: a ordem dos ícones é a mesma dos cards da escolha naquela tela (o dono é o último), e não muda
-   durante o mapa. Vale a ordem lida nos nicks da escolha do próprio round; sem ela, a de outro round do mapa.
+   ``ActionWatcher`` lê os primeiros ``READS`` quadros de cada tela em que a barra aparece, no começo da ação ou mais tarde (a
+   tela tampada pelo TAB, que caiu e voltou...), e guarda a média da metade de maior nota.
+3. Quem está em cada lugar: os ícones não têm nome. A ordem deles é a mesma dos cards da escolha naquela tela (o dono é o
+   último), e não muda durante o mapa. Vale a ordem lida nos nicks da escolha do próprio round; sem ela, a de outro round do
+   mapa.
 4. A decisão (``choices``): as notas de todas as telas somadas por jogador, com cinco personagens diferentes. A tela em que
-   os mesmos cinco estão noutra ordem (o dono morreu e ela assiste um colega, ou outra transmissão entrou no lugar) sai da
-   conta se as outras são a maioria; senão, quem ficou em lugares diferentes sai em dúvida.
+   os mesmos cinco estão noutra ordem (outra transmissão entrou no lugar, os nicks foram mal lidos) sai da conta se as outras são a maioria; senão, quem ficou em lugares diferentes sai em dúvida.
 """
 
 from __future__ import annotations
@@ -39,7 +42,7 @@ SIDES = ("atk", "def")
 GAP_PX = 200.0
 CLOCK = (100, 44)                       # largura e altura do recorte, no meio dos dois números
 DIGIT_AT = (0, 44, 0, 46)               # onde o 1º algarismo e os dois pontos são procurados (y0, y1, x0, x1)
-CLOCK_MIN, CLOCK_GAP = 0.60, 0.15       # nota do "2:" e a folga para "0:" e "1:"
+CLOCK_MIN, CLOCK_GAP = 0.60, 0.15       # nota do algarismo e a folga para os outros dois
 
 # --- Os ícones ---------------------------------------------------------------------------------------------------------
 ICON = (24, 18)                         # largura e altura do molde (3/4 de cima do ícone: embaixo é a faixa colorida)
@@ -47,13 +50,10 @@ SHIFT = (4, 1)                          # folga de posição para cada lado (px 
 READS = 14                              # quadros lidos por tela em cada janela...
 EVERY_S = 1.0                           # ... a até um por segundo
 CLOCK_EVERY_S = 1.0                     # fora das janelas, o relógio de cada tela é olhado uma vez por segundo
-READ_S = 25.0                           # só até isso depois do começo da ação: mais tarde o dono da tela já pode ter morrido,
-                                        # e ela passa a mostrar os ícones na ordem do colega que ele assiste
-WINDOW_S = 65.0                         # a janela do "2:xx" dura 60 s: depois disso é outro round
-ROUND_GAP_S = 40.0                      # começos separados por mais que isso são de rounds diferentes (o abandonado e o refeito)
-MIN_READS = 3                           # quadros lidos na janela para a tela contar (nos 3 segundos finais de um round o
-                                        # relógio vira "2.13", e dá uma leitura)
-CONFIRM_S = 3.0                         # o "2:xx" de um quadro só, sem outro até isso depois, foi um engano do relógio
+MINUTE_S = 62.0                         # quanto dura cada minuto do relógio, com a folga da leitura
+CONFIRM_S = 3.0                         # as primeiras ``MIN_READS`` leituras vêm seguidas, com no máximo isso entre elas: fora
+MIN_READS = 3                           # disso foi um engano do relógio (e nos 3 segundos finais de um round ele vira "2.13")
+GEO_FAR = 2.0                           # px: o placar achado longe de onde o relógio já foi lido nesta tela
 KEEP_OPS = 12                           # personagens gravados por ícone e lado (os de maior nota)
 # o defuser: a marca amarela (ou laranja, conforme as opções) tampa o canto de baixo do ícone de quem o carrega. A nota é a
 # média da conta inteira e da conta sem esse canto (com ele, o Zofia do Lair TL 11/3 round 5 empatava com o Montagne)
@@ -100,12 +100,14 @@ def clock_crop(top: np.ndarray, geo) -> np.ndarray:
                         cv2.COLOR_BGR2GRAY)
 
 
-def in_action(top: np.ndarray, geo) -> bool:
-    """O relógio marca "2:xx": a fase de ação, com os personagens já travados."""
+def minute(top: np.ndarray, geo) -> str:
+    """O 1º algarismo do relógio na fase de ação, "2" ou "1": os personagens já travados. "" no resto (o "0" também é o da
+    escolha e o da dronagem) e na dúvida."""
     y0, y1, x0, x1 = DIGIT_AT
     here = clock_crop(top, geo)[y0:y1, x0:x1].astype(np.float32)
     got = {d: float(cv2.matchTemplate(here, m, cv2.TM_CCOEFF_NORMED).max()) for d, m in molds()[0].items()}
-    return got["2"] >= CLOCK_MIN and got["2"] - max(v for d, v in got.items() if d != "2") >= CLOCK_GAP
+    first, second = sorted(got, key=got.get, reverse=True)[:2]
+    return first if first != "0" and got[first] >= CLOCK_MIN and got[first] - got[second] >= CLOCK_GAP else ""
 
 
 def boxes(geo) -> list[tuple[int, int, int, int]]:
@@ -142,11 +144,11 @@ def notes(crop: np.ndarray) -> dict[str, np.ndarray]:
 
 
 class ActionWatcher:
-    """Lê os cinco ícones do nosso time em cada tela no começo da fase de ação, na passada do kill feed (``look`` para cada
-    tela de cada quadro, com a região de cima e a geometria do ``icones.IconWatcher``).
+    """Lê os cinco ícones do nosso time em cada tela na fase de ação, na passada do kill feed (``look`` para cada tela de cada
+    quadro, com a região de cima e a geometria do ``icones.IconWatcher``).
 
-    ``to_list``: uma linha por tela e janela, [tela, 1ª hora, última hora, quadros lidos, {lado: para cada um dos 5 ícones,
-    as ``KEEP_OPS`` maiores notas, [[sigla, centésimos], ...]}]."""
+    ``to_list``: uma linha por tela e fase de ação, [tela, 1ª hora, última hora, quadros lidos, o minuto do relógio na 1ª (2 ou
+    1), {lado: para cada um dos 5 ícones, as ``KEEP_OPS`` maiores notas, [[sigla, centésimos], ...]}]."""
 
     def __init__(self):
         self.windows: list[dict] = []
@@ -159,33 +161,33 @@ class ActionWatcher:
         self.seconds = 0.0
 
     def began(self, index: int) -> float | None:
-        """Quando a última fase de ação começou nesta tela (None sem nenhuma lida)."""
+        """Quando os ícones começaram a ser lidos na última fase de ação desta tela (None sem nenhuma lida)."""
         now = self._open.get(index)
         return now["t0"] if now is not None and len(now["notes"]) >= MIN_READS else None
 
     def look(self, t: float, top: np.ndarray, geo, index: int) -> None:
         now = self._open.get(index)
-        if now is not None and (not 0 <= t - now["t0"] <= WINDOW_S or (len(now["notes"]) == 1 and t - now["t1"] > CONFIRM_S)):
+        if now is not None and (t < now["t0"] or (len(now["notes"]) < MIN_READS and t - now["t1"] > CONFIRM_S)):
             now = None
-        if now is not None and (len(now["notes"]) >= READS or t - now["t1"] < EVERY_S - 1e-3 or t - now["t0"] > READ_S):
+        if now is not None and (t - now["t1"] < EVERY_S - 1e-3 or (len(now["notes"]) >= READS and t - now["t0"] <= MINUTE_S)):
             return
         if 0 <= t - self._looked.get(index, -1e9) < CLOCK_EVERY_S - 1e-3:
             return
         self._looked[index] = t
         t0 = time.perf_counter()
         try:
-            # a geometria do momento e, se o placar da tela está sendo achado no lugar errado (um número da imagem, o
-            # relógio), a última com que o relógio foi lido nela
-            tries = [geo] + [old for old in [self._good.get(index)] if old is not None and old != geo]
-            geo = next((g for g in tries if in_action(top, g)), None)
-            if geo is None:
+            here, geo = self._clock(top, geo, index)
+            if not here:
                 return
+            if now is not None and not _same_action(now["minute"], now["t0"], int(here), t):
+                now = None
             if now is None:
-                now = self._open[index] = {"tile": int(index), "t0": float(t), "t": [], "notes": []}
+                now = self._open[index] = {"tile": int(index), "minute": int(here), "t0": float(t), "notes": []}
                 self.windows.append(now)
+            if len(now["notes"]) >= READS:
+                return
             now["t1"] = float(t)
             now["notes"].append([notes(icon_crop(top, box)) for box in boxes(geo)])
-            now["t"].append(float(t))
             if len(now["notes"]) >= MIN_READS:
                 self._good[index] = geo
             self.reads += 1
@@ -195,18 +197,41 @@ class ActionWatcher:
         finally:
             self.seconds += time.perf_counter() - t0
 
+    def _clock(self, top: np.ndarray, geo, index: int) -> tuple[str, tuple]:
+        """(``minute``, a geometria usada). O placar às vezes é achado no lugar errado (um número da imagem, os segundos do
+        relógio): nessa hora vale antes o lugar em que o relógio desta tela já foi lido."""
+        good = self._good.get(index)
+        tries = [geo]
+        if good is not None and max(abs(a - b) for a, b in zip(good, geo)) > GEO_FAR:
+            tries = [good, geo]
+        for g in tries:
+            got = minute(top, g)
+            if got:
+                return got, g
+        return "", geo
+
     def to_list(self) -> list[list]:
-        rows = []
-        starts = [w["t0"] for w in self.windows if len(w["notes"]) >= MIN_READS]
-        for w in self.windows:
-            # os quadros até ``READ_S`` depois do começo da ação (a primeira tela que marcou "2:xx")
-            first = min((t0 for t0 in starts if 0 <= w["t0"] - t0 <= ROUND_GAP_S), default=w["t0"])
-            frames = [(t, got) for t, got in zip(w["t"], w["notes"]) if t - first <= READ_S]
-            if frames:
-                sides = {side: [_top_ops(side, np.stack([got[k][side] for _, got in frames])) for k in range(5)]
-                         for side in SIDES}
-                rows.append([w["tile"], round(frames[0][0], 2), round(frames[-1][0], 2), len(frames), sides])
-        return rows
+        return [[w["tile"], round(w["t0"], 2), round(w["t1"], 2), len(w["notes"]), w["minute"],
+                 {side: [_top_ops(side, np.stack([frame[k][side] for frame in w["notes"]])) for k in range(5)] for side in SIDES}]
+                for w in self.windows if w["notes"]]
+
+
+def _same_action(minute0: int, t0: float, minute1: int, t1: float) -> bool:
+    """O relógio em ``minute1`` na hora ``t1`` é da mesma fase de ação em que ele marcava ``minute0`` em ``t0``: ele só anda
+    para trás, e cada minuto dura 60 s."""
+    return minute1 <= minute0 and 0 <= t1 - t0 <= MINUTE_S * (minute0 - minute1 + 1)
+
+
+def by_action(rows: list[list]) -> list[list[list]]:
+    """As linhas de ``ActionWatcher.to_list``, em ordem de hora, separadas por fase de ação (a do round abandonado e a do que foi
+    refeito)."""
+    out: list[list[list]] = []
+    for row in sorted(rows, key=lambda row: row[1]):
+        if out and _same_action(out[-1][0][4], out[-1][0][1], row[4], row[1]):
+            out[-1].append(row)
+        else:
+            out.append([row])
+    return out
 
 
 def _top_ops(side: str, frames: np.ndarray) -> list[list]:
