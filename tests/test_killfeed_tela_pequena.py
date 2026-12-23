@@ -155,6 +155,47 @@ def test_two_kills_close_to_each_other_need_a_tile_with_both(gap, tile, kills):
     assert _joint([_faint(k) for k in range(3)] + first).kills == {"Kason": kills}
 
 
+@pytest.mark.parametrize("kind", ["kill", "morte"])
+@pytest.mark.parametrize("lag, row, tiles, both", [
+    (1.0, 0, (4, 5), False),      # telas atrasadas, só com a linha delas: pode ser a mesma
+    (4.0, 0, (4, 5), False),
+    (0.5, 1, (4, 5), False),      # telas que só acharam a linha já na fileira de cima
+    (1.0, 0, (2, 5), True),       # a tela 2 mostra as duas: são duas linhas
+    (4.5, 0, (4, 5), True),       # longe demais para ser atraso
+])
+def test_a_late_tile_with_another_name_does_not_make_two_of_one_line(kind, lag, row, tiles, both):
+    """Outras telas já deram a linha a outro nosso, mais tarde ou uma fileira acima: uma linha só não conta duas vezes."""
+    names = {"kill" if kind == "kill" else "victim": "Spiritz"}
+    other = [_row(k, 250.0 + lag, rows=(row,), **names) for k in tiles]
+    rk = _joint([_faint(k, kind=kind) for k in range(3)] + other)
+    assert set(rk.kills if kind == "kill" else rk.died) == ({"Spiritz", "Kason"} if both else {"Spiritz"})
+
+
+def test_the_opener_with_another_name_is_not_one_more_kill():
+    """A tela 6 acha a linha já em cima da morte do Atom e os moldes dão o nome sem certeza: a linha só ordena, vira o
+    primeiro duelo e conta. A mesma linha, lida "Kason" pelas telas 0 a 2 juntas, não é mais uma kill."""
+    death = [_row(k, 250.5, victim="Atom") for k in (0, 1, 2, 6)]
+    faint = [_faint(k, rows=(0, 1)) for k in range(3)]
+    assert _joint(faint + death).kills == {"Kason": 1}
+    for who in ("Spiritz", "Kason"):
+        above = _row(6, 250.5, rows=(1,), kill=who)
+        for o in above.obs:
+            o.names = [(v, vok, min(k, 0.72), kok) for v, vok, k, kok in o.names]
+        rk = _joint(death + [above])
+        assert rk.kills == {who: 1} and [e.who for e in rk.order_only] == [who]
+        assert _joint(faint + death + [above]).kills == {who: 1}
+
+
+@pytest.mark.parametrize("who", ["Kason", "Spiritz"])
+def test_the_line_the_colours_took_out_does_not_come_back(who):
+    """As telas 4 a 6 mostram a linha 1 s depois, com as duas caixinhas da mesma cor (fogo amigo): ela não é kill, e a mesma
+    linha lida pelas telas 0 a 2 juntas, sem a cor, também não."""
+    same = [_row(k, 251.0, kill=who) for k in (4, 5, 6)]
+    for ln, x in zip(same, (0.02, -0.03, 0.05)):
+        ln.side_apart = x
+    assert _joint(same).kills == {} and _joint([_faint(k) for k in range(3)] + same).kills == {}
+
+
 def test_the_dead_do_not_kill_and_nobody_dies_twice():
     dead = [_row(k, 240.0, victim="Kason") for k in (4, 5)]
     assert _joint([_faint(k) for k in range(3)] + dead).kills == {}

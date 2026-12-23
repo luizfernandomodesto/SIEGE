@@ -334,8 +334,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    aberta, telas de uns 500 px) nenhuma tela lê o nome com certeza, mas a rede de todas aponta o mesmo.
    A linha que nasce em 3 telas ou mais na mesma hora vale quando a rede delas, junta (a média
    geométrica), dá um nome nosso com 0,45, bem na frente dos outros nossos e de "outro", e o adversário
-   na outra ponta. Ela só entra se nenhum evento do round já tem essa linha, e antes da kill da conta do
-   round, que completava os 5 com o nome errado de uma tela só (CAG 11/4 Villa round 10).
+   na outra ponta. Ela só entra se nenhum evento do round já tem essa linha (nem com outro dos nossos, visto
+   a até 4 s só em outras telas, que podem estar atrasadas), e antes da kill da conta do round, que
+   completava os 5 com o nome errado de uma tela só (CAG 11/4 Villa round 10).
    **Quem sai no último round (desde a 0.17.49):** no último round do mapa, quem estava vivo e
    saiu continua vivo; nos outros conta como morto. **Mortes deles sem kill nossa (desde a
    0.17.49, `r6rounds/feeddeles.py`):** fogo amigo, queda ou explosivo do outro time é achado

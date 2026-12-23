@@ -5117,8 +5117,10 @@ def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]
     linha que nenhum evento contado tem (nem com outro nome). As guardas são as de ``_net_solo``: quem matou está vivo (a
     linha da morte dele não entrou antes em nenhuma das telas) e o round não passa de ROUND_KILLS; quem morreu ainda não tinha
     morrido, não mata depois e não é o 5º num round ganho; não é fogo amigo. Outra kill dele a até REBORN_S só vale com uma
-    tela mostrando as duas linhas, uma vida inteira depois da outra (``_another``). Entra antes da CONTA-F (``_fill_kills``),
-    que completava a conta com o nome dos moldes de uma tela só.
+    tela mostrando as duas linhas, uma vida inteira depois da outra (``_another``). A kill (ou a morte) contada de outro nosso
+    a até LAG_MAX_S, sem nenhuma tela em comum, pode ser esta mesma linha, lida com outro nome na tela que a viu atrasada ou
+    já na fileira de cima: na dúvida, a linha não conta de novo. Entra antes da CONTA-F (``_fill_kills``), que completava a
+    conta com o nome dos moldes de uma tela só.
 
     CAG 11/4 Villa (telas de 504 px, só 3 das 5 com a régua). Round 10: "Kason.100T -> DDMan.CAG" (rede 0,60, 0,61 e 0,55
     para o Kason; moldes: Kason numa tela e Spiritz em outra) era completada como a 4ª kill do Spiritz, e a morte do Kason
@@ -5135,9 +5137,13 @@ def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]
         if any(x is ln for e in rk.events for x in e.lines for ln in lines_) or any(
                 _same_line(ln, e) for e in rk.events for ln in lines_):
             continue
-        if any(e.kind == kind and e.who == who and abs(e.t - t) <= REBORN_S
-               for e in (*friendly, *((opener,) if opener is not None else ()))):
+        aside = (*friendly, *((opener,) if opener is not None else ()))
+        if any(e.kind == kind and e.who == who and abs(e.t - t) <= REBORN_S for e in aside):
             continue
+        tiles = {ln.tile for ln in lines_}
+        if any(e.kind == kind and e.who != who and abs(e.t - t) <= LAG_MAX_S and not any(m.tile in tiles for m in e.lines)
+               for e in (*rk.events, *aside)):
+            continue                                # nenhuma tela mostra as duas: pode ser a mesma, com outro nome
         fe = FeedEvent(t, kind, who, 1, len(lines_), {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in lines_}, solo=True,
                        lines=lines_)
         if kind == "kill":
