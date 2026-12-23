@@ -441,7 +441,7 @@ def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
     x, y, width, height = tree.bbox(first, "#0")
     box = next(i for i in range(x, x + width) if "image" in tree.identify_element(i, y + height // 2)) + 3
     tree.event_generate("<Button-1>", x=box, y=y + height // 2)
-    assert len(window.marked) == 1 and tree.item(kills, "text") == "Kills (2, 1 marcada)"
+    assert len(window.marked) == 1 and (tree.item(kills, "text"), tree.set(kills, "what")) == ("Kills (2)", "1 marcada")
     assert window.replace_button.cget("text") == "Substituir as marcadas (1)" and not off(window.replace_button)
     window._toggle(kills)                                     # a caixinha do grupo marca as que faltam, e desmarca
     assert len(window.marked) == 2

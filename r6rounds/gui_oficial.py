@@ -1136,8 +1136,9 @@ class SendWindow(_Window):
             self.tree.item(line, image=self.checks["on" if line in on else "off"])
         for group, (name, lines) in self.groups.items():
             n = sum(line in on for line in lines)
-            self.tree.item(group, image=self.checks["on" if n == len(lines) else "some" if n else "off"],
-                           text=f"{name} ({len(lines)}" + (f", {count(n, 'marcada', 'marcadas')})" if n else ")"))
+            self.tree.item(group, image=self.checks["on" if n == len(lines) else "some" if n else "off"], text=f"{name} ({len(lines)})")
+            # (na coluna do lado: junto do nome, "Relógio das kills (12, 3 marcadas)" saía cortado)
+            self.tree.set(group, "what", count(n, "marcada", "marcadas") if n else "")
         self.mark_all.state(["!disabled"] if self._usual() and not self.panel.running else ["disabled"])
         self.replace_button.configure(text=f"Substituir as marcadas ({len(on)})" if on else "Substituir as marcadas")
         self.replace_button.state(["!disabled"] if on and not self.panel.running else ["disabled"])
