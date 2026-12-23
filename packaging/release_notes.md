@@ -1,8 +1,9 @@
 ## Novidades nesta versão
 
-- **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
 - **Relógio das kills:** cada kill nossa e cada morte nossa agora sai com o que o relógio do round marcava ("Spiritz kill 2:20", "Spiritz morreu 1:30"; depois do plant, "plant +0:12"), no resultado.txt, no relatório e numa segunda aba da planilha; a primeira aba não muda.
 - **Nas lives já rodadas, o botão novo "Relógio das kills"**, embaixo de "Abrir planilha geral": escolha a pasta do conjunto, e ele faz a `relogio_das_kills.xlsx` sem baixar nada, lendo o relógio na caixa-preta de cada live (as rodadas desde a 0.17.49). As kills são as que já estão na planilha; sem a caixa-preta, a hora sai "?".
+- **Round com as kills "?"** (quase nada do feed foi lido): no relógio, uma linha diz "kills do round: ?", e as que apareceram saem embaixo dela, com a hora. Round jogado de novo no remake: a hora é a do que valeu.
+- **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
 - **Defesa:** sai da escolha de operador, com o nome do personagem e o nick na plaquinha. Vale a última escolha: quem troca no fim sai com o personagem certo.
 - **Ataque:** a tela da escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar. O programa espera eles travarem ("operators locked") e lê os 5 ícones do lado do placar já na fase de ação, juntando todas as telas. Da tela da escolha ele só usa a ordem dos jogadores, para saber de quem é cada ícone.
 - Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem". Sai com a mesma sigla que você usa nos bans ("mir", "aza", "grim"...). O Sens, do ataque, é "sen", e a Sentry, da defesa, é "sent".

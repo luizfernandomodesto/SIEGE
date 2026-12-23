@@ -3858,7 +3858,8 @@ class RoundKills:
     # grade: todas as mortes nossas com o nome pelos ícones (as que o feed também deu, ou não): (jogador, hora). Dão os
     # rótulos dos nicks aprendidos (``feedalt.labels_of``)
     icon_seen: list = field(default_factory=list)
-    # a hora de cada morte nossa dos ícones -> a de cada tela em que o ícone apagou (``momentos``)
+    # grade: a morte de cada um dos nossos nos ícones (também a que o feed deu), só a que é dele mesmo (``_whose_deaths``):
+    # jogador -> {tela: a hora em que o ícone apagou nela} (``momentos``)
     icon_times: dict = field(default_factory=dict)
     # as kills lidas a mais que as 5 possíveis no round, que saíram no fim (``cap_kills``): (jogador, hora ou None)
     over: list = field(default_factory=list)
@@ -6823,9 +6824,6 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         own, guessed, found = pre[k]
         if not found:
             continue
-        for d in found:
-            if d.side == "nosso":
-                rk.icon_times.setdefault(d.t, dict(d.times))
         by_order: dict[int, str] = {}
         ours = [d for d in found if d.side == "nosso"]
         for d in ours:
@@ -6838,6 +6836,14 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                     by_order[id(d)] = w
         told = _told_by_feed(ours, rk.events)
         whose = _whose_deaths(rk, ours, told, by_order, ev.t_start)
+        at = {id(d): d.times for d in ours}
+        rk.icon_times = {who: dict(at[i]) for who, i in whose.items() if i in at}
+
+        def icon_death(who: str, d) -> None:
+            """A morte que só os ícones deram."""
+            rk.died.add(who)
+            rk.icon_deaths.append((who, d.t))
+            rk.icon_times[who] = dict(d.times)
 
         def not_his(d, who: str) -> bool:
             """A morte ``d`` não é a de ``who``: ele está vivo, a dele é outra, ou esta é a de outro, que o feed já deu."""
@@ -6855,11 +6861,9 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             for who in _icon_victims(d):
                 rk.icon_seen.append((who, d.t))
                 if who not in rk.died and not _alive_after(rk, who, d.t) and not not_his(d, who):
-                    rk.died.add(who)
-                    rk.icon_deaths.append((who, d.t))
+                    icon_death(who, d)
             if id(d) in by_order and by_order[id(d)] not in rk.died:
-                rk.died.add(by_order[id(d)])
-                rk.icon_deaths.append((by_order[id(d)], d.t))
+                icon_death(by_order[id(d)], d)
         first = found[0]
         kind = OPK if first.side == "deles" else OPD
         feed = rk.first_event()
@@ -6874,8 +6878,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                                     for d in found)):
                     rk.icon_opening = (OPENING_NAMES.get(named[0], named[0]), OPD)
                     if named[0] not in rk.died:
-                        rk.died.add(named[0])
-                        rk.icon_deaths.append((named[0], first.t))
+                        icon_death(named[0], first)
                 else:
                     # a morte dos ícones bem antes (ICON_EARLY_S) da 1ª do feed, com outro nome (o dono
                     # da tela que perdeu a barra, um só): a linha dela não foi lida (SSG 5/4 Bank round 6: o Kason
@@ -6890,8 +6893,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                             and not any(e.who == vs[0] and not e.spliced for e in rk.events)):
                         rk.icon_opening = (OPENING_NAMES.get(vs[0], vs[0]), OPD)
                         if vs[0] not in rk.died:
-                            rk.died.add(vs[0])
-                            rk.icon_deaths.append((vs[0], first.t))
+                            icon_death(vs[0], first)
             continue
         other = next((d for d in found[1:] if d.side != first.side), None)
         if other is not None and other.t - first.t < ICON_TIE_S:
@@ -6926,8 +6928,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             continue
         rk.icon_opening = (OPENING_NAMES.get(who, who), kind)
         if kind == OPD and who not in rk.died:
-            rk.died.add(who)
-            rk.icon_deaths.append((who, first.t))
+            icon_death(who, first)
     return out
 
 

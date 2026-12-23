@@ -57,6 +57,7 @@ class Live:
     events: int = 0           # kills e mortes
     timed: int = 0            # ... com a hora
     detail: str = ""          # o erro do programa por trás do ``problem``, só para o registro
+    unread: int = 0           # rounds em que as kills são "?"
 
 
 @dataclass
@@ -96,6 +97,10 @@ class Result:
             events, timed = sum(live.events for live in shown), sum(live.timed for live in shown)
             out.append(f"{_count(len(shown), 'live', 'lives')}: {timed} de {events} kills e mortes com a hora do round"
                        + (f" ({100 * timed / events:.0f}%); as outras saem com \"?\"." if timed < events else "."))
+        unread = sum(live.unread for live in self.lives)
+        if unread:
+            out.append(f"{_count(unread, 'round', 'rounds')} com as kills \"?\" (quase nada do feed foi lido): na planilha só "
+                       "estão as que apareceram, embaixo de um aviso.")
         no_box = self.named(NO_BOX)
         if no_box:
             out.append(f"Sem a caixa-preta ({_count(len(no_box), 'live', 'lives')}, tudo com \"?\"): {names(no_box)}. Ela "
@@ -167,7 +172,9 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
             cause = exc.__cause__ if isinstance(exc, _Broken) else exc
             live.problem = str(exc) if isinstance(exc, _Broken) else "erro do programa"
             live.detail = f"{type(cause).__name__}: {cause}" if cause is not None else ""
-        fields = [r for r in report.clock_rows(rows) if r.event != report.CLOCK_EVENTS[momentos.PLANT]]
+        fields = report.clock_rows(rows)
+        live.unread = sum(r.event == report.CLOCK_EVENTS[momentos.UNREAD] for r in fields)
+        fields = [r for r in fields if r.event in (report.CLOCK_EVENTS[momentos.KILL], report.CLOCK_EVENTS[momentos.DEATH])]
         live.events, live.timed = len(fields), sum(r.clock != momentos.DOUBT for r in fields)
         result.lives.append(live)
         videos.append(rows)

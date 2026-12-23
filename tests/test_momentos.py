@@ -154,7 +154,7 @@ def test_who_planted(objective, side, shown):
 
 def test_the_death_seen_only_in_the_icons():
     rk = _rk([_event("kill", "GMZ", {0: [(1100.0, 0, 11)]})], died={"Atom", "Kason"}, icon_deaths=[("Atom", 1050.0)],
-             icon_times={1050.0: {0: 1050.0, 1: 1052.0}})
+             icon_times={"Atom": {0: 1050.0, 1: 1052.0}})
     assert _decided(rk) == ["Atom morreu 2:10", "GMZ kill 1:20", "Kason morreu ?"]
 
 
@@ -405,7 +405,7 @@ def test_the_old_line_found_again_after_the_banner_has_no_clock():
     # (a dos nicks aprendidos, ``_add_extra``, também é "late", mas é de dentro do round)
     learned = _event("morte", "Hotancold", rows, late=True, old_lines=True, extra=True)
     assert _decided(_rk([learned], died={"Hotancold"})) == ["Hotancold morreu 0:17"]
-    assert _decided(_rk([again], died={"Hotancold"}, icon_seen=[("Hotancold", 1158.0)], icon_times={1158.0: {0: 1158.0}})) == [
+    assert _decided(_rk([again], died={"Hotancold"}, icon_times={"Hotancold": {0: 1158.0}})) == [
         "Hotancold morreu 0:22"]
 
 

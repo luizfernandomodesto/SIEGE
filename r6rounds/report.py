@@ -16,7 +16,7 @@ from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .bombsite import NOTE as BOMB_NOTE
 from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
 from .killfeed import NAMES as KILL_NAMES
-from .momentos import DEATH, KILL, LINK_BEFORE_S, PLANT, Moment, fields as moment_fields, round_fields
+from .momentos import DEATH, DOUBT, KILL, LINK_BEFORE_S, PLANT, UNREAD, Moment, fields as moment_fields, round_fields
 from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import (
     VideoSource, fixed_date, fixed_opponent, format_time, kill_fixes, objective_fixes, opening_fixes, round_fixes,
@@ -325,8 +325,8 @@ SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 FIRST_TAB = "Rounds"
 CLOCK_TAB = "Relógio das kills"
 CLOCK_COLUMNS = (("Data", 12), ("Adversário", 18), ("Mapa", 20), ("Round", 8), ("Lado", 9), ("Resultado", 11),
-                 ("Jogador", 13), ("Evento", 10), ("Relógio", 13), ("Link", 52))
-CLOCK_EVENTS = {KILL: "Kill", DEATH: "Morreu", PLANT: "Plant"}
+                 ("Jogador", 13), ("Evento", 14), ("Relógio", 13), ("Link", 52))
+CLOCK_EVENTS = {KILL: "Kill", DEATH: "Morreu", PLANT: "Plant", UNREAD: "Kills do round"}      # (a última: o round de kills "?")
 
 
 def kill_values(ev: RoundEvent) -> tuple:
@@ -599,16 +599,21 @@ class ClockRow(NamedTuple):
 def clock_rows(rows: list[SheetRow]) -> list[ClockRow]:
     """As linhas da aba "Relógio das kills": em cada round com os kills lidos, um campo por kill da coluna Kills e um por
     TRUE da Died (``momentos.fields``), também na planilha feita antes de a aba existir (aí todos "?"). O link é o do momento,
-    uns segundos antes; sem a hora dele, o do começo do round."""
+    uns segundos antes; sem a hora dele, o do começo do round. No round em que a coluna Kills é "?", uma linha diz isso, e
+    embaixo vêm as kills que apareceram."""
     out = []
     for row in rows:
         if not row.kills:
             continue
         kills = {who: row.kills[2 * i] for i, who in enumerate(KILL_NAMES) if isinstance(row.kills[2 * i], int)}
+        unread = DOUBT in row.kills[::2]
+        if unread:
+            seen = [m.who for m in row.moments if m.kind == KILL]
+            kills = {who: kills.get(who, seen.count(who)) for who in KILL_NAMES}
         died = [who for i, who in enumerate(KILL_NAMES) if str(row.kills[2 * i + 1]).upper() == "TRUE"]
         planter = next((who for who, done in zip(KILL_NAMES, row.obj) if done == "TRUE"), None)
         out += [ClockRow(row.date, row.opponent, row.map, row.round, row.side, row.result, m.who, CLOCK_EVENTS[m.kind],
-                         m.clock, m.link or row.link) for m in moment_fields(kills, died, row.moments, planter)]
+                         m.clock, m.link or row.link) for m in moment_fields(kills, died, row.moments, planter, unread)]
     return out
 
 
@@ -767,6 +772,7 @@ def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
             # plant que vem depois da última kill pode já ser o que abre o round do outro jogo)
             starts = _link_second(after.link)
             sides = (row.side, row.result), (after.side, after.result)
+            blind = DOUBT in row.kills[::2]          # (kills "?": não se sabe quantas linhas são deste jogo)
 
             def next_game(moment: Moment, side: tuple) -> bool:
                 if starts is not None and moment.t is not None:
@@ -775,8 +781,14 @@ def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
 
             n = sum(k for k in row.kills[::2] if isinstance(k, int)) + sum(d == "TRUE" for d in row.kills[1::2])
             end = 0
-            while end < len(mine) and (n > 0 or mine[end][0].kind == PLANT and not next_game(*mine[end])):
-                n -= mine[end][0].kind != PLANT
+            while end < len(mine):
+                kind = mine[end][0].kind
+                if kind == UNREAD:                   # (o aviso é a primeira linha do round dele)
+                    if end or not blind:
+                        break
+                elif (blind or n <= 0) and (not blind and kind != PLANT or next_game(*mine[end])):
+                    break
+                n -= kind in (KILL, DEATH)
                 end += 1
             mine, found[key] = mine[:end], mine[end:]
         out.append(row._replace(moments=tuple(m for m, _ in mine)) if mine else row)
@@ -1122,8 +1134,6 @@ def write_clock_sheet(rows: list[SheetRow], path: Path) -> None:
 
 def _clock_tab(rows: list[ClockRow]) -> tuple[str, str, str]:
     """(nome, conteúdo, a área do filtro) da aba "Relógio das kills": o "?" em laranja, borda grossa entre os mapas."""
-    from .momentos import DOUBT
-
     letters = [_column_letter(n) for n in range(len(CLOCK_COLUMNS))]
     out = [f'<row r="1">{"".join(_cell(c + "1", title, 1) for c, (title, _) in zip(letters, CLOCK_COLUMNS))}</row>']
     for i, row in enumerate(rows, start=2):

@@ -18,6 +18,10 @@ leituras do relógio são as do ``relogio``.
 - Com o desativador plantado não há relógio na tela: a kill e a morte de depois do plant saem com o tempo desde ele
   (``after_plant``: "plant +0:12"), e o plant também tem a linha dele, com o relógio de quando ele aconteceu.
 - O que não dá para saber sai "?" (``DOUBT``): nada é inventado.
+- No round em que as kills são "?" (``killfeed.RoundKills.not_read``: quase nada do feed foi lido), a primeira linha diz isso
+  (``UNREAD``), e as que apareceram saem embaixo dela, com a hora: não pode parecer que o round teve só aquelas.
+- Round refeito: a hora é sempre a do que valeu. Sem o feed dele lido, as kills ainda são as da tentativa abandonada
+  (``RoundKills.abandoned``) e a hora delas sai "?".
 
 ``fields`` é o único lugar que faz a conta fechar: um campo por kill e um por morte, por jogador, sempre os mesmos números das
 colunas Kills e Died da planilha.
@@ -29,9 +33,13 @@ from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
 from . import relogio
-from .killfeed import CROP_OBS_LATE, DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _windows, redone_start
+from .killfeed import (
+    CROP_OBS_LATE, DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _windows, lent_spans, redone_start,
+)
 
 KILL, DEATH, PLANT = "kill", "morreu", "plant"
+UNREAD = "kills do round"    # o round de kills "?": um aviso só, antes das que apareceram
+UNREAD_WHY = "quase nada do feed foi lido"
 DOUBT = "?"
 THEIRS = "Adversário"        # quem plantou, quando foi o outro time
 AGREE_S = 1.0                # as telas que concordam na hora (a passada do feed lê um quadro a cada meio segundo)
@@ -56,13 +64,15 @@ class Moment(NamedTuple):
     """Um campo do pedido: quem, o quê, o que o relógio marcava, e a hora do vídeo (s; None = não se sabe) com o link."""
 
     who: str                 # o jogador; no plant deles, ``THEIRS``; no nosso sem nome, "?"
-    kind: str                # KILL, DEATH ou PLANT
+    kind: str                # KILL, DEATH, PLANT ou UNREAD (o round de kills "?")
     clock: str = DOUBT       # "2:34", "plant +0:12" ou "?"
     t: float | None = None
     link: str = ""
 
     def text(self) -> str:
-        """No formato do analista: "Spiritz kill 2:20", "Spiritz morreu 1:30", "Atom plant 0:41"."""
+        """No formato do analista: "Spiritz kill 2:20", "Spiritz morreu 1:30", "Atom plant 0:41"; e "kills do round: ? (...)"."""
+        if self.kind == UNREAD:
+            return f"{UNREAD}: {DOUBT} ({UNREAD_WHY})"
         return f"{self.who} {self.kind} {self.clock}"
 
 
@@ -71,13 +81,14 @@ def after_plant(seconds: float) -> str:
     return f"plant +{relogio.text(seconds)}"
 
 
-def fields(kills: dict[str, int], died, moments, planter: str | None = None) -> list[Moment]:
+def fields(kills: dict[str, int], died, moments, planter: str | None = None, unread: bool = False) -> list[Moment]:
     """Os campos do round: exatamente ``kills[jogador]`` kills e uma morte para cada um de ``died``, na ordem do relógio, e o
     plant. É a garantia do pedido ("todas as kills devem ter esse campo") e vale para qualquer conta que mude as kills depois
     da leitura do feed (o TAB, as dadas pelo analista em ``video.KILL_FIXES``): o que falta sai "?", no fim; e, sobrando
     momento, sai o da mesma linha lida de novo (até ``REBORN_S`` depois) ou, sem saber qual sobra, todos os do jogador viram "?".
     ``planter``: quem plantou, pelo Objetivo do round, para o plant nosso que estava sem nome (o que o analista deu depois da
-    leitura, ``video.OBJECTIVE_FIXES``)."""
+    leitura, ``video.OBJECTIVE_FIXES``). ``unread``: as kills do round são "?", e ``kills`` são só as que apareceram: o aviso
+    (``UNREAD``) vem antes delas."""
     moments = [m._replace(who=planter) if planter and (m.kind, m.who) == (PLANT, DOUBT) else m for m in moments or ()]
     need = {**{(w, KILL): int(n) for w, n in kills.items() if n}, **{(w, DEATH): 1 for w in died}}
     out: list[Moment] = []
@@ -94,8 +105,9 @@ def fields(kills: dict[str, int], died, moments, planter: str | None = None) -> 
     place = {id(m): i for i, m in enumerate(moments)}
     out = sorted(out + [m for m in moments if m.kind == PLANT], key=lambda m: place[id(m)])
     order = {w: i for i, w in enumerate(NAMES)}
-    return out + [Moment(w, kind) for (w, kind), n in sorted(need.items(), key=lambda x: (order.get(x[0][0], 9), x[0][1]))
-                  for _ in range(n)]
+    out += [Moment(w, kind) for (w, kind), n in sorted(need.items(), key=lambda x: (order.get(x[0][0], 9), x[0][1]))
+            for _ in range(n)]
+    return [Moment(DOUBT, UNREAD), *out] if unread else out
 
 
 def round_fields(ev) -> list[Moment]:
@@ -103,7 +115,8 @@ def round_fields(ev) -> list[Moment]:
     rk = getattr(ev, "kills", None)
     if rk is None:
         return []
-    return fields(rk.kills, rk.died, rk.moments, rk.objective[0] if rk.objective and rk.objective[1] == PLANT else None)
+    return fields(rk.kills, rk.died, rk.moments, rk.objective[0] if rk.objective and rk.objective[1] == PLANT else None,
+                  rk.not_read)
 
 
 def decide(maps, kills: dict | None) -> None:
@@ -117,7 +130,10 @@ def decide(maps, kills: dict | None) -> None:
         before = 0.0
         for ev in match.rounds:
             rk = getattr(ev, "kills", None)
-            if rk is not None:
+            if rk is not None and rk.abandoned is not None:
+                # as kills são as da tentativa abandonada: a hora delas não é a do round que valeu
+                rk.moments = [Moment(rk.objective[0] or DOUBT, PLANT)] if rk.objective and rk.objective[1] == PLANT else []
+            elif rk is not None:
                 if rk.redone is not None:        # (os kills são os do round refeito: a janela é a dele)
                     new = next((x for x in match.discarded if x.t_start == rk.redone), None)
                     window = (before if new is None else redone_start(match, ev, new), rk.redone + 1.0)
@@ -132,9 +148,10 @@ def decide(maps, kills: dict | None) -> None:
 def summary(maps) -> str:
     """Uma linha para o registro: em quantas kills e mortes a hora foi lida."""
     all_ = [m for match in maps for ev in match.rounds for m in round_fields(ev)]
-    ours = [m for m in all_ if m.kind != PLANT]
+    ours = [m for m in all_ if m.kind in (KILL, DEATH)]
+    unread = sum(m.kind == UNREAD for m in all_)
     return (f"{sum(m.clock != DOUBT for m in ours)} de {len(ours)} kills e mortes com a hora do round, "
-            f"{sum(m.kind == PLANT for m in all_)} plant(s)")
+            f"{sum(m.kind == PLANT for m in all_)} plant(s)" + (f", {unread} round(s) com as kills \"?\"" if unread else ""))
 
 
 class _Track(NamedTuple):
@@ -165,6 +182,8 @@ class _Clocks:
         self.shown: dict[int, list[float]] = {}                  # tela -> quando ela passou a mostrar o feed
         for tile, start, _ in kills.get("presenca") or []:
             self.shown.setdefault(int(tile), []).append(float(start))
+        for tile, read in lent_spans(kills.get("telas")).items():        # (a de régua herdada só mostra o feed onde foi lida)
+            self.shown.setdefault(tile, []).extend(float(start) for start, _ in read)
 
     def near(self, tile: int, lo: float, hi: float) -> list[_Track]:
         """As linhas da tela nascidas de ``lo`` a ``hi``."""
@@ -383,8 +402,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
         # a morte: a linha dela (a que mais telas viram) ou, sem ela, os ícones da barra de cima apagando
         deaths = [e for e in rk.events + rk.order_only if e.kind == "morte" and e.who == w]
         tries = [(_hits(e, clocks, over)[0], e) for e in sorted(deaths, key=lambda e: (e.order_only, -e.tiles, e.t))]
-        tries += [([(tile, t, over is None or t <= over + HIDDEN_S) for tile, t in rk.icon_times.get(at, {}).items()], None)
-                  for who, at in rk.icon_deaths + rk.icon_seen if who == w]
+        tries.append(([(tile, t, over is None or t <= over + HIDDEN_S) for tile, t in rk.icon_times.get(w, {}).items()], None))
         got, fe = next(((x, e) for x, e in ((timed(hits), e) for hits, e in tries) if x is not None), (None, None))
         known = [e.t for e in deaths] + [t for who, t in rk.icon_deaths if who == w]
         put(w, DEATH, got, known[0] if known else None, fe)

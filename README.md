@@ -1580,11 +1580,16 @@ Spiritz morreu 1:30
 
 - **Onde aparece:** no `resultado.txt` (uma linha por kill e por morte, em cada round), no `relatorio.html` (na linha do
   round, com o link do vídeo) e na segunda aba da `planilha.xlsx` e da `planilha_geral.xlsx`, **Relógio das kills**: uma
-  linha para cada kill, morte e plant, com Data, Adversário, Mapa, Round, Lado, Resultado, Jogador, Evento (Kill, Morreu ou
-  Plant), Relógio e Link (o vídeo uns 5 segundos antes). A primeira aba e os botões de copiar não mudam.
+  linha para cada kill, morte e plant, com Data, Adversário, Mapa, Round, Lado, Resultado, Jogador, Evento (Kill, Morreu,
+  Plant ou Kills do round), Relógio e Link (o vídeo uns 5 segundos antes). A primeira aba e os botões de copiar não mudam.
 - **O número de linhas é sempre o das colunas Kills e Died.** Quem matou 2 e morreu tem 3 linhas. A kill ou a morte sem hora
   sai com "?": a que veio da conta do TAB, a morte que só o fim do round mostrou, a que as telas mostram em horas diferentes, a linha que só
   apareceu depois do banner do round, e, na live de uma tela só, a linha que já podia estar no feed quando ele apareceu na tela.
+- **Round com as kills "?" na planilha** (quase nada do feed foi lido): a primeira linha dele é "kills do round: ?" (na aba,
+  Jogador "?", Evento "Kills do round" e Relógio "?"), e embaixo vêm só as kills e mortes que apareceram, com a hora. Ctrl+F em
+  "?" acha todas.
+- **Round jogado de novo no remake:** a hora e o link são os do round que valeu. Se o feed dele não foi lido, as kills da planilha
+  ainda são as da tentativa abandonada, e a hora delas sai "?".
 - **De onde sai a hora:** da tela em que a linha apareceu no kill feed, com o relógio dessa mesma tela. As telas da grade
   chegam com atrasos diferentes, então a hora de uma não serve para a outra. Com várias telas, vale a hora em que elas
   concordam. Pode ficar 1 segundo diferente do que você vê: o programa olha o feed duas vezes por segundo.
