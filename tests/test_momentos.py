@@ -476,16 +476,6 @@ def test_the_line_found_again_above_the_new_one():
         "GMZ kill 0:12", "Atom morreu 0:10"]
 
 
-def test_the_line_pushed_and_found_again_is_the_same_line():
-    """M80 10/12 Fortress round 10: a linha da morte do Spiritz sobe com a do Atom e ganha outra trilha; ao lado dela acaba uma
-    trilha emendada, com uma linha empurrada 5 s antes. A dele é a mais nova das duas."""
-    tracks = {"emendada": (1174.5, 18, [0]), "empurrada": (1179.0, 4, [1]), "a do Spiritz": (1182.0, 3, [0, 0, 1]),
-              "a do Atom": (1183.0, 10, [0]), "a do Spiritz de novo": (1183.5, 2, [1])}
-    events = [("morte", "Spiritz", "a do Spiritz de novo", 1.0), ("morte", "Atom", "a do Atom", 0.5)]
-    assert _single(events, tracks, died={"Spiritz", "Atom"}, t=1195.0, spans=[(0, 1001.0, 1185.0, 90, 1200.0, 179.0)]) == [
-        "Atom morreu 0:17", "Spiritz morreu 0:16"]
-
-
 def test_the_name_read_only_in_the_second_half_of_a_long_line():
     """CAG 4/12 Villa round 5: "Nina has found the bombs" e, no lugar dela, a kill do Kason, numa trilha só de 17 quadros: a hora
     é a de quando a mensagem subiu, e não a da mensagem."""

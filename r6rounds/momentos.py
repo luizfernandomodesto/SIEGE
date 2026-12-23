@@ -206,14 +206,12 @@ class _Clocks:
         """A linha de antes que o rastreio seguia no lugar de ``line`` até ela ser achada; None se ``line`` é nova. A linha nova
         entra embaixo com um desenho parecido com o da velha, que sobe: às vezes o rastreio segue a nova como se fosse a
         velha, e só quando a perde a acha com o texto dela, 2 a 4 s depois (DZ 12/10 Fortress round 3, tela única: a kill do
-        Atom em 1:15 saía 1:11). A de antes acaba quando ``line`` nasce, na fileira de onde ``line`` veio: a mesma, ou uma das
-        de baixo, se outras entraram embaixo dela nessa hora (com duas que servem, a mais nova: M80 10/12 Fortress round 10, a
-        linha do Spiritz achada de novo na fileira de cima)."""
+        Atom em 1:15 saía 1:11). A de antes acaba quando ``line`` nasce, na fileira de onde ``line`` veio: a mesma, menos as
+        que entraram embaixo dela nessa hora."""
         def host(x: _Track) -> _Track | None:
             below = len({y.row for y in self.near(tile, x.birth - DOUBLE_GAP_S, x.birth + DOUBLE_GAP_S) if y.row < x.row})
             return max((y for y in self.near(tile, x.birth - TRACK_MAX_S, x.birth - DOUBLE_GAP_S - 0.01)
-                        if 0 < x.birth - y.last <= FOUND_S and x.row - below <= y.last_row <= x.row),
-                       key=lambda y: (y.last, y.birth), default=None)
+                        if 0 < x.birth - y.last <= FOUND_S and y.last_row == x.row - below), key=lambda y: y.last, default=None)
 
         found = host(line)
         # a de cima continua a de antes: a de baixo é a nova
