@@ -2,7 +2,7 @@
 
 As duas lives de ``tests/data`` são trechos de verdade, com as leituras, a planilha e a caixa-preta (só o ``feed.mkv``) que o
 programa gravou: DZ 12/10 Kafe rounds 7 e 8 (grade) e CAG 12/4 Villa round 1 (uma tela só). Os horários conferidos são os da
-tela, vistos no vídeo."""
+tela, vistos no vídeo (na de uma tela só, no quadro em que a linha entra no feed)."""
 
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ FILES = {GRID: "relogio_live_grade.zip", ONE: "relogio_live_unica.zip"}
 # (jogador, evento, o que a tela marcava)
 SEEN = {GRID: [("Hotancold", "Kill", "2:11"), ("Atom", "Kill", "2:01"), ("Spiritz", "Kill", "1:35"), ("Hotancold", "Kill", "1:06"),
                ("Atom", "Kill", "1:05")],
-        ONE: [("Kason", "Kill", "1:17"), ("Kason", "Morreu", "1:16"), ("Hotancold", "Kill", "1:15"), ("Hotancold", "Morreu", "1:00"),
-              ("GMZ", "Kill", "0:27"), ("GMZ", "Kill", "0:26"), ("Spiritz", "Kill", "0:24")]}
+        ONE: [("Kason", "Kill", "1:18"), ("Kason", "Morreu", "1:16"), ("Hotancold", "Kill", "1:15"), ("Hotancold", "Morreu", "1:01"),
+              ("GMZ", "Kill", "0:28"), ("GMZ", "Kill", "0:27"), ("Spiritz", "Kill", "0:25")]}
 
 
 def put(root: Path, live: str, *path: str) -> Path:
@@ -146,7 +146,7 @@ def test_what_the_analyst_gave_is_in_the_sheet(tmp_path, monkeypatch):
     folder.rename(tmp_path / "vs_CAG_abcdefghijk")
     path = relogio_lives.make(tmp_path).path
     kills = [x for x in clocks(path, "CYCLOPS", 1) if x[1] == "Kill"]
-    assert kills == [("Kason", "Kill", "1:17"), ("Atom", "Kill", "?"), ("Atom", "Kill", "?")]
+    assert kills == [("Kason", "Kill", "1:18"), ("Atom", "Kill", "?"), ("Atom", "Kill", "?")]
     assert not {x[0] for x in kills} & {"GMZ", "Spiritz"}
 
 
@@ -193,8 +193,109 @@ def test_single_screen_without_a_box_uses_the_photos_of_the_lines(tmp_path, monk
     result = relogio_lives.make(tmp_path)
     assert result.named(relogio_lives.PHOTOS) == [ONE] and "fotos do kill feed (tela única)" in result.text()
     near(clocks(result.path, "CYCLOPS", 1), SEEN[ONE])
+    # também com a caixa-preta estragada
+    (folder / "caixa_preta.zip").write_bytes(b"isto nao e um zip")
+    result = relogio_lives.make(tmp_path)
+    assert result.named(relogio_lives.PHOTOS) == [ONE] and result.lives[0].timed == 7
+    (folder / "caixa_preta.zip").unlink()
     monkeypatch.setattr(relogio, "from_photos", lambda crops, lines: None)                # leitura sem as fotos
     assert relogio_lives.make(tmp_path).named(relogio_lives.NO_BOX) == [ONE]
+    # (o arquivo das fotos estragado é como não ter as fotos)
+    monkeypatch.setattr(readings, "load_kill_crops", lambda folder: (_ for _ in ()).throw(ValueError("estragado")))
+    result = relogio_lives.make(tmp_path)
+    assert result.named(relogio_lives.NO_BOX) == [ONE] and result.lives[0].detail == "fotos: ValueError: estragado"
+
+
+def _cut_box(folder: Path, keep: int) -> None:
+    """A caixa-preta que parou de gravar no meio da análise (``caixapreta.Recorder``): o que já tinha e o erro no índice."""
+    path = folder / "caixa_preta.zip"
+    with zipfile.ZipFile(path) as z:
+        index, feed = json.loads(z.read("indice.json")), z.read("feed.mkv")
+    index["erro"] = "OSError: disco cheio"
+    if keep:
+        for key in ("t", "motivo", "grade", "cards"):
+            index["videos"]["feed"][key] = index["videos"]["feed"][key][:keep]
+    else:
+        del index["videos"]["feed"]
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("indice.json", json.dumps(index))
+        if keep:
+            z.writestr("feed.mkv", feed)
+
+
+@pytest.mark.parametrize("keep", [0, 12])
+def test_the_box_that_stopped_recording_is_said(tmp_path, monkeypatch, keep):
+    """O resumo diz que ela não tem a live toda, também na próxima vez, quando vale o que ficou no relogio.json."""
+    folder = put(tmp_path, ONE)
+    _cut_box(folder, keep)
+    real = relogio.from_box
+    for _ in range(2):
+        result = relogio_lives.make(tmp_path)
+        live, = result.lives
+        assert live.how == relogio_lives.BOX and live.events == 7 and live.timed < 7
+        assert f"{ONE}: não deu para completar (a caixa-preta dela parou de gravar no meio da análise)" in result.text()
+        monkeypatch.setattr(relogio, "from_box", lambda *_: pytest.fail("lida de novo"))
+    # a live de uma tela só ainda tem as fotos
+    monkeypatch.setattr(relogio, "from_photos", lambda crops, lines: [[0, 1.0, 55.0, 14, 81.9, 80.0]])
+    result = relogio_lives.make(tmp_path)
+    assert result.named(relogio_lives.PHOTOS) == [ONE] and result.lives[0].timed == 7
+    # numa grade, vale o pedaço que ela tem
+    monkeypatch.setattr(relogio, "from_box", real)
+    shutil.rmtree(folder)
+    folder = put(tmp_path, GRID)
+    _cut_box(folder, keep)
+    result = relogio_lives.make(tmp_path)
+    assert result.lives[0].how == relogio_lives.BOX and "parou de gravar" in result.text() and result.lives[0].timed < 10
+
+
+def test_without_the_readings_the_sheet_still_has_its_clocks(tmp_path):
+    """Sem o leituras.json.gz não há o que refazer: a planilha que já tem a hora vale; a que não tem diz o que falta."""
+    from r6rounds.momentos import Moment
+
+    folder = put(tmp_path, ONE)
+    (folder / readings.FILE).unlink()
+    result = relogio_lives.make(tmp_path)
+    assert result.named(relogio_lives.NO_READINGS) == [ONE] and "Sem o leituras.json.gz" in result.text()
+    assert "caixa-preta" not in result.text()
+    row, = report.read_sheet(folder / "planilha.xlsx")
+    report._write_xlsx([row._replace(moments=(Moment("Kason", "kill", "1:17", 4.5),))], folder / "planilha.xlsx")
+    for data in (None, b"estragado"):
+        if data:
+            (folder / readings.FILE).write_bytes(data)
+        result = relogio_lives.make(tmp_path)
+        assert result.named(relogio_lives.READY) == [ONE] and result.lives[0].timed == 1
+
+
+def test_the_live_that_did_not_finish_is_said(tmp_path):
+    """A pasta da live que parou no meio (as leituras gravadas e nenhuma planilha) não some sem aviso."""
+    put(tmp_path, ONE)
+    (put(tmp_path, GRID) / "planilha.xlsx").unlink()
+    result = relogio_lives.make(tmp_path)
+    assert result.saved and f"{GRID}: ficou de fora (a análise dela não terminou: não tem a planilha.xlsx)." in result.text()
+
+
+def test_the_kill_without_a_clock_links_to_the_round(tmp_path):
+    """A planilha de antes da coluna "Link do round": a kill que nenhuma linha do feed mostra (aqui, uma a mais do Atom) fica com o
+    link do começo do round (``folder_links``)."""
+    folder = put(tmp_path, ONE)
+    (folder / "caixa_preta.zip").unlink()
+    folder = folder.rename(tmp_path / "vs_CAG_abcdefghijk")
+    csv = folder / "rounds.csv"
+    csv.write_text(csv.read_text(encoding="utf-8-sig").replace(";57;;", ";57;https://www.youtube.com/watch?v=abcdefghijk&t=57s;"),
+                   encoding="utf-8-sig")
+    row, = report.read_sheet(folder / "planilha.xlsx")
+    report._write_xlsx([row._replace(link="", kills=(row.kills[0] + 1, *row.kills[1:]))], folder / "planilha.xlsx")
+    rows = table(relogio_lives.make(tmp_path).path)
+    assert {r[8] for r in rows} == {"?"} and len(rows) == 8 and [r[6] for r in rows].count("Atom") == 1
+    assert {re.sub(r"\d+s$", "", r[9]) for r in rows} == {"https://www.youtube.com/watch?v=abcdefghijk&t="}
+
+
+def test_many_lives_with_a_problem_do_not_fill_the_window(tmp_path):
+    lives = [relogio_lives.Live(f"live {n:02d}", "", "a caixa-preta dela está estragada", 10, 0, "BadZipFile: x") for n in range(30)]
+    result = relogio_lives.Result(tmp_path / "x.xlsx", lives, True)
+    assert "live 11: não" in result.text(12) and "live 12" not in result.text(12)
+    assert "E mais 18 lives com problema (a lista está no registro)." in result.text(12)
+    assert "live 29: não deu para completar (a caixa-preta dela está estragada: BadZipFile: x)" in result.text()
 
 
 @pytest.mark.parametrize("broken", ["zip", "quadros", "leituras", "planilha"])
@@ -215,6 +316,12 @@ def test_a_broken_live_does_not_stop_the_others(tmp_path, broken):
     near(clocks(result.path, "CYCLOPS", 1), SEEN[ONE])
     text = next(line for line in result.text().splitlines() if line.startswith(GRID))
     assert ("ficou de fora" if broken == "planilha" else "não deu para completar") in text
+    # (o analista lê o que está estragado; o erro do programa só vai para o registro)
+    said = {"zip": "a caixa-preta dela está estragada", "quadros": "a caixa-preta dela está estragada",
+            "leituras": "o leituras.json.gz dela está estragado", "planilha": "a planilha.xlsx dela está vazia ou não abriu"}[broken]
+    assert said in text and said in result.text(12)
+    error = {"zip": "BadZipFile", "quadros": "KeyError", "leituras": "BadGzipFile", "planilha": ""}[broken]
+    assert error in text and (not error or error not in result.text(12))
     # (sem a planilha não há o que mostrar; nas outras, as kills dela saem com "?")
     assert {x[2] for x in clocks(result.path, "DARKZERO", 8)} == (set() if broken == "planilha" else {"?"})
 
@@ -227,9 +334,11 @@ def test_a_box_read_only_in_part_is_read_again_the_next_time(tmp_path, monkeypat
     real, some = Box.frames, [0]
     monkeypatch.setattr(Box, "frames", lambda self, *a: (x for n, x in enumerate(real(self, *a)) if n < some[0]))
     result = relogio_lives.make(tmp_path)
-    assert "não deu para completar (OSError: os quadros da caixa-preta não abriram)" in result.text()
+    assert "não deu para completar (os quadros da caixa-preta dela não abriram)" in result.text()
     some[0] = 12
-    assert relogio_lives.make(tmp_path).named(relogio_lives.BOX) == [ONE] and not (folder / relogio_lives.SPANS_FILE).exists()
+    result = relogio_lives.make(tmp_path)
+    assert "a caixa-preta dela só foi lida até um pedaço; tente de novo" in result.text()
+    assert result.lives[0].how == relogio_lives.BOX and not (folder / relogio_lives.SPANS_FILE).exists()
     monkeypatch.setattr(Box, "frames", real)
     near(clocks(relogio_lives.make(tmp_path).path, "CYCLOPS", 1), SEEN[ONE])
     assert (folder / relogio_lives.SPANS_FILE).exists()
@@ -244,6 +353,12 @@ def test_stopping_writes_nothing_and_keeps_what_was_read(tmp_path):
                            lambda: any("Live 2 de 2" in text and "%" in text for text in said))
     assert not (tmp_path / relogio_lives.SHEET).exists()
     assert (tmp_path / ONE / relogio_lives.SPANS_FILE).exists() and not (tmp_path / GRID / relogio_lives.SPANS_FILE).exists()
+    # também enquanto a última live acaba: cancelado é cancelado
+    said.clear()
+    with pytest.raises(relogio_lives.Stopped):
+        relogio_lives.make(tmp_path, lambda text, done: said.append(text),
+                           lambda: any("Live 2 de 2" in text and "vendo a hora" in text for text in said))
+    assert not (tmp_path / relogio_lives.SHEET).exists()
 
 
 def test_the_sheet_open_in_excel(tmp_path, monkeypatch):
@@ -254,6 +369,17 @@ def test_the_sheet_open_in_excel(tmp_path, monkeypatch):
     monkeypatch.setattr(report, "write_clock_sheet", locked)
     result = relogio_lives.make(tmp_path)
     assert not result.saved and "ela deve estar aberta no Excel" in result.text() and "Planilha:" not in result.text()
+    # aberta desde antes: diz na hora, sem ler nada (o que não deixa gravar, aqui, é uma pasta com o nome dela)
+    monkeypatch.undo()
+    (tmp_path / relogio_lives.SHEET).mkdir()
+    monkeypatch.setattr(report, "read_sheet", lambda *_: pytest.fail("leu as lives"))
+    again = relogio_lives.make(tmp_path)
+    assert not again.saved and again.in_use and not again.lives and "aberta no Excel" in again.text()
+    # gravar de novo não lê nada, e a que não deu não deixa um pedaço na pasta
+    assert not result.save().saved and not list(tmp_path.glob("*.tmp"))
+    (tmp_path / relogio_lives.SHEET).rmdir()
+    assert result.save().saved and result.text().endswith(f"Planilha: {result.path}")
+    near(clocks(result.path, "CYCLOPS", 1), SEEN[ONE])
 
 
 def test_the_same_map_twice_in_a_video(tmp_path):

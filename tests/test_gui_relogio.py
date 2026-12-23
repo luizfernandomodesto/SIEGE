@@ -116,8 +116,58 @@ def test_the_sheet_open_in_excel_can_be_tried_again(app, monkeypatch, tmp_path):
     pump(app, lambda: not app.clock.running)
     assert "aberta no Excel" in window.head.cget("text") and shown(window.again_button) and not app.opened
     monkeypatch.setattr(report, "write_clock_sheet", real)
+    monkeypatch.setattr(relogio_lives, "make", lambda *_: pytest.fail("leu as lives de novo"))     # (só faltava gravar)
     window.again_button.invoke()
     pump(app, lambda: app.opened)
+    assert "7 de 7 kills e mortes" in window.head.cget("text")
+
+
+def test_the_sheet_already_open_in_excel_is_said_at_once(app, monkeypatch, tmp_path):
+    put(tmp_path / "conjunto", ONE)
+    locked = tmp_path / "conjunto" / relogio_lives.SHEET
+    locked.mkdir()                                                       # (o que não deixa gravar, aqui, é uma pasta com o nome dela)
+    window = click(app, monkeypatch, tmp_path / "conjunto")
+    pump(app, lambda: not app.clock.running)
+    assert "aberta no Excel" in window.head.cget("text") and shown(window.again_button)
+    locked.rmdir()
+    window.again_button.invoke()
+    pump(app, lambda: app.opened)
+    assert "7 de 7 kills e mortes" in window.head.cget("text")
+
+
+def test_cancel_while_the_last_live_ends(app, monkeypatch, tmp_path):
+    """Cancelar enquanto as kills da última live são refeitas (uns 10 s numa live inteira) gravava e abria a planilha assim mesmo."""
+    from r6rounds import readings
+
+    put(tmp_path / "conjunto", ONE)
+    working, go, real = threading.Event(), threading.Event(), readings.replay
+
+    def slow(data):
+        working.set()
+        go.wait(30)
+        return real(data)
+    monkeypatch.setattr(readings, "replay", slow)
+    window = click(app, monkeypatch, tmp_path / "conjunto")
+    pump(app, working.is_set)
+    window.close_button.invoke()
+    go.set()
+    pump(app, lambda: not app.clock.running)
+    assert window.head.cget("text") == gui_relogio.CANCELLED and not (tmp_path / "conjunto" / relogio_lives.SHEET).exists()
+
+
+def test_the_buttons_stay_in_a_window_with_a_long_text(app, monkeypatch, tmp_path):
+    """Uma pasta com muitas lives com problema: o texto não empurra os botões para fora da janela."""
+    lives = [relogio_lives.Live(f"vs_ADVERSARIO_12_{n:02d}_STATS_abcdefghijk", how, "a caixa-preta dela está estragada" if not how else "", 10, 0)
+             for how in ("", relogio_lives.NO_BOX, relogio_lives.PHOTOS, relogio_lives.NO_KILLS) for n in range(30)]
+    monkeypatch.setattr(relogio_lives, "make", lambda *_: relogio_lives.Result(tmp_path / "x.xlsx", lives, True))
+    window = click(app, monkeypatch, tmp_path)
+    pump(app, lambda: app.opened)
+    app.root.update()
+    for button in (window.open_button, window.close_button):
+        assert button.winfo_ismapped()
+        bottom = button.winfo_rooty() + button.winfo_height()
+        assert bottom <= window.win.winfo_rooty() + window.win.winfo_height()
+        assert button.winfo_height() >= button.winfo_reqheight()
 
 
 def test_nothing_chosen_an_empty_folder_and_an_error_of_the_program(app, monkeypatch, tmp_path):

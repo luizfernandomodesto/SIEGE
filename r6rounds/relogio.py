@@ -351,6 +351,7 @@ class ClockWatcher:
         self.tries = 0
         self.errors = 0
         self.error = ""
+        self.lost: dict[int, str] = {}             # tela -> o erro que deixou as leituras dela sem trechos (``to_list``)
         self.seconds = 0.0
         self._next: dict[int, float] = {}          # tela -> quando ela é lida de novo
         self._last: dict[int, float] = {}          # tela -> a última hora em que foi lida
@@ -397,16 +398,22 @@ class ClockWatcher:
         return None
 
     def to_list(self) -> list[list]:
-        """Os trechos de todas as telas, em ordem de hora."""
-        return sorted((span for tile, reads in self.reads.items() for span in spans_of(tile, reads)),
-                      key=lambda span: (span[T0], span[TILE]))
+        """Os trechos de todas as telas, em ordem de hora. A tela em que a conta der erro fica sem relógio, e as outras valem."""
+        found = []
+        for tile, reads in self.reads.items():
+            try:
+                found += spans_of(tile, reads)
+            except Exception as exc:      # noqa: BLE001
+                self.lost[tile] = f"{type(exc).__name__}: {exc}"
+        return sorted(found, key=lambda span: (span[T0], span[TILE]))
 
 
 def summary(watcher: ClockWatcher) -> str:
     """O que vai para o registro da análise."""
     reads = sum(len(r) for r in watcher.reads.values())
     text_ = f"{reads} leituras em {len(watcher.reads)} telas, {len(watcher.to_list())} trechos ({watcher.seconds:.0f} s"
-    return text_ + (f"; {watcher.errors} erros: {watcher.error})" if watcher.errors else ")")
+    text_ += f"; {watcher.errors} erros: {watcher.error})" if watcher.errors else ")"
+    return text_ + "".join(f"; a tela {tile} ficou sem relógio ({error})" for tile, error in sorted(watcher.lost.items()))
 
 
 # ---------------------------------------------------------------------------- as lives rodadas antes de o relógio ser gravado

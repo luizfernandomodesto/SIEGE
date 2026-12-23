@@ -297,6 +297,65 @@ def test_the_sheet_of_a_video_chosen_as_the_answers(tmp_path):
     assert len(new.keys) == 2
 
 
+def test_an_error_in_the_clocks_does_not_lose_the_sheet(tmp_path, monkeypatch):
+    """O relógio é só mais um campo: um erro na conta dele não pode impedir a gravação da planilha, do resultado.txt e do
+    relatório. A primeira aba sai a mesma, as kills saem "?" na segunda, e o erro fica dito nos textos."""
+    from r6rounds import report
+
+    write_sheet([_match()], tmp_path / "a.xlsx", SOURCE)
+
+    def boom(*_):
+        raise RuntimeError("quebrou")
+    monkeypatch.setattr(report, "round_fields", boom)
+    write_outputs(SOURCE, [_match()], tmp_path / "live")
+    path = tmp_path / "live" / "planilha.xlsx"
+    assert read_tables(path)[0] == read_tables(tmp_path / "a.xlsx")[0]
+    assert [r[6:9] for r in read_tables(path)[1][1:]] == [["Spiritz", "Kill", "?"], ["Spiritz", "Morreu", "?"]]
+    text = (tmp_path / "live" / "resultado.txt").read_text(encoding="utf-8")
+    assert "    erro do programa (RuntimeError: quebrou)" in text and "Kills e mortes" in text
+    assert "erro do programa (RuntimeError: quebrou)" in (tmp_path / "live" / "relatorio.html").read_text(encoding="utf-8")
+    # e um erro na própria aba só deixa a planilha sem ela
+    monkeypatch.setattr(report, "moment_fields", boom)
+    write_sheet([_match()], tmp_path / "b.xlsx", SOURCE)
+    assert len(read_tables(tmp_path / "b.xlsx")) == 1
+    assert read_tables(tmp_path / "b.xlsx")[0] == read_tables(tmp_path / "a.xlsx")[0]
+
+
+@pytest.mark.parametrize("links, second", [(True, ("L", "Defesa")), (False, ("L", "Defesa")), (True, ("W", "Ataque"))])
+def test_the_plant_that_opens_the_round_of_the_second_game(tmp_path, links, second):
+    """O mesmo mapa duas vezes no vídeo: o plant que é o primeiro do round 3 do 2º jogo ia, ao reler a planilha, para o fim do round 3
+    do 1º. Quem separa é o link (o 2º jogo começa depois) ou, no arquivo do PC, o lado e o resultado."""
+    from r6rounds.report import SheetRow, _write_xlsx
+
+    url = lambda t: f"https://www.youtube.com/watch?v=abcdefghijk&t={t}s" if links else ""
+    kills = lambda n, died: (n, died) + (0, "FALSE") * 4
+    row = SheetRow(date="2026-06-09", opponent="SSG", map="Bank", round=3, result="W", side="Ataque", obj=("FALSE",) * 5)
+    first = row._replace(kills=kills(1, "FALSE"), link=url(50), moments=(
+        M.Moment("Atom", "kill", "2:20", 100.0, url(95)), M.Moment("?", "plant", "1:30", 150.0, url(145))))
+    other = row._replace(result=second[0], side=second[1], kills=kills(0, "TRUE"), link=url(4900), moments=(
+        M.Moment(M.THEIRS, "plant", "1:10", 5000.0, url(4995)), M.Moment("Atom", "morreu", "plant +0:12", 5012.0, url(5007))))
+    _write_xlsx([first, other], tmp_path / "a.xlsx")
+    again = read_sheet(tmp_path / "a.xlsx")
+    assert [[m.text() for m in r.moments] for r in again] == [[m.text() for m in r.moments] for r in (first, other)]
+
+
+def test_the_clock_typed_in_excel(tmp_path):
+    """O analista escreve 1:05 no lugar de um "?": o Excel guarda uma hora (uma fração do dia), e na planilha geral saía 0.0451388."""
+    from r6rounds.report import _typed_clock
+
+    path = tmp_path / "planilha.xlsx"
+    write_sheet([_match()], path, SOURCE)
+    openpyxl = pytest.importorskip("openpyxl")
+    import datetime
+
+    book = openpyxl.load_workbook(path)
+    book[CLOCK_TAB]["I2"] = datetime.time(1, 5)
+    book.save(path)
+    assert [m.text() for m in read_sheet(path)[0].moments] == ["Spiritz kill 1:05", "Spiritz morreu 1:30"]
+    assert [_typed_clock(x) for x in ("0.0451388888888889", "3.125E-2", "0.125", "6.9444444444444447E-4")] == ["1:05", "0:45", "3:00", "0:01"]
+    assert [_typed_clock(x) for x in ("2:34", "plant +0:12", "?", "")] == ["2:34", "plant +0:12", "?", ""]
+
+
 def _drop_tab(path: Path) -> None:
     with zipfile.ZipFile(path) as zf:
         files = {n: zf.read(n) for n in zf.namelist()}

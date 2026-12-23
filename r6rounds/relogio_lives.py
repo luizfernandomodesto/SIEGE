@@ -8,8 +8,8 @@ baixado, e nada do que está na pasta da live muda.
 - As kills e as mortes mostradas são sempre as da planilha da live (com o que o analista já corrigiu): uma linha para cada
   uma. A leitura de hoje só dá a hora delas; o que não casar com uma kill da planilha sai "?" (``momentos.fields``).
 - Live já com o relógio nas leituras: vale a aba "Relógio das kills" da planilha dela.
-- Sem a caixa-preta: na live de uma tela só, as fotos da barra de cima do kills_linhas.npz (uma por linha do feed); nas
-  outras, tudo "?".
+- Sem a caixa-preta inteira: na live de uma tela só, as fotos da barra de cima do kills_linhas.npz (uma por linha do feed); nas
+  outras, "?" no que faltar.
 - O que foi lido da caixa-preta fica em ``relogio.json``, na pasta da live: na próxima vez ela não é lida de novo.
 """
 
@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import json
 import os
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import momentos, readings, relogio, report
 from .caixapreta import FILE as BOX_FILE, box_path
-from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id
+from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
 from .video import VideoSource
 
 SHEET = "relogio_das_kills.xlsx"
@@ -31,10 +33,18 @@ READER = 1                    # muda quando a leitura do relógio muda: o relogi
 BOX_SHARE = 0.7               # quanto do tempo de uma live é a leitura da caixa-preta (o resto refaz as kills)
 
 READY, BOX, PHOTOS, NO_BOX, NO_KILLS = "pronta", "caixa-preta", "fotos", "sem caixa-preta", "sem kills"
+NO_READINGS = "sem leituras"
+
+
+IN_USE = f"Não deu para gravar a {SHEET}: ela deve estar aberta no Excel. Feche e tente de novo."
 
 
 class Stopped(Exception):
     """Quem pediu mandou parar."""
+
+
+class _Broken(Exception):
+    """Um arquivo da live que não abre: o texto é o que o analista lê; o erro de verdade (``__cause__``) vai para o registro."""
 
 
 @dataclass
@@ -43,9 +53,10 @@ class Live:
 
     name: str
     how: str = ""             # READY, BOX...; "" se deu erro
-    problem: str = ""         # o erro que não deixou completar a live (as kills dela saem "?")
+    problem: str = ""         # o que não deixou completar a live (a hora que faltar sai "?")
     events: int = 0           # kills e mortes
     timed: int = 0            # ... com a hora
+    detail: str = ""          # o erro do programa por trás do ``problem``, só para o registro
 
 
 @dataclass
@@ -54,13 +65,27 @@ class Result:
     lives: list[Live] = field(default_factory=list)
     saved: bool = False
     problem: str = ""         # por que a planilha não foi gravada
+    in_use: bool = False      # ... porque ela está aberta no Excel (fechando, dá para tentar de novo)
+    rows: list = field(default_factory=list, repr=False)          # as linhas já prontas (``save``)
 
     def named(self, how: str) -> list[str]:
         return [live.name for live in self.lives if live.how == how and not live.problem]
 
+    def save(self) -> "Result":
+        """Grava a planilha com as linhas prontas. Com ela aberta no Excel, é só chamar de novo: nada é lido outra vez."""
+        self.problem, self.in_use = "", False
+        try:
+            report.write_clock_sheet(self.rows, self.path)
+            self.saved = True
+        except PermissionError:
+            self.problem, self.in_use = IN_USE, True
+        except OSError as exc:
+            self.problem = f"Não deu para gravar a {SHEET}: confira se há espaço no disco ({exc.strerror or type(exc).__name__})."
+        return self
+
     def text(self, most: int | None = None) -> str:
         """O resumo, para a linha de comando e para a janela. ``most``: quantos nomes de lives mostrar em cada lista (a do
-        registro vai inteira)."""
+        registro vai inteira, com os erros do programa)."""
         def names(found: list[str]) -> str:
             more = len(found) - most if most is not None else 0
             return ", ".join(found[:most]) + f" e mais {more} (a lista está no registro)" if more > 0 else ", ".join(found)
@@ -75,14 +100,23 @@ class Result:
         if no_box:
             out.append(f"Sem a caixa-preta ({_count(len(no_box), 'live', 'lives')}, tudo com \"?\"): {names(no_box)}. Ela "
                        "fica na pasta caixa_preta do conjunto e existe nas lives rodadas desde a 0.17.49.")
+        no_readings = self.named(NO_READINGS)
+        if no_readings:
+            out.append(f"Sem o {readings.FILE} na pasta da live ({_count(len(no_readings), 'live', 'lives')}, tudo com \"?\"): "
+                       f"{names(no_readings)}.")
         photos = self.named(PHOTOS)
         if photos:
-            out.append(f"Sem a caixa-preta, com a hora lida das fotos do kill feed (tela única): {names(photos)}.")
+            out.append(f"Sem a caixa-preta inteira, com a hora lida das fotos do kill feed (tela única): {names(photos)}.")
         no_kills = self.named(NO_KILLS)
         if no_kills:
             out.append(f"Sem kills lidos (não entram): {names(no_kills)}.")
-        out += [f"{live.name}: não deu para completar ({live.problem}); a hora sai com \"?\"." if live.events else
-                f"{live.name}: ficou de fora ({live.problem})." for live in self.lives if live.problem]
+        broken = [live for live in self.lives if live.problem]
+        for live in broken[:most]:
+            why = live.problem + (f": {live.detail}" if live.detail and most is None else "")
+            out.append(f"{live.name}: não deu para completar ({why}); a hora que falta sai com \"?\"." if live.events else
+                       f"{live.name}: ficou de fora ({why}).")
+        if len(broken) > len(broken[:most]):
+            out.append(f"E mais {_count(len(broken) - most, 'live', 'lives')} com problema (a lista está no registro).")
         if self.problem:
             out.append(self.problem)
         elif self.saved:
@@ -103,6 +137,9 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
     if not sheets:
         result.problem = "Não achei nenhuma live analisada (planilha.xlsx) nessa pasta."
         return result
+    if _in_use(result.path):              # (melhor dizer já do que depois de ler tudo)
+        result.problem, result.in_use = IN_USE, True
+        return result
     videos = []
     for n, sheet in enumerate(sheets):
         live = Live(sheet.parent.name)
@@ -115,93 +152,161 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
         tell("lendo a planilha", 0.0)
         try:
             rows = report.read_sheet(sheet)
-        except Exception:  # noqa: BLE001 - planilha estragada
-            rows = []
+        except Exception as exc:  # noqa: BLE001 - planilha estragada
+            rows, live.detail = [], f"{type(exc).__name__}: {exc}"
         if not rows:
             live.problem = "a planilha.xlsx dela está vazia ou não abriu"
             result.lives.append(live)
             continue
-        rows = report.up_to_date(rows, live.name)
+        rows = _linked(report.up_to_date(rows, live.name), sheet.parent)
         try:
-            rows, live.how = _timed(rows, sheet.parent, tell)
+            rows = _timed(rows, sheet.parent, live, tell)
         except Stopped:
             raise
         except Exception as exc:  # noqa: BLE001 - uma live com problema não para as outras
-            live.problem = f"{type(exc).__name__}: {exc}"
+            cause = exc.__cause__ if isinstance(exc, _Broken) else exc
+            live.problem = str(exc) if isinstance(exc, _Broken) else "erro do programa"
+            live.detail = f"{type(cause).__name__}: {cause}" if cause is not None else ""
         fields = [r for r in report.clock_rows(rows) if r.event != report.CLOCK_EVENTS[momentos.PLANT]]
         live.events, live.timed = len(fields), sum(r.clock != momentos.DOUBT for r in fields)
         result.lives.append(live)
         videos.append(rows)
+    done = {sheet.parent for sheet in sheets}
+    result.lives += [Live(path.parent.name, problem=f"a análise dela não terminou: não tem a {report.SHEET_FILE}")
+                     for path in sorted(folder.glob(f"**/{readings.FILE}")) if path.parent not in done]
+    if stop():                            # (cancelado enquanto a última live acabava)
+        raise Stopped
     say("Gravando a planilha", 1.0)
     rows = report.by_date(videos)
     if not report.clock_rows(rows):
         result.problem = "Nenhuma live dessa pasta tem as kills lidas."
         return result
+    result.rows = rows
+    return result.save()
+
+
+def _in_use(path: Path) -> bool:
+    """A planilha de antes está aberta no Excel (ele não deixa gravar por cima)."""
     try:
-        report.write_clock_sheet(rows, result.path)
-        result.saved = True
+        with open(path, "r+b"):
+            return False
+    except FileNotFoundError:
+        return False
     except OSError:
-        result.problem = f"Não deu para gravar a {SHEET}: ela deve estar aberta no Excel. Feche e tente de novo."
-    return result
+        return True
 
 
-def _timed(rows: list, folder: Path, tell) -> tuple[list, str]:
-    """As linhas da planilha da live com a hora de cada kill e de cada morte, e de onde ela veio."""
+def _linked(rows: list, folder: Path) -> list:
+    """As linhas com o link do começo do round, também na planilha de antes de a coluna "Link do round" existir: é o que a kill sem
+    hora mostra."""
+    if all(row.link or not row.kills for row in rows):
+        return rows
+    try:
+        links = folder_links(folder)
+    except Exception:  # noqa: BLE001 - leituras estragadas: fica sem o link
+        return rows
+    return [row if row.link else row._replace(link=links.get((row.map, row.round), "")) for row in rows]
+
+
+def _timed(rows: list, folder: Path, live: Live, tell) -> list:
+    """As linhas da planilha da live com a hora de cada kill e de cada morte. ``live`` fica com de onde ela veio e o que faltou."""
     if not any(row.kills for row in rows):
-        return rows, NO_KILLS
+        live.how = NO_KILLS
+        return rows
     path = folder / readings.FILE
-    data = readings.load(path) if path.exists() else {}
-    kills = data.get("kills") or {}
+    timed = any(m.clock != momentos.DOUBT for row in rows for m in row.moments)
+    if not path.exists():
+        live.how = READY if timed else NO_READINGS
+        return rows
+    try:
+        data = readings.load(path)
+        kills = data.get("kills") or {}
+    except Exception as exc:  # noqa: BLE001 - qualquer erro aqui é o arquivo
+        if timed:
+            live.how = READY
+            return rows
+        raise _Broken(f"o {readings.FILE} dela está estragado") from exc
     if "relogio" in kills and any(row.moments for row in rows):
-        return rows, READY
+        live.how = READY
+        return rows
     if not kills.get("linhas"):
-        return rows, NO_BOX
-    spans, how = (kills["relogio"], READY) if "relogio" in kills else _spans(folder, kills, tell)
+        live.how = NO_BOX
+        return rows
+    if "relogio" in kills:
+        spans, live.how = kills["relogio"], READY
+    else:
+        spans = _spans(folder, kills, live, tell)
     tell("vendo a hora de cada kill", BOX_SHARE)
     maps = readings.replay({**data, "kills": {**kills, "relogio": spans}})
     report.apply_round_fixes(maps, folder.name)
     csv_rows = _csv_rows(folder)
     source = VideoSource(folder, folder.name, _video_id(folder, csv_rows))
-    return _joined(rows, maps, source, csv_rows), how
+    return _joined(rows, maps, source, csv_rows)
 
 
-def _spans(folder: Path, kills: dict, tell) -> tuple[list, str]:
-    """Os trechos do relógio (``relogio``) de uma live que não os tem nas leituras, e de onde vieram."""
+def _spans(folder: Path, kills: dict, live: Live, tell) -> list:
+    """Os trechos do relógio (``relogio``) de uma live que não os tem nas leituras: da caixa-preta; sem ela, ou com ela pela
+    metade, das fotos da live de uma tela só."""
     path = next((p for p in (folder / BOX_FILE, box_path(folder)) if p.exists()), None)
-    if path is not None:
-        stamp = {"leitor": READER, "caixa_preta": path.stat().st_size}
-        kept = folder / SPANS_FILE
+    spans = []
+    if path is None:
+        live.how = NO_BOX
+    else:
+        live.how = BOX
         try:
-            saved = json.loads(kept.read_text(encoding="utf-8"))
-            if all(saved.get(key) == value for key, value in stamp.items()):
-                return saved["trechos"], BOX
-        except (OSError, ValueError, KeyError, AttributeError):
-            pass
+            spans, live.problem = _box_spans(path, folder / SPANS_FILE, tell)
+        except _Broken as exc:
+            live.problem, live.detail = str(exc), f"{type(exc.__cause__).__name__}: {exc.__cause__}" if exc.__cause__ else ""
+    if (path is None or live.problem) and "ocr" in kills:            # live de uma tela só
+        try:
+            photos = relogio.from_photos(readings.load_kill_crops(folder), kills["linhas"])
+        except Exception as exc:  # noqa: BLE001 - o arquivo das fotos estragado: fica como sem elas
+            photos, live.detail = None, "; ".join(x for x in (live.detail, f"fotos: {type(exc).__name__}: {exc}") if x)
+        if photos:
+            live.how, live.problem = PHOTOS, ""
+            return photos
+    return spans
+
+
+def _box_spans(path: Path, kept: Path, tell) -> tuple[list, str]:
+    """Os trechos do relógio lidos da caixa-preta (ou do ``SPANS_FILE``, se ela já foi lida) e, se ela não tem a live toda, o que
+    dizer dela."""
+    stamp = {"leitor": READER, "caixa_preta": path.stat().st_size}
+    try:
+        saved = json.loads(kept.read_text(encoding="utf-8"))
+        if all(saved.get(key) == value for key, value in stamp.items()):
+            return saved["trechos"], saved.get("falta", "")
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    left = total = 0
+
+    def watch(i: int, n: int) -> None:
+        nonlocal left
+        tell(f"lendo o relógio na caixa-preta, {100 * i // n}%", BOX_SHARE * i / n)
+        left = n - i - 1
+
+    try:
         box = readings.load_black_box(path)
         left = total = len(box.videos.get("feed", {}).get("t", ()))
-
-        def watch(i: int, n: int) -> None:
-            nonlocal left
-            tell(f"lendo o relógio na caixa-preta, {100 * i // n}%", BOX_SHARE * i / n)
-            left = n - i - 1
-
+        # (a gravação que para no meio, sem espaço no disco, deixa o que já tinha gravado e o erro no índice)
+        missing = "a caixa-preta dela parou de gravar no meio da análise" if box.index.get("erro") or not total else ""
         spans = relogio.from_box(box, watch)
-        if total and left == total:
-            raise OSError("os quadros da caixa-preta não abriram")
-        if left:                  # (o ffmpeg parou no meio: vale o que deu para ler, e na próxima vez ela é lida de novo)
-            return spans, BOX
-        try:
-            tmp = kept.with_suffix(".tmp")
-            tmp.write_text(json.dumps({**stamp, "trechos": spans}, separators=(",", ":")), encoding="utf-8")
-            os.replace(tmp, kept)
-        except OSError:           # (sem espaço ou pasta só de leitura: na próxima vez ela é lida de novo)
-            pass
-        return spans, BOX
-    if "ocr" in kills:            # live de uma tela só
-        spans = relogio.from_photos(readings.load_kill_crops(folder), kills["linhas"])
-        if spans is not None:
-            return spans, PHOTOS
-    return [], NO_BOX
+    except (zipfile.BadZipFile, zlib.error, EOFError, ValueError, LookupError, AttributeError, TypeError) as exc:
+        raise _Broken("a caixa-preta dela está estragada") from exc
+    except OSError as exc:
+        raise _Broken("não deu para abrir a caixa-preta dela") from exc
+    if total and left == total:
+        raise _Broken("os quadros da caixa-preta dela não abriram")
+    if left:                  # (o ffmpeg parou no meio: vale o que deu para ler, e na próxima vez ela é lida de novo)
+        return spans, "a caixa-preta dela só foi lida até um pedaço; tente de novo"
+    try:
+        tmp = kept.with_suffix(".tmp")
+        tmp.write_text(json.dumps({**stamp, **({"falta": missing} if missing else {}), "trechos": spans}, separators=(",", ":")),
+                       encoding="utf-8")
+        os.replace(tmp, kept)
+    except OSError:           # (sem espaço ou pasta só de leitura: na próxima vez ela é lida de novo)
+        pass
+    return spans, missing
 
 
 def _matches(rows: list) -> list[list]:

@@ -79,7 +79,12 @@ class ClockWindow(_Window):
     def __init__(self, panel: ClockPanel, folder: Path):
         super().__init__(panel, TITLE, 640, 260, (480, 220))
         self.folder, self.working, self.path = folder, False, None
-        box = ttk.Frame(self.win, padding=PADDING)
+        self.ready = None                          # o resultado pronto, se só faltou gravar (a planilha aberta no Excel)
+        # (os botões têm lugar antes do texto: com a tela baixa, é o texto comprido que fica cortado)
+        foot = ttk.Frame(self.win, padding=(PADDING, 12, PADDING, PADDING))
+        foot.pack(side="bottom", fill="x")
+        foot.columnconfigure(0, weight=1)
+        box = ttk.Frame(self.win, padding=(PADDING, PADDING, PADDING, 0))
         box.pack(fill="both", expand=True)
         box.columnconfigure(0, weight=1)
         box.rowconfigure(3, weight=1)
@@ -95,13 +100,11 @@ class ClockWindow(_Window):
         self.step = ttk.Label(self.bar_box, style="Muted.TLabel", justify="left")
         self.step.grid(row=1, column=0, sticky="w", pady=(4, 0))
         _wrapped(self.step, box, 2 * PADDING)
-        foot = ttk.Frame(box)
-        foot.grid(row=4, column=0, sticky="e", pady=(12, 0))
         self.again_button = ttk.Button(foot, text="Tentar de novo", command=self.start)
         self.open_button = ttk.Button(foot, text="Abrir a planilha", command=self.open_sheet)
         self.close_button = ttk.Button(foot, text="Fechar", command=self.close)
         for column, button in enumerate((self.again_button, self.open_button, self.close_button)):
-            button.grid(row=0, column=column, padx=(8, 0))
+            button.grid(row=0, column=column, padx=(8, 0), sticky="e")
         self.apply_theme()
 
     # ---------------------------------------------------------------- andamento
@@ -121,17 +124,18 @@ class ClockWindow(_Window):
         self.show()
         # (com a fila andando, vale o uso do computador dela)
         mode = None if self.app.busy() else effort.mode_from_label(self.app.effort.get())
-        threading.Thread(target=self._work, args=(mode,), name="relogio", daemon=True).start()
+        threading.Thread(target=self._work, args=(mode, self.ready), name="relogio", daemon=True).start()
 
-    def _work(self, mode: str | None) -> None:
-        """Na thread: só fala com a janela pela fila de mensagens."""
+    def _work(self, mode: str | None, ready) -> None:
+        """Na thread: só fala com a janela pela fila de mensagens. ``ready``: as linhas já prontas da outra vez, só para gravar."""
         from .relogio_lives import Stopped, make
 
         put = self.app.queue.put
         try:
             if mode is not None:
                 effort.set_mode(mode)
-            result = make(self.folder, lambda text, done: put(("relogio_say", (self, text, done))), self.panel.stop.is_set)
+            result = (ready.save() if ready is not None else
+                      make(self.folder, lambda text, done: put(("relogio_say", (self, text, done))), self.panel.stop.is_set))
             put(("relogio_done", (self, result, "")))
         except Stopped:
             put(("relogio_done", (self, None, "")))
@@ -152,13 +156,14 @@ class ClockWindow(_Window):
         self.close_button.configure(text="Fechar")
         self.close_button.state(["!disabled"])
         saved = result is not None and result.saved
+        self.ready = result if result is not None and result.rows and not saved else None
         text = problem or CANCELLED
         self.head.configure(text=result.text(NAMES) if result is not None else text)
         self.app.log(f"{TITLE}, pasta {self.folder.name}: {result.text() if result is not None else text}")
         if saved:
             self.path = result.path
             self.open_button.grid()
-        elif result is None or result.lives:
+        elif result is None or result.lives or result.in_use:
             self.again_button.grid()
         self._fit()
         self.show()

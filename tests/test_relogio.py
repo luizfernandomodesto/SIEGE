@@ -157,6 +157,23 @@ def test_a_broken_clock_never_stops_the_pass(monkeypatch):
     assert watcher.to_list() == [] and watcher.error == "RuntimeError: quebrou"
 
 
+def test_a_tile_whose_reads_break_does_not_stop_the_readings(monkeypatch):
+    """O fim da passada (``killfeed.to_readings`` e o registro) não tem ``try`` em volta: um erro aqui perdia a análise da live
+    inteira, com os kills já lidos."""
+    real = R.spans_of
+
+    def boom(tile, reads):
+        if tile == 2:
+            raise RuntimeError("quebrou")
+        return real(tile, reads)
+    monkeypatch.setattr(R, "spans_of", boom)
+    search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
+    for tile in (1, 2):
+        search.clock.reads[tile] = [(t, shown(180.3, t)) for t in (1.0, 2.5, 4.0, 5.5)]
+    assert [span[0] for span in KF.to_readings(search)["relogio"]] == [1]
+    assert R.summary(search.clock).endswith("a tela 2 ficou sem relógio (RuntimeError: quebrou)")
+
+
 def test_the_readings_keep_the_clock():
     """``kills.relogio``: os trechos, e a lista vazia quando nada foi lido (a chave diz que o leitor rodou)."""
     search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)

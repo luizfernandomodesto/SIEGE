@@ -1428,7 +1428,7 @@ Spiritz morreu 1:30
   Plant), Relógio e Link (o vídeo uns 5 segundos antes). A primeira aba e os botões de copiar não mudam.
 - **O número de linhas é sempre o das colunas Kills e Died.** Quem matou 2 e morreu tem 3 linhas. A kill ou a morte sem hora
   sai com "?": a que veio da conta do TAB, a morte que só o fim do round mostrou, a que as telas mostram em horas diferentes, a linha que só
-  apareceu depois do banner do round.
+  apareceu depois do banner do round, e, na live de uma tela só, a linha que já podia estar no feed quando ele apareceu na tela.
 - **De onde sai a hora:** da tela em que a linha apareceu no kill feed, com o relógio dessa mesma tela. As telas da grade
   chegam com atrasos diferentes, então a hora de uma não serve para a outra. Com várias telas, vale a hora em que elas
   concordam. Pode ficar 1 segundo diferente do que você vê: o programa olha o feed duas vezes por segundo.
@@ -1436,6 +1436,8 @@ Spiritz morreu 1:30
   depois dele. O plant também tem a linha dele, com o relógio de quando foi plantado: "Kason plant 0:38"; "Adversário plant"
   quando foram eles; "? plant" quando foi nosso e não deu para saber de quem.
 - Live rodada antes desta versão não tem a hora: na planilha geral, as kills dela saem com "?". Para ter a hora delas, o botão
+  abaixo.
+- A hora que você escrever no lugar de um "?" na aba da `planilha.xlsx` da live ("1:05") vale na `planilha_geral.xlsx` e no botão
   abaixo.
 
 **As lives já rodadas: o botão "Relógio das kills"** (embaixo de "Abrir planilha geral"). Escolha a pasta de um conjunto (ou uma
@@ -1446,8 +1448,11 @@ planilha.
   ela tem a barra de cima de cada tela, com o relógio. Com a live já rodada nesta versão, vale a aba da planilha dela.
 - **As kills e as mortes são as que já estão na planilha da live**, com o que você já corrigiu. O programa só procura a hora de
   cada uma. A que não casar com uma linha do feed sai com "?".
-- **Sem a caixa-preta** as kills aparecem do mesmo jeito, com "?", e no fim a janela diz quais lives são. A live de uma tela só
-  ainda tem uma chance: as fotos da barra de cima no `kills_linhas.npz`.
+- **Sem a caixa-preta** as kills aparecem do mesmo jeito, com "?" e o link do começo do round, e no fim a janela diz quais lives
+  são. O mesmo com a caixa-preta estragada ou que parou de gravar no meio. A live de uma tela só ainda tem uma chance: as fotos
+  da barra de cima no `kills_linhas.npz`.
+- **Feche a `relogio_das_kills.xlsx` no Excel antes.** Com ela aberta o programa avisa logo no começo; se ela for aberta no meio,
+  "Tentar de novo" só grava, sem ler as lives outra vez.
 - Dá para cancelar no meio. O que já foi lido fica no `relogio.json` de cada live, e na próxima vez a caixa-preta dela não é lida
   de novo. Nenhum arquivo que já estava na pasta muda.
 - Na linha de comando: `python -m r6rounds --relogio-das-kills resultados/setembro`.

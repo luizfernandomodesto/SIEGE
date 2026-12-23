@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import html
 import re
@@ -544,8 +545,11 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     links = map_links(maps, source)
 
     def moments(ev: RoundEvent) -> tuple:
-        return tuple(m._replace(link=(source.link_at(m.t - LINK_BEFORE_S) or "") if source and m.t is not None else "")
-                     for m in round_fields(ev))
+        try:
+            return tuple(m._replace(link=(source.link_at(m.t - LINK_BEFORE_S) or "") if source and m.t is not None else "")
+                         for m in round_fields(ev))
+        except Exception:      # noqa: BLE001 - é só mais um campo: sai "?" (``clock_rows``), e a planilha é gravada
+            return ()
 
     rows = []
     for m in in_answer_key_order(list(maps), [keys.get(m.number) for m in maps]):
@@ -715,6 +719,21 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
     return with_scores(_with_moments(out, tables[1:]))
 
 
+def _typed_clock(text: str) -> str:
+    """O relógio de uma célula da aba. A hora que o analista digita no lugar de um "?" ("1:05") vira hora do Excel, uma fração do
+    dia (1 hora e 5 minutos = 0,0451): volta a ser minutos e segundos."""
+    if not re.fullmatch(r"0?\.\d+(?:[eE]-?\d+)?|\d(?:\.\d+)?[eE]-\d+", text):
+        return text
+    minutes, seconds = divmod(round(float(text) * 24 * 60), 60)
+    return f"{minutes}:{seconds:02d}"
+
+
+def _link_second(link: str) -> int | None:
+    """O segundo do vídeo em que o link abre."""
+    at = re.search(r"[?&]t=(\d+)s", link or "")
+    return int(at.group(1)) if at else None
+
+
 def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
     """As linhas de uma planilha de vídeo com os momentos da aba "Relógio das kills" dela (sem a aba, ficam como estão)."""
     from .answers import is_clock_tab
@@ -723,26 +742,36 @@ def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
     if table is None:
         return rows
     kinds = {name: kind for kind, name in CLOCK_EVENTS.items()}
-    found: dict[tuple[str, str], list[Moment]] = {}
+    found: dict[tuple[str, str], list[tuple[Moment, tuple]]] = {}
     for raw in table[1:]:
         row = ClockRow(*([c.strip() for c in raw] + [""] * len(CLOCK_COLUMNS))[:len(CLOCK_COLUMNS)])
         if row.event in kinds:
-            at = re.search(r"[?&]t=(\d+)s", row.link)
-            found.setdefault((row.map, row.round), []).append(
-                Moment(row.who, kinds[row.event], row.clock, int(at.group(1)) + LINK_BEFORE_S if at else None, row.link))
+            at = _link_second(row.link)
+            moment = Moment(row.who, kinds[row.event], _typed_clock(row.clock), at + LINK_BEFORE_S if at is not None else None, row.link)
+            found.setdefault((row.map, row.round), []).append((moment, (row.side, row.result)))
     out = []
     for i, row in enumerate(rows):
         key = (row.map, str(row.round))
         mine = found.get(key, []) if row.kills else []
-        if any((r.map, str(r.round)) == key and r.kills for r in rows[i + 1:]):
-            # o mapa jogado duas vezes no vídeo: cada round fica com os seus, na ordem (um por kill e por morte, e o plant)
+        after = next((r for r in rows[i + 1:] if (r.map, str(r.round)) == key and r.kills), None)
+        if after is not None:
+            # o mapa jogado duas vezes no vídeo: cada round fica com os seus, na ordem (um por kill e por morte, e o plant; o
+            # plant que vem depois da última kill pode já ser o que abre o round do outro jogo)
+            starts = _link_second(after.link)
+            sides = (row.side, row.result), (after.side, after.result)
+
+            def next_game(moment: Moment, side: tuple) -> bool:
+                if starts is not None and moment.t is not None:
+                    return moment.t - LINK_BEFORE_S >= starts
+                return side == sides[1] != sides[0]
+
             n = sum(k for k in row.kills[::2] if isinstance(k, int)) + sum(d == "TRUE" for d in row.kills[1::2])
             end = 0
-            while end < len(mine) and (n > 0 or mine[end].kind == PLANT):
-                n -= mine[end].kind != PLANT
+            while end < len(mine) and (n > 0 or mine[end][0].kind == PLANT and not next_game(*mine[end])):
+                n -= mine[end][0].kind != PLANT
                 end += 1
             mine, found[key] = mine[:end], mine[end:]
-        out.append(row._replace(moments=tuple(mine)) if mine else row)
+        out.append(row._replace(moments=tuple(m for m, _ in mine)) if mine else row)
     return out
 
 
@@ -1069,9 +1098,12 @@ def _sheet_xml(rows: list[str], widths: list[int], after: str = "") -> str:
 def _write_xlsx(data: list[SheetRow], path: Path) -> None:
     """A planilha de resultados: a aba dos rounds e, com algum round de kills lidos, a "Relógio das kills"."""
     tabs = [(FIRST_TAB, _rounds_tab(data), None)]
-    clock = clock_rows(data)
-    if clock:
-        tabs.append(_clock_tab(clock))
+    try:
+        clock = clock_rows(data)
+        if clock:
+            tabs.append(_clock_tab(clock))
+    except Exception:      # noqa: BLE001 - um erro na 2ª aba não pode deixar o analista sem a planilha
+        pass
     _save_xlsx(tabs, path)
 
 
@@ -1212,10 +1244,15 @@ def _save_xlsx(tabs: list[tuple[str, str, str | None]], path: Path) -> None:
         **{f"xl/worksheets/sheet{n}.xml": content for n, (_, content, _) in enumerate(tabs, start=1)},
     }
     tmp = path.with_suffix(".tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, content in files.items():
-            zf.writestr(name, content)
-    tmp.replace(path)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        tmp.replace(path)
+    except OSError:              # a planilha aberta no Excel, ou o disco cheio: não sobra um pedaço na pasta
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise
 
 
 def sheet_text(match: MatchMap) -> str:
@@ -1280,20 +1317,25 @@ def clock_lines(match: MatchMap) -> list[str]:
     formato do analista ("Spiritz kill 2:20")."""
     lines = ["Relógio das kills (o que o relógio do round marcava; \"plant +0:12\" = 12 s depois do plant; ? = não deu para saber):"]
     for ev in match.rounds:
-        found = round_fields(ev)
+        try:
+            found = [f"    {m.text()}" for m in round_fields(ev)]
+        except Exception as exc:      # noqa: BLE001 - é só mais um campo: o resto do arquivo é gravado, e o erro fica dito nele
+            found = [f"    erro do programa ({type(exc).__name__}: {exc})"]
         if found:
-            lines.append(f"  round {ev.round_no}:")
-            lines.extend(f"    {m.text()}" for m in found)
+            lines += [f"  round {ev.round_no}:", *found]
     return lines if len(lines) > 1 else []
 
 
 def _clock_html(source: VideoSource, ev: RoundEvent) -> str:
     """A célula "Relógio das kills" do round no relatório: uma linha por momento, com o link do vídeo uns segundos antes."""
     out = []
-    for m in round_fields(ev):
-        link = source.link_at(m.t - LINK_BEFORE_S) if m.t is not None else None
-        text = html.escape(m.text())
-        out.append(f"<a href='{html.escape(link)}'>{text}</a>" if link else text)
+    try:
+        for m in round_fields(ev):
+            link = source.link_at(m.t - LINK_BEFORE_S) if m.t is not None else None
+            text = html.escape(m.text())
+            out.append(f"<a href='{html.escape(link)}'>{text}</a>" if link else text)
+    except Exception as exc:      # noqa: BLE001 - é só mais um campo: o relatório é gravado, e o erro fica dito nele
+        return html.escape(f"erro do programa ({type(exc).__name__}: {exc})")
     return "<br>".join(out)
 
 
@@ -1514,7 +1556,7 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
         ) + "</div>")
         if match.bans is not None:
             parts.append(_bans_html(match.bans))
-        clock = any(round_fields(ev) for ev in match.rounds)
+        clock = any(_clock_html(source, ev) for ev in match.rounds)
         parts.append("<div class='wrap'><table><tr><th>Round</th><th>Resultado</th><th>Placar depois</th>"
                      "<th>Momento</th><th>Banner</th><th>Telas</th><th>Como</th>"
                      "<th title='Como o round acabou e o nosso lado, pelo ícone da linha do tempo do placar (TAB)'>"
