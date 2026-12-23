@@ -81,6 +81,8 @@ class Google:
         self.touched: list = []
         self.calls: dict = {}
         self.order: list[str] = []
+        self.deleted: list = []                              # os valores das linhas apagadas, e o nome das abas pedidas
+        self.opened: list[str] = []
 
     def run(self, *bodies) -> list[dict]:
         data = {"codigo": self.code, "planilha": self.sheet, "pedidos": list(bodies), "falhas": self.faults}
@@ -89,7 +91,7 @@ class Google:
         assert out.returncode == 0, out.stderr.decode()
         reply = json.loads(out.stdout)
         self.sheet, self.touched, self.calls = reply["planilha"], reply["tocadas"], reply["chamadas"]
-        self.order = reply["ordem"]
+        self.order, self.deleted, self.opened = reply["ordem"], reply["apagadas"], reply["abertas"]
         for r in reply["respostas"]:
             assert KEY not in r["texto"] and SHEET not in r["texto"]
         return reply["respostas"]
@@ -317,10 +319,13 @@ def test_the_script_writes_the_picks():
 
 
 def script_before_the_picks(code: str) -> str:
-    """O código do Google da 0.17.51 e da 0.17.52, de antes dos personagens."""
+    """O código do Google da 0.17.51 e da 0.17.52, de antes dos personagens e da aba dos horários."""
     for new, old in (("const VERSAO = 3;", "const VERSAO = 2;"), (",\n    'atomop', 'gomezop', 'hotop', 'spiop', 'kasop']", "]")):
         assert code.count(new) == 1
         code = code.replace(new, old)
+    for name in ("ler_relogio", "gravar_relogio"):                   # nem conhece a aba "Relógio das kills"
+        assert code.count(f"pedido.acao === '{name}'") == 1
+        code = code.replace(f"pedido.acao === '{name}'", "false")
     return code
 
 

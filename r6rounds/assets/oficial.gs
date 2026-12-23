@@ -6,7 +6,9 @@
  *   "ler"    devolve as linhas da aba "Dados das Taticas";
  *   "gravar" preenche só as células pedidas, e só se TODAS estiverem como o programa viu na leitura;
  *   "ler_homepage" e "gravar_homepage" fazem o mesmo na tabela da aba "(Scrim) Homepage", uma linha por mapa. A
- *   linha nova ganha o formato, as caixinhas e as fórmulas dos ícones da linha de cima.
+ *   linha nova ganha o formato, as caixinhas e as fórmulas dos ícones da linha de cima;
+ *   "ler_relogio" e "gravar_relogio" cuidam só da aba "Relógio das kills" (uma linha por kill, morte ou plant), que o
+ *   script cria se ela não existe. Não olham nem mexem nas outras.
  * Nenhuma regra de jogo mora aqui: tudo isso fica no programa, que se atualiza sozinho.
  *
  * A chave abaixo é uma senha: não mostre este código para ninguém.
@@ -14,9 +16,10 @@
 const PLANILHA = '__PLANILHA__';
 const CHAVE = '__CHAVE__';
 
-const VERSAO = 3;                      // (3: os personagens, "Atom OP" a "Kas OP")
+const VERSAO = 3;                      // (3: os personagens, "Atom OP" a "Kas OP", e a aba "Relógio das kills")
 const ABA = 'Dados das Taticas';
 const ABA_HOMEPAGE = '(Scrim) Homepage';
+const ABA_RELOGIO = 'Relógio das kills';
 const LINHAS_ATE_A_TABELA = 200;       // a tabela da Homepage começa embaixo das estatísticas: procura até aqui
 const LINHAS_A_MAIS = 360;     // linhas em branco, depois do último time, que vão junto na leitura
 const MAXIMO_DE_CELULAS = 20000;
@@ -24,6 +27,8 @@ const MAXIMO_DE_TEXTO = 300;
 const ESPERA_MS = 20000;       // quanto espera outra gravação terminar
 const PROCURA_MS = 5000;       // quanto procura uma linha da Homepage que o filtro não esteja escondendo
 const FORMATO_DE_DATA = 'mm/dd/yy';
+const FORMATO_DE_RELOGIO = '[m]:ss';   // duração de verdade: mostra 2:20 e dá para tirar a média
+const LINHAS_DE_FOLGA = 500;   // quando a aba dos horários enche, entram estas em branco a mais
 
 // As únicas colunas em que o script escreve (títulos só com letras e números, minúsculos, sem acento).
 const JOGADORES = ['atom', 'gmz', 'hotancold', 'spiritz', 'kason'];
@@ -35,6 +40,32 @@ const COLUNAS_PERMITIDAS = new Set(
 // Na Homepage, os títulos da tabela; os bans têm um título só para cada três ("100T BANS", com o ícone ao lado de cada um).
 const TITULOS_HOMEPAGE = ['day', 'team', 'map', 'atk', 'def', 'result', 'vodlink'];
 const GRUPOS_DE_BANS = ['100tbans', 'enemybans'];
+// A aba dos horários: as 12 primeiras colunas são do programa, e da 13ª em diante é tudo do analista. "serve" é outro
+// formato que ele pode ter escolhido para a coluna sem atrapalhar a leitura.
+const TEXTO_CURTO = /^[^\s=+\-@'][^\n]{0,59}$/;
+const RELOGIO = /^[0-3]:[0-5]\d$/;
+const LINK_DO_YOUTUBE = /^https:\/\/((www\.|m\.)?youtube\.com|youtu\.be)\/[^\s"<>]{1,200}$/;
+const curto_ = (v) => typeof v === 'string' && TEXTO_CURTO.test(v);
+const OUTRA_DATA = /^(?=.*d)(?=.*y)/i;
+const OUTRO_RELOGIO = /^[^hdy]*m[^hdy]*s[^hdy]*$/i;
+const COLUNAS_DO_RELOGIO = [
+  { titulo: 'Data', largura: 75, formato: FORMATO_DE_DATA, serve: OUTRA_DATA, vale: (v) => serial_(v) !== null },
+  { titulo: 'Team', largura: 130, formato: '@', vale: curto_ },
+  { titulo: 'Mapa', largura: 115, formato: '@', vale: curto_ },
+  { titulo: 'Round', largura: 65, formato: '0', vale: (v) => Number.isInteger(v) && v >= 1 && v <= 15 },
+  { titulo: 'Side', largura: 65, formato: '@', vale: (v) => v === '' || curto_(v) },
+  { titulo: 'W/L', largura: 55, formato: '@', vale: (v) => ['W', 'L', '?', ''].includes(v) },
+  { titulo: 'Bomb', largura: 190, formato: '@', vale: (v) => v === '' || curto_(v) },
+  { titulo: 'Jogador', largura: 100, formato: '@', vale: curto_ },
+  { titulo: 'Evento', largura: 80, formato: '@', vale: (v) => ['Kill', 'Morreu', 'Plant'].includes(v) },
+  { titulo: 'Relógio', largura: 75, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
+    vale: (v) => v === '' || v === '?' || (typeof v === 'string' && RELOGIO.test(v)) },
+  { titulo: 'Pós-plant', largura: 85, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
+    vale: (v) => v === '' || (typeof v === 'string' && RELOGIO.test(v)) },
+  { titulo: 'Link', largura: 60, formato: '@', vale: (v) => v === '' || (typeof v === 'string' && LINK_DO_YOUTUBE.test(v)) },
+];
+const LARGURA_DO_RELOGIO = COLUNAS_DO_RELOGIO.length;
+const [COL_JOGADOR, COL_EVENTO, COL_RELOGIO, COL_POS, COL_LINK] = [7, 8, 9, 10, 11];       // (contadas do zero)
 const ENCHE_A_COLUNA = /ARRAYFORMULA|IMPORTRANGE|QUERY|FILTER|MAP\(|^=\s*\{/i;     // na 1ª linha da tabela: a fórmula é da coluna
 
 /** O endereço aberto no navegador: não diz nada da planilha. */
@@ -68,6 +99,8 @@ function atender_(corpo) {
   if (pedido.acao === 'gravar') return comTrava_(() => gravar_(pedido, abrir_));
   if (pedido.acao === 'ler_homepage') return comTrava_(lerHomepage_);
   if (pedido.acao === 'gravar_homepage') return comTrava_(() => gravar_(pedido, abrirHomepage_));
+  if (pedido.acao === 'ler_relogio') return comTrava_(lerRelogio_);
+  if (pedido.acao === 'gravar_relogio') return comTrava_(() => gravarRelogio_(pedido));
   throw recusa_('interno', 'este script é de uma versão antiga e não conhece o pedido do programa');
 }
 
@@ -117,30 +150,34 @@ function abrir_() {
   });
 }
 
-function abrirAba_(nome) {
-  let planilha;
+function abrirPlanilha_() {
   try {
-    planilha = SpreadsheetApp.openById(PLANILHA);
+    return SpreadsheetApp.openById(PLANILHA);
   } catch (erro) {
     throw recusa_('interno', 'o Google não abriu a planilha: a conta que implantou o script tem que poder editar ela e ter '
       + 'dado a permissão das planilhas (' + limpo_(erro) + ')');
   }
+}
+
+function abrirAba_(nome) {
+  const planilha = abrirPlanilha_();
   let aba = planilha.getSheetByName(nome);
   if (!aba) {
     const parecidas = planilha.getSheets().filter((s) => titulo_(s.getName()) === titulo_(nome));
     if (parecidas.length !== 1) throw recusa_('aba', 'não achei a aba "' + nome + '" na planilha: o nome dela mudou?');
     aba = parecidas[0];
   }
+  return { aba: aba, data: datas_(planilha) };
+}
+
+/** Data no fuso da PLANILHA (o do script pode ser outro). Poucas datas diferentes: guarda as já feitas. */
+function datas_(planilha) {
   const formatadas = new Map();
   const fuso = planilha.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
-  return {
-    aba: aba,
-    /** Data no fuso da PLANILHA (o do script pode ser outro). Poucas datas diferentes: guarda as já feitas. */
-    data: (quando, formato) => {
-      const chave = formato + quando.getTime();
-      if (!formatadas.has(chave)) formatadas.set(chave, Utilities.formatDate(quando, fuso, formato));
-      return formatadas.get(chave);
-    },
+  return (quando, formato) => {
+    const chave = formato + quando.getTime();
+    if (!formatadas.has(chave)) formatadas.set(chave, Utilities.formatDate(quando, fuso, formato));
+    return formatadas.get(chave);
   };
 }
 
@@ -419,7 +456,8 @@ function avisoDosIcones_(p, novas) {
 
 /**
  * O filtro da tabela acaba na última linha de antes, e as novas ficariam de fora na hora de ordenar pelo dia: refaz o
- * filtro até elas, com as mesmas escolhas. Devolve um aviso se não deu ("" se está tudo certo).
+ * filtro até elas (na aba dos horários, até o fim dela), com as mesmas escolhas. Devolve um aviso se não deu ("" se está
+ * tudo certo).
  */
 function estenderFiltro_(p, novas) {
   const filtro = novas.length ? p.aba.getFilter() : null;
@@ -428,15 +466,16 @@ function estenderFiltro_(p, novas) {
   const [linha, coluna, largura, ate] = [area.getRow(), area.getColumn(), area.getNumColumns(), area.getLastRow()];
   const ultima = novas[novas.length - 1];
   if (ate >= ultima || linha !== p.linhaDosTitulos) return '';
-  const aviso = 'o filtro da Homepage vai só até a linha ' + ate + ': estenda até a ' + ultima + ' antes de ordenar';
-  if (ate !== novas[0] - 1) return aviso;
+  const qual = 'o filtro da ' + (p.homepage ? 'Homepage' : 'aba "' + ABA_RELOGIO + '"');
+  const aviso = qual + ' vai só até a linha ' + ate + ': estenda até a ' + ultima + ' antes de ordenar';
+  if (p.homepage && ate !== novas[0] - 1) return aviso;
   const refazer = (fim) => {
     const novo = p.aba.getRange(linha, coluna, fim - linha + 1, largura).createFilter();
     const perdidas = escolhas.map((e, j) => j).filter(
       (j) => escolhas[j] && !tentar_(() => novo.setColumnFilterCriteria(coluna + j, escolhas[j])));
     SpreadsheetApp.flush();
-    return perdidas.length ? 'o filtro da Homepage perdeu a escolha da coluna ' + perdidas.map(
-      (j) => p.titulos[coluna + j - 1].replace(/\s+/g, ' ').trim() || coluna + j).join(', ') + ': escolha de novo' : '';
+    return perdidas.length ? qual + ' perdeu a escolha da coluna ' + perdidas.map(
+      (j) => String(p.titulos[coluna + j - 1] || '').replace(/\s+/g, ' ').trim() || coluna + j).join(', ') + ': escolha de novo' : '';
   };
   let escolhas = [];
   let tirando = false;
@@ -444,7 +483,7 @@ function estenderFiltro_(p, novas) {
     escolhas = Array.from({ length: largura }, (_, j) => filtro.getColumnFilterCriteria(coluna + j));
     tirando = true;
     filtro.remove();
-    return refazer(ultima);
+    return refazer(p.homepage ? ultima : p.aba.getMaxRows());
   } catch (erro) {
     let perdeu = 'confira se as escolhas dele ainda estão lá';
     tentar_(() => {
@@ -454,11 +493,526 @@ function estenderFiltro_(p, novas) {
     });
     let ficou = !tirando;
     if (!tentar_(() => { ficou = !!p.aba.getFilter(); }) && tirando) {
-      return 'o filtro da Homepage pode ter saído: confira e, se preciso, crie de novo em Dados > Criar um filtro';
+      return qual + ' pode ter saído: confira e, se preciso, crie de novo em Dados > Criar um filtro';
     }
     return ficou ? [aviso, perdeu].filter((a) => a).join('; ')
-      : 'o filtro da Homepage saiu e não consegui pôr de volta: crie de novo em Dados > Criar um filtro';
+      : qual + ' saiu e não consegui pôr de volta: crie de novo em Dados > Criar um filtro';
   }
+}
+
+// ---------------------------------------------------------------- a aba "Relógio das kills"
+
+/** A aba dos horários, com os títulos conferidos ("aba" vazio se ela ainda não existe). Nenhuma outra é aberta. */
+function abrirRelogio_() {
+  const planilha = abrirPlanilha_();
+  const aba = planilha.getSheetByName(ABA_RELOGIO);
+  const p = { planilha: planilha, aba: aba, data: datas_(planilha), linhaDosTitulos: 1, homepage: false };
+  if (!aba) {
+    const parecida = planilha.getSheets().map((s) => s.getName()).find((n) => titulo_(n) === titulo_(ABA_RELOGIO));
+    if (parecida === undefined) return p;
+    throw recusa_('aba', 'a aba "' + parecida + '" tem quase o nome da aba dos horários: escreva exatamente "' + ABA_RELOGIO
+      + '" no nome dela e envie de novo');
+  }
+  const colunas = aba.getMaxColumns();
+  p.titulos = aba.getRange(1, 1, 1, colunas).getValues()[0].map((v) => String(lido_(p, v)));
+  if (COLUNAS_DO_RELOGIO.some((c, j) => titulo_(p.titulos[j] || '') !== titulo_(c.titulo))) {
+    throw recusa_('cabecalho', 'os títulos da aba "' + ABA_RELOGIO + '" não são os do programa: as 12 primeiras colunas têm '
+      + 'que ser ' + COLUNAS_DO_RELOGIO.map((c) => c.titulo).join(', ') + ', nesta ordem. Volte os títulos, ou mude o nome '
+      + 'dessa aba para o programa criar outra');
+  }
+  return p;
+}
+
+function lerRelogio_() {
+  const p = abrirRelogio_();
+  if (!p.aba) return { ok: true, versao: VERSAO, existe: false };
+  const foto = fotografar_(p, 2, p.aba.getMaxRows() - 1);
+  return {
+    ok: true, versao: VERSAO, existe: true, cabecalho: p.titulos.slice(0, LARGURA_DO_RELOGIO),
+    linhas: foto.linhas.map((linha, i) => [i + 2].concat(linha)).filter((linha) => linha.slice(1).some((v) => v !== '')),
+    livre: livre_(foto),
+  };
+}
+
+/** A primeira linha livre: a de baixo da última com alguma coisa nas 12 colunas. */
+function livre_(foto) {
+  let quantas = foto.linhas.length;
+  while (quantas > 0 && foto.linhas[quantas - 1].every((v) => v === '')) quantas--;
+  return quantas + 2;
+}
+
+/**
+ * As 12 colunas de um pedaço da aba: "linhas" é como o programa vê (a data "AAAA-MM-DD", o relógio "2:20", o link o
+ * endereço dele, e uma fórmula o texto dela); o resto é o que precisa para pôr tudo de volta.
+ */
+function fotografar_(p, primeira, quantas) {
+  if (quantas < 1) return { crus: [], formatos: [], formulas: [], ricos: [], linhas: [] };
+  const area = p.aba.getRange(primeira, 1, quantas, LARGURA_DO_RELOGIO);
+  const crus = area.getValues();
+  const textos = area.getDisplayValues();
+  const formatos = area.getNumberFormats();
+  const formulas = area.getFormulas();
+  const ricos = p.aba.getRange(primeira, LARGURA_DO_RELOGIO, quantas, 1).getRichTextValues().map((linha) => linha[0]);
+  const linhas = crus.map((linha, i) => linha.map((v, j) => {
+    if (formulas[i][j]) return formulas[i][j];
+    if (v === '') return '';
+    if (j === COL_LINK) return String(enderecoDoLink_(ricos[i], textos[i][j]));
+    if (j === COL_RELOGIO || j === COL_POS) return relogioLido_(p, v, textos[i][j], formatos[i][j]);
+    if (COLUNAS_DO_RELOGIO[j].titulo === 'Data' && ehData_(v)) return p.data(v, 'yyyy-MM-dd');
+    if (COLUNAS_DO_RELOGIO[j].titulo === 'Round' && typeof v === 'number') return v;
+    return typeof v === 'string' ? v : textos[i][j];
+  }));
+  return { crus: crus, formatos: formatos, formulas: formulas, ricos: ricos, linhas: linhas };
+}
+
+/**
+ * "2:20", do jeito que a célula mostra. O valor de uma célula de duração chega aqui como uma hora de 30/12/1899, que muda
+ * com o fuso: só se olha para ele se o analista trocou o formato, porque aí "0:02" pode ser 2 minutos.
+ */
+function relogioLido_(p, valor, texto, formato) {
+  if (typeof valor === 'string') return valor;
+  let t = texto;
+  if (formato !== FORMATO_DE_RELOGIO && !OUTRO_RELOGIO.test(formato)) {
+    if (ehData_(valor)) t = p.data(valor, 'HH:mm:ss');
+    else if (typeof valor === 'number') t = minutos_(Math.round(valor * 86400));
+  }
+  const m = /^(?:0+:)?0*(\d+):(\d\d)(?:[.,]0+)?$/.exec(t);
+  return m ? Number(m[1]) + ':' + m[2] : t;
+}
+
+function minutos_(segundos) {
+  return Math.floor(segundos / 60) + ':' + String(segundos % 60).padStart(2, '0');
+}
+
+/**
+ * {"versao_da_aba": "nova" ou "existe", "livre": N, "novas": [[12 valores], ...],
+ *  "trocas": [{"antes": [[linha, 12 valores], ...], "depois": [[12 valores], ...]}, ...]}
+ * As novas entram embaixo da última; cada troca é um round, com as linhas dele como o programa viu e as que ficam no lugar.
+ * "livre" é a primeira linha livre da leitura: o mesmo pedido mandado duas vezes já não a encontra, e é recusado.
+ *
+ * Tudo ou nada, e nenhuma linha com alguma coisa é apagada: (1) confere tudo; (2) abre as linhas que faltam, em branco, de
+ * baixo para cima; (3) lê a aba de novo, e só segue se nada mudou; (4) grava, lê de volta e, se algo falhar, volta tudo;
+ * (5) com tudo certo na aba, tira as que sobraram, que a essa altura estão em branco. O que falhar em (5) é só um aviso.
+ */
+function gravarRelogio_(pedido) {
+  const novas = linhasDoPedido_(pedido.novas, false);
+  const trocas = (Array.isArray(pedido.trocas) ? pedido.trocas : []).map((t) => ({
+    antes: linhasDoPedido_(t && t.antes, true), depois: linhasDoPedido_(t && t.depois, false),
+  }));
+  const antes = [].concat(...trocas.map((t) => t.antes));
+  const depois = novas.concat(...trocas.map((t) => t.depois));
+  if (!depois.length && !antes.length) return { ok: true, gravadas: 0, nao_conferidas: [], aviso: '' };
+  if ((antes.length + depois.length) * LARGURA_DO_RELOGIO > MAXIMO_DE_CELULAS) {
+    throw recusa_('valor', 'linhas demais num envio só (' + (antes.length + depois.length) + ')');
+  }
+  const nova = pedido.versao_da_aba === 'nova';
+  const umRound = (linhas) => linhas.length && linhas.every((l) => iguais_(l.slice(0, 4), linhas[0].slice(0, 4)));
+  if ((!nova && pedido.versao_da_aba !== 'existe') || (nova && trocas.length) || !Number.isInteger(pedido.livre)
+      || trocas.some((t) => !umRound(t.antes.map((l) => l.slice(1))) || !umRound(t.depois))
+      || new Set(antes.map((l) => l[0])).size !== antes.length) {
+    throw recusa_('valor', 'pedido de gravação torto');
+  }
+  const p = abrirRelogio_();
+  if (nova === !!p.aba) {
+    throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" ' + (nova ? 'já existe' : 'não está mais na planilha'));
+  }
+  if (!nova) return escreverRelogio_(p, pedido.livre, novas, trocas);
+  try {
+    criarRelogio_(p);
+    return escreverRelogio_(p, 2, novas, []);
+  } catch (erro) {
+    // (alguém já escreveu na aba nova: ela fica, com os títulos, e o programa lê de novo)
+    if (erro && erro.recusa && erro.recusa.erro === 'mudou') throw erro;
+    throw semAAba_(p, erro);
+  }
+}
+
+/** As linhas do pedido, com cada valor conferido pela regra da coluna dele (nas de antes, só o tipo). */
+function linhasDoPedido_(linhas, comNumero) {
+  if (linhas === undefined || linhas === null) return [];
+  const tamanho = LARGURA_DO_RELOGIO + (comNumero ? 1 : 0);
+  if (!Array.isArray(linhas) || linhas.some((l) => !Array.isArray(l) || l.length !== tamanho
+      || l.some((v) => !['string', 'number'].includes(typeof v)) || (comNumero && !(Number.isInteger(l[0]) && l[0] > 1)))) {
+    throw recusa_('valor', 'pedido de gravação torto');
+  }
+  if (comNumero) return linhas;
+  for (const linha of linhas) {
+    const ruim = linha.findIndex((v, j) => !COLUNAS_DO_RELOGIO[j].vale(v));
+    if (ruim >= 0) {
+      throw recusa_('valor', 'valor que o script não grava na coluna "' + COLUNAS_DO_RELOGIO[ruim].titulo + '" da aba "'
+        + ABA_RELOGIO + '"');
+    }
+    if ((linha[COL_RELOGIO] === '') === (linha[COL_POS] === '')) {
+      throw recusa_('valor', 'cada linha dos horários tem o relógio ou o tempo depois do plant, e só um deles');
+    }
+  }
+  return linhas;
+}
+
+function iguais_(a, b) {
+  return a.length === b.length && a.every((v, j) => v === b[j]);
+}
+
+/** A aba nova, no fim da planilha: os títulos em negrito e congelados, o filtro, as larguras e os formatos. */
+function criarRelogio_(p) {
+  p.aba = p.planilha.insertSheet(ABA_RELOGIO, p.planilha.getNumSheets());
+  p.titulos = COLUNAS_DO_RELOGIO.map((c) => c.titulo);
+  const linhas = p.aba.getMaxRows();
+  COLUNAS_DO_RELOGIO.forEach((c, j) => {
+    p.aba.getRange(2, j + 1, linhas - 1, 1).setNumberFormat(c.formato);
+    p.aba.setColumnWidth(j + 1, c.largura);
+  });
+  p.aba.getRange(1, 1, 1, LARGURA_DO_RELOGIO).setValues([p.titulos]).setFontWeight('bold');
+  p.aba.setFrozenRows(1);
+  p.aba.getRange(1, 1, linhas, LARGURA_DO_RELOGIO).createFilter();
+  SpreadsheetApp.flush();
+}
+
+/** A gravação falhou na aba que acabou de ser criada: tira a aba. Devolve o erro a mostrar. */
+function semAAba_(p, motivo) {
+  const falha = motivo && motivo.recusa ? motivo.recusa.mensagem : limpo_(motivo);
+  let saiu = !p.aba;
+  for (let vez = 0; vez < 2 && !saiu; vez++) {
+    tentar_(() => SpreadsheetApp.flush());
+    tentar_(() => {
+      p.planilha.deleteSheet(p.aba);
+      SpreadsheetApp.flush();
+    });
+    tentar_(() => { saiu = !p.planilha.getSheetByName(ABA_RELOGIO); });
+  }
+  return recusa_('interno', saiu ? 'não deu para criar a aba "' + ABA_RELOGIO + '", e nada ficou gravado (' + falha + ')'
+    : 'a aba "' + ABA_RELOGIO + '" ficou pela metade: apague essa aba e envie de novo (' + falha + ')', [], { desfeito: saiu });
+}
+
+function escreverRelogio_(p, livre, novas, trocas) {
+  const foto = fotografar_(p, 2, p.aba.getMaxRows() - 1);
+  conferirRelogio_(p, foto, livre, trocas);
+  const plano = planejar_(p, foto, livre, novas, trocas);
+  const abertas = [];                  // as linhas em branco que já entraram: {linha, quantas} embaixo de cada uma
+  try {
+    abrirLinhas_(p, plano, abertas);
+    mesmaAba_(p, foto, plano);
+  } catch (erro) {
+    const brancas = fecharLinhas_(p, abertas);
+    if (erro && erro.recusa) throw erro;
+    throw recusa_('interno', 'a planilha não deixou pôr linhas na aba "' + ABA_RELOGIO + '", e nada foi gravado'
+      + soBrancas_(brancas) + ' (' + limpo_(erro) + ')', [], { desfeito: true });
+  }
+  let naoConferidas;
+  try {
+    escreverLinhas_(p, plano.escritas);
+    naoConferidas = conferirEscritas_(p, plano.escritas);
+  } catch (erro) {
+    throw desfazerRelogio_(p, plano.escritas, abertas, erro);
+  }
+  // Já está tudo gravado: daqui em diante nada pode virar erro.
+  const avisos = ['', 'não consegui ver se o filtro da aba "' + ABA_RELOGIO + '" chega até a última linha'];
+  const tiradas = [];
+  tentar_(() => { avisos[0] = tirarSobras_(p, plano.sobras, tiradas); });
+  const agora = (linha) => linha - tiradas.filter((t) => t < linha).length;
+  tentar_(() => { avisos[1] = plano.cresceu ? estenderFiltro_(p, [agora(plano.ultima)]) : ''; });
+  tentar_(() => SpreadsheetApp.flush());
+  return {
+    ok: true, gravadas: novas.length + trocas.reduce((n, t) => n + t.depois.length, 0),
+    nao_conferidas: naoConferidas.map((d) => [agora(d[0]), d[1], d[2]]), aviso: avisos.filter((a) => a).join('; '),
+  };
+}
+
+/** As linhas das trocas têm que estar como o programa viu, e a primeira livre tem que ser a mesma. */
+function conferirRelogio_(p, foto, livre, trocas) {
+  const topo = p.aba.getRange(1, 1, 1, LARGURA_DO_RELOGIO).getFormulas()[0];
+  if (topo.some((f) => f) || (foto.formulas[0] || []).some((f) => ENCHE_A_COLUNA.test(f))) {
+    throw recusa_('formula', 'a aba "' + ABA_RELOGIO + '" vem de uma fórmula: o script não escreve nela');
+  }
+  const antes = [].concat(...trocas.map((t) => t.antes));
+  const mudaram = [].concat(...antes.map((linha) => {
+    const agora = foto.linhas[linha[0] - 2];
+    if (!agora) return [[linha[0], 1, '']];              // a aba ficou menor
+    return agora.map((v, j) => [linha[0], j + 1, v]).filter((d, j) => d[2] !== linha[j + 1]);
+  }));
+  if (mudaram.length) {
+    const onde = endereco_({ linha: mudaram[0][0], coluna: mudaram[0][1] });
+    throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" mudou depois da leitura (célula ' + onde + ')', mudaram);
+  }
+  if (livre_(foto) !== livre) {
+    throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" mudou depois da leitura: a primeira linha livre agora é a '
+      + livre_(foto));
+  }
+  const comFormula = antes.find((linha) => foto.formulas[linha[0] - 2].some((f) => f));
+  if (comFormula) {
+    throw recusa_('formula', 'a linha ' + comFormula[0] + ' da aba "' + ABA_RELOGIO + '" tem uma fórmula nas 12 primeiras '
+      + 'colunas: o script não escreve nela');
+  }
+}
+
+/**
+ * O que gravar em cada linha, com os números já contando as que entram: "escritas" ({linha, valores, formatos, antes: a
+ * linha na foto}), "entram" ([linha, quantas entram embaixo dela], de baixo para cima), "faltam" (em branco no fim) e
+ * "sobras" (as que ficam em branco e saem).
+ */
+function planejar_(p, foto, livre, novas, trocas) {
+  const anotadas = anotadas_(p, foto, trocas);
+  const entram = new Map();
+  const escritas = [];
+  const vazia = COLUNAS_DO_RELOGIO.map(() => '');
+  for (const troca of trocas) {
+    const antes = troca.antes.slice().sort((a, b) => a[0] - b[0]);
+    const pares = casar_(antes, troca.depois, anotadas);
+    let embaixo = antes[antes.length - 1][0];
+    const juntas = juntas_(antes);
+    troca.depois.forEach((valores, j) => {
+      const velha = antes[pares[j]];
+      if (velha) {
+        if (juntas) embaixo = velha[0];
+        if (!iguais_(velha.slice(1), valores)) escritas.push({ de: velha[0], valores: valores });
+        return;
+      }
+      entram.set(embaixo, (entram.get(embaixo) || 0) + 1);
+      escritas.push({ de: embaixo, embaixo: entram.get(embaixo), valores: valores });
+    });
+    antes.filter((_, i) => !pares.includes(i)).forEach((l) => escritas.push({ de: l[0], valores: vazia, sobra: true }));
+  }
+  novas.forEach((valores, i) => escritas.push({ de: livre + i, valores: valores }));
+  const total = [...entram.values()].reduce((a, b) => a + b, 0);
+  const maximo = p.aba.getMaxRows();
+  for (const e of escritas) {
+    e.linha = e.de + (e.embaixo || 0);
+    entram.forEach((quantas, linha) => { if (linha < e.de) e.linha += quantas; });
+    if (!e.embaixo && e.de <= maximo) {
+      const i = e.de - 2;
+      e.antes = { crus: foto.crus[i], formatos: foto.formatos[i], rico: foto.ricos[i], linha: foto.linhas[i] };
+    }
+    const formatos = foto.formatos[Math.min(e.de, maximo) - 2] || COLUNAS_DO_RELOGIO.map((c) => c.formato);
+    e.formatos = COLUNAS_DO_RELOGIO.map((c, j) => (c.serve && c.serve.test(formatos[j]) ? formatos[j] : c.formato));
+  }
+  return {
+    escritas: escritas, entram: [...entram].sort((a, b) => b[0] - a[0]), maximo: maximo,
+    faltam: Math.max(0, livre - 1 + novas.length - maximo), sobras: escritas.filter((e) => e.sobra).map((e) => e.linha),
+    ultima: livre - 1 + total + novas.length, cresceu: total + novas.length > 0,
+  };
+}
+
+function juntas_(antes) {
+  return antes[antes.length - 1][0] - antes[0][0] === antes.length - 1;
+}
+
+/** As linhas com alguma coisa do analista à direita (só quando alguma troca deixa linha sobrando). */
+function anotadas_(p, foto, trocas) {
+  const aMais = p.aba.getLastColumn() - LARGURA_DO_RELOGIO;
+  if (aMais < 1 || trocas.every((t) => t.antes.length <= t.depois.length)) return new Set();
+  const direita = p.aba.getRange(2, LARGURA_DO_RELOGIO + 1, foto.linhas.length, aMais).getValues();
+  return new Set(direita.map((linha, i) => (linha.some(escrita_) ? i + 2 : 0)).filter((n) => n));
+}
+
+/** Célula com alguma coisa (a caixinha desmarcada não conta). */
+function escrita_(valor) {
+  return valor !== '' && valor !== false;
+}
+
+/**
+ * Para cada linha de "depois", qual de "antes" vira ela (-1: entra uma nova). A kill que continua fica na linha dela: o que
+ * o analista escreveu ao lado é dela. Só sobra linha se são menos, e só entra se são mais. Com as linhas juntas, a ordem
+ * é a do round; espalhadas (ele ordenou a aba por outra coluna), vale só a parecença.
+ */
+function casar_(antes, depois, anotadas) {
+  const [n, m] = [antes.length, depois.length];
+  const mesmas = (i, j, colunas) => colunas.every((c) => antes[i][c + 1] === depois[j][c]);
+  const nota = (i, j) => (iguais_(antes[i].slice(1), depois[j]) ? 8
+    : mesmas(i, j, [COL_JOGADOR, COL_EVENTO, COL_RELOGIO, COL_POS]) ? 6 : mesmas(i, j, [COL_JOGADOR, COL_EVENTO]) ? 4 : 0)
+    + (anotadas.has(antes[i][0]) ? 1 : 0);
+  const pares = depois.map(() => -1);
+  if (!juntas_(antes)) {
+    const todos = [].concat(...antes.map((_, i) => depois.map((__, j) => [nota(i, j), i, j])));
+    for (const [, i, j] of todos.sort((a, b) => b[0] - a[0] || a[1] - b[1] || a[2] - b[2])) {
+      if (pares[j] < 0 && !pares.includes(i)) pares[j] = i;
+    }
+    return pares;
+  }
+  // somas[i][j]: a melhor soma das notas da linha i e da j em diante. A 1ª de "depois" sempre fica numa linha que já existe
+  // (a que entra vai embaixo de uma do round, nunca embaixo do título).
+  const somas = Array.from({ length: n + 1 }, () => Array(m + 1).fill(-Infinity));
+  const opcoes = (i, j) => [[i < n && j < m ? nota(i, j) + somas[i + 1][j + 1] : -Infinity, 1, 1],
+    [n > m && i < n ? somas[i + 1][j] : -Infinity, 1, 0], [m > n && j > 0 && j < m ? somas[i][j + 1] : -Infinity, 0, 1]];
+  const melhor = (i, j) => opcoes(i, j).reduce((a, b) => (b[0] > a[0] ? b : a));
+  somas[n][m] = 0;
+  for (let i = n; i >= 0; i--) for (let j = m; j >= 0; j--) if (i < n || j < m) somas[i][j] = melhor(i, j)[0];
+  for (let i = 0, j = 0; i < n || j < m;) {
+    const [, di, dj] = melhor(i, j);
+    if (di && dj) pares[j] = i;
+    i += di;
+    j += dj;
+  }
+  return pares;
+}
+
+/** As linhas em branco que faltam: primeiro as do fim da aba, depois as do meio, de baixo para cima. */
+function abrirLinhas_(p, plano, abertas) {
+  if (plano.faltam) p.aba.insertRowsAfter(plano.maximo, plano.faltam + LINHAS_DE_FOLGA);
+  for (const [linha, quantas] of plano.entram) {
+    const havia = p.aba.getMaxRows();
+    try {
+      p.aba.insertRowsAfter(linha, quantas);
+      SpreadsheetApp.flush();
+    } finally {                        // (o Google pode ter posto as linhas e falhado só na resposta)
+      tentar_(() => { if (p.aba.getMaxRows() > havia) abertas.push({ linha: linha, quantas: quantas }); });
+    }
+  }
+}
+
+/** Tira de novo as linhas em branco que entraram, de baixo para cima (a que alguém já usou fica). */
+function fecharLinhas_(p, abertas) {
+  tentar_(() => SpreadsheetApp.flush());
+  const linhas = [].concat(...abertas.map(({ linha, quantas }) => {
+    const acima = abertas.filter((a) => a.linha < linha).reduce((n, a) => n + a.quantas, 0);
+    return Array.from({ length: quantas }, (_, i) => linha + acima + i + 1);
+  }));
+  return linhas.sort((a, b) => b - a).filter((linha) => apagarVazia_(p, linha) !== '').length;
+}
+
+function soBrancas_(quantas) {
+  return quantas ? ' (só ficou linha em branco no meio: ' + quantas + ')' : '';
+}
+
+/** A última leitura antes de gravar: a aba inteira tem que ser a da foto, com as linhas que entraram em branco. */
+function mesmaAba_(p, foto, plano) {
+  const esperados = foto.crus.map((linha) => linha.map(cru_));
+  const vazia = COLUNAS_DO_RELOGIO.map(() => cru_(''));
+  for (const [linha, quantas] of plano.entram) esperados.splice(linha - 1, 0, ...Array(quantas).fill(vazia));
+  SpreadsheetApp.flush();              // (a leitura de baixo não pode vir da memória do script)
+  const agora = p.aba.getRange(2, 1, p.aba.getMaxRows() - 1, LARGURA_DO_RELOGIO).getValues();
+  const mudou = agora.findIndex((linha, i) => !iguais_(linha.map(cru_), esperados[i] || vazia));
+  if (mudou >= 0 || agora.length < esperados.length) {
+    throw recusa_('mudou', 'alguém mexeu na aba "' + ABA_RELOGIO + '" depois da leitura'
+      + (mudou < 0 ? '' : ' (perto da linha ' + (mudou + 2) + ')'));
+  }
+}
+
+function cru_(valor) {
+  return ehData_(valor) ? 'data ' + valor.getTime() : typeof valor + ' ' + valor;
+}
+
+/** O valor do pedido como vai para a célula: a data e o relógio são números; o texto fica texto pelo formato "@". */
+function paraACelula_(valor, j) {
+  if (valor === '') return '';
+  if (COLUNAS_DO_RELOGIO[j].titulo === 'Data') return serial_(valor);
+  if ((j !== COL_RELOGIO && j !== COL_POS) || valor === '?') return valor;
+  const [m, s] = valor.split(':').map(Number);
+  return (m * 60 + s) / 86400;
+}
+
+/** Grava as 12 colunas das linhas, em pedaços de linhas seguidas. O formato vai antes: é ele que segura o texto. */
+function escreverLinhas_(p, escritas) {
+  for (const grupo of linhasSeguidas_(escritas)) {
+    const [linha, quantas] = [grupo[0].linha, grupo.length];
+    if (grupo.some((e) => !e.antes || !iguais_(e.formatos, e.antes.formatos))) {
+      p.aba.getRange(linha, 1, quantas, LARGURA_DO_RELOGIO).setNumberFormats(grupo.map((e) => e.formatos));
+    }
+    p.aba.getRange(linha, 1, quantas, COL_LINK).setValues(grupo.map((e) => e.valores.slice(0, COL_LINK).map(paraACelula_)));
+    p.aba.getRange(linha, COL_LINK + 1, quantas, 1).setRichTextValues(grupo.map((e) => {
+      const texto = SpreadsheetApp.newRichTextValue().setText(e.valores[COL_LINK] ? 'Link' : '');
+      return [(e.valores[COL_LINK] ? texto.setLinkUrl(e.valores[COL_LINK]) : texto).build()];
+    }));
+  }
+  SpreadsheetApp.flush();
+}
+
+/** Lê de volta o que gravou. Um valor diferente é erro (e tudo volta); só o link que o Google reescreve é que não. */
+function conferirEscritas_(p, escritas) {
+  const diferentes = outrosValores_(p, escritas, (e) => e.valores);
+  const ruim = diferentes.find((d) => d[1] !== COL_LINK + 1);
+  if (ruim) throw new Error('a célula ' + endereco_({ linha: ruim[0], coluna: ruim[1] }) + ' ficou com outro valor');
+  return diferentes;
+}
+
+/** As células das linhas que agora não têm o valor esperado: [[linha, coluna, valor], ...]. Lê tudo de uma vez. */
+function outrosValores_(p, escritas, esperado) {
+  if (!escritas.length) return [];
+  const linhas = escritas.map((e) => e.linha);
+  const primeira = linhas.reduce((a, b) => Math.min(a, b));
+  const foto = fotografar_(p, primeira, linhas.reduce((a, b) => Math.max(a, b)) - primeira + 1);
+  return [].concat(...escritas.map((e) => foto.linhas[e.linha - primeira].map((v, j) => [e.linha, j + 1, v])
+    .filter((d, j) => d[2] !== esperado(e)[j])));
+}
+
+/**
+ * A gravação falhou no meio: cada linha volta a ter o que tinha (as que entraram ficam em branco e saem) e tudo é
+ * conferido. Devolve o erro a mostrar, com "desfeito" (false: sobrou célula com o valor novo, listada em "diferentes").
+ */
+function desfazerRelogio_(p, escritas, abertas, motivo) {
+  const falha = limpo_(motivo);
+  let sobraram = null;
+  for (const grupos of [linhasSeguidas_(escritas), escritas.map((e) => [e])]) {
+    tentar_(() => SpreadsheetApp.flush());               // o que ficou na fila da gravação que falhou
+    grupos.forEach((grupo) => tentar_(() => voltarLinhas_(p, grupo)));
+    try {
+      const vazia = COLUNAS_DO_RELOGIO.map(() => '');
+      sobraram = outrosValores_(p, escritas, (e) => (e.antes ? e.antes.linha : vazia));
+    } catch (erro) {
+      sobraram = null;
+    }
+    if (sobraram && !sobraram.length) {
+      const brancas = fecharLinhas_(p, abertas);
+      return recusa_('interno', 'a planilha recusou a gravação na aba "' + ABA_RELOGIO + '" e nada ficou gravado'
+        + soBrancas_(brancas) + ' (' + falha + ')', [], { desfeito: true });
+    }
+  }
+  return recusa_('interno', 'a planilha recusou a gravação no meio, na aba "' + ABA_RELOGIO + '", e não deu para desfazer '
+    + 'tudo: ' + (sobraram ? sobraram.length + ' célula(s) ficaram com outro valor' : 'confira as linhas do envio')
+    + ' (' + falha + ')', sobraram || [], { desfeito: false });
+}
+
+function voltarLinhas_(p, grupo) {
+  const [linha, quantas] = [grupo[0].linha, grupo.length];
+  p.aba.getRange(linha, 1, quantas, LARGURA_DO_RELOGIO)
+    .setNumberFormats(grupo.map((e) => (e.antes ? e.antes.formatos : e.formatos)));
+  p.aba.getRange(linha, 1, quantas, LARGURA_DO_RELOGIO).setValues(grupo.map((e) => COLUNAS_DO_RELOGIO.map(
+    (_, j) => (e.antes ? comoEstava_(p, e.antes, j) : ''))));
+  for (const e of grupo) {
+    if (e.antes && e.antes.rico && e.antes.rico.getText()) p.aba.getRange(e.linha, COL_LINK + 1).setRichTextValue(e.antes.rico);
+  }
+  SpreadsheetApp.flush();
+}
+
+/** O valor de antes, pronto para gravar de volta com o mesmo tipo. */
+function comoEstava_(p, antes, j) {
+  const cru = antes.crus[j];
+  if (typeof cru === 'string') return cru === '' || antes.formatos[j] === '@' ? cru : "'" + cru;       // texto continua texto
+  if ((j === COL_RELOGIO || j === COL_POS) && RELOGIO.test(antes.linha[j])) return paraACelula_(antes.linha[j], j);
+  return deVolta_(p, cru);
+}
+
+/** Tira as linhas que ficaram em branco, de baixo para cima. Devolve o aviso das que não saíram ("" se todas). */
+function tirarSobras_(p, sobras, tiradas) {
+  const ficaram = [];
+  for (const linha of sobras.slice().sort((a, b) => b - a)) {
+    const motivo = apagarVazia_(p, linha);
+    if (motivo) ficaram.push([linha, motivo]);
+    else tiradas.push(linha);
+  }
+  return ficaram.reverse().map(([linha, motivo]) => 'a linha ' + (linha - tiradas.filter((t) => t < linha).length)
+    + ' da aba "' + ABA_RELOGIO + '" ficou em branco: ' + motivo).join('; ');
+}
+
+/**
+ * O único lugar em que o script apaga uma linha: só se ela está em branco de ponta a ponta, lida na hora (a caixinha
+ * desmarcada não conta). Devolve por que não apagou ("" se apagou).
+ */
+function apagarVazia_(p, linha) {
+  let motivo = 'o Google não deixou apagar';
+  tentar_(() => {
+    const area = p.aba.getRange(linha, 1, 1, p.aba.getMaxColumns());
+    if ([].concat(area.getNotes()[0], area.getFormulas()[0], area.getValues()[0]).some(escrita_)) {
+      motivo = 'tem algo seu à direita dela (ou uma nota), e por isso não foi apagada';
+      return;
+    }
+    const havia = p.aba.getMaxRows();
+    tentar_(() => {
+      p.aba.deleteRow(linha);
+      SpreadsheetApp.flush();
+    });
+    if (p.aba.getMaxRows() < havia) motivo = '';
+  });
+  return motivo;
 }
 
 // ---------------------------------------------------------------- gravação

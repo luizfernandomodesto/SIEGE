@@ -1,13 +1,17 @@
 // Google de mentira para o teste de r6rounds/assets/oficial.gs (veja test_oficial_rede.py).
 //
 // Lê da entrada {"codigo", "planilha", "pedidos", "falhas"}, roda o script de verdade contra uma planilha
-// inventada e escreve {"respostas", "planilha", "tocadas", "chamadas", "ordem"}. Imita o que importa do Google:
+// inventada e escreve {"respostas", "planilha", "tocadas", "chamadas", "ordem", "apagadas", "abertas"}. Imita o que importa do Google:
 //  - a gravação fica numa fila e só vai para a planilha no flush (ou na leitura seguinte): é ali que um valor
 //    recusado pela validação vira exceção, com o que veio antes na fila já gravado;
 //  - o texto é entendido como se fosse digitado ("=..." vira fórmula, "12" vira número, "2026-07-01" vira data);
 //  - data é um número de série com formato de data; getValues devolve um Date na meia-noite do fuso da PLANILHA;
 //  - o texto com link (RichTextValue) perde o link quando alguém escreve por cima; a cópia de uma fórmula muda as linhas
-//    dela; o filtro não cresce sozinho quando o script escreve embaixo dele, e a linha que ele esconde não é copiada.
+//    dela; o filtro não cresce sozinho quando o script escreve embaixo dele, e a linha que ele esconde não é copiada;
+//  - na célula com formato de texto ("@") nada é entendido: o que se escreve fica como texto. "2:20" digitado em outra célula é
+//    2 h 20. A célula de hora ou de duração volta do getValues como um Date de 30/12/1899 no fuso da planilha;
+//  - a linha inserida herda o formato da de cima; inserir ou apagar no meio do filtro muda o tamanho dele, e inserir logo
+//    embaixo dele, não. A aba nova tem 1000 linhas e 26 colunas (ou "nova": {linhas, colunas} da planilha).
 'use strict';
 const vm = require('vm');
 
@@ -16,12 +20,21 @@ const planilha = entrada.planilha;     // {fuso, abas: [{nome, linhas: [[célula
 const falhas = entrada.falhas || {};
 const chamadas = {};
 const tocadas = [];
+const apagadas = [];                   // os valores de cada linha apagada
+const abertas = [];                    // o nome de cada aba pedida
 const ordem = [];
+const caida = () => {                  // {chamada, seguidas}: a planilha cai a partir da n-ésima chamada
+  const n = falhas.queda;
+  return !!n && ordem.length >= n.chamada && ordem.length < n.chamada + n.seguidas;
+};
 const contar = (nome) => {
   chamadas[nome] = (chamadas[nome] || 0) + 1;
   ordem.push(nome);
-  const n = falhas.queda;              // {chamada, seguidas}: o Google cai a partir da n-ésima chamada
-  if (n && ordem.length >= n.chamada && ordem.length < n.chamada + n.seguidas) throw new Error('Service error: Spreadsheets');
+  if (nome !== 'releaseLock' && caida()) throw new Error('Service error: Spreadsheets');       // (a trava é outro serviço)
+  const m = falhas.do_metodo;          // {nome, vez, seguidas}: só esse método cai, da vez-ésima vez em diante
+  if (m && m.nome === nome && chamadas[nome] >= m.vez && chamadas[nome] < m.vez + (m.seguidas || 1)) {
+    throw new Error('Service error: Spreadsheets');
+  }
   const e = falhas.edicao;             // {antes_da, l, c, v, aba}: outra pessoa digita antes da n-ésima chamada
   if (e && e.antes_da === ordem.length) planilha.abas[e.aba || 1].linhas[e.l - 1][e.c - 1].v = e.v;
 };
@@ -32,7 +45,7 @@ const celula = (c) => (c !== null && typeof c === 'object' ? c : { v: c === null
 for (const aba of planilha.abas) aba.linhas = aba.linhas.map((l) => l.map(celula));
 
 const EPOCA = Date.UTC(1899, 11, 30);
-const ehFormatoDeData = (n) => /[yd]/i.test(n || '');
+const ehFormatoDeData = (n) => /[ydhs]/i.test(n || '');       // (data, hora ou duração: "General", "0" e "@" não têm nenhuma)
 
 function partes(quando, fuso) {
   const f = new Intl.DateTimeFormat('en-CA', {
@@ -46,6 +59,7 @@ function formatar(quando, fuso, formato) {
   const p = partes(quando, fuso);
   const dia = `${p.year.padStart(4, '0')}-${p.month}-${p.day}`;
   if (formato === 'yyyy-MM-dd') return dia;
+  if (formato === 'HH:mm:ss') return `${p.hour}:${p.minute}:${p.second}`;
   if (formato === 'yyyy-MM-dd HH:mm:ss') return `${dia} ${p.hour}:${p.minute}:${p.second}`;
   throw new Error('formato não imitado: ' + formato);
 }
@@ -61,6 +75,29 @@ function instante(serie) {
   return t;
 }
 
+// O que a célula mostra (só os formatos que o teste usa)
+function mostrar(c) {
+  if (typeof c.v === 'boolean') return c.v ? 'TRUE' : 'FALSE';
+  if (typeof c.v !== 'number') return c.v;
+  const n = c.n || 'General';
+  if (!ehFormatoDeData(n)) return String(c.v);
+  const dois = (x) => String(x).padStart(2, '0');
+  const dia = new Date(EPOCA + Math.floor(c.v) * 86400000);
+  const s = Math.round(c.v * 86400);
+  const h = Math.floor(s / 3600);
+  const pronto = {
+    '[m]:ss': () => Math.floor(s / 60) + ':' + dois(s % 60), '[m]:ss.00': () => Math.floor(s / 60) + ':' + dois(s % 60) + '.00',
+    '[mm]:ss': () => dois(Math.floor(s / 60)) + ':' + dois(s % 60),
+    'h:mm': () => (h % 24) + ':' + dois(Math.floor(s / 60) % 60),
+    'h:mm:ss': () => (h % 24) + ':' + dois(Math.floor(s / 60) % 60) + ':' + dois(s % 60),
+    'mm/dd/yy': () => dois(dia.getUTCMonth() + 1) + '/' + dois(dia.getUTCDate()) + '/' + String(dia.getUTCFullYear()).slice(2),
+    'dd/mm/yyyy': () => dois(dia.getUTCDate()) + '/' + dois(dia.getUTCMonth() + 1) + '/' + dia.getUTCFullYear(),
+    'yyyy-mm-dd': () => dia.toISOString().slice(0, 10),
+  }[n.toLowerCase()];
+  if (!pronto) throw new Error('formato não imitado: ' + n);
+  return pronto();
+}
+
 const fila = [];
 let gravacoes = 0;
 
@@ -74,7 +111,7 @@ function digitar(alvo, valor) {
   delete alvo.f;
   delete alvo.link;
   delete alvo.estilo;
-  if (typeof valor !== 'string') { alvo.v = valor; return; }
+  if (typeof valor !== 'string' || alvo.n === '@') { alvo.v = valor; return; }
   if (valor.startsWith('=')) { alvo.f = valor; alvo.v = '#FORMULA'; return; }
   if (valor.startsWith("'")) { alvo.v = valor.slice(1); return; }
   if (/^(true|false)$/i.test(valor)) { alvo.v = /^true$/i.test(valor); return; }
@@ -83,6 +120,12 @@ function digitar(alvo, valor) {
   if (iso) {
     alvo.v = (Date.UTC(+iso[1], iso[2] - 1, +iso[3]) - EPOCA) / 86400000;
     alvo.n = 'yyyy-mm-dd';
+    return;
+  }
+  const hora = /^(\d{1,3}):(\d\d)(?::(\d\d))?$/.exec(valor);        // "2:20" são duas horas e vinte
+  if (hora) {
+    alvo.v = (hora[1] * 3600 + hora[2] * 60 + Number(hora[3] || 0)) / 86400;
+    if (!ehFormatoDeData(alvo.n)) alvo.n = hora[3] ? 'h:mm:ss' : 'h:mm';
     return;
   }
   alvo.v = valor;
@@ -98,6 +141,10 @@ function recusa(alvo, valor) {
 
 function flush() {
   contar('flush');
+  esvaziar();
+}
+
+function esvaziar() {
   while (fila.length) {
     const passo = fila.shift();
     const onde = endereco(passo.l, passo.c);
@@ -135,7 +182,7 @@ const novoRico = () => ({
   setText(texto) { this.texto = texto; return this; },
   setLinkUrl(url) { this.url = url; this.estilo = 'azul do Google'; return this; },
   setTextStyle(estilo) { this.estilo = estilo; return this; },
-  build() { return new Rico(this.texto, [[this.texto, this.url]], this.estilo); },
+  build() { return new Rico(this.texto, [[this.texto, this.url || null]], this.estilo); },
 });
 
 /** Copiar uma fórmula N linhas para baixo muda as linhas sem "$" dela. */
@@ -172,13 +219,27 @@ class Intervalo {
   getRichTextValue() { return this.getRichTextValues()[0][0]; }
   setRichTextValue(rico) {
     contar('setRichTextValue');
-    if (!(rico instanceof Rico)) throw new Error('The parameters (null) do not match the method signature.');
-    fila.push({ aba: this.aba, l: this.l, c: this.c, falha: falhas.link, fazer: (alvo) => {
+    return this.porRicos([[rico]]);
+  }
+  setRichTextValues(ricos) {
+    contar('setRichTextValues');
+    if (ricos.length !== this.nl || ricos.some((l) => l.length !== this.nc)) {
+      throw new Error('The number of rows or columns in the data does not match the range.');
+    }
+    return this.porRicos(ricos);
+  }
+  porRicos(ricos) {
+    if (ricos.some((l) => l.some((r) => !(r instanceof Rico)))) {
+      throw new Error('The parameters (null) do not match the method signature.');
+    }
+    this.mapa((_, l, c) => fila.push({ aba: this.aba, l, c, falha: falhas.link, fazer: (alvo) => {
+      const rico = ricos[l - this.l][c - this.c];
       delete alvo.f;
       alvo.v = rico.texto;
       alvo.estilo = rico.estilo;
       alvo.link = rico.partes.length === 1 ? rico.partes[0][1] || undefined : rico.partes;
-    } });
+      if (falhas.troca_link && alvo.link) alvo.link += falhas.troca_link;
+    } }));
     return this;
   }
   copyTo(para, tipo, transposto) {
@@ -230,6 +291,21 @@ class Intervalo {
     contar('getValues'); flush();
     return this.mapa((c) => (typeof c.v === 'number' && ehFormatoDeData(c.n) ? novaData(instante(c.v)) : c.v));
   }
+  getDisplayValues() { contar('getDisplayValues'); flush(); return this.mapa(mostrar); }
+  getNotes() { contar('getNotes'); flush(); return this.mapa((c) => c.nota || ''); }
+  setFontWeight(peso) {
+    contar('setFontWeight');
+    this.mapa((_, l, c) => fila.push({ aba: this.aba, l, c, fazer: (alvo) => { alvo.peso = peso; } }));
+    return this;
+  }
+  setNumberFormats(formatos) {
+    contar('setNumberFormats');
+    if (formatos.length !== this.nl || formatos.some((l) => l.length !== this.nc)) {
+      throw new Error('The number of rows or columns in the data does not match the range.');
+    }
+    this.mapa((_, l, c) => fila.push({ aba: this.aba, l, c, formato: formatos[l - this.l][c - this.c] }));
+    return this;
+  }
   getFormulas() {
     contar('getFormulas'); flush();
     return this.mapa((c) => c.f || '');
@@ -267,7 +343,36 @@ class Intervalo {
 
 const escondida = (aba, l) => !!aba.filtro && (aba.escondidas || []).includes(l);
 
+/** Depois da linha dada entram (n > 0) ou saem (n < 0, a partir da seguinte) linhas: o que é preso ao número da linha anda. */
+function andar(aba, depois, n) {
+  const novo = (l) => (l <= depois ? l : n < 0 && l <= depois - n ? 0 : l + n);
+  if (aba.escondidas) aba.escondidas = aba.escondidas.map(novo).filter((l) => l);
+  if (aba.alturas) {
+    aba.alturas = Object.fromEntries(Object.entries(aba.alturas).map(([l, a]) => [novo(Number(l)), a]).filter(([l]) => l));
+  }
+  const f = aba.filtro;
+  if (!f) return;
+  const ate = f.l + f.nl - 1;
+  if (depois < f.l) f.l += n;                             // (o teste nunca apaga o título)
+  else if (depois < ate) f.nl += n > 0 ? n : -Math.min(-n, ate - depois);
+}
+
+function apagarLinhas(aba, l, n) {
+  esvaziar();
+  if (!(l >= 1 && n >= 1) || l + n - 1 > aba.linhas.length) throw new Error('Those rows are out of bounds.');
+  if (n >= aba.linhas.length - (aba.congeladas || 0)) {
+    throw new Error('Sorry, it is not possible to delete all non-frozen rows.');
+  }
+  if (aba.linhas.slice(l - 1, l - 1 + n).some((linha) => linha.some((c) => c.protegida))) {
+    throw new Error('You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove '
+      + 'protection if you need to edit.');
+  }
+  apagadas.push(...aba.linhas.splice(l - 1, n).map((linha) => linha.map((c) => c.v)));
+  andar(aba, l - 1, -n);
+}
+
 const abaFalsa = (aba) => ({
+  aba,
   getName: () => aba.nome,
   getMaxRows: () => aba.linhas.length,
   getMaxColumns: () => aba.linhas[0].length,
@@ -287,8 +392,18 @@ const abaFalsa = (aba) => ({
   },
   insertRowsAfter: (depois, n) => {
     contar('insertRowsAfter');
-    aba.linhas.splice(depois, 0, ...Array.from({ length: n }, () => aba.linhas[0].map(() => ({ v: '' }))));
+    esvaziar();
+    if (!(depois >= 1 && n >= 1) || depois > aba.linhas.length) throw new Error('Those rows are out of bounds.');
+    aba.linhas.splice(depois, 0, ...Array.from({ length: n }, () => aba.linhas[depois - 1].map((c) => {
+      const nova = { v: '' };
+      for (const nome of ['n', 'cor', 'peso']) if (c[nome] !== undefined) nova[nome] = c[nome];
+      return nova;
+    })));
+    andar(aba, depois, n);
   },
+  deleteRow: (l) => { contar('deleteRow'); apagarLinhas(aba, l, 1); },
+  setFrozenRows: (n) => { contar('setFrozenRows'); aba.congeladas = n; },
+  setColumnWidth: (c, largura) => { contar('setColumnWidth'); aba.larguras = { ...aba.larguras, [c]: largura }; },
 });
 
 const contexto = vm.createContext({
@@ -297,8 +412,31 @@ const contexto = vm.createContext({
       contar('openById');
       if (falhas.abrir) throw new Error(falhas.abrir.replace('{id}', id));
       return {
-        getSheetByName: (nome) => { const a = planilha.abas.find((x) => x.nome === nome); return a ? abaFalsa(a) : null; },
+        getSheetByName: (nome) => {
+          abertas.push(nome);
+          const a = planilha.abas.find((x) => x.nome === nome);
+          return a ? abaFalsa(a) : null;
+        },
         getSheets: () => planilha.abas.map(abaFalsa),
+        getNumSheets: () => planilha.abas.length,
+        insertSheet: (nome, lugar) => {
+          contar('insertSheet');
+          esvaziar();
+          if (planilha.abas.some((x) => x.nome.toLowerCase() === nome.toLowerCase())) {
+            throw new Error('A sheet with the name "' + nome + '" already exists. Please enter another name.');
+          }
+          const { linhas, colunas } = planilha.nova || { linhas: 1000, colunas: 26 };
+          const a = { nome, linhas: Array.from({ length: linhas }, () => Array.from({ length: colunas }, () => ({ v: '' }))) };
+          planilha.abas.splice(lugar === undefined ? 1 : lugar, 0, a);      // (sem o lugar, entra depois da aba ativa)
+          return abaFalsa(a);
+        },
+        deleteSheet: (folha) => {
+          contar('deleteSheet');
+          esvaziar();
+          const i = planilha.abas.indexOf(folha.aba);
+          if (i < 0) throw new Error('The sheet does not exist.');
+          planilha.abas.splice(i, 1);
+        },
         getSpreadsheetTimeZone: () => planilha.fuso,
       };
     },
@@ -311,7 +449,11 @@ const contexto = vm.createContext({
   LockService: {
     getScriptLock: () => ({
       tryLock: () => { contar('tryLock'); return !falhas.ocupado; },
-      releaseLock: () => { contar('releaseLock'); if (fila.length) throw new Error('soltou a trava sem flush'); },
+      releaseLock: () => {
+        contar('releaseLock');
+        if (caida()) fila.length = 0;                       // a planilha não voltou: o que estava na fila se perdeu
+        if (fila.length) throw new Error('soltou a trava sem flush');
+      },
     }),
     getDocumentLock: () => null,       // num projeto solto é sempre null
   },
@@ -329,5 +471,5 @@ const respostas = entrada.pedidos.map((corpo) => {
     : contexto.doPost(corpo === null ? undefined : { postData: { contents: corpo, type: 'application/json' } });
   return { tipo: r.tipo, texto: r.texto };
 });
-flush();
-process.stdout.write(JSON.stringify({ respostas, planilha, tocadas, chamadas, ordem }));
+esvaziar();
+process.stdout.write(JSON.stringify({ respostas, planilha, tocadas, chamadas, ordem, apagadas, abertas }));
