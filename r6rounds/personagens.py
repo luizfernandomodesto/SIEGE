@@ -34,10 +34,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .bombsite import MIN_BOTTOM, RANDOM, last_shown
-from .cause import DEF, for_decision
+from .bombsite import MIN_BOTTOM, MIN_TILE_W, RANDOM, last_shown
+from .cause import ATK, DEF, for_decision
 from .donocard import NAMES as PLAYERS
 from .donocard import _plate_top, plate_row
+from .na_acao import SIDES, ActionWatcher
+from .na_acao import choices as from_bar
+from .reveal import ATK as ATK_OPS
 from .reveal import DEF as DEF_OPS
 from .reveal import DIGIT_LETTERS, _plain
 from .reveal import NAMES as OPS
@@ -48,7 +51,10 @@ CARDS = 5
 
 # sigla -> o nome como a tela escreve ("Noor" não estava nas revelações dos bans)
 NAMES = {code: names[0] for code, names in OPS[DEF_OPS].items()} | {"NOO": "NOOR"}
-SHOWN = {"JAG": "Jäger", "TUB": "Tubarão", "SKO": "Skopós"}        # com acento, como no jogo
+SENS = "SENS"                   # nos bans o Sens (ataque) e a Sentry (defesa) têm a mesma sigla, SEN
+ATK_NAMES = {SENS if code == "SEN" else code: names[0] for code, names in OPS[ATK_OPS].items()}
+SHOWN = {"JAG": "Jäger", "TUB": "Tubarão", "SKO": "Skopós", "CAP": "Capitão", "NOK": "Nøkk", "IQ": "IQ",
+         "SNA": "Solid Snake"}                                     # como no jogo
 
 # --- Recortes (em frações do passo entre os cards; ``STEP_PX`` px por passo) ------------------------------------------
 STEP_PX = 240.0
@@ -67,6 +73,8 @@ EMPTY_STD = 12.0                            # o lugar do nome sem letras (o joga
 FINALISTS = 12                              # moldes comparados no tamanho inteiro (``_best``)
 SAME = 2.0                                  # diferença média (níveis de cinza) até isso: o mesmo recorte
 GAP_S = 1.6                                 # quadros a até isso um do outro: a mesma corrida
+NICK_READS = 6                              # ataque: quadros em que os nicks de uma tela são lidos em cada escolha...
+NICK_EVERY_S = 1.0                          # ... a até um por segundo
 UNREAD = "?"                                # a sigla gravada quando o card tem um nome que não deu para ler
 
 # --- Decisão ---------------------------------------------------------------------------------------------------------
@@ -80,7 +88,7 @@ SAME_PERSON = 0.82                          # a nota média do nick do jogador n
 
 def name_of(code: str) -> str:
     """O nome do personagem como no jogo: "MIR" -> "Mira"."""
-    return SHOWN.get(code) or NAMES.get(code, code).capitalize()
+    return SHOWN.get(code) or (NAMES.get(code) or ATK_NAMES.get(code, code)).capitalize()
 
 
 @lru_cache(maxsize=1)
@@ -194,9 +202,12 @@ class PickWatcher:
     nome, que não deu para ler: um operador novo no jogo, por exemplo), nota do nome
     (centésimos), notas do nick (centésimos, na ordem de ``PLAYERS``, e a do "YOU")]."""
 
-    def __init__(self, reader=None):
+    def __init__(self, reader=None, spans=()):
         self.reader = reader
         self.runs: list[list] = []
+        self.spans = sorted(spans)                         # os segundos da escolha de cada round (``donocard.select_spans``)
+        self.places: dict[tuple[int, int], list] = {}      # (escolha, tela) -> [1ª hora, última hora, quadros, soma das notas]
+        self.action = ActionWatcher()                      # os ícones da barra de cima na fase de ação (``na_acao``)
         self._open: dict[tuple[int, int], tuple] = {}      # (tela, lugar) -> (corrida, recorte do nome, recorte do nick)
         self.frames = 0
         self.names = 0
@@ -216,6 +227,35 @@ class PickWatcher:
                 if shown:
                     self._card(round(float(t), 2), tile, int(index), k, x, step, top)
         except Exception as exc:      # noqa: BLE001 (o personagem é só mais uma coluna: o kill feed segue)
+            self.errors += 1
+            self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self.seconds += time.perf_counter() - t0
+
+    def nicks(self, t: float, tile: np.ndarray, index: int) -> None:
+        """A escolha sem a faixa da bomb (o ataque): só QUEM está em cada lugar. O personagem dela não é lido: o atacante ainda
+        pode trocar na dronagem (regra do analista), e o que vale são os ícones da fase de ação."""
+        span = next((i for i, (lo, hi) in enumerate(self.spans) if lo <= t <= hi), None)
+        if span is None or tile.shape[1] < MIN_TILE_W:
+            return
+        seen = self.places.get((span, index))
+        if seen is not None and (seen[2] >= NICK_READS or t - seen[1] < NICK_EVERY_S - 1e-3):
+            return
+        t0 = time.perf_counter()
+        try:
+            found = cards(tile)
+            if found is None:
+                return
+            places, step, top = found
+            notes = np.zeros((CARDS, len(PLAYERS) + 1))
+            for k, (x, shown) in enumerate(places):
+                if shown:
+                    notes[k] = nick_notes(_gray(_cut(tile, x, top, step, NICK_BOX, 2 * STEP_PX / step)))
+            if seen is None:
+                seen = self.places[(span, index)] = [float(t), float(t), 0, np.zeros_like(notes)]
+            seen[1], seen[2] = float(t), seen[2] + 1
+            seen[3] += notes
+        except Exception as exc:      # noqa: BLE001
             self.errors += 1
             self.error = f"{type(exc).__name__}: {exc}"
         finally:
@@ -247,7 +287,11 @@ class PickWatcher:
         """As corridas com as notas em centésimos, as do nick na média dos quadros."""
         return {"jogadores": list(PLAYERS),
                 "corridas": [[*run[:7], int(round(100 * run[7])), [int(round(100 * v / run[4])) for v in run[8]]]
-                             for run in self.runs]}
+                             for run in self.runs],
+                # [tela, 1ª hora, última hora, quadros, as notas do nick de cada um dos 5 lugares], na escolha do ataque
+                "lugares": [[index, round(t0, 2), round(t1, 2), n, np.round(100 * total / n).astype(int).tolist()]
+                            for (_, index), (t0, t1, n, total) in self.places.items()],
+                "acao": self.action.to_list()}
 
 
 def _alike(a: np.ndarray, b: np.ndarray | None) -> bool:
@@ -344,52 +388,142 @@ def _last_pick(runs: list[list]) -> str:
 
 
 def decide(maps, data: dict | None) -> None:
-    """Põe em cada round de defesa os personagens (``ev.picks``, {"Atom": "MIR", ...}), pelas leituras de
-    ``PickWatcher.to_dict``, nas janelas da passada do kill feed (como ``bombsite.decide``). Nenhuma outra decisão os usa."""
-    runs = _saved(data)
-    if not runs:
+    """Põe em cada round os personagens (``ev.picks``, {"Atom": "MIR", ...}), pelas leituras de ``PickWatcher.to_dict``, nas
+    janelas da passada do kill feed (como ``bombsite.decide``). Nenhuma outra decisão os usa."""
+    if not _valid(data):
         return
     from .killfeed import _windows
 
-    for ev, lo, hi, _ in _windows(maps):
-        ev.picks = _between(runs, lo, hi, ev)
-
-
-def _saved(data: dict | None) -> list[list]:
-    """As corridas gravadas; nenhuma se são de outro time de jogadores ou de um formato que não é este."""
-    if not data or data.get("jogadores") != list(PLAYERS):
-        return []
-    runs = data.get("corridas") or []
-    return runs if all(len(run) == 9 and 0 <= run[1] < CARDS and len(run[8]) == len(PLAYERS) + 1 for run in runs) else []
-
-
-def _between(runs: list[list], lo: float, hi: float, ev) -> dict[str, str]:
-    if for_decision(ev)[1] not in (DEF, None):
-        return {}
-    return choices([run for run in runs if lo <= run[2] < hi])
+    windows = [(ev, lo, hi) for ev, lo, hi, _ in _windows(maps)]
+    for match in maps:
+        mine = [w for w in windows if any(w[0] is ev for ev in match.rounds)]
+        known = _known_orders(data, [w[1:] for w in mine])
+        for ev, lo, hi in mine:
+            ev.picks = _between(data, lo, hi, ev, known)
 
 
 def decide_redone(maps, data: dict | None) -> None:
     """O round com os kills do refeito no remake: os personagens também são os do refeito (``bombsite.decide_redone``)."""
-    runs = _saved(data)
-    if not runs:
+    if not _valid(data):
         return
     from .killfeed import END_PAD_S, _redone_rounds, redone_start
 
     for n, i, k in _redone_rounds(maps):
         ev, new = maps[n].rounds[i], maps[n].discarded[k]
         if getattr(ev.kills, "redone", None) == new.t_start:
-            ev.picks = _between(runs, redone_start(maps[n], ev, new), new.t_start + END_PAD_S, ev)
+            span = redone_start(maps[n], ev, new), new.t_start + END_PAD_S
+            ev.picks = _between(data, *span, ev, _known_orders(data, [span]))
+
+
+def _valid(data: dict | None) -> bool:
+    """As leituras são deste time de jogadores e deste formato."""
+    notes = len(PLAYERS) + 1
+    return (bool(data) and data.get("jogadores") == list(PLAYERS)
+            and all(len(run) == 9 and 0 <= run[1] < CARDS and len(run[8]) == notes for run in data.get("corridas") or [])
+            and all(len(row) == 5 and len(row[4]) == CARDS and all(len(k) == notes for k in row[4])
+                    for row in data.get("lugares") or [])
+            and all(len(row) == 5 and all(len(row[4].get(side) or []) == CARDS and all(row[4][side]) for side in SIDES)
+                    for row in data.get("acao") or []))
+
+
+def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[dict[int, str]]]) -> dict[str, str]:
+    """Os personagens de um round. Na defesa valem os cards da escolha (com o nome por escrito); a barra de cima só completa
+    quem eles não deram. No ataque, só a barra de cima."""
+    side = for_decision(ev)[1]
+    cards_say = {} if side == ATK else choices([run for run in data.get("corridas") or [] if lo <= run[2] < hi])
+    if side is None and not cards_say:
+        return {}
+    bar = _by_bar(data, lo, hi, ATK if side == ATK else DEF, known)
+    if not cards_say or not bar:
+        return cards_say or bar
+    taken = {code for code in cards_say.values() if code != DOUBT}
+    return {who: cards_say[who] if cards_say.get(who, DOUBT) != DOUBT or bar.get(who, DOUBT) in (DOUBT, *taken) else bar[who]
+            for who in PLAYERS if who in cards_say or who in bar}
+
+
+# --- A barra de cima, na fase de ação (``na_acao``) ---
+
+START_S = 20.0                  # a janela de uma tela começa até isso depois da primeira: mais tarde, o dono dela pode já ter
+                                # morrido, e a tela que passa a assistir um colega mostra os ícones em outra ordem
+ROUND_GAP_S = 40.0              # janelas separadas por mais que isso são de rounds diferentes (o abandonado e o refeito)
+MIN_READS = 2                   # quadros lidos na janela para a tela contar
+SURE_ORDER = 4                  # lugares com o jogador lido para a ordem de uma tela valer
+
+
+def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[dict[int, str]]]) -> dict[str, str]:
+    """Jogador -> sigla, pelos ícones da barra no começo da fase de ação do round (a última, se houve mais de uma)."""
+    rounds: list[list[list]] = []
+    for row in sorted((r for r in data.get("acao") or [] if lo <= r[1] < hi and r[3] >= MIN_READS), key=lambda r: r[1]):
+        if rounds and row[1] - rounds[-1][-1][1] <= ROUND_GAP_S:
+            rounds[-1].append(row)
+        else:
+            rounds.append([row])
+    most = max((sum(r[3] for r in rows) for rows in rounds), default=0)
+    rows = next((rows for rows in reversed(rounds) if 2 * sum(r[3] for r in rows) >= most), [])
+    if not rows:
+        return {}
+    rows = [r for r in rows if r[1] - rows[0][1] <= START_S]
+    tiles, notes = [], {}
+    for sure in (True, False):          # sem nenhum nick lido neste round, vale a ordem da tela nos outros rounds do mapa
+        for row in rows:
+            people, nicks = _order_in(data, row[0], lo, hi) if sure else (_same_order(known.get(row[0], [])), {})
+            if people:
+                tiles.append((people, row[4][SIDES[side == DEF]]))
+            for who, value in nicks.items():
+                notes.setdefault(who, []).append(value)
+        if tiles:
+            break
+    return {who: DOUBT if notes.get(who) and np.mean(notes[who]) < 100 * SAME_PERSON else SENS if (side, code) == (ATK, "SEN") else code
+            for who, code in from_bar(tiles).items()}
+
+
+def _order_in(data: dict, tile: int, lo: float, hi: float) -> tuple[dict[int, str], dict[str, float]]:
+    """(lugar -> jogador, jogador -> nota do nick) da tela, pelos nicks lidos nela na escolha do round; vazios se faltam
+    nomes. Na escolha em que a ordem mudou (outra transmissão no lugar), vale a última."""
+    runs = [run for run in data.get("corridas") or [] if run[0] == tile and lo <= run[2] < hi]
+    for row in data.get("lugares") or []:
+        if row[0] == tile and lo <= row[1] < hi:
+            runs += [[tile, k, row[1], row[2], row[3], 0, "", 0, notes] for k, notes in enumerate(row[4]) if any(notes)]
+    if not runs:
+        return {}, {}
+    people, runs = _orders(runs)[-1]
+    if len(people) < SURE_ORDER:
+        return {}, {}
+    nicks = {}
+    for k, who in people.items():
+        mine = [(run[8][PLAYERS.index(who)], run[4]) for run in runs if run[1] == k and run[8][-1] < 100 * YOU_MIN]
+        if mine:
+            nicks[who] = sum(v * n for v, n in mine) / sum(n for _, n in mine)
+    return people, nicks
+
+
+def _known_orders(data: dict, windows: list[tuple[float, float]]) -> dict[int, list[dict[int, str]]]:
+    """Tela -> a ordem dos jogadores nela em cada round do mapa em que os nicks foram lidos."""
+    tiles = {row[0] for key in ("corridas", "lugares", "acao") for row in data.get(key) or []}
+    return {tile: [people for lo, hi in windows for people in [_order_in(data, tile, lo, hi)[0]] if people] for tile in tiles}
+
+
+def _same_order(orders: list[dict[int, str]]) -> dict[int, str]:
+    """A ordem da tela no mapa, se todos os rounds lidos concordam (ela só muda se outra transmissão entra no lugar)."""
+    out: dict[int, str] = {}
+    for people in orders:
+        for k, who in people.items():
+            if out.setdefault(k, who) != who:
+                return {}
+    return out if len(set(out.values())) == len(out) else {}
 
 
 def summary(maps, watcher: PickWatcher | None = None) -> str:
     rounds = [ev for match in maps for ev in match.rounds
-              if not ev.placeholder and (ev.picks or for_decision(ev)[1] == DEF)]
+              if not ev.placeholder and (ev.picks or for_decision(ev)[1] is not None)]
     full = sum(len(ev.picks) == len(PLAYERS) and DOUBT not in ev.picks.values() for ev in rounds)
-    text = f"os 5 lidos em {full} de {len(rounds)} rounds de defesa"
+    text = f"os 5 lidos em {full} de {len(rounds)} rounds"
     doubts = sum(list(ev.picks.values()).count(DOUBT) for ev in rounds)
     text += f", {doubts} em dúvida (?)" if doubts else ""
     if watcher is not None:
         text += f" ({watcher.frames} telas com os cards, {watcher.names} nomes lidos, {watcher.seconds:.0f} s"
         text += f"; {watcher.errors} erros: {watcher.error})" if watcher.errors else ")"
+        bar = watcher.action
+        text += f"; barra de cima: {bar.reads} leituras em {len(bar.windows)} começos de ação, {bar.seconds:.0f} s"
+        text += f" ({bar.errors} erros: {bar.error})" if bar.errors else ""
     return text

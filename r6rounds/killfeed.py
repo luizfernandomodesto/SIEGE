@@ -1439,7 +1439,8 @@ class KillFeedSearch:
         self.cards = cards
         # quem lê a bomb do round em todas as telas, a cheia também (``bombsite.BombWatcher``; None = ninguém)
         self.bombs = bombs
-        # ... e os personagens do nosso time, nos quadros em que ela mostra a faixa da bomb da defesa
+        # ... e os personagens do nosso time: na defesa, nos quadros em que ela mostra a faixa da bomb; no ataque, na barra
+        # de cima com a fase de ação já começada
         # (``personagens.PickWatcher``; None = ninguém)
         self.picks = picks
         # quem grava os momentos que importam (``caixapreta.Recorder``; None = ninguém): só olha, nada daqui usa o que
@@ -1587,15 +1588,17 @@ class KillFeedSearch:
         x, y, w, h = feed.rect
         tile = frame[y:y + h, x:x + w]
         self.objective.tile(feed.index, t, tile)
-        self.icons.look(t, tile, feed.index)
+        bar = self.icons.look(t, tile, feed.index)
+        if bar is not None and self.picks is not None:
+            self.picks.action.look(t, *bar, feed.index)
         if self.cards is not None:
             self.cards.look(t, tile, feed.index, self.frame_w)
         if self.grid_replay is not None and not self._full(feed.rect):
             self.grid_replay.look(t, tile, feed.index)
         if self.bombs is not None:
             choosing = self.bombs.look(t, tile, feed.index)
-            if choosing and self.picks is not None:
-                self.picks.look(t, tile, feed.index)
+            if self.picks is not None:
+                (self.picks.look if choosing else self.picks.nicks)(t, tile, feed.index)
         got = _roi(tile)
         if got is None:
             return

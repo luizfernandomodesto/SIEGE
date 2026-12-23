@@ -174,20 +174,21 @@ class IconWatcher:
         self.used: dict[int, tuple] = {}
         self.last_thumb: dict[int, float] = {}
 
-    def look(self, t: float, tile: np.ndarray, index: int) -> None:
+    def look(self, t: float, tile: np.ndarray, index: int) -> tuple[np.ndarray, tuple] | None:
+        """Lê os ícones da tela; devolve a região de cima e a geometria usada (None sem o placar ainda achado)."""
         if self.shape.get(index) != tile.shape[:2]:          # a tela mudou de tamanho: geometria nova
             self.shape[index] = tile.shape[:2]
             self.seen[index] = deque(maxlen=GEO_KEEP)
         top = region(tile)
         if top is None:
-            return
+            return None
         hsv = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
         found = score_pair(top, hsv)
         seen = self.seen[index]
         if found is not None:
             seen.append(found)
         if len(seen) < GEO_MIN:
-            return
+            return None
         geo = tuple(round(float(v), 1) for v in np.median(np.array(seen), axis=0))
         if self.used.get(index) != geo:
             self.used[index] = geo
@@ -195,11 +196,12 @@ class IconWatcher:
         boxes = slot_boxes(geo, top.shape[0])
         code = slot_code(hsv, boxes)
         if code is None:
-            return
+            return None
         self.rows.append([round(float(t), 2), index, int(found is not None), code])
         if found is not None and t - self.last_thumb.get(index, -1e9) >= THUMB_S:
             self.last_thumb[index] = t
             self.thumbs.append([round(float(t), 2), index, thumbs(top, boxes)])
+        return top, geo
 
     def to_dict(self) -> dict:
         return {"formato": 1, "quadros": self.rows, "geometria": self.geo, "miniaturas": self.thumbs}

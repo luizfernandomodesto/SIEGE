@@ -1,0 +1,211 @@
+"""O personagem de cada jogador nosso lido na barra de cima, na fase de ação (o ataque; na defesa, onde os cards falharam).
+
+Regra do analista (22/12): no ataque a tela grande da escolha tem o nome dos jogadores e o personagem por escrito, "MAS VOCÊ
+NUNCA DEVE CONFIAR NELA": durante a dronagem os atacantes ainda podem trocar. Os personagens travam a 3 segundos do fim da
+dronagem ("OPERATORS LOCKED"); dali em diante valem os cinco ícones da parte de cima, ao lado do placar. Então a tela grande
+só diz QUEM está em cada lugar (os nicks); QUAL personagem sai só destes ícones, com a fase de ação já começada.
+
+1. A fase (``clock``): o relógio entre os dois números do placar. "2:xx" só existe na fase de ação (a escolha e a dronagem
+   têm menos de um minuto): os 60 segundos em que o 1º algarismo é o 2 começam 1 segundo depois de a ação começar. Nos 24
+   rounds dos dois mapas de treino passados inteiros a janela saiu em 24, com 57 a 60 s, em 3 a 5 telas no mesmo segundo.
+   (Na dronagem a barra do ataque mostra a ARMA de cada um no lugar do personagem; ela volta ao personagem quando trava.)
+2. Os ícones (``notes``): cada um dos cinco vira um recorte de tamanho padrão, comparado com os moldes
+   (``assets/barra.npz``: o ícone oficial e a média dos recortes das lives de treino), na cor e com uma folga de posição.
+   ``ActionWatcher`` lê ``READS`` quadros por tela em cada janela e guarda a média da metade de maior nota.
+3. Quem está em cada lugar: a ordem dos ícones é a mesma dos cards da escolha naquela tela (o dono é o último), e não muda
+   durante o mapa. Vale a ordem lida nos nicks da escolha do próprio round; sem ela, a de outro round do mapa.
+4. A decisão (``choices``): as notas de todas as telas somadas por jogador, com cinco personagens diferentes.
+"""
+
+from __future__ import annotations
+
+import itertools
+import time
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .donocard import NAMES as PLAYERS
+from .icones import slot_boxes
+
+MOLDS_FILE = Path(__file__).resolve().parent / "assets" / "barra.npz"
+SIDES = ("atk", "def")
+
+# --- O relógio (em ``GAP_PX`` px entre os dois números do placar) ------------------------------------------------------
+GAP_PX = 200.0
+CLOCK = (100, 44)                       # largura e altura do recorte, no meio dos dois números
+DIGIT_AT = (0, 44, 0, 46)               # onde o 1º algarismo e os dois pontos são procurados (y0, y1, x0, x1)
+CLOCK_MIN, CLOCK_GAP = 0.75, 0.10       # nota do "2:" e a folga para "0:" e "1:"
+
+# --- Os ícones ---------------------------------------------------------------------------------------------------------
+ICON = (24, 18)                         # largura e altura do molde (3/4 de cima do ícone: embaixo é a faixa colorida)
+SHIFT = (4, 1)                          # folga de posição para cada lado (px do molde)
+READS = 14                              # quadros lidos por tela em cada janela...
+EVERY_S = 1.0                           # ... a até um por segundo
+WINDOW_S = 65.0                         # a janela do "2:xx" dura 60 s: depois disso é outro round
+CONFIRM_S = 3.0                         # o "2:xx" de um quadro só, sem outro até isso depois, foi um engano do relógio
+KEEP_OPS = 12                           # personagens gravados por ícone e lado (os de maior nota)
+# o defuser: a marca amarela (ou laranja, conforme as opções) tampa o canto de baixo do ícone de quem o carrega. A nota é a
+# média da conta inteira e da conta sem esse canto (com ele, o Zofia do Lair TL 11/3 round 5 empatava com o Montagne)
+MARK_HIDES = (11, 12)                   # as linhas a partir desta e as colunas a partir desta, no molde
+
+
+@lru_cache(maxsize=1)
+def molds() -> tuple[dict[str, np.ndarray], dict[str, tuple[list[str], np.ndarray, np.ndarray]]]:
+    """(algarismo -> molde do relógio, lado -> (sigla de cada molde, os moldes normalizados, e sem o canto do defuser))."""
+    with np.load(MOLDS_FILE) as z:
+        digits = {str(d): m.astype(np.float32) for d, m in zip(z["algarismos"], z["relogio"])}
+        icons = {}
+        for side in SIDES:
+            rows = z[side].reshape(len(z[side]), -1).astype(np.float32)
+            icons[side] = [str(c) for c in z[f"{side}_de"]], _norm(rows), _norm(rows[:, _uncovered()])
+    return digits, icons
+
+
+@lru_cache(maxsize=1)
+def _uncovered() -> np.ndarray:
+    """Os valores do molde que a marca do defuser não tampa."""
+    keep = np.ones((ICON[1], ICON[0], 3), bool)
+    keep[MARK_HIDES[0]:, MARK_HIDES[1]:] = False
+    return np.flatnonzero(keep)
+
+
+def _norm(rows: np.ndarray) -> np.ndarray:
+    rows = rows - rows.mean(axis=-1, keepdims=True)
+    return rows / (np.linalg.norm(rows, axis=-1, keepdims=True) + 1e-6)
+
+
+def clock_crop(top: np.ndarray, geo) -> np.ndarray:
+    """O relógio (cinza) em tamanho padrão, na região de cima da tela (``icones.region``)."""
+    ours, theirs, y, h = geo
+    k = GAP_PX / (theirs - ours)
+    m = np.float32([[k, 0, CLOCK[0] / 2 - k * (ours + theirs) / 2], [0, k, CLOCK[1] / 2 - k * (y + h / 2)]])
+    return cv2.cvtColor(cv2.warpAffine(top, m, CLOCK, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE),
+                        cv2.COLOR_BGR2GRAY)
+
+
+def in_action(top: np.ndarray, geo) -> bool:
+    """O relógio marca "2:xx": a fase de ação, com os personagens já travados."""
+    y0, y1, x0, x1 = DIGIT_AT
+    here = clock_crop(top, geo)[y0:y1, x0:x1].astype(np.float32)
+    got = {d: float(cv2.matchTemplate(here, m, cv2.TM_CCOEFF_NORMED).max()) for d, m in molds()[0].items()}
+    return got["2"] >= CLOCK_MIN and got["2"] - max(v for d, v in got.items() if d != "2") >= CLOCK_GAP
+
+
+def icon_crop(top: np.ndarray, box) -> np.ndarray:
+    """O ícone (sem a faixa de baixo) em ``ICON`` px, com a folga ``SHIFT`` em volta."""
+    x0, y0, x1, y1 = box
+    kx, ky = ICON[0] / (x1 - x0), ICON[1] / (0.75 * (y1 - y0))
+    m = np.float32([[kx, 0, SHIFT[0] + kx * (0.5 - x0) - 0.5], [0, ky, SHIFT[1] + ky * (0.5 - y0) - 0.5]])
+    return cv2.warpAffine(top, m, (ICON[0] + 2 * SHIFT[0], ICON[1] + 2 * SHIFT[1]), flags=cv2.INTER_CUBIC,
+                          borderMode=cv2.BORDER_REPLICATE)
+
+
+def notes(crop: np.ndarray) -> dict[str, np.ndarray]:
+    """Lado -> a nota de cada molde (a melhor posição) no recorte de um ícone."""
+    img = crop.astype(np.float32)
+    w, h = ICON
+    views = np.stack([img[dy:dy + h, dx:dx + w].ravel() for dy in range(2 * SHIFT[1] + 1) for dx in range(2 * SHIFT[0] + 1)])
+    whole, clear = _norm(views), _norm(views[:, _uncovered()])
+    # (einsum, e não @: a conta é pequena, e a biblioteca de matrizes disputaria os núcleos com o resto da análise)
+    return {side: (np.einsum("ij,kj->ik", whole, rows) + np.einsum("ij,kj->ik", clear, bare)).max(axis=0) / 2
+            for side, (_, rows, bare) in molds()[1].items()}
+
+
+class ActionWatcher:
+    """Lê os cinco ícones do nosso time em cada tela no começo da fase de ação, na passada do kill feed (``look`` para cada
+    tela de cada quadro, com a região de cima e a geometria do ``icones.IconWatcher``).
+
+    ``to_list``: uma linha por tela e janela, [tela, 1ª hora, última hora, quadros lidos, {lado: para cada um dos 5 ícones,
+    as ``KEEP_OPS`` maiores notas, [[sigla, centésimos], ...]}]."""
+
+    def __init__(self):
+        self.windows: list[dict] = []
+        self._open: dict[int, dict] = {}           # tela -> a janela dela
+        self.reads = 0
+        self.errors = 0
+        self.error = ""
+        self.seconds = 0.0
+
+    def look(self, t: float, top: np.ndarray, geo, index: int) -> None:
+        now = self._open.get(index)
+        if now is not None and (t - now["t0"] > WINDOW_S or (len(now["notes"]) == 1 and t - now["t1"] > CONFIRM_S)):
+            now = None
+        if now is not None and (len(now["notes"]) >= READS or t - now["t1"] < EVERY_S - 1e-3):
+            return
+        t0 = time.perf_counter()
+        try:
+            if not in_action(top, geo):
+                return
+            if now is None:
+                now = self._open[index] = {"tile": int(index), "t0": float(t), "notes": []}
+                self.windows.append(now)
+            now["t1"] = float(t)
+            boxes = slot_boxes(geo, top.shape[0])[:5]
+            now["notes"].append([notes(icon_crop(top, box)) for box in boxes])
+            self.reads += 1
+        except Exception as exc:      # noqa: BLE001 (o personagem é só mais uma coluna: o kill feed segue)
+            self.errors += 1
+            self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            self.seconds += time.perf_counter() - t0
+
+    def to_list(self) -> list[list]:
+        rows = []
+        for w in self.windows:
+            if w["notes"]:
+                sides = {side: [_top_ops(side, np.stack([frame[k][side] for frame in w["notes"]])) for k in range(5)]
+                         for side in SIDES}
+                rows.append([w["tile"], round(w["t0"], 2), round(w["t1"], 2), len(w["notes"]), sides])
+        return rows
+
+
+def _top_ops(side: str, frames: np.ndarray) -> list[list]:
+    """As maiores notas de um ícone: a média da metade dos quadros em que ele mais se parece com alguém (o ícone que
+    escureceu, porque o jogador morreu cedo, ou que ficou tampado sai da conta)."""
+    best = np.argsort(-frames.max(axis=1), kind="stable")[:max(1, (len(frames) + 1) // 2)]
+    mean = frames[best].mean(axis=0)
+    ops: dict[str, float] = {}
+    for code, note in zip(molds()[1][side][0], mean):
+        ops[code] = max(ops.get(code, -1.0), float(note))
+    return [[code, int(round(100 * note))] for code, note in sorted(ops.items(), key=lambda kv: -kv[1])[:KEEP_OPS]]
+
+
+# ---------------------------------------------------------------------------- decisão
+
+NOTE_MIN = 0.50                         # nota média do personagem nas telas
+GAP_MIN = 0.03                          # quanto a melhor distribuição ganha da melhor com outro personagem para o jogador
+CANDIDATES = 6                          # personagens testados por jogador
+DOUBT = "?"
+
+
+def choices(tiles: list[tuple[dict[int, str], list[list]]]) -> dict[str, str]:
+    """Jogador -> sigla, ou ``DOUBT``. ``tiles``: de cada tela, (lugar -> jogador, as notas dos cinco ícones de um lado).
+
+    Cada tela mostra os cinco: a nota de um personagem para um jogador é a média das telas, e os cinco são diferentes."""
+    notes_of: dict[str, list[dict[str, float]]] = {}
+    for people, icons in tiles:
+        for k, who in people.items():
+            notes_of.setdefault(who, []).append({code: note / 100 for code, note in icons[k]})
+    who_all = [who for who in PLAYERS if who in notes_of]
+    mean = {}
+    for who in who_all:
+        seen = notes_of[who]
+        codes = {code for got in seen for code in got}
+        mean[who] = {code: sum(got.get(code, min(got.values())) for got in seen) / len(seen) for code in codes}
+    options = [sorted(mean[who], key=lambda code: (-mean[who][code], code))[:CANDIDATES] for who in who_all]
+    best, second = None, {}
+    ranked = []
+    for combo in itertools.product(*options):
+        if len(set(combo)) == len(combo):
+            ranked.append((sum(mean[who][code] for who, code in zip(who_all, combo)), combo))
+    if not ranked:
+        return {}
+    ranked.sort(key=lambda r: (-r[0], r[1]))
+    top, best = ranked[0]
+    for k in range(len(who_all)):
+        second[k] = next((s for s, combo in ranked if combo[k] != best[k]), top - 1.0)
+    return {who: code if mean[who][code] >= NOTE_MIN and top - second[k] >= GAP_MIN else DOUBT
+            for k, (who, code) in enumerate(zip(who_all, best))}
