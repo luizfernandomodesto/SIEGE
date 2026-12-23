@@ -116,6 +116,25 @@ def test_the_plant_of_another_round_is_not_this_one():
     assert _decided(rk, SPANS, [_plant(900.0, (0,))]) == ["GMZ kill 1:20"]
 
 
+def test_no_clock_when_the_screen_may_not_show_it():
+    """O último relógio lido foi 0:40. O plant é certo e a hora dele não: a kill de 12 s depois não sai com o relógio que a tela
+    não mostrava. Sem plant nenhum, até 6 s depois da última leitura vale a conta."""
+    spans = [[0, 1001.0, 1139.5, 70, 1180.0, 179.0]]
+    kills = [_event("kill", "GMZ", {0: [(1100.0, 0, 11)]}), _event("kill", "GMZ", {0: [(1145.0, 0, 11)]}),
+             _event("kill", "GMZ", {0: [(1152.0, 0, 11)]})]
+    assert _decided(_rk(kills, objective=(None, "plant")), spans) == ["GMZ kill 1:20", "GMZ kill ?", "GMZ kill ?", "? plant ?"]
+    assert _decided(_rk(kills, objective=()), spans) == ["GMZ kill 1:20", "GMZ kill 0:35", "GMZ kill ?"]
+
+
+def test_the_scoreboard_says_nobody_planted():
+    spans = [[0, 1001.0, 1139.5, 70, 1180.0, 179.0]]
+    rk = _rk([_event("kill", "GMZ", {0: [(1100.0, 0, 11)]})], objective=())
+    assert _decided(rk, spans, [_plant(1140.0, (0,))], cause="kills") == ["GMZ kill 1:20"]
+    assert _decided(rk, spans, [_plant(1140.0, (0,), support=5)], cause="objetivo", side="DEF") == [
+        "GMZ kill 1:20", "Adversário plant 0:40"]
+    assert _decided(rk, spans, [_plant(1140.0, (0,), support=5)]) == ["GMZ kill 1:20"]     # solto, sem mais nada que diga
+
+
 def test_the_plant_after_the_clock_reached_zero():
     spans = [[0, 1001.0, 1179.0, 90, 1180.0, 179.0]]
     rk = _rk([_event("kill", "GMZ", {0: [(1195.0, 0, 11)]})], objective=("GMZ", "plant"))

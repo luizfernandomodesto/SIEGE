@@ -217,13 +217,18 @@ def _agreed(found: list[tuple[float, float, bool]]) -> tuple[float, float] | Non
 
 
 def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
-    plant = _plant(clocks, ev, rk, lo, hi)
+    action = [s for s in clocks.spans if s[relogio.T1] >= lo and s[relogio.T0] <= hi
+              and relogio.is_action(clocks.spans, s) is not False]
+    plant = _plant(clocks, ev, rk, action, lo, hi)
     left_at_plant, plant_t = plant[2:] if plant is not None else (None, None)
+    # o último relógio lido no round: bem depois dele, sem a hora do plant, a tela já podia estar sem relógio
+    last_read = min((s[relogio.END] - s[relogio.T1] for s in action), default=0.0)
+    last_read -= relogio.SLACK_S if plant is None or left_at_plant is not None else AGREE_S
     rows: list[tuple[float | None, Moment]] = []         # (o que o relógio marcaria, o campo)
 
     def clock_of(left: float) -> str:
         if left_at_plant is None or left >= left_at_plant - 0.5:
-            return relogio.text(max(0.0, left)) if left >= -AGREE_S else DOUBT
+            return relogio.text(max(0.0, left)) if left >= max(last_read, -AGREE_S) else DOUBT
         gone = left_at_plant - left
         return after_plant(gone) if gone <= PLANT_MAX_S else DOUBT
 
@@ -275,22 +280,27 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
     return [m for _, m in sorted(rows, key=when)]
 
 
-def _plant(clocks: _Clocks, ev, rk, lo: float, hi: float) -> tuple[str, str, float | None, float | None] | None:
+def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple[str, str, float | None, float | None] | None:
     """O plant do round (nosso ou deles): (quem, o que o relógio marcava, o mesmo em segundos, a hora no vídeo); None se não
-    houve. O retângulo vermelho no lugar do tempo (``objective.timer_box``) também aparece solto, sem plant: só é ele se
-    nenhuma tela leu o relógio depois. O plant nosso que nenhuma tela mostrou (junto com o fim do round) sai "?"."""
-    from .cause import ATK, for_decision
+    houve. ``action``: os trechos do relógio na ação do round. O retângulo vermelho no lugar do tempo (``objective.timer_box``)
+    também aparece solto, sem plant: só é ele se nenhuma tela leu o relógio depois e o ícone do placar não diz que ninguém
+    plantou. O plant que houve e nenhuma tela mostrou (junto com o fim do round) sai "?"."""
+    from .cause import ATK, KILLS, OBJECTIVE, TIME, for_decision
     from .objective import DEFUSE, PLANT as OURS, PLANT_MIN_SUPPORT, ours
 
     kind = rk.objective[1] if rk.objective else None
+    cause, side = for_decision(ev)
+    if rk.redone is not None:                # (o ícone é o do round original)
+        cause = None
+    if cause in (KILLS, TIME) and kind is None:
+        return None
     mine = kind == OURS
+    known = mine or kind == DEFUSE or cause == OBJECTIVE
     # (no nosso ataque o plant só pode ser nosso, mesmo com o Objetivo do round vazio)
-    who = (rk.objective[0] or DOUBT) if mine else DOUBT if for_decision(ev)[1] == ATK else THEIRS
-    action = [s for s in clocks.spans if s[relogio.T1] >= lo and s[relogio.T0] <= hi
-              and relogio.is_action(clocks.spans, s) is not False]
+    who = (rk.objective[0] or DOUBT) if mine else DOUBT if side == ATK else THEIRS
     for rec in clocks.plants:
         t = rec["t"]
-        if not lo <= t < hi or not (ours(rec) or rec["apoio"] >= PLANT_MIN_SUPPORT or action):
+        if not lo <= t < hi or not (known or ours(rec) or rec["apoio"] >= PLANT_MIN_SUPPORT):
             continue
         near = [s for s in action if s[relogio.T0] <= t + LAG_MAX_S]
         shown = [s for s in near if str(s[relogio.TILE]) in rec["telas"]] or near
@@ -305,4 +315,4 @@ def _plant(clocks: _Clocks, ev, rk, lo: float, hi: float) -> tuple[str, str, flo
             continue
         left = (left + max(left, min([left + 1 / FPS] + [s[relogio.END] - s[relogio.T1] for s in shown]))) / 2
         return who, relogio.text(max(0.0, left)) if left <= relogio.ACTION_S else DOUBT, left, t
-    return (who, DOUBT, None, None) if mine or kind == DEFUSE else None
+    return (who, DOUBT, None, None) if known else None
