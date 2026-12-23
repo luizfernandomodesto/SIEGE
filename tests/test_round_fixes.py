@@ -19,11 +19,12 @@ from r6rounds import job
 from r6rounds.answers import HIT, combine, compare, read_answer_file
 from r6rounds.killfeed import FeedEvent, RoundKills
 from r6rounds.report import (
-    FIXED_NOTE, apply_objective_fixes, apply_opening_fixes, apply_round_fixes, combined_rows, needs_review, read_sheet,
-    write_outputs, write_sheet,
+    FIXED_NOTE, apply_kill_fixes, apply_objective_fixes, apply_opening_fixes, apply_round_fixes, combined_rows, kill_doubt,
+    needs_review, read_sheet, write_outputs, write_sheet,
 )
 from r6rounds.video import (
-    OBJECTIVE_FIXES, OPENING_FIXES, ROUND_FIXES, VideoSource, objective_fixes, opening_fixes, round_fixes,
+    KILL_FIXES, OBJECTIVE_FIXES, OPENING_FIXES, ROUND_FIXES, VideoSource, kill_fixes, objective_fixes, opening_fixes,
+    round_fixes,
 )
 
 SHOPIFY = "Isws61l1emk"
@@ -225,6 +226,7 @@ def test_the_cause_of_a_fixed_round_is_the_one_of_the_video():
 M80 = "CtfI9QzdeJs"
 M80_FOLDER = f"M80_6_21_{M80}"
 OPENING = "primeiro duelo dado pelo analista para esta live: OPK Gomez"
+KILLS = "kills dadas pelo analista para esta live: GMZ 2, Hotancold 1, Kason 2"
 
 
 def _kafe_maps():
@@ -267,7 +269,8 @@ def test_the_given_first_duel_goes_to_the_sheets_new_and_old(tmp_path, monkeypat
     result = job.analyze_video(job.Fetched(f"https://youtu.be/{M80}", source, 1.0), None,
                                job.JobSettings(output_dir=tmp_path / "out", videos_dir=tmp_path / "videos"),
                                log=logs.append)
-    assert logs == [f"Mapa 1 (Kafe), round 1: {OPENING}"] and result.out_dir.name == M80_FOLDER
+    assert logs == [f"Mapa 1 (Kafe), round 1: {OPENING}", f"Mapa 1 (Kafe), round 1: {KILLS}"]
+    assert result.out_dir.name == M80_FOLDER
     duels = [("Gomez", "OPK"), ("Kason", "OPD"), ("", ""), ("", "")]
     rows = [r for r in read_sheet(result.out_dir / "planilha.xlsx") if r.map == "Kafe"]
     assert [(r.op_name, r.op_kind) for r in rows] == duels and {r.note for r in rows} == {""}
@@ -280,6 +283,59 @@ def test_the_given_first_duel_goes_to_the_sheets_new_and_old(tmp_path, monkeypat
     assert [(r.op_name, r.op_kind) for r in new] == duels and new[0].op_check == ""
     assert [r._replace(op_name="", op_kind="", op_check="") for r in new[:1]] == [
         r._replace(op_name="", op_kind="", op_check="") for r in combined_rows(results) if (r.map, r.round) == ("Kafe", 1)]
+
+
+# ---------------------------------------------------------------- as kills dadas pelo analista
+
+def _short_maps():
+    """O Kafe do M80 6/21 com a conta do round 1 aberta: ganho por eliminação com 2 kills lidas; o round 2, igual, é nosso
+    "de controle"."""
+    maps = _kafe_maps()
+    for ev in maps[0].rounds[:2]:
+        ev.reason, ev.cause = "ENEMIES ELIMINATED", "kills"
+        ev.kills.kills, ev.kills.died = {"GMZ": 1, "Hotancold": 1}, {"Atom", "GMZ", "Kason"}
+    return maps
+
+
+def test_the_kills_the_recording_cuts_come_from_the_list():
+    """M80 6/21 Kafe round 1 (o analista: o placar aberto no fim do round mostra Kason 2, GMZ 2 e Hotancold 1, "pode pôr
+    como exceção"): a conta fecha em 5, sem aviso, e as mortes e o primeiro duelo não mudam."""
+    assert KILL_FIXES == {M80: {("Kafe", 1): {"GMZ": 2, "Hotancold": 1, "Kason": 2}}}
+    assert kill_fixes(M80) == kill_fixes(M80_FOLDER) == KILL_FIXES[M80]
+    assert kill_fixes(CAG) == kill_fixes(None) == kill_fixes("") == {}
+    maps = _short_maps()
+    first, second = maps[0].rounds[:2]
+    assert "faltam 3" in kill_doubt(first) and "faltam 3" in kill_doubt(second)
+    [(match, ev)] = apply_kill_fixes(maps, M80_FOLDER)
+    assert ev is first and match.name == "Kafe" and ev.notes == [KILLS] and not needs_review(ev)
+    assert (ev.kills.kills, ev.kills.died, ev.kills.opening) == (
+        {"GMZ": 2, "Hotancold": 1, "Kason": 2}, {"Atom", "GMZ", "Kason"}, ("Kason", "OPD"))
+    assert kill_doubt(first) == "" and "faltam 3" in kill_doubt(second) and second.kills.kills_of("Kason") == 0
+    assert apply_kill_fixes(maps, M80_FOLDER) == [] and ev.notes == [KILLS]
+    assert KILL_FIXES[M80]["Kafe", 1] is not ev.kills.kills             # mexer no round não muda a lista
+    # sem o kill feed lido, não se inventa a linha; outro vídeo, nada
+    maps = _short_maps()
+    maps[0].rounds[0].kills = None
+    assert apply_kill_fixes(maps, M80) == [] and apply_kill_fixes(_short_maps(), "abcdefghijk") == []
+
+
+def test_the_given_kills_go_to_the_sheets_new_and_old(tmp_path, monkeypatch):
+    monkeypatch.setattr(job, "scan", lambda *_a, **_k: _short_maps())
+    source = VideoSource(path=tmp_path / "v.mp4", title="M80 6/21", video_id=M80, date="2026-06-21")
+    result = job.analyze_video(job.Fetched(f"https://youtu.be/{M80}", source, 1.0), None,
+                               job.JobSettings(output_dir=tmp_path / "out", videos_dir=tmp_path / "videos"),
+                               log=lambda _t: None)
+    given = (0, "TRUE", 2, "TRUE", 1, "FALSE", 0, "FALSE", 2, "TRUE")
+    read = (0, "TRUE", 1, "TRUE", 1, "FALSE", 0, "FALSE", 0, "TRUE")
+    rows = [r for r in read_sheet(result.out_dir / "planilha.xlsx") if r.map == "Kafe"][:2]
+    assert [r.kills for r in rows] == [given, read] and not rows[0].kill_doubt and "faltam 3" in rows[1].kill_doubt
+    # a pasta analisada antes da lista: a planilha geral (e o botão da oficial, que parte dela) sai com as kills dadas
+    results = tmp_path / "resultados"
+    write_outputs(source, _short_maps(), results / M80_FOLDER)
+    old = read_sheet(results / M80_FOLDER / "planilha.xlsx")[0]
+    assert old.kills == read and "faltam 3" in old.kill_doubt
+    rows = [r for r in combined_rows(results) if r.map == "Kafe"][:2]
+    assert [r.kills for r in rows] == [given, read] and not rows[0].kill_doubt and "faltam 3" in rows[1].kill_doubt
 
 
 # ---------------------------------------------------------------- quem plantou ou desativou, dado pelo analista

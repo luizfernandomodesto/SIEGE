@@ -85,6 +85,14 @@ OPENING_FIXES = {
 }
 
 
+# As kills de cada jogador num round, dadas pelo analista (quem não está na lista tem 0). M80 6/21, Kafe: a gravação começa
+# com a 1ª kill já feita e corta para outras coisas durante o round 1, e o placar aberto no fim do round mostra as kills de
+# cada um (23/12). Caso isolado, como em ``ROUND_FIXES``.
+KILL_FIXES = {
+    "CtfI9QzdeJs": {("Kafe", 1): {"GMZ": 2, "Hotancold": 1, "Kason": 2}},   # M80 6/21
+}
+
+
 # Rounds com quem plantou ou desativou dado pelo analista, porque o vídeo não mostra: o jogador, como em
 # ``killfeed.KILL_NAMES``. CAG 11/4, Bank: no fim do round 7 a gravação sai da grade, só o Atom e o Hotancold estavam vivos,
 # e o programa sabe que desativamos, mas não quem (23/12). Caso isolado, como em ``ROUND_FIXES``.
@@ -133,6 +141,12 @@ def opening_fixes(folder_or_id: str | None) -> dict[tuple[str, int], tuple[str, 
     """Os rounds de uma live com o primeiro duelo dado pelo analista (``OPENING_FIXES``), pelo id do vídeo ou pelo nome da
     pasta de resultados: {(mapa, round): (Nome, OPK/OPD)}; vazio para qualquer outro vídeo."""
     return _listed(OPENING_FIXES, folder_or_id) or {}
+
+
+def kill_fixes(folder_or_id: str | None) -> dict[tuple[str, int], dict[str, int]]:
+    """Os rounds de uma live com as kills dadas pelo analista (``KILL_FIXES``), pelo id do vídeo ou pelo nome da pasta de
+    resultados: {(mapa, round): {jogador: kills}}; vazio para qualquer outro vídeo."""
+    return _listed(KILL_FIXES, folder_or_id) or {}
 
 
 def objective_fixes(folder_or_id: str | None) -> dict[tuple[str, int], str]:

@@ -16,7 +16,7 @@ from .cause import ATK, DEF, describe as describe_cause, for_decision, other_sid
 from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import (
-    VideoSource, fixed_date, fixed_opponent, format_time, objective_fixes, opening_fixes, round_fixes,
+    VideoSource, fixed_date, fixed_opponent, format_time, kill_fixes, objective_fixes, opening_fixes, round_fixes,
 )
 
 
@@ -57,7 +57,9 @@ FIXED_NOTE = "resultado fixado pelo analista para esta live"
 OPENING_NOTE = "primeiro duelo dado pelo analista para esta live"
 # Quem plantou ou desativou, dado pelo analista (``video.OBJECTIVE_FIXES``), do mesmo jeito.
 OBJECTIVE_NOTE = "quem fez o objetivo foi dado pelo analista para esta live"
-_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE, OBJECTIVE_NOTE)
+# As kills do round dadas pelo analista (``video.KILL_FIXES``), do mesmo jeito.
+KILLS_NOTE = "kills dadas pelo analista para esta live"
+_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE, OBJECTIVE_NOTE, KILLS_NOTE)
 
 
 def fixed_note(letter: str, shown: str) -> str:
@@ -103,6 +105,24 @@ def apply_opening_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[
                 continue
             ev.notes.append(f"{OPENING_NOTE}: {duel[1]} {duel[0]}")
             ev.kills.fixed_opening = duel
+            changed.append((match, ev))
+    return changed
+
+
+def apply_kill_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[tuple[MatchMap, RoundEvent]]:
+    """Põe as kills que o analista deu para rounds desta live (``video.KILL_FIXES``) e devolve os rounds mudados, com o
+    mapa de cada um. Com a análise pronta, como em ``apply_round_fixes``: as mortes e o primeiro duelo ficam como estão. Só
+    no round com o kill feed lido; o que já saiu com as kills da lista fica como está."""
+    fixes = kill_fixes(folder_or_id)
+    changed = []
+    for match in maps if fixes else ():
+        for ev in match.rounds:
+            kills = fixes.get((sheet_map_name(match.name), ev.round_no))
+            rk = ev.kills
+            if not kills or rk is None or {who: n for who, n in rk.kills.items() if n} == kills:
+                continue
+            ev.notes.append(f"{KILLS_NOTE}: " + ", ".join(f"{who} {kills[who]}" for who in KILL_NAMES if who in kills))
+            rk.kills, rk.over, rk.last_hint = dict(kills), [], None
             changed.append((match, ev))
     return changed
 
@@ -680,6 +700,23 @@ def with_opening_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[S
     return out
 
 
+def with_kill_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
+    """As linhas de UM vídeo com as kills dadas pelo analista (``video.KILL_FIXES``), como em ``with_round_fixes``: as mortes
+    ficam, e saem a dúvida da conta e a marca que conferia as kills de antes. Só na linha com os kills lidos."""
+    fixes = kill_fixes(folder_or_id)
+    out = []
+    for r in rows:
+        given = fixes.get((r.map, r.round))
+        if given and r.kills:
+            # (Kills e Died de cada jogador, alternados: ``KILL_TITLES``)
+            kills = tuple(given.get(who, 0) if what == 0 else r.kills[2 * i + what]
+                          for i, who in enumerate(KILL_NAMES) for what in (0, 1))
+            if kills != tuple(r.kills):
+                r = r._replace(kills=kills, kill_check="", kill_doubt="")
+        out.append(r)
+    return out
+
+
 def with_objective_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
     """As linhas de UM vídeo com quem plantou ou desativou dado pelo analista (``video.OBJECTIVE_FIXES``), como em
     ``with_round_fixes``. Só na linha em que o Objetivo saiu "?"."""
@@ -829,9 +866,9 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
             # analisada antes da 0.17.29 com "vs" no meio do título ("Tryout ... vs G2") ou com o
             # título sem adversário ("Tryout Kason/Hotancold and Vivas 05/05"): o adversário de agora
             rows = [r._replace(opponent=opponent_name(r.opponent)) for r in rows]
-        # round de resultado (ou de primeiro duelo, ou de quem fez o objetivo) fixado pelo analista, na análise feita
-        # antes da lista
-        for fix in (with_round_fixes, with_opening_fixes, with_objective_fixes):
+        # round de resultado (ou de primeiro duelo, de kills, ou de quem fez o objetivo) fixado pelo analista, na análise
+        # feita antes da lista
+        for fix in (with_round_fixes, with_opening_fixes, with_kill_fixes, with_objective_fixes):
             rows = fix(rows, sheet.parent.name)
         lookup = video_lookup(rows, keys, ban_keys, kill_keys, listed)
         if ban_keys is not None:
