@@ -357,6 +357,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    falhou.
    **Grade que muda de tamanho (desde a 0.17.49):** as telas pequenas (até uns 450 px) também
    são lidas, e a kill que está na tela na hora da troca conta uma vez só.
+   **Round quase sem leitura (desde a 0.17.53):** as kills também saem "?" no round com alguma
+   linha nossa, mas com quase toda a ação sem tela lida, e no que não tem nenhuma linha do
+   feed (a live de uma tela só). O Died só sai TRUE para quem se sabe que morreu. O round lido
+   em que ninguém nosso matou continua com 0.
    **Bomb (desde a 0.17.48):** na defesa, a faixa embaixo dos cards da escolha de operador
    (vale a última escolha do time, vista em 2 leituras); no ataque, o aviso que aparece no
    meio de todas as telas quando alguém do time acha a bomb. O nome é comparado com os das 4
@@ -1328,7 +1332,7 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   Google", mais embaixo). Com o antigo, vai todo o resto, e a janela avisa.
 - **"?" no que o programa não soube** (desde a 0.17.52), para você achar e conferir no vídeo:
   - as **5 kills** do round em que a conta não fecha ("falta 1 kill", "perdido por eliminação com 5 kills") ou em que
-    nenhuma foi lida. A janela diz o que ele leu;
+    elas não foram lidas ("kills não lidas: ..."). A janela diz o que ele leu;
   - o **Objetivo** dos 5 quando houve um plant ou uma desativação sem saber de quem, ou quando ele não foi lido;
   - a **Bomb** que não foi achada, na defesa ou no ataque (o ataque desde a 0.17.53), e o **W/L** que não foi lido;
   - o **personagem** que ele viu em dúvida ou não achou (desde a 0.17.53).

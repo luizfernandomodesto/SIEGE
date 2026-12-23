@@ -339,10 +339,11 @@ def replay(data: dict) -> list[MatchMap]:
             from .killfeed import close_counts
 
             close_counts(maps, kills)
-        # (o que nunca pode sair: mais de 5 kills do time num round)
-        from .killfeed import cap_kills
+        # (o que nunca pode sair: mais de 5 kills do time num round, e o 0 do round em que o feed não foi lido)
+        from .killfeed import cap_kills, mark_unread
 
         cap_kills(maps)
+        mark_unread(maps, kills)
         # o round com os kills do refeito no remake: a bomb também é a do refeito, como na análise
         if kills.get("bomba"):
             from .bombsite import decide_redone, message_times

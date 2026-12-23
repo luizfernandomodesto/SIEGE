@@ -668,8 +668,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
     from .killfeed import (GRID_TAIL_S, SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, cap_kills, close_counts,
-                           decide, from_readings, line_crops, photo_opening, reading_windows, scratch_maps, segments,
-                           silent_players, silent_text, single_screen, tile_profiles, to_readings)
+                           decide, from_readings, line_crops, mark_unread, photo_opening, reading_windows, scratch_maps,
+                           segments, silent_players, silent_text, single_screen, tile_profiles, to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -772,6 +772,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             # o card WATCHING do replay dá o nome de quem desativou (a desativação nossa sem dono)
             replaycard.apply(maps, data.get("replay"))
             cap_kills(maps)
+            mark_unread(maps, data)
             for match in maps:
                 read = sum(ev.kills is not None for ev in match.rounds)
                 log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
@@ -849,6 +850,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         # as mortes deles sem kill nossa e o trecho do round sem tela lida (killfeed.close_counts)
         close_counts(maps, data)
         cap_kills(maps)
+        mark_unread(maps, data)
         # o round com os kills do refeito no remake: a bomb também é a do refeito
         bombsite.decide_redone(maps, data.get("bomba"), bombsite.message_times(data))
         personagens.decide_redone(maps, data.get("personagens"))

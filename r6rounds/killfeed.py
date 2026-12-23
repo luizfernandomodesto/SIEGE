@@ -3655,6 +3655,7 @@ class RoundKills:
     # as mortes que só o TAB deu, já em ``died`` (só no 1º round do mapa: ``tabkd.apply``)
     tab_died: list[str] = field(default_factory=list)
     # o primeiro duelo aconteceu antes do começo do vídeo, e o TAB prova que faltam kills no feed (``tabkd.apply``)
+    # (e, na grade, o começo da ação que ficou sem leitura: ``mark_unread``)
     start_cut: bool = False
     # o começo do round não está no vídeo (``_start_missing``): kills e primeiro duelo só do que
     # aparece nele
@@ -3940,6 +3941,9 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
 
     ``total``: a soma de kills a conferir no lugar da lida (a do TAB, ``tabkd``). ``unkilled``:
     as mortes deles sem kill nossa no lugar das do TAB do round (``unkilled_deaths``)."""
+    blind = _blind_doubt(ev) if total is None else None
+    if blind:
+        return [blind]
     rk = getattr(ev, "kills", None)
     if rk is None:
         return []
@@ -7026,6 +7030,67 @@ def cap_kills(maps) -> None:
                 if not rk.kills[who]:
                     del rk.kills[who]
                 rk.over.append((who, t))
+
+
+BLIND_S = 180.0           # a fase de ação dura até 3 min: os últimos segundos do round, em que o feed tem que ser lido ...
+BLIND_MIN = 0.9           # ... e a parte deles sem tela lida que faz das kills "?", mesmo com alguma linha nossa vista
+
+
+def mark_unread(maps, kills: dict) -> int:
+    """Depois de tudo, o round em que quase nada foi lido também fica com "?" nas kills (``RoundKills.not_read``). Pedido do
+    analista (23/12): "essas coisas incertas ai ele poe "?" que depois eu dou um ctrl f na interrogacao e verifico
+    manualmente". O ``_not_read`` cuida do round sem nada nosso; aqui entram os 2 que ele deixa passar:
+
+    - com alguma linha nossa, mas quase toda a ação (os últimos BLIND_S) sem tela lida: a kill vista no fim não diz o que
+      houve antes dela, nem quem fez o 1º duelo;
+    - sem nenhuma linha do feed, nem as deles, nem mensagem do jogo, onde não se sabe o trecho sem leitura: a live de uma
+      tela só e as leituras de antes da ``presenca`` (0.17.15). Todo round jogado tem linhas.
+
+    O round lido em que ninguém nosso matou continua com 0, e o que já tem as 5 kills, ou os números do TAB, não entra.
+    Quantos rounds entraram.
+
+    Nos 2.618 rounds do treino, os que mais ficaram sem leitura são DZ ACAD 7/13 Chalet round 1 (0,96 da ação) e 5F 8/17
+    Bank round 1 (toda), e os 2 já saem no ``close_counts``; o seguinte tem 0,64 (M80 5/26 Fortress round 1), e as kills
+    dele valem."""
+    tiles = set() if "ocr" in kills else set(tile_profiles(kills.get("telas")))
+    births = sorted(float(ln["t"]) for ln in kills.get("linhas") or ())
+    by_lines = "ocr" in kills or not kills.get("presenca")
+    found = 0
+    for ev, lo, hi, quiet in _windows(maps):
+        rk = ev.kills
+        if rk is None or rk.not_read or rk.tab is not None or sum(rk.kills.values()) >= ROUND_KILLS:
+            continue
+        if rk.redone is not None:           # (as kills são as do round refeito, como em ``close_counts``)
+            lo, quiet = max(ev.t_end, rk.redone - ROUND1_MAX_S), QUIET_S
+        end = ev.t_start if rk.redone is None else rk.redone
+        start = max(lo + quiet if lo + quiet < end else lo, end - BLIND_S)
+        if end <= start:
+            continue
+        # (a linha nascida no meio do trecho diz que ele foi lido)
+        gaps = [(a, b) for a, b in _unread(kills.get("presenca"), tiles, start, end)
+                if bisect_right(births, a) >= bisect_left(births, b)]
+        if sum(b - a for a, b in gaps) >= BLIND_MIN * (end - start):
+            if (any(a <= max(start, end - PLANT_LEFT_S) and b >= end for a, b in gaps) and rk.objective == ()
+                    and our_objective(ev.result, *for_decision(ev)) is None):
+                rk.objective = None        # (como em ``close_counts``: ninguém viu se houve plant)
+        elif by_lines and not rk.events and bisect_left(births, start) == bisect_right(births, end + LATE_S):
+            gaps = [(start, end)]
+        else:
+            continue
+        rk.unread, rk.not_read, rk.start_cut = gaps, True, bool(rk.events) or rk.start_cut
+        found += 1
+    return found
+
+
+def _blind_doubt(ev) -> str | None:
+    """O aviso do round com alguma linha nossa e quase toda a ação sem leitura (``mark_unread``)."""
+    from .video import format_time
+
+    rk = getattr(ev, "kills", None)
+    if rk is None or not rk.not_read or _nothing_ours(rk):
+        return None
+    return (f"{UNREAD_KILLS}: quase toda a ação do round ficou sem leitura do feed ("
+            + ", ".join(f"{format_time(a)} a {format_time(b)}" for a, b in rk.unread) + ")")
 
 
 def _last_unit(fe: FeedEvent) -> tuple[int, int]:
