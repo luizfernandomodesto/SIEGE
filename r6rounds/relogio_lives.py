@@ -23,7 +23,7 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, momentos, readings, relogio, report
+from . import momentos, readings, relogio, report
 from .caixapreta import FILE as BOX_FILE, box_path
 from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
 from .momentos import Moment
@@ -32,6 +32,9 @@ from .video import VideoSource
 SHEET = "relogio_das_kills.xlsx"
 SPANS_FILE = "relogio.json"
 READER = 1                    # muda quando a leitura do relógio muda: o relogio.json de antes não vale mais
+# Muda quando a conta das kills ou da hora delas muda (``momentos``, ``killfeed``): as lives em que o botão já passou refazem as
+# kills no próximo envio, uns 10 s cada. Não é a versão do programa: seria toda pasta de novo a cada atualização.
+COUNT = 1
 BOX_SHARE = 0.7               # quanto do tempo de uma live é a leitura da caixa-preta (o resto refaz as kills)
 
 READY, BOX, PHOTOS, NO_BOX, NO_KILLS = "pronta", "caixa-preta", "fotos", "sem caixa-preta", "sem kills"
@@ -294,14 +297,14 @@ def _keep(folder: Path, rows: list, spans: list, how: str) -> None:
 
 
 def _moments_stamp(folder: Path) -> dict:
-    """As kills são refeitas pelo programa de hoje: noutra versão (ou com outras leituras) a conta pode ser outra."""
-    return {"versao": __version__, "leituras": (folder / readings.FILE).stat().st_size}
+    """O que faz as kills guardadas valerem: a mesma conta (``COUNT``) sobre as mesmas leituras."""
+    return {"conta": COUNT, "leituras": (folder / readings.FILE).stat().st_size}
 
 
 def kept(rows: list, folder: Path) -> list | None:
     """As linhas da planilha de uma live antiga com a hora de cada kill que o botão "Relógio das kills" já leu (ou a análise dela,
-    se o relógio está nas leituras); None se ele ainda não passou por ela. A caixa-preta nunca é aberta aqui; feito noutra versão
-    do programa, só as kills são refeitas."""
+    se o relógio está nas leituras); None se ele ainda não passou por ela. A caixa-preta nunca é aberta aqui; se a
+    conta mudou (``COUNT``), só as kills são refeitas."""
     saved = _saved(folder)
     try:
         if not saved:

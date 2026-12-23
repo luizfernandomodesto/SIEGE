@@ -10,12 +10,14 @@ import copy
 import datetime as dt
 import itertools
 import json
+import re
 import time
 
 import pytest
 
 from r6rounds import oficial_rede
-from r6rounds.oficial_rede import Oficial, OficialError
+from r6rounds import oficial_relogio as C
+from r6rounds.oficial_rede import SCRIPT_FILE, Oficial, OficialError
 from test_oficial_rede import KEY, URL, Google, day, needs_node, script_before_the_picks, sheet, values
 
 pytestmark = needs_node
@@ -676,6 +678,13 @@ def test_nothing_is_written_when_a_row_is_not_the_one_he_saw():
     assert save(Google(sheet()), [line(6)])["erro"] == "mudou"                        # a aba não existe mais
 
 
+def test_the_links_are_the_same_in_the_program():
+    """O programa troca o link que o script recusaria: a regra tem que ser a mesma nos dois lados."""
+    code = SCRIPT_FILE.read_text(encoding="utf-8")
+    rule = re.search(r"const LINK_DO_YOUTUBE = /\^(.+)\$/;", code)[1]
+    assert rule.replace("\\/", "/") == C._LINK_RE.pattern
+
+
 def test_values_have_a_closed_rule_per_column():
     bad = {0: ["", "07/01/26", "2026-02-30", 46204], 1: ["", "=A1", "+1", "-", "@x", "'x", " x", "a\nb", "x" * 61, 1907],
            2: ["", "=1"], 3: [0, 16, 1.5, "3", ""], 4: ["=1", 1], 5: ["w", "V", 1], 6: ["=1", 32], 7: ["", "=1"],
@@ -790,9 +799,10 @@ def test_someone_who_moves_the_rows_during_the_write_is_told(what):
         elif reply["erro"] == "mudou":
             assert rows == sorted(map(str, FULL)), (n, calls[n - 1])
         else:
-            assert reply["desfeito"] is False and told and "Histórico de versões" in reply["mensagem"], (n, calls[n - 1], reply)
+            assert reply["erro"] == "mexeram" and reply["desfeito"] is False, (n, calls[n - 1], reply)
+            assert told and "Histórico de versões" in reply["mensagem"]
         seen.add((reply["ok"], reply.get("erro", ""), told))
-    assert {(False, "mudou", False), (False, "interno", True), (True, "", True)} <= seen
+    assert {(False, "mudou", False), (False, "mexeram", True), (True, "", True)} <= seen
 
 
 def test_someone_who_types_in_another_round_during_the_write_changes_nothing():

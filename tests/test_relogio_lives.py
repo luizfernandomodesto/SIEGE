@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from r6rounds import cli, oficial, readings, relogio, relogio_lives, report, video
+from r6rounds import cli, oficial, oficial_envio, readings, relogio, relogio_lives, report, video
 from r6rounds.answers import read_tables
 
 DATA = Path(__file__).parent / "data"
@@ -463,22 +463,35 @@ def test_the_sending_uses_the_clocks_the_button_already_read(tmp_path, monkeypat
     assert {k: v for k, v in after.items() if "caixa_preta" not in k} == prints(tmp_path)
 
 
-def test_the_clocks_of_another_version_are_made_again_from_what_was_read(tmp_path, monkeypatch):
-    """O programa novo pode contar as kills de outro jeito: elas são refeitas uma vez, sem abrir a caixa-preta."""
+def test_the_clocks_of_another_count_are_made_again_from_what_was_read(tmp_path, monkeypatch):
+    """A conta da hora das kills mudou: elas são refeitas uma vez, sem abrir a caixa-preta. Outra versão do programa não basta: são
+    uns 10 segundos por live, em cada envio de uma pasta."""
     folder = put(tmp_path, GRID)
     relogio_lives.make(tmp_path)
     monkeypatch.setattr(relogio, "from_box", lambda *_: 1 / 0)
     file = folder / relogio_lives.SPANS_FILE
     now, moments = json.loads(file.read_text(encoding="utf-8")), _moments(folder)
-    assert now["momentos"]["versao"] == relogio_lives.__version__
-    for old in ({k: v for k, v in now.items() if k != "momentos"}, {**now, "momentos": {**now["momentos"], "versao": "0.0"}},
-                {**now, "momentos": {"versao": relogio_lives.__version__, "leituras": now["momentos"]["leituras"]}}):
+    assert now["momentos"]["conta"] == relogio_lives.COUNT and "versao" not in now["momentos"]
+    for old in ({k: v for k, v in now.items() if k != "momentos"}, {**now, "momentos": {**now["momentos"], "conta": 0}},
+                {**now, "momentos": {"conta": relogio_lives.COUNT, "leituras": now["momentos"]["leituras"]}}):
         file.write_text(json.dumps(old), encoding="utf-8")
         assert _moments(folder) == moments and json.loads(file.read_text(encoding="utf-8")) == now
     for broken in ("", "[]", '{"leitor": 1}', json.dumps({**now, "caixa_preta": 1}), json.dumps({**now, "leitor": -1}),
                    json.dumps({**now, "momentos": {}, "trechos": [["x"]]})):
         file.write_text(broken, encoding="utf-8")
         assert _moments(folder)[1] == oficial.CLOCK_NOT_YET    # (o botão lê de novo)
+
+
+def test_the_homepage_does_not_look_for_the_clocks(tmp_path, monkeypatch):
+    """O envio para a Homepage não usa os horários: abrir a pasta não pode demorar por causa deles. Nos dois, ele vê o andamento."""
+    put(tmp_path, ONE)
+    said = []
+    monkeypatch.setattr(relogio_lives, "kept", lambda *_: said.append("kept"))
+    monkeypatch.setattr(relogio_lives, "can_read", lambda *_: said.append("can_read"))
+    found = oficial_envio.folder_items(tmp_path, said.append, clock=False)
+    assert said == ["Lendo os resultados do programa: live 1 de 1..."] and found and all(i.out.no_clock == "" for i in found)
+    oficial_envio.folder_items(tmp_path, said.append)
+    assert said[1:] == [*said[:1], "kept", "can_read"]
 
 
 def test_the_photos_of_the_single_screen_serve_too(tmp_path, monkeypatch, no_box_read):

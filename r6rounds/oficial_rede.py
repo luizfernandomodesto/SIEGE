@@ -70,9 +70,10 @@ _WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode ac
 class OficialError(RuntimeError):
     """O que deu errado, com a mensagem pronta para mostrar (sem a chave e sem o endereço).
 
-    ``code``: os do script ("chave", "aba", "cabecalho", "coluna", "linha", "formula", "valor", "mudou",
-    "ocupado", "interno") e os daqui: "versao" (o script colado é de antes da Homepage, ou da aba dos horários), "login" (o
-    script não está aberto para o programa), "endereco" (não há script nele), "rede", "tempo", "resposta" (não veio a resposta do script).
+    ``code``: os do script ("chave", "aba", "cabecalho", "coluna", "linha", "formula", "valor", "mudou", "ocupado", "interno", e
+    "mexeram": alguém trocou as linhas da aba dos horários de lugar no meio da gravação) e os daqui: "versao" (o script colado é
+    de antes da Homepage, ou da aba dos horários), "login" (o script não está aberto para o programa), "endereco" (não há script
+    nele), "rede", "tempo", "resposta" (não veio a resposta do script).
     ``changed``: as células citadas pelo script, com o valor de agora.
     ``unsure``: era uma gravação e não dá para saber se foi feita: leia a planilha de novo.
     ``undone``: a planilha recusou alguma célula no meio da gravação, e tudo voltou como estava."""

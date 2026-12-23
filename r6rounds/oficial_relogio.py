@@ -13,6 +13,7 @@ Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada k
   envio, e nunca teria a hora. Se ele mandar trocar as kills, as linhas do programa mudam junto (``follow``).
 - O round é achado na aba por Date, Team, Map e Round, em qualquer lugar e em qualquer ordem (ele pode ordenar e filtrar). O
   mesmo time e mapa duas vezes no dia: o link diz de qual partida é cada linha.
+- Quem plantou é o do Objetivo de lá: sem ninguém marcado, o plant sai com "?" no jogador, e ganha o nome no envio de depois.
 - Entra sem perguntar: a hora na linha reservada ou com "?", a linha que falta (o plant deles), a ordem do relógio dentro do
   round, e o Side, o W/L, a Bomb e o Link, que são cópia da "Dados das Taticas" e do vídeo.
 - A hora que já está lá (dele ou do programa) fica, se é a mesma (até ``SLACK_S`` de diferença) ou se o programa não sabe. Se é
@@ -47,6 +48,8 @@ LINK_SLACK_S = 5                         # ... e o mesmo ponto do vídeo
 MAX_TEXT = 60                            # o maior texto que o script aceita numa célula da aba
 MOST = 5                                 # ninguém mata mais que isso num round
 _CLOCK_RE = re.compile(r"0*([0-3]):([0-5]\d)")
+# os links que o script aceita na aba (LINK_DO_YOUTUBE)
+_LINK_RE = re.compile(r'https://((www\.|m\.)?youtube\.com/(watch\?|live/|shorts/|clip/)|youtu\.be/)[^\s"<>]{1,200}')
 _KEY = ("date", "team", "map")           # o que diz de que round é a linha
 _COPIED = ("side", "result", "bomb")     # cópia da "Dados das Taticas": muda junto com ela, sem perguntar
 _EVENTS = {_plain(name): name for name in EVENTS.values()}
@@ -60,6 +63,8 @@ UNSURE_MAP = "de mapa que espera a sua confirmação"
 BLANK = "de mapa que ainda não está na planilha"
 MOVED = "de mapa que mudou de linha na planilha agora: envie de novo"
 NONE = "os horários das kills não foram: "      # o começo do aviso do vídeo sem hora nenhuma
+NONE_IN_MAP = "nenhuma kill do mapa ficou com a hora do round"
+CORRECTED = 'as kills são as da "{}", que não são as do programa: marcar acerta esta aba com ela'
 
 
 class Row(NamedTuple):
@@ -144,6 +149,11 @@ class Tab:
         if [_plain(str(t)) for t in reply.get("cabecalho") or ()][:len(HEADER)] != [_plain(t) for t in HEADER]:
             raise SheetProblem(f'a aba "{TAB}" da planilha tem outros títulos nas 12 primeiras colunas: não mexi nela')
         return cls(True, reply.get("linhas") or (), int(reply.get("livre") or 2))
+
+    @property
+    def blank(self) -> list[int]:
+        """As linhas em branco no meio da aba."""
+        return [n for n in range(2, self.free) if n not in self.raw]
 
     @property
     def reserved(self) -> int:
@@ -238,10 +248,11 @@ def _people(sheet: Sheet, line: int) -> tuple[dict[str, int], list[str]] | None:
 
 
 def _planter(sheet: Sheet, line: int) -> str:
-    """Quem plantou, pela planilha: o do Objetivo no ataque ("" = ninguém marcado, ou dois), e eles na defesa."""
+    """Quem plantou, pela planilha: eles na defesa e, no ataque, o do Objetivo ("?" = ninguém marcado, ou dois: a aba não dá um
+    nome que a planilha não dá). Sem o lado, ""."""
     side = O.side_of(sheet.get(line, "side"))
     done = [who for who in PLAYERS if O._ticked(sheet.get(line, f"obj:{who}"))]
-    return THEIRS if side == "Defesa" else done[0] if len(done) == 1 and side == "Ataque" else ""
+    return THEIRS if side == "Defesa" else "" if side != "Ataque" else done[0] if len(done) == 1 else DOUBT
 
 
 def _want(sheet: Sheet, m: MapIn, r: RoundOut) -> Want | str:
@@ -318,16 +329,24 @@ def _joined(was: Row, now: Row, starts=frozenset()) -> tuple[Row, list[str]]:
     """A linha da aba com o que o programa sabe a mais, e os campos dela que ele tem que deixar trocar (só se ela tem hora)."""
     out, other = _known_first(was, now, (*_KEY, "who"))
     out |= _known_first(was, now, _COPIED)[0]
+    kept = _kept(was.link, now.link)
+    if O._link(now.link) not in {None, *starts} and _loose(was.link, now.link, starts):      # (o programa tem o da kill)
+        kept = kept if now.time is None and was.time is not None else now.link
     if was.time is None:
         out |= {"clock": now.clock, "after": now.after, "link": now.link or was.link} if now.time else {
-            "clock": DOUBT, "after": "", "link": was.link or now.link}
+            "clock": DOUBT, "after": "", "link": kept}
         return was._replace(**out), []
     if now.time is None or _near(was, now):
-        out |= {"link": now.link if now.time and now.link and _loose(was.link, now.link, starts) else was.link or now.link}
+        out |= {"link": kept}
     else:
         out |= {"clock": now.clock, "after": now.after, "link": now.link or was.link}
         other.append("time")
     return was._replace(**out), other
+
+
+def _kept(link: str, start: str) -> str:
+    """O link que está lá, ou o do programa, se o script não o aceita (um clipe de outro site travaria o vídeo inteiro)."""
+    return link if _LINK_RE.fullmatch(link) or not start else start
 
 
 def _loose(link: str, moment: str, starts) -> bool:
@@ -388,7 +407,8 @@ def compare(there: list[Row], now: list[Row], starts=frozenset()) -> tuple[str, 
     for x in (there[n] for n in left):
         if x.event == EVENTS[PLANT] and (x.time or x.clock or x.who not in PLAYERS):
             # (o plant que o programa não viu não prova que não houve: fica)
-            row = x._replace(clock=x.clock or ("" if x.after else DOUBT), **_known_first(x, now[0], (*_KEY, *_COPIED))[0])
+            row = x._replace(clock=x.clock or ("" if x.after else DOUBT), link=_kept(x.link, now[0].link),
+                             **_known_first(x, now[0], (*_KEY, *_COPIED))[0])
             changed |= row != x
             late.append(row)
         elif x.time:                             # (a kill e a morte a mais, não: a "Dados das Taticas" diz quantas são)
@@ -479,7 +499,7 @@ def wanted(sheet: Sheet, maps: list[MapIn]) -> Plan:
     known, said = {start for start, _ in placed}, set()
     for m in maps:
         why = m.out.no_clock or ("" if _timed(m.out) or not any(r.moments for r in m.out.rounds) else
-                                 "nenhuma kill do mapa ficou com a hora do round")
+                                 NONE_IN_MAP)
         if why and m.start not in known and (m.start or m.waiting) and (m.out.video, why) not in said:
             said.add((m.out.video, why))
             plan.notes.setdefault(m.at, []).append(NONE + why)
@@ -524,6 +544,9 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
                 out.swaps.append(Swap(want, before, rows, follows))
             else:
                 size = f"o round passa de {len(lines)} para {len(rows)} linhas" if len(lines) != len(rows) else ""
+                if want.differs and sorted(r[7:9] for r in now) != sorted(r[7:9] for r in rows):
+                    # (quem pede a troca é a correção dele na "Dados das Taticas", e não o programa)
+                    size = "; ".join(filter(None, (CORRECTED.format(sheet.tab), size)))
                 out.clashes.append((want.at, ClockClash(want.label, want.round, WHAT, "; ".join(theirs),
                                                         "; ".join(ours) or "não tem", (), want.url, size, before=before,
                                                         after=tuple(rows))))

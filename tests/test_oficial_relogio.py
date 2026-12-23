@@ -38,6 +38,7 @@ def timed(n, video="abcdefghijk"):
 
 def live(name="Border", changes=None, vod="abcdefghijk", **kw):
     """Um mapa com a hora de cada kill. ``changes``: {round: campos do ``RoundOut``}; ``vod``: o vídeo dos links."""
+    changes = {n: {"obj": who("Atom" if n <= 6 else ""), **(changes or {}).get(n, {})} for n in range(1, 13)}
     out = map_out(name, changes=changes, **kw)
     return replace(out, rounds=tuple(replace(r, url=r.url and link(r.round, vod), moments=r.moments or timed(r.round, vod))
                                      for r in out.rounds))
@@ -98,15 +99,15 @@ def test_sending_again_changes_nothing(sheet, tmp_path):
 def test_the_rest_of_the_sheet_is_never_a_line_different(sheet):
     """A "Dados das Taticas" recebe exatamente o que recebia antes de a aba existir."""
     other = FakeScript(shopify(), half_done())
-    sent(other, map_out())
+    sent(other, replace(live(), rounds=tuple(replace(r, moments=()) for r in live().rounds)))
     sent(sheet)
     assert sheet.rows == other.rows and other.clock is None and "ler_relogio" not in other.log
 
 
 def test_the_kills_are_the_ones_of_the_sheet(sheet):
     """Ele corrigiu kills na planilha: jogador e quantidade são os de lá, e o que o programa não viu sai "?"."""
-    filled(sheet, 1, GMZ_Kills=2, Atom_Kills=1, Kason_Died=True)
-    filled(sheet, 2, Spiritz_Kills=3, GMZ_Died=True)
+    filled(sheet, 1, GMZ_Kills=2, Atom_Kills=1, Kason_Died=True, Atom_Objetive=True)
+    filled(sheet, 2, Spiritz_Kills=3, GMZ_Died=True, Atom_Objetive=True)
     s = sent(sheet)
     # (com 2 kills lidas e 1 na planilha, não se sabe qual das duas é: "?")
     assert rows_of(sheet, 1) == [("GMZ", "Kill", "2:20", ""), ("Kason", "Died", "1:30", ""), ("Atom", "Plant", "0:41", ""),
@@ -129,12 +130,14 @@ def test_the_planter_is_the_one_of_the_sheet(sheet):
     base = (moment("Atom", "kill", "2:00", 1, 60), moment("GMZ", "morreu", "1:30", 1, 90))
     plants = {1: "?", 2: "Atom", 3: "Enemy", 4: "Atom", 5: "?"}
     changes = {n: {**kills, "moments": (*base, moment(name, "plant", "0:41", n, 139))} for n, name in plants.items()}
+    changes[4]["obj"] = changes[5]["obj"] = who("")
     changes[6] = {**kills, "moments": base}                    # (o plant que o programa não viu)
     for n in (1, 2, 3, 6):
         filled(sheet, n, Kason_Objetivo=True)
     s = sent(sheet, live(changes=changes))
+    # (no round 4 ninguém está marcado no Objetivo: a aba não pode dar um nome que a planilha não dá)
     assert [next((r[0], r[2]) for r in rows_of(sheet, n) if r[1] == "Plant") for n in changes] == [
-        ("Kason", "0:41"), ("Kason", "0:41"), ("Kason", "0:41"), ("Atom", "0:41"), ("?", "0:41"), ("Kason", "?")]
+        ("Kason", "0:41"), ("Kason", "0:41"), ("Kason", "0:41"), ("?", "0:41"), ("?", "0:41"), ("Kason", "?")]
     assert s.error == ""
     # na defesa, o plant é deles, e o Objetivo é a desativação
     out = live(changes={9: {**kills, "moments": (*base, moment("?", "plant", "0:41", 9, 139))}})
@@ -144,6 +147,17 @@ def test_the_planter_is_the_one_of_the_sheet(sheet):
     assert ("Enemy", "Plant", "0:41", "") in rows_of(script, 9)
 
 
+def test_the_planter_in_doubt_gets_the_name_when_he_marks_it(sheet):
+    """O programa ficou em dúvida e pôs "?" no Objetivo: o plant sai com "?" no jogador. Marcado por ele, o nome entra."""
+    doubt = {2: {"obj": None, "unsure": frozenset({"obj"})}}
+    s = sent(sheet, live(changes=doubt))
+    assert {Sheet.from_reply(sheet.data).get(15, f"obj:{name}") for name in PLAYERS} == {"?"}
+    assert ("?", "Plant", "0:41", "") in rows_of(sheet, 2)
+    filled(sheet, 2, Kason_Objetivo=True)
+    s = sent(sheet, live(changes=doubt))
+    assert ("Kason", "Plant", "0:41", "") in rows_of(sheet, 2) and C.WHAT not in {x.what for _, x in s.clashes}
+
+
 def test_a_round_without_kills_and_deaths_is_not_one_he_did_not_fill():
     """Tudo em branco espera; o 0 escrito, não: é um round em que só houve o plant."""
     zero = {f"{name} Kills": 0 for name in PLAYERS}
@@ -151,7 +165,7 @@ def test_a_round_without_kills_and_deaths_is_not_one_he_did_not_fill():
     plan = C.wanted(Sheet.from_reply(reply(rows)), [C.MapIn(0, live(), "Border", 2)])
     assert plan.waits == {0: dict.fromkeys((1, *range(4, 13)), C.ASKED)}
     assert [[r[7:11] for r in w.rows] for w in plan.wants] == [
-        [("Atom", "Plant", "0:41", "")], [("Kason", "Died", "1:30", ""), ("Atom", "Plant", "0:41", "")]]
+        [("?", "Plant", "0:41", "")], [("Kason", "Died", "1:30", ""), ("?", "Plant", "0:41", "")]]
 
 
 def test_what_the_google_would_read_as_a_formula_never_goes():
@@ -182,10 +196,14 @@ def reserved(script):
 def ready():
     """Dois mapas já preenchidos na "Dados das Taticas" e a aba com o lugar deles: o Bank de 01/03 e o Border de 05/03."""
     script = FakeScript(block("Shopify", "2027-03-01", "Bank"), block("Five Fears", "2027-03-05", "Border"))
-    sent(script, bank(moments=()), replace(live(), rounds=map_out().rounds))
+    nobody = who("")
+    sent(script, bank(moments=(), obj=nobody), replace(live(), rounds=map_out().rounds))
     assert script.clock is None and script.get(14, "Atom Kills") == 2
     filled(script, 1, Atom_Objetive=True)
-    return reserved(script)
+    reserved(script)
+    for line in (*range(2, 8), *range(15, 20)):                # (os outros plants, ele marcou depois de fazer a aba)
+        script.put(line, "Atom Objetive", True)
+    return script
 
 
 def bank(**kw):
@@ -229,6 +247,27 @@ def test_what_the_program_does_not_know_is_a_question_mark_and_he_can_write_over
     s = sent(ready)                                            # a versão nova lê as que faltavam: a dele fica
     assert not s.clashes and rows_of(ready, 2) == ROUND
     assert (ready.clock[death][9], ready.clock[death][11]) == ("1:31", link(1, slip=90))
+
+
+def test_the_line_with_a_question_mark_opens_the_video_at_the_kill(ready):
+    """A hora da kill não ficou legível, mas o ponto do vídeo sim: é ele que serve para conferir, na linha que já existe também."""
+    unread = tuple(m._replace(clock="?") if m.who == "Kason" else m for m in timed(1))
+    sent(ready, live(changes={1: {"moments": unread}}))
+    at = next(i for i, r in enumerate(ready.clock) if r[2:4] == ["Border", 1] and r[8] == "Died")
+    assert ready.clock[at][9:] == ["?", "", link(1, slip=90)]
+    # sem o ponto do vídeo, o link que está lá fica
+    sent(ready, live(changes={1: {"moments": tuple(m._replace(link="") for m in unread)}}))
+    assert ready.clock[at][11] == link(1, slip=90)
+
+
+def test_a_link_that_is_not_a_video_does_not_hold_the_live(ready):
+    """Ele pôs o link de um clipe de outro site numa linha: o script só grava links do YouTube, e recusaria o vídeo inteiro."""
+    row = next(r for r in ready.clock if r[2:4] == ["Border", 1] and r[8] == "Died")
+    row[11] = "https://exemplo.com/clipe"
+    unread = tuple(m._replace(clock="?", link="") if m.who == "Kason" else m for m in timed(1))
+    s = sent(ready, live(changes={1: {"moments": unread}}))
+    assert not s.clashes and ("Kason", "Died", "?", "") in rows_of(ready, 1)
+    assert {r[11] for r in ready.clock if r[2:4] == ["Border", 1] and r[8] == "Died"} == {link(1)}
 
 
 def test_a_round_he_started_to_write(ready):
@@ -347,7 +386,7 @@ def test_only_waiting_rounds_do_not_make_an_empty_tab():
 
 def test_the_times_follow_the_kills_he_replaces(sheet, tmp_path):
     """Ele manda trocar as kills do round na janela: as linhas do programa na aba mudam junto, sem outra pergunta."""
-    filled(sheet, 1, Atom_Kills=3, GMZ_Kills=1, Kason_Died=True)
+    filled(sheet, 1, Atom_Kills=3, GMZ_Kills=1, Kason_Died=True, Atom_Objetive=True)
     s = sent(sheet, folder=tmp_path)
     assert rows_of(sheet, 1) == [*ROUND, ("Atom", "Kill", "?", "")]
     s.replace([t for t in s.clashes if t[1].what == "Kills"])
@@ -359,7 +398,7 @@ def test_the_times_follow_the_kills_he_replaces(sheet, tmp_path):
 
 def test_what_he_wrote_in_the_tab_does_not_follow(sheet):
     """Trocadas as kills, o round da aba em que ele mexeu continua sendo uma pergunta."""
-    filled(sheet, 1, Atom_Kills=3, GMZ_Kills=1, Kason_Died=True)
+    filled(sheet, 1, Atom_Kills=3, GMZ_Kills=1, Kason_Died=True, Atom_Objetive=True)
     s = sent(sheet)
     sheet.clock[0][9] = "2:55"
     s.replace([t for t in s.clashes if t[1].what == "Kills"])
@@ -400,6 +439,18 @@ def test_what_is_a_copy_of_the_sheet_follows_it(sheet):
     filled(sheet, 1, Bomb="?")
     s = sent(sheet, live(changes={1: {"bomb": ""}}))
     assert sheet.clock[1][11] == link(1, "lmnopqrstuv", 60) and sheet.clock[0][6] == BOMB and not s.maps[0].clock_changed
+
+
+def test_the_kill_he_gave_to_another_player_later_is_explained(sheet):
+    """Depois do envio ele corrigiu o autor na "Dados das Taticas": quem pede a troca é a correção dele, e não o programa."""
+    sent(sheet)
+    filled(sheet, 1, GMZ_Kills=0, Spiritz_Kills=1)
+    s = sent(sheet)
+    x = next(x for _, x in s.clashes if x.what == C.WHAT)
+    assert (x.sheet, x.program) == ("GMZ Kill 2:20", "Spiritz Kill ?")
+    assert x.note == 'as kills são as da "Dados das Taticas", que não são as do programa: marcar acerta esta aba com ela'
+    filled(sheet, 1, GMZ_Kills=1, Spiritz_Kills=0)                # (voltou atrás: não há o que acertar)
+    assert C.WHAT not in {x.what for _, x in sent(sheet).clashes}
 
 
 def test_a_question_that_changed_comes_back_to_him(sheet):
@@ -558,7 +609,7 @@ def test_a_lost_reply_never_repeats_lines(sheet, tmp_path, play):
     sheet.clock_plays = [play]
     s = sent(sheet, folder=tmp_path)
     assert len(sheet.clock) == 60 and s.maps[0].clock_new == 60 and not s.notices
-    assert sheet.log[2:] == ["ler_relogio", "gravar_relogio", "ler_relogio"] + ["gravar_relogio"] * (play == "nada")
+    assert sheet.log[2:] == ["ler_relogio", "gravar_relogio", "ler_relogio"] + ["gravar_relogio", "ler_relogio"] * (play == "nada")
     # a internet caiu junto: fica dito, e o envio seguinte confere
     script = FakeScript(shopify(), half_done())
     script.clock_plays = [lambda: setattr(script, "offline", True), ""]
@@ -582,6 +633,33 @@ def test_a_lost_reply_never_repeats_lines(sheet, tmp_path, play):
     assert [line.split(";")[-1] for line in last] == [E.NO_REPLY] * 60 + ["gravado"] * 60
 
 
+def test_the_blank_rows_a_dead_write_left_are_said(sheet):
+    """O Google parou no meio de uma gravação, com as linhas já abertas: os horários vão de novo, e ele fica sabendo delas."""
+    sent(sheet, live("Kafe", team="SHOPIFY", video="outra"))
+    real, blank = sheet._relogio, []
+
+    def reply(ask):
+        if ask["acao"] == "ler_relogio" and blank:             # (três linhas em branco depois da 10)
+            answer = real(ask)
+            moved = [[line[0] + 3 * (line[0] > 10), *line[1:]] for line in answer["linhas"]]
+            return dict(answer, linhas=moved, livre=answer["livre"] + 3)
+        if ask["acao"] == "gravar_relogio":
+            if not blank:
+                blank.append(1)
+                raise TimeoutError("demorou")
+            ask["livre"] -= 3
+            for group in ask["novas"]:
+                group["depois_de"] -= 3 * (group["depois_de"] > 10)
+        return real(ask)
+
+    sheet._relogio = reply
+    s = sent(sheet)
+    assert s.maps[0].clock_new == 60 and not s.notices
+    assert s.warnings == ['o Google parou no meio de uma gravação e deixou 3 linhas em branco na aba "Kill Timings" '
+                          "(linhas 11 a 13): pode apagar"]
+    assert sent(sheet).warnings == []                          # (as que já estavam lá podem ser dele)
+
+
 def test_the_tab_that_changes_is_read_again(sheet):
     sent(sheet, live("Kafe", team="SHOPIFY", video="outra"))
     sheet.clock_plays = [lambda: sheet.clock.insert(0, sheet.clock.pop())] + [lambda: sheet.clock.pop(0)]
@@ -593,10 +671,38 @@ def test_a_video_the_tab_refuses_does_not_hold_the_others(sheet, tmp_path):
     no = {"erro": "valor", "mensagem": "a linha do round 3 não serve"}
     sheet.clock_plays = [no, no]
     s = sent(sheet, live(video="a"), live("Kafe", team="SHOPIFY", video="b"), folder=tmp_path)
-    assert {r[2] for r in sheet.clock} == {"Kafe"} and s.clock_left and not s.notices and s.error == ""
+    assert {r[2] for r in sheet.clock} == {"Kafe"} and s.clock_left and s.error == ""
+    assert s.notices == ["1 vídeo ficou sem os horários das kills, porque a planilha não os aceitou: o motivo está embaixo dele"]
     assert [m.clock_problem for m in s.maps] == ["os horários das kills não foram: a linha do round 3 não serve", ""]
     s.retry()
-    assert len(sheet.clock) == 120 and not s.clock_left and not s.maps[0].clock_problem
+    assert len(sheet.clock) == 120 and not s.clock_left and not s.maps[0].clock_problem and not s.notices
+
+
+def test_someone_who_moved_the_rows_during_the_write_is_told_at_once(sheet):
+    """Outra gravação por cima só atrapalharia: ele tem que voltar a aba para como estava antes."""
+    sheet.clock_plays = [{"erro": "mexeram", "mensagem": "alguém ordenou a aba", "desfeito": False}]
+    s = sent(sheet)
+    assert s.notices == ["os horários das kills não foram: alguém ordenou a aba"] and s.clock_left and s.error == ""
+    assert sheet.log.count("gravar_relogio") == 1 and sheet.clock is None
+
+
+def test_a_tab_that_refuses_everything_is_not_tried_video_by_video():
+    """São uns segundos por vídeo: a mesma recusa três vezes seguidas é da aba. "Tentar de novo" começa pelos que não foram
+    tentados: um vídeo que ela não aceita não pode segurar os outros."""
+    no = {"erro": "valor", "mensagem": "a aba está protegida"}
+    names = ("Kafe", "Labs", "Lair", "Villa", "Chalet", "Fortress")
+    script = FakeScript(shopify(), spare=80)
+    script.clock_plays = [no] * 50
+    s = sent(script, *(live(name, team="SHOPIFY", video=name) for name in names))
+    assert s.error == "" and s.clock_left and s.notices == ["os horários das kills não foram: a aba está protegida"]
+    assert script.log.count("gravar_relogio") == 4 and not any(m.clock_problem for m in s.maps)
+    script.log.clear()
+    script.clock_plays = [no, "", "", "", no, no, no]           # (os três primeiros é que não servem)
+    s.retry()
+    assert {r[2] for r in script.clock} == {"Villa", "Chalet", "Fortress"} and script.log.count("gravar_relogio") == 7
+    assert s.notices == ["nem todos os horários das kills foram: a aba está protegida"]
+    s.retry()
+    assert len(script.clock) == 360 and not s.notices
 
 
 def test_big_folders_go_in_parts(monkeypatch):

@@ -91,12 +91,15 @@ def folder_sheets(folder) -> list[Path]:
     return sorted(Path(folder).glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
 
 
-def folder_items(folder) -> list[Item]:
+def folder_items(folder, say=None, clock: bool = True) -> list[Item]:
     """Os mapas de todos os vídeos da pasta, na ordem de ``maps_from_folder`` (o dia mais antigo primeiro), cada
-    um com a pasta dele (o mesmo vídeo pode estar em dois conjuntos, com o mesmo nome de pasta)."""
-    found = []
-    for n, sheet in enumerate(folder_sheets(folder)):
-        for m in maps_from_folder(sheet.parent):
+    um com a pasta dele (o mesmo vídeo pode estar em dois conjuntos, com o mesmo nome de pasta). ``say``: recebe o andamento;
+    ``clock=False``: sem os horários das kills, que a Homepage não usa."""
+    found, sheets = [], folder_sheets(folder)
+    for n, sheet in enumerate(sheets):
+        if say:
+            say(f"Lendo os resultados do programa: live {n + 1} de {len(sheets)}...")
+        for m in maps_from_folder(sheet.parent, clock):
             if m.video == sheet.parent.name:             # (e não um vídeo de uma subpasta desta)
                 found.append((("" if m.problem else m.date or "9999", n), Item(m, sheet.parent)))
     return [item for _, item in sorted(found, key=lambda x: x[0])]
@@ -248,6 +251,9 @@ class Sending:
         self._clock_follow: set[tuple[int, int]] = set()      # (linha do bloco, round) em que ele mandou trocar algo agora
         self._clock_doubtful: list[_ClockBatch] = []          # gravações dos horários de que não veio resposta
         self._clock_refused: set = set()                      # os vídeos cujos horários a planilha não aceitou agora
+        self._clock_last: set = set()                         # ... e os de antes: de novo, eles vão por último
+        self._clock_blank: int | None = None                  # as linhas em branco no meio da aba, na primeira leitura
+        self._clock_lost = False                              # houve gravação dos horários sem resposta?
         self._clock_todo: list[tuple[int, ClockClash]] = []   # as perguntas dos horários que ele marcou
 
     # ---------------------------------------------------------------- o que ele pode mandar fazer
@@ -319,7 +325,10 @@ class Sending:
         """O que não foi do envio todo: os personagens e os horários das kills (um aviso só, se é o código antigo no Google)."""
         if (self.no_picks, self.no_clock) == (UPDATE_PICKS, UPDATE_CLOCK):
             return [UPDATE_PICKS_AND_CLOCK]
-        return [text for text in (self.no_picks, self.no_clock) if text]
+        n = len({self._video(i) for i, s in enumerate(self.maps) if s.clock_problem})
+        refused = n and (f"{f'{n} vídeos ficaram' if n > 1 else '1 vídeo ficou'} sem os horários das kills, porque a planilha não "
+                         f"os aceitou: o motivo está embaixo {'de cada um' if n > 1 else 'dele'}")
+        return [text for text in (self.no_picks, self.no_clock, refused) if text]
 
     @property
     def waiting(self) -> list[int]:
@@ -804,6 +813,7 @@ class Sending:
 
     def _send_clock(self) -> None:
         """A aba dos horários, com a "Dados das Taticas" como ela ficou agora. Nada daqui muda o resultado do resto."""
+        self._clock_last |= self._clock_refused
         self.trace, self._clock_refused = "", set()
         for s in self.maps:
             s.clock_problem = ""
@@ -850,17 +860,19 @@ class Sending:
         if sheet.script < oficial_relogio.SCRIPT:
             self.no_clock = UPDATE_CLOCK
             return
-        fails, alone, again = 0, False, set()
+        fails, alone, again, alike = 0, False, set(), []
         while True:
             self._check_stop()
             self._say("Lendo os horários das kills...")
             tab = oficial_relogio.Tab.from_reply(self._reply(self.client.read_clock))
+            self._clock_blank = len(tab.blank) if self._clock_blank is None else self._clock_blank
             plan = oficial_relogio.plan(sheet, maps, tab, self._clock_mine, self._clock_follow)
             fails = 0 if self._settle_clock(plan) else fails
             self._take_marked(plan)
             self._show_clock(plan)
             batch, rest = self._clock_batch(plan, alone)
             if not batch.rounds:
+                self._say_blank(tab)
                 return
             self._say(f"Gravando os horários das kills: {batch.rounds[0][0].label}{rest}...")
             try:
@@ -869,8 +881,11 @@ class Sending:
             except OficialError as exc:
                 here = {self._video(w.at) for w, *_ in batch.rounds}
                 fails += 1
+                if exc.code == "mexeram":                      # (gravar de novo por cima só atrapalharia: ele volta a aba antes)
+                    raise
                 if exc.unsure:
                     self._clock_doubtful.append(batch)
+                    self._clock_lost = True
                 elif exc.undone and not here & again:          # (um tropeço do Google: vai de novo igual, uma vez)
                     again |= here
                 elif exc.code == "valor" or exc.undone:
@@ -878,7 +893,13 @@ class Sending:
                     alone = True                               # (um vídeo não segura os outros)
                     if len(here) == 1:
                         self._clock_refused |= here
-                        self.maps[batch.rounds[0][0].at].clock_problem = f"{oficial_relogio.NONE}{exc}"
+                        at, why = batch.rounds[0][0].at, _numberless(str(exc))
+                        alike = [*(x for x in alike if x[1] == why), (at, why)]
+                        if len(alike) >= TRIES:                # (é a aba, e não o vídeo: são minutos numa pasta grande)
+                            for i, _ in alike:
+                                self.maps[i].clock_problem = ""
+                            raise
+                        self.maps[at].clock_problem = f"{oficial_relogio.NONE}{exc}"
                 elif exc.code not in READ_AGAIN - {"cabecalho"}:
                     raise
                 if fails >= TRIES:
@@ -886,12 +907,21 @@ class Sending:
                 if exc.unsure or exc.undone or exc.code == "ocupado":
                     self._stop.wait(self._pause)
                 continue
-            fails = 0
+            fails, alike = 0, []
             self._clock_written(batch)
             if plan.unsorted and batch.new:
                 self._warn(CLOCK_UNSORTED.format(self.tab_name))
-            if not rest:
+            if not rest and not self._clock_lost:
                 return                                         # (foi tudo: não precisa ler de novo)
+
+    def _say_blank(self, tab) -> None:
+        """O Google pode parar no meio de uma gravação, com as linhas abertas e ainda em branco: ele fica sabendo delas."""
+        if self._clock_lost and (more := len(tab.blank) - self._clock_blank) > 0:
+            one = more == 1
+            where = f" ({'linha' if one else 'linhas'} {oficial._rounds_text(tab.blank)})" if not self._clock_blank else ""
+            self._warn(f"o Google parou no meio de uma gravação e deixou {more} {'linha' if one else 'linhas'} em branco na aba "
+                       f'"{oficial_relogio.TAB}"{where}: pode apagar')
+        self._clock_blank, self._clock_lost = len(tab.blank), False
 
     def _clock_maps(self, sheet) -> list[MapIn]:
         """Os mapas com o lugar deles. O que ele moveu de linha depois do plano (a troca não lê a planilha de novo) espera."""
@@ -946,7 +976,8 @@ class Sending:
         """Os primeiros rounds que cabem numa gravação, na ordem do envio (``alone``: os de um vídeo só), e quantos mapas ficam
         para depois: a cada gravação a aba é lida de novo."""
         size = {w.key: len(w.rows) for _, w in plan.new} | {x.want.key: len(x.before) + len(x.after) for x in plan.swaps}
-        left = sorted(key for key in size if self._video(key[0]) not in self._clock_refused)
+        left = sorted((key for key in size if self._video(key[0]) not in self._clock_refused),
+                      key=lambda key: (self._video(key[0]) in self._clock_last, key))
         now, lines = set(), 0
         for key in left:
             if now and (lines + size[key] > CLOCK_LINES or alone and self._video(key[0]) != self._video(left[0][0])):

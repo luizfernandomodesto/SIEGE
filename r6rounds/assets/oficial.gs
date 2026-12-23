@@ -1120,7 +1120,7 @@ function desfazerRelogio_(p, foto, plano, motivo) {
     mexeram = comoFicou_(p, foto, plano).mexeram;
   });
   if (mexeram) {
-    return recusa_('interno', 'alguém ordenou a aba "' + ABA_RELOGIO + '", ou pôs ou tirou linhas dela, enquanto o programa '
+    return recusa_('mexeram', 'alguém ordenou a aba "' + ABA_RELOGIO + '", ou pôs ou tirou linhas dela, enquanto o programa '
       + 'gravava, e linhas de outros rounds podem ter se perdido: volte a aba para como estava antes do envio (no Google, '
       + 'Arquivo > Histórico de versões) e envie de novo, sem mexer nela até o fim', [], { desfeito: false });
   }

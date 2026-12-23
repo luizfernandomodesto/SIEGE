@@ -161,12 +161,13 @@ def maps_from_result(result) -> list[MapOut]:
     return out
 
 
-def maps_from_folder(folder) -> list[MapOut]:
+def maps_from_folder(folder, clock: bool = True) -> list[MapOut]:
     """Os mapas das planilhas de vídeo da pasta e das subpastas, do dia mais antigo para o mais novo
     (o mesmo dia: um vídeo depois do outro), com as correções da planilha geral (``report.combined_rows``:
     data e adversário das listas do analista, round de resultado fixado).
 
-    A planilha que não abre não some calada: vira um mapa com ``problem``, que o plano mostra."""
+    A planilha que não abre não some calada: vira um mapa com ``problem``, que o plano mostra. ``clock``: numa live antiga,
+    procura os horários das kills que o botão "Relógio das kills" já leu (``_with_clock``)."""
     from .parts import without_part_folders
     from .report import SHEET_FILE, combined_rows, read_sheet
 
@@ -181,7 +182,7 @@ def maps_from_folder(folder) -> list[MapOut]:
             why = f"a {SHEET_FILE} da pasta {video} não abriu ({type(exc).__name__})"
             out.append((("", n_video), MapOut("", None, "", (), video, problem=why)))
             continue
-        rows, no_clock = _with_clock(rows, sheet.parent)
+        rows, no_clock = _with_clock(rows, sheet.parent) if clock else (rows, "")
         groups: list[list] = []
         for row in rows:
             if groups and groups[-1][-1].map == row.map and row.round > groups[-1][-1].round:
