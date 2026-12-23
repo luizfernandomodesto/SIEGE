@@ -18,7 +18,8 @@ pelo ffmpeg que já vem com o programa, com os quadros que a análise já leu (n
 ``indice.json`` diz a hora de cada quadro, onde cada tela está no mosaico e o vermelho da borda de cada tela. Para ler:
 ``Box`` (``readings.load_black_box``).
 
-NADA do programa usa isto para decidir. Quem grava é uma thread à parte, com fila curta, e um erro qualquer aqui (sem
+Nada do W/L, dos bans e das kills é decidido com isto. O único uso é o relógio das kills das lives já rodadas (o botão "Relógio
+das kills", ``relogio_lives``). Quem grava é uma thread à parte, com fila curta, e um erro qualquer aqui (sem
 ffmpeg, disco cheio, memória) só desliga a caixa-preta, com um aviso no registro: a análise continua igual.
 """
 
@@ -720,7 +721,7 @@ def _sweep() -> None:
 # ---------------------------------------------------------------- leitura
 
 class Box:
-    """O ``caixa_preta.zip`` de uma live, para ler (as ferramentas e os testes; o programa não usa)."""
+    """O ``caixa_preta.zip`` de uma live, para ler (``relogio_lives``, as ferramentas e os testes)."""
 
     def __init__(self, path: Path):
         self.path = Path(path)

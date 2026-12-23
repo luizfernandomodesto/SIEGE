@@ -1,6 +1,6 @@
 """O botão "Relógio das kills": a planilha ``relogio_das_kills.xlsx`` de um conjunto já rodado (``relogio_lives``).
 
-O trabalho (ler as caixas-pretas e refazer as kills de cada live, uns 20 segundos por live) fica numa thread. A janela dele mostra
+O trabalho (ler as caixas-pretas e refazer as kills de cada live, até um minuto por live) fica numa thread. A janela dele mostra
 o andamento e, no fim, quantas kills ficaram com a hora e quais lives não têm caixa-preta; a planilha abre sozinha."""
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ from . import effort
 from .gui_oficial import PADDING, _Window, _wrapped
 
 TITLE = "Relógio das kills"
+CANCELLED = "Cancelado: nenhuma planilha foi gravada. O que já foi lido das caixas-pretas fica guardado para a próxima vez."
+NAMES = 12                    # quantas lives de cada lista a janela diz pelo nome
 TIP = "Uma planilha com o que o relógio do round marcava em cada kill e em cada morte nossa, também nas lives já rodadas"
 
 
@@ -150,10 +152,9 @@ class ClockWindow(_Window):
         self.close_button.configure(text="Fechar")
         self.close_button.state(["!disabled"])
         saved = result is not None and result.saved
-        text = result.text() if result is not None else problem or "Cancelado: nenhuma planilha foi gravada. O que já foi lido " \
-                                                                   "das caixas-pretas fica guardado para a próxima vez."
-        self.head.configure(text=text)
-        self.app.log(f"{TITLE}, pasta {self.folder.name}: {text}")
+        text = problem or CANCELLED
+        self.head.configure(text=result.text(NAMES) if result is not None else text)
+        self.app.log(f"{TITLE}, pasta {self.folder.name}: {result.text() if result is not None else text}")
         if saved:
             self.path = result.path
             self.open_button.grid()

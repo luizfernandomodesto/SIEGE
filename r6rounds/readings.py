@@ -46,7 +46,7 @@ REPLAY_CROPS_FIELDS = ("cartoes", "leitura", "origem")
 # fundo preto do tamanho do maior, com o tamanho dele, e o índice em ``kills.replay_grade.leituras``
 REPLAY_GRID_FIELDS = ("grade_cartoes", "grade_tamanho", "grade_leitura", "grade_origem")
 # Pedaços do vídeo dos momentos que importam (``caixapreta``, a partir da 0.17.49): três vídeos pequenos num .zip, para
-# ver ou ler de novo o que a leitura não guardou. O programa não usa.
+# ver ou ler de novo o que a leitura não guardou (e o relógio das kills das lives já rodadas, ``relogio_lives``).
 FORMAT = 1
 
 

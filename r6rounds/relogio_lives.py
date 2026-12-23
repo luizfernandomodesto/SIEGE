@@ -58,24 +58,31 @@ class Result:
     def named(self, how: str) -> list[str]:
         return [live.name for live in self.lives if live.how == how and not live.problem]
 
-    def text(self) -> str:
-        """O resumo para a janela e para a linha de comando."""
-        shown = [live for live in self.lives if live.how != NO_KILLS or live.problem]
-        events, timed = sum(live.events for live in shown), sum(live.timed for live in shown)
-        out = [f"{_count(len(shown), 'live', 'lives')}: {timed} de {events} kills e mortes com a hora do round"
-               + (f" ({100 * timed / events:.0f}%); as outras saem com \"?\"." if timed < events else ".")]
+    def text(self, most: int | None = None) -> str:
+        """O resumo, para a linha de comando e para a janela. ``most``: quantos nomes de lives mostrar em cada lista (a do
+        registro vai inteira)."""
+        def names(found: list[str]) -> str:
+            more = len(found) - most if most is not None else 0
+            return ", ".join(found[:most]) + f" e mais {more} (a lista está no registro)" if more > 0 else ", ".join(found)
+
+        out = []
+        shown = [live for live in self.lives if live.events]
+        if shown:
+            events, timed = sum(live.events for live in shown), sum(live.timed for live in shown)
+            out.append(f"{_count(len(shown), 'live', 'lives')}: {timed} de {events} kills e mortes com a hora do round"
+                       + (f" ({100 * timed / events:.0f}%); as outras saem com \"?\"." if timed < events else "."))
         no_box = self.named(NO_BOX)
         if no_box:
-            out.append(f"Sem a caixa-preta ({_count(len(no_box), 'live', 'lives')}, tudo com \"?\"): {', '.join(no_box)}. Ela "
+            out.append(f"Sem a caixa-preta ({_count(len(no_box), 'live', 'lives')}, tudo com \"?\"): {names(no_box)}. Ela "
                        "fica na pasta caixa_preta do conjunto e existe nas lives rodadas desde a 0.17.49.")
         photos = self.named(PHOTOS)
         if photos:
-            out.append(f"Sem a caixa-preta, com a hora lida das fotos do kill feed (tela única): {', '.join(photos)}.")
+            out.append(f"Sem a caixa-preta, com a hora lida das fotos do kill feed (tela única): {names(photos)}.")
         no_kills = self.named(NO_KILLS)
         if no_kills:
-            out.append(f"Sem kills lidos (não entram): {', '.join(no_kills)}.")
-        out += [f"{live.name}: não deu para completar ({live.problem}); a hora sai com \"?\"."
-                for live in self.lives if live.problem]
+            out.append(f"Sem kills lidos (não entram): {names(no_kills)}.")
+        out += [f"{live.name}: não deu para completar ({live.problem}); a hora sai com \"?\"." if live.events else
+                f"{live.name}: ficou de fora ({live.problem})." for live in self.lives if live.problem]
         if self.problem:
             out.append(self.problem)
         elif self.saved:
@@ -107,11 +114,14 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
 
         tell("lendo a planilha", 0.0)
         try:
-            rows = report.up_to_date(report.read_sheet(sheet), live.name)
-        except Exception as exc:  # noqa: BLE001 - planilha estragada: a live fica de fora
-            live.problem = f"a planilha.xlsx dela não abriu: {type(exc).__name__}"
+            rows = report.read_sheet(sheet)
+        except Exception:  # noqa: BLE001 - planilha estragada
+            rows = []
+        if not rows:
+            live.problem = "a planilha.xlsx dela está vazia ou não abriu"
             result.lives.append(live)
             continue
+        rows = report.up_to_date(rows, live.name)
         try:
             rows, live.how = _timed(rows, sheet.parent, tell)
         except Stopped:
@@ -183,6 +193,18 @@ def _spans(folder: Path, kills: dict, tell) -> tuple[list, str]:
     return [], NO_BOX
 
 
+def _matches(rows: list) -> list[list]:
+    """As linhas da planilha de uma live separadas por partida: muda o mapa ou a contagem dos rounds recomeça (o mesmo mapa jogado
+    duas vezes seguidas)."""
+    groups: list[list] = []
+    for row in rows:
+        if groups and groups[-1][-1].map == row.map and groups[-1][-1].round < row.round:
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+    return groups
+
+
 def _joined(rows: list, maps: list, source: VideoSource, csv_rows: list[dict]) -> list:
     """As linhas da planilha com os momentos dos rounds refeitos pelas leituras (``maps``). O round da planilha e o refeito têm
     que ser o mesmo: mesmo mapa e número, mesmo W/L e, com o rounds.csv, o banner no mesmo ponto do vídeo."""
@@ -193,7 +215,7 @@ def _joined(rows: list, maps: list, source: VideoSource, csv_rows: list[dict]) -
                                []).append(float(row["segundos"]))
     free = list(maps)
     out = []
-    for group in report._map_groups(rows):
+    for group in _matches(rows):
         same = [m for m in free if (report.sheet_map_name(m.name) or f"Mapa {m.number}") == group[0].map]
         # (o mapa jogado duas vezes no vídeo: a partida com mais rounds de mesmo resultado)
         match = max(same, key=lambda m: sum(r.result == ev.result for r, ev in zip(group, m.rounds)), default=None)
