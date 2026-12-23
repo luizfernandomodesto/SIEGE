@@ -271,6 +271,19 @@ def test_who_dies_later_does_not_pass_the_first_duel_to_another(dies, opening):
     assert rk.opening == opening and rk.died == {"Kason"} | ({"GMZ"} if dies is not None else set())
 
 
+@pytest.mark.parametrize("owners", [{1: "GMZ", 3: "Kason"}, {1: "Kason", 3: "GMZ"}])
+@pytest.mark.parametrize("told, opening", [(None, ("Kason", "OPD")), ("Spiritz", ("Atom", "OPK"))])
+def test_two_owners_in_the_first_death_do_not_depend_on_the_order_of_the_tiles(owners, told, opening):
+    """Na 1ª morte do round apaga o ícone do dono em 2 telas, a do GMZ e a do Kason, e o feed mostra o GMZ morrendo só mais
+    tarde: o OPD é do Kason, venha a tela dele antes ou depois da do GMZ. Se o feed diz que aquela morte é a de outro (o
+    Spiritz), não é de nenhum dos dois, e fica o primeiro duelo do feed."""
+    feed = [_feed(k, 191.0, killer="Atom") for k in range(3)] + [_feed(k, 260.0, victim="GMZ") for k in range(3)]
+    if told is not None:
+        feed += [_feed(k, 192.0, victim=told) for k in range(3)]
+    rk = _icon_round(feed, {"quadros": _icon_rows([(190.0, {0: 1, 1: 4, 2: 2, 3: 4, 4: 2})])}, owners=owners)
+    assert rk.opening == opening and rk.died == {"GMZ", told or "Kason"}
+
+
 def test_the_icons_do_not_turn_around_the_order_of_the_feed():
     """(0.17.48) A kill que daria o nome do OPK entra no feed embaixo da morte do Kason (depois dela): a morte deles que
     os ícones viram antes não é essa, e o primeiro duelo fica o do feed (FaZe 5/3 Bank round 9)."""

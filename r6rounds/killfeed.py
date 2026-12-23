@@ -6540,7 +6540,8 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       sozinho e o da ordem dos ícones valem mesmo assim: aí o feed é que erra o nome (antes dos nicks aprendidos, 3 de 3 no
       Outlast 6/4 e no Shopify 6/4).
       Medido nas 30 lives de treino com os ícones (1.057 rounds): das 5 mortes só pelos ícones, saem as 2 falsas e ficam
-      as 3 certas; o primeiro duelo não muda. Tirando do feed uma morte por vez (3.456), os ícones dão 2.374 das 2.381 que
+      as outras 3 (a do Spiritz no Tryout 5/7 Fortress round 8 é a de quem saiu do jogo, ``_from_redone``, e o gabarito dá o
+      OPD a ele); o primeiro duelo não muda. Tirando do feed uma morte por vez (3.456), os ícones dão 2.374 das 2.381 que
       davam sem esta regra, com o mesmo 1 nome errado. Trocando o nome dela pelo de cada um dos vivos (2.734), a morte certa
       sai em 2.193 das 2.235 e o primeiro duelo nos mesmos 2.592.
     - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas.
@@ -6552,8 +6553,9 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       rounds, e em 5 deles o feed só mostra esse nome morrendo mais de ``ICON_NEAR_S`` depois: nos 4 com gabarito, o
       certo é o do feed. Nenhum primeiro duelo do treino muda. A ideia veio do DZ 12/7 Chalet round 1, da prova cega,
       apontado pelo analista; a folga (``ICON_NEAR_S``) e as 2 telas são do treino. Na regra do tipo ela vem antes da
-      regra de cima (cada morte é de uma pessoa só): o OPD também não passa para quem o feed diz que morreu ali (no mesmo
-      round do WC 5/22 é o Kason, que mata antes de morrer).
+      regra de que cada morte é de uma pessoa só: o OPD também não passa para quem o feed diz que morreu ali (no mesmo
+      round do WC 5/22 é o Kason, que mata antes de morrer). Com 2 donos na mesma morte, vale o que não morre mais tarde, se
+      ela é a dele.
     - A tela sem dono conhecido, com as outras 4 da janela conhecidas, é do nosso que sobra
       (``_owners_by_elimination``). Medido nas 6 lives de treino da icones_parte_1: Died +6, 1º duelo +1, nenhum pior.
     - Primeiro duelo OPD dos dois lados (feed e ícones) com nomes diferentes: vale o do ícone do dono (um nome só, não
@@ -6678,10 +6680,14 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             continue
         if kind == OPD:
             names = [w for w in _icon_victims(first) if not _alive_after(rk, w, first.t)]
-            # (quem o feed mostra morrendo só mais tarde: a 1ª morte dos ícones não abre o round, nem com o nome de outro)
-            if names and _dies_later(rk, names[0], first.t):
+            later = [w for w in names if _dies_later(rk, w, first.t)]
+            who = next((w for w in names if w not in later and not not_his(first, w)), None)
+            # (quem o feed mostra morrendo só mais tarde: a 1ª morte dos ícones não abre o round, nem com o nome de outro; só
+            # com o do outro dono dela, se é a dele: a ordem das telas não importa)
+            if who is None and later:
                 continue
-            who = next((w for w in names if not not_his(first, w)), by_order.get(id(first)))
+            if who is None:
+                who = by_order.get(id(first))
             if who is None:
                 who = next((e.who for e in rk.events if e.kind == "morte" and abs(e.t - first.t) <= ICON_NEAR_S), None)
         else:
