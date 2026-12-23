@@ -28,10 +28,11 @@ from tkinter import font as tkfont
 
 from . import oficial_rede, theme
 from .homepage import Home
-from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem
+from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem, _rounds_text
 from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
 from .oficial_rede import OficialError
 from .oficial_relogio import NONE as NO_CLOCK
+from .oficial_relogio import NONE_IN_MAP, UNSURE_MAP
 from .oficial_relogio import SCRIPT as CLOCK_SCRIPT
 from .oficial_relogio import TAB as CLOCK_TAB
 from .oficial_relogio import WHAT as CLOCK_WHAT
@@ -181,8 +182,9 @@ def headline(s: Sending) -> str:
     if not parts and not s.error:
         if not s.maps:
             return "Não há nenhum mapa para enviar."
-        parts.append("Nada a preencher." if check else "Tudo o que o programa leu já está na "
-                     + (f'aba "{s.tab_name}".' if clock else "planilha."))
+        tab = f'aba "{s.tab_name}"'              # (com os horários embaixo, o que não falta é nela)
+        parts.append(f"Tudo o que o programa leu já está na {tab if clock else 'planilha'}." if not check else
+                     f"Nada a preencher na {tab}." if clock else "Nada a preencher.")
     parts += clock
     if check:
         asked = ' com "?"' if any(m.asked for m in s.maps) else ""
@@ -199,20 +201,34 @@ def clock_lines(s: Sending) -> list[str]:
     parts = []
     new, unknown = (sum(getattr(m, name) for m in s.maps) for name in ("clock_new", "clock_unknown"))
     if new or unknown:
-        parts.append(f'{count(new, "horário", "horários")} na aba "{CLOCK_TAB}", em '
+        parts.append(f'{count(new, "horário gravado", "horários gravados")} na aba "{CLOCK_TAB}", em '
                      f"{count(sum(1 for m in s.maps if m.clock_new or m.clock_unknown), 'mapa', 'mapas')}"
                      + (f', e "?" em {count(unknown, "linha", "linhas")}, que o programa não viu.' if unknown else "."))
     if changed := sum(m.clock_changed for m in s.maps):
         parts.append(f'{count(changed, "round acertado", "rounds acertados")} na aba "{CLOCK_TAB}".')
-    if none := len({m.item.out.video for m in s.maps if any(note.startswith(NO_CLOCK) for note in m.clock_notes)}):
-        parts.append(f"{count(none, 'vídeo ficou', 'vídeos ficaram')} sem os horários das kills: veja por que no aviso "
-                     f"{'dele' if none == 1 else 'de cada um'}, embaixo.")
+    none = [(i, m) for i, m in enumerate(s.maps) if any(note.startswith(NO_CLOCK) for note in m.clock_notes)]
+    maps = {i for i, m in none if NO_CLOCK + NONE_IN_MAP in m.clock_notes}
+    for n, one, many in ((len({m.item.out.video for i, m in none if i not in maps}), "vídeo ficou", "vídeos ficaram"),
+                         (len(maps), "mapa ficou", "mapas ficaram")):
+        if n:
+            parts.append(f"{count(n, one, many)} sem os horários das kills: veja por que no aviso "
+                         f"{'dele' if n == 1 else 'de cada um'}, embaixo.")
     waits = Counter(why for m in s.maps for why in m.clock_waits.values())
     if waits and not s.no_clock:
         n = sum(waits.values())
         why = "; ".join(f"{k} {text}" if len(waits) > 1 else text for text, k in waits.items())
         parts.append(f"Os horários das kills de {count(n, 'round', 'rounds')} esperam ({why}).")
     return parts
+
+
+def waiting_rounds(m) -> str:
+    """Os rounds de um mapa cujos horários esperam, e por quê ("" se nenhum, ou se o mapa inteiro espera ele)."""
+    why: dict[str, list[int]] = {}
+    for no, text in m.clock_waits.items():
+        if text != UNSURE_MAP:
+            why.setdefault(text, []).append(no)
+    return "" if not why else "esperam os horários das kills: " + "; ".join(
+        f"{'round' if len(rounds) == 1 else 'rounds'} {_rounds_text(rounds)} ({text})" for text, rounds in why.items())
 
 
 def summary(s: Sending, name: str) -> str:
@@ -308,7 +324,7 @@ class OficialPanel:
             only = [m.number for m in result.maps if m.rounds].index(match.number)       # (como em ``result_items``)
             name += f": Mapa {match.number}" + (f" ({match.name})" if match.name else "")
             key = (key, match.number)
-        self._open(key, name, lambda: result_items(result), target, only=only)
+        self._open(key, name, lambda _say: result_items(result), target, only=only)
 
     def send_folder(self, target: Target = TO_DADOS) -> None:
         """Escolhe uma pasta de resultados e envia os vídeos dela e das subpastas. Para a Homepage, só vão os mapas que
@@ -321,7 +337,8 @@ class OficialPanel:
                                          initialdir=str(start) if start.is_dir() else None)
         if chosen:
             folder = Path(chosen)
-            self._open(folder, f"pasta {folder.name}", lambda: folder_items(folder), target, folder=True)
+            self._open(folder, f"pasta {folder.name}", lambda say: folder_items(folder, say, not target.tab.homepage), target,
+                       folder=True)
 
     def open_setup(self) -> None:
         if self.setup is None:
@@ -669,7 +686,8 @@ class SendWindow(_Window):
         self.bar.grid(row=0, column=0, sticky="ew")
         self.step = ttk.Label(self.bar_box, style="Muted.TLabel")
         self.step.grid(row=1, column=0, sticky="w", pady=(2, 0))
-        ttk.Label(self.bar_box, text="Fechar esta janela não para o envio.", style="Muted.TLabel").grid(
+        calm = "" if target.tab.homepage else f' Até ele terminar, não ordene nem mexa nas linhas da aba "{CLOCK_TAB}".'
+        ttk.Label(self.bar_box, text="Fechar esta janela não para o envio." + calm, style="Muted.TLabel").grid(
             row=2, column=0, sticky="w")
         self._build_maps()
         self._build_table()
@@ -814,7 +832,7 @@ class SendWindow(_Window):
                             "Enviando...")
         self._place()
         self.show()
-        self._work(self.load, self._loaded, "Lendo os resultados do programa...")
+        self._work(lambda: self.load(self._tell), self._loaded, "Lendo os resultados do programa...")
 
     def _loaded(self, items, problem) -> None:
         if problem:
@@ -1081,9 +1099,9 @@ class SendWindow(_Window):
             text.insert("end", " ", ("note",))
             text.window_create("end", window=check)
             text.insert("end", "\n")
-        for warning in ([m.refused] if m.refused else []) + m.warnings:
+        for warning in (*filter(None, (m.refused, m.clock_problem)), *m.warnings):
             text.insert("end", capital(warning) + "\n", ("bad",))
-        for note in (*m.notes, *filter(None, (*m.clock_notes, m.clock_problem))):
+        for note in filter(None, (*m.notes, *m.clock_notes, "" if self.sending.no_clock else waiting_rounds(m))):
             text.insert("end", capital(note) + "\n", ("why" if m.outside else "note",))
 
     # ---------------------------------------------------------------- a tabela
@@ -1132,7 +1150,14 @@ class SendWindow(_Window):
 
     def _usual(self) -> list[str]:
         """As linhas que o "Marcar todas" marca."""
-        return [line for name, lines in self.groups.values() if name not in BY_HAND for line in lines]
+        late = self._after_the_kills()
+        return [line for name, lines in self.groups.values() if name not in BY_HAND for line in lines if line not in late]
+
+    def _after_the_kills(self) -> set[str]:
+        """As do relógio de um round que também tem pergunta das kills ou das mortes: uma leva para a aba dos horários o que está
+        na planilha, e a outra troca justamente isso. Trocadas as kills, a do relógio é refeita (ou some)."""
+        kills = {(i, x.round) for i, x in self.items.values() if group_of(x.what) in ("Kills", "Mortes")}
+        return {line for line, (i, x) in self.items.items() if x.what == CLOCK_WHAT and (i, x.round) in kills}
 
     def _lines_of(self, line: str) -> list[str]:
         """As linhas de um grupo, ou a própria linha."""
@@ -1185,12 +1210,16 @@ class SendWindow(_Window):
             self.detail.configure(text=text + (f" {capital(x.note)}." if x.note else ""))
         else:
             by_hand = any(name in BY_HAND for name, _ in self.groups.values())
+            late = self._after_the_kills()
             home = self.target.tab.homepage
             text = ("Marque na caixinha (ou com espaço). Dois cliques na linha abrem o vídeo no começo do "
                     f"{'mapa' if home else 'round'}.")
             if by_hand:
                 text += (f" \"Marcar todas\" não marca {'os links' if home else BY_HAND_TEXT}: use a caixinha do "
                          "grupo.")
+            if late:
+                text += (f' O "{CLOCK_WHAT}" do round que também tem pergunta das kills "Marcar todas" não marca: resolva as '
+                         "kills primeiro, que a dele se acerta com elas.")
             self.detail.configure(text=text)
         self._resized(None)                                # (só depois do texto novo: ele muda a altura do quadro)
 
