@@ -3,7 +3,7 @@
  *
  * Projeto solto (não fica preso à planilha), implantado como "App da Web" na conta de quem usa o
  * programa. A planilha continua privada: quem conversa com ela é este script, e só com a chave.
- *   "ler"    devolve as linhas da aba "Dados das Taticas";
+ *   "ler"    devolve as linhas da aba "Dados das Taticas" (ou "Round Data", o nome dela em inglês);
  *   "gravar" preenche só as células pedidas, e só se TODAS estiverem como o programa viu na leitura;
  *   "ler_homepage" e "gravar_homepage" fazem o mesmo na tabela da aba "(Scrim) Homepage", uma linha por mapa. A
  *   linha nova ganha o formato, as caixinhas e as fórmulas dos ícones da linha de cima;
@@ -17,7 +17,7 @@ const PLANILHA = '__PLANILHA__';
 const CHAVE = '__CHAVE__';
 
 const VERSAO = 3;                      // (3: os personagens, "Atom OP" a "Kas OP", e a aba "Kill Timings")
-const ABA = 'Dados das Taticas';
+const ABAS_DOS_ROUNDS = ['Dados das Taticas', 'Round Data'];       // a mesma aba, com o nome velho ou com o novo
 const ABA_HOMEPAGE = '(Scrim) Homepage';
 const ABA_RELOGIO = 'Kill Timings';
 const LINHAS_ATE_A_TABELA = 200;       // a tabela da Homepage começa embaixo das estatísticas: procura até aqui
@@ -29,13 +29,14 @@ const PROCURA_MS = 5000;       // quanto procura uma linha da Homepage que o fil
 const FORMATO_DE_DATA = 'mm/dd/yy';
 const FORMATO_DE_RELOGIO = '[h]:mm';   // 2:20 é guardado como duas horas e vinte, igual ao que o analista digita
 
-// As únicas colunas em que o script escreve (títulos só com letras e números, minúsculos, sem acento).
+// As únicas colunas em que o script escreve (títulos só com letras e números, minúsculos, sem acento). A aba foi traduzida em
+// 23/12: "Nome" virou "Player" e "Objetivo", "Objective".
 const JOGADORES = ['atom', 'gmz', 'hotancold', 'spiritz', 'kason'];
 const COLUNAS_PERMITIDAS = new Set(
   // (o Tier: o programa não escreve mais nele, mas a versão 0.17.50 ainda manda, e tem que continuar funcionando)
-  ['teamname', 'roundurl', 'tier', 'map', 'bomb', 'side', 'worl', 'date', 'opkoropd', 'nome',
+  ['teamname', 'roundurl', 'tier', 'map', 'bomb', 'side', 'worl', 'date', 'opkoropd', 'nome', 'player',
     'atomop', 'gomezop', 'hotop', 'spiop', 'kasop'].concat(
-    ...JOGADORES.map((j) => ['kills', 'died', 'objetive', 'objetivo'].map((t) => j + t))));
+    ...JOGADORES.map((j) => ['kills', 'died', 'objetive', 'objetivo', 'objective'].map((t) => j + t))));
 // Na Homepage, os títulos da tabela; os bans têm um título só para cada três ("100T BANS", com o ícone ao lado de cada um).
 const TITULOS_HOMEPAGE = ['day', 'team', 'map', 'atk', 'def', 'result', 'vodlink'];
 const GRUPOS_DE_BANS = ['100tbans', 'enemybans'];
@@ -143,9 +144,9 @@ function limpo_(erro) {
 
 // ---------------------------------------------------------------- leitura
 
-/** A aba "Dados das Taticas": os títulos na linha 1. */
+/** A aba dos rounds, "Dados das Taticas" ou "Round Data": os títulos na linha 1. */
 function abrir_() {
-  const p = abrirAba_(ABA);
+  const p = abrirAba_(ABAS_DOS_ROUNDS);
   const colunas = p.aba.getLastColumn();
   p.titulos = colunas ? p.aba.getRange(1, 1, 1, colunas).getValues()[0].map((v) => String(lido_(p, v))) : [];
   return Object.assign(p, {
@@ -162,15 +163,23 @@ function abrirPlanilha_() {
   }
 }
 
-function abrirAba_(nome) {
+/** A aba, por um dos nomes dela. Com duas (o nome velho e o novo), não dá para saber em qual gravar. */
+function abrirAba_(nomes) {
   const planilha = abrirPlanilha_();
-  let aba = planilha.getSheetByName(nome);
-  if (!aba) {
-    const parecidas = planilha.getSheets().filter((s) => titulo_(s.getName()) === titulo_(nome));
-    if (parecidas.length !== 1) throw recusa_('aba', 'não achei a aba "' + nome + '" na planilha: o nome dela mudou?');
-    aba = parecidas[0];
+  const achadas = [].concat(...nomes.map((nome) => {
+    const exata = planilha.getSheetByName(nome);
+    const parecidas = exata ? [] : planilha.getSheets().filter((s) => titulo_(s.getName()) === titulo_(nome));
+    return exata ? [exata] : parecidas.length === 1 ? parecidas : [];
+  }));
+  if (!achadas.length) {
+    throw recusa_('aba', 'não achei a aba "' + nomes.join('" (ou "') + (nomes.length > 1 ? '")' : '"')
+      + ' na planilha: o nome dela mudou?');
   }
-  return { aba: aba, data: datas_(planilha) };
+  if (achadas.length > 1) {
+    throw recusa_('aba', 'a planilha tem as abas "' + achadas.map((s) => s.getName()).join('" e "') + '", e não sei em qual '
+      + 'gravar: deixe só a dos rounds com um desses nomes');
+  }
+  return { aba: achadas[0], data: datas_(planilha) };
 }
 
 /** Data no fuso da PLANILHA (o do script pode ser outro). Poucas datas diferentes: guarda as já feitas. */
@@ -189,7 +198,7 @@ function ler_() {
   const maximo = p.aba.getMaxRows();
   const cabecalho = p.titulos;
   const time = cabecalho.findIndex((t) => titulo_(t) === 'teamname');
-  if (time < 0) throw recusa_('cabecalho', 'não achei a coluna "Team Name" na linha 1 da aba "' + ABA + '"');
+  if (time < 0) throw recusa_('cabecalho', 'não achei a coluna "Team Name" na linha 1 da aba "' + p.aba.getName() + '"');
   let linhas = [];
   const formulas = [];
   if (maximo >= 2) {
@@ -234,7 +243,7 @@ function titulo_(texto) {
  * "ícone ..." é a coluna da fórmula do ícone, ao lado dele.
  */
 function abrirHomepage_() {
-  const p = abrirAba_(ABA_HOMEPAGE);
+  const p = abrirAba_([ABA_HOMEPAGE]);
   const colunas = p.aba.getLastColumn();
   const topo = colunas ? p.aba.getRange(1, 1, Math.min(LINHAS_ATE_A_TABELA, p.aba.getMaxRows()), colunas).getValues()
     .map((linha) => linha.map((v) => String(lido_(p, v)))) : [];

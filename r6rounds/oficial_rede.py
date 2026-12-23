@@ -59,6 +59,9 @@ UPDATE_CLOCK = ("os horários das kills não foram: o código que está no Googl
                 "com a planilha...\" (os passos estão lá) e envie de novo")
 UPDATE_PICKS_AND_CLOCK = ("os personagens (Atom OP a Kas OP) e os horários das kills não foram: o código que está no Google é "
                           "de antes deles. Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
+# (o código de antes não grava nas colunas que mudaram de nome quando a aba foi traduzida, em 23/12)
+UPDATE_TITLES = ("o código que está no Google é de antes dos títulos em inglês (Player, Objective). Troque o código em \"Ligação com "
+                 "a planilha...\" (os passos estão lá) e envie de novo")
 
 _WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode acessar\" tem que estar como "
         "\"Qualquer pessoa\" (e não \"Qualquer pessoa com Conta do Google\") e \"Executar como\" como \"Eu\"")
@@ -209,6 +212,7 @@ class Oficial:
         self._kills: dict[int, str] = {}
         self._people: dict[int, str] = {}
         self._seen: dict[tuple[int, int], object] = {}
+        self._script = 0                     # a versão do código colado no Google
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
         self._clock_free = 0                 # a primeira linha livre da aba dos horários, na última leitura dela
         self._clock_rows: dict[int, list] = {}          # e as linhas dela: {número: os 12 valores}
@@ -227,6 +231,7 @@ class Oficial:
         self._titles = {i: str(t) for i, t in enumerate(reply["cabecalho"], 1) if _norm(t) in (_HOME_KEYS if self._homepage else _ROW_KEYS)}
         self._kills, self._people = ({} if self._homepage else {i: str(t) for i, t in enumerate(reply["cabecalho"], 1)
                                                                 if _norm(t) in keys} for keys in (_KILL_KEYS, _PEOPLE_KEYS))
+        self._script = int(reply.get("versao") or 0)
         first = int(reply.get("primeira") or 2)
         self._last = first + len(reply["linhas"]) - 1
         self._seen = {(first + r, col): row[col - 1] for r, row in enumerate(reply["linhas"])
@@ -253,6 +258,8 @@ class Oficial:
                 *(((row, col), before) for row, col, before, _ in sent), *expected.items())):
             raise OficialError("mudou", "a planilha mudou depois que o programa mostrou o que ia trocar")
         self._check_kills(sent, rounds)
+        if 0 < self._script < 3 and any(re.search("^player$|objective$", _norm(titles.get(col, ""))) for _, col in written):
+            raise OficialError("versao", UPDATE_TITLES)
         names = {**{col: columns[col] for _, col, _ in guard if col in columns}, **titles}
         used = written | {(row, col) for row, col, _ in guard}
         request = {"acao": "gravar", "titulos": {str(col): str(names.get(col, "")) for col in
