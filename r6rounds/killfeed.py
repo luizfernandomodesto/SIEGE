@@ -5189,6 +5189,116 @@ def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]
     return put
 
 
+# (0.17.54) ``_stacked_kills``: duas kills seguidas do mesmo jogador, uma em cima da outra na mesma tela, por STACK_FRAMES
+# quadros ou mais
+STACK_FRAMES = 2
+
+
+def _same_row(a: Line, b: Line) -> bool:
+    """``a`` e ``b``, de telas diferentes, são a mesma linha física: nasceram juntas (LINE_GAP_S) e estão na mesma fileira na
+    maioria dos quadros que as duas mostram (na hora em que o feed sobe, uma tela pode estar um quadro na frente)."""
+    if a.tile == b.tile or abs(a.birth - b.birth) > LINE_GAP_S:
+        return False
+    rows = {o.t: o.pos for o in a.obs}
+    same = [rows[o.t] == o.pos for o in b.obs if o.t in rows]
+    return bool(same) and 2 * sum(same) > len(same)
+
+
+def _stacks(feed: list[Line], start: float, end: float) -> dict[str, list[tuple[Line, Line]]]:
+    """Quem matou -> [(linha de cima, linha de baixo)]: as linhas dele que uma tela mostra ao mesmo tempo, em fileiras
+    diferentes, lidas pela rede com SOLO_NET e com a vítima do adversário (SOLO_OTHER). A linha nova entra embaixo e a velha só
+    sobe: a de cima nasceu antes ou junto. Com a mais velha embaixo, o rastreio da velha seguiu com a linha nova, e a de cima é
+    a própria velha achada de novo (``_leftover``)."""
+    size = len(NAMES)
+    sharp: dict[tuple[int, int], list[Line]] = {}
+    for ln in feed:
+        p = getattr(ln, "net_all", None)
+        if p is None or not ln.obs or ln.seen < MIN_OBS or not start <= ln.birth <= end:
+            continue
+        w = max(range(2 * size), key=lambda i: p[i])
+        if w < size and p[w] >= SOLO_NET and 1 - sum(p[size:2 * size]) >= SOLO_OTHER:
+            sharp.setdefault((ln.tile, w), []).append(ln)
+    out: dict[str, list[tuple[Line, Line]]] = {}
+    for (_, w), lns in sharp.items():
+        for up in lns:
+            rows = {o.t: o.pos for o in up.obs}
+            for low in lns:
+                above = [rows[o.t] > o.pos for o in low.obs if o.t in rows]
+                if low is not up and up.birth <= low.birth and len(above) >= STACK_FRAMES and all(above):
+                    out.setdefault(NAMES[w], []).append((up, low))
+    return out
+
+
+def _stacked_kills(rk: RoundKills, feed: list[Line], start: float, end: float, apart: tuple[list[float], list[Line]],
+                   owners: dict[int, str] | None = None, opener: FeedEvent | None = None,
+                   friendly: list[FeedEvent] | tuple = ()) -> bool:
+    """Conta a 2ª kill de quem matou dois quase juntos: a tela mostra "A -> X" em cima de "A -> Y" no mesmo quadro
+    (``_stacks``), e o round só tem uma kill dele na hora. As duas linhas caem no mesmo grupo (GROUP_GAP_S), e a conta por
+    tela só dá 2 se duas telas tiverem o nome nas duas linhas: a de cima já apaga e quase nunca tem. O ``_double`` também não
+    vale quando elas nascem no mesmo quadro ou com outra linha nossa no meio.
+
+    A prova é uma destas:
+
+    - outra tela mostra a mesma pilha, nítida nas duas linhas, a até GROUP_GAP_S;
+    - as duas linhas foram vistas SOLO_SEEN vezes ou mais, e cada uma tem o nome dele na frente (NET_CONFIRM) na mesma linha
+      física de outra tela (``_same_row``).
+
+    A rede pode ler numa linha o nome da linha de baixo, que aparece na borda do recorte (ARIAL 6/15 Lair round 7: "Kason ->
+    Godville" lida "Atom" na tela 2, com o Atom logo embaixo; as telas 3, 4 e 7 leem o Kason): outro nosso com OTHER_NET na mesma
+    linha física de outra tela derruba a prova (de duas ou mais, na pilha vista em duas telas). Não conta com duas kills dele
+    ou nenhuma a até REBORN_S (a 2ª já está lá, com a hora de quando a tela a achou de novo), na linha contada para outro
+    evento, depois da morte dele, no fogo amigo nem passando das 5 do round.
+
+    M80 8/27 Bank round 3: "Kason -> Ashn" e, 1 s depois, "Kason -> Gaveni"; Labs round 7: "SpiriTz -> Gaveni", com
+    "Kason -> Ashn" e "SpiriTz -> dfuzr" embaixo. SSG 6/16 pt 2 Bank round 12: 3 kills do Atom nos 2 s antes do banner; contava
+    1 e passa a contar 2 (a leitura acaba antes de guardar a linha da 3ª)."""
+    put, size = False, len(NAMES)
+    for who, pairs in _stacks(feed, start, end).items():
+        w = NAMES.index(who)
+
+        def others(ln: Line) -> list[Line]:
+            return [m for m in feed if getattr(m, "net_all", None) is not None and _same_row(ln, m)]
+
+        def agrees(ln: Line) -> bool:
+            return any(m.net_all[w] >= NET_CONFIRM and m.net_all[w] == max(m.net_all[:2 * size]) for m in others(ln))
+
+        def against(ln: Line) -> int:
+            return len({m.tile for m in others(ln) if any(x >= OTHER_NET for i, x in enumerate(m.net_all[:2 * size]) if i != w)})
+
+        for up, low in sorted(pairs, key=lambda p: (p[0].birth, p[1].birth, p[0].tile)):
+            if sum(rk.kills.values()) >= ROUND_KILLS:
+                return put
+            near = [e for e in (*rk.events, *((opener,) if opener is not None else ()))
+                    if e.kind == "kill" and e.who == who and up.birth - REBORN_S <= e.t <= low.birth + REBORN_S]
+            if sum(e.count for e in near) != 1 or any(
+                    e.who == who and up.birth - REBORN_S <= e.t <= low.birth + REBORN_S for e in friendly):
+                continue
+            again = {a.tile for a, b in pairs if a.tile != up.tile and abs(a.birth - up.birth) <= GROUP_GAP_S
+                     and abs(b.birth - low.birth) <= GROUP_GAP_S}
+            if again:
+                if max(against(up), against(low)) >= 2:
+                    continue
+            elif min(up.seen, low.seen) < SOLO_SEEN or against(up) or against(low) or not (agrees(up) and agrees(low)):
+                continue
+            # a que falta: a de cima, se a kill contada é a de baixo, ou a de baixo
+            mine = [x for e in near for x in e.lines]
+            ln = low if any(x is up or _same_row(up, x) for x in mine) else up
+            if not _alive_at(rk, who, ln.birth) or any(
+                    any(_same_row(ln, x) for x in e.lines)
+                    and not any(x.tile == ln.tile and abs(x.birth - ln.birth) <= GROUP_GAP_S for x in e.lines)
+                    for e in rk.events if (e.kind, e.who) != ("kill", who)):
+                continue
+            same = [ln, *(m for m in others(ln) if m.net_all[w] >= NET_CONFIRM)]
+            fe = FeedEvent(ln.birth, "kill", who, 1, len({m.tile for m in same}),
+                           {m.tile: (m.birth, -m.obs[0].pos) for m in reversed(same)}, solo=True, lines=tuple(same))
+            if _same_team(fe, apart) or any(_friendly(m, who, rk, others(m), owners or {}) for m in (up, low)):
+                continue
+            rk.events.append(fe)
+            rk.kills[who] = rk.kills.get(who, 0) + 1
+            put = True
+    return put
+
+
 def _since_banner(maps) -> dict[int, float]:
     """Round (``id``) -> os segundos desde o banner do round anterior, nos rounds seguidos do mesmo mapa com o banner
     dos dois lido."""
@@ -5694,6 +5804,10 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             if apart_index is None:
                 apart_index = _apart_index(feed)
             if _net_joint(ev, rk, mine, feed, apart_index, owners, opener, friendly):
+        if not single and 0 < sum(rk.kills.values()) < ROUND_KILLS:
+            if apart_index is None:
+                apart_index = _apart_index(feed)
+            if _stacked_kills(rk, feed, start, ev.t_start + EDGE_S, apart_index, owners, opener, friendly):
                 rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if banner is not None and _needs_last_kill(ev, rk):
             # a última kill do round ganho por eliminação: a linha nova logo depois do banner (R4, LATE_NEW_S) ou,
