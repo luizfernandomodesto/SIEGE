@@ -329,6 +329,12 @@ def not_kill(t: str) -> bool:
             or any(_near(t, p) <= int(len(p) * NOT_KILL_FUZZY_SHARE) for p in _NOT_KILL_FUZZY))
 
 
+def found_the_bombs(text: str) -> bool:
+    """O texto é "X has found the bombs", com até 1/4 das letras trocadas (``bombsite.message_times``)."""
+    phrase = canon(NOT_KILL_FUZZY[0])
+    return _near(canon(text), phrase) <= int(len(phrase) * NOT_KILL_FUZZY_SHARE)
+
+
 def _strip_tag(text: str) -> str:
     """O texto sem a tag do começo (".100T", "100T")."""
     m = TAG_DOT.match(text) or TAG_BARE.match(text)

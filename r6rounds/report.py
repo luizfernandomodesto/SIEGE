@@ -222,7 +222,9 @@ class SheetRow(NamedTuple):
     side: str = ""        # o nosso lado no round: Ataque / Defesa ("" = o placar não deu)
     score_check: str = "" # ACERTOU / "ERROU: gabarito 7x5" (gabarito do placar final), só na última linha
     kill_doubt: str = ""  # "6 kills do time no round (o máximo é 5)": a conta dos kills do round não fecha
-    bomb: str = ""        # a bomb do round, como na coluna Bomb da planilha do analista: "(Chalet) Bar" ("" = não lida)
+    # a bomb do round, como na coluna Bomb da planilha do analista: "(Chalet) Bar"; "?" = não achada; "" = round fora do
+    # vídeo, ou live analisada antes de a bomb existir (0.17.48)
+    bomb: str = ""
     link: str = ""        # o vídeo no começo do round (inicio_round); "" sem YouTube ou antes da gravação
     picks: tuple = ()     # o personagem de cada jogador ("Mira"; "?" em dúvida, "" não lido); () = nenhum lido
 
@@ -261,7 +263,7 @@ OBJ_CHECK_COLUMNS = (("Gabarito objetivo", "obj_check", 30),)
 # ... e, depois dele (0.17.12), o aviso do round em que a conta dos kills não fecha
 # (``killfeed.round_doubts``): vazio quando fecha.
 KILL_DOUBT_COLUMNS = (("Conferir kills", "kill_doubt", 44),)
-# ... e a bomb do round (0.17.48, ``bombsite``), vazia quando a tela não a mostrou.
+# ... e a bomb do round (0.17.48, ``bombsite``), "?" quando a tela não a mostrou (pedido do analista, 23/12).
 BOMB_COLUMNS = (("Bomb", "bomb", 20),)
 # ... o link do vídeo no começo do round (``inicio_round``)...
 LINK_COLUMNS = (("Link do round", "link", 52),)
@@ -504,8 +506,8 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
                           kill_marks.get(i + 1, ""), *opening_values(ev), op_marks.get(i + 1, ""),
                           objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
                           score_check=score_checks.get(m.number, "") if i == last else "",
-                          kill_doubt=kill_doubt(ev), bomb=ev.bomb, link=links.get((m.number, i + 1), ""),
-                          picks=pick_values(ev))
+                          kill_doubt=kill_doubt(ev), bomb="" if ev.before_recording else ev.bomb,
+                          link=links.get((m.number, i + 1), ""), picks=pick_values(ev))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 

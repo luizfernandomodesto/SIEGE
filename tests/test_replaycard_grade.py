@@ -446,7 +446,7 @@ def test_the_analysis_of_a_new_video_watches_the_grid_replay_and_names_like_the_
     monkeypatch.setattr(KF, "to_readings", lambda search: copy.deepcopy(data["kills"]))
     monkeypatch.setattr(KF, "single_screen", lambda telas, w: False)
     monkeypatch.setattr(KF, "line_crops", lambda search: {"recortes": []})
-    monkeypatch.setattr(feedmsg, "message_lines", lambda crops: data["kills"].get("mensagens"))
+    monkeypatch.setattr(feedmsg, "message_lines", lambda crops, which=None: data["kills"].get("mensagens"))
     logged = []
     stats = analyze.ScanStats(readings={})
     analyze.read_kills(VideoSource(path=Path("x.mp4"), title="x"), analyze.Options(), maps, stats,

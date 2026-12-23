@@ -248,7 +248,7 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     # (o que o programa não lê é dito sempre: "pronto" não quer dizer que a planilha está completa)
     assert window.head.cget("text").splitlines() == [
         "Tudo o que o programa leu já está na planilha.",
-        "O Strat e o Tier ficam para você preencher, e também a Bomb do ataque quando ela não aparece na tela."]
+        'O Strat e o Tier ficam para você preencher. A Bomb que não apareceu na tela vai com "?".']
     assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
 
 

@@ -12,6 +12,14 @@ O analista ensinou onde ela aparece (22/12):
   simplesmente não vamos conseguir spotar". É o aviso "BOMBS FOUND" no meio da tela, com o losango e as
   duas salas em amarelo (laranja na tela daltônica) por uns 5 s, em qualquer hora do round, desde a fase
   de drones. Round sem o aviso fica sem bomb: nunca se chuta.
+- "Bombs vazias tem que aparecer como "?" pra eu dar ctrl F" (23/12): no round que está no vídeo e cuja bomb não foi
+  achada, na defesa ou no ataque, sai "?" (``DOUBT``). Vazia, só a do round que não está no vídeo e a da live lida
+  antes de a bomb existir (0.17.48).
+- Às vezes o aviso do ataque some num instante (Packer 8/19 Border round 7, 29:17: Armory em 4 telas, em menos de 0,5 s),
+  porque outro aviso entra no lugar. Como ele nasce em todas as telas juntas, duas telas com a mesma bomb no mesmo
+  instante bastam, com um quadro só cada uma. A linha "X has found the bombs" nasce no kill feed junto com ele (até 1 s,
+  em 70 dos 71 rounds de ataque de treino com o aviso) e fica mais tempo: com ela, uma tela só já vale; e, se nenhuma
+  leu, aqueles segundos do vídeo são lidos de novo, a 30 quadros por segundo (``look_closer``).
 - Round refeito no remake: vale a bomb do refeito, "nada dele conta" (o de antes).
 
 Leitura sem OCR. O texto tem uns 5 px de altura na tela da grade (626 px de largura) e o OCR quase
@@ -29,9 +37,9 @@ qual é:
    ``SLACK`` px.
 
 ``BombWatcher`` olha todas as telas na passada do kill feed (que já lê o round inteiro, 2 quadros por
-segundo) e grava em ``kills.bomba`` do leituras.json.gz as notas de todas as bombs; ``decide`` dá a bomb de
-cada round a partir delas (``ev.bomb``; "" = não lida, ``DOUBT`` = vista, mas em dúvida), e a refação sem o
-vídeo chama a mesma função.
+segundo) e grava em ``kills.bomba`` do leituras.json.gz as notas de todas as bombs, com as da segunda olhada
+(``look_closer``) em "perto"; ``decide`` dá a bomb de cada round a partir delas (``ev.bomb``; ``DOUBT`` = não achada), e a
+refação sem o vídeo chama a mesma função.
 """
 
 from __future__ import annotations
@@ -131,11 +139,25 @@ LAG_S = 3.0                     # o atraso de uma tela da grade para a outra (a 
 MIN_BOTTOM = 2                  # leituras (quadros) da bomb na defesa
 MIN_CENTER = 3                  # ... e no ataque (o aviso dura ~10 quadros em cada tela)
 TOGETHER_S = 4.0                # o aviso nasce em todas as telas juntas (folga: a tela lida só no fim dele)
+# ... e com duas telas nascidas a até isso uma da outra, um quadro de cada basta. A 2ª tela veio até 0,5 s depois da 1ª nos
+# 70 rounds de treino com o aviso em duas ou mais. Fora do aviso, o meio da tela deu 144 leituras soltas em 10,4 h de
+# vídeo, e nem com os nomes dos 10 mapas duas telas leram a mesma bomb a menos de 4 s uma da outra
+SAME_S = 1.0
 FULL_W = 1000                   # tela mais larga que isso: a live de uma tela só (ou a tela aberta grande, sem as outras)
 RATIO = 3                       # a bomb com pelo menos tantas vezes as leituras da 2ª
 SURE_TILES = 2                  # defesa, na grade: as telas que mostram a mesma bomb no fim da escolha (3 a 5 nos 23
                                 # rounds de defesa dos vídeos de treino passados inteiros)
-DOUBT = "?"                     # a bomb da defesa apareceu, mas não dá para saber qual ficou
+DOUBT = "?"                     # o round está no vídeo, e a bomb não foi achada (ou não dá para saber qual ficou)
+
+# --- A mensagem do feed e a segunda olhada (ataque) ------------------------------------------------------
+# "X has found the bombs" (``feedmsg``) conta quando está em tantas telas da grade, nascida em todas elas em até isso
+MSG_TILES, MSG_DT = 2, 1.5
+MSG_S = 1.0                     # a tela que lê a bomb a até isso da mensagem: com ela, vale sozinha. No treino, as 4 leituras
+                                # falsas de uma tela só têm notas de 0,43 a 0,56 (nenhum piso as separa da certa, 0,54) e ficam
+                                # a 54 s ou mais da mensagem
+CLOSE_FPS = 30.0                # a segunda olhada lê todos os quadros (a passada lê 2 por segundo)...
+CLOSE_S = 1.0                   # ... de tanto antes da mensagem até tanto depois dela na última tela
+CLOSE_MAX = 12                  # no máximo tantos trechos por live
 
 _molds: dict | None = None
 
@@ -264,7 +286,8 @@ class BombWatcher:
     ``runs``: as leituras seguidas da mesma tela com a mesma melhor bomb, [lugar, tela, 1ª hora, última hora,
     quadros, largura da tela, notas do quadro de maior nota (centésimos, na ordem de ``names``)]."""
 
-    def __init__(self):
+    def __init__(self, places: tuple[str, ...] = (BOTTOM, CENTER)):
+        self.places = places
         self.runs: list[list] = []
         self._huds: dict[int, float] = {}
         self._open: dict[tuple[str, int], list] = {}       # (lugar, tela) -> a corrida de agora
@@ -282,7 +305,7 @@ class BombWatcher:
         t0 = time.perf_counter()
         try:
             self.frames += 1
-            for place in (BOTTOM, CENTER):
+            for place in self.places:
                 got = read(tile, place, self._huds, index)
                 if got is not None:
                     shown = shown or place == BOTTOM
@@ -378,70 +401,162 @@ def _together(spans: list[tuple[float, float]]) -> int:
     return max(sum(a <= start <= b for a, b in spans) for start, _ in spans)
 
 
-def _center(runs: list[list], sites: list[str | None]) -> str:
+def _center(runs: list[list], sites: list[str | None], told: list[list[float]] = (), least: int = 1) -> str:
     """Ataque: a bomb do aviso "BOMBS FOUND", somando os quadros das telas. Ele aparece em todas ao mesmo tempo (o
-    analista): na grade, a tela sozinha não vale (pode ser o jogador vendo outra partida)."""
+    analista): na grade, a tela sozinha não vale (pode ser o jogador vendo outra partida), a não ser junto com a mensagem
+    do feed (``told``, ``message_times``). O aviso de um instante vale com um quadro de duas telas juntas (``least``: ou os
+    da segunda olhada, que lê 15 vezes mais quadros)."""
     seen = [(run, site) for run, site in zip(runs, sites) if site is not None]
     votes: dict[str, int] = {}
+    quick: dict[str, int] = {}
+    sure = set()
     for run, site in seen:
-        if run[5] >= FULL_W or any(other[1] != run[1] and name == site and abs(other[2] - run[2]) <= TOGETHER_S
-                                   for other, name in seen):
+        apart = [abs(other[2] - run[2]) for other, name in seen if other[1] != run[1] and name == site]
+        with_message = run[5] < FULL_W and any(lo - MSG_S <= run[2] <= hi + MSG_S for lo, hi in told)
+        if run[5] >= FULL_W or min(apart, default=TOGETHER_S + 1) <= TOGETHER_S:
             votes[site] = votes.get(site, 0) + run[4]
-    return _winner(votes, MIN_CENTER)
+        elif not with_message:
+            continue
+        quick[site] = quick.get(site, 0) + run[4]
+        if with_message or run[5] < FULL_W and min(apart, default=TOGETHER_S) <= SAME_S:
+            sure.add(site)
+    got = _winner(votes, MIN_CENTER)
+    if got:
+        return got
+    got = _winner(quick, least)
+    return got if got in sure else ""
 
 
-def decide(maps, data: dict | None) -> None:
-    """Põe em cada round a bomb (``ev.bomb``, "(Chalet) Bar"; "" se não foi lida; ``DOUBT`` na dúvida), pelas
-    leituras de ``BombWatcher.to_dict``. Só mexe em ``ev.bomb``: nenhuma outra decisão usa a bomb. As leituras de cada round são
-    as da janela dele na passada do kill feed (``killfeed._windows``). O lado do round, quando é firme
-    (``cause.for_decision``), diz qual leitura vale; sem ele vale a única que houver."""
-    if not data or not data.get("corridas"):
+def message_times(kills: dict | None, which=None) -> list[list[float]]:
+    """Quando "X has found the bombs" nasceu no kill feed: [[na 1ª tela, na última], ...]. ``kills``: o "kills" do
+    leituras.json.gz. ``which``: as linhas dessa mensagem (``feedmsg.message_lines``). Sem elas, vale o que a análise
+    gravou ("mensagem"); nas leituras de antes da 0.17.53, as linhas de todas as mensagens, sem o tipo. Na grade a mensagem
+    tem que estar em ``MSG_TILES`` telas; na live de uma tela só, as linhas saem do OCR."""
+    kills = kills or {}
+    saved = (kills.get("bomba") or {}).get("mensagem")
+    if which is None and saved is not None:
+        return saved
+    lines, least = kills.get("linhas") or [], MSG_TILES
+    if which is None and "ocr" in kills:
+        from .feedocr import found_the_bombs
+
+        which, least = {row[0] for row in kills["ocr"] or [] if found_the_bombs(row[2])}, 1
+    elif which is None:
+        which = (kills.get("mensagens") or {}).get("linhas") or []
+    groups: list[list] = []
+    for t, tile in sorted((lines[j]["t"], lines[j]["tela"]) for j in which if j < len(lines)):
+        if groups and t - groups[-1][0] <= MSG_DT:
+            groups[-1][1] = t
+            groups[-1][2].add(tile)
+        else:
+            groups.append([t, t, {tile}])
+    return [[first, last] for first, last, tiles in groups if len(tiles) >= least]
+
+
+def decide(maps, data: dict | None, told: list[list[float]] = ()) -> None:
+    """Põe em cada round a bomb (``ev.bomb``, "(Chalet) Bar"; ``DOUBT`` se não foi achada; "" no round que não está no
+    vídeo), pelas leituras de ``BombWatcher.to_dict`` e pela hora da mensagem do feed (``message_times``). Só mexe em
+    ``ev.bomb``: nenhuma outra decisão usa a bomb. As leituras de cada round são as da janela dele na passada do kill
+    feed (``killfeed._windows``). O lado do round, quando é firme (``cause.for_decision``), diz qual leitura vale; sem ele vale
+    a única que houver. Sem ``data`` (a live de antes da 0.17.48), nada muda."""
+    if not data:
         return
+    for match in maps:
+        for ev in match.rounds:
+            ev.bomb = "" if ev.before_recording else DOUBT
+    for ev, wanted, lo, hi in _spans(maps):
+        ev.bomb = _between(data, wanted, lo, hi, for_decision(ev)[1], told)
+
+
+def _spans(maps) -> list[tuple]:
+    """(round, as bombs do mapa dele, começo e fim da janela) de cada round com banner."""
     from .killfeed import _windows
 
     where = {id(ev): match for match in maps for ev in match.rounds}
-    for ev, lo, hi, _ in _windows(maps):
-        match = where.get(id(ev))
-        wanted = labels_of(match.name if match is not None else None)
-        if wanted:
-            ev.bomb = _between(data, wanted, lo, hi, for_decision(ev)[1])
+    return [(ev, labels_of(where[id(ev)].name), lo, hi) for ev, lo, hi, _ in _windows(maps)]
 
 
-def _between(data: dict, wanted: list[str], lo: float, hi: float, side: str | None) -> str:
-    """A bomb do round jogado de ``lo`` a ``hi``, entre as do mapa (``wanted``)."""
-    got = {}
-    for place, choose in ((BOTTOM, last_shown), (CENTER, _center)):
-        runs = [r for r in data["corridas"] if r[0] == place and lo <= r[2] < hi]
-        got[place] = choose(runs, [_site(r, data["nomes"][place], wanted) for r in runs])
+def _between(data: dict, wanted: list[str], lo: float, hi: float, side: str | None, told: list[list[float]] = ()) -> str:
+    """A bomb do round jogado de ``lo`` a ``hi``, entre as do mapa (``wanted``); ``DOUBT`` se não foi achada."""
+    if not wanted:                      # (o nome do mapa não foi lido)
+        return DOUBT
+
+    def ask(choose, place, source, *more):
+        runs = [r for r in source.get("corridas") or [] if r[0] == place and lo <= r[2] < hi]
+        return choose(runs, [_site(r, data["nomes"][place], wanted) for r in runs], *more)
+
+    bottom = ask(last_shown, BOTTOM, data)
+    center = ask(_center, CENTER, data, told) or ask(_center, CENTER, data.get("perto") or {}, told, MIN_CENTER)
     if side == DEF:
-        return got[BOTTOM]
+        return bottom or DOUBT
     if side == ATK:
-        return got[CENTER]
-    if got[CENTER] and got[BOTTOM] not in ("", DOUBT):
-        return ""
-    return got[CENTER] or got[BOTTOM]
+        return center or DOUBT
+    if center and bottom not in ("", DOUBT):
+        return DOUBT
+    return center or bottom or DOUBT
 
 
-def decide_redone(maps, data: dict | None) -> None:
+def decide_redone(maps, data: dict | None, told: list[list[float]] = ()) -> None:
     """O round com os kills do refeito no remake (``killfeed._from_redone``): a bomb também é a desse refeito,
     mesmo que ela não tenha sido lida (do round de antes, nada conta). Depois da decisão dos kills."""
-    if not data or not data.get("corridas"):
+    if not data:
         return
     from .killfeed import END_PAD_S, _redone_rounds, redone_start
 
     for n, i, k in _redone_rounds(maps):
         ev, new = maps[n].rounds[i], maps[n].discarded[k]
-        wanted = labels_of(maps[n].name)
-        if wanted and getattr(ev.kills, "redone", None) == new.t_start:
-            ev.bomb = _between(data, wanted, redone_start(maps[n], ev, new), new.t_start + END_PAD_S, for_decision(ev)[1])
+        if getattr(ev.kills, "redone", None) == new.t_start:
+            ev.bomb = _between(data, labels_of(maps[n].name), redone_start(maps[n], ev, new), new.t_start + END_PAD_S,
+                               for_decision(ev)[1], told)
 
 
 def summary(maps, watcher: BombWatcher | None = None) -> str:
     rounds = [ev for match in maps for ev in match.rounds if not ev.placeholder]
     doubts = sum(ev.bomb == DOUBT for ev in rounds)
     text = f"bomb lida em {sum(bool(ev.bomb) for ev in rounds) - doubts} de {len(rounds)} rounds"
-    text += f", {doubts} em dúvida (?)" if doubts else ""
+    text += f', {doubts} com "?"' if doubts else ""
     if watcher is not None:
         text += f" ({watcher.reads} telas com a bomb, {watcher.seconds:.0f} s"
         text += f"; {watcher.errors} erros: {watcher.error})" if watcher.errors else ")"
     return text
+
+
+# ---------------------------------------------------------------------------- a segunda olhada
+
+def close_spans(maps, data: dict | None, told: list[list[float]]) -> list[tuple[float, float]]:
+    """Os trechos do vídeo a ler de novo: nos rounds de ataque que ficaram sem bomb, em volta da mensagem do feed e das
+    leituras soltas de uma tela (``CLOSE_S`` antes e depois)."""
+    if not data:
+        return []
+    out: list[tuple[float, float]] = []
+    for ev, wanted, lo, hi in _spans(maps):
+        if ev.bomb != DOUBT or not wanted or for_decision(ev)[1] == DEF:
+            continue
+        near = [(a, b) for a, b in told if lo <= a < hi]
+        near += [(r[2], r[3]) for r in data.get("corridas") or [] if r[0] == CENTER and lo <= r[2] < hi
+                 and _site(r, data["nomes"][CENTER], wanted) is not None]
+        for a, b in sorted((max(lo, a - CLOSE_S), min(hi, b + CLOSE_S)) for a, b in near):
+            if out and a <= out[-1][1]:
+                out[-1] = (out[-1][0], max(out[-1][1], b))
+            else:
+                out.append((a, b))
+    return out[:CLOSE_MAX]
+
+
+def look_closer(path, spans: list[tuple[float, float]], data: dict, *, max_height: int, make_tracker) -> BombWatcher:
+    """Lê o aviso do ataque em todos os quadros de ``spans``, com o vídeo aberto só nesses segundos, e grava em
+    ``data["perto"]``: {"trechos": os lidos, "corridas": como as da passada}. O número das telas é só deste trecho."""
+    from .video import iter_frames
+
+    watcher = BombWatcher((CENTER,))
+    done: list[list[float]] = []
+    data["perto"] = {"trechos": done, "corridas": watcher.runs}
+    for n, (lo, hi) in enumerate(spans):
+        tracker = None
+        for t, frame in iter_frames(path, CLOSE_FPS, start=lo, end=hi, max_height=max_height):
+            tracker = tracker or make_tracker(frame)
+            for i, tile in enumerate(tracker.update(frame)):
+                x, y, w, h = tile.rect
+                watcher.look(t, frame[y:y + h, x:x + w], 100 * n + getattr(tile, "id", i))
+        done.append([round(lo, 2), round(hi, 2)])
+    return watcher

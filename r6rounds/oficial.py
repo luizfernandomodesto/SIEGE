@@ -102,7 +102,7 @@ class RoundOut:
     obj: dict[str, bool] | None = None       # quem plantou/desativou; None = não lido, ou visto sem saber de quem
     in_video: bool = True                    # False = NOT IN THE VOD
     doubt: str = ""                          # a coluna "Conferir kills": a conta dos kills não fecha
-    bomb: str = ""                           # "(Border) Armory", como na lista da coluna Bomb; "" = não lida
+    bomb: str = ""                           # "(Border) Armory", como na lista da coluna Bomb; "" = não achada
     # o que o programa viu e não sabe qual é ("result", "bomb", "kills", "obj"): vai "?" para a planilha
     unsure: frozenset[str] = frozenset()
 
@@ -1234,8 +1234,8 @@ class _Writer:
         self._simple(row, r, "result", "W/L", r.result, mark=not with_kills)
         if not r.in_video:
             return                               # jogado antes da gravação: só o W/L e o lado, que vêm do placar
-        if r.bomb or r.side == "Defesa" or "bomb" in r.unsure:       # (no ataque só aparece quando o time a acha)
-            self._simple(row, r, "bomb", "Bomb", r.bomb, mark=not with_kills)
+        # ("Bombs vazias tem que aparecer como "?" pra eu dar ctrl F", 23/12: também no round em que ele já pôs kills)
+        self._simple(row, r, "bomb", "Bomb", r.bomb, mark=True)
         self._url(row, r)
         before = len(self.p.fills) + len(self.p.clashes)
         self._opening(row, r)
@@ -1457,6 +1457,9 @@ class _Writer:
         wanted.update(op_kind=op[0], op_name=op[1], url=r.url if r.in_video else "", bomb=r.bomb if r.in_video else "")
         if r.in_video:
             wanted.update({name: UNSURE for name in ("result", "bomb") if name in r.unsure})
+            value = self.sheet.get(row, "bomb")
+            if wanted["bomb"] == UNSURE and _has(value) and not _placeholder(value):
+                wanted["bomb"] = ""              # (o "?" nunca troca a bomb que ele escreveu)
         cells = []
         for name, after in wanted.items():
             value = self.sheet.get(row, name)
@@ -1512,12 +1515,12 @@ def _kills_read(r: RoundOut) -> bool:
 
 def _with_unread(r: RoundOut, rounds: tuple[RoundOut, ...]) -> RoundOut:
     """O round do vídeo com o que o programa devia ter lido e não leu entre as dúvidas dele: os kills, o Objetivo ou a
-    bomb da defesa, quando outro round do mapa os tem (sem nenhum, a pasta é de uma versão que não os lia)."""
+    bomb, quando outro round do mapa os tem (sem nenhum, a pasta é de uma versão que não os lia)."""
     if not r.in_video:
         return replace(r, unsure=frozenset())
     unread = {"kills": not _kills_read(r) and any(map(_kills_read, rounds)),
               "obj": r.obj is None and any(o.obj is not None for o in rounds),
-              "bomb": not r.bomb and r.side == "Defesa" and any(o.bomb for o in rounds)}
+              "bomb": not r.bomb and any(o.bomb for o in rounds)}
     return replace(r, unsure=r.unsure | {what for what, missing in unread.items() if missing})
 
 

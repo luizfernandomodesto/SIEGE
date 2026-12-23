@@ -209,14 +209,22 @@ def test_side_and_result_that_differ_are_shown_and_not_changed():
 
 
 def test_bomb_goes_where_it_is_blank():
-    """No ataque sem o aviso ela fica vazia e nem é avisada; na defesa, a que faltou ganha o "?" para ele conferir."""
+    """A que o programa não achou, no ataque ou na defesa, ganha o "?" ("Bombs vazias tem que aparecer como "?" pra eu dar
+    ctrl F", 23/12), só na célula vazia de um round do vídeo: a que ele escreveu fica, e nem vira pergunta."""
     held = {1: {"Bomb": BOMB.lower()}, 2: {"Bomb": "(Border) Vents"}, 3: {"Bomb": "(Border) Vents"}}
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, held))
     p = the_plan(sheet, map_out(changes={n: {"bomb": ""} for n in (3, 4, 8)} | {5: {"in_video": False}}))
     assert {k: v for k, v in written(p.fills).items() if k[1] == "Bomb"} == {
-        (n + 1, "Bomb"): BOMB for n in (6, 7, 9, 10, 11, 12)} | {(9, "Bomb"): "?"}
+        (n + 1, "Bomb"): BOMB for n in (6, 7, 9, 10, 11, 12)} | {(5, "Bomb"): "?", (9, "Bomb"): "?"}
     assert [(x.round, x.what, x.sheet, x.program) for x in p.clashes] == [(2, "Bomb", "(Border) Vents", BOMB)]
-    assert p.notes == ['pus "?" na Bomb do round 8: confira no vídeo']
+    assert p.notes == ['pus "?" na Bomb dos rounds 4 e 8: confira no vídeo']
+    # o "?" que já está lá fica, e a bomb que ele escreveu num round "Not Played" também
+    again = the_plan(sheet.apply(p.fills), map_out(changes={n: {"bomb": ""} for n in (3, 4, 8)} | {5: {"in_video": False}}))
+    assert not again.fills and len(again.clashes) == 1
+    played = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        3: {"Map": "Not Played", "Bomb": "(Border) Vents"}, 4: {"Map": "Not Played", "Bomb": "Not Played"}}))
+    whole = {x.round: written(x.cells) for x in the_plan(played, map_out(changes={n: {"bomb": ""} for n in (3, 4)})).clashes}
+    assert (4, "Bomb") not in whole[3] and whole[4][5, "Bomb"] == "?"
 
 
 def test_round_url_same_video_and_close_is_the_same_link():
@@ -428,13 +436,14 @@ def test_what_is_in_doubt_gets_a_question_mark():
 
 
 def test_the_question_mark_never_enters_a_round_he_filled():
-    """No round com kills dele, a dúvida do programa não escreve nem pergunta."""
+    """No round com kills dele, a dúvida do programa sobre as kills e o Objetivo não escreve nem pergunta (a Bomb que não
+    foi achada, sim: a célula dela está vazia)."""
     his = {"Atom Kills": 2, "GMZ Kills": 1, "Spiritz Kills": 2, "Kason Died": True}
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {1: his, 2: his, 3: {"Atom Kills": 0}}))
     p = the_plan(sheet, map_out(changes={1: {**MISSING, "obj": None, "bomb": ""}, 2: {"kills": None, "died": None},
                                          3: MISSING}))
     assert kills_of(p, 1) == kills_of(p, 2) == {"Hotancold": 0, "Kason": 0} and not p.clashes
-    assert "?" not in {v for (r, _), v in written(p.fills).items() if r in (2, 3)}
+    assert {k for k, v in written(p.fills).items() if v == "?" and k[0] in (2, 3)} == {(2, "Bomb")}
     assert kills_of(p, 3) == dict.fromkeys(O.PLAYERS, "?")                     # (só com 0 ainda é um round vazio)
 
 
@@ -541,10 +550,10 @@ def test_not_in_the_vod_on_both_sides_is_nothing_to_do():
     before = {n: {"in_video": False} for n in range(1, 7)}
     p = the_plan(sheet, map_out("Chalet", "SSG", changes=before))
     assert not p.clashes and not p.confirm and min(r for r, _ in written(p.fills)) == 8
-    # o vídeo tem o round, mas nem tudo foi lido: o que não foi lido fica em branco, não "Not in the VOD"
+    # o vídeo tem o round, mas nem tudo foi lido: o que não foi lido fica em branco (a Bomb, "?"), não "Not in the VOD"
     p = the_plan(sheet, map_out("Chalet", "SSG", changes={**before, 6: {"op": None, "side": "", "bomb": ""}}))
     [x] = p.clashes
-    wanted = {(7, "Nome"): "", (7, "Bomb"): "", (7, "OPK OR OPD"): "", (7, "Side"): "", (7, "W OR L"): "L"}
+    wanted = {(7, "Nome"): "", (7, "Bomb"): "?", (7, "OPK OR OPD"): "", (7, "Side"): "", (7, "W OR L"): "L"}
     assert wanted.items() <= written(x.cells).items()
 
 

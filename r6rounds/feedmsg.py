@@ -206,10 +206,10 @@ def _hits(per_line: dict, scores: np.ndarray, cut: float | None) -> list[int]:
     return out
 
 
-def message_lines(crops: dict | None) -> dict | None:
+def message_lines(crops: dict | None, which: dict | None = None) -> dict | None:
     """As linhas (índices em "linhas" do leituras.json.gz) que são mensagem do jogo, pelos recortes
     do kills_linhas.npz (``killfeed.line_crops``): {"linhas": [...], "tipos": {tipo: info}}. None
-    sem recortes."""
+    sem recortes. ``which``: se dado, recebe as linhas de cada tipo ({"bombs": {...}, "ff": {...}})."""
     if crops is None or not len(crops.get("recortes", [])):
         return None
     tops, letters, line, tiles, born = _prepare(crops)
@@ -238,6 +238,7 @@ def message_lines(crops: dict | None) -> dict | None:
             if len(low) >= MIN_GROUP:
                 info.update(_learn(low, list(range(len(tops))), loc, letters, ok, mold.shape, scores))
         hits = set(_hits(per_line, scores, info["corte"]))
+        own_mold: list[set] = []        # as linhas que só o molde da própria tela achou
         if hits and tiles is not None and born:
             # cada tela com o seu molde: sementes nas linhas dela nascidas junto com as mensagens achadas
             when = np.array(sorted({born[j] for j in hits}))
@@ -255,13 +256,18 @@ def message_lines(crops: dict | None) -> dict | None:
                 tinfo["linhas"] = len(more)
                 per_tile[str(k)] = tinfo
                 found.update(more)
+                own_mold.append(more)
             info["telas"] = per_tile
         info["linhas"] = len(hits) + sum(v["linhas"] for v in info.get("telas", {}).values())
         kinds[name] = info
         found.update(hits)
+        if which is not None:
+            which[name] = set(hits).union(*own_mold)
     for name, (hits, info) in _rare(tops, letters, line, tiles, born).items():
         kinds[name] = info
         found.update(hits)
+        if which is not None:
+            which[name] = set(hits)
     return {"linhas": sorted(found), "tipos": kinds}
 
 

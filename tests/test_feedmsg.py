@@ -92,7 +92,11 @@ def test_each_tile_learns_its_own_drawing_of_the_message(outlast, scale, dy, blu
     no molde da tela 6). O molde da live inteira não acha nada nela; o da própria tela, com as
     sementes nas linhas nascidas junto com as mensagens das outras telas, acha todas."""
     n, crops = _two_tiles(outlast, scale, dy, blur)
-    got = FM.message_lines(crops)
+    kinds = {}
+    got = FM.message_lines(crops, kinds)
+    # as linhas de cada tipo (a hora do "X has found the bombs", ``bombsite.message_times``), nas duas telas
+    assert len(kinds["bombs"]) == got["tipos"]["bombs"]["linhas"] == 60 and not kinds["bombs"] & kinds["ff"]
+    assert set().union(*kinds.values()) == set(got["linhas"]) and FM.message_lines(crops) == got
     assert _count(outlast, got) == {BOMBS: 30, FF: 35, HARD: 0, PLAIN: 0}
     other = _count(outlast, got, n)
     assert other[BOMBS] == 30 and other[FF] >= 34 and other[HARD] == 0 and other[PLAIN] == 0

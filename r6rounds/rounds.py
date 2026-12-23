@@ -415,7 +415,7 @@ class RoundEvent:
     # da montagem dos rounds; None = não lidos (sem 1080p, round sem banner...).
     kills: object = None
     # A bomb do round como na coluna Bomb da planilha do analista ("(Chalet) Bar"), lida na tela
-    # (bombsite.py); "" = não lida, "?" = vista na defesa, mas em dúvida.
+    # (bombsite.py); "?" = não achada, ou em dúvida; "" = a live não foi lida para isso (ou o round não está no vídeo).
     bomb: str = ""
     # O personagem de cada jogador nosso ({"Atom": "MIR", ...}; personagens.py), nos dois lados; "?" = visto, mas
     # em dúvida; quem não foi lido fica de fora.

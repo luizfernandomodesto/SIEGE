@@ -56,7 +56,7 @@ class Target:
 
 
 TO_DADOS = Target(DADOS, SEND_TEXT, "Planilha oficial", "a planilha oficial",
-                  "O Strat e o Tier ficam para você preencher, e também a Bomb do ataque quando ela não aparece na tela.")
+                  'O Strat e o Tier ficam para você preencher. A Bomb que não apareceu na tela vai com "?".')
 TO_HOME = Target(HOMEPAGE, HOME_TEXT, "Homepage", "a Homepage da planilha oficial",
                  "O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você.")
 

@@ -243,12 +243,13 @@ def replay(data: dict) -> list[MatchMap]:
                    [Reveal.from_dict(d) for d in data.get("revelacoes", [])])
     # "kills" (notas das linhas do kill feed) só existe a partir da 0.15.0, e só com os kills pedidos
     kills = data.get("kills")
-    # "bomba" (a bomb do round lida nas telas, bombsite), a partir da 0.17.48; vale mesmo sem nenhuma linha do feed.
+    # "bomba" (a bomb do round lida nas telas, bombsite), a partir da 0.17.48; vale mesmo sem nenhuma linha do feed. A
+    # segunda olhada nos segundos da mensagem do feed ("perto") e a hora dela ("mensagem"), a partir da 0.17.53.
     # Antes das decisões dos kills, como na análise (as janelas dos rounds são as mesmas dela)
     if kills and kills.get("bomba"):
-        from .bombsite import decide as decide_bombs
+        from .bombsite import decide as decide_bombs, message_times
 
-        decide_bombs(maps, kills["bomba"])
+        decide_bombs(maps, kills["bomba"], message_times(kills))
     if kills and kills.get("personagens"):
         from .personagens import decide as decide_picks
 
@@ -344,9 +345,9 @@ def replay(data: dict) -> list[MatchMap]:
         cap_kills(maps)
         # o round com os kills do refeito no remake: a bomb também é a do refeito, como na análise
         if kills.get("bomba"):
-            from .bombsite import decide_redone
+            from .bombsite import decide_redone, message_times
 
-            decide_redone(maps, kills["bomba"])
+            decide_redone(maps, kills["bomba"], message_times(kills))
         if kills.get("personagens"):
             from .personagens import decide_redone as redone_picks
 

@@ -754,6 +754,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                 data["ocr_emendas"] = joined
             stats.t_kills += time.time() - t0
             add_stage(stats.stages, "kills (OCR das linhas)", mark)
+            bombs_with_message(source, opts, maps, data, stats, log=log)
             # o jogador entrou na partida pouco antes da tela "ROUND N+1": o round N não passou no
             # vídeo (NOT IN THE VOD), mesmo com a tela vista bem depois do começo dele
             for ev in match_entries(maps, entries(lines, data["ocr"]), start):
@@ -788,9 +789,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         # molde, live borrada) é montada e conferida sem o vídeo. Desde a 0.17.27 eles também dizem
         # quais linhas são mensagem do jogo ("X has found the bombs"), que não viram kill (feedmsg)
         crops = line_crops(search)
-        messages = feedmsg.message_lines(crops)
+        kinds: dict[str, set[int]] = {}
+        messages = feedmsg.message_lines(crops, kinds)
         if messages is not None:
             data["mensagens"] = messages
+        bombs_with_message(source, opts, maps, data, stats, kinds.get("bombs", ()), log=log)
         # a segunda leitura dos nomes nos recortes (feedalt), nas telas em que os moldes de sempre
         # leem pouco (outro jeito de feed, vídeo borrado, nick com outra tag)
         alt = feedalt.second_reading(data, crops)
@@ -847,7 +850,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         close_counts(maps, data)
         cap_kills(maps)
         # o round com os kills do refeito no remake: a bomb também é a do refeito
-        bombsite.decide_redone(maps, data.get("bomba"))
+        bombsite.decide_redone(maps, data.get("bomba"), bombsite.message_times(data))
         personagens.decide_redone(maps, data.get("personagens"))
         for match in maps:
             read = sum(ev.kills is not None for ev in match.rounds)
@@ -884,6 +887,38 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             from .readings import REPLAY_CROPS_KEY
 
             stats.readings[REPLAY_CROPS_KEY] = {**(cards or {}), **(grid_cards or {})}
+
+
+def bombs_with_message(source: VideoSource, opts: Options, maps: list[MatchMap], data: dict, stats: ScanStats,
+                       lines=None, *, log=print) -> None:
+    """A bomb dos rounds de ataque com a mensagem "X has found the bombs" do kill feed (``lines``: as linhas dela na
+    grade; na live de uma tela só, saem do OCR), antes de qualquer decisão de kill, como na refação. Se a mensagem está lá
+    e a bomb não foi lida (o aviso às vezes some antes do quadro seguinte da passada), abre o vídeo só naqueles segundos e
+    lê todos os quadros (``bombsite.look_closer``). Só mexe na bomb; um erro aqui não para a análise."""
+    from . import bombsite
+
+    bombs = data.get("bomba")
+    if not bombs:
+        return
+    before = bombsite.summary(maps)
+    told = bombs["mensagem"] = bombsite.message_times(data, lines)
+    bombsite.decide(maps, bombs, told)
+    spans = bombsite.close_spans(maps, bombs, told)
+    again = ""
+    if spans:
+        t0, mark = time.time(), stage_mark()
+        try:
+            bombsite.look_closer(source.path, spans, bombs, max_height=max(opts.max_height, 1080),
+                                 make_tracker=lambda frame: _make_tracker(source, opts, frame))
+        except (Exception, SystemExit) as exc:      # noqa: BLE001 (a bomb é só mais uma coluna: o que já foi lido vale)
+            log(f"  Bomb: a segunda olhada parou no meio ({type(exc).__name__}: {exc})")
+        bombsite.decide(maps, bombs, told)
+        spent = time.time() - t0
+        stats.t_kills += spent
+        add_stage(stats.stages, "bomb (segunda olhada)", mark)
+        again = f"; {len(spans)} trecho(s) lidos de novo quadro a quadro, {spent:.0f} s"
+    if again or bombsite.summary(maps) != before:
+        log(f"  Bomb, com a mensagem do kill feed: {bombsite.summary(maps)}{again}")
 
 
 def timing_text(stats: ScanStats, download_s: float | None = None) -> str:
