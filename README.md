@@ -591,7 +591,11 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    de diferença, não sai nome. Contar quadros erraria: no M80 6/21 Labs round 2 a
    tela do Spiritz, que plantou, ficou a 3,00 (4 quadros) e a do Atom a 3,23 (6
    quadros); nos 6 pares das lives de treino em grade, a de quem plantou ficou de
-   0,21 a 0,62 mais perto. (d) Nenhuma tela apontando para o ícone do dono: por
+   0,21 a 0,62 mais perto. Antes disso (desde a 0.17.53), sai da conta a tela em
+   que os números do placar põem no ícone de outro jogador o quadradinho que ainda
+   cabe no lugar do dono: no WC 22/5 Labs round 6 a tela do Atom (3,20) empatava
+   com a do Spiritz, que plantou (3,16), e a barra de cima não dava o nome.
+   (d) Nenhuma tela apontando para o ícone do dono: por
    eliminação, se 4 telas mostram o quadradinho no ícone de outro jogador
    (sumindo no plant) e a quinta não mostra nenhum, o plant foi do dono da quinta,
    se estava vivo (round 3 de Border do JJ 12/11, o Hotancold); e se só um jogador

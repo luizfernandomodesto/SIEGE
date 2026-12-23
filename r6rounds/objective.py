@@ -11,7 +11,9 @@ e M80 06/09 round 2 (plant deles):
    (laranja em algumas lives) no canto de baixo, à direita, do ícone dele na barra de
    cima, em todas as telas do time dele. O dono da tela é o ícone do nosso time mais à
    direita (colado no placar); na tela de quem plantou, o quadradinho está nesse ícone
-   até o plant e some com ele. Na defesa nenhuma tela nossa tem o quadradinho.
+   até o plant e some com ele. Na defesa nenhuma tela nossa tem o quadradinho. A tela em que
+   os números do placar põem o quadradinho no ícone de outro não dá o nome do dono dela
+   (``away_tiles``, da 0.17.53).
 3. Plant nosso sem a tela de quem plantou: o round termina com "FAILED TO PROTECT THE DEFUSER"
    (derrota: eles desativaram) ou "BOMB DISARMED" (vitória: o desativador terminou).
 4. Quem desativou (``decide``): o round termina com "DEFUSER DISABLED" (vitória nossa). Com
@@ -82,8 +84,11 @@ BADGE_DX_MAX = 6.5             # até onde procurar, a partir do centro do retâ
 # Distância entre o centro do retângulo e a borda direita do quadradinho, no ícone mais à
 # direita (o do dono da tela): 2.63-2.9 nas lives vistas; o ícone seguinte fica ~0.8 mais
 # longe (3.68-3.85). Placar de 2 dígitos empurra ~0.5. No fim da faixa cabe também o ícone do vizinho
-# (5F 26/8 Villa round 9: 3.35, na tela do Atom), e encolher a faixa perde quem plantou (WC 6/14 Labs
-# round 9: o Spiritz, 3.26): quem separa os dois é ``name_planter``.
+# (na tela do Atom: 3.2 no WC 22/5 Labs round 6, 3.35 no 5F 26/8 Villa round 9). Os dois se misturam
+# (o do dono foi até 3.26, WC 14/6 Labs round 9: o Spiritz) e a distância sozinha não separa: cortar a
+# faixa em 3.30 não perde nenhum nome do treino, mas deixa dentro os vizinhos de 3.2 a 3.29, e em 3.25
+# já perde o do WC 14/6. Quem separa são os números do placar da tela (``away_tiles``); sem eles, só as
+# duas pistas juntas (``name_planter``) trocam o nome.
 OWNER_DX = (2.2, 3.35)
 # Plant nosso: quadradinho nos 3 ícones mais perto do tempo (mais longe, a arte de algum ícone e
 # a cor do time laranja às vezes passam por quadradinho), em 2+ quadros da mesma tela
@@ -495,8 +500,9 @@ def _pointing(rec: dict, skip: set[int] | frozenset = frozenset(),
               own: dict[int, list[tuple[list, float]]] | None = None) -> list[tuple[int, int]]:
     """(quadros, tela) das telas com o quadradinho no ícone do dono antes do plant e não depois,
     da com mais quadros para a com menos. Não contam as telas de ``skip`` (o dono já tinha
-    morrido) nem as com o quadradinho mais longe que o lugar do ícone do dono aprendido na live
-    (``own``, de ``owner_positions``): ali é o ícone do vizinho."""
+    morrido, ou os números do placar dizem que o ícone é de outro: ``away_tiles``) nem as com o
+    quadradinho mais longe que o lugar do ícone do dono aprendido na live (``own``, de
+    ``owner_positions``): ali é o ícone do vizinho."""
     found = []
     for tile, seen in rec["telas"].items():
         hits, dx, _, _, _ = _tile_view(rec, seen)
@@ -530,11 +536,13 @@ def _stays(rec: dict, seen: dict) -> bool:
 
 def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = frozenset(),
             names: tuple[str, ...] = (), own: dict[int, list[tuple[list, float]]] | None = None,
-            doubtful: set[str] | frozenset = frozenset()) -> str | None:
+            doubtful: set[str] | frozenset = frozenset(), away: set[int] | frozenset = frozenset()) -> str | None:
     """Quem plantou (None se não deu para saber). ``gone``: quem já tinha morrido no kill feed
     na hora do plant (não plantou); ``names``: o time; ``own``: ``owner_positions`` da live;
     ``doubtful``: quem o kill feed leu morrendo 2 ou mais vezes no round (alguma dessas mortes é
-    de outro, com o nome mal lido: na eliminação entre os vivos ele continua vivo).
+    de outro, com o nome mal lido: na eliminação entre os vivos ele continua vivo); ``away``: as
+    telas em que os números do placar põem o quadradinho no ícone de outro (``away_tiles``), que
+    não apontam para o dono delas.
 
     1. O dono da tela com o quadradinho no ícone do dono (``_pointing``), fora as telas de quem já
        tinha morrido. No JJ 12/11 Labs round 12 a tela do Atom (2,95) e a do Hotancold (3,35: o
@@ -556,7 +564,7 @@ def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = froz
        quem foi lido morrendo 2+ vezes contado como vivo (uma morte mal lida não pode tirar quem
        plantou dos vivos e dar o nome de um morto; nos 87 plants de treino, nenhum muda)."""
     dead_tiles = {tile for tile, who in owners.items() if who in gone}
-    pointing = _pointing(rec, frozenset(), own)
+    pointing = _pointing(rec, away, own)
     found = [(hits, tile) for hits, tile in pointing if tile not in dead_tiles]
     if found:
         if len({owners.get(tile) for _, tile in found}) > 1:
@@ -567,7 +575,7 @@ def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = froz
     views = {int(t): (_tile_view(rec, seen), seen) for t, seen in rec["telas"].items() if int(t) in owners}
     blank = [t for t, ((_, _, badge, _, n), _) in views.items() if not badge and n >= BLANK_MIN_FRAMES]
     elsewhere = [t for t, ((_, _, _, other, _), seen) in views.items()
-                 if other >= CARRIER_MIN_FRAMES and not _stays(rec, seen)]
+                 if t in away or (other >= CARRIER_MIN_FRAMES and not _stays(rec, seen))]
     by_tiles = None
     if (len(views) == TEAM_SIZE and len({owners[t] for t in views}) == TEAM_SIZE and len(blank) == 1
             and len(elsewhere) == TEAM_SIZE - 1 and owners[blank[0]] not in gone):
@@ -578,7 +586,7 @@ def planter(rec: dict, owners: dict[int, str], gone: set[str] | frozenset = froz
         last = None                 # a tela dele mostra o quadradinho no ícone de outro
     if by_tiles and last and by_tiles != last:
         return None
-    return by_tiles or last or _by_elimination(rec, owners, gone - set(doubtful), names)
+    return by_tiles or last or _by_elimination(rec, owners, gone - set(doubtful), names, away)
 
 
 def _closest(rec: dict, found: list[tuple[int, int]], owners: dict[int, str]) -> str | None:
@@ -610,9 +618,10 @@ def _vanishes(rec: dict, seen: dict) -> bool:
     return False
 
 
-def _by_elimination(rec: dict, owners: dict[int, str], gone, names) -> str | None:
+def _by_elimination(rec: dict, owners: dict[int, str], gone, names,
+                    away: set[int] | frozenset = frozenset()) -> str | None:
     """Quem plantou por eliminação entre os vivos (fora ``gone``): todos menos um com a tela
-    mostrando o quadradinho no ícone de outro jogador, sumindo no plant (``_vanishes``); plantou o
+    mostrando o quadradinho no ícone de outro jogador, sumindo no plant (``_vanishes``, ou ``away``); plantou o
     que sobra, se a tela dele não mostra quadradinho em outro ícone (em branco, ou com 1 quadro
     solto) e tem pelo menos ``BLANK_MIN_FRAMES`` quadros antes do plant. None se algum vivo tem
     uma tela com e outra sem, ou se sobram 2 ou mais.
@@ -642,9 +651,10 @@ def _by_elimination(rec: dict, owners: dict[int, str], gone, names) -> str | Non
     alive = [w for w in names if w not in gone]
     left = []
     for who in alive:
-        seen = [rec["telas"][str(t)] for t in tiles_of.get(who, []) if str(t) in rec["telas"]
-                and any(tf < rec["t"] for tf, _ in rec["telas"][str(t)]["quadros"])]
-        other = [_vanishes(rec, s) and not _tile_view(rec, s)[0] for s in seen]
+        tiles = [t for t in tiles_of.get(who, []) if str(t) in rec["telas"]
+                 and any(tf < rec["t"] for tf, _ in rec["telas"][str(t)]["quadros"])]
+        seen = [rec["telas"][str(t)] for t in tiles]
+        other = [t in away or (_vanishes(rec, s) and not _tile_view(rec, s)[0]) for t, s in zip(tiles, seen)]
         if seen and all(other):
             continue                # a tela dele mostra o quadradinho no ícone de outro
         if any(other):
@@ -1032,7 +1042,8 @@ def defuse_prompt_seen(prompts: list | None, lo: float, hi: float) -> bool:
 
 def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, ...],
            devices: list | None = None, slots: list | None = None, prompts: list | None = None,
-           cards: list | None = None, presence: list | None = None, plants: list | None = None) -> dict[int, str]:
+           cards: list | None = None, presence: list | None = None, plants: list | None = None,
+           geometry: list | None = None) -> dict[int, str]:
     """Põe ``ev.kills.objective`` = (jogador ou None, PLANT/DEFUSE) nos rounds com os kills lidos:
     o plant nosso (jogador None se não deu para saber quem) ou a desativação nossa; () se nenhum.
     ``devices``: os quadros com o aparelho de desativar (``ObjectiveTracker.devices``; None nas
@@ -1050,6 +1061,8 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
     nele, e a tela sem dono ganha o dos cards; cada round usa os donos da hora do plant (ou do fim
     do round, na desativação), com o motivo em ``objective_note`` quando isso muda o nome.
     ``plants``: lista que ganha os plants nossos vistos na barra (``OurPlant``), para ``name_planters``.
+    ``geometry``: os números do placar de cada tela (``badge_slots``, da 0.17.39; None nas leituras de
+    antes): a tela em que eles põem o quadradinho no ícone de outro não dá o nome do dono dela.
     Devolve o dono de cada tela na live.
 
     O plant do round é o primeiro plant nosso (``ours``) da janela depois da escolha de operador e
@@ -1128,12 +1141,13 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
             dead = {fe.who for fe in rk.events if fe.kind == "morte" and fe.t <= rec["t"]}
             deaths = [fe.who for fe in rk.events if fe.kind == "morte"]
             twice = {w for w in set(deaths) if deaths.count(w) > 1}
-            rk.objective = (_plant_by(rec, owners, gone, dead, names, own, prompts, twice), PLANT)
+            away = away_tiles(rec, geometry)
+            rk.objective = (_plant_by(rec, owners, gone, dead, names, own, prompts, twice, away), PLANT)
             if table is not None:
                 # (o quadradinho: nos LOOK_S antes e depois do plant; o aviso "(F) DEFUSE", de
                 # PROMPT_BEFORE_S antes a PROMPT_AFTER_S depois)
                 _checked(rk, rec["t"], owners, table,
-                         lambda now: _plant_by(rec, now, gone, dead, names, own, prompts, twice),
+                         lambda now: _plant_by(rec, now, gone, dead, names, own, prompts, twice, away),
                          rec["t"] - max(LOOK_S, PROMPT_BEFORE_S), rec["t"] + max(LOOK_S, PROMPT_AFTER_S))
             if plants is not None:
                 now = owners
@@ -1165,10 +1179,11 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
 
 
 def _plant_by(rec: dict, owners: dict[int, str], gone: set[str], dead: set[str], names: tuple[str, ...],
-              own: dict, prompts: list | None, doubtful: set[str] = frozenset()) -> str | None:
-    """Quem plantou (``planter``, com ``doubtful`` os nomes lidos morrendo 2+ vezes no round; sem
-    nome, pelo aviso "(F) DEFUSE": ``prompt_planter``)."""
-    who = planter(rec, owners, gone, names, own, doubtful)
+              own: dict, prompts: list | None, doubtful: set[str] = frozenset(),
+              away: set[int] | frozenset = frozenset()) -> str | None:
+    """Quem plantou (``planter``, com ``doubtful`` os nomes lidos morrendo 2+ vezes no round e ``away``
+    de ``away_tiles``; sem nome, pelo aviso "(F) DEFUSE": ``prompt_planter``)."""
+    who = planter(rec, owners, gone, names, own, doubtful, away)
     if who is None and prompts:
         who = prompt_planter(rec["t"], prompts, owners, dead, names)
     return who
@@ -1197,6 +1212,15 @@ class BarOrder:
     moved: set[int] = field(default_factory=set)
 
 
+def _score_at(geometry: list | None, tile: int, t: float) -> list | None:
+    """Os números do placar da ``tile`` que valem na hora ``t`` (o último registro até ela)."""
+    geo = None
+    for tf, k, *row in geometry or []:
+        if int(k) == tile and tf <= t:
+            geo = row
+    return geo
+
+
 def badge_slots(rec: dict, geometry: list | None) -> dict[int, int]:
     """Em cada tela, o lugar do nosso ícone (0 a 4; o 4 é o do dono) com o quadradinho que some no plant: em
     ``BADGE_MIN_FRAMES`` quadros ou mais antes dele, pelo menos o dobro de qualquer outro lugar, e em no máximo
@@ -1204,10 +1228,7 @@ def badge_slots(rec: dict, geometry: list | None) -> dict[int, int]:
     [tempo, tela, nosso, deles, topo, altura])."""
     out: dict[int, int] = {}
     for key, seen in rec["telas"].items():
-        geo = None
-        for t, tile, *row in geometry or []:
-            if int(tile) == int(key) and t <= rec["t"]:
-                geo = row
+        geo = _score_at(geometry, int(key), rec["t"])
         if geo is None:
             continue
         before: Counter = Counter()
@@ -1226,6 +1247,27 @@ def badge_slots(rec: dict, geometry: list | None) -> dict[int, int]:
                         if n >= BADGE_MIN_FRAMES and after[k] <= AFTER_MAX_SHARE * n_after), reverse=True)
         if found and (len(found) == 1 or found[0][0] >= 2 * found[1][0]):
             out[int(key)] = found[0][1]
+    return out
+
+
+def away_tiles(rec: dict, geometry: list | None) -> set[int]:
+    """As telas em que os números do placar põem no ícone de outro jogador (``badge_slots``) o quadradinho que ainda cabe
+    em ``OWNER_DX``: é o do vizinho, e a tela não aponta para o dono dela.
+
+    Nos 248 plants nossos das 126 lives de treino (23/12) são 9 telas, do Atom e do Hotancold, com o quadradinho de 3,2
+    a 3,35, e quem plantou nunca foi o dono (6 pelo gabarito do analista, 3 pelas pistas do programa). Mudam 2 plants:
+    no WC 22/5 Labs round 6 a tela do Atom empatava com a do Spiritz (o do gabarito) e a barra não dava o nome; no 5F
+    26/8 Villa round 9 saía Atom, e é o Hotancold pelo aviso só na tela dele e pelo quadradinho no ícone dele em 3
+    outras telas (falta o analista confirmar). Só tira a tela da conta: não desmente o aviso "(F) DEFUSE" na tela do
+    dono, porque o placar às vezes é achado no lugar errado (5F 21/8 Chalet round 2: na tela do Kason, o único vivo e
+    quem plantou, eles dão o 4º ícone)."""
+    out = set()
+    for tile, slot in badge_slots(rec, geometry).items():
+        seen = rec["telas"][str(tile)]
+        dx = _tile_view(rec, seen)[1]
+        if slot != OWNER_SLOT and dx is not None:
+            if badge_slot(_score_at(geometry, tile, rec["t"]), seen["caixa"], dx) == slot:
+                out.add(tile)
     return out
 
 
@@ -1261,15 +1303,10 @@ def name_planter(plant: OurPlant, prompts: list | None, bar: BarOrder, geometry:
 
     As duas juntas: o aviso forte (``prompt_planter``) só na tela dele e o quadradinho no ícone dele em
     ``BADGE_MIN_TILES`` ou mais das outras telas. Uma não depende da outra (de quem é a tela, e a ordem dos ícones nas
-    outras). Dos 47 plants de treino assim (23/12), 45 já saíam com esse nome e nenhum contradiz o gabarito; os outros
-    dois saíam com o nome errado:
-
-    - C9 29/5 Chalet round 2: saía Kason, por 1 quadro da tela dele (3,0, 2 s antes), e foi o Atom (o analista
-      confirmou). A tela do Atom mostrou o aviso em 14 quadros, de 9 a 0,5 s antes (nota até 134), e o quadradinho
-      estava no ícone dele nas telas dele, do GMZ e do Spiritz;
-    - 5F 26/8 Villa round 9: saía Atom, pela tela dele com o quadradinho a 3,35, o fim de ``OWNER_DX``, e foi o
-      Hotancold. Pelos números do placar da tela (``badge_slots``), ali é o ícone do vizinho, e o do Hotancold nas telas
-      do Atom, do GMZ e do Kason; o aviso ficou só na tela do Hotancold, de 5 s antes até o plant."""
+    outras). Dos 47 plants de treino assim (23/12), 46 já saem de ``decide`` com esse nome. O outro é o C9 29/5 Chalet
+    round 2: saía Kason, por 1 quadro da tela dele (3,0, 2 s antes), e foi o Atom (o analista confirmou). A tela do Atom
+    mostrou o aviso em 14 quadros, de 9 a 0,5 s antes (nota até 134), e o quadradinho estava no ícone dele nas telas
+    dele, do GMZ e do Spiritz."""
     t = plant.rec["t"]
     slots = badge_slots(plant.rec, geometry)
     can = {tile: _slot_names(tile, slot, plant.owners, bar.deaths, names) for tile, slot in slots.items()}

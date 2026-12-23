@@ -5584,7 +5584,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         plants: list = []         # os plants nossos vistos na barra de cima
         icon_order: dict = {}
         tile_owners = decide_objective(maps, objective, owners, NAMES, devices, slots, prompts,
-                                       cards=cards, presence=presence, plants=plants)
+                                       cards=cards, presence=presence, plants=plants,
+                                       geometry=(icons or {}).get("geometria"))
         if icons and icons.get("quadros") and not single:
             # os 10 ícones da barra (0.17.39 em diante): mortes nossas que faltam e o primeiro duelo (depois do
             # Objetivo: ele continua o de antes)

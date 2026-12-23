@@ -1,10 +1,12 @@
 """O plant nosso que ficava "?" (``objective.name_planters``, da 0.17.53): o quadradinho do desativador no ícone do
 mesmo jogador em 2 telas ou mais (de quem é cada ícone: a ordem dos ícones do mapa) e o aviso "(F) DEFUSE" fraco numa
-tela só. As duas pistas juntas, com o aviso forte, trocam o nome dado.
+tela só. As duas pistas juntas, com o aviso forte, trocam o nome dado. E a tela que mostra o quadradinho no ícone do
+vizinho do dono (``objective.away_tiles``) não dá o nome do dono.
 
-Rounds conferidos, nas leituras de verdade: C9 29/5 Fortress round 12 (o Spiritz) e 5F 2/8 Chalet round 8 (o Hotancold),
-que saíam "?"; C9 29/5 Chalet round 2 (o Atom, e saía Kason) e 5F 26/8 Villa round 9 (o Hotancold, e saía Atom). E
-montados: quando uma pista contradiz a outra, continua "?"."""
+Rounds que o analista conferiu, nas leituras de verdade: C9 29/5 Fortress round 12 (o Spiritz) e 5F 2/8 Chalet round 8
+(o Hotancold), que saíam "?", e C9 29/5 Chalet round 2 (o Atom, e saía Kason). O 5F 26/8 Villa round 9 (saía Atom) é o
+Hotancold pelas pistas do próprio programa: falta o analista confirmar. E montados: quando uma pista contradiz a outra,
+continua "?"."""
 
 from __future__ import annotations
 
@@ -89,22 +91,26 @@ def test_c9_29_5_chalet_round_2_pelas_duas_pistas_e_o_atom():
     assert _round("c9_5_29_chalet", "Chalet", 2, icones=None).objective == ("Kason", "plant")
 
 
-def test_5f_26_8_villa_round_9_foi_o_hotancold_e_nao_o_vizinho_do_dono_da_tela():
-    """Na tela do Atom (2) o quadradinho ficou a 3,35 do tempo em todos os quadros: ainda cabe em ``OWNER_DX``, e o Atom
-    saía como quem plantou. Pelos números do placar da tela ele está no 4º ícone, o do vizinho do dono: o do Hotancold,
-    como nas telas do GMZ (0) e do Kason (5). E só a tela do Hotancold (1) mostrou o aviso, de 5 s antes até o plant."""
+def test_5f_26_8_villa_round_9_a_tela_do_atom_mostra_o_icone_do_vizinho():
+    """Na tela do Atom (2) o quadradinho ficou a 3,35 do tempo em todos os quadros, o fim de ``OWNER_DX``, e o Atom saía
+    como quem plantou. Pelos números do placar da tela ele está no 4º ícone, o do vizinho do dono: o do Hotancold, como
+    nas telas do GMZ (0) e do Kason (5). E só a tela do Hotancold (1) mostrou o aviso, de 5 s antes até o plant. São as
+    pistas do programa: falta o analista confirmar o Hotancold."""
     data = readings.load(CASES / "5f_8_26.json.gz")
     rec = next(r for r in data["kills"]["objetivo"] if r["t"] == 2275.5)
-    before = [dxs for tf, dxs in rec["telas"]["2"]["quadros"] if tf < rec["t"]]
-    assert before == [[3.35]] * 6 and OBJ.owner_badge(before[0])
-    assert OBJ.badge_slots(rec, data["kills"]["icones"]["geometria"]) == {0: 1, 2: I.OWNER_SLOT - 1, 5: 2}
+    assert [dxs for tf, dxs in rec["telas"]["2"]["quadros"] if tf < rec["t"]] == [[3.35]] * 6
+    icons = data["kills"]["icones"]
+    assert OBJ.badge_slots(rec, icons["geometria"]) == {0: 1, 2: I.OWNER_SLOT - 1, 5: 2}
+    assert OBJ.away_tiles(rec, icons["geometria"]) <= {2}                       # as outras duas nem cabem na faixa
+    # a tela do Atom não dá o nome dele: o aviso dá o do Hotancold, sem precisar trocar nada (sem nota)
     rk = _round("5f_8_26", "Villa", 9)
+    assert (rk.objective, rk.objective_note) == (("Hotancold", "plant"), "")
+    # sem o aviso, o quadradinho no ícone dele em 3 telas dá o mesmo
+    rk = _round("5f_8_26", "Villa", 9, plant_aviso=[])
     assert rk.objective == ("Hotancold", "plant")
-    assert rk.objective_note == ('pelo aviso "(F) DEFUSE" só na tela dele (tela 1) e pelo quadradinho no ícone dele em '
-                                 "outras 3 telas; sem isso saía Atom")
-    # uma das pistas sozinha não troca o nome dado
-    assert _round("5f_8_26", "Villa", 9, plant_aviso=[]).objective == ("Atom", "plant")
-    assert _round("5f_8_26", "Villa", 9, icones=None).objective == ("Atom", "plant")
+    assert rk.objective_note == "pelo quadradinho no ícone dele na barra de cima (3 telas)"
+    # sem os números do placar (leitura de antes da 0.17.39) sobra só o aviso: sozinho ele não troca o nome dado
+    assert "sem isso saía" not in _round("5f_8_26", "Villa", 9, icones=None).objective_note
     # os outros dois plants do mapa ficam com o nome da tela de quem plantou, sem nota
     others = [_round("5f_8_26", "Villa", n) for n in (8, 12)]
     assert [(o.objective[0], o.objective_note) for o in others] == [("Spiritz", ""), ("GMZ", "")]
@@ -169,6 +175,85 @@ def test_the_slot_with_the_badge_before_the_plant_and_not_after():
     assert OBJ.badge_slots(_rec({0: [2]}, frames=1), GEOMETRY) == {}
     assert OBJ.badge_slots(rec, None) == {}
     assert OBJ.badge_slots(rec, [[T + 5, 0, *GEO]]) == {}              # a geometria de depois do plant não serve
+
+
+# ---- a tela que mostra o ícone do vizinho do dono (``away_tiles``) ----
+
+# WC 22/5 Labs round 6 (plantou o Spiritz, pelo gabarito): a tela do Atom (7) com o quadradinho no 4º ícone, a 3,2, e a do
+# Spiritz (5) no dele, a 3,16; o GMZ e o Kason já tinham morrido. Cada tela: (retângulo, distância antes do plant)
+WC_OWNERS = {7: "Atom", 3: "Hotancold", 2: "GMZ", 5: "Spiritz", 4: "Kason"}
+WC_TILES = {3: ([292, 0, 42, 20], 3.8), 4: ([294, 18, 36, 20], None), 7: ([296, 12, 37, 22], 3.2),
+            2: ([294, 32, 40, 20], 6.25), 5: ([294, 31, 40, 19], 3.16)}
+WC_GEOMETRY = [[T - 20, 3, 158.0, 217.5, 2.0, 13.0], [T - 20, 4, 155.5, 218.5, 0.0, 9.0], [T - 7, 7, 161.0, 215.0, 18.0, 11.0],
+               [T - 20, 2, 160.0, 217.0, 37.0, 10.0], [T - 9, 5, 157.5, 216.5, 35.0, 10.0]]
+
+
+def _seen(tiles: dict, frames=6) -> dict:
+    return {"t": T, "apoio": 30, "telas": {str(k): {"caixa": box, "quadros":
+            [[T - 0.5 * i, [dx] if dx and i <= frames else []] for i in range(6, 0, -1)] + [[T + 0.5 * i, []] for i in range(7)]}
+            for k, (box, dx) in tiles.items()}}
+
+
+def test_wc_22_5_labs_round_6_foi_o_spiritz_e_a_tela_do_atom_mostra_o_vizinho():
+    rec, gone = _seen(WC_TILES), {"GMZ", "Kason"}
+    assert OBJ.badge_slots(rec, WC_GEOMETRY) == {3: 3, 7: 3, 2: 0, 5: I.OWNER_SLOT}
+    assert OBJ.away_tiles(rec, WC_GEOMETRY) == {7}
+    assert OBJ.planter(rec, WC_OWNERS, gone, KF.NAMES) is None                  # as duas telas perto demais uma da outra
+    assert OBJ.planter(rec, WC_OWNERS, gone, KF.NAMES, away={7}) == "Spiritz"
+
+
+def test_without_the_numbers_of_the_score_no_tile_is_left_out():
+    rec = _seen(WC_TILES)
+    assert OBJ.away_tiles(rec, None) == OBJ.away_tiles(rec, []) == set()
+    assert OBJ.away_tiles(rec, [[T + 5, *row] for _, *row in WC_GEOMETRY]) == set()          # os de depois do plant
+    # o quadradinho do dono fora do lugar de todo ícone, com outro mais longe num lugar certo: não é o do vizinho
+    rec = _seen({7: ([296, 12, 37, 22], 2.9)})
+    for row in rec["telas"]["7"]["quadros"][:6]:
+        row[1].append(3.9)
+    assert OBJ.badge_slots(rec, WC_GEOMETRY) == {7: 2} and OBJ.away_tiles(rec, WC_GEOMETRY) == set()
+
+
+def test_the_owner_of_a_tile_with_the_neighbour_icon_is_not_named_by_elimination():
+    """As telas dos outros 4 com o quadradinho no ícone de outro, e a do Atom no do vizinho dele: nenhuma aponta para o
+    dono, e o Atom não é o que sobra. Nem quando ele é o único vivo."""
+    rec = _seen({**WC_TILES, 4: ([294, 18, 36, 20], 4.2), 5: ([294, 31, 40, 19], 4.0)})
+    assert OBJ.away_tiles(rec, WC_GEOMETRY) == {7}
+    for gone in (set(), {"GMZ", "Kason"}, set(KF.NAMES) - {"Atom"}):
+        assert OBJ.planter(rec, WC_OWNERS, gone, KF.NAMES, away={7}) is None
+    # com a tela do Hotancold em branco, o que sobra é ele, e não "ele ou o Atom"
+    rec = _seen({**WC_TILES, 3: ([292, 0, 42, 20], None), 4: ([294, 18, 36, 20], 4.2), 5: ([294, 31, 40, 19], 4.0)})
+    assert OBJ.planter(rec, WC_OWNERS, set(), KF.NAMES, away={7}) == "Hotancold"
+    assert OBJ.planter(rec, WC_OWNERS, {"GMZ"}, KF.NAMES, away={7}) == "Hotancold"
+
+
+def _decided(rec, owners, prompts=(), geometry=WC_GEOMETRY, cards=None, presence=None):
+    match = _match()
+    for ev in match.rounds:
+        ev.kills = KF.RoundKills()
+    OBJ.decide([match], [rec], dict(owners), KF.NAMES, prompts=list(prompts), cards=cards, presence=presence, geometry=geometry)
+    return match.rounds[1].kills.objective
+
+
+def test_the_neighbour_icon_takes_back_the_tile_but_not_the_prompt_on_it():
+    """O placar às vezes é achado no lugar errado (5F 21/8 Chalet round 2: na tela do Kason, que plantou): os números só
+    tiram a tela da conta, e o aviso na tela do dono continua dando o nome dele."""
+    alone = _seen({**WC_TILES, 4: ([294, 18, 36, 20], 4.2), 5: ([294, 31, 40, 19], 4.0)})
+    prompts = [[T - s, 7, 45, 4, 0.5, 0.67] for s in STRONG]
+    assert _decided(alone, WC_OWNERS) == (None, "plant")
+    assert _decided(alone, WC_OWNERS, prompts) == ("Atom", "plant")
+    assert _decided(_seen(WC_TILES), WC_OWNERS) == ("Spiritz", "plant")
+
+
+def test_the_neighbour_icon_counts_also_with_the_owners_of_the_segment():
+    """O card do trecho do plant diz GMZ na tela 5, que na live é do Spiritz: ela fica sem dono, o nome é refeito, e a do
+    Atom, com o ícone do vizinho, continua fora."""
+    grid = [[tile, 0.0, 1000.0] for tile in WC_OWNERS]
+    assert _decided(_seen(WC_TILES), WC_OWNERS, cards=[], presence=grid) == ("Spiritz", "plant")
+    assert _decided(_seen(WC_TILES), WC_OWNERS, cards=_card(5, "GMZ", 100.0), presence=grid) == (None, "plant")
+    # nenhuma tela no ícone do dono e duas em branco: sem nome, e a do Atom não volta na conta refeita
+    blank = _seen({**WC_TILES, 2: ([294, 32, 40, 20], None), 3: ([292, 0, 42, 20], None), 4: ([294, 18, 36, 20], 4.2),
+                   5: ([294, 31, 40, 19], 4.0)})
+    assert _decided(blank, WC_OWNERS, cards=_card(5, "GMZ", 100.0), presence=grid) == (None, "plant")
 
 
 # ---- quem plantou ----

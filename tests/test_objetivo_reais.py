@@ -8,7 +8,8 @@ versão pode fazer: marcar TRUE no jogador errado, marcar Objetivo num round sem
 desativação nossa, deixar de ver um plant ou uma desativação nossa, ou acertar menos nomes.
 
 Com ``"outros_rounds": "não conferidos"`` o analista conferiu só os rounds do gabarito (os que o
-programa tinha marcado): os outros rounds do caso não são cobrados.
+programa tinha marcado): os outros rounds do caso não são cobrados. O nome do 5F 26/8 Villa round 9 (o Hotancold) não
+veio do analista: são as pistas do próprio programa, e falta ele confirmar (o ``"obs"`` do caso diz).
 """
 
 from __future__ import annotations
