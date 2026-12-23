@@ -449,12 +449,10 @@ def test_the_new_game_ban_phase_ends_at_its_first_banner_even_a_redone_round():
      "KAI MIR BAN YIN SNA GRIM GRIM NOM ACE KAI BAN CLA"),
     ("ssg_5_21", "Border", "AZA MIR SOL SNA DEI BLI GLA YIN SNA AZA MIR SMO",
      "AZA MIR SOL SNA DEI BLI YIN GLA SNA MIR AZA SMO"),
-    ("ssg_5_26", "Chalet", "AZA THO SMO SNA DEI BLI SNA GRIM LIO AZA THO ELA",
-     "AZA THO SMO SNA DEI BLI GRIM SNA LIO AZA THO ELA"),
 ])
 def test_in_a_recreated_room_the_ban_order_is_the_first_rooms(name, map_name, first, new):
-    """Packer 5/24 Labs (remake no round 4), SSG 5/21 Border (no 2) e SSG 5/26 Chalet (no 5): a sala
-    foi recriada com o placar de antes e os bans postos à mão, os mesmos operadores em outra ordem.
+    """Packer 5/24 Labs (remake no round 4) e SSG 5/21 Border (no 2): a sala foi recriada com o placar de
+    antes e os bans postos à mão, os mesmos operadores em outra ordem.
 
     Vale a ordem da sala inicial. Até a 0.17.52 valia a da nova (é a que a planilha tinha nestes mapas), e
     este teste cobrava ela; mudou por decisão do analista em 23/12. O aviso diz qual era a da nova; sem as
@@ -468,11 +466,33 @@ def test_in_a_recreated_room_the_ban_order_is_the_first_rooms(name, map_name, fi
     said = [note.split("(")[1].split(")")[0] for note in match.bans.notes if "vale a da sala inicial" in note]
     assert said and sorted(said) == sorted(" ".join(later) for before, later in groups if before != later)
     [game] = [g for g in bans._new_games(match) if g.half == 1]
-    assert game.round_no in (2, 4, 5) and not game.fresh and bans.remake_half(match) != 1
+    assert game.round_no in (2, 4) and not game.fresh and bans.remake_half(match) != 1
     late = dict(data, bans=[o for o in data["bans"] if not match.rounds[0].t_start - 600 <= o["t"] < game.since],
                 revelacoes=[r for r in data["revelacoes"] if not match.rounds[0].t_start - 600 <= r["t"] < game.since])
     again = next(m for m in readings.replay(late) if m.name == map_name)
     assert not any("vale a da sala inicial" in note for note in again.bans.notes)
+
+
+def test_the_first_order_is_the_reveals_even_against_the_hud_of_that_room():
+    """SSG 5/26, Chalet: a revelação do round 1 deu, dos nossos bans de ataque, GRIM (6893 s) e depois SNAKE
+    (6913 s), em 3 telas. O HUD dos rounds 2 a 5 mostra SNA e GRIM, e o da sala recriada no round 5, GRIM e SNA de
+    novo: a sala já tinha sido refeita antes do round 2, sem o lobby no vídeo. A ordem inicial é a da revelação,
+    que é o próprio ban sendo feito (e é a da planilha); a do HUD só vale quando os 2 bans não apareceram nela."""
+    from r6rounds import readings
+
+    data = readings.load(DATA / "bans_reais" / "ssg_5_26.json.gz")
+    chalet = next(m for m in readings.replay(data) if m.name == "Chalet")
+    [room] = bans._early_rooms(chalet, 1)
+    observations = [bans.BanObs.from_dict(d) for d in data["bans"]]
+    reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
+    assert bans._room_order(chalet, observations, [], -1e18, 1, True, room)[0] == ["SNA", "GRIM", "LIO"]
+    assert bans._room_order(chalet, observations, reveals, -1e18, 1, True, room)[0] == ["GRIM", "SNA", "LIO"]
+    assert " ".join(chalet.bans.sheet_values()) == "AZA THO SMO SNA DEI BLI GRIM SNA LIO AZA THO ELA"
+    assert not any("vale a da sala inicial" in note for note in chalet.bans.notes)
+    # sem a revelação do round 1, a sala inicial que se conhece é a do HUD dos rounds 2 a 5
+    late = dict(data, revelacoes=[d for d in data["revelacoes"] if d["t"] > 7400.0])
+    [again] = [m for m in readings.replay(late) if m.name == "Chalet"]
+    assert again.bans.by_side()["nosso_atk"] == ["SNA", "GRIM", "LIO"]
 
 
 def test_the_first_order_can_come_from_the_reveal_screens_alone():

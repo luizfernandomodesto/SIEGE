@@ -1187,17 +1187,21 @@ def _revealed(match, reveals: list, not_before: float, typed: dict | None = None
     return cells, sides, {phase: len(items) for phase, items in by_phase.items()}
 
 
-def _revealed_cells(by_phase: dict[int, list], typed: dict | None = None) -> tuple[dict, dict]:
-    """Os votos das vagas e dos lados (as duas primeiras partes de ``_revealed``) das leituras de cada fase."""
+def _revealed_cells(by_phase: dict[int, list], typed: dict | None = None, in_order: bool = False) -> tuple[dict, dict]:
+    """Os votos das vagas e dos lados (as duas primeiras partes de ``_revealed``) das leituras de cada fase.
+    ``in_order``: com os 2 bans da fase revelados, cada um só vale na vaga em que foi feito, e o HUD não os troca."""
     cells: dict[int, dict] = {1: defaultdict(Counter), 2: defaultdict(Counter)}
     sides: dict[int, dict] = {1: {True: 0.0, False: 0.0}, 2: {True: 0.0, False: 0.0}}
     for phase, items in by_phase.items():
         half = half_of(phase)
         cols = PHASE_COLS[phase]
         for row in (0, 1):
-            for k, (key, reads) in enumerate(_phase_names(items, row, phase)):
+            names = _phase_names(items, row, phase)
+            for k, (key, reads) in enumerate(names):
                 if phase not in (typed or {}).get(half, (None, {}))[1]:
                     for c, col in enumerate(cols):
+                        if in_order and len(names) == len(cols) and c != k:
+                            continue
                         cells[half][(row, col)][key] += reads + (REVEAL_ORDER_BONUS if c == k else 0.0)
                 name, side = key
                 if side is not None:
@@ -1261,9 +1265,15 @@ def _room_items(match, observations: list[BanObs], half: int, room: EarlyRoom) -
 def _room_order(match, observations: list[BanObs], reveals: list, not_before: float, half: int, top_atk: bool,
                 room: EarlyRoom) -> list[list[str]]:
     """Os 3 bans de cada fileira na ordem de uma sala, só com o que foi visto nela (HUD e tela de
-    revelação); "?" na vaga que não foi lida, ou com menos de ``MIN_VOTES`` leituras do HUD e sem revelação."""
+    revelação); "?" na vaga que não foi lida, ou com menos de ``MIN_VOTES`` leituras do HUD e sem revelação.
+
+    A revelação é o próprio ban sendo feito, antes de qualquer HUD. Se os 2 da fase apareceram, a ordem é a dela:
+    o HUD ao contrário é de uma sala refeita depois, com os bans postos à mão, sem o lobby no vídeo (SSG 5/26,
+    Chalet: GRIM e SNA revelados no round 1, SNA e GRIM no HUD dos rounds 2 a 5, GRIM e SNA de novo na sala
+    recriada no round 5). Nas lives de treino as duas ordens batem em 777 de 779 fileiras."""
     phases = _phase_reveals(match, [r for r in reveals if room.since <= r.t < room.shown], not_before)
-    votes = _cell_votes(_room_items(match, observations, half, room), half, top_atk, _revealed_cells(phases)[0][half])
+    votes = _cell_votes(_room_items(match, observations, half, room), half, top_atk,
+                        _revealed_cells(phases, in_order=True)[0][half])
     out = []
     for row in (0, 1):
         cells = [votes[CELLS.index((row, col))] for col in range(3)]

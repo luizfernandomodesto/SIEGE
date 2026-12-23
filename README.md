@@ -140,6 +140,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    - operador diferente: vale a sala nova;
    - a ordem da sala inicial não apareceu no vídeo: vale a da sala nova.
 
+   A ordem inicial é a da tela de revelação, que é o próprio ban sendo feito. Os ícones do HUD só a
+   dizem quando os 2 bans do round 1 (ou do 7) não apareceram nela: a sala pode ter sido refeita antes
+   do round 2 sem o lobby aparecer no vídeo (SSG 5/26 Chalet: GRIM e SNA na revelação do round 1, SNA e
+   GRIM nos ícones dos rounds 2 a 5 e GRIM e SNA de novo na sala do round 5; sai GRIM, SNA, LIO).
+   Nas lives de treino em que a ordem dos mesmos operadores mudou (9 mapas), a planilha tinha a da sala nova.
+
    É conferido por tempo do mapa e por time, e vale também para o jogo novo que recomeçou do
    round 1. Quando a sala inicial caiu antes do 3º ban, ou só parte dela foi lida, bastam
    2 bans na ordem: na sala posta à mão o outro é o que sobra; na que refez a fase de bans,

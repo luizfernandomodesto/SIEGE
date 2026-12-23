@@ -645,6 +645,23 @@ def test_a_recreated_room_keeps_the_ban_order_of_the_first_room():
     assert bans._early_rooms(m, 1) == [] and not bans.decide(m, first + late).notes
 
 
+def test_the_reveal_gives_the_first_order_only_when_it_showed_both_bans():
+    """Sala recriada no round 5. Na inicial, o HUD mostra SLE e THA; a revelação do round 1 deu THA e SLE: vale a
+    dela, que veio antes. Com um dos dois nomes só, a revelação não diz em que vaga ele ficou, e vale o HUD."""
+    from r6rounds.reveal import Reveal
+
+    m = _map((1, 200.0), (2, 500.0), (3, 800.0), (4, 1100.0), (5, 1800.0), (6, 2500.0))
+    m.lobbies = [1400.0]
+    seen = [_obs(820 + i, ["SLE", "THA", "ASH"], ["MIR", "KAI", "BAN"]) for i in range(20)]
+    seen += [_obs(1500 + i, ["ASH", "SLE", "THA"], ["MIR", "KAI", "BAN"]) for i in range(20)]
+    shown = [Reveal(t, tile, ours, ATK, theirs, DEF) for t, ours, theirs in ((10.0, "THA", "MIR"), (30.0, "SLE", "KAI"))
+             for tile in range(3)]
+    assert bans.decide(m, seen, shown).by_side()["nosso_atk"] == ["THA", "SLE", "ASH"]
+    assert bans.decide(m, seen, shown[:3]).by_side()["nosso_atk"] == ["SLE", "THA", "ASH"]
+    assert bans.decide(m, seen, shown[3:]).by_side()["nosso_atk"] == ["SLE", "THA", "ASH"]
+    assert bans.decide(m, seen).by_side()["nosso_atk"] == ["SLE", "THA", "ASH"]
+
+
 def test_a_room_that_starts_again_from_round_1_also_keeps_the_first_order():
     """A sala caiu na escolha de operador do round 7 e o jogo novo refez a fase de ban: nosso time baniu os
     mesmos 2 em outra ordem (vale a inicial, e o 3º ban é o do jogo novo); eles trocaram um (vale a nova, mesmo
