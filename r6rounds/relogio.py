@@ -54,6 +54,7 @@ LOOK_MIN = 0.35                         # a semelhança com o desenho inteiro: a
 SURE = 0.80                             # nota média que dispensa olhar as outras alturas e o canal vermelho
 NOTE_MIN = 0.55                         # a nota do pior algarismo...
 GAP_MIN, MARK_GAP = 2.0, 1.5            # ... e a folga (do classificador) para o segundo algarismo e entre os dois pontos e o ponto
+POINT_NOTE, POINT_GAP = 0.75, 2.4       # o ponto pede mais: "0:06" em vermelho apagado, ou "1:30" no fundo claro, com os dois pontos sumidos
 COLON_SURE = 4.0                        # dois pontos com essa folga: nem se olha o desenho com o ponto
 
 # --- Quando ler, e os trechos -------------------------------------------------------------------------------------------
@@ -263,8 +264,8 @@ def value(got) -> int | None:
     """O relógio (s, arredondado para baixo como o jogo) pelas ``notes``; None na dúvida, ou se não é uma hora."""
     if got is None:
         return None
-    _, note, cells, colon, _ = got
-    if abs(colon) < MARK_GAP:
+    mean, note, cells, colon, _ = got
+    if abs(colon) < MARK_GAP or (colon < 0 and (-colon < POINT_GAP or mean < POINT_NOTE)):
         return None
     said = CELL_SCALE * (cells @ molds()["pesos"].T) + molds()["base"]
     if colon < 0:                        # "9.08": os centésimos não contam (mudam a cada quadro)
@@ -275,8 +276,8 @@ def value(got) -> int | None:
     order = np.sort(said, axis=1)
     if (order[:, -1] - order[:, -2]).min() < GAP_MIN or min(note[k, d] for k, d in enumerate(digits)) < NOTE_MIN:
         return None
-    if colon < 0:
-        return int(digits[0])
+    if colon < 0:                        # "0.xx" quase sempre é "0:0x" mal visto; e, no último segundo do round, não faz falta
+        return int(digits[0]) or None
     seconds = int(60 * digits[0] + 10 * digits[1] + digits[2])
     return seconds if seconds <= ACTION_S else None
 
