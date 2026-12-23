@@ -1762,9 +1762,10 @@ class KillFeedSearch:
                 continue
             # (o último: 1 com prova de que a tela é desse jogador, e não só de que a régua é a dele)
             feed.inherited = [r.source, r.xr, round(float(r.yb), 2), r.why, r.hits, r.seen, 1 if r.owner else max(2, len(r.profiles))]
-            feed.read_spans = r.spans
+            # (o começo que já saiu da memória, CAL_MAX_FRAMES, não é lido: sem isto ele contava como lido no "?" e no aviso)
+            feed.read_spans = [(max(a, first[0]), b) for a, b in r.spans if b >= first[0]]
             # (as linhas dos trechos que não são lidos continuam indo para as leituras)
-            loose = [ln for ln in feed.loose_lines if not regua.within(ln[0], r.spans)]
+            loose = [ln for ln in feed.loose_lines if not regua.within(ln[0], feed.read_spans)]
             feed.buffer = kept
             profile = feed._fit_profile(r.xr, r.yb)
             if len(r.profiles) < 2 or profile not in r.profiles:

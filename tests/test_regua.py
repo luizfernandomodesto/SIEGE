@@ -317,6 +317,17 @@ def test_the_tile_that_was_never_measured_is_read_with_the_ruler_of_the_same_pla
     assert KF.to_readings(search).get("linhas_sem_regua") is None
 
 
+def test_the_frames_that_left_the_memory_are_not_said_to_be_read(monkeypatch):
+    """A tela sem régua guarda só os últimos CAL_MAX_FRAMES quadros (WC 5/22: três telas com mais de 10 min). O começo que saiu
+    da memória não é lido quando ela herda a régua, e não pode contar como lido."""
+    monkeypatch.setattr(KF, "CAL_MAX_FRAMES", 34)               # (17 s; a tela fica 20 s na grade)
+    search = _passed(monkeypatch)
+    new = [f for f in search.feeds if f.rect[2] == 504]
+    assert all(f.inherited is not None and f.frames == 40 for f in new)
+    assert all(f.info()["regua_trechos"] == [[83.0, 99.5]] for f in new)
+    assert {ln.birth for ln in search.lines if ln.tile >= 5} == {85.0}
+
+
 def _two_stretches(monkeypatch, card=True, early=False):
     """80 s da grade de 5; 20 s da de 4 sem o GMZ (com o card do Kason na 2ª tela); 70 s da de 5; 20 s da de 4 sem o KASON, com
     uma linha (de 175 a 180 s). ``early``: com uma linha também no 1º trecho da de 4 (de 82,5 a 85 s)."""
