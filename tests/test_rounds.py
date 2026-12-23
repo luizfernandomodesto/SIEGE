@@ -995,8 +995,22 @@ def test_the_0_0_of_the_next_map_does_not_put_the_start_of_this_one_in_the_vod()
     KF.decide([kafe], [])
     assert kafe.rounds[4].kills.start_missing and KF.START_MISSING in kafe.rounds[4].kills.text()
     assert not any(ev.kills.start_missing for ev in kafe.rounds[5:])
+    from r6rounds import feedocr as FO
     from r6rounds.report import kill_doubt
 
+    # nada nosso lido, e o começo dele fora do vídeo: as kills não são 0 (``killfeed._not_read``)
+    assert kafe.rounds[4].kills.not_read and not kafe.rounds[5].kills.not_read
+    assert kill_doubt(kafe.rounds[4]) == (
+        "kills não lidas: nenhuma linha nossa no feed do round, e o começo do round não está no vídeo")
+    assert kill_doubt(kafe.rounds[5]) == ""
+    # com as 2 últimas kills no feed, elas valem, e o aviso diz que são só as que aparecem
+    end = kafe.rounds[4].t_start
+    lines = [KF.Line(0, t, 8, [KF.Obs(t + 0.5 * i, 0, [(0.3, False, 0.3, False)] * len(KF.NAMES), (0, False, 0, False))
+                               for i in range(8)]) for t in (end - 20, end - 10)]
+    texts = [[i, k, f"{who}.100T {victim}.CAG", 0.7]
+             for i, (who, victim) in enumerate([("Atom", "sylo"), ("Kason", "Kdott")]) for k in (1, 3)]
+    KF.decide([kafe], FO.feed_lines(lines, texts), single=True)
+    assert kafe.rounds[4].kills.kills == {"Atom": 1, "Kason": 1} and not kafe.rounds[4].kills.not_read
     assert kill_doubt(kafe.rounds[4]) == KF.START_MISSING and kill_doubt(kafe.rounds[5]) == ""
     seen = scores + [ScoreObs(kafe.rounds[4].t_start - 150, 3, 1)]
     kafe = build_rounds(dets, seen)[0]
