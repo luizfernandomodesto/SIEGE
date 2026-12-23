@@ -2,13 +2,16 @@
 
 - **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
 - **Defesa:** sai da escolha de operador, com o nome do personagem e o nick na plaquinha. Vale a última escolha: quem troca no fim sai com o personagem certo.
-- **Ataque:** a tela da escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar. O programa espera eles travarem ("operators locked") e lê os 5 ícones do lado do placar já na fase de ação, juntando todas as telas. Se uma tela não deu para ler no começo do round, ele lê mais tarde. Da tela da escolha ele só usa a ordem dos jogadores, para saber de quem é cada ícone.
+- **Ataque:** a tela da escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar. O programa espera eles travarem ("operators locked") e lê os 5 ícones do lado do placar já na fase de ação, juntando todas as telas. Da tela da escolha ele só usa a ordem dos jogadores, para saber de quem é cada ícone.
 - Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem".
 - **"?" quer dizer que ele viu e ficou em dúvida:** as telas discordam, o nome não deu para ler, dois personagens ficaram parecidos demais, ou o nick não é de nenhum dos 5 (alguém jogando no lugar de um titular). Dá para achar com Ctrl+F. Vazio quer dizer que ele não viu.
 - Os personagens ainda não vão para a planilha oficial, e as lives já rodadas não ganham as colunas: é preciso rodar o vídeo de novo.
 - **Link do round:** em pasta de versão antiga, o round que não está no vídeo repetia o link do round seguinte. Agora fica vazio, e no envio para a oficial ele também vai sem link.
+- **Duas kills seguidas que viravam uma.** Quando uma linha do kill feed some e outra entra no mesmo lugar no mesmo instante, o programa via uma linha só, comprida. Agora ele lê também a segunda metade dela. No 5F 2/8 Chalet r5 o GMZ passa de 2 para 3 kills, e no C9 29/5 Fortress r8 o Atom passa de 1 para 2: os dois rounds agora fecham a conta certa.
+- Esse conserto vale para live rodada na 0.17.48 ou mais nova: as antigas não guardaram essa parte da linha.
+- **Morte inventada na linha da própria kill.** No Packer 1/6 Labs r3 e r10, a linha "Hotancold matou" também era lida como "Hotancold morreu". As duas mortes saem.
 - O código que está no Google é o mesmo da 0.17.51: não precisa colar de novo.
-- W/L, placar, bans, kills, 1º duelo, objetivo e bomb não mudam em nenhuma live.
+- W/L, placar, bans, 1º duelo, objetivo e bomb não mudam em nenhuma das 168 lives. Kills e mortes só mudam nesses 4 rounds de treino e em 2 da prova cega, todos conferidos nas fotos do kill feed.
 
 ### Versão 0.17.52
 

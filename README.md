@@ -297,6 +297,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    (desde a 0.17.48):** o round que passa de 5 perde as kills com menos provas, até caber.
    Desde a 0.17.49 isso é uma trava no fim de todos os caminhos (grade, tela única, TAB, envio
    para a oficial): nenhum round sai com mais de 5 kills nossas, e o que perdeu uma leva aviso.
+   **Duas kills na mesma linha (grade, desde a 0.17.53):** quando uma linha some e outra entra no
+   lugar dela no mesmo instante, o rastreio vê uma linha só, mais comprida que uma vida (5,5 s). A
+   rede lê também a segunda metade ("emendas_lidas" no `leituras.json.gz`; precisa dos recortes que
+   existem desde a 0.17.48). A 2ª kill conta com 0,70 numa tela e 0,45 em 2, sem outra kill do mesmo
+   jogador a até 4,5 s (nem a de outro dos nossos na mesma hora, lida só nas outras telas), por último
+   no round e nunca como 1º duelo. **Morte na linha da própria kill
+   (desde a 0.17.53):** a morte que só os nicks aprendidos leram não conta se metade das linhas dela
+   (tela, hora e fileira) já é a kill do mesmo jogador.
    **Quem sai no último round (desde a 0.17.49):** no último round do mapa, quem estava vivo e
    saiu continua vivo; nos outros conta como morto. **Mortes deles sem kill nossa (desde a
    0.17.49, `r6rounds/feeddeles.py`):** fogo amigo, queda ou explosivo do outro time é achado
