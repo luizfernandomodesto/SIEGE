@@ -484,7 +484,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    se caiu de uma vez (os 3 s depois até 85% dos 3 s antes): o que vai apagando devagar
    não é morte. Com 4 das 5 telas com dono conhecido, a 5ª é do nosso que sobra (esse
    nome só vale sozinho na morte). A tela que escurece inteira (3 ou mais ícones nossos
-   dela apagando a até 1 s) não dá o nome pelo ícone do dono. Quando o feed e os ícones
+   dela apagando a até 1 s) não dá o nome pelo ícone do dono. Quem ainda tem kill no feed
+   mais de 1 s depois não morreu ali: a tela de um vivo também perde a barra por uns
+   segundos, e na barra medida fora do lugar o 5º ícone é o de outro. Os ícones não dão a
+   morte nem o OPD dele (desde a 0.17.53). Quando o feed e os ícones
    dão OPD com nomes diferentes, vale o do ícone do dono (desde a 0.17.44: um nome só,
    não achado por eliminação, o ícone do dono apagando numa tela só e a até meio segundo
    depois da 1ª linha do feed). **A ordem dos ícones de cada tela (desde a 0.17.45):**

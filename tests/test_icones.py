@@ -1,9 +1,13 @@
 """Os 10 ícones da barra de cima (``r6rounds.icones``): a leitura (0.17.39, só grava) e as mortes por eles (0.17.41:
 mortes nossas que o feed não deu e o primeiro duelo, ``killfeed._icon_rules``)."""
 import base64
+import gzip
+import json
+from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 from r6rounds import icones as I
 from r6rounds import killfeed as KF
@@ -264,3 +268,65 @@ def test_the_tile_that_darkens_whole_names_no_one():
     dim = one + [(300.0, {2: s}) for s in (0, 1, 2)]
     found = I.deaths(I.tile_series(_icon_rows(dim)), 80.0, 499.5, owners={2: "Kason"})
     assert found[0].t == 299.5 and found[0].slots[2] == I.OWNER_SLOT and found[0].owners == []
+
+
+def test_who_still_kills_later_did_not_die_there():
+    """Os ícones não dão a morte de quem o feed mostra matando depois (``_alive_after``): nem pela tela que perdeu a
+    barra na morte de outro (Packer 8/19 Villa round 8), nem pelo ícone do dono (5F 8/21 Chalet round 2)."""
+    both = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, 310.0, killer="GMZ") for k in range(3)]
+    bar = {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2})], lost=(3, 302.5))}
+    icon = {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2, 3: 4, 4: 2})])}
+    for icons in (bar, icon):
+        assert _icon_round(both[:3], icons, owners={3: "GMZ"}).icon_deaths == [("GMZ", 302.0)]
+        rk = _icon_round(both, icons, owners={3: "GMZ"})
+        assert rk.icon_deaths == [] and "GMZ" not in rk.died
+    # na mesma hora (a troca de kills) ou com a morte dele no feed (a kill de quem ele tinha derrubado): vale
+    trade = both[:3] + [_feed(k, 303.0, killer="GMZ") for k in range(3)]
+    assert _icon_round(trade, icon, owners={3: "GMZ"}).icon_deaths == [("GMZ", 302.0)]
+    dead = both + [_feed(k, 302.5, victim="GMZ") for k in range(3)]
+    assert "GMZ" in _icon_round(dead, icon, owners={3: "GMZ"}).died
+
+
+def test_who_still_kills_later_is_not_the_first_duel():
+    """O mesmo no primeiro duelo pelos ícones: a 1ª morte do round, com o nome só na barra que o GMZ perdeu ou no ícone
+    do dono, não é OPD dele se ele ainda mata; fica o do feed."""
+    icons = {"quadros": _icon_rows([(190.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2})], lost=(3, 190.5))}
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)]
+    assert _icon_round(feed, icons, owners={3: "GMZ"}).opening == (KF.OPENING_NAMES.get("GMZ", "GMZ"), "OPD")
+    later = [_feed(k, 310.0, killer="GMZ") for k in range(3)]
+    rk = _icon_round(feed + later, icons, owners={3: "GMZ"})
+    assert rk.icon_opening is None and rk.opening == ("Atom", "OPK")
+    # o feed e os ícones com OPD, nomes diferentes: o do ícone do dono só vale se ele não mata depois
+    icons = {"quadros": _icon_rows([(199.8, {0: 1, 1: 3, 2: 2, 3: 4, 4: 2})])}
+    feed = [_feed(k, 200.0, victim="Atom") for k in range(3)]
+    assert _icon_round(feed, icons, owners={3: "Hotancold"}).opening == ("Hotancold", "OPD")
+    later = [_feed(k, 310.0, killer="Hotancold") for k in range(3)]
+    assert _icon_round(feed + later, icons, owners={3: "Hotancold"}).opening == ("Atom", "OPD")
+
+
+def _real_rounds():
+    path = Path(__file__).parent / "data" / "icones_vivo_depois.json.gz"
+    return {c["nome"]: c for c in json.loads(gzip.decompress(path.read_bytes()))["casos"]}
+
+
+@pytest.mark.parametrize("name", ["packer_8_19_villa_r8", "5f_8_21_chalet_r2", "packer_8_19_villa_r5",
+                                  "jj_12_11_fim_do_round", "5_fears_5_7_fim_do_round"])
+def test_real_rounds_alive_later_and_dead_at_the_end(name):
+    """Rounds reais de treino, com os ícones das 5 telas e os eventos do feed:
+
+    - Packer 8/19 Villa round 8 (o Atom, 3 kills depois) e 5F 8/21 Chalet round 2 (o Kason, a última kill do round): os
+      ícones davam a morte de um vivo, conferidos linha a linha no feed das 5 telas;
+    - Packer 8/19 Villa round 5: o GMZ morre e a kill dele entra 20 s depois; a morte continua;
+    - JJ 12/11 Border round 6 e 5 Fears 5/7 Fortress round 4: morte de verdade no fim do round (1,5 s antes do banner),
+      com a linha dela tirada do feed: os ícones continuam dando, pela barra perdida e pelo ícone do dono."""
+    case = _real_rounds()[name]
+    events = [KF.FeedEvent(t, kind, who, n, tiles) for t, kind, who, n, tiles in case["eventos"]]
+    in_feed = {e.who for e in events if e.kind == "morte"}
+    rk = KF.RoundKills(events=events, died=set(in_feed))
+    ev = RoundEvent(t_start=case["banner"], t_end=case["banner"] + 3, round_no=1, result=case["resultado"], how="",
+                    confidence=1.0, cause="kills", kills=rk)
+    KF._icon_rules([(ev, *case["janela"])], {"quadros": case["quadros"]}, {int(k): w for k, w in case["donos"].items()},
+                   maps=[0])
+    assert [w for w, _t in rk.icon_deaths] == case["dao"] and rk.died == in_feed | set(case["dao"])
+    assert case["vivo"] not in rk.died
+    assert all(case["banner"] - t <= 2.0 for _w, t in rk.icon_deaths)

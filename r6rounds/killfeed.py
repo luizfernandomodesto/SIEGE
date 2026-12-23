@@ -5737,6 +5737,17 @@ def _icon_deaths(icons: dict, owners: dict[int, str], start: float, banner: floa
     return [d for i, d in enumerate(found) if i not in burst]
 
 
+def _alive_after(rk: RoundKills, who: str, t: float) -> bool:
+    """O feed mostra ``who`` vivo depois de ``t`` (a hora de uma morte nossa dos ícones): uma kill dele mais de
+    ``ULTIMA_DEAD_S`` depois, sem a morte dele no feed a até ``ICON_NEAR_S`` de ``t``. Com a morte no feed, a kill de
+    depois é a do adversário que ele tinha derrubado e que só morre mais tarde (Packer 8/19 Villa round 5: o GMZ morre
+    em 8148,0 e a kill dele entra em 8168,0), e não desmente nada. A kill da LATE e a emendada, de hora incerta, não
+    contam."""
+    own = [e for e in rk.events if e.who == who]
+    return (any(e.kind == "kill" and not e.late and not e.spliced and e.t > t + ULTIMA_DEAD_S for e in own)
+            and not any(e.kind == "morte" and abs(e.t - t) <= ICON_NEAR_S for e in own))
+
+
 def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None) -> dict:
     """Os 10 ícones da barra de cima (``icones.IconWatcher``, leituras da 0.17.39 em diante; ideia do analista): o
     ícone de quem morre apaga em todas as telas no mesmo meio segundo; o 5º dos nossos é o do dono da tela, e a tela
@@ -5750,6 +5761,13 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       quem morreu (como acima, ou a morte do feed a até ``ICON_NEAR_S``), OPK de quem matou (a kill do feed a até
       ``ICON_NEAR_S``). Sem o nome, fica o do feed. Medido nas 4 lives da icones_parte_1 parte 1: 8 rounds, os 8
       certos.
+    - Quem ainda mata depois dela não morreu nela (``_alive_after``): o ícone do dono e a barra perdida não dão a
+      morte nem o primeiro duelo dele. A tela de um vivo também perde a barra por uns segundos quando um companheiro
+      morre (Packer 8/19 Villa round 8: o Atom, na morte do Kason, com 3 kills depois), e na barra medida fora do lugar
+      o 5º ícone é o de outro (5F 8/21 Chalet round 2: o Kason, na morte do Spiritz, e a última kill do round é dele).
+      Medido nas 23 lives de treino com os ícones: das 8 mortes só pelos ícones, saem as 5 falsas e ficam as 3 certas;
+      nada mais muda. O rótulo do nick (``icon_seen``) fica: sem o do Hotancold no Shopify 6/4 Bank round 12, os nicks
+      aprendidos mudam e a morte do Kason no Fortress round 2 vira do Atom, que mata no fim.
     - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas.
     - A tela sem dono conhecido, com as outras 4 da janela conhecidas, é do nosso que sobra
       (``_owners_by_elimination``). Medido nas 6 lives de treino da icones_parte_1: Died +6, 1º duelo +1, nenhum pior.
@@ -5814,7 +5832,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                     by_order[id(d)] = w
             for who in victims:
                 rk.icon_seen.append((who, d.t))
-                if who not in rk.died:
+                if who not in rk.died and not _alive_after(rk, who, d.t):
                     rk.died.add(who)
                     rk.icon_deaths.append((who, d.t))
             if id(d) in by_order and by_order[id(d)] not in rk.died:
@@ -5827,6 +5845,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             if kind == OPD:
                 named = [w for w in dict.fromkeys(_FROM_OPENING.get(w, w) for w in first.owners if w) if w in NAMES]
                 if (len(named) == 1 and named[0] != feed.who and first.t <= feed.t + ICON_OWNER_LAG_S
+                        and not _alive_after(rk, named[0], first.t)
                         and sum(1 for x in first.slots.values() if x == OWNER_SLOT) == 1
                         and not (guessed and named[0] in guessed)
                         and not any(d is not first and d.side == "nosso" and abs(d.t - first.t) <= ICON_TIE_S
@@ -5858,7 +5877,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         if feed is not None and first.t > feed.t - ICON_EARLY_S:
             continue
         if kind == OPD:
-            who = next(iter(_icon_victims(first)), by_order.get(id(first)))
+            who = next((w for w in _icon_victims(first) if not _alive_after(rk, w, first.t)), by_order.get(id(first)))
             if who is None:
                 who = next((e.who for e in rk.events if e.kind == "morte" and abs(e.t - first.t) <= ICON_NEAR_S), None)
         else:
