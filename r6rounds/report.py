@@ -716,16 +716,15 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
 
 def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
     """As linhas de uma planilha de vídeo com os momentos da aba "Relógio das kills" dela (sem a aba, ficam como estão)."""
-    from .answers import _plain
+    from .answers import is_clock_tab
 
-    header = [_plain(title) for title, _ in CLOCK_COLUMNS]
-    table = next((t for t in tables if t and [_plain(c) for c in t[0][:len(header)]] == header), None)
+    table = next((t for t in tables if is_clock_tab(t)), None)
     if table is None:
         return rows
     kinds = {name: kind for kind, name in CLOCK_EVENTS.items()}
     found: dict[tuple[str, str], list[Moment]] = {}
     for raw in table[1:]:
-        row = ClockRow(*([c.strip() for c in raw] + [""] * len(header))[:len(header)])
+        row = ClockRow(*([c.strip() for c in raw] + [""] * len(CLOCK_COLUMNS))[:len(CLOCK_COLUMNS)])
         if row.event in kinds:
             at = re.search(r"[?&]t=(\d+)s", row.link)
             found.setdefault((row.map, row.round), []).append(

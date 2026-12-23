@@ -252,6 +252,18 @@ def test_the_combined_sheet_keeps_the_clocks(tmp_path):
     assert len(read_tables(path)) == 2 and len(read_tables(path)[1]) == 5
 
 
+def test_the_sheet_of_a_video_chosen_as_the_answers(tmp_path):
+    """A planilha de um vídeo escolhida como gabarito é lida como antes: a aba nova não vira uma partida por linha."""
+    from r6rounds.answers import read_answer_file
+
+    for name in ("a", "b"):
+        write_sheet([_match(), _match(number=2)], tmp_path / f"{name}.xlsx", SOURCE)
+    _drop_tab(tmp_path / "b.xlsx")
+    new, old = (read_answer_file(tmp_path / f"{name}.xlsx") for name in ("a", "b"))
+    assert (new.keys, new.ban_keys, new.kill_keys, new.listed) == (old.keys, old.ban_keys, old.kill_keys, old.listed)
+    assert len(new.keys) == 2
+
+
 def _drop_tab(path: Path) -> None:
     with zipfile.ZipFile(path) as zf:
         files = {n: zf.read(n) for n in zf.namelist()}
