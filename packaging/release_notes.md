@@ -2,7 +2,7 @@
 
 - **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
 - **Defesa:** sai da escolha de operador, com o nome do personagem e o nick na plaquinha. Vale a última escolha: quem troca no fim sai com o personagem certo.
-- **Ataque:** a tela da escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar. O programa espera a fase de ação começar (o relógio em "2:") e lê os 5 ícones do lado do placar, juntando todas as telas. Da tela da escolha ele só usa a ordem dos jogadores.
+- **Ataque:** a tela da escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar. O programa espera eles travarem ("operators locked") e lê os 5 ícones do lado do placar já na fase de ação, juntando todas as telas. Se uma tela não deu para ler no começo do round, ele lê mais tarde. Da tela da escolha ele só usa a ordem dos jogadores, para saber de quem é cada ícone.
 - Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem".
 - **"?" quer dizer que ele viu e ficou em dúvida:** as telas discordam, o nome não deu para ler, dois personagens ficaram parecidos demais, ou o nick não é de nenhum dos 5 (alguém jogando no lugar de um titular). Dá para achar com Ctrl+F. Vazio quer dizer que ele não viu.
 - Os personagens ainda não vão para a planilha oficial, e as lives já rodadas não ganham as colunas: é preciso rodar o vídeo de novo.
