@@ -776,13 +776,14 @@ def apply(maps, tab: dict | None, start: float = 0.0) -> None:
                 continue
             rk.tab = {"kills": dict(delta["kills"]), "died": list(delta["died"]),
                       "mortes_deles": delta["mortes_deles"], "t": delta["t"]}
+            rk.not_read = rk.not_read and any(delta["kills"].values())     # (o TAB também dá 0: ninguém matou)
             if not round_doubts(ev):
                 continue
             fixed, why = _fix(ev, rk.kills, delta["kills"])
             if fixed is None:
                 rk.tab["motivo"] = why
                 continue
-            rk.feed_kills, rk.kills = dict(rk.kills), fixed
+            rk.feed_kills, rk.kills, rk.not_read = dict(rk.kills), fixed, False
             if delta.get("seguinte") and delta["inicio"] and rk.died <= set(delta["died"]):
                 rk.tab_died = [w for w in delta["died"] if w not in rk.died]
                 rk.died |= set(rk.tab_died)

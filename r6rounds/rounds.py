@@ -68,9 +68,6 @@ BANNER_BEFORE_INTRO_S = 60.0
 # mesmo round ("ROUND N", com o placar de antes dele) em tantas telas ou mais. Vídeo ou highlight assistido fica na tela de
 # um jogador só, e a abertura de um jogo de verdade aparece em todas (5 telas na SSG 17/8 Kafe round 5).
 RECREATED_TILES = 2
-# ... e o placar com o round já contado (a tela "ROUND N+1") vem 7 a 13 s depois do banner em 99% dos rounds. É também a
-# folga com que dois banners do mesmo round são um só (``SAME_ROUND_GAP``).
-SCORE_AFTER_BANNER_S = 30.0
 
 
 def lobby_between(lobbies: list[float] | None, a: float, b: float) -> bool:
@@ -1165,13 +1162,16 @@ def _screen_tiles(screen: list[ScoreObs]) -> int:
 
 def _recreated_opening(n: int, a: float, b: float, lobbies: list[float] | None,
                        scores: list[ScoreObs] | None) -> list[ScoreObs]:
-    """As leituras da tela de abertura do round ``n`` no jogo recriado: a última entre o último lobby de ``a`` a ``b`` e
-    ``b``, com ``n - 1`` rounds no placar, em ``RECREATED_TILES`` telas ou mais. O placar pode ser outro (o adversário
-    recriou trocado: 1-2 em vez de 2-1); vale o número de rounds. [] se ela não foi lida, ou sem lobby no vídeo."""
+    """As leituras da tela de abertura do round ``n`` no jogo recriado: a última de ``a`` a ``b``, com o lobby entre ``a`` e
+    ela, com ``n - 1`` rounds no placar, em ``RECREATED_TILES`` telas ou mais. O placar pode ser outro (o adversário
+    recriou trocado: 1-2 em vez de 2-1); vale o número de rounds. [] se ela não foi lida, ou sem lobby no vídeo.
+
+    ``b`` é um banner de depois do round: dela até lá passa pelo menos LIVE_ROUND_MIN_GAP_S (75 s ou mais nos 6.243 rounds
+    das lives de treino com a abertura lida; o "WON ROUND 5" da saída no SSG 17/8 Kafe veio 26 s depois da abertura)."""
     seen = [t for t in lobbies or [] if a <= t <= b]
     if not seen:
         return []
-    after = [o for o in scores or [] if o.kind == "intro" and max(seen) < o.t < b]
+    after = [o for o in scores or [] if o.kind == "intro" and min(seen) < o.t <= b - LIVE_ROUND_MIN_GAP_S]
     for screen in reversed(_intro_screens(after)):
         score = _screen_score(screen)
         same = [o for o in screen if (o.us, o.them) == score]
@@ -1180,11 +1180,21 @@ def _recreated_opening(n: int, a: float, b: float, lobbies: list[float] | None,
     return []
 
 
-def _point_after(score: tuple[int, int], result: str, a: float, b: float, scores: list[ScoreObs] | None) -> bool:
-    """O placar lido de ``a`` a ``b`` com um round a mais que ``score`` é ``score`` mais o ponto de ``result``? (UNKNOWN: um
-    ponto, seja de quem for.)"""
-    read = Counter((o.us, o.them) for o in scores or [] if a <= o.t <= b and o.us + o.them == sum(score) + 1)
-    step = _step(score, read.most_common(1)[0][0]) if read else None
+def _replayed_opening(fake: RoundEvent, real: RoundEvent, lobbies: list[float] | None,
+                      scores: list[ScoreObs] | None) -> list[ScoreObs]:
+    """A abertura do jogo recriado (``_recreated_opening``) em que o round de ``fake`` acabou no banner ``real``. [] com outro
+    lobby depois dela: esse jogo também foi largado, e o banner não é dele."""
+    opening = _recreated_opening(real.round_no, fake.t_end, real.t_start, lobbies, scores)
+    return [] if opening and lobby_between(lobbies, opening[-1].t, real.t_start) else opening
+
+
+def _score_allows(score: tuple[int, int], result: str, a: float, b: float, scores: list[ScoreObs] | None) -> bool:
+    """O placar lido de ``a`` a ``b`` deixa o round começado com ``score`` ter acabado com ``result``? Com um round a mais, ele
+    tem de ser ``score`` mais esse ponto (UNKNOWN: um ponto, seja de quem for). Placar não lido não desmente nada."""
+    read = Counter((o.us, o.them) for o in scores or [] if a <= o.t < b and o.us + o.them == sum(score) + 1)
+    if not read:
+        return True
+    step = _step(score, read.most_common(1)[0][0])
     return step is not None and result in (step, UNKNOWN)
 
 
@@ -1201,28 +1211,31 @@ def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None =
     Num remake todos voltam a jogar: se o round tinha sido visto em várias telas
     e o "jogado de novo" aparece numa tela só, é replay/highlight na tela de um
     jogador, não remake (vai para ``ignored``).
-    A não ser que o placar prove que o round foi jogado de novo, seja em quantas telas o
-    banner foi lido (``_recreated_opening``, ``_point_after``): depois do lobby veio a tela de
-    abertura do mesmo round, em várias telas, e logo depois do segundo banner o placar com o
-    ponto dele (SSG 17/8 Kafe round 5: "WON ROUND 5" falso em 2 telas aos 904 s, na saída;
-    lobby; a abertura 0-4 em 5 telas aos 1072 s; o round de verdade acabou aos 1281 s, com o
-    banner lido numa tela só, e a abertura 1-4 veio em 5 telas 11 s depois). O highlight
-    assistido no lobby não tem nem uma coisa nem outra.
+    A não ser que a tela de abertura prove que o round foi jogado de novo, seja em quantas
+    telas o banner foi lido (``_replayed_opening``): depois do lobby ela veio de novo, em
+    várias telas, com o placar de antes do round (SSG 17/8 Kafe round 5: "WON ROUND 5" falso em
+    2 telas aos 904 s, na saída; lobby; a abertura 0-4 em 5 telas aos 1072 s; o round de verdade
+    acabou aos 1281 s, com o banner lido numa tela só, e a abertura 1-4 veio em 5 telas 11 s
+    depois). O highlight assistido no lobby não tem essa tela. O placar seguinte, lido até o
+    próximo banner ou lobby, tem de ser o de antes do round mais o ponto do banner; se ele não
+    foi lido (o último round do mapa não tem a tela "ROUND N+1"), a abertura basta: o round que
+    ela começou acabou depois dela, e não no banner de antes do lobby.
     Devolve (eventos que ficam, [(falso, o que substituiu)]).
     """
     events = sorted(events, key=lambda e: e.t_start)
     kept: list[RoundEvent] = []
     replaced: list[tuple[RoundEvent, RoundEvent]] = []
-    for ev in events:
+    for i, ev in enumerate(events):
         prev = kept[-1] if kept else None
         if (prev is None or ev.round_no is None or ev.round_no != prev.round_no
                 or ev.t_start - prev.t_end < REPLAYED_ROUND_GAP_S
                 or not lobby_between(lobbies, prev.t_end, ev.t_start)):
             kept.append(ev)
             continue
-        opening = _recreated_opening(ev.round_no, prev.t_end, ev.t_start, lobbies, scores)
+        opening = _replayed_opening(prev, ev, lobbies, scores)
+        until = min([e.t_start for e in events[i + 1:]] + [t for t in lobbies or [] if t > ev.t_end], default=math.inf)
         proven = (bool(opening) and ev.result in (WIN, LOSS)
-                  and _point_after(_screen_score(opening), ev.result, ev.t_start, ev.t_end + SCORE_AFTER_BANNER_S, scores))
+                  and _score_allows(_screen_score(opening), ev.result, ev.t_start, until, scores))
         if ev.tiles_total <= 1 < prev.tiles_total and not proven:
             ev.notes.insert(0, f"ignorado: round {ev.round_no} de novo, mas numa tela só (antes, em "
                                f"{prev.tiles_total} telas): replay/highlight na tela, não remake")
@@ -1239,7 +1252,8 @@ def drop_replayed_rounds(events: list[RoundEvent], lobbies: list[float] | None =
 
 
 def drop_abandoned_ends(events: list[RoundEvent], lobbies: list[float] | None, ignored: list[RoundEvent],
-                        scores: list[ScoreObs] | None = None) -> list[RoundEvent]:
+                        scores: list[ScoreObs] | None = None
+                        ) -> tuple[list[RoundEvent], list[tuple[RoundEvent, list[ScoreObs]]]]:
     """O banner falso da saída dos jogadores quando o do round jogado de novo não foi lido em tela nenhuma: ele não é o
     fim do round. O round fica sem banner (o placar diz o resultado, a reanálise procura o banner, e as kills e o link são
     os do jogo recriado), e o banner falso vai para ``ignored``.
@@ -1247,30 +1261,41 @@ def drop_abandoned_ends(events: list[RoundEvent], lobbies: list[float] | None, i
     5F 7/7 Labs round 3, na leitura da 0.14.12: "WON ROUND 3" aos 661 s, lobby aos 701 s, a abertura 1-1 em 3 telas aos
     1065 s e a 2-1 aos 1276 s. O banner de verdade (1265 s) não foi lido, e o round acabava no falso.
 
-    Só com tudo isso provado: a abertura do mesmo round em várias telas depois do lobby (``_recreated_opening``), o placar
-    seguinte com um ponto a mais (``_point_after``) e nenhuma tela de abertura do round seguinte antes do lobby, que
-    mostraria que o round tinha acabado mesmo. O banner de antes e o de depois são os dos rounds vizinhos."""
+    A prova é a abertura do mesmo round em várias telas depois do lobby (``_recreated_opening``) e o banner do round
+    seguinte depois dela, sem a abertura do seguinte antes dela, que mostraria que o round tinha acabado mesmo. O banner de
+    antes é o do round anterior. O placar seguinte, se foi lido, tem de ter um ponto a mais (``_score_allows``).
+
+    No último round do mapa nada mostra que o jogo recriado chegou ao fim (a abertura pode ser também da partida assistida
+    depois dela, em várias telas: OL 9/7 Labs, o round 12): o round fica com o banner dele, e a nota pede para conferir.
+
+    Devolve (os eventos que ficam, [(banner falso, a abertura do jogo recriado)])."""
+    abandoned: list[tuple[RoundEvent, list[ScoreObs]]] = []
     if not lobbies or not scores:
-        return events
+        return events, abandoned
     events = sorted(events, key=lambda e: e.t_start)
-    kept = list(events)
     numbered = [e for e in events if e.round_no is not None]
-    for before, ev, after in zip(numbered, numbered[1:], numbered[2:]):
+    for before, ev, after in zip(numbered, numbered[1:], numbered[2:] + [None]):
         n = ev.round_no
-        if (before.round_no, after.round_no) != (n - 1, n + 1):
+        last = after is None or after.round_no == 1
+        if before.round_no != n - 1 or not (last or after.round_no == n + 1):
             continue
-        opening = _recreated_opening(n, ev.t_end, after.t_start, lobbies, scores)
-        if not opening:
+        end = after.t_start if after is not None else math.inf
+        opening = _recreated_opening(n, ev.t_end, end, lobbies, scores)
+        if not opening or any(o.kind == "intro" and o.us + o.them == n and ev.t_start < o.t < opening[0].t
+                              for o in scores):
             continue
-        if any(o.kind == "intro" and o.us + o.them == n and ev.t_start < o.t < opening[0].t for o in scores):
+        if last:
+            ev.notes.append(f"a tela \"ROUND {n}\" veio de novo em {_clock(opening[0].t)}, depois do lobby, e nenhum banner "
+                            f"depois dela: conferir se o round {n} foi jogado de novo")
             continue
-        if not _point_after(_screen_score(opening), UNKNOWN, opening[-1].t, after.t_start, scores):
+        if not _score_allows(_screen_score(opening), UNKNOWN, opening[-1].t, end, scores):
             continue
         ev.notes.append(f"descartado: round falso da saída dos jogadores para o remake (o round {n} foi jogado de novo"
                         f"{_lobby_note(lobbies, ev.t_end, opening[0].t)}, e o banner dele não foi lido)")
         ignored.append(ev)
-        kept = [e for e in kept if e is not ev]
-    return kept
+        abandoned.append((ev, opening))
+    gone = {id(ev) for ev, _ in abandoned}
+    return [e for e in events if id(e) not in gone], abandoned
 
 
 def drop_unread_ends(events: list[RoundEvent], scores: list[ScoreObs] | None = None,
@@ -1476,12 +1501,11 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     events = drop_seen_in_lobby(events, in_lobby, ignored)
     events = drop_right_after_lobby(events, lobbies, ignored, max_rounds)
     events, replaced = drop_replayed_rounds(events, lobbies, ignored, scores)
-    openings = [(real, _recreated_opening(fake.round_no, fake.t_end, real.t_start, lobbies, scores))
-                for fake, real in replaced]
-    events = drop_abandoned_ends(events, lobbies, ignored, scores)
+    openings = [(real, _replayed_opening(fake, real, lobbies, scores)) for fake, real in replaced]
     events = drop_unread_ends(events, scores, lobbies, max_rounds)
     events = drop_after_the_end(events, max_rounds, ignored, lobbies)
     events = drop_outnumbered(events, lobbies, ignored)
+    events, abandoned = drop_abandoned_ends(events, lobbies, ignored, scores)
     scores = list(scores or [])
     all_scores = list(scores)
     # Entre o round falso e o round jogado de novo aparece um placar falso: ignora.
@@ -1495,8 +1519,15 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
             if lobby_between(lobbies, a[-1].t, b[0].t) and not any(
                     a[-1].t <= real.t_start <= b[0].t + 600 for _, real in replaced):
                 restarts.append((a, b))
+        # O banner falso sem o de verdade lido: a primeira abertura do round pode não ter sido lida, e o que vem antes do
+        # banner falso é do jogo de antes.
+        for fake, opening in abandoned:
+            if not any(a[-1].t < fake.t_start < b[0].t for a, b in restarts):
+                restarts.append(([ScoreObs(fake.t_start - 1, *_screen_score(opening), kind="intro")], opening))
         for a, b in restarts:
-            scores = [o for o in scores if not (a[-1].t < o.t < b[0].t)]
+            # (nem uma leitura da primeira abertura com o round já contado: ele ainda não acabou)
+            scores = [o for o in scores if not (a[-1].t < o.t < b[0].t or a[0].t <= o.t <= a[-1].t
+                                                and o.us + o.them > sum(_screen_score(b)))]
     maps = split_maps(events, max_rounds, lobbies)
     per_map = _assign_scores(maps, scores, lobbies)
     result = []

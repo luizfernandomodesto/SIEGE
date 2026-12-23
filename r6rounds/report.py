@@ -319,8 +319,8 @@ SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 
 def kill_values(ev: RoundEvent) -> tuple:
-    """Kills (número) e Died (TRUE/FALSE, como a caixinha da planilha) de cada jogador; () se não lidos. No round com a
-    ação inteira sem leitura do feed (``killfeed._not_read``), as kills são "?", nunca 0, e o Died só sai para quem morreu."""
+    """Kills (número) e Died (TRUE/FALSE, como a caixinha da planilha) de cada jogador; () se não lidos. No round com
+    as kills não lidas (``killfeed._not_read``), elas são "?", nunca 0, e o Died só sai para quem morreu."""
     rk = ev.kills
     if rk is None:
         return ()
@@ -368,7 +368,7 @@ def kill_doubt(ev: RoundEvent) -> str:
     from .tabkd import note
 
     rk = getattr(ev, "kills", None)
-    start = [START_MISSING] if getattr(rk, "start_missing", False) else []
+    start = [START_MISSING] if getattr(rk, "start_missing", False) and not getattr(rk, "not_read", False) else []
     return "; ".join(round_doubts(ev) + round_notes(ev) + start + [t for t in (note(ev),) if t])
 
 
@@ -1168,11 +1168,12 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
         unkilled = {bool(ev.kills.theirs) for _, ev in counts if unkilled_notes(ev)}
         redone = any(redone_notes(ev) for _, ev in counts)
         theirs = any(their_teamkill_notes(ev) for _, ev in counts)
+        unread = any(getattr(getattr(ev, "kills", None), "not_read", False) for _, ev in counts)
         why = (["o TAB consertou os kills do round"] * tab + ["o começo do round não está no vídeo"] * start
                + ["o TAB mostra morte deles sem kill nossa"] * (False in unkilled)
                + ["o feed mostra morte ou saída deles sem kill nossa"] * (True in unkilled)
                + ["os kills são os do round refeito no remake"] * redone
-               + ["a 1ª linha do feed é fogo amigo deles"] * theirs)
+               + ["a 1ª linha do feed é fogo amigo deles"] * theirs + ["nada nosso foi lido no feed"] * unread)
         lines.append("Conferir os kills (a conta do round não fecha" + "".join(f", ou {w}" for w in why) + "):")
         for m, ev in counts:
             when = "" if ev.placeholder else f" (o round acaba em {format_time(ev.t_start)})"

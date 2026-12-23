@@ -76,12 +76,12 @@ _NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "map
 _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spiritz|kas|kason)op")
 # "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos. E "um
 # adversário saiu do jogo em 1:53:59", com 4 kills: ele pode ter morrido antes de sair, numa kill que o programa não viu
-# (e o round inteiro sem leitura do feed, ``killfeed._not_read``)
-_MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo|adversário saiu do jogo|round inteiro sem leitura")
+# (e o round com as kills não lidas, ``killfeed._not_read``)
+_MISSING_RE = re.compile(r"\bfaltam? \d|começo do round não está no vídeo|adversário saiu do jogo|kills não lidas")
 TEAM_KILLS = 5                           # nenhum round tem mais kills nossas que isso (``killfeed.ROUND_KILLS``)
 # O programa sabe que não sabe: falta kill na conta do round (nos 9 com gabarito, os kills estavam mesmo errados). "O TAB
 # consertou" e "um adversário saiu do jogo" são só informação
-_UNSURE_RE = re.compile(r"\bfaltam? \d|perdido por eliminação com \d|o máximo é \d|round inteiro sem leitura")
+_UNSURE_RE = re.compile(r"\bfaltam? \d|perdido por eliminação com \d|o máximo é \d|kills não lidas")
 UNSURE = "?"                             # o que vai para a célula na dúvida, para ele achar e conferir (analista, 22/12)
 MARKED = "Objetivo já marcado"           # a sobreposição do Objetivo que ele já marcou: o "Marcar todas" não a marca
 _KEY_FIELDS = ("team", "map", "date")                 # os que valem para o bloco todo

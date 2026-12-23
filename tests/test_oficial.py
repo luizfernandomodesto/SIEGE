@@ -334,7 +334,7 @@ def test_a_round_never_ends_with_the_kills_of_the_two():
     # (ele pode ter morrido antes de sair, numa kill que o programa não viu)
     "round ganho por eliminação com 4 kills: um adversário saiu do jogo em 1:53:59", "6 kills do time no round (o máximo é 5)",
     # (o time foi eliminado, e as mortes vieram do placar)
-    "o round inteiro sem leitura do feed (18:18 a 21:21): kills não lidas", ""])
+    "kills não lidas: nenhuma linha nossa no feed do round, que ficou sem leitura de 18:18 a 21:21", ""])
 def test_fewer_kills_mean_nothing_when_the_program_missed_some(doubt):
     """O programa sabe que não viu todos: ele não pede para trocar os kills da planilha por menos."""
     sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {

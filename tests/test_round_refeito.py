@@ -1,5 +1,6 @@
 """O round jogado de novo no jogo recriado com o placar: vale o round de verdade (resultado, link, janela das kills), mesmo com o
-banner dele lido numa tela só, ou em nenhuma. E o round com a ação inteira sem leitura do feed: kills "?", nunca 0.
+banner dele lido numa tela só, ou em nenhuma. E o round sem nada nosso lido e com uma parte sem leitura do feed: kills "?",
+nunca 0.
 
 ``tests/data/round_refeito.json.gz``: o 1º mapa de duas lives reais de treino (banners, placares, lobbies e revelações dos bans; na
 primeira, também as telas e os trechos que a leitura das kills viu).
@@ -15,8 +16,9 @@ from r6rounds import inicio_round
 from r6rounds import killfeed as KF
 from r6rounds import oficial, readings
 from r6rounds.answers import round_kills
-from r6rounds.report import kill_doubt, sheet_rows
-from r6rounds.rounds import LOSS, UNKNOWN, WIN, ScoreObs, _point_after, _recreated_opening, gap_windows
+from r6rounds.report import kill_doubt, needs_review, sheet_rows, summary_text
+from r6rounds.rounds import (LOSS, UNKNOWN, WIN, ScoreObs, _recreated_opening, _replayed_opening, _score_allows,
+                             drop_abandoned_ends, gap_windows, missing_round)
 from r6rounds.video import VideoSource
 
 DATA = json.loads(gzip.open(Path(__file__).parent / "data" / "round_refeito.json.gz", "rt", encoding="utf-8").read())
@@ -66,25 +68,105 @@ def test_the_replayed_round_with_its_banner_on_one_screen_is_the_real_one(tmp_pa
     assert any(lo <= 1100 and hi >= 1281 for _, lo, hi in KF.reading_windows([match]))
 
 
-def test_without_the_opening_or_the_score_after_it_the_banner_on_one_screen_is_a_highlight():
+def _opening(s: dict) -> bool:
+    return s["kind"] == "intro" and 1060 < s["t"] < 1100
+
+
+def test_without_the_opening_the_banner_on_one_screen_is_a_highlight():
     base = _data("ssg_17_8_kafe")
-    opening = lambda s: s["kind"] == "intro" and 1060 < s["t"] < 1100
-    screens = {s["tile"] for s in base["placares"] if opening(s)}
+    screens = {s["tile"] for s in base["placares"] if _opening(s)}
     assert len(screens) >= 2
 
-    def without(cut):
-        match = _one_map(_data("ssg_17_8_kafe", placares=[s for s in base["placares"] if not cut(s)]))
+    def seen(**changes):
+        match = _one_map(_data("ssg_17_8_kafe", **changes))
         assert match.letters == "LLLLWWWWWWLW"
         assert any(ev.t_start == 1281.0 and ev.notes[0].startswith("ignorado: round 5 de novo") for ev in match.discarded)
         return match.rounds[4]
 
     # a abertura do jogo recriado não foi lida, ou só numa tela: não há prova, e vale o banner das 2 telas
-    assert without(opening).t_start == 904.5
-    assert without(lambda s: opening(s) and s["tile"] != min(screens)).t_start == 904.5
-    # nenhum placar logo depois do banner: a abertura prova que o round foi jogado de novo, mas não que este banner é o dele.
-    # O round fica sem banner, com o resultado do placar
-    r5 = without(lambda s: 1281 <= s["t"] <= 1320)
+    for cut in (_opening, lambda s: _opening(s) and s["tile"] != min(screens)):
+        assert seen(placares=[s for s in base["placares"] if not cut(s)]).t_start == 904.5
+    # outro lobby depois dela: esse jogo também foi largado, e o banner numa tela só é o vídeo assistido nele. O falso não
+    # volta (a abertura veio depois dele): o round fica sem banner, com o resultado do placar
+    r5 = seen(lobbies=[*base["lobbies"], 1200.0])
     assert r5.placeholder and r5.result == WIN
+    # o banner 40 s depois da abertura: nenhum round acaba tão cedo, e ele não é o deste
+    for b in base["banners"]:
+        if 1280 < b["t"] < 1284:
+            b["t"] -= 168
+    match = _one_map(_data("ssg_17_8_kafe", banners=base["banners"]))
+    assert match.letters == "LLLLWWWWWWLW" and match.rounds[4].placeholder
+
+
+def _lost_round_5(data: dict, late: float = 0.0) -> dict:
+    """O round 5 de verdade perdido, com os placares de depois dele certos (e só lidos a partir de ``late``)."""
+    for b in data["banners"]:
+        if 1280 < b["t"] < 1284:
+            b.update(result="L", text="LOSTROUND5", reason="YOUR TEAM HAS BEEN ELIMINATED")
+    for s in data["placares"]:
+        if s["us"] + s["them"] >= 5:
+            s.update(us=s["us"] - 1, them=s["them"] + 1, timeline=None)
+    data["placares"] = [s for s in data["placares"] if not 1281 <= s["t"] <= late]
+    return data
+
+
+@pytest.mark.parametrize("lost, late", [(False, 1475), (True, 0), (True, 1320), (True, 1475)])
+def test_the_opening_proves_the_replayed_round_without_the_score_after_it(tmp_path, lost, late):
+    # a abertura do round 6 não foi lida (o placar só volta no banner dele, aos 1475 s): a do round 5 depois do lobby basta. O
+    # round acabou depois dela, e não no banner falso de antes do lobby
+    data = _lost_round_5(_data("ssg_17_8_kafe"), late) if lost else _data(
+        "ssg_17_8_kafe", placares=[s for s in _data("ssg_17_8_kafe")["placares"] if not 1281 <= s["t"] <= late])
+    match = _one_map(data)
+    assert match.letters == ("LLLLLWWWWWLW" if lost else "LLLLWWWWWWLW")
+    r5 = match.rounds[4]
+    assert r5.t_start == 1281.0 and not r5.placeholder and not any("não bate" in n for ev in match.rounds for n in ev.notes)
+    assert sheet_rows([match], _source(tmp_path))[4].link == LINK.format(1071)
+    assert _window([match], r5) == (1068.0, 1282.0)
+
+
+@pytest.mark.parametrize("later", [0, 40])
+def test_a_score_that_denies_the_banner_leaves_the_round_without_it(later):
+    # o placar 0-5 lido depois do "WON ROUND 5" numa tela só: o banner não é o fim deste round, mas o falso também não
+    data = _lost_round_5(_data("ssg_17_8_kafe"))
+    for b in data["banners"]:
+        if 1280 < b["t"] < 1284:
+            b.update(result="W", text="WONROUND5", reason="")
+    for s in data["placares"]:
+        s["t"] += later * (1281 < s["t"] < 1320)
+    match = _one_map(data)
+    assert match.letters == "LLLLLWWWWWLW"
+    assert match.rounds[4].placeholder and [ev.t_start for ev in match.discarded] == [1281.0, 904.5]
+
+
+# (o mapa acaba no round 5: nenhuma tela "ROUND 6" para confirmar)
+def _until_round_5(result: str = "W", banner: bool = True) -> dict:
+    data = _data("ssg_17_8_kafe")
+    if result == "L":
+        data = _lost_round_5(data)
+    data["banners"] = [b for b in data["banners"] if b["t"] < (1300 if banner else 1200)]
+    data["placares"] = [s for s in data["placares"] if s["t"] < 1281]
+    data["lobbies"] = [*data["lobbies"][:2], 1330.0]
+    return data
+
+
+@pytest.mark.parametrize("result", ["W", "L"])
+def test_the_replayed_last_round_of_the_map_needs_no_next_opening(tmp_path, result):
+    match = _one_map(_until_round_5(result))
+    r5 = match.rounds[4]
+    assert match.letters == "LLLL" + result and r5.t_start == 1281.0
+    assert _window([match], r5) == (1068.0, 1282.0)
+    assert sheet_rows([match], _source(tmp_path))[4].link == LINK.format(1071)
+
+
+def test_the_last_round_with_no_banner_after_its_new_opening_is_flagged(tmp_path):
+    # sem o banner de verdade, a abertura pode ser também da partida assistida no lobby em várias telas: o round fica como está,
+    # e a nota pede para conferir
+    match = _one_map(_until_round_5(banner=False))
+    r5 = match.rounds[4]
+    assert match.letters == "LLLLW" and r5.t_start == 904.5 and not match.discarded
+    assert r5.notes[-1] == ('a tela "ROUND 5" veio de novo em 17:52, depois do lobby, e nenhum banner depois dela: conferir '
+                            "se o round 5 foi jogado de novo")
+    assert needs_review(r5) and not any("jogado de novo" in n for ev in match.rounds[:4] for n in ev.notes)
 
 
 def _intro(t, us, them, tile=1):
@@ -104,11 +186,18 @@ def test_the_proof_of_the_recreated_match():
     # o placar pode voltar trocado: o que conta é quantos rounds ele tem
     swapped = [_intro(620.0, 1, 2, 1), _intro(620.5, 1, 2, 2)]
     assert _recreated_opening(4, 200.0, 900.0, lobbies, swapped) == swapped
+    assert _recreated_opening(4, 200.0, 660.0, lobbies, screens) == []                  # 40 s antes do banner: não é a dele
+    # com vários lobbies, basta um antes dela
+    assert _recreated_opening(4, 200.0, 900.0, [300.0, 700.0], screens) == screens
+    fake, real = missing_round(1, 4, 200.0), missing_round(1, 4, 900.0)
+    assert _replayed_opening(fake, real, lobbies, screens) == screens
+    assert _replayed_opening(fake, real, [300.0, 700.0], screens) == []                 # ... mas o banner já é de outro jogo
     after = [_intro(911.0, 3, 1)]
-    assert _point_after((2, 1), WIN, 900.0, 930.0, after) and _point_after((2, 1), UNKNOWN, 900.0, 930.0, after)
-    assert not _point_after((2, 1), LOSS, 900.0, 930.0, after)
-    assert not _point_after((2, 1), WIN, 900.0, 910.0, after)                           # nenhum placar a tempo
-    assert not _point_after((1, 2), WIN, 900.0, 930.0, after)                           # não é um ponto a mais
+    assert _score_allows((2, 1), WIN, 900.0, 930.0, after) and _score_allows((2, 1), UNKNOWN, 900.0, 930.0, after)
+    assert not _score_allows((2, 1), LOSS, 900.0, 930.0, after)
+    assert not _score_allows((1, 2), WIN, 900.0, 930.0, after)                          # não é um ponto a mais
+    assert not _score_allows((1, 2), UNKNOWN, 900.0, 930.0, after)
+    assert _score_allows((1, 2), WIN, 900.0, 910.0, after)                              # nenhum placar lido: não desmente
 
 
 # --------------------------------------------------------------------------
@@ -141,18 +230,58 @@ def test_the_next_opening_before_the_lobby_says_that_the_round_did_end():
     assert match.rounds[2].t_start == 661.5 and not match.rounds[2].placeholder
 
 
+def test_only_the_banner_that_follows_the_round_before_it_is_abandoned():
+    # (o jogo recriado do zero é outro caso: o round 1 vem depois do último do mapa de antes)
+    def left(n, before, score, later=()):
+        events = [missing_round(1, r, t) for r, t in ((before, 100.0), (n, 250.0), (n + 1, 900.0))]
+        scores = [_intro(600.0, *score, 1), _intro(600.5, *score, 2), *(_intro(800.0, *s) for s in later)]
+        kept, abandoned = drop_abandoned_ends(events, [300.0], [], scores)
+        assert len(kept) + len(abandoned) == 3
+        return [fake.round_no for fake, _ in abandoned]
+
+    assert left(3, 2, (1, 1)) == [3]
+    assert left(3, 1, (1, 1)) == [] and left(1, 12, (0, 0)) == []
+    # e o placar seguinte, se foi lido, é o da abertura com um ponto a mais
+    assert left(3, 2, (1, 1), [(2, 1)]) == [3] and left(3, 2, (1, 1), [(3, 0)]) == []
+
+
+def test_the_score_of_the_abandoned_try_does_not_decide_the_round():
+    # o banner falso com o ponto dele no placar (1-2), e a primeira tela "ROUND 3" (498 s) e a "ROUND 4" de verdade não lidas
+    base = _data("5f_7_7_labs")
+    for b in base["banners"]:
+        if b["t"] == 661.5:
+            b.update(result="L", text="LOST ROUND3", reason="YOUR TEAM HAS BEEN ELIMINATED")
+    placares = [s for s in base["placares"] if not (s["kind"] == "intro" and 490 < s["t"] < 505) and not 1270 < s["t"] < 1290]
+    placares.append({**placares[0], "t": 662.5, "us": 1, "them": 2, "timeline": None})
+    match = _one_map(_data("5f_7_7_labs", banners=base["banners"], placares=sorted(placares, key=lambda s: s["t"])))
+    assert match.letters == "WLWLLWLLWLLW" and match.rounds[2].placeholder and match.remake
+
+
+def test_a_misread_first_opening_does_not_count_the_round_that_was_starting():
+    # uma tela leu a primeira abertura do round 3 (1-1) com um ponto a mais (1-2), e a abertura do round 4 não foi lida
+    base = _data("5f_7_7_labs")
+    placares = [s for s in base["placares"] if not 1270 < s["t"] < 1290]
+    first = next(s for s in placares if s["kind"] == "intro" and s["t"] == 498.5)
+    match = _one_map(_data("5f_7_7_labs", placares=sorted([*placares, {**first, "tile": 6, "them": 2}], key=lambda s: s["t"])))
+    assert match.letters == "WLWLLWLLWLLW"
+
+
 # --------------------------------------------------------------------------
 # A janela sem leitura: "?", nunca 0
 # --------------------------------------------------------------------------
+
+UNREAD_5 = "kills não lidas: nenhuma linha nossa no feed do round, que ficou sem leitura de 18:18 a 21:21"
+
 
 def test_a_round_whose_window_was_not_read_has_no_zeros(tmp_path):
     # a leitura gravada pulou de 910,5 a 1288 s (a janela de então acabava no banner falso)
     maps = readings.replay(_data("ssg_17_8_kafe", kills=True))
     (match,) = maps
-    assert [ev.round_no for ev in match.rounds if ev.kills.not_read] == [5]
+    # (as linhas do feed guardadas no teste vão até o round 6)
+    assert [ev.round_no for ev in match.rounds[:6] if ev.kills.not_read] == [5]
     r5 = match.rounds[4]
     assert r5.kills.unread == [(1098.0, 1281.0)]
-    assert kill_doubt(r5) == "o round inteiro sem leitura do feed (18:18 a 21:21): kills não lidas"
+    assert kill_doubt(r5) == UNREAD_5 and "nada nosso foi lido no feed):" in summary_text(_source(tmp_path), maps)
     rows = sheet_rows(maps, _source(tmp_path))
     assert rows[4].kills == ("?", "") * 5 and (rows[4].op_name, rows[4].op_kind) == ("", "")
     assert sum(match.rounds[5].kills.kills.values()) == 5 and "?" not in rows[5].kills
@@ -167,21 +296,144 @@ def test_the_window_read_by_the_new_analysis_counts_as_usual():
     data = _data("ssg_17_8_kafe", kills=True)
     data["kills"]["presenca"].append([data["kills"]["telas"][0]["tela"], 1068.0, 1282.0])
     (match,) = readings.replay(data)
-    assert not any(ev.kills.not_read for ev in match.rounds)
+    assert not match.rounds[4].kills.not_read
     assert kill_doubt(match.rounds[4]).startswith("round ganho por eliminação com 0 kills (faltam 5")
+    # o round 7 acabou pela bomba, e o teste não guarda as linhas dele: jogado e sem nada nosso, faltou leitura
+    assert match.rounds[6].cause == "objetivo" and match.rounds[6].kills.not_read
+    assert kill_doubt(match.rounds[6]) == "kills não lidas: nenhuma linha nossa no feed do round"
 
 
 @pytest.mark.parametrize("unread, seen, expected", [
     ([(100.0, 200.0)], {}, True),
-    ([(110.0, 200.0)], {}, True),
-    ([(115.0, 200.0)], {}, False),                                       # uma parte da ação foi lida
+    ([(100.0, 120.0), (180.0, 200.0)], {}, True),                        # a parte lida não mostrou nada nosso
+    ([(110.0, 116.0)], {}, True),                                        # (uma linha inteira cabe aí)
+    ([(110.0, 114.0)], {}, False),
+    ([(-300.0, -41.0)], {}, False),                                      # antes da ação: a espera do round 1
     ([], {}, False),
+    ([], {"cause": "kills"}, False),                                     # o adversário pode ter saído do jogo ...
+    ([], {"cause": "objetivo"}, True),                                   # ... mas aí não há bomba nem tempo esgotado
+    ([], {"cause": "tempo"}, True),
+    ([], {"cause": "objetivo", "weak": True}, False),
+    ([], {"cause": "objetivo", "kills": {"Atom": 1}}, False),
+    ([], {"start_missing": True}, True),                                 # o começo do round não está no vídeo
     ([(100.0, 200.0)], {"kills": {"Atom": 1}}, False),
     ([(100.0, 200.0)], {"events": [KF.FeedEvent(150.0, "morte", "Atom", 2, 0, {})]}, False),
     ([(100.0, 200.0)], {"icon_deaths": [("Atom", 150.0)]}, False),
+    ([(100.0, 200.0)], {"died": {"Atom"}, "wiped": ["Atom"]}, True),     # (a morte que só o placar deu)
 ])
 def test_when_a_round_was_not_read(unread, seen, expected):
-    assert KF._not_read(KF.RoundKills(**seen), unread, 100.0, 200.0) is expected
+    ev = missing_round(1, 1, 200.0)
+    ev.cause, ev.cause_weak = seen.get("cause"), seen.get("weak", False)
+    ev.kills = KF.RoundKills(**{k: v for k, v in seen.items() if k not in ("cause", "weak")})
+    assert KF._not_read(ev, unread, 200.0) is expected
+
+
+def test_the_objective_of_a_round_whose_end_was_not_read_is_blank(tmp_path):
+    # sem o motivo do banner nem o ícone do placar, só a barra de cima (a passada do Objetivo) diria que ninguém plantou, e ela
+    # não foi lida no round: vazio, e não FALSE (SSG 17/8 Bank round 1)
+    def row(*read):
+        data = _data("ssg_17_8_kafe", kills=True)
+        data["kills"].update(objetivo=[], desarme=[], dono=None)
+        data["kills"]["presenca"] += [[data["kills"]["telas"][0]["tela"], *span] for span in read]
+        for b in data["banners"]:
+            b["reason"] = ""
+        for s in data["placares"]:
+            s.pop("causas", None)
+        maps = readings.replay(data)
+        assert maps[0].rounds[4].kills.not_read
+        return sheet_rows(maps, _source(tmp_path))[4]
+
+    assert row().obj == () and row().kills == ("?", "") * 5
+    assert row((1068.0, 1230.0)).obj == ()                    # os últimos 45 s sem leitura: o plant pode ser desse trecho
+    assert row((1230.0, 1282.0)).obj == ("FALSE",) * 5        # lidos: a bomba plantada antes ainda estaria na barra
+
+
+@pytest.mark.parametrize("result", ["W", "L"])
+def test_a_recording_that_starts_in_the_middle_of_an_unread_round_has_no_zeros(tmp_path, result):
+    # a gravação começa aos 1100 s, com o round 5 andando, e o feed só foi lido a partir do round 6
+    data = _data("ssg_17_8_kafe", kills=True, inicio=1100.0)
+    if result == "L":
+        data = _lost_round_5(data)
+    data["placares"] = [s for s in data["placares"] if s["t"] >= 1281]
+    for key in ("banners", "revelacoes"):
+        data[key] = [x for x in data[key] if x["t"] >= 1100]
+    data["lobbies"] = [t for t in data["lobbies"] if t >= 1100]
+    maps = readings.replay(data)
+    r5 = maps[0].rounds[4]
+    assert (r5.result, r5.kills.start_missing, r5.kills.not_read) == (result, True, True)
+    assert kill_doubt(r5).startswith("kills não lidas: ") and kill_doubt(r5).endswith(" e o começo do round não está no vídeo")
+    row = sheet_rows(maps, _source(tmp_path))[4]
+    assert row.kills == ("?", "TRUE" if result == "L" else "") * 5
+    assert "kills" in oficial._round_out(row, row.link, 5).unsure
+    # na live de uma tela só (sem os trechos lidos gravados) também
+    alone = readings.replay({**data, "kills": None})
+    KF.decide(alone, [ln for ln in KF.from_readings(data["kills"]) if ln.birth > 1282], single=True)
+    assert alone[0].rounds[4].kills.not_read and not alone[0].rounds[5].kills.not_read
+
+
+def test_the_first_round_of_the_map_with_its_action_not_read_has_no_zeros(tmp_path):
+    # o começo do round 1 não é conhecido, e a janela dele (420 s) pega a espera pelos jogadores: lida até 556 s, e os 170 s
+    # antes do banner não
+    data = _data("ssg_17_8_kafe", kills=True)
+    for item in (*data["banners"], *data["placares"], *data["revelacoes"], *data["kills"]["linhas"]):
+        item["t"] += 600
+    data["lobbies"] = [t + 600 for t in data["lobbies"]]
+    data["kills"]["presenca"] = [[t, a + 600, b + 600] for t, a, b in data["kills"]["presenca"] if a > 200] + [
+        [data["kills"]["telas"][0]["tela"], 300.0, 556.0]]
+    maps = readings.replay(data)
+    r1 = maps[0].rounds[0]
+    assert r1.result == LOSS and _window(maps, r1) == (306.0, 727.0)
+    assert kill_doubt(r1) == "kills não lidas: nenhuma linha nossa no feed do round, que ficou sem leitura de 9:16 a 12:06"
+    row = sheet_rows(maps, _source(tmp_path))[0]
+    assert row.kills == ("?", "TRUE") * 5
+    assert "kills" in oficial._round_out(row, row.link, 1).unsure
+
+
+def test_the_tab_gives_the_kills_that_the_feed_did_not(monkeypatch):
+    from r6rounds import tabkd
+
+    maps = readings.replay(_data("ssg_17_8_kafe", kills=True))
+    r5 = maps[0].rounds[4]
+    kills = {}
+    monkeypatch.setattr(tabkd, "round_deltas", lambda maps, tab: {
+        id(r5): {"kills": kills, "died": [], "mortes_deles": 5, "t": 1283.0, "seguinte": False, "inicio": False}})
+    assert r5.kills.not_read
+    kills.update(Atom=2, GMZ=1)                                # (3 kills não fecham o round ganho por eliminação)
+    tabkd.apply(maps, {})
+    assert r5.kills.not_read
+    kills.update(GMZ=3)
+    tabkd.apply(maps, {})
+    assert not r5.kills.not_read and r5.kills.kills == kills and "?" not in r5.kills.text()
+
+
+def test_the_tab_that_shows_no_kills_makes_them_zero(monkeypatch):
+    from r6rounds import tabkd
+
+    maps = readings.replay(_lost_round_5(_data("ssg_17_8_kafe", kills=True)))
+    r5 = maps[0].rounds[4]
+    monkeypatch.setattr(tabkd, "round_deltas", lambda maps, tab: {
+        id(r5): {"kills": {}, "died": [], "mortes_deles": 0, "t": 1283.0, "seguinte": False, "inicio": False}})
+    assert r5.result == LOSS and r5.kills.not_read
+    tabkd.apply(maps, {})
+    assert not r5.kills.not_read and kill_doubt(r5) == ""
+
+
+def test_the_unread_round_is_checked_as_not_read_in_the_general_sheet(tmp_path):
+    # as planilhas gerais releem a de cada live, e o "?" do round não lido não é número (``report.with_kill_marks``)
+    import datetime as dt
+
+    from r6rounds.answers import MISS, KillKey, KillRound
+    from r6rounds.report import combined_rows, write_outputs
+
+    folder = tmp_path / "resultados" / "vs SSG_dQw4w9WgXcQ"
+    write_outputs(_source(folder), readings.replay(_data("ssg_17_8_kafe", kills=True)), folder)
+    key = KillKey("SSG", dt.date(2026, 8, 17), "Kafe", {
+        5: KillRound(kills={"Atom": 2, "GMZ": 3}, died={"Atom"}, opening=("Atom", "OPK")),
+        6: KillRound(kills={"Atom": 5}, died=set(), opening=None)})
+    rows = combined_rows(tmp_path / "resultados", None, None, [key])
+    assert [r.round for r in rows] == list(range(1, 13)) and rows[4].kills == ("?", "") * 5
+    assert rows[4].kill_check.startswith(MISS) and "não lido" in rows[4].kill_check
+    assert rows[5].kill_check and "não lido" not in rows[5].kill_check
 
 
 def test_the_deaths_of_the_wiped_team_stay_in_the_unread_round():

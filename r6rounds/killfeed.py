@@ -39,7 +39,7 @@ import cv2
 import numpy as np
 
 from .banner import LOSS, WIN, channel_min, normalize, reason_side
-from .cause import KILLS, NOTHING_OURS, OUR_DEFUSE, OUR_PLANT, for_decision, our_objective, wiped_out
+from .cause import KILLS, NOTHING_OURS, OBJECTIVE, OUR_DEFUSE, OUR_PLANT, TIME, for_decision, our_objective, wiped_out
 from .icones import IconWatcher
 from .objective import ObjectiveTracker
 
@@ -3667,7 +3667,7 @@ class RoundKills:
     theirs: list = field(default_factory=list)
     # grade: os trechos do round em que nenhuma tela lida mostrava o feed (``close_counts``): [(início, fim)]
     unread: list = field(default_factory=list)
-    # grade: a ação inteira do round ficou sem leitura do feed (``_not_read``): as kills não são 0, são "?"
+    # nada nosso lido no round, e não porque ele acabou sem duelo (``_not_read``): as kills não são 0, são "?"
     not_read: bool = False
 
     def kills_of(self, who: str) -> int:
@@ -3892,6 +3892,9 @@ def _theirs_text(rk: RoundKills) -> str:
                      for t, kind in rk.theirs)
 
 
+UNREAD_KILLS = "kills não lidas"      # o começo do aviso do round com ``RoundKills.not_read`` (o botão da oficial procura)
+
+
 def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> list[str]:
     """Os "desconfiômetros" do round: contas que não fecham entre os kills lidos (``ev.kills``)
     e o jeito que o round acabou, para o analista conferir. [] se fecham, ou sem kills lidos.
@@ -3920,15 +3923,16 @@ def round_doubts(ev, total: int | None = None, unkilled: int | None = None) -> l
     rk = getattr(ev, "kills", None)
     if rk is None:
         return []
+    if rk.not_read and total is None:           # (com ``total``, a conta é a do TAB)
+        from .video import format_time
+
+        why = ([", que ficou sem leitura de " + ", ".join(f"{format_time(a)} a {format_time(b)}" for a, b in rk.unread)]
+               if rk.unread else []) + [", e o começo do round não está no vídeo"] * rk.start_missing
+        return [f"{UNREAD_KILLS}: nenhuma linha nossa no feed do round" + "".join(why)]
     if total is None:
         total = sum(rk.kills.values())
     if unkilled is None:
         unkilled = unkilled_deaths(ev)
-    if rk.not_read:
-        from .video import format_time
-
-        return ["o round inteiro sem leitura do feed (" + ", ".join(
-            f"{format_time(a)} a {format_time(b)}" for a, b in rk.unread) + "): kills não lidas"]
     out = []
     if total > ROUND_KILLS:
         out.append(f"{total} kills do time no round (o máximo é {ROUND_KILLS})")
@@ -6046,6 +6050,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             name_planters(plants, prompts, bars, (icons or {}).get("geometria"), NAMES)
     else:
         _objective_by_icon(maps, single)
+    for ev, *_ in windows:
+        ev.kills.not_read = _not_read(ev, [], ev.t_start)     # (com os trechos sem leitura, em ``close_counts``)
 
 
 LEFT_S = 180.0            # quem sai do jogo ("X has left the game") até 3 min antes do banner saiu com o round valendo ...
@@ -6113,9 +6119,7 @@ def _left_alive(ev, left: list, ends: list[float]) -> None:
 
 
 UNREAD_S = 3.0            # o feed sem tela lida por tanto tempo no round: uma linha inteira (5,5 s) pode ter passado
-# Com esta parte da ação sem tela lida e nenhuma linha nossa, as kills do round não foram lidas. No treino os rounds sem
-# leitura não têm nada lido (1,00), e o mais perto deles (0,75) teve 29 linhas
-NOT_READ_MIN = 0.9
+PLANT_LEFT_S = 45.0       # do plant à explosão: o que foi plantado antes disso já acabou o round
 
 
 def _unread(presence: list | None, tiles: set[int], start: float, end: float) -> list[tuple[float, float]]:
@@ -6137,12 +6141,30 @@ def _unread(presence: list | None, tiles: set[int], start: float, end: float) ->
     return out
 
 
-def _not_read(rk: RoundKills, unread: list[tuple[float, float]], start: float, end: float) -> bool:
-    """A ação do round (de ``start`` ao banner) ficou sem leitura do feed? Sem tela nenhuma lida nela (``unread``), "nenhuma
-    kill" é falta de leitura, e não 0. SSG 17/8 Kafe round 5: o jogo foi recriado, a leitura de então pulou o round jogado de
-    novo inteiro, e ele saía com 0 para todos. (As mortes do time eliminado, que o placar dá, continuam valendo.)"""
-    seen = rk.kills or rk.events or rk.order_only or rk.icon_deaths or rk.icon_seen or rk.icon_opening
-    return not seen and end > start and sum(b - a for a, b in unread) >= NOT_READ_MIN * (end - start)
+def _nothing_ours(rk: RoundKills) -> bool:
+    """Nenhuma kill nem morte nossa lida no round, nem no feed nem nos ícones. (As do time eliminado, que o banner ou o
+    placar dão, não foram lidas.)"""
+    return not (any(rk.kills.values()) or rk.events or rk.order_only or rk.icon_deaths or rk.icon_seen or rk.icon_opening)
+
+
+def _not_read(ev, unread: list[tuple[float, float]], end: float) -> bool:
+    """As kills do round são "?", e não 0? Nada nosso foi lido nele, e uma parte da ação não foi lida: o começo do round não
+    está no vídeo (``RoundKills.start_missing``) ou o feed ficou sem tela lida (``unread``) por uma linha inteira ou mais
+    (AGAINST_LIFE_S). SSG 17/8 Kafe round 5: o jogo foi recriado, a leitura de então pulou o round jogado de novo inteiro, e
+    ele saía com 0 para todos.
+
+    O tamanho do trecho não importa: o primeiro duelo já é uma kill ou uma morte nossa, e round jogado sem nenhuma não
+    existe. Com o feed todo lido, só é 0 mesmo no que acabou sem duelo porque o adversário saiu do jogo (5F 5/25 Fortress
+    round 7 e SSG 8/30 Villa round 7), e aí não há bomba nem tempo esgotado: no round que acabou por um deles, as linhas
+    passaram sem ser reconhecidas (Tryout 5/7 Kafe round 1: a morte do GMZ e o plant do Spiritz; os outros 545 do treino
+    têm alguma linha nossa).
+
+    Só conta o trecho até HOLE_FIRST_S antes do banner (``end``), onde vem a nossa primeira linha: o round 1 não tem o
+    começo conhecido, e a janela dele pega também a espera pelos jogadores."""
+    if not _nothing_ours(ev.kills):
+        return False
+    return (ev.kills.start_missing or for_decision(ev)[0] in (OBJECTIVE, TIME)
+            or any(min(b, end) - max(a, end - HOLE_FIRST_S) >= AGAINST_LIFE_S for a, b in unread))
 
 
 def close_counts(maps, kills: dict) -> int:
@@ -6162,7 +6184,8 @@ def close_counts(maps, kills: dict) -> int:
       Labs round 7: o Atom sozinho desde 12638,5, o vídeo em tela cheia de 12664 a 12672 e a morte do LikEfac nesse trecho
       (as dos outros 4 estão no feed; a do Jume, a última, ainda aparece na volta).
 
-    E o round com a ação inteira sem leitura do feed, ganho ou perdido, fica marcado (``_not_read``): kills "?", nunca 0.
+    E o round sem nada nosso lido porque a leitura faltou, ganho ou perdido, fica marcado (``_not_read``): kills "?",
+    nunca 0.
 
     Quantas kills entraram."""
     said = kills.get("saiu") or {}
@@ -6170,16 +6193,19 @@ def close_counts(maps, kills: dict) -> int:
     added = 0
     for ev, lo, hi, quiet in _windows(maps):
         rk = ev.kills
-        if rk is None or rk.start_missing:
+        if rk is None:
             continue
         if rk.redone is not None:           # (as kills são as do round refeito: o trecho é o dele, não o do original)
             lo, hi, quiet = max(ev.t_end, rk.redone - ROUND1_MAX_S), rk.redone + END_PAD_S, QUIET_S
         start, end = lo + quiet, ev.t_start if rk.redone is None else rk.redone
         gaps = _unread(kills.get("presenca"), tiles, start, end)
-        if _not_read(rk, gaps, start, end):
-            rk.unread, rk.not_read = gaps, True
-            if rk.objective == () and our_objective(ev.result, *for_decision(ev)) is None:
+        rk.not_read = _not_read(ev, gaps, end)
+        if rk.not_read:
+            rk.unread = gaps
+            blind = any(a <= max(start, end - PLANT_LEFT_S) and b >= end for a, b in gaps)
+            if blind and rk.objective == () and our_objective(ev.result, *for_decision(ev)) is None:
                 rk.objective = None        # (só o ícone do placar diz que ninguém plantou nem desativou)
+        if rk.not_read or rk.start_missing:
             continue
         # (quem saiu: um só no round, como em ``apply_left``: mais gente saindo é a partida que acabou ou foi recriada)
         gone = [(t, who) for t, who, *_ in said.get("lista") or () if max(start, end - LEFT_S) <= t <= end - LEFT_END_S]
