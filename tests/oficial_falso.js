@@ -38,6 +38,15 @@ const contar = (nome) => {
   }
   const e = falhas.edicao;             // {antes_da, l, c, v, aba}: outra pessoa digita antes da n-ésima chamada
   if (e && e.antes_da === ordem.length) planilha.abas[e.aba || 1].linhas[e.l - 1][e.c - 1].v = e.v;
+  const x = falhas.mexe;               // {antes_da, aba, ordena: coluna} ou {..., insere: linha}: outra pessoa muda as linhas de lugar
+  if (x && x.antes_da === ordem.length) {
+    const linhas = planilha.abas[x.aba].linhas;
+    if (x.insere) linhas.splice(x.insere - 1, 0, linhas[x.insere - 1].map((c) => ({ n: c.n, v: '' })));
+    else {
+      const chave = (l) => (l[x.ordena - 1].v === '' ? '~' : String(l[x.ordena - 1].v));      // (a em branco vai para o fim)
+      linhas.push(...linhas.splice(1).sort((a, b) => (chave(a) < chave(b) ? -1 : chave(a) > chave(b) ? 1 : 0)));
+    }
+  }
 };
 
 // célula: valor simples, ou {v, f (fórmula), n (formato), regra: {tipo, valores, avisa}, protegida, link (endereço ou
@@ -93,6 +102,7 @@ function mostrar(c) {
     '[hh]:mm:ss': () => dois(h) + ':' + dois(Math.floor(s / 60) % 60) + ':' + dois(s % 60),
     'h:mm': () => (h % 24) + ':' + dois(Math.floor(s / 60) % 60),
     'hh:mm': () => dois(h % 24) + ':' + dois(Math.floor(s / 60) % 60),
+    'h:mm:ss am/pm': () => ((h % 12) || 12) + ':' + dois(Math.floor(s / 60) % 60) + ':' + dois(s % 60) + (h % 24 < 12 ? ' AM' : ' PM'),
     'h:mm:ss': () => (h % 24) + ':' + dois(Math.floor(s / 60) % 60) + ':' + dois(s % 60),
     'mm/dd/yy': () => dois(dia.getUTCMonth() + 1) + '/' + dois(dia.getUTCDate()) + '/' + String(dia.getUTCFullYear()).slice(2),
     'dd/mm/yyyy': () => dois(dia.getUTCDate()) + '/' + dois(dia.getUTCMonth() + 1) + '/' + dia.getUTCFullYear(),
@@ -419,6 +429,7 @@ const abaFalsa = (aba) => ({
   getName: () => aba.nome,
   getMaxRows: () => aba.linhas.length,
   getMaxColumns: () => aba.linhas[0].length,
+  getLastRow: () => aba.linhas.reduce((n, l, i) => (l.some((c) => c.v !== '' || c.f) ? i + 1 : n), 0),
   getLastColumn: () => Math.max(0, ...aba.linhas.map((l) => l.reduce((m, c, j) => (c.v !== '' || c.f ? j + 1 : m), 0))),
   getRange: (l, c, nl, nc) => new Intervalo(aba, l, c, nl, nc),
   getFilter: () => {
@@ -465,6 +476,7 @@ const contexto = vm.createContext({
           const { linhas, colunas } = planilha.nova || { linhas: 1000, colunas: 26 };
           const a = { nome, linhas: Array.from({ length: linhas }, () => Array.from({ length: colunas }, () => ({ v: '' }))) };
           planilha.abas.splice(lugar === undefined ? 1 : lugar, 0, a);      // (sem o lugar, entra depois da aba ativa)
+          if (falhas.criou) throw new Error('Service error: Spreadsheets');      // (criou, e só a resposta se perde)
           return abaFalsa(a);
         },
         deleteSheet: (folha) => {

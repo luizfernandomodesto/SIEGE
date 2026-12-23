@@ -249,6 +249,26 @@ def test_a_tab_that_could_not_be_taken_away_is_said():
     assert reply["desfeito"] is False and "apague essa aba" in reply["mensagem"]
 
 
+def test_a_tab_born_without_an_answer_is_taken_away():
+    """O Google cria a aba e cai antes de responder: vazia e sem os títulos, ela travaria os envios de depois."""
+    google = Google(sheet(), falhas={"criou": True})
+    reply = save(google, ROUNDS[1], create=True)
+    assert reply["erro"] == "interno" and reply["desfeito"] is True and len(google.sheet["abas"]) == 2
+    google = Google(sheet(), falhas={"criou": True, "do_metodo": {"nome": "deleteSheet", "vez": 1, "seguidas": 9}})
+    reply = save(google, ROUNDS[1], create=True)
+    assert reply["desfeito"] is False and "apague essa aba" in reply["mensagem"]
+
+
+def test_the_tab_with_another_name_does_not_get_a_twin():
+    """Ele mudou o nome da aba: criar outra deixaria os horários divididos em duas."""
+    book = clock_tab()
+    book["abas"][2]["nome"] = "Kill Times"
+    google = Google(book)
+    for reply in (google.ask(acao="ler_relogio"), save(google, ROUNDS[1], create=True)):
+        assert reply["erro"] == "aba" and 'a aba "Kill Times"' in reply["mensagem"] and "escreva exatamente" in reply["mensagem"]
+    assert not google.touched and len(google.sheet["abas"]) == 3
+
+
 @pytest.mark.parametrize("name", ["kill timings", "KILL TIMINGS", "Kill Timings ", "KillTimings"])
 def test_only_the_exact_name(name):
     """Uma aba de nome parecido não é mexida, e também não se cria outra ao lado dela."""
@@ -290,6 +310,22 @@ def test_reads_the_clock_whatever_the_format_and_the_zone(sheet_zone, script_zon
     assert [row[1:] for row in read(google)["linhas"]] == FULL
     # 10 mil linhas a cada envio: o que é lento de ler só é pedido nas colunas que precisam
     assert google.calls["getDisplayValues"] == 2 and not {"getRichTextValues", "getNumberFormats"} & set(google.calls)
+
+
+def test_the_hour_with_am_and_pm_is_the_same_hour():
+    """Formatar > Número > Hora, numa planilha em inglês, mostra "2:20:00 AM"."""
+    book = clock_tab(ROUNDS[1])
+    lines = book["abas"][2]["linhas"]
+    lines[3][9]["v"] = 0.5 + 41 / 1440                               # ("12:41 PM" não é hora de round)
+    for row in lines[1:5]:
+        row[9]["n"] = row[10]["n"] = "h:mm:ss am/pm"
+    google = Google(book)
+    seen = read(google)["linhas"]
+    assert [row[10:12] for row in seen] == [["2:20", ""], ["1:05", ""], ["12:41", ""], ["", "0:12"]]
+    more = [[*ROUNDS[1][0][:9], "2:21", *ROUNDS[1][0][10:]], ROUNDS[1][1], [*ROUNDS[1][2][:9], "0:41", *ROUNDS[1][2][10:]],
+            ROUNDS[1][3]]
+    assert save(google, swaps=[(seen, more)], free=6) == good(4) and written(google) == more
+    assert {row[9]["n"] for row in tab(google)["linhas"][1:5]} == {"h:mm:ss am/pm"}         # (o formato dele fica)
 
 
 def test_what_the_analyst_typed_comes_as_text():
@@ -479,6 +515,26 @@ def test_a_formula_beside_the_rows_does_not_hold_them():
     assert save(google, swaps=[(at(old, 2), BUSY)], free=8) == good(6) and written(google) == BUSY
 
 
+def test_an_array_formula_beside_the_rows_does_not_hold_them():
+    """Uma fórmula só, no alto da coluna, mostra um valor em cada linha: não é anotação de nenhuma kill."""
+    old = reserved(BUSY)
+    for top in (1, 2):
+        beside = {**{n: {"v": n} for n in range(2, 8)}, top: {"v": "Seg", "f": "=ARRAYFORMULA(J2:J*86400)"}}
+        google = Google(clock_tab(old, notes=beside))
+        assert save(google, swaps=[(at(old, 2), BUSY)], free=8) == good(6) and written(google) == BUSY
+        assert save(google, swaps=[(at(BUSY, 2), BUSY[:-1])], free=8) == good(5) and written(google) == BUSY[:-1]
+        assert len(google.deleted) == 1
+        # e o que ele escreveu na coluna de depois continua valendo
+        book = clock_tab(old, notes=beside)
+        book["abas"][2]["linhas"][5][13] = {"v": "bela kill"}
+        assert "não ficou na ordem do relógio" in save(Google(book), swaps=[(at(old, 2), BUSY)], free=8)["aviso"]
+
+
+def test_a_swap_that_changes_nothing_writes_nothing():
+    google = Google(clock_tab())
+    assert save(google, swaps=[(at(ROUNDS[2], 6), ROUNDS[2])]) == good(4) and not google.touched and written(google) == FULL
+
+
 def test_a_swap_changes_only_the_rows_that_changed():
     book = clock_tab(notes={6: "a", 7: "b", 8: "c", 9: "d"})
     book["abas"][2]["linhas"][6][9]["v"] = "?"
@@ -641,6 +697,8 @@ def test_values_have_a_closed_rule_per_column():
     assert not google.touched and "openById" not in google.calls     # nem abre a planilha
     for link in ("https://youtu.be/abc?t=1", "https://youtube.com/live/abc", "https://m.youtube.com/watch?v=abc"):
         assert save(Google(clock_tab()), [[*line(6)[:11], link]])["ok"], link
+    for link in ("https://www.youtube.com/redirect?q=http://exemplo.com", "https://www.youtube.com/", "https://youtu.be/"):
+        assert save(Google(clock_tab()), [[*line(6)[:11], link]])["erro"] == "valor", link      # (o 1º leva a outro site)
 
 
 def test_broken_requests_are_refused():
@@ -710,6 +768,40 @@ def test_what_someone_types_during_the_checks_is_not_erased():
             assert written(google) == want and len(tab(google)["linhas"]) == 31
             assert right_side(google) == {"a": ["Atom", 1], "b": ["GMZ", 2], "c": ["Atom", 4], "d": ["Kason", 5]}
     assert opened < len(before_write) - 1
+
+
+@pytest.mark.parametrize("what", [{"ordena": 8}, {"insere": 2}])
+def test_someone_who_moves_the_rows_during_the_write_is_told(what):
+    """Entre a última leitura e a gravação ninguém segura a aba: se ele a ordena bem ali, linhas de outros rounds podem se
+    perder. O que não pode é a resposta dizer que está tudo certo, dizer que desfez sem ter desfeito, ou apagar linha cheia."""
+    google = Google(clock_tab(notes=NOTES))
+    assert save(google, *CHANGE)["ok"]
+    calls, done = google.order, sorted(map(str, DONE))
+    seen = set()
+    for n in range(1, len(calls) + 1):
+        google = Google(clock_tab(notes=NOTES), falhas={"mexe": {"antes_da": n, "aba": 2, **what}})
+        reply = save(google, *CHANGE)
+        rows, told = sorted(map(str, written(google))), "enquanto o programa gravava" in reply.get("mensagem", "") + reply.get(
+            "aviso", "")
+        if any(set(row) != {""} for row in google.deleted):          # (bem no instante em que a linha sai: não há o que fazer)
+            assert calls[n - 1] == "deleteRow" and told and "confira" in reply["aviso"]
+        elif reply["ok"]:
+            assert rows == done, (n, calls[n - 1])                   # nada se perdeu
+        elif reply["erro"] == "mudou":
+            assert rows == sorted(map(str, FULL)), (n, calls[n - 1])
+        else:
+            assert reply["desfeito"] is False and told and "Histórico de versões" in reply["mensagem"], (n, calls[n - 1], reply)
+        seen.add((reply["ok"], reply.get("erro", ""), told))
+    assert {(False, "mudou", False), (False, "interno", True), (True, "", True)} <= seen
+
+
+def test_someone_who_types_in_another_round_during_the_write_changes_nothing():
+    google = Google(clock_tab())
+    save(google, [line(6)])
+    calls = google.order
+    for n in range(calls.index("setValues") + 1, len(calls) + 1):
+        google = Google(clock_tab(), falhas={"edicao": {"antes_da": n, "l": 7, "c": 10, "v": 66 / 1440, "aba": 2}})
+        assert save(google, [line(6)]) == good(1, 22) and written(google)[5][9] == "1:06"
 
 
 @pytest.mark.parametrize("length", [1, 4, 999])
