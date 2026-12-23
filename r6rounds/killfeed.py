@@ -2882,7 +2882,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             for ln in lines_:
                 by_tile.setdefault(ln.tile, []).append(ln)
         for g in groups:
-            reborn = False
+            reborn, late = False, None
             if grid and kind == "kill":
                 near = [m for m in counted if g[0][0].birth - m.birth <= REBORN_WINDOW_S]
                 cont = [bool(near) and _continues(ln, near, [o for o in by_tile[ln.tile]
@@ -2916,9 +2916,11 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 if not reborn and g and (_lagged(g, done.get(who, ()), by_tile, keyof, (kind, who))
                                          or _held(g, done.get(who, ()), by_tile, keyof)
                                          or _regridded(g, done.get(who, ()), by_tile)
-                                         or _same_end(g, done.get(who, ()), by_tile, keyof, (kind, who))
-                                         or _late_name(g, done.get(who, ()), by_tile, keyof, (kind, who))):
+                                         or _same_end(g, done.get(who, ()), by_tile, keyof, (kind, who))):
                     reborn = True
+                if not reborn and g:
+                    late = _late_name(g, done.get(who, ()), by_tile, keyof, (kind, who))
+                    reborn = late == 0
             tiles: dict[int, list[Line]] = {}
             for ln, _ in g:
                 tiles.setdefault(ln.tile, []).append(ln)
@@ -2971,6 +2973,10 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 # o mesmo jogador matou duas vezes em seguida (as duas linhas no mesmo grupo): 2 telas mostram as
                 # duas linhas vivas juntas (``_double``)
                 n = 2
+            if late and n > late:
+                # uma das linhas do grupo é a de uma kill já contada, nascida com um aviso (``_late_name``)
+                copies += n - late
+                n = late
             order: dict[int, tuple[float, int]] = {}
             for ln, _ in g:
                 key = (ln.birth, -ln.obs[0].pos) if ln.obs else (ln.birth, 0)
@@ -3238,11 +3244,16 @@ def _lagged(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: tup
     return False
 
 
-def _two_shown(g: list, h: list[Line]) -> bool:
-    """Alguma tela mostra vivas ao mesmo tempo uma linha da kill aceita ``h`` e uma do grupo ``g`` (linhas, nota)? Então são
-    duas linhas do feed. A linha aceita que passou da vida de uma linha (REBORN_LIFE) não prova nada: é uma emendada (o
-    rastreio seguiu com ela na linha nova que entrou no lugar)."""
-    return any(m.tile == ln.tile and m.seen <= REBORN_LIFE and m.birth <= ln.birth <= _last_seen(m) for ln, _ in g for m in h)
+def _one_life(ln: Line, w: int) -> bool:
+    """A linha da kill de ``w`` (posição em NAMES) não passa da vida de uma linha (REBORN_LIFE), contada desde que o nome aparece
+    nela (``_name_shown``)? A que passa é uma emendada: o rastreio seguiu com ela na linha nova que entrou no lugar."""
+    return ln.seen - (_name_shown(ln, w) - ln.birth) * FPS <= REBORN_LIFE
+
+
+def _two_shown(g: list, h: list[Line], w: int) -> bool:
+    """Alguma tela mostra vivas ao mesmo tempo uma linha da kill aceita ``h`` (do jogador ``w``) e uma do grupo ``g`` (linhas,
+    nota)? Então são duas linhas do feed. A linha aceita emendada (``_one_life``) não prova nada."""
+    return any(m.tile == ln.tile and m.birth <= ln.birth <= _last_seen(m) and _one_life(m, w) for ln, _ in g for m in h)
 
 
 def _nothing_new(tiles: set[int], g: list, h: list[Line], by_tile: dict[int, list[Line]], keyof: dict,
@@ -3275,10 +3286,11 @@ def _same_end(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: t
     lines_g = [ln for ln, _ in g]
     tiles_g = {ln.tile for ln in lines_g}
     b_g = min(ln.birth for ln in lines_g)
+    w = NAMES.index(key[1])
     if any(ln.seen < SAME_END_SEEN or _last_seen(ln) - ln.birth >= WHOLE_S for ln in lines_g):
         return False
     for h in done:
-        if not 0 < b_g - min(m.birth for m in h) <= FEED_LIFE_S or _two_shown(g, h):
+        if not 0 < b_g - min(m.birth for m in h) <= FEED_LIFE_S or _two_shown(g, h, w):
             continue
         whole = [m for m in h if m.tile not in tiles_g and m.seen <= REBORN_LIFE and _last_seen(m) - m.birth >= WHOLE_S
                  and _nothing_new({m.tile}, g, h, by_tile, keyof, key)]
@@ -3294,34 +3306,54 @@ LATE_NAME_JUMP = 0.20   # ... e o tanto que ela sobe dos quadros de antes
 
 def _name_shown(ln: Line, w: int) -> float:
     """A hora em que o nome ``w`` (posição em NAMES) aparece como quem matou na linha ``ln``: o nascimento dela, ou o primeiro
-    quadro com ele, quando antes só havia outra coisa ali (LATE_NAME_S)."""
+    quadro com ele, quando antes só havia outra coisa ali (LATE_NAME_S). O nome que já está na 1ª leitura vale desde o
+    nascimento, também na linha do estouro (BURST_S), que nasce até 1 s antes de ser lida."""
     reads: dict[float, float] = {}
     for o in [*ln.obs, *(ln.alt or ())]:
         reads[o.t] = max(reads.get(o.t, 0.0), float(o.names[w][2]))
     times = sorted(reads)
     at = next((t for t in times if reads[t] >= LATE_NAME), None)
-    if at is None or at - ln.birth < LATE_NAME_S or reads[at] - max(reads[t] for t in times if t < at) < LATE_NAME_JUMP:
+    before = [reads[t] for t in times if at is not None and t < at]
+    if not before or at - ln.birth < LATE_NAME_S or reads[at] - max(before) < LATE_NAME_JUMP:
         return ln.birth
     return at
 
 
-def _late_name(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: tuple[str, str]) -> bool:
-    """O grupo ``g`` (linhas, nota) é a linha de uma kill já aceita do mesmo jogador (``done``) que nasceu antes da hora? O
-    aviso do jogo na altura da fileira de baixo do feed vira uma linha, e a kill que entra logo depois no lugar dele é
-    seguida como a mesma: ela fica com o nascimento do aviso, longe (GROUP_GAP_S) das telas em que a linha nasceu certa. Em
-    todas as telas da aceita, o nome só aparece (``_name_shown``) a até GROUP_GAP_S do grupo, ou depois dele: as duas nascem
-    juntas, e nenhuma tela mostra as duas (``_two_shown``) nem outra linha nova (``_nothing_new``).
+def _late_name(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: tuple[str, str]) -> int | None:
+    """O grupo ``g`` (linhas, nota) tem a linha de uma kill já aceita do mesmo jogador (``done``) que nasceu antes da hora?
+    Devolve quantas kills o grupo tem sem ela (0: é só ela), ou None se não tem. O aviso do jogo na altura da fileira de baixo
+    do feed vira uma linha, e a kill que entra logo depois no lugar dele é seguida como a mesma: ela fica com o nascimento do
+    aviso, longe (GROUP_GAP_S) das telas em que a linha nasceu certa. Em todas as telas da aceita, o nome só aparece
+    (``_name_shown``) a até GROUP_GAP_S do grupo, ou depois dele: as duas nascem juntas; e não entra outra linha nova nelas
+    (``_nothing_new``).
 
     OL 9/1 Border round 4: "PLANTED THE DEFUSER" em 4257,0 nas 5 telas; "GMZ.100T -> Trevmak" entra em 4258,5 na faixa
     dele nas telas 3, 4 e 5 (a kill de "4257,0") e nasce sozinha em 4259,0 nas telas 2 e 4: o GMZ ficava com 3 kills em vez
-    de 2."""
+    de 2.
+
+    A tela que mostra duas linhas vivas ao mesmo tempo, da aceita e do grupo juntos, tem outra kill além dela, por mais
+    comprida que seja a da aceita (a do aviso já nasce com quadros a mais, e o rastreio segue com ela pela 2ª kill). Aí o
+    grupo só perde a linha da aceita se uma tela que não a tinha a mostra nascendo com o nome (LINE_GAP_S), e as outras
+    contam. 5F 6/3 Lair round 6: "PLANTED THE DEFUSER" em 1322,5, "GMZ.100T -> FG.5F" em 1324,5 e "GMZ.100T -> Fenz.5F" em
+    1325,5; nas telas 0 e 4 a 1ª é seguida desde o aviso, por 17 quadros."""
     w = NAMES.index(key[1])
     b_g = min(ln.birth for ln, _ in g)
     for h in done:
-        if (0 < b_g - min(m.birth for m in h) <= LAG_MAX_S and min(_name_shown(m, w) for m in h) >= b_g - GROUP_GAP_S
-                and not _two_shown(g, h) and _nothing_new({m.tile for m in h}, g, h, by_tile, keyof, key)):
-            return True
-    return False
+        if not 0 < b_g - min(m.birth for m in h) <= LAG_MAX_S:
+            continue
+        named, tiles_h = min(_name_shown(m, w) for m in h), {m.tile for m in h}
+        if named < b_g - GROUP_GAP_S or not _nothing_new(tiles_h, g, h, by_tile, keyof, key):
+            continue
+        tiles: dict[int, list[Line]] = {}
+        for ln in [*h, *(ln for ln, _ in g)]:
+            tiles.setdefault(ln.tile, []).append(ln)
+        shown = max(_together(v) for v in tiles.values())
+        if shown < 2:
+            if all(_one_life(m, w) for m in h):         # (na emendada pode ter entrado a 2ª kill)
+                return 0
+        elif any(ln.tile not in tiles_h and abs(ln.birth - named) <= LINE_GAP_S for ln, _ in g):
+            return shown - 1
+    return None
 
 
 REGRID_S = 10.0         # a grade de antes e a de depois da troca: as telas com linha a até isto da kill

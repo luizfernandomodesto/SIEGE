@@ -6,7 +6,8 @@
 - a kill do fim de um round contada de novo no começo do seguinte, quando ele é comprido (``killfeed._windows``; SSG 8/17
   Lair round 7).
 
-As linhas de ``data/feed_kills_a_mais.json.gz`` são das lives de treino, com a segunda leitura (as notas da rede)."""
+As linhas de ``data/feed_kills_a_mais.json.gz`` são das lives de treino, com a segunda leitura (as notas da rede), menos as
+do 5F 6/3 Lair round 6, só com as leituras do arquivo."""
 
 from __future__ import annotations
 
@@ -65,6 +66,19 @@ def test_the_kill_that_came_over_a_message_of_the_game_is_one():
     rk = _decided(_case("ol_9_1_border_r4"), [(4, 4260.5, "L")])
     assert rk.kills == {"Spiritz": 1, "GMZ": 2}
     assert [e.t for e in rk.events if (e.kind, e.who) == ("kill", "GMZ")] == [4232.5, 4257.0]
+
+
+def test_a_second_kill_after_the_message_still_counts():
+    """5F 6/3 Lair round 6 (perdido, o defuser deles): "PLANTED THE DEFUSER" em 1322,5, "GMZ.100T -> FG.5F" em 1324,5 e "GMZ.100T
+    -> Fenz.5F" em 1325,5, as duas empilhadas nas telas 0 a 4, e mais uma em 1338: GMZ 3. As telas 0 e 4 seguem uma linha só
+    desde o aviso (17 quadros), e as telas 2 e 3 mostram as duas: a 1ª contava duas vezes (4), e com o grupo inteiro como
+    cópia a 2ª sumia (2)."""
+    round_ = _banner(6, 1339.5, result="L", cause=OBJECTIVE)
+    KF.decide([MatchMap(1, [round_], name="Lair")], _case("5f_6_3_lair_r6"))
+    rk = round_.kills
+    assert rk.kills == {"GMZ": 3}
+    assert [(e.t, e.count) for e in rk.events if e.kind == "kill"] == [(1322.5, 1), (1324.5, 1), (1338.0, 1)]
+    assert rk.opening == ("Spiritz", "OPD")
 
 
 def test_the_last_kill_of_a_round_is_not_the_first_of_a_long_one():
@@ -130,6 +144,15 @@ def test_a_joined_line_does_not_show_two_kills():
     assert _same(KF._same_end, first, _again(rows=(1,)))
 
 
+def test_the_seconds_of_the_message_are_not_life_of_the_line():
+    """A tela 4 segue a linha do GMZ desde um aviso, 1,5 s antes dela (14 quadros: 3 do aviso e 11 da vida dela): não é uma
+    emendada, e a outra linha dele, viva junto com ela, é outra kill."""
+    first = [_row(1, 251.5, kill="GMZ"), _over_message(4, n=14)]
+    again = _again(rows=(1,), t=254.5)
+    assert not _same(KF._same_end, first, again)
+    assert _same(KF._same_end, [first[0], _over_message(4, n=20)], again)      # a emendada continua sem provar nada
+
+
 def _over_message(tile, t=250.0, name_at=251.5, n=8):
     """A linha nascida com um aviso em ``t``; o nome só aparece em ``name_at``."""
     ln, blank = _row(tile, t, n=n, kill="GMZ"), _row(tile, t, n=n, named=False)
@@ -147,21 +170,72 @@ def test_when_the_name_shows_up_in_the_line():
     ln, seen = _row(1, 250.0, named=False), _row(1, 250.0, kill="GMZ")
     ln.alt = [o for o in seen.obs if o.t == 251.5]
     assert KF._name_shown(ln, w) == 251.5
+    # a linha do estouro (BURST_S) nasce 1 s antes da 1ª leitura, já com o nome
+    assert KF._name_shown(_burst(1, "GMZ"), w) == 250.0
 
 
-@pytest.mark.parametrize("again, others, same", [
-    (_again(t=252.0), (), True),
-    (_again((2, 3), t=253.0), (), True),
-    (_again(t=253.5), (), False),           # bem depois de o nome aparecer: outra kill
-    (_again((2, 3), t=252.0), (), False),   # a tela 2 mostra as duas vivas
-    (_again(t=252.0), (1,), False),         # linha nova sem nome numa tela da 1ª
+def _burst(tile, who, t=250.0):
+    """A 3ª linha de um estouro de kills: seguida só na fileira 2, a 1ª leitura 1 s depois do nascimento (BURST_S)."""
+    ln = _row(tile, t, rows=(2,), kill=who)
+    ln.obs = [KF.Obs(o.t + 1.0, o.pos, o.names, o.you) for o in ln.obs]
+    return ln
+
+
+def test_the_third_line_of_a_burst_does_not_break_the_reading():
+    """Três kills em 1 s (a linha do GMZ é a mais velha) e mais uma do GMZ 2 s depois: a conta do nome que aparece tarde dava
+    erro na linha sem leitura antes do nome, e a live inteira se perdia."""
+    lines_ = _many() + [_burst(k, "GMZ") for k in (1, 2)]
+    lines_ += [_row(k, t, rows=rows, kill=who) for who, t, rows in (("Atom", 250.5, (1,)), ("Kason", 251.0, (0,)),
+                                                                   ("GMZ", 253.0, (0,))) for k in (1, 2)]
+    assert _round(lines_, result="L").kills == {"GMZ": 2, "Atom": 1, "Kason": 1}
+
+
+@pytest.mark.parametrize("again, others, left", [
+    (_again(t=252.0), (), 0),
+    (_again((2, 3), t=253.0), (), 0),
+    (_again(t=253.5), (), None),                    # bem depois de o nome aparecer: outra kill
+    (_again((2, 3), t=252.0), (), 1),               # a tela 2 mostra as duas vivas: uma é outra kill
+    (_again((2,), t=252.0), (), None),              # (e nenhuma tela de fora mostra a da aceita nascendo certa)
+    (_again((3, 4), t=252.0) + _again((3, 4), t=252.5), (), 1),     # as duas nas telas de fora: a 1ª é a da aceita
+    (_again((3, 4), t=252.5) + _again((3, 4), t=253.0), (), None),  # nascidas bem depois do nome: pode não ser nenhuma
+    (_again(t=252.0), (1,), None),                  # linha nova sem nome numa tela da 1ª
 ])
-def test_a_line_born_with_the_message_is_the_kill_of_the_other_tiles(again, others, same):
+def test_a_line_born_with_the_message_is_the_kill_of_the_other_tiles(again, others, left):
+    """Quantas kills o grupo tem sem a linha da aceita (0: é só ela; None: não é ela)."""
     first = [_over_message(1), _over_message(2, n=5)]
     blank = [_row(k, 252.0, n=5, named=False) for k in others]
-    assert _same(KF._late_name, first, again, blank) is same
+    assert _same(KF._late_name, first, again, blank) == left
     # com o nome à vista desde o começo numa tela, a 2ª linha é outra kill
-    assert not _same(KF._late_name, [first[0], _row(2, 250.0, n=5, kill="GMZ")], again, blank)
+    assert _same(KF._late_name, [first[0], _row(2, 250.0, n=5, kill="GMZ")], again, blank) is None
+
+
+def test_a_line_that_went_on_too_long_may_have_the_second_kill():
+    """A linha da 1ª kill (tela 2) passa da vida de uma linha depois de o nome aparecer: o rastreio seguiu com ela na que entrou no
+    lugar, que pode ser a 2ª kill. A linha das telas 3 e 4 não é cópia da 1ª."""
+    assert _same(KF._late_name, [_over_message(1), _over_message(2, n=14)], _again(t=252.0)) == 0
+    assert _same(KF._late_name, [_over_message(1), _over_message(2, n=17)], _again(t=252.0)) is None
+
+
+@pytest.mark.parametrize("gap", [0.5, 1.0, 1.5])
+@pytest.mark.parametrize("n", [14, 17])
+@pytest.mark.parametrize("ending", [dict(result="L"), dict(result="W", cause=OBJECTIVE)])
+def test_a_quick_double_after_the_message_is_two(gap, n, ending):
+    """A linha da 1ª kill nasce com o aviso, 1,5 s antes dela, e vive mais que uma linha (14 quadros; 17 se o rastreio segue com
+    ela pela 2ª kill). A 2ª kill entra com a 1ª ainda na tela, e as três telas mostram as duas: são 2, e o tamanho da 1ª
+    linha não apaga a 2ª."""
+    first = [_over_message(k, n=n) for k in (1, 2, 3)]
+    second = [_row(k, 251.5 + gap, kill="GMZ") for k in (1, 2, 3)]
+    assert _round(_many() + first + second, **ending).kills == {"GMZ": 2}
+
+
+def test_the_first_of_a_double_counts_once():
+    """As telas 1 a 3 seguem a 1ª kill desde um aviso de 1,5 s antes, e as telas 4 e 5, meio segundo atrasadas, mostram as duas
+    nascendo certas: a 1ª já foi contada, e o grupo da 2ª não conta com ela de novo."""
+    first = [_over_message(k, n=14) for k in (1, 2, 3)]
+    again = [_row(k, 252.0, kill="GMZ") for k in (4, 5)] + [_row(k, 253.0, kill="GMZ") for k in (1, 2, 3, 4, 5)]
+    rk = _round(_many() + first + again, result="L")
+    assert rk.kills == {"GMZ": 2}
+    assert [(e.t, e.count) for e in rk.events] == [(250.0, 1), (252.0, 1)]
 
 
 def test_the_kill_found_again_after_the_message_without_a_name():
