@@ -3032,8 +3032,28 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
     out += _order_only(pending, accepted)
     if grid:
         against = _against(out, lines_)
-        out = [e for e in out if id(e) not in against]
+        out = [e for e in out if id(e) not in against and not _nameless(e)]
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
+
+
+NAMELESS = 0.10          # a rede não vê nem sombra de nome nosso na linha, nem de quem matou, nem de quem morreu ...
+NAMELESS_TILES = 2       # ... nas linhas do evento, em pelo menos estas telas
+
+
+def _nameless(e: FeedEvent) -> bool:
+    """A kill que só os moldes leem: em todas as linhas dela, de NAMELESS_TILES telas ou mais, a rede não vê nome nosso
+    nenhum (``Line.net_all``, as 10 notas abaixo de NAMELESS). É uma mensagem do jogo que passou pelo ``feedmsg``: os
+    moldes acham o nick em qualquer lugar da linha, e a rede só no lugar de quem mata ou de quem morre. (A morte fica: no
+    fogo amigo os moldes leem os dois nomes, e mensagem nenhuma tem dois.)
+
+    C9 6/29 Lair round 12: "SpiriTz.100T has left the game", 1 a 2 s no feed antes de o mapa acabar (curta e apagada
+    demais para o ``feedmsg`` e o ``feeddeles``), contava como kill do Spiritz, que já estava morto.
+    5F 7/7 Bank round 1: "Friendly Fire turned off until Action Phase" era a 1ª kill do round, do Kason. Nos 16.418 eventos
+    das 68 lives em grade do treino são só esses 2 e um "Kason.100T has found the bombs" (que já saía depois), com 0,01 a
+    0,07; a kill ou morte de verdade com a menor nota tem 0,23."""
+    nets = [getattr(ln, "net_all", None) for ln in e.lines]
+    return (e.kind == "kill" and len({ln.tile for ln in e.lines}) >= NAMELESS_TILES and all(p is not None for p in nets)
+            and max(max(p[:2 * len(NAMES)]) for p in nets) < NAMELESS)
 
 
 # (0.17.48) A kill lida ao contrário (``_against``): uma tela borrada lê "X matou" na linha em que X morreu, ou o inverso
@@ -4453,6 +4473,44 @@ def _short_last(ev, rk: RoundKills, banner: "_BannerLines") -> int:
         rk.events.append(FeedEvent(c["t"], "kill", c["who"], 1, len(order), order, last=True, lines=tuple(c["lines"])))
         rk.kills[c["who"]] = rk.kills.get(c["who"], 0) + 1
     return len(good)
+
+
+SHORT_DEATH_TILES = 2   # a morte curta do banner: telas em que a rede a lê (SHORT_NET, com quem matou de fora)
+
+
+def _short_deaths(rk: RoundKills, tb: float, banner: "_BannerLines") -> int:
+    """A morte que o feed mostra só ~1 s, junto com o banner: no fim do mapa o vídeo corta para o placar, e a linha vista
+    até MIN_OBS vezes fica com a leitura dos moldes (``_net_alone``: o relâmpago, que pode ser a linha entrando
+    deslocada). Vale quando a rede lê a mesma morte em SHORT_DEATH_TILES telas ou mais (SHORT_NET, e quem matou não é
+    nosso), nas linhas nascidas de SHORT_BEFORE_S antes a SHORT_AFTER_S depois do banner, e nenhuma linha dessa hora o
+    mostra matando: é a kill dele entrando, lida no papel trocado (vs JJ 12/11 Border round 5; CAG 11/4 Villa round 1, numa
+    tela). Nunca é o primeiro duelo (``FeedEvent.last``). Quantas entraram.
+
+    C9 6/29 Lair round 12: "Monk.c9 -> Hotancold.100T", nítida, 2 quadros em 2 telas; o Hotancold ficava vivo.
+    Nas 68 lives em grade do treino entra só mais uma, a do Spiritz no fim do M80 5/26 Fortress round 12, que o banner (time
+    eliminado) confirma. As outras 2 mortes assim, de uma tela só, são a kill dele no papel trocado."""
+    n = len(NAMES)
+    counted = {id(ln) for fe in rk.events for ln in fe.lines}
+    near = banner.lines[bisect_left(banner.births, tb - SHORT_BEFORE_S - GROUP_GAP_S):
+                        bisect_right(banner.births, tb + SHORT_AFTER_S + GROUP_GAP_S)]
+    added = 0
+    for i, who in enumerate(NAMES):
+        if who in rk.died:
+            continue
+        mine = [ln for ln in near if ln.seen <= MIN_OBS and ln.obs and id(ln) not in counted
+                and tb - SHORT_BEFORE_S <= ln.birth <= tb + SHORT_AFTER_S and (p := getattr(ln, "net_all", None)) is not None
+                and p[n + i] >= SHORT_NET and 1 - sum(p[:n]) >= SHORT_NET_OTHER]
+        mine = [ln for ln in mine if ln.birth - mine[0].birth <= SHORT_CLOSE_S]
+        if (len({ln.tile for ln in mine}) < SHORT_DEATH_TILES
+                or any((getattr(ln, "net_all", None) or (0.0,) * n)[i] >= NET_CONFIRM for ln in near)
+                or any(e.kind == "kill" and e.who == who and abs(e.t - mine[0].birth) <= GROUP_GAP_S for e in rk.events)):
+            continue
+        order = {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in mine}
+        rk.events.append(FeedEvent(mine[0].birth, "morte", who, 1, len(order), order, short=True, last=True,
+                                   lines=tuple(mine)))
+        rk.died.add(who)
+        added += 1
+    return added
 
 
 # CONTA-F (``_fill_kills``): a kill lida numa tela só que completa a conta do round ganho por eliminação
@@ -6010,6 +6068,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 if side_index is None:
                     side_index = _side_index(feed)
                 rk.events[i] = replace(e, side=_event_side(e, side_index))
+        if banner is not None and _short_deaths(rk, ev.t_start, banner):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
         theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
