@@ -1130,6 +1130,15 @@ def _rebase_recreated(rounds: list[RoundEvent], obs: list[ScoreObs], all_scores:
         return obs
     recreated_score = Counter(recreated).most_common(1)[0][0]
     played = rounds[:n - 1]
+    # O banner de um round lido errado, que o placar conserta depois, não faz o placar recriado parecer outro: a última
+    # abertura do jogo de antes lida em várias telas, mais os banners dos rounds depois dela, também dá o placar analisado.
+    for screen in reversed(_intro_screens([o for o in obs if o.t < t_lobby])):
+        us, them = _screen_score(screen)
+        if us + them < n and _screen_tiles([o for o in screen if (o.us, o.them) == (us, them)]) >= RECREATED_TILES:
+            later = [e.result for e in played[us + them:]]
+            if (us + later.count(WIN), them + later.count(LOSS)) == recreated_score:
+                return obs
+            break
     if len(played) == n - 1 and all(e.result in (WIN, LOSS) for e in played):
         analyzed = (sum(e.result == WIN for e in played), sum(e.result == LOSS for e in played))
     else:

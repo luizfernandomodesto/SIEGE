@@ -257,6 +257,23 @@ def test_the_score_of_the_abandoned_try_does_not_decide_the_round():
     assert match.letters == "WLWLLWLLWLLW" and match.rounds[2].placeholder and match.remake
 
 
+@pytest.mark.parametrize("misread", [1, 2])
+def test_a_misread_banner_before_the_remake_does_not_make_the_recreated_score_another(misread):
+    # o banner do round 1 (ou do 2) lido ao contrário: o placar conserta esse round, e a partida recriada voltou com o mesmo
+    # placar da abertura do round 3 de antes dela (1-1). Os rounds seguintes não mudam
+    base = _data("5f_7_7_labs")
+    for b in base["banners"]:
+        if b["round"] == misread and b["t"] < 600:
+            won = b["result"] == "L"
+            b.update(result="W" if won else "L", text=f"{'WON' if won else 'LOST'} ROUND{misread}", reason="")
+    match = _one_map(base)
+    assert match.letters == "WLWLLWLLWLLW"
+    assert not any("voltou com o placar" in n for n in match.rounds[2].notes)
+    # sem as aberturas de antes do remake, não há com o que conferir: valem os banners, como antes
+    base["placares"] = [s for s in base["placares"] if not (s["kind"] == "intro" and s["t"] < 600)]
+    assert any("voltou com o placar 1-1" in n for n in _one_map(base).rounds[2].notes)
+
+
 def test_a_misread_first_opening_does_not_count_the_round_that_was_starting():
     # uma tela leu a primeira abertura do round 3 (1-1) com um ponto a mais (1-2), e a abertura do round 4 não foi lida
     base = _data("5f_7_7_labs")
