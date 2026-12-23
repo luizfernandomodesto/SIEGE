@@ -766,3 +766,28 @@ def test_the_installer_carries_the_script():
     assert 'os.path.join(ROOT, "r6rounds", "assets")' in (root / "packaging" / "r6rounds.spec").read_text(encoding="utf-8")
     assert oficial_rede.SCRIPT_FILE == root / "r6rounds" / "assets" / "oficial.gs" and oficial_rede.SCRIPT_FILE.is_file()
     assert "oficial_rede" in (root / "r6rounds" / "selftest.py").read_text(encoding="utf-8")
+
+
+@needs_node
+def test_protected_picks_with_the_real_script():
+    """As cinco colunas protegidas: o script desfaz tudo e não sabe dizer a célula. Vai o resto do vídeo, sem os
+    personagens."""
+    from test_oficial import FIVE, HEADER, WLS, block, map_out
+    from test_oficial import OPS as TITLES
+
+    from r6rounds import oficial_envio as E
+
+    at = [HEADER.index(title.replace(" ", "\n")) for title in TITLES]
+    rows = block("Five Fears", "2027-03-05", "Border", 1, WLS)
+    for row in rows:
+        for i in at:
+            row[i] = {"v": "", "protegida": True}
+    google = Google({"fuso": "America/Sao_Paulo", "abas": [{"nome": "Dados das Taticas", "linhas": [HEADER, *rows]}]})
+    ours = map_out(picks=FIVE, changes={4: {"picks": {}, "bomb": ""}})
+    s = E.Sending(Oficial(URL, KEY, post=google), [E.Item(ours)], pause=0)
+    s.send()
+    assert (s.error, s.left, s.warnings, [m.refused for m in s.maps]) == ("", 0, [], [""])
+    assert s.no_picks.startswith("os personagens não foram, porque a planilha não aceitou (")
+    lines = [[c["v"] if isinstance(c, dict) else c for c in line] for line in google.sheet["abas"][0]["linhas"]]
+    assert {line[i] for line in lines[1:] for i in at} == {""}
+    assert [line[HEADER.index("Bomb")] for line in lines[1:]] == ["?" if n == 4 else "(Border) Armory" for n in range(1, 13)]

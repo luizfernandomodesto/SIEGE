@@ -918,7 +918,7 @@ def test_the_folder_of_an_old_version_sends_no_pick_at_all():
     blocks = (block("Shopify", "2027-03-01", "Bank", 1, WLS), block("Five Fears", "2027-03-05", "Border", 1, WLS))
     for script in (2, 3):
         p = the_plan(sheet_of(*blocks, versao=script), map_out(bomb=""))
-        assert p.fills and not any(c.is_pick for c in p.fills) and not p.clashes
+        assert p.fills and not any(c.pick for c in p.fills) and not p.clashes
         assert not any("personage" in note for note in p.notes)
 
 
@@ -929,12 +929,12 @@ def test_the_picks_only_go_with_the_new_script():
     blocks = block("Shopify", "2027-03-01", "Bank", 1, WLS), block("Five Fears", "2027-03-05", "Border", 1, WLS, his)
     ours = map_out(changes={4: {"picks": {}}}, picks=FIVE)
     new = O.plan(sheet_of(*blocks, versao=3), [ours])[0]
-    assert any(c.is_pick for c in new.fills) and {x.what for x in new.clashes} == {"Personagens", "Round inteiro", "Bomb"}
+    assert any(c.pick for c in new.fills) and {x.what for x in new.clashes} == {"Personagens", "Round inteiro", "Bomb"}
     for script in (0, 1, 2):
         old = O.plan(sheet_of(*blocks, versao=script), [ours])[0]
-        assert old.fills == [c for c in new.fills if not c.is_pick]
+        assert old.fills == [c for c in new.fills if not c.pick]
         assert [(x.what, x.round, x.cells) for x in old.clashes] == [
-            (x.what, x.round, tuple(c for c in x.cells if not c.is_pick)) for x in new.clashes if x.what != "Personagens"]
+            (x.what, x.round, tuple(c for c in x.cells if not c.pick)) for x in new.clashes if x.what != "Personagens"]
 
 
 def test_the_picks_follow_the_rules_of_the_round():
@@ -1148,3 +1148,58 @@ def test_the_picks_come_from_the_window_and_from_the_folder(tmp_path):
     for labs in (O.maps_from_result(JobResult(source, maps, tmp_path))[0], O.maps_from_folder(folder)[0]):
         assert [r.picks for r in labs.rounds] == [{"Atom": "mir", "GMZ": "sent", "Hotancold": "sen"}, {}, {}]
         assert labs.rounds[0].unsure == {"pick:Kason"}
+
+
+def test_what_one_video_knows_serves_the_other():
+    """A grade não soube o Atom, e a tela única soube: a grade não põe "?" nem manda conferir. A pasta de uma versão que não
+    lia personagem não aprende nada, nem põe "?" no round que só ela tem."""
+    some = {3: {"picks": {who: FIVE[who] for who in ("GMZ", "Kason")}, "unsure": frozenset({"pick:Atom"})}}
+    grid, solo = map_out(video="grade", picks=FIVE, changes=some), map_out(video="tela", picks=FIVE)
+    first, second = the_plan(sheet_of(full_block()), grid, solo)
+    assert picks_of(first, 4) == list(FIVE.values()) and picks_of(second, 4) == ["-"] * 5
+    assert not any("personage" in note for p in (first, second) for note in p.notes)
+    # também no round inteiro que ele tinha deixado de fora
+    [x] = the_plan(sheet_of(full_block({3: {"W OR L": "Not Played"}})), grid, solo)[0].clashes
+    assert [written(x.cells)[4, title] for title in OPS] == list(FIVE.values())
+    old, new = the_plan(sheet_of(full_block()), map_out(video="grade"), map_out(video="tela", picks=FIVE,
+                                                                               changes={2: {"in_video": False}}))
+    assert not any(c.pick for c in old.fills) and picks_of(new, 3) == ["-"] * 5 and picks_of(new, 4) == list(FIVE.values())
+
+
+def test_two_players_with_the_same_pick_are_said():
+    """Não existe: um dos dois está errado. A célula vazia é preenchida, e a janela manda conferir o round no vídeo; na troca
+    que daria nisso, quem diz é a pergunta."""
+    blind = {2: {"picks": {who: pick for who, pick in FIVE.items() if who != "Atom"}}}
+    said = "round 2: Atom e GMZ ficam com o mesmo personagem (aza): confira no vídeo"
+    p = the_plan(sheet_of(full_block({2: {"Atom OP": "AZA"}})), map_out(picks=FIVE, changes=blind))
+    assert picks_of(p, 3) == ["-", "aza", "smo", "sol", "sent"] and p.notes == [said] and p.check == {3} and not p.clashes
+    # os dois vídeos, cada um com o seu
+    one = {2: {"picks": {"Atom": "aza", "Kason": FIVE["Kason"]}}}
+    first, _ = the_plan(sheet_of(full_block()), map_out(video="grade", picks=FIVE, changes=one),
+                        map_out(video="tela", picks=FIVE, changes=blind))
+    assert said in first.notes
+    # a troca que ele ainda vai aceitar
+    p = the_plan(sheet_of(full_block({2: {"Atom OP": "aza", "Gomez OP": "ela"}})), map_out(picks=FIVE, changes=blind))
+    [x] = p.clashes
+    assert (x.sheet, x.program) == ("GMZ ela", "GMZ aza") and not p.notes and not p.check
+    assert x.note == "com a troca, Atom e GMZ ficam com o mesmo personagem (aza): confira no vídeo"
+    # a que resolve, e os iguais que o programa não leu: nada a dizer
+    p = the_plan(sheet_of(full_block({2: {"Atom OP": "aza"}})), map_out(picks=FIVE))
+    assert [(x.program, x.note) for x in p.clashes] == [("Atom mir", "")] and not p.notes
+    p = the_plan(sheet_of(full_block({2: {"Atom OP": "ela", "Gomez OP": "ela"}})), map_out(picks=FIVE, changes={2: {"picks": {}}}))
+    assert not p.clashes and not any("mesmo personagem" in note for note in p.notes)
+
+
+def test_the_whole_round_shows_what_he_wrote_and_would_lose():
+    """O round "Not Played" em que ele já escreveu alguma coisa: a pergunta mostra o que sai e o que entra."""
+    his = {2: {"W OR L": "Not Played", "Atom OP": "jag", "Gomez OP": "AZA", "Bomb": "(Border) Vents", "Kason Kills": 2,
+               "GMZ Died": True, "Spi OP": "?"}}
+    [x] = the_plan(sheet_of(full_block(his)), map_out(picks=FIVE)).clashes
+    assert x.sheet == "Not Played; Bomb (Border) Vents; Atom OP jag; Kason Kills 2; GMZ Died"
+    assert x.program == f"L; Ataque; OPK Gomez; Atom 2, GMZ 1; Bomb {BOMB}; Atom OP mir"
+    [x] = the_plan(sheet_of(full_block({2: {"W OR L": "Not Played"}})), map_out(picks=FIVE)).clashes
+    assert (x.sheet, x.program) == ("Not Played", "L; Ataque; OPK Gomez; Atom 2, GMZ 1")
+    # e diz quando o que ele escreveu ficaria repetido
+    blind = {2: {"picks": {who: pick for who, pick in FIVE.items() if who != "Atom"}}}
+    [x] = the_plan(sheet_of(full_block({2: {"W OR L": "Not Played", "Atom OP": "aza"}})), map_out(picks=FIVE, changes=blind)).clashes
+    assert x.sheet == "Not Played" and "Atom e GMZ ficam com o mesmo personagem (aza)" in x.note

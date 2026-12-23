@@ -14,6 +14,7 @@ O endereço do script e a chave valem como senha: não vão para o registro nem 
 from __future__ import annotations
 
 import base64
+import re
 import threading
 import traceback
 import webbrowser
@@ -53,9 +54,11 @@ class Target:
     log: str                         # como ele aparece no registro
     where: str                       # "enviar todos para ..."
     left: str                        # o que fica para ele preencher
+    left_picks: str = ""             # o mesmo, quando os personagens também vão
 
 
 TO_DADOS = Target(DADOS, SEND_TEXT, "Planilha oficial", "a planilha oficial",
+                  'O Strat e o Tier ficam para você preencher. A Bomb que o programa não soube vai com "?".',
                   'O Strat e o Tier ficam para você preencher. A Bomb e o personagem que o programa não soube vão com "?".')
 TO_HOME = Target(HOMEPAGE, HOME_TEXT, "Homepage", "a Homepage da planilha oficial",
                  "O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você.")
@@ -176,7 +179,9 @@ def headline(s: Sending) -> str:
         asked = ' com "?"' if any(m.asked for m in s.maps) else ""
         parts.append(f"{count(check, 'round', 'rounds')}{asked} para você conferir no vídeo.")
     if any(m.plan is not None and m.plan.rows for m in s.maps):
-        parts.append(target_of(s).left)
+        # (os personagens não vão com o código antigo no Google, nem de uma pasta que não os tem)
+        target = target_of(s)
+        parts.append(s.has_picks and not s.no_picks and target.left_picks or target.left)
     return "\n".join(parts)
 
 
@@ -873,7 +878,7 @@ class SendWindow(_Window):
         if changed := sum(self._other_question(i) for i in self._chosen()):
             lines.append(f"A pergunta de {count(changed, 'mapa marcado', 'mapas marcados')} mudou: leia de novo e, se for "
                          "isso, marque outra vez.")
-        self.trouble.configure(text="\n".join(line.replace("..", ".") for line in lines))
+        self.trouble.configure(text="\n".join(re.sub(r"(?<!\.)\.\.(?!\.)", ".", line) for line in lines))      # (não as "...")
         self._place()
         self._fill_maps()
         self._fill_table()

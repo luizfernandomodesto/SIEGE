@@ -1245,7 +1245,9 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   personagem, como nos bans ("mir", "aza", "grim"...; o Sens é "sen" e a Sentry, "sent"). Onde você já escreveu outro
   personagem, é uma pergunta só por round (na planilha "Atom mir, Kason ela"; no programa "Atom aza, Kason mir"), só com os
   jogadores que mudam: dois jogadores nunca têm o mesmo personagem, e trocar um sem o outro deixaria o round errado. Maiúscula
-  não faz diferença. Pasta de uma versão antiga, que não lia os personagens, não põe nada nessas colunas. **Para os
+  não faz diferença. Se dois jogadores do round ficam com a mesma sigla (uma que você escreveu e uma do programa, ou uma de
+  cada vídeo da partida), uma está errada, e a janela manda conferir esse round no vídeo. Com dois vídeos da mesma partida,
+  o que um soube serve para o outro. Pasta de uma versão antiga, que não lia os personagens, não põe nada nessas colunas. **Para os
   personagens irem, o código que está no Google tem que ser o da 0.17.53** (veja "Atualizar o código que está no
   Google", mais embaixo). Com o antigo, vai todo o resto, e a janela avisa.
 - **"?" no que o programa não soube** (desde a 0.17.52), para você achar e conferir no vídeo:
@@ -1267,7 +1269,8 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes de você marcar
   "Enviar este mapa".
 - **Célula que a planilha não aceita** (o valor não está na lista dela, ou ela é protegida): nada daquele
-  vídeo é gravado, a janela diz qual é a célula, e os outros vídeos seguem.
+  vídeo é gravado, a janela diz qual é a célula, e os outros vídeos seguem. Se ela só não aceita o "?", ou só os
+  personagens, vai todo o resto do vídeo, e a janela diz o que não foi.
 - **O Strat e o Tier ficam para você** (o Tier desde a 0.17.51), e também a **Bomb** e o **personagem** que ficaram com "?".
   Bans, HIGHLIGHT e "1vX" nunca são tocados.
 
@@ -1309,7 +1312,8 @@ O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo.
 código** e em **Abrir o Google Apps Script**; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve;
 depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, o
 "Enviar para a oficial" funciona como sempre, só sem os personagens (a janela avisa); com o código de antes da 0.17.51, o
-"Enviar para a Homepage" também não vai.
+"Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem os personagens: só eles entram, o
+resto fica como está.
 
 ### Ligar o programa à planilha
 

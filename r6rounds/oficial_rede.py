@@ -50,9 +50,10 @@ UPDATE_STEPS = ("clique em Copiar o código e em Abrir o Google Apps Script; abr
                 "\"Nova versão\" e Implantar. O endereço continua o mesmo")
 UPDATE_SCRIPT = ("o código que está no Google é de uma versão antiga, que não conhece a Homepage. Em \"Ligação com a "
                  f"planilha...\", {UPDATE_STEPS}")
-# (o código da 0.17.51 e da 0.17.52 não grava nas colunas dos personagens, e recusaria o envio inteiro)
-UPDATE_PICKS = ("os personagens (Atom OP a Kas OP) não foram: o código que está no Google é de antes deles. Em \"Ligação com "
-                f"a planilha...\", {UPDATE_STEPS}")
+# (o código da 0.17.51 e da 0.17.52 não grava nas colunas dos personagens, e recusaria o envio inteiro. O aviso é curto, para
+# não tomar o lugar das perguntas numa tela baixa: os passos estão na janela que ele manda abrir)
+UPDATE_PICKS = ("os personagens (Atom OP a Kas OP) não foram: o código que está no Google é de antes deles. Troque o código "
+                "em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
 
 _WHO = ("no Apps Script, em Implantar > Gerenciar implantações, \"Quem pode acessar\" tem que estar como "
         "\"Qualquer pessoa\" (e não \"Qualquer pessoa com Conta do Google\") e \"Executar como\" como \"Eu\"")

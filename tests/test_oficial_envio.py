@@ -74,7 +74,7 @@ class FakeScript:
             return json.dumps(self.data).encode()
         if self.before_write:
             self.before_write.pop(0)()
-        if self.refuse:
+        if self.refuse:                               # ("interno" com True: falhou no meio, sem dizer a célula, e desfez)
             code, text, *undone = self.refuse.pop(0)
             return json.dumps({"ok": False, "erro": code, "mensagem": text, "desfeito": bool(undone)}
                               if code == "interno" else {"ok": False, "erro": code, "mensagem": text}).encode()
@@ -263,12 +263,13 @@ def test_two_failures_of_one_video_do_not_count_against_the_next(tmp_path):
 @pytest.mark.parametrize("refusal", [("valor", 'a lista da célula H14 não tem "Border"'),
                                      ("interno", "a planilha recusou a gravação na célula H14 e nada ficou gravado", True)])
 def test_a_video_the_sheet_refuses_does_not_hold_the_others(tmp_path, refusal):
-    """Uma lista fechada ou uma célula protegida no primeiro vídeo de uma pasta: os outros vão do mesmo jeito."""
+    """Uma lista fechada ou uma célula protegida no primeiro vídeo de uma pasta: os outros vão do mesmo jeito. (A gravação
+    desfeita sem dizer a célula vai duas vezes: podia ser só um tropeço do Google.)"""
     script = FakeScript(shopify())
-    script.refuse = [refusal]
+    script.refuse = [refusal] * len(refusal[1:])
     s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Border", "Kafe", "Labs")), folder=tmp_path)
     s.send()
-    assert (s.error, s.warnings) == ("", []) and script.log.count("gravar") == 3
+    assert (s.error, s.warnings) == ("", []) and script.log.count("gravar") == 2 + len(refusal[1:])
     assert [(m.refused, bool(m.filled), bool(m.left)) for m in s.maps] == [
         (refusal[1], False, True), ("", True, False), ("", True, False)]
     # e sem deixar no meio o bloco vazio do que não foi
@@ -282,7 +283,7 @@ def test_a_video_the_sheet_refuses_does_not_hold_the_others(tmp_path, refusal):
 def test_a_sheet_that_refuses_the_question_mark_gets_everything_else(tmp_path, refusal):
     """Uma caixinha que só aceita sim ou não: a célula em dúvida fica vazia, e o resto do vídeo vai."""
     script = FakeScript(shopify())
-    script.refuse = [refusal]
+    script.refuse = [refusal] * len(refusal[1:])              # (desfeita sem dizer a célula: vai duas vezes)
     nobody = {"obj": None, "unsure": frozenset({"obj"})}
     grid = map_out(team="SHOPIFY", video="grade", changes={2: nobody, 3: {"kills": None, "died": None}})
     solo = map_out(team="SHOPIFY", video="tela única")        # (a mesma partida: completa o que a grade não soube)
@@ -296,13 +297,13 @@ def test_a_sheet_that_refuses_the_question_mark_gets_everything_else(tmp_path, r
     # o "?" era a única coisa que faltava: a janela também diz
     script = FakeScript(shopify())
     for first in (True, False):
-        script.refuse = [refusal]
+        script.refuse = [refusal] * len(refusal[1:])
         s = sending(script, grid)
         s.send()
         assert (s.error, s.left, s.filled > 0, s.maps[0].refused, len(s.warnings)) == ("", 0, first, "", 1)
     # recusado também sem o "?", o motivo era outro: o "?" continua valendo para os outros vídeos
     script = FakeScript(shopify())
-    script.refuse = [("interno", "a planilha recusou a gravação e nada ficou gravado", True)] * 2
+    script.refuse = [("interno", "a planilha recusou a gravação e nada ficou gravado", True)] * 3
     s = sending(script, map_out(team="SHOPIFY", changes={2: nobody}),
                 map_out("Kafe", team="SHOPIFY", video="live 2", changes={2: nobody}))
     s.send()
@@ -888,7 +889,7 @@ def test_the_old_script_gets_everything_but_the_picks(tmp_path):
     assert ops_in(old, 14) == [""] * 5 and ops_in(old, 16) == ["ela", "", "", "", ""] and ops_in(new, 16) == list(FIVE.values())
     assert [row[:first] + row[first + 5:] for row in old.rows] == [row[:first] + row[first + 5:] for row in new.rows]
     said = oficial_rede.UPDATE_PICKS
-    assert said.startswith("os personagens (Atom OP a Kas OP) não foram") and oficial_rede.UPDATE_STEPS in said
+    assert said.startswith("os personagens (Atom OP a Kas OP) não foram") and "Ligação com a planilha" in said
     script = border()
     script.data["versao"] = 2
     s = sending(script, map_out())
@@ -949,3 +950,231 @@ def test_a_pick_the_sheet_does_not_take_never_holds_the_rest():
         else:
             assert {v for line in range(14, 38) for v in ops_in(script, line)} == {""}
             assert s.no_picks.startswith("os personagens não foram, porque a planilha não aceitou (a lista")
+
+
+FEW = [*WLS[:2], *[""] * 10]          # com tão poucos W/L lidos, o programa não sabe que os dois vídeos são a mesma partida
+
+
+def without(*players):
+    return {who: pick for who, pick in FIVE.items() if who not in players}
+
+
+def kafe(his=None):
+    return [row[:HEADER.index("Map")] + ["Kafe"] + row[HEADER.index("Map") + 1:] for row in half(his)]
+
+
+def half(his=None):
+    return block("Five Fears", "2027-03-05", "Border", 1, WLS, his)
+
+
+def test_a_mark_of_one_video_never_stops_the_other():
+    """Dois vídeos da mesma partida: um põe "?" no que não soube, e o outro, que sabe, tem uma célula numa linha mais em cima
+    (o primeiro não tem o round 1). O "?" ainda não estava lá quando a sigla ia, e o envio inteiro parava com "a planilha está
+    mudando", para sempre, junto com os vídeos seguintes. Com ``FEW`` um não aprende do outro: só a ordem das gravações
+    resolve, como na Bomb e nas kills."""
+    for blind, title, right in (({"picks": without("Atom")}, "Atom OP", "mir"), ({"bomb": ""}, "Bomb", "(Border) Armory"),
+                                ({"kills": None, "died": None}, "Atom Kills", 2)):
+        for results in (WLS, FEW):
+            script = FakeScript(half())
+            grid = map_out(video="grade", results=results, picks=FIVE, changes={1: {"in_video": False}, 3: blind})
+            s = sending(script, grid, map_out(video="tela", picks=FIVE), map_out("Kafe", video="outro dia", picks=FIVE))
+            s.send()
+            s.confirm(s.waiting)
+            assert (s.error, s.left) == ("", 0) and script.get(4, title) == right and script.get(14, "Map") == "Kafe"
+
+
+def test_two_videos_that_wait_for_each_other():
+    """Cada um soube o que o outro não soube, em mapas diferentes: vai primeiro a parte que não espera por ninguém. E a grade
+    em duas partes com a tela única da partida inteira."""
+    unread = {5: {"bomb": ""}}
+    script = FakeScript(half(), kafe())
+    s = sending(script, map_out(video="grade", changes=unread), map_out(video="tela"),
+                map_out("Kafe", video="tela", changes=unread), map_out("Kafe", video="grade"))
+    s.send()
+    assert (s.error, s.left) == ("", 0) and script.get(6, "Bomb") == script.get(18, "Bomb") == "(Border) Armory"
+    script = FakeScript(half(), kafe())
+    s = sending(script, map_out(video="5F pt 1", picks=FIVE, changes={4: {"picks": without("Atom")}}),
+                map_out("Kafe", video="5F pt 2", picks=FIVE, changes={6: {"picks": without("Kason")}}),
+                map_out(video="tela", picks=FIVE), map_out("Kafe", video="tela", picks=FIVE))
+    s.send()
+    assert not s.error and ops_in(script, 5) == ops_in(script, 19) == list(FIVE.values())
+    # (e ninguém manda ele conferir no vídeo o que o outro soube)
+    assert not [n for m in s.maps for n in m.notes if "?" in n]
+
+
+def list_in_the_picks(script, *taken):
+    """As colunas dos personagens com uma lista fechada que só tem estes."""
+    real = script._write
+
+    def write(ask):
+        bad = [[r, c, ""] for r, c, _, after in ask["celulas"] if " ".join(HEADER[c - 1].split()) in OPS and after not in taken]
+        return {"ok": False, "erro": "valor", "mensagem": "a lista não tem isso", "diferentes": bad} if bad else real(ask)
+
+    script._write = write
+    return script
+
+
+def test_a_list_without_the_mark_and_two_videos():
+    """O "?" que a lista não aceitou nunca foi gravado: a sigla do outro vídeo entra na célula vazia. E a nota não diz que o
+    pôs."""
+    script = list_in_the_picks(FakeScript(half()), *FIVE.values())
+    s = sending(script, map_out(video="grade", results=FEW, picks=FIVE, changes={3: {"picks": without("Atom", "GMZ")}}),
+                map_out(video="tela", picks=FIVE, changes={3: {"picks": without("GMZ")}}))
+    s.send()
+    assert not s.error and ops_in(script, 4) == ["mir", "", "smo", "sol", "sent"]
+    assert s.no_picks.startswith('o "?" dos personagens não foi')
+    said = 'a planilha não aceitou o "?" em algum personagem do round 3: confira no vídeo'
+    assert [[n for n in m.notes if "personagem" in n] for m in s.maps] == [[said], []]
+    # sem a sigla, nada deles vai, e não há nota nenhuma sobre eles
+    s = sending(list_in_the_picks(FakeScript(half())), map_out(picks=FIVE, changes={3: {"picks": without("GMZ")}}))
+    s.send()
+    assert s.no_picks.startswith("os personagens não foram") and not [n for n in s.maps[0].notes if "personagem" in n]
+
+
+def test_the_note_of_a_refused_mark_does_not_say_it_was_put():
+    """O "?" da Bomb que a planilha não aceitou, no vídeo em que ela o recusou e nos seguintes."""
+    script = FakeScript(half())
+    real = script._write
+
+    def write(ask):
+        bad = [[r, c, ""] for r, c, _, after in ask["celulas"] if after == "?"]
+        return {"ok": False, "erro": "valor", "mensagem": "a lista não tem isso", "diferentes": bad} if bad else real(ask)
+
+    script._write = write
+    s = sending(script, map_out(changes={3: {"bomb": ""}}), map_out("Kafe", video="outro", changes={5: {"bomb": ""}}))
+    s.send()
+    s.confirm(s.waiting)
+    assert not s.error and [[n for n in m.notes if "Bomb" in n] for m in s.maps] == [
+        [f'a planilha não aceitou o "?" na Bomb do round {n}: confira no vídeo'] for n in (3, 5)]
+
+
+def test_a_cut_replacement_of_the_picks_finishes_the_round():
+    """O Google corta a troca no meio: o round não fica com os personagens de antes misturados com os novos (as kills já se
+    completavam)."""
+    his = dict(zip(OPS, ("ela", "jag", "doc", "ali", "sent")))
+    for cut in (1, 2, 3):
+        script = FakeScript(half({3: his}))
+        s = sending(script, map_out(picks=FIVE))
+        s.send()
+        script.lost = [cut]
+        s.replace(s.clashes)
+        assert (ops_in(script, 4), s.replaced, s.changed, s.clashes, s.error) == (list(FIVE.values()), 1, [], [], "")
+
+
+def test_the_question_of_the_picks_does_not_choose_the_video_of_the_others():
+    """A grade (de uma versão que não lia personagem) leu o W/L do round que ele deixou de fora, e a tela única não. A pergunta
+    dos personagens de um mapa de cima, que só a tela única tem, não faz a dela ir na frente e pôr "?" no W/L."""
+    held = {5: {title: "Not in the VOD" for title in ("Side", "W OR L", "OPK OR OPD", "Nome")}}
+    for version in (2, 3):
+        script = FakeScript(half({2: {"Atom OP": "ela"}}), kafe(held))
+        script.data["versao"] = version
+        s = sending(script, map_out(video="grade"), map_out(video="tela", picks=FIVE), map_out("Kafe", video="grade"),
+                    map_out("Kafe", video="tela", results=[*WLS[:4], "", *WLS[5:]], picks=FIVE,
+                            changes={5: {"unsure": frozenset({"result"})}}))
+        s.send()
+        s.replace(s.clashes)
+        assert not s.error and script.get(18, "W OR L") == WLS[4] and script.get(3, "Atom OP") == ("ela" if version == 2 else "mir")
+
+
+def test_the_new_code_in_the_middle_takes_the_picks_left_behind():
+    """Ele cola o código novo com a janela aberta e confirma o mapa que esperava: os personagens do que já tinha ido vão
+    junto, e o que ele apagou nele não volta."""
+    script = FakeScript(half())
+    script.data["versao"] = 2
+    s = sending(script, map_out(picks=FIVE), map_out("Kafe", team="TIME NOVO", video="outra", picks=FIVE))
+    s.send()
+    assert s.no_picks == oficial_rede.UPDATE_PICKS and "envie de novo" in s.no_picks and s.waiting == [1]
+    script.data["versao"] = 3
+    script.put(2, "Bomb", "")
+    s.confirm(s.waiting)
+    assert (s.error, s.no_picks, s.left) == ("", "", 0)
+    assert all(ops_in(script, line) == list(FIVE.values()) for line in range(2, 26)) and script.get(2, "Bomb") == ""
+    # e o que ele apagar depois de ir também não volta
+    script.put(2, "Atom OP", "")
+    s.retry()
+    assert ops_in(script, 2)[:2] == ["", "aza"] and not s.error
+
+
+def test_the_old_code_is_said_also_when_every_pick_is_in_doubt():
+    nobody = {"picks": {}, "unsure": frozenset(f"pick:{who}" for who in PLAYERS)}
+    for version in (2, 3):
+        script = FakeScript(half())
+        script.data["versao"] = version
+        s = sending(script, map_out(changes=dict.fromkeys(range(1, 13), nobody)))
+        s.send()
+        assert s.no_picks == (oficial_rede.UPDATE_PICKS if version == 2 else "")
+        assert ops_in(script, 2) == ([""] if version == 2 else ["?"]) * 5
+
+
+def test_a_stumble_of_google_blames_nobody():
+    """Uma falha passageira, já desfeita: o mesmo pedido vai de novo, e o "?" continua valendo em todos os vídeos."""
+    script = FakeScript(half())
+    script.refuse = [("interno", "a planilha recusou a gravação e nada ficou gravado (Service error)", True)]
+    s = sending(script, map_out(picks=FIVE, changes={2: {"picks": without("Atom")}}),
+                map_out("Kafe", video="outro", picks=FIVE, changes={2: {"bomb": ""}}))
+    s.send()
+    s.confirm(s.waiting)
+    assert (s.error, s.warnings, s.no_picks, s.left) == ("", [], "", 0)
+    assert script.get(3, "Atom OP") == script.get(15, "Bomb") == "?"
+
+
+def protected(script, *titles):
+    """Colunas protegidas: a mensagem do Google não diz a célula."""
+    real = script._write
+
+    def write(ask):
+        if any(" ".join(HEADER[c - 1].split()) in titles for _, c, *_ in ask["celulas"]):
+            return {"ok": False, "erro": "interno", "mensagem": "célula protegida", "desfeito": True, "diferentes": []}
+        return real(ask)
+
+    script._write = write
+    return script
+
+
+def test_protected_columns_of_the_picks_do_not_hold_the_rest():
+    """Com o "?" ou sem ele no vídeo: vai tudo menos os personagens, e o "?" da Bomb continua valendo."""
+    for blind in ({}, {2: {"picks": without("Atom"), "bomb": ""}}):
+        script = protected(FakeScript(half()), *OPS)
+        s = sending(script, map_out(picks=FIVE, changes=blind), map_out("Kafe", video="outro", picks=FIVE, changes={3: {"bomb": ""}}))
+        s.send()
+        s.confirm(s.waiting)
+        assert (s.error, s.warnings, s.left, [m.refused for m in s.maps]) == ("", [], 0, ["", ""])
+        assert s.no_picks.startswith("os personagens não foram, porque a planilha não aceitou (célula protegida")
+        assert script.get(3, "Bomb") == ("?" if blind else "(Border) Armory") and script.get(16, "Bomb") == "?"
+        assert {v for line in range(2, 26) for v in ops_in(script, line)} == {""}
+    # a internet caiu no meio da tentativa: nada ficou provado, e o "Tentar de novo" leva os personagens
+    script = protected(FakeScript(half()), *OPS)
+    s = sending(script, map_out(picks=FIVE))
+    script.before_write = [lambda: None, lambda: setattr(script, "busy", 9)]
+    s.send()
+    assert s.error and s.no_picks
+    script.busy = 0
+    del script._write                                         # (ele tirou a proteção)
+    s.retry()
+    assert not s.error and not s.no_picks and ops_in(script, 2) == list(FIVE.values())
+    # a protegida é outra: o vídeo fica de fora, e os personagens continuam valendo para os seguintes
+    script = protected(FakeScript(half({n: {"Bomb": "(Border) Armory"} for n in range(1, 13)}), kafe()), "Bomb")
+    s = sending(script, map_out("Kafe", video="outro", picks=FIVE, changes={2: {"picks": without("Atom")}}),
+                map_out(video="live", picks=FIVE))
+    s.send()
+    assert not s.error and [bool(m.refused) for m in s.maps] == [True, False] and not s.no_picks and not s.warnings
+    assert ops_in(script, 2) == list(FIVE.values()) and ops_in(script, 14) == [""] * 5
+
+
+def test_a_replacement_with_the_picks_protected_does_not_blame_the_sheet():
+    """As marcadas dos personagens que a planilha não aceita não "mudaram": o aviso diz o que foi."""
+    script = FakeScript(half({2: {"Atom OP": "ela", "Bomb": "(Border) Vents"}}))
+    s = sending(script, map_out(picks=FIVE))
+    s.send()
+    protected(script, *OPS)
+    s.replace(s.clashes)
+    assert not s.error and not s.changed and s.no_picks and not s.clashes
+    assert script.get(3, "Bomb") == "(Border) Armory" and script.get(3, "Atom OP") == "ela"
+    # provado que eram eles: a troca de outra coluna, depois, não os tenta de novo
+    script = protected(FakeScript(half({2: {"Bomb": "(Border) Vents"}})), *OPS)
+    s = sending(script, map_out(picks=FIVE))
+    s.send()
+    said, writes = s.no_picks, script.log.count("gravar")
+    s.replace(s.clashes)
+    assert said and s.no_picks == said and script.log.count("gravar") == writes + 1
+    assert script.get(3, "Bomb") == "(Border) Armory"

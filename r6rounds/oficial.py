@@ -281,9 +281,9 @@ class Cell:
         return " ".join(self.title.split())
 
     @property
-    def is_pick(self) -> bool:
-        """É o personagem de um jogador ("Atom OP")?"""
-        return _plain(self.title) in _PICK_TITLES
+    def pick(self) -> str:
+        """O campo, se é o personagem de um jogador ("Atom OP" -> "pick:Atom"); "" se não é."""
+        return _PICK_TITLES.get(_plain(self.title), "")
 
 
 @dataclass(frozen=True)
@@ -545,6 +545,12 @@ class Sheet:
         """As colunas dos personagens que não dá para usar (não há nenhuma com o título, ou há duas)."""
         return [title for name, title in PICKS.items() if name not in self.columns]
 
+    def without_picks(self) -> "Sheet":
+        """A mesma planilha, para o plano que não mexe nos personagens."""
+        out = object.__new__(Sheet)
+        out.__dict__.update(self.__dict__, columns={name: c for name, c in self.columns.items() if name not in PICKS})
+        return out
+
     def _row_filled(self, row: list) -> bool:
         """A linha tem alguma coisa além do Round Number e das colunas de fórmula? (o 0 numa coluna que o
         programa não conhece não conta: pode ser uma fórmula; nem o das kills: ninguém matou)"""
@@ -700,7 +706,8 @@ def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None, around=()) -> list
 def _with_other_video(maps: list[MapOut]) -> list[MapOut]:
     """O Objetivo que nenhum dos vídeos da mesma partida sabe de quem é. "Ninguém plantou" não deixa nada na planilha: sem
     isto, um vídeo limparia o "?" do outro a cada envio. O nome que um sabe serve para o que não sabe. Sem nome, o que viu o
-    plant vale mais que o "ninguém" do outro ("?"), e o "ninguém" vale mais que o que não leu."""
+    plant vale mais que o "ninguém" do outro ("?"), e o "ninguém" vale mais que o que não leu. Com os personagens também: o
+    que um sabe serve para o outro (menos para a pasta de uma versão que não os lia: ela não põe nada)."""
     out = list(maps)
     for i, m in enumerate(maps):
         others = [o for o in maps if o is not m and _other_video_of(m, o)]
@@ -714,6 +721,9 @@ def _with_other_video(maps: list[MapOut]) -> list[MapOut]:
                 r = replace(r, obj=None, unsure=r.unsure | {"obj"})
             elif r.obj is None:
                 r = replace(r, obj=next((x.obj for x in told if x.obj is not None), None))
+            if told and reads_picks(m.rounds):
+                known = {who: pick for x in reversed(told) for who, pick in x.picks.items()} | r.picks
+                r = replace(r, picks=known, unsure=r.unsure - {f"pick:{who}" for who in known})
             rounds.append(r)
         if others:
             out[i] = replace(m, rounds=tuple(rounds))
@@ -1260,8 +1270,9 @@ class _Writer:
             return
         videos = list(dict.fromkeys(self.origin[c.row, c.col] for c in cells if (c.row, c.col) in self.origin))
         notes = [note] + [f'preenchido agora pelo vídeo "{v}"' for v in videos]
-        self.p.clashes.append(Clash(self.p.label, rounds or r.round, what, theirs[:SHOWN_TEXT], ours, tuple(cells),
-                                    r.url, "; ".join(x for x in notes if x), same))
+        theirs = theirs if what == "Round inteiro" else theirs[:SHOWN_TEXT]       # (esse já vem cortado, coisa por coisa)
+        self.p.clashes.append(Clash(self.p.label, rounds or r.round, what, theirs, ours, tuple(cells), r.url,
+                                    "; ".join(x for x in notes if x), same))
 
     # ---------------------------------------------------------------- um round
 
@@ -1324,8 +1335,27 @@ class _Writer:
                 other += [(who, _text(value), c) for c in self._free([self._cell(row, name, ours)])]
             else:
                 same.append(self._cell(row, name, value))
+        swaps = [c for *_, c in other]
+        now, then = self._twins(row, r, same), self._twins(row, r, [*same, *swaps])
+        if now and then:                         # (se a pergunta já resolve, ela basta)
+            self.p.check.add(row)
+            self.p.notes.append(f"round {r.round}: {now}: confira no vídeo")
         self._clash(r, "Personagens", ", ".join(f"{who} {value}" for who, value, _ in other),
-                    ", ".join(f"{who} {c.after}" for who, _, c in other), [c for *_, c in other], same=tuple(same))
+                    ", ".join(f"{who} {c.after}" for who, _, c in other), swaps,
+                    f"com a troca, {then}: confira no vídeo" if then and not now else "", same=tuple(same))
+
+    def _twins(self, row: int, r: RoundOut, cells) -> str:
+        """Os jogadores que ficam com o mesmo personagem no round com estas células gravadas ("" se nenhum). Não existe:
+        um dos dois está errado, e pode ser o que ele escreveu, o do outro vídeo ou o daqui."""
+        after = {c.col: c.after for c in cells}
+        who_has: dict[str, list[str]] = {}
+        for name in PICKS:
+            col = self.sheet.columns.get(name)
+            value = after.get(col, self.sheet.cell(row, col)) if col else ""
+            if _has(value) and not _asked(value) and not _placeholder(value):
+                who_has.setdefault(_plain(_text(value)), []).append(name.partition(":")[2])
+        return "; ".join(f"{' e '.join(players)} ficam com o mesmo personagem ({pick})" for pick, players in who_has.items()
+                         if len(players) > 1 and any(r.picks.get(who) == pick for who in players))
 
     def _url(self, row: int, r: RoundOut) -> None:
         value = self.sheet.get(row, "url")
@@ -1512,7 +1542,8 @@ class _Writer:
     def _whole_round(self, row: int, r: RoundOut, held: str) -> None:
         """Linha "Not Played" ou "Not in the VOD" de um round que o programa tem: uma sobreposição só, com as
         células do round todo (o Strat e o Tier ficam como estão). As kills e as mortes que ele pôs só mudam se o
-        programa as leu, e o Objetivo que ele marcou é outra pergunta."""
+        programa as leu, e o Objetivo que ele marcou é outra pergunta. A pergunta mostra o que ele já escreveu na linha e
+        que a troca apaga: o personagem, a Bomb..."""
         if not r.in_video and _plain(held).startswith("notin"):
             return                               # os dois dizem que o round não está no vídeo
         wanted = dict(self.keys, side=r.side, result=r.result)
@@ -1556,8 +1587,14 @@ class _Writer:
                 after = UNSURE if "obj" in r.unsure else bool((r.obj or {}).get(who))
                 if _has(value) or _has(after):
                     cells.append(self._cell(row, f"obj:{who}", after))
-        self._clash(r, "Round inteiro", held, "; ".join(w for w in words if w), cells,
-                    "troca o round todo; o Strat e o Tier ficam como estão", same=tuple(same))
+        his = [c for c in self._free(cells) if _has(c.before) and not _placeholder(c.before) and not _asked(c.before)
+               and not _same_value(c.before, 0)]
+        words += [f"{c.column} {_text(c.after)}" for c in his if c.pick or c.col == self.sheet.columns["bomb"]]
+        note = "troca o round todo; o Strat e o Tier ficam como estão"
+        if r.in_video and (twins := self._twins(row, r, cells)):
+            note += f"; {twins}: confira no vídeo"
+        self._clash(r, "Round inteiro", "; ".join([held[:SHOWN_TEXT], *map(_named, his)]), "; ".join(w for w in words if w),
+                    cells, note, same=tuple(same))
 
     def _note_unread(self) -> None:
         """O que o programa não leu e a planilha também não tem: nunca é preenchido, só avisado."""
@@ -1581,6 +1618,16 @@ def _kills_read(r: RoundOut) -> bool:
     return r.kills is not None and any((*r.kills.values(), *(r.died or {}).values()))
 
 
+def _named(c: Cell) -> str:
+    """A célula com o que está nela, para mostrar ("Atom OP jag", "Kason Died")."""
+    return c.column if _ticked(c.before) else f"{c.column} {_text(c.before)[:SHOWN_TEXT // 2]}"
+
+
+def reads_picks(rounds: tuple[RoundOut, ...]) -> bool:
+    """O programa procurou os personagens neste mapa? A pasta de uma versão que não os lia não tem nem dúvida."""
+    return any(r.picks or r.unsure & PICKS.keys() for r in rounds)
+
+
 def _with_unread(r: RoundOut, rounds: tuple[RoundOut, ...]) -> RoundOut:
     """O round do vídeo com o que o programa devia ter lido e não leu entre as dúvidas dele: os kills, o Objetivo, a bomb
     ou o personagem de um jogador, quando outro round do mapa os tem (sem nenhum, a pasta é de uma versão que não os
@@ -1590,7 +1637,7 @@ def _with_unread(r: RoundOut, rounds: tuple[RoundOut, ...]) -> RoundOut:
     unread = {"kills": not _kills_read(r) and any(map(_kills_read, rounds)),
               "obj": r.obj is None and any(o.obj is not None for o in rounds),
               "bomb": not r.bomb and any(o.bomb for o in rounds)}
-    if any(o.picks or o.unsure & PICKS.keys() for o in rounds):
+    if reads_picks(rounds):
         unread |= {name: name.partition(":")[2] not in r.picks for name in PICKS}
     return replace(r, unsure=r.unsure | {what for what, missing in unread.items() if missing})
 

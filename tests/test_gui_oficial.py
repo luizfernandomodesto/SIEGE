@@ -255,7 +255,7 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     # (o que o programa não lê é dito sempre: "pronto" não quer dizer que a planilha está completa)
     assert window.head.cget("text").splitlines() == [
         "Tudo o que o programa leu já está na planilha.",
-        'O Strat e o Tier ficam para você preencher. A Bomb e o personagem que o programa não soube vão com "?".']
+        'O Strat e o Tier ficam para você preencher. A Bomb que o programa não soube vai com "?".']
     assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
 
 
@@ -287,6 +287,7 @@ def test_the_picks_are_a_group_of_their_own_and_the_old_script_is_said(app, monk
     assert [[str(v) for v in tree.item(line, "values")] for line in tree.get_children(group)] == [
         ["4", "Personagens", "Atom ela, GMZ jag", "Atom mir, GMZ aza", ""], ["5", "Personagens", "Kason ela", "Kason sent", ""]]
     assert '1 round com "?" para você conferir no vídeo.' in window.head.cget("text")
+    assert 'A Bomb e o personagem que o programa não soube vão com "?".' in window.head.cget("text")
     window.mark_all.invoke()
     window.replace_button.invoke()
     pump(app)
@@ -298,7 +299,9 @@ def test_the_picks_are_a_group_of_their_own_and_the_old_script_is_said(app, monk
     connect(monkeypatch, script)
     window = open_send(app, found)
     said = window.trouble.cget("text")
-    assert said.startswith("Os personagens (Atom OP a Kas OP) não foram") and "Nova versão" in said
+    assert said.startswith("Os personagens (Atom OP a Kas OP) não foram")
+    assert said.endswith('em "Ligação com a planilha..." (os passos estão lá) e envie de novo.')
+    assert 'A Bomb que o programa não soube vai com "?".' in window.head.cget("text")       # (nenhum "?" de personagem foi)
     assert "Não enviei" not in said and "Parou" not in said and not window.again_button.winfo_ismapped()
     assert "células vazias preenchidas em 1 mapa" in window.head.cget("text") and not window.tree.get_children()
     assert "Os personagens (Atom OP a Kas OP) não foram" in app.log_box.get("1.0", "end")
@@ -421,8 +424,10 @@ def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, 
     """A altura da letra muda de um computador para outro (no Windows, a caixinha saía cortada em 3 a 7 px): numa janela
     baixa, a caixinha, os botões de baixo e um pedaço da tabela aparecem inteiros com qualquer uma. ``marks``: com um
     round para conferir ("?"), que é mais uma linha em cima; ou, além dele, com o aviso do código do Google de antes dos
-    personagens, que é o texto mais comprido de cima."""
+    personagens. A tela é a de um notebook, de 768 de altura."""
     from tkinter import font as tkfont
+    real = app.root.winfo_screenheight()
+    monkeypatch.setattr("tkinter.Misc.winfo_screenheight", lambda _: min(real, 768))
     app.root.tk.call("tk", "scaling", letter * 96 / 72)
     for name in ("TkDefaultFont", "TkTextFont"):
         tkfont.nametofont(name, root=app.root).configure(size=size)

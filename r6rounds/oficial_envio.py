@@ -11,7 +11,7 @@ na janela). A ordem é sempre a mesma:
 Cada gravação leva um vídeo e é tudo ou nada. Se a planilha mudou depois da leitura, o script não grava
 nada, e aqui ela é lida e planejada de novo (``TRIES`` vezes). Se a resposta se perde no caminho, só outra
 leitura diz se a gravação foi feita. O vídeo em que a planilha recusa uma célula (lista fechada, célula
-protegida) fica de fora, com o motivo, e os outros seguem.
+protegida) vai sem o "?" ou sem os personagens, se era isso; se não era, fica de fora, com o motivo, e os outros seguem.
 
 O que foi gravado fica em ``enviado_oficial.csv``, na pasta de cada vídeo: a planilha é também o gabarito, e
 uma célula preenchida por aqui não prova que o programa acertou.
@@ -189,6 +189,10 @@ class Sending:
         self._bare: dict[object, str] = {}   # vídeo que ela recusou com um "?", agora sem ele -> o que ela disse
         # a planilha não aceitou um personagem (``_fewer_picks``): "?" = eles vão sem o "?"; "todos" = nenhum vai
         self._picks_out = ""
+        self._trial: tuple | None = None     # (o vídeo que vai sem os personagens para ver se eram eles, o que valia antes)
+        self._again: set = set()             # vídeos que a planilha recusou sem dizer a célula, e que já foram de novo iguais
+        self._missing: set[str] = set()      # as colunas dos personagens que faltavam na última leitura
+        self._arrived: set[str] = set()      # as que faltavam e agora há (ele colou o código novo no meio do envio)
         self._sheet = None                   # a planilha como está agora: a última leitura e o que foi gravado depois
         self._unsaved: dict[tuple[int, int], object] = {}     # o que o plano já conta e não foi gravado -> o que há lá
 
@@ -267,7 +271,8 @@ class Sending:
     def _run(self, work) -> None:
         self.error = self.code = ""
         self.warnings, self.changed = [], []
-        self._refused = set()
+        self._refused, self._again, self._arrived = set(), set(), set()
+        self._end_trial()                        # (a de antes parou no meio: ainda não se sabe se eram os personagens)
         for s in self.maps:
             s.refused = ""
         try:
@@ -291,6 +296,10 @@ class Sending:
         if self._yes:
             self._check_yes(sheet)
         self._free = sheet.next_row              # a primeira linha livre
+        if not self.tab.homepage:
+            missing = oficial.PICKS.keys() - sheet.columns.keys()
+            self._arrived |= self._missing - missing
+            self._missing = missing
         plans = self._plans(sheet, self._yes)
         if self._only is not None:               # o que já foi gravado e ele apagou: não volta nem guarda o lugar
             gone = [i for i, p in plans.items() if p.kind == "novo" and p.fills and not p.confirm and i not in self._only]
@@ -305,15 +314,25 @@ class Sending:
             if p.rows and not self.tab.homepage:
                 s.asked = {(row, col) for row in range(p.rows[0], p.rows[1] + 1) for name, col in sheet.columns.items()
                            if name.startswith(("result", "bomb", "kills:", "obj:", "pick:")) and sheet.cell(row, col) == UNSURE}
-            s.plan, s.left = p, list(p.fills) if self._only is None or i in self._only or p.confirm else []
+            s.plan, s.left = p, [c for c in p.fills if self._only is None or i in self._only or p.confirm or self._late(c)]
         self._unsaved = {}
         self._count_on(s.plan for s in self.maps if s.plan is not None)
         if not self.tab.homepage:
             self._note_picks(sheet)
 
+    def _late(self, c: Cell) -> bool:
+        """É um personagem que não foi porque a coluna dele não dava para usar, e agora dá? Vai junto, também nos mapas que
+        já tinham sido enviados: a janela não pode dar por enviado o que ficou para trás."""
+        return c.pick in self._arrived
+
+    @property
+    def has_picks(self) -> bool:
+        """O programa procurou os personagens em algum mapa deste envio? (a pasta de uma versão antiga não os tem)"""
+        return any(oficial.reads_picks(s.item.out.rounds) for s in self.maps if not s.outside)
+
     def _note_picks(self, sheet) -> None:
-        """Os personagens que o programa tem e que não podem ir: o resto vai, e a janela diz por quê."""
-        if self._picks_out or not any(r.picks for s in self.maps if not s.outside for r in s.item.out.rounds):
+        """Os personagens (e os "?" deles) que o programa tem e que não podem ir: o resto vai, e a janela diz por quê."""
+        if self._picks_out or not self.has_picks:
             return
         missing = ", ".join(sheet.missing_picks)
         self.no_picks = ("" if not missing else UPDATE_PICKS if sheet.script < PICKS_SCRIPT else
@@ -354,17 +373,19 @@ class Sending:
         bloco vazio no meio."""
         outs = [(i, out) for i, out in self._outs if i is None or self._video(i) not in self._refused]
         at = {i: n for n, (i, _) in enumerate(outs) if i is not None}
+        if self._picks_out == "todos":
+            sheet = sheet.without_picks()
         plans = self.tab.plan(sheet, [out for _, out in outs], {at[i] for i in yes if i in at},
                               {at[i]: why for i, why in {**self._hold, **dict(held)}.items() if i in at},
                               [n for n, (i, _) in enumerate(outs) if i is None])
         plans = dict(zip(at, plans))
         for i, p in plans.items():
-            if self._picks_out:
-                p.fills = self._without_picks(p.fills)
-                p.clashes = [replace(x, cells=tuple(cells)) for x in p.clashes if (cells := self._without_picks(x.cells))]
-            if not self._marks or self._video(i) in self._bare:      # (o "?" recusado: a célula fica como está)
-                p.fills = _without_marks(p.fills, sheet)
-                p.clashes = [replace(x, cells=tuple(cells)) for x in p.clashes if (cells := _without_marks(x.cells, sheet))]
+            bare = not self._marks or self._video(i) in self._bare
+            if bare or self._picks_out == UNSURE:            # (o "?" recusado: a célula fica como está)
+                p.fills = _without_marks(p.fills, sheet, only_picks=not bare)
+                p.clashes = [replace(x, cells=tuple(cells)) for x in p.clashes
+                             if (cells := _without_marks(x.cells, sheet, only_picks=not bare))]
+                p.notes = _marks_refused(p.notes, only_picks=not bare)
         return plans
 
     def _reply(self) -> dict:
@@ -399,7 +420,8 @@ class Sending:
             if problem.unsure:
                 self._doubtful.append(batch)
             elif problem.code == "valor" or problem.undone:
-                if not self._fewer_picks(batch, problem) and not self._without_marks(batch, problem):
+                if not (self._once_more(batch, problem) or self._fewer_picks(batch, problem)
+                        or self._without_marks(batch, problem) or self._try_without_picks(batch, problem)):
                     self._refuse(batch, str(problem))
                 fails = -1                   # (não conta contra os outros vídeos)
             elif problem.code not in READ_AGAIN:
@@ -419,10 +441,19 @@ class Sending:
             if self._recorded > before:
                 fails = 0                    # a gravação sem resposta tinha sido feita
 
+    def _once_more(self, batch: _Batch, problem: OficialError) -> bool:
+        """A gravação falhou sem dizer em qual célula, e tudo voltou como estava: pode ter sido só um tropeço do Google. O
+        mesmo pedido vai mais uma vez, antes de culpar o "?", os personagens ou o vídeo."""
+        if not problem.undone or problem.changed or batch.video in self._again:
+            return False
+        self._again.add(batch.video)
+        self._stop.wait(self._pause)
+        return True
+
     def _fewer_picks(self, batch: _Batch, problem: OficialError) -> bool:
         """A planilha só não aceitou o personagem de alguém (uma lista na coluna, sem o "?" ou sem a sigla): ele não pode
         segurar o resto. Os personagens vão sem o "?" e, se nem assim, não vão."""
-        picks = {(c.row, c.col): c.after for _, c in batch.cells if c.is_pick}
+        picks = {(c.row, c.col): c.after for _, c in batch.cells if c.pick}
         cited = {(row, col) for row, col, _ in problem.changed}
         if not cited or not cited <= picks.keys():
             return False
@@ -432,9 +463,22 @@ class Sending:
         self.no_picks = f"{what}, porque a planilha não aceitou ({problem})"
         return True
 
-    def _without_picks(self, cells) -> list[Cell]:
-        """As células sem os personagens que a planilha não aceita."""
-        return [c for c in cells if not c.is_pick or c.after != UNSURE and self._picks_out == UNSURE]
+    def _try_without_picks(self, batch: _Batch, problem: OficialError) -> bool:
+        """A planilha recusou sem dizer a célula, e o "?" não era (a mensagem do Google para uma coluna protegida é assim): o
+        vídeo vai sem os personagens. Se nem assim, não eram eles, e tudo volta ao que era (``_refuse``)."""
+        if problem.changed or self._picks_out == "todos" or not any(c.pick for _, c in batch.cells):
+            return False
+        self._trial = batch.video, self._picks_out, self.no_picks
+        self._bare.pop(batch.video, None)
+        self._picks_out = "todos"
+        self.no_picks = f"os personagens não foram, porque a planilha não aceitou ({problem})"
+        return True
+
+    def _end_trial(self, video=None) -> None:
+        """Não se provou que eram os personagens: eles voltam a ir. ``video``: só se a tentativa era a dele."""
+        if self._trial and video in (None, self._trial[0]):
+            _, self._picks_out, self.no_picks = self._trial
+            self._trial = None
 
     def _without_marks(self, batch: _Batch, problem: OficialError) -> bool:
         """A planilha não aceitou a gravação e havia um "?" nela (uma caixinha que só aceita sim ou não): o "?" não pode
@@ -452,13 +496,16 @@ class Sending:
             self._marks = False
             self._warn(f'a planilha não aceitou o "?" nas células em dúvida, e elas ficaram vazias ({why})')
             for s in self.maps:
+                if any(c.after == UNSURE for c in s.left):
+                    s.notes = _marks_refused(s.notes)
                 s.left = _without_marks(s.left, self._sheet)
 
     def _refuse(self, batch: _Batch, why: str) -> None:
         """A planilha não aceita uma célula deste vídeo, e nada dele foi gravado: ler de novo não resolve, e ele
         não pode segurar os outros. Fica de fora até ele mandar de novo."""
         self._refused.add(batch.video)
-        self._bare.pop(batch.video, None)        # (o "?" não era o motivo)
+        self._bare.pop(batch.video, None)        # (o "?" não era o motivo, nem os personagens)
+        self._end_trial(batch.video)
         for i in {i for i, _ in batch.cells}:
             self.maps[i].refused = why
         self._todo = [t for t in self._todo if self._video(t[0]) != batch.video]
@@ -481,12 +528,20 @@ class Sending:
                 videos.setdefault(self._video(i), []).extend((i, c) for c in s.left)
         if not videos:
             return None
-        if self.tab.homepage:
-            videos = self._new_lines_first(videos)
+        videos = self._new_lines_first(videos) if self.tab.homepage else self._in_turn(videos)
         video = min(videos, key=lambda v: self._place(videos[v]))
         more = f" (e mais {len(videos) - 1} vídeo(s))" if len(videos) > 1 else ""
         self._say(f"Gravando na planilha: {self.maps[videos[video][0][0]].label}{more}...")
         return _Batch(video, videos[video])
+
+    def _in_turn(self, videos: dict) -> dict:
+        """O que cada vídeo já pode gravar na planilha por round. Dois vídeos da mesma partida: a célula em que um põe "?" e
+        que o outro sabe só pode ir depois do "?", e o segundo pode ter uma célula mais em cima. Vai antes quem não espera por
+        ninguém; se todos esperam (dois mapas, cada um com um vídeo na frente), vai a parte que já pode."""
+        now = {v: [(i, c) for i, c in cells if _same_value(self._sheet.cell(c.row, c.col), c.before)]
+               for v, cells in videos.items()}
+        whole = {v: cells for v, cells in videos.items() if len(now[v]) == len(cells)}
+        return whole or {v: cells for v, cells in now.items() if cells} or videos
 
     def _new_lines_first(self, videos: dict) -> dict:
         """O que cada vídeo já pode gravar na Homepage. O script só aceita linha nova na primeira livre, seguida, e com
@@ -507,10 +562,11 @@ class Sending:
 
     def _next_clashes(self) -> _Batch | None:
         """As sobreposições marcadas do próximo vídeo. Duas marcadas que querem coisas diferentes na mesma célula
-        (dois vídeos da mesma partida): vale a primeira, e a outra volta para ele."""
+        (dois vídeos da mesma partida): vale a primeira, e a outra volta para ele. A pergunta dos personagens de um mapa de
+        cima não muda qual vídeo vai antes: ela não pode mudar o que fica nas outras colunas."""
         if not self._todo:
             return None
-        video = self._video(self._todo[0][0])
+        video = self._video(next((i for i, x in self._todo if x.what != "Personagens"), self._todo[0][0]))
         cells: dict[tuple[int, int], tuple[int, Cell]] = {}
         wanted: dict[tuple[int, int], object] = {}       # (com as kills que já estão certas: o round é um só)
         clashes, rest, same = [], [], []
@@ -550,6 +606,9 @@ class Sending:
         self._count(batch, lambda c: f'a planilha ficou com "{odd[c.row, c.col]}"' if (c.row, c.col) in odd
                     else WRITTEN)
         self._no_marks(batch.video)
+        self._again.discard(batch.video)
+        if self._trial and self._trial[0] == batch.video:
+            self._trial = None                   # (eram os personagens)
         done = {(c.row, c.col) for _, c in batch.cells}
         for old in self._doubtful:                       # era a mesma gravação, agora com resposta
             old.cells = [(i, c) for i, c in old.cells if (c.row, c.col) not in done]
@@ -623,7 +682,7 @@ class Sending:
             blank = {(c.row, c.col) for m in self.maps if m is not s for c in m.left if c.after is False or c.after != 0}
             if new is not None and not any((c.row, c.col) in blank for c in new.cells):
                 out.append((i, new))
-            else:
+            elif old.what != "Personagens" or self._picks_out != "todos":        # (os que não vão: ``no_picks`` já diz)
                 self.changed.append((i, old))
         return out
 
@@ -689,18 +748,30 @@ def _places(x: Clash) -> set[tuple[int, int]]:
 
 
 def _rest_of(old: Clash, new: Clash) -> bool:
-    """``new`` é o que falta de ``old``, que o Google cortou no meio? Cada célula está como estava ou como ia ficar."""
+    """``new`` é o que falta de ``old``, que o Google cortou no meio? Cada célula está como estava ou como ia ficar, e vai
+    ficar como ele aceitou. (O texto muda: a pergunta dos personagens só mostra os jogadores que ainda faltam.)"""
     was = {(c.row, c.col): c for c in (*old.cells, *old.same)}
-    return (new.round, new.what, new.program) == (old.round, old.what, old.program) and all(
+    return (new.round, new.what) == (old.round, old.what) and all(
         (c.row, c.col) in was and _same_value(c.after, was[c.row, c.col].after)
         and any(_same_value(c.before, v) for v in (was[c.row, c.col].before, was[c.row, c.col].after))
         for c in (*new.cells, *new.same))
 
 
-def _without_marks(cells, sheet) -> list[Cell]:
-    """As células sem as de "?": a que outro vídeo resolveria depois parte do que a planilha tem agora."""
-    now = [replace(c, before=sheet.cell(c.row, c.col)) if c.before == UNSURE else c for c in cells if c.after != UNSURE]
+def _without_marks(cells, sheet, only_picks: bool = False) -> list[Cell]:
+    """As células sem as de "?" (``only_picks``: só o dos personagens): a que outro vídeo resolveria depois parte do que a
+    planilha tem agora."""
+    now = []
+    for c in cells:
+        if only_picks and not c.pick or UNSURE not in (c.before, c.after):
+            now.append(c)
+        elif c.after != UNSURE:
+            now.append(replace(c, before=sheet.cell(c.row, c.col)))
     return [c for c in now if not _same_value(c.before, c.after)]
+
+
+def _marks_refused(notes, only_picks: bool = False) -> list[str]:
+    """As notas do mapa, sem dizer que o "?" foi posto quando a planilha não o aceitou."""
+    return [n if only_picks and "personagem" not in n else n.replace('pus "?"', 'a planilha não aceitou o "?"') for n in notes]
 
 
 def _numberless(text: str) -> str:

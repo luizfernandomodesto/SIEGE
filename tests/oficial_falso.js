@@ -104,7 +104,10 @@ function flush() {
     const alvo = passo.aba.linhas[passo.l - 1][passo.c - 1];
     let erro = null;
     if (passo.falha) erro = passo.falha;
-    else if (alvo.protegida) erro = 'You are trying to edit a protected cell or object. (' + onde + ')';
+    else if (alvo.protegida) {                          // (o Google não diz qual célula)
+      erro = 'You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection '
+        + 'if you need to edit.';
+    }
     else if (passo.formato === undefined && !passo.fazer && recusa(alvo, passo.valor)) {
       erro = 'The data you entered in cell ' + onde + ' violates the data validation rules set on this cell.';
     }
