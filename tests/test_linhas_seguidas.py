@@ -36,7 +36,8 @@ def _dead(tiles, t, n=11, who="Hotancold", **kw):
     return [_line(k, t, n=n, victim={who: 0.92}, **kw) for k in tiles]
 
 
-def _decided(lines, halves=(), result="W", single=False, rounds=((BANNER, "W"),), labeled=None, messages=None, cap=True):
+def _decided(lines, halves=(), result="W", single=False, rounds=((BANNER, "W"),), labeled=None, messages=None, cap=True,
+             presence=None):
     """O round (o último de ``rounds``) decidido, com ``halves`` = [(linha longa, notas da 2ª metade, da 1ª, semelhança,
     segundos perdidos)]."""
     at = {id(ln): i for i, ln in enumerate(lines)}
@@ -46,7 +47,7 @@ def _decided(lines, halves=(), result="W", single=False, rounds=((BANNER, "W"),)
     if len(evs) == 1:
         evs[0].result = result
     maps = [MatchMap(1, evs, name="Bank")]
-    KF.decide(maps, lines, single=single, joined=joined, labeled=labeled, messages=messages)
+    KF.decide(maps, lines, single=single, joined=joined, labeled=labeled, messages=messages, presence=presence)
     if cap:
         KF.cap_kills(maps)
     return evs[-1]
@@ -282,6 +283,21 @@ def test_not_twice_with_the_new_line_after_the_banner():
              + [_line(k, BANNER + 3.0, kill={"GMZ": 0.92}) for k in (2, 3, 4)])
     ev = _decided(lines, [(ln, _notes("GMZ"), _notes(None, "Hotancold"), 0.3, 0.0) for ln in long])
     assert _count(ev) == {"Kason": 2, "GMZ": 1}
+
+
+@pytest.mark.parametrize("again, cut, kills", [
+    (209.0, True, 1),                                             # (a mesma linha, na grade que volta 1 s depois)
+    (None, True, 1), (216.0, True, 2),                            # (a que nasce bem depois é outra)
+    (209.0, False, 2),                                            # (sem a troca, a 1ª sumiu aos 208: a hora dela é certa)
+])
+def test_the_long_line_cut_by_the_change_of_grid_does_not_count_again(again, cut, kills):
+    """A morte do Hotancold aos 200 s, e no lugar dela, aos 205,5, a kill do GMZ. A grade troca aos 208 com a linha no ar: a
+    hora da kill sai 203, cedo demais, e a mesma linha, que nasce de novo na grade seguinte, contaria outra vez."""
+    long = _dead((0, 1, 2), 200.0, n=17)                          # (vista até 208,0)
+    halves = [(ln, _notes("GMZ"), _notes(None, "Hotancold"), 0.2, 0.0) for ln in long]
+    back = [_line(k, again, n=5, kill={"GMZ": 0.92}) for k in (0, 1, 2)] if again else []
+    presence = [[k, a, b] for k in (0, 1, 2) for a, b in (((0.0, 208.0), (209.0, BANNER)) if cut else ((0.0, BANNER),))]
+    assert _count(_decided(_kills(n=1) + long + back, halves, presence=presence)) == {"Kason": 1, "GMZ": kills}
 
 
 def _alone(events=(), feed=(), tiles=(3, 4), score=0.97, **kw):

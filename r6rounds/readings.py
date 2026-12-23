@@ -307,12 +307,13 @@ def replay(data: dict) -> list[MatchMap]:
             from .feedalt import JOIN_KEY, KEY as ALT_KEY, LBL_KEY, attach, extra_events, rename_events
             from .feedcor import KEY as COR_KEY, attach as color_attach
             from .feedmsg import indices
-            from .killfeed import tile_profiles
+            from .killfeed import lent_spans, tile_profiles
 
             pos = (kills.get("objetivo"), kills.get("desarme"), kills.get("dono"))
             args = dict(prompts=kills.get("plant_aviso"), cards=kills.get("dono_card"),
                         presence=kills.get("presenca"), messages=indices(kills.get("mensagens")),
-                        profiles=tile_profiles(kills.get("telas")), icons=kills.get("icones"))
+                        profiles=tile_profiles(kills.get("telas")), icons=kills.get("icones"),
+                        lent=lent_spans(kills.get("telas")))
             extra = renames = None
             if kills.get(LBL_KEY):
                 from .killfeed import scratch_maps

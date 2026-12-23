@@ -436,7 +436,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    troca de grade, sem existir, também acabou. As linhas vistas nas telas que ficaram sem medida vão para
    o `leituras.json.gz` ("linhas_sem_regua"), e o aviso do round diz **"a live mostrava outra coisa"**
    (navegador, menu, vídeo assistido) quando o quadro inteiro ficou sem o jogo, em vez de "o feed ficou
-   sem leitura"; o trecho lido numa tela dessas não entra em nenhum dos dois.
+   sem leitura"; o trecho lido numa tela que herdou a medida não entra em nenhum dos dois, e também
+   conta como lido para as kills não saírem "?" (fora dele a tela estava na grade, mas nada foi lido nela).
+   Para o plant e para os ícones da barra de cima, que são olhados na live toda, o dono dela só vale se ela
+   foi lida o tempo todo em que apareceu.
    **Live de uma tela só** (a tela de um jogador em tela cheia, sem a grade): o
    programa reconhece sozinha (a maior parte dos quadros é de uma tela da largura
    do vídeo), sem caixinha para marcar. Os moldes dos nomes são do tamanho de uma

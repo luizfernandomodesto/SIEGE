@@ -3861,7 +3861,8 @@ class RoundKills:
     # grade: as mortes deles sem kill nossa que o feed mostra (``close_counts``): [(hora, "morte" ou "saiu")], a linha de
     # fogo amigo ou suicídio deles (``feeddeles``) e o adversário que saiu do jogo (``feedalt.who_left``)
     theirs: list = field(default_factory=list)
-    # grade: os trechos do round em que nenhuma tela medida mostrava o feed (``close_counts``): [(início, fim)]
+    # grade: os trechos do round em que nenhuma tela medida mostrava o feed (``close_counts``): [(início, fim)]; no round de
+    # kills "?" (``not_read``), menos o que uma tela de régua herdada leu
     unread: list = field(default_factory=list)
     # nada nosso lido no round, e não porque ele acabou sem duelo (``_not_read``): as kills não são 0, são "?"
     not_read: bool = False
@@ -5127,10 +5128,15 @@ JOIN_SAME = 0.93
 JOIN_TWICE = 2 * JOIN_LIFE - 1
 
 
-def _joined_halves(lines_: list[Line], joined: dict, messages: set[int]) -> list[tuple[float, Line, str, float]]:
+def _joined_halves(lines_: list[Line], joined: dict, messages: set[int],
+                   presence: list | None = None) -> list[tuple]:
     """[(hora em que a 2ª linha nasceu, a linha longa, quem matou, nota)] das segundas metades que a rede lê como kill de
     um dos nossos. A hora é a do sumiço da linha menos uma vida dela, mais os quadros perdidos no meio. A linha de três
-    vidas fica de fora: o recorte é da 2ª, e a hora sairia a da 3ª."""
+    vidas fica de fora: o recorte é da 2ª, e a hora sairia a da 3ª.
+
+    A linha que ainda estava no ar quando a tela dela saiu da grade (``presence``) não mostrou a vida inteira da 2ª: a hora
+    sai cedo demais, até 5 s, e a da saída vai junto. Na grade que volta a mesma linha nasce de novo, e longe da hora
+    estimada ela contaria outra vez."""
     out, n = [], len(NAMES)
     for i, second, first, same, lost in joined.get("lista", ()):
         if i in messages or not 0 <= i < len(lines_):
@@ -5141,7 +5147,9 @@ def _joined_halves(lines_: list[Line], joined: dict, messages: set[int]) -> list
             continue
         if same >= JOIN_SAME or (first[k] >= JOIN_VOTE and ln.seen < JOIN_TWICE):
             continue
-        out.append((ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S + lost, ln, NAMES[k], second[k]))
+        last = _last_seen(ln)
+        gone = [b for tile, _, b in presence or () if int(tile) == ln.tile and last - 0.01 <= b < last + lost + JOIN_STEP_S - 0.01]
+        out.append((ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S + lost, ln, NAMES[k], second[k], *gone))
     return sorted(out, key=lambda h: h[0])
 
 
@@ -5153,8 +5161,9 @@ def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line], opener:
 
     - a linha longa que já é uma kill contada do mesmo jogador e não durou as duas vidas inteiras (JOIN_TWICE): é ela
       mesma, travada na tela, seja qual for a nota da rede na primeira metade;
-    - com outra kill dele a até JOIN_GAP_S, achada de novo depois do banner a até REBORN_S (``late``, ``solo``, ``last``) ou
-      tirada como fogo amigo pela cor (``friendly``);
+    - com outra kill dele a até JOIN_GAP_S (na linha cortada pela tela que saiu da grade, de qualquer hora em que a 2ª pode ter
+      nascido), achada de novo depois do banner a até REBORN_S (``late``, ``solo``, ``last``) ou tirada como fogo amigo pela
+      cor (``friendly``);
     - com a kill de outro dos nossos a até JOIN_NEAR_S sem nenhuma tela em comum: é a mesma linha, lida com outro nome;
     - de quem já morreu, também na linha fraca que abriu o round (``opener``).
 
@@ -5169,19 +5178,20 @@ def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line], opener:
     loose = [(ln, ln.net_all) for ln in feed if getattr(ln, "net_all", None) is not None and ln.seen >= MIN_OBS
              and _line_key(ln) not in used and max(ln.net_all[n:]) < JOIN_OTHER]
     while halves:
-        t, _, who, _ = halves[0]
+        t, _, who = halves[0][:3]
         group = [h for h in halves if h[2] == who and h[0] - t <= JOIN_NEAR_S + JOIN_STEP_S]
         halves = [h for h in halves if not any(h is g for g in group)]
         t = sorted(h[0] for h in group)[len(group) // 2]
+        until = max([t, *(b for h in group for b in h[4:])])      # (a linha cortada: até quando a 2ª pode ter nascido)
         w = NAMES.index(who)
         tiles = {h[1].tile for h in group} | {
             ln.tile for ln, p in loose if abs(ln.birth - t) <= JOIN_NEAR_S and p[w] >= JOIN_VOTE}
         if max(h[3] for h in group) < JOIN_SURE or len(tiles) < JOIN_TILES:
             continue
-        if any(abs(e.t - t) <= JOIN_GAP_S or (e.late or e.solo or e.last) and 0 <= e.t - t <= REBORN_S
+        if any(t - JOIN_GAP_S <= e.t <= until + JOIN_GAP_S or (e.late or e.solo or e.last) and 0 <= e.t - t <= REBORN_S
                for e in (*kills, *friendly) if e.who == who):
             continue
-        if any(e.who != who and abs(e.t - t) <= JOIN_NEAR_S and (e.lines or e.spliced)
+        if any(e.who != who and t - JOIN_NEAR_S <= e.t <= until + JOIN_NEAR_S and (e.lines or e.spliced)
                and tiles.isdisjoint(ln.tile for ln in e.lines or e.spliced) for e in kills):
             continue
         if sum(rk.kills.values()) >= ROUND_KILLS or not _alive_at(rk, who, t) or any(
@@ -5908,7 +5918,8 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
            presence: list | None = None, messages: list[int] | None = None,
            profiles: dict[int, int] | None = None, icons: dict | None = None,
-           labeled: list[FeedEvent] | None = None, renames: list | None = None, joined: dict | None = None) -> None:
+           labeled: list[FeedEvent] | None = None, renames: list | None = None, joined: dict | None = None,
+           lent: dict[int, list] | None = None) -> None:
     """A decisão das kills, mortes, primeiro duelo e Objetivo de cada round (``_decide``). O round sem banner lido em que
     o feed mostra o fim (``_hidden_banners``) é decidido como se o banner fosse nessa hora, e depois volta a ser o
     round sem banner (o relatório não dá link para uma hora estimada)."""
@@ -5916,7 +5927,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         moved: list[tuple] = []
         try:
             _decide(maps_, lines_, objective, devices, slots, single, prompts, their_tk, cards, presence, messages, profiles,
-                    icons, labeled, renames, moved, joined)
+                    icons, labeled, renames, moved, joined, lent)
         finally:
             for ev, t_start, t_end in moved:
                 ev.t_start, ev.t_end, ev.placeholder = t_start, t_end, True
@@ -6025,7 +6036,8 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
 
 
 def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, prompts, their_tk, cards, presence, messages,
-            profiles, icons, labeled, renames, moved: list[tuple], joined: dict | None = None) -> None:
+            profiles, icons, labeled, renames, moved: list[tuple], joined: dict | None = None,
+            lent: dict[int, list] | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -6079,7 +6091,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
 
     ``labeled`` (grade): os eventos da leitura com os nicks aprendidos (``feedalt.extra_events``). Eles só completam o
     round, depois de tudo o mais (``_add_extra``): nada do que esta leitura decidiu sai. ``renames`` (grade,
-    ``feedalt.rename_events``): os eventos dela que trocam o nome de um evento desta (``_rename``)."""
+    ``feedalt.rename_events``): os eventos dela que trocam o nome de um evento desta (``_rename``). ``lent``
+    (``lent_spans``): os trechos lidos em cada tela de régua herdada (``_owners_live``)."""
     owners = you_owners(lines_)
     calibrated = None if single else calibrate_names(lines_)
     feed = lines_
@@ -6117,7 +6130,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     solo = [] if single else _solo_lines(feed, owners)
     joint = [] if single else _joint_reads(feed)
     banner = None if single else _BannerLines(feed, owners, said)
-    halves = _joined_halves(lines_, joined, set(messages or ())) if joined and not single else []
+    halves = _joined_halves(lines_, joined, set(messages or ()), presence) if joined and not single else []
     side_index = None
     apart_index = None
     for ev, lo, hi, quiet in windows:
@@ -6330,13 +6343,14 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
 
         plants: list = []         # os plants nossos vistos na barra de cima
         icon_order: dict = {}
-        tile_owners = decide_objective(maps, objective, owners, NAMES, devices, slots, prompts,
+        whose = _owners_live(owners, presence, lent or {})
+        tile_owners = decide_objective(maps, objective, whose, NAMES, devices, slots, prompts,
                                        cards=cards, presence=presence, plants=plants,
                                        geometry=(icons or {}).get("geometria"))
         if icons and icons.get("quadros") and not single:
             # os 10 ícones da barra (0.17.39 em diante): mortes nossas que faltam e o primeiro duelo (depois do
             # Objetivo: ele continua o de antes)
-            icon_order = _icon_rules(windows, icons, tile_owners or owners,
+            icon_order = _icon_rules(windows, icons, tile_owners or whose,
                                      maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows])
         if not single:
             bars = {id(p.ev): _bar_order(*icon_order[id(p.ev)],
@@ -6417,9 +6431,26 @@ UNREAD_S = 3.0            # o feed sem tela lida por tanto tempo no round: uma l
 PLANT_LEFT_S = 45.0       # do plant à explosão: o que foi plantado antes disso já acabou o round
 
 
+def lent_spans(telas: list[dict] | None) -> dict[int, list]:
+    """Tela de régua herdada (``KillFeedSearch._inherit``) -> os trechos da live que foram lidos nela ("regua_trechos" das
+    "telas"). Fora deles ela estava na grade, mas nada foi lido, e não se sabe de quem ela é."""
+    return {int(t["tela"]): t.get("regua_trechos") or [] for t in telas or () if t.get("regua_herdada")}
+
+
 def _read_presence(presence: list | None, lent: dict[int, list]) -> list:
     """Os trechos de cada tela (``presence``), com a de régua herdada só nos que foram lidos nela (``lent``: tela -> trechos)."""
     return [r for r in presence or () if int(r[0]) not in lent] + [[i, a, b] for i, spans in lent.items() for a, b in spans]
+
+
+def _owners_live(owners: dict[int, str], presence: list | None, lent: dict[int, list]) -> dict[int, str]:
+    """O dono de cada tela para o que se vê na barra de cima (o Objetivo e os ícones), que é olhada na live toda, também sem
+    régua: a tela de régua herdada só entra se foi lida o tempo todo (``lent``). O dono dela é provado trecho por trecho
+    (``regua``), e fora deles a mesma posição da grade pode ser de outro jogador: o plant seria do dono errado."""
+    def always(tile: int) -> bool:
+        read = [[tile, a, b] for a, b in lent[tile]]
+        return bool(read) and not any(_unread(read, {tile}, float(a), float(b)) for t, a, b in presence or () if int(t) == tile)
+
+    return {tile: who for tile, who in owners.items() if tile not in lent or always(tile)}
 
 
 def _unread(presence: list | None, tiles: set[int], start: float, end: float) -> list[tuple[float, float]]:
@@ -6517,9 +6548,10 @@ def close_counts(maps, kills: dict) -> int:
 
     Quantas kills entraram."""
     said = kills.get("saiu") or {}
-    # (a tela de régua herdada (``KillFeedSearch._inherit``) não fecha o trecho: ela só estava na grade porque as medidas
-    # não estavam, e a kill que falta depois de lê-la é a que ela não leu)
-    lent = {int(t["tela"]): t.get("regua_trechos") or [] for t in kills.get("telas") or () if t.get("regua_herdada")}
+    # (para a kill que falta, a tela de régua herdada não fecha o trecho: ela só estava na grade porque as medidas não
+    # estavam, e a kill que falta depois de lê-la é a que ela não leu. Para dizer se o round foi lido, e no aviso, ela conta
+    # nos trechos em que foi lida)
+    lent = lent_spans(kills.get("telas"))
     tiles = set(tile_profiles(kills.get("telas"))) - set(lent)
     added = 0
     for ev, lo, hi, quiet in _windows(maps):
@@ -6530,10 +6562,11 @@ def close_counts(maps, kills: dict) -> int:
             lo, hi, quiet = max(ev.t_end, rk.redone - ROUND1_MAX_S), rk.redone + END_PAD_S, QUIET_S
         start, end = lo + quiet, ev.t_start if rk.redone is None else rk.redone
         gaps = _unread(kills.get("presenca"), tiles, start, end)
-        rk.not_read = _not_read(ev, gaps, end)
+        unseen = _unread(_read_presence(kills.get("presenca"), lent), tiles | set(lent), start, end) if lent else gaps
+        rk.not_read = _not_read(ev, unseen, end)
         if rk.not_read:
-            rk.unread = gaps
-            blind = any(a <= max(start, end - PLANT_LEFT_S) and b >= end for a, b in gaps)
+            rk.unread = unseen
+            blind = any(a <= max(start, end - PLANT_LEFT_S) and b >= end for a, b in unseen)
             if blind and rk.objective == () and our_objective(ev.result, *for_decision(ev)) is None:
                 rk.objective = None        # (só o ícone do placar diz que ninguém plantou nem desativou)
         if rk.not_read or rk.start_missing:
@@ -6555,10 +6588,8 @@ def close_counts(maps, kills: dict) -> int:
         result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
         if result != WIN or not _by_elimination(ev) or sum(rk.kills.values()) + len(rk.theirs) >= ROUND_KILLS:
             continue
-        rk.unread = gaps
         # (o aviso, sem o que a tela herdada leu: ali não há o que procurar no vídeo)
-        rk.unseen = _unread(_read_presence(kills.get("presenca"), lent), tiles | set(lent), start, end) if lent else rk.unread
-        rk.elsewhere = _elsewhere(kills, rk.unseen)
+        rk.unread, rk.unseen, rk.elsewhere = gaps, unseen, _elsewhere(kills, unseen)
         if not rk.unread or rk.redone is not None or sum(rk.kills.values()) + len(rk.theirs) != ROUND_KILLS - 1:
             continue                       # (o refeito: como ele acabou não se sabe, só como acabou o original)
         # (a linha vive AGAINST_LIFE_S: num trecho mais curto que isso, até a volta do feed, ela apareceria antes ou depois
@@ -7435,6 +7466,7 @@ def mark_unread(maps, kills: dict) -> int:
     Bank round 1 (toda), e os 2 já saem no ``close_counts``; o seguinte tem 0,64 (M80 5/26 Fortress round 1), e as kills
     dele valem."""
     tiles = set() if "ocr" in kills else set(tile_profiles(kills.get("telas")))
+    presence = _read_presence(kills.get("presenca"), lent_spans(kills.get("telas")))
     births = sorted(float(ln["t"]) for ln in kills.get("linhas") or ())
     by_lines = "ocr" in kills or not kills.get("presenca")
     found = 0
@@ -7452,7 +7484,7 @@ def mark_unread(maps, kills: dict) -> int:
         if end <= start:
             continue
         # (a linha nascida no meio do trecho diz que ele foi lido)
-        gaps = [(a, b) for a, b in _unread(kills.get("presenca"), tiles, start, end)
+        gaps = [(a, b) for a, b in _unread(presence, tiles, start, end)
                 if bisect_right(births, a) >= bisect_left(births, b)]
         if sum(b - a for a, b in gaps) >= BLIND_MIN * (end - start):
             if (any(a <= max(start, end - PLANT_LEFT_S) and b >= end for a, b in gaps) and rk.objective == ()

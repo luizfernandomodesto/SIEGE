@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import combinations
 from statistics import median
 
@@ -68,6 +69,7 @@ OTHER_S = 1.0                  # outro episódio: quem saiu pode ser outro
 JOINT_S = 1.0                  # trechos lidos a menos que isso um do outro são um só
 EDGE_S = 1.0                   # a linha achada até isto depois de a tela aparecer, ou vista até isto antes de ela sumir ...
 LIFE_S = 8.0                   # ... é a mesma das outras telas, se as duas pontas cabem na vida de uma linha (com folga) ...
+WHOLE_S = 5.0                  # ... e do nascimento à última vez vista passa isto (11 quadros) quando ninguém corta a linha
 JOIN_S = 1.5                   # a linha nascida a até isto noutra tela é a mesma kill para o consenso (``killfeed.GROUP_GAP_S``)
 
 
@@ -445,34 +447,45 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
     born = [ln.birth for ln in shown]           # (na grade que troca duas vezes seguidas, a hora da 1ª tela)
     out: set[int] = set()
 
-    def pairs(old: list[int], new: list[int]) -> list[tuple[int, int]]:
-        """As linhas de ``new`` que continuam as de ``old``, da mais velha para a mais nova: as duas cabem numa vida."""
-        got, rest = [], sorted(new, key=lambda k: (-shown[k].pos, shown[k].birth))
-        for o in sorted(old, key=lambda k: born[k]):
-            if rest and shown[rest[0]].end - born[o] <= LIFE_S:
-                got.append((o, rest.pop(0)))
-        return got
+    def pairs(old: list[int], new: list[int]) -> tuple:
+        """(quantas, ..., [(a de ``old``, a de ``new`` que a continua)]), da mais velha para a mais nova: as duas cabem numa
+        vida. De todos os jeitos de juntar o maior número delas, vale o que menos passa de WHOLE_S; no empate, o das velhas que
+        nasceram por último (a primeira a sumir é a mais velha) com as novas mais de cima."""
+        olds, news = sorted(old, key=lambda k: born[k]), sorted(new, key=lambda k: (-shown[k].pos, shown[k].birth))
+
+        @lru_cache(None)
+        def tail(i: int, j: int) -> tuple:
+            if i == len(olds) or j == len(news):
+                return 0, 0.0, 0, 0, ()
+            found = [tail(i + 1, j), tail(i, j + 1)]
+            life = shown[news[j]].end - born[olds[i]]
+            if life <= LIFE_S:
+                n, over, age, top, got = tail(i + 1, j + 1)
+                found.append((n + 1, over - max(0.0, life - WHOLE_S), age + i, top - j, ((olds[i], news[j]), *got)))
+            return max(found)
+
+        return tail(0, 0)
 
     for a, i, b in sorted((a, i, b) for i in inherited if i in of for a, b in spans.get(i, ())):
         here = [k for k in of[i] if a - 0.01 <= shown[k].birth <= b + 0.01]
         first = [k for k in here if shown[k].birth <= a + EDGE_S]
         for still in (False, True):             # a grade que sumiu, e as telas que continuam na tela
-            best: list[tuple[int, int]] = []
+            best: tuple = (0, 0.0, 0, 0, ())
             for j, parts in spans.items():
                 before = max(((lo, hi) for lo, hi in parts if lo < a), default=None)
                 if j != i and before is not None and (before[1] > a + EDGE_S) == still:
                     aired = [k for k in of.get(j, ()) if shown[k].birth < a - 0.01 and shown[k].end >= min(before[1], a) - EDGE_S]
-                    best = max(best, pairs(aired, [k for k in first if k not in out]), key=len)
-            for o, k in best:
+                    best = max(best, pairs(aired, [k for k in first if k not in out]), key=lambda r: r[:2])
+            for o, k in best[-1]:
                 born[k] = min(born[k], born[o])
                 if not still or shown[k].birth - born[k] > JOIN_S:
                     out.add(k)
         last = [k for k in here if k not in out and shown[k].end >= b - EDGE_S]
-        best = []
+        best = (0, 0.0, 0, 0, ())
         for j, parts in spans.items():
             for lo, _ in parts if j not in inherited else ():
                 if b < lo <= b + LIFE_S and not any(x < lo - 0.01 and y >= b for x, y in parts):
                     back = [k for k in of.get(j, ()) if lo - 0.01 <= shown[k].birth <= lo + EDGE_S]
-                    best = max(best, pairs(last, back), key=len)
-        out |= {o for o, _ in best}
+                    best = max(best, pairs(last, back), key=lambda r: r[:2])
+        out |= {o for o, _ in best[-1]}
     return out

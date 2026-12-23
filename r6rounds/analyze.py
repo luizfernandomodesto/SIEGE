@@ -668,8 +668,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     dentro dos mapas. As notas vão para ``stats.readings["kills"]``. Numa live de uma
     tela só, as linhas do feed são lidas pelo OCR do ``reader`` (``feedocr``)."""
     from .killfeed import (GRID_TAIL_S, SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, cap_kills, close_counts,
-                           decide, from_readings, line_crops, mark_unread, photo_opening, reading_windows, scratch_maps,
-                           segments, silent_players, silent_text, single_screen, tile_profiles, to_readings)
+                           decide, from_readings, lent_spans, line_crops, mark_unread, photo_opening, reading_windows,
+                           scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles, to_readings)
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -808,7 +808,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             feedcor.attach(lines, colors)
         pos = (data["objetivo"], data["desarme"], data["dono"])
         args = dict(prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
-                    messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]), icons=data.get("icones"))
+                    messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]), icons=data.get("icones"),
+                    lent=lent_spans(data["telas"]))
         # a leitura com os nicks aprendidos (feedalt.labeled_reading): os rótulos saem da decisão com a leitura de
         # sempre; o que ela decide só completa a decisão (killfeed._add_extra), como na refação (readings.replay)
         first = scratch_maps(maps)

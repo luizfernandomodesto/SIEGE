@@ -413,8 +413,13 @@ def test_the_lines_of_the_change_of_grid_pair_up_by_age_and_life():
     assert out((0, 97.0, 99.5, 0), (5, 100.0, 102.0, 1), (5, 100.0, 105.5, 0)) == {1}
     # a velha que já tinha sumido antes da troca não leva nenhuma
     assert out((0, 92.0, 97.0, 0), (5, 100.0, 102.0, 0)) == set()
+    # o cenário lido como linha em cima dela, que não cabe na vida de nenhuma, não a segura (PACKER 5/24 Labs round 7)
+    assert out((0, 97.0, 99.5, 0), (5, 100.0, 102.0, 0), (5, 100.5, 108.5, 1)) == {1}
     # a que sumiu com a tela herdada volta na medida: vale a da medida
     assert out((5, 136.0, 140.0, 0), (0, 140.5, 142.0, 0)) == {0}
+    # duas que acabam perto da troca, e uma só volta: é a mais nova, e a mais velha já tinha acabado (PACKER 5/24 Labs round 11:
+    # a kill do GMZ saía, e a do Kason, que voltou, contava duas vezes)
+    assert out((5, 134.5, 139.0, 0), (5, 137.0, 140.0, 0), (0, 140.5, 142.5, 0)) == {1}
     # a tela que continua ao lado: a que nasceu nela até JOIN_S antes é mais uma prova da mesma kill; a mais velha, repetida
     beside = [[0, 0.0, 90.0], [4, 91.0, 140.0], [5, 100.0, 140.0]]
     assert out((4, 99.0, 104.0, 0), (5, 100.0, 104.0, 0), presence=beside) == set()
@@ -571,3 +576,79 @@ def test_the_doubt_does_not_send_him_to_a_stretch_that_was_read_on_a_passing_til
 
     assert "falta 1" in doubt((100.5, 139.5)) and "sem leitura" not in doubt((100.5, 139.5))
     assert "o feed ficou sem leitura de 1:40 a 1:58)" in doubt((118.0, 139.5))
+
+
+# ---------------------------------------------------------------- a tela herdada e o "?" do round que não foi lido
+
+LENT = {"tela": 5, "retangulo": [118, 66, 836, 468], "perfil": 0, "regua_herdada": [0, 540, 112.75, "linhas", 3, 5, 1]}
+
+
+def _passing(*read):
+    """As telas: a principal medida e a de passagem, com a régua herdada e os trechos lidos ``read``."""
+    return [{"tela": 0, "retangulo": [10, 180, 626, 352], "perfil": 0}, {**LENT, "regua_trechos": [list(x) for x in read]}]
+
+
+def _second_round(banner=200.0, **fields):
+    """O round 2 (o 1º acaba aos 13 s), decidido pelo motivo do banner (``cause="kills"``)."""
+    evs = [RoundEvent(t_start=10.0, t_end=13.0, round_no=1, result="W", how="", confidence=1.0),
+           RoundEvent(t_start=banner, t_end=banner + 3, round_no=2, result="W", how="", confidence=1.0, cause="kills")]
+    evs[1].kills = KF.RoundKills(**fields)
+    return evs[1], [MatchMap(1, evs, name="Mapa")]
+
+
+@pytest.mark.parametrize("read, not_read", [
+    ([(100.5, 159.5)], None),                                    # lida o tempo todo: sem nada nosso, o round é 0
+    ([], [(100.0, 160.0)]),                                      # na grade, e nada lido nela
+    ([(100.5, 119.5)], [(119.5, 160.0)]),                        # lida só no começo
+    ([(100.5, 119.5), (130.0, 159.5)], [(119.5, 130.0)]),
+])
+def test_the_round_read_on_a_passing_tile_is_zero_and_not_a_question_mark(read, not_read):
+    """A principal some de 100 a 160 s, e nada nosso aparece no round. Para o "?", vale o que foi lido: a tela de régua herdada
+    só nos trechos dela, e não o tempo todo em que esteve na grade. O trecho da regra "só um nosso vivo" não muda."""
+    ev, maps = _second_round()
+    KF.close_counts(maps, _kills([[0, 0.0, 100.0], [5, 100.5, 159.5], [0, 160.0, 210.0]], BARS, _passing(*read)))
+    assert ev.kills.not_read is (not_read is not None)
+    assert ev.kills.unread == (not_read or [(100.0, 160.0)])
+
+
+@pytest.mark.parametrize("read, not_read", [([(100.5, 259.5)], False), ([], True), ([(100.5, 110.0)], True)])
+def test_almost_no_action_read_counts_the_passing_tile_only_where_it_was_read(read, not_read):
+    """``mark_unread``: com uma kill nossa no fim e a principal fora da grade, a tela de passagem que não foi lida não diz que a
+    ação foi."""
+    line = KF.FeedEvent(290.0, "kill", "Atom", 1, 3, {})
+    ev, maps = _second_round(300.0, kills={"Atom": 1}, events=[line])
+    kills = _kills([[0, 0.0, 100.0], [5, 100.5, 259.5], [0, 285.0, 310.0]], BARS, _passing(*read))
+    KF.mark_unread(maps, {**kills, "linhas": [{"t": 60.0}, {"t": 290.0}]})
+    assert ev.kills.not_read is not_read
+
+
+def test_the_owner_of_a_passing_tile_holds_only_if_it_was_read_all_the_time():
+    """A barra de cima é olhada em toda tela, a live toda; a tela de passagem só tem dono nos trechos em que foi provado."""
+    owners = {0: "Atom", 5: "Kason"}
+    presence = [[0, 0.0, 100.0], [5, 100.5, 139.5], [0, 140.0, 300.0], [5, 300.5, 350.0]]
+    assert KF._owners_live(owners, presence, {}) == owners                     # (medida: nada muda)
+    assert KF._owners_live(owners, presence, {5: [[100.5, 139.5], [300.5, 350.0]]}) == owners
+    assert KF._owners_live(owners, presence, {5: [[100.5, 139.5]]}) == {0: "Atom"}
+    assert KF._owners_live(owners, presence, {5: [[100.5, 139.5], [320.0, 350.0]]}) == {0: "Atom"}
+    assert KF._owners_live(owners, presence, {5: []}) == {0: "Atom"}
+
+
+def test_a_plant_outside_the_proved_stretch_is_not_given_to_the_owner(monkeypatch):
+    """A tela 5 é do Kason de 100 a 140 s (a régua provou); aos 550 s ela está na grade de novo, sem prova, e o quadradinho some
+    nela: o plant fica sem nome."""
+    from tests.test_objective import _plant
+
+    monkeypatch.setattr(KF, "you_owners", lambda lines_: {5: "Kason"})
+    record = _plant(550.0, planter_tile=0)
+    record["telas"]["5"] = record["telas"].pop("0")
+    presence = [[0, 0.0, 700.0], [5, 100.0, 140.0], [5, 500.0, 600.0]]
+
+    def planted(lent):
+        evs = [RoundEvent(t_start=t, t_end=t + 3, round_no=n, result="W", how="", confidence=1.0)
+               for n, t in ((1, 300.0), (2, 600.0))]
+        evs[1].cause, evs[1].side = "objetivo", "ATK"
+        KF.decide([MatchMap(1, evs, name="Bank")], [_line(0, 400.0, "Atom")], [record], presence=presence, lent=lent)
+        return evs[1].kills.objective
+
+    assert planted({}) == planted({5: [[100.0, 140.0], [500.0, 600.0]]}) == ("Kason", "plant")
+    assert planted({5: [[100.0, 140.0]]}) == (None, "plant")
