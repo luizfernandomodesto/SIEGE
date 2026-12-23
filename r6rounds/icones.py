@@ -379,6 +379,7 @@ class IconDeath:
     slots: dict[int, int]                       # tela -> ícone que apagou
     owners: list[str] = field(default_factory=list)   # dono das telas em que o ícone do dono apagou (``sharp``)
     lost: list[str] = field(default_factory=list)     # dono das telas que perderam a barra logo depois
+    times: dict[int, float] = field(default_factory=dict)     # tela -> a hora em que o ícone apagou nela
 
 
 def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = None) -> list[IconDeath]:
@@ -412,7 +413,7 @@ def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = N
             out.append(IconDeath(when, side, got,
                                  [owners.get(k) for k, v in got.items() if side == "nosso" and v == OWNER_SLOT
                                   and v not in dim[k] and sharp(series[k], v, next(g[0] for g in grp if g[1] == k))],
-                                 _lost_bar(series, when, owners)))
+                                 _lost_bar(series, when, owners), {g[1]: g[0] for g in grp}))
     out.sort(key=lambda d: (d.t, d.side))
     return out
 

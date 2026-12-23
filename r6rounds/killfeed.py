@@ -3516,6 +3516,8 @@ class RoundKills:
     # grade: todas as mortes nossas com o nome pelos ícones (as que o feed também deu, ou não): (jogador, hora). Dão os
     # rótulos dos nicks aprendidos (``feedalt.labels_of``)
     icon_seen: list = field(default_factory=list)
+    # a hora de cada morte nossa dos ícones -> a de cada tela em que o ícone apagou (``momentos``)
+    icon_times: dict = field(default_factory=dict)
     # as kills lidas a mais que as 5 possíveis no round, que saíram no fim (``cap_kills``): (jogador, hora ou None)
     over: list = field(default_factory=list)
     # as kills são as do round refeito no jogo recriado (``_from_redone``): a hora do banner dele; None = do próprio round
@@ -3526,6 +3528,9 @@ class RoundKills:
     theirs: list = field(default_factory=list)
     # grade: os trechos do round em que nenhuma tela lida mostrava o feed (``close_counts``): [(início, fim)]
     unread: list = field(default_factory=list)
+    # o que o relógio do round marcava em cada kill, em cada morte e no plant (``momentos.decide``, a última conta da
+    # análise); None = não procurado. Quem mostra é ``momentos.round_fields``: um campo por kill e por morte, sempre
+    moments: list | None = None
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -5858,6 +5863,9 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         own, guessed, found = pre[k]
         if not found:
             continue
+        for d in found:
+            if d.side == "nosso":
+                rk.icon_times.setdefault(d.t, dict(d.times))
         by_order: dict[int, str] = {}
         for d in found:
             if d.side != "nosso":

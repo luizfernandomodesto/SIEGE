@@ -14,6 +14,7 @@ from .banner import LOSS, WIN
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
 from .killfeed import NAMES as KILL_NAMES
+from .momentos import DEATH, KILL, LINK_BEFORE_S, PLANT, Moment, fields as moment_fields, round_fields
 from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import (
     VideoSource, fixed_date, fixed_opponent, format_time, kill_fixes, objective_fixes, opening_fixes, round_fixes,
@@ -269,6 +270,7 @@ class SheetRow(NamedTuple):
     bomb: str = ""
     link: str = ""        # o vídeo no começo do round (inicio_round); "" sem YouTube ou antes da gravação
     picks: tuple = ()     # o personagem de cada jogador ("Mira"; "?" em dúvida, "" não lido); () = nenhum lido
+    moments: tuple = ()   # o relógio do round em cada kill, morte e plant (``momentos.Moment``): a 2ª aba, não uma coluna
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -315,6 +317,14 @@ PICK_COLUMNS = tuple((title, f"pick:{i}", 17) for i, title in enumerate(PICK_TIT
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
                  + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS + BOMB_COLUMNS + LINK_COLUMNS + PICK_COLUMNS)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
+
+# A 2ª aba das planilhas (0.17.53, pedido do analista): o que o relógio do round marcava em cada kill e em cada morte
+# nossa, uma linha por kill e uma por morte (mais a do plant), na ordem do round. A 1ª aba não muda: ele cola por posição.
+FIRST_TAB = "Rounds"
+CLOCK_TAB = "Relógio das kills"
+CLOCK_COLUMNS = (("Data", 12), ("Adversário", 18), ("Mapa", 20), ("Round", 8), ("Lado", 9), ("Resultado", 11),
+                 ("Jogador", 13), ("Evento", 10), ("Relógio", 13), ("Link", 52))
+CLOCK_EVENTS = {KILL: "Kill", DEATH: "Morreu", PLANT: "Plant"}
 
 
 def kill_values(ev: RoundEvent) -> tuple:
@@ -532,6 +542,11 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     kill_checks = {c.map_number: (c.kill_marks, c.op_marks) for c in checks or []}
     obj_checks = {c.map_number: c.obj_marks for c in checks or []}
     links = map_links(maps, source)
+
+    def moments(ev: RoundEvent) -> tuple:
+        return tuple(m._replace(link=(source.link_at(m.t - LINK_BEFORE_S) or "") if source and m.t is not None else "")
+                     for m in round_fields(ev))
+
     rows = []
     for m in in_answer_key_order(list(maps), [keys.get(m.number) for m in maps]):
         results = [ev.result for ev in m.rounds]
@@ -549,9 +564,39 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
                           objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
                           score_check=score_checks.get(m.number, "") if i == last else "",
                           kill_doubt=kill_doubt(ev), bomb="" if ev.before_recording else ev.bomb,
-                          link=links.get((m.number, i + 1), ""), picks=pick_values(ev))
+                          link=links.get((m.number, i + 1), ""), picks=pick_values(ev), moments=moments(ev))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
+
+
+class ClockRow(NamedTuple):
+    """Uma linha da aba "Relógio das kills", na ordem de ``CLOCK_COLUMNS``."""
+
+    date: str | None
+    opponent: str
+    map: str
+    round: int
+    side: str
+    result: str
+    who: str
+    event: str
+    clock: str
+    link: str
+
+
+def clock_rows(rows: list[SheetRow]) -> list[ClockRow]:
+    """As linhas da aba "Relógio das kills": em cada round com os kills lidos, um campo por kill da coluna Kills e um por
+    TRUE da Died (``momentos.fields``), também na planilha feita antes de a aba existir (aí todos "?"). O link é o do momento,
+    uns segundos antes; sem a hora dele, o do começo do round."""
+    out = []
+    for row in rows:
+        if not row.kills:
+            continue
+        kills = {who: row.kills[2 * i] for i, who in enumerate(KILL_NAMES) if isinstance(row.kills[2 * i], int)}
+        died = [who for i, who in enumerate(KILL_NAMES) if str(row.kills[2 * i + 1]).upper() == "TRUE"]
+        out += [ClockRow(row.date, row.opponent, row.map, row.round, row.side, row.result, m.who, CLOCK_EVENTS[m.kind],
+                         m.clock, m.link or row.link) for m in moment_fields(kills, died, row.moments)]
+    return out
 
 
 def ordered(row: SheetRow, columns=SHEET_COLUMNS) -> list:
@@ -610,7 +655,8 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
 
     from .answers import _plain, read_tables, title_team
 
-    table = read_tables(sheet)[0]
+    tables = read_tables(sheet)
+    table = tables[0]
     if not table:
         return []
     ban_titles = {_plain(t): f"ban:{i}" for i, t in enumerate(BAN_TITLES)}
@@ -665,7 +711,37 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             score_check=values["score_check"], kill_doubt=values["kill_doubt"],
                             bomb=values["bomb"], link=values["link"],
                             picks=tuple(picks) if any(picks) else ()))
-    return with_scores(out)
+    return with_scores(_with_moments(out, tables[1:]))
+
+
+def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
+    """As linhas de uma planilha de vídeo com os momentos da aba "Relógio das kills" dela (sem a aba, ficam como estão)."""
+    from .answers import _plain
+
+    header = [_plain(title) for title, _ in CLOCK_COLUMNS]
+    table = next((t for t in tables if t and [_plain(c) for c in t[0][:len(header)]] == header), None)
+    if table is None:
+        return rows
+    kinds = {name: kind for kind, name in CLOCK_EVENTS.items()}
+    blocks: dict[tuple, list] = {}      # (mapa, round) -> os momentos de cada vez que ele aparece (o mapa jogado duas vezes)
+    last = None
+    for raw in table[1:]:
+        cells = [c.strip() for c in raw] + [""] * (len(header) - len(raw))
+        row = ClockRow(*cells[:len(header)])
+        if row.event not in kinds:
+            continue
+        key = (row.map, row.round)
+        if key != last:
+            blocks.setdefault(key, []).append([])
+            last = key
+        at = re.search(r"[?&]t=(\d+)s", row.link)
+        blocks[key][-1].append(Moment(row.who, kinds[row.event], row.clock,
+                                      int(at.group(1)) + LINK_BEFORE_S if at else None, row.link))
+    out = []
+    for row in rows:
+        found = blocks.get((row.map, str(row.round))) if row.kills else None
+        out.append(row._replace(moments=tuple(found.pop(0))) if found else row)
+    return out
 
 
 def with_round_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
@@ -938,33 +1014,86 @@ def _cell_formats(border: int) -> str:
     return "".join(out)
 
 
-def _write_xlsx(data: list[SheetRow], path: Path) -> None:
-    """Uma linha por round, colunas em SHEET_COLUMNS (data como data do Excel; ACERTOU verde, ERROU vermelho)."""
-    import datetime
-    import zipfile
+def _cell(ref: str, value, style: int = 0) -> str:
     from xml.sax.saxutils import escape
 
-    def cell(ref: str, value, style: int = 0) -> str:
-        if value is None or value == "":
-            return ""
-        s = f' s="{style}"' if style else ""
-        if isinstance(value, int):
-            return f'<c r="{ref}"{s}><v>{value}</v></c>'
-        return f'<c r="{ref}" t="inlineStr"{s}><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
+    if value is None or value == "":
+        return ""
+    s = f' s="{style}"' if style else ""
+    if isinstance(value, int):
+        return f'<c r="{ref}"{s}><v>{value}</v></c>'
+    return f'<c r="{ref}" t="inlineStr"{s}><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
 
-    def date_cell(ref: str, iso: str | None, edge: int = 0) -> str:
-        if not iso:
-            return ""
-        # data de verdade no Excel (dá para ordenar/filtrar): dias desde 30/12/1899
-        serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
-        return cell(ref, serial, 2 + edge)
 
+def _date_cell(ref: str, iso: str | None, edge: int = 0) -> str:
+    import datetime
+
+    if not iso:
+        return ""
+    # data de verdade no Excel (dá para ordenar/filtrar): dias desde 30/12/1899
+    serial = (datetime.date.fromisoformat(iso) - datetime.date(1899, 12, 30)).days
+    return _cell(ref, serial, 2 + edge)
+
+
+_XML_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def _sheet_xml(rows: list[str], widths: list[int], after: str = "") -> str:
+    """Uma aba: as linhas (já em XML) com a de cima fixa e a largura de cada coluna; ``after``: o que vem depois das linhas."""
+    cols = "".join(f'<col min="{n}" max="{n}" width="{w}" customWidth="1"/>' for n, w in enumerate(widths, start=1))
+    return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="{_XML_MAIN}">'
+            '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+            'state="frozen"/></sheetView></sheetViews>'
+            f'<cols>{cols}</cols><sheetData>{"".join(rows)}</sheetData>{after}</worksheet>')
+
+
+def _write_xlsx(data: list[SheetRow], path: Path) -> None:
+    """A planilha de resultados: a aba dos rounds e, com algum round de kills lidos, a "Relógio das kills"."""
+    tabs = [(FIRST_TAB, _rounds_tab(data), None)]
+    clock = clock_rows(data)
+    if clock:
+        tabs.append(_clock_tab(clock))
+    _save_xlsx(tabs, path)
+
+
+def write_clock_sheet(rows: list[SheetRow], path: Path) -> None:
+    """Uma planilha só com a aba "Relógio das kills" das linhas (as de um vídeo ou as de um conjunto, ``combined_rows``)."""
+    _save_xlsx([_clock_tab(clock_rows(rows))], path)
+
+
+def _clock_tab(rows: list[ClockRow]) -> tuple[str, str, str]:
+    """(nome, conteúdo, a área do filtro) da aba "Relógio das kills": o "?" em laranja, borda grossa entre os mapas."""
+    from .momentos import DOUBT
+
+    letters = [_column_letter(n) for n in range(len(CLOCK_COLUMNS))]
+    out = [f'<row r="1">{"".join(_cell(c + "1", title, 1) for c, (title, _) in zip(letters, CLOCK_COLUMNS))}</row>']
+    for i, row in enumerate(rows, start=2):
+        after = rows[i - 1] if i - 1 < len(rows) else None
+        last = after is None or after.round < row.round or after[:3] != row[:3]
+        edge = BORDERED if last else 0
+        cells = []
+        for c, field, value in zip(letters, ClockRow._fields, row):
+            ref = f"{c}{i}"
+            if field == "date":
+                text = _date_cell(ref, value, edge)
+            elif field in ("clock", "who") and value == DOUBT:
+                text = _cell(ref, value, 8 + edge)
+            else:
+                text = _cell(ref, value, (5 if field == "clock" else 0) + edge)
+            cells.append(text or (f'<c r="{ref}" s="{edge}"/>' if edge else ""))
+        out.append(f'<row r="{i}">{"".join(cells)}</row>')
+    area = f"A1:{letters[-1]}{len(rows) + 1}"
+    return CLOCK_TAB, _sheet_xml(out, [w for _, w in CLOCK_COLUMNS], f'<autoFilter ref="{area}"/>'), area
+
+
+def _rounds_tab(data: list[SheetRow]) -> str:
+    """A aba dos rounds: uma linha por round, colunas em SHEET_COLUMNS (data como data do Excel; ACERTOU verde, ERROU vermelho)."""
     from .answers import WARN, ban_wrong_columns, kill_wrong_columns, objective_wrong_columns
 
     mark_style = {"ACERTOU": 3, "ERROU": 4, WARN: 7}
     letters = [_column_letter(n) for n in range(len(SHEET_COLUMNS))]
     ends = map_ends(data)
-    rows = [f'<row r="1">{"".join(cell(c + "1", title, 1) for c, (title, _, _) in zip(letters, SHEET_COLUMNS))}</row>']
+    rows = [f'<row r="1">{"".join(_cell(c + "1", title, 1) for c, (title, _, _) in zip(letters, SHEET_COLUMNS))}</row>']
     for i, row in enumerate(data, start=2):
         # última linha da partida: borda grossa embaixo, na linha inteira (estilos + BORDERED)
         edge = BORDERED if i - 2 in ends else 0
@@ -977,39 +1106,48 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             value = _value(row, field)
             ref = f"{c}{i}"
             if field == "date":
-                text = date_cell(ref, value, edge)
+                text = _date_cell(ref, value, edge)
             elif field in ("mark", "score_check", "ban_check", "kill_check", "op_check", "obj_check"):
-                text = cell(ref, value, mark_style.get(str(value).split(":")[0], 0) + edge)
+                text = _cell(ref, value, mark_style.get(str(value).split(":")[0], 0) + edge)
             elif field.startswith("ban:"):
-                text = cell(ref, value, (6 if int(field[4:]) in wrong else 5) + edge)
+                text = _cell(ref, value, (6 if int(field[4:]) in wrong else 5) + edge)
             elif field.startswith("kill:"):
-                text = cell(ref, value, (6 if KILL_TITLES[int(field[5:])] in kills_wrong else 5) + edge)
+                text = _cell(ref, value, (6 if KILL_TITLES[int(field[5:])] in kills_wrong else 5) + edge)
             elif field.startswith("obj:"):
                 # errado: a coluna de quem o gabarito diz outra coisa; ou o "?" que o gabarito não tem
                 bad = OBJ_TITLES[int(field[4:])] in objs_wrong or (value == "?" and "?" in objs_wrong)
                 # para conferir (amarelo): o plant ou a desativação que o gabarito não tem no round
                 warn = OBJ_TITLES[int(field[4:])] in objs_warn or (value == "?" and "?" in objs_warn)
-                text = cell(ref, value, (6 if bad else 8 if warn else 5) + edge)
+                text = _cell(ref, value, (6 if bad else 8 if warn else 5) + edge)
             elif field in ("op_name", "op_kind"):
-                text = cell(ref, value, (6 if row.op_check == "ERROU" else 5) + edge)
+                text = _cell(ref, value, (6 if row.op_check == "ERROU" else 5) + edge)
             elif field == "kill_doubt":
-                text = cell(ref, value, 4 + edge)       # o aviso em vermelho, como o ERROU
+                text = _cell(ref, value, 4 + edge)       # o aviso em vermelho, como o ERROU
             elif field == "score":
                 # (placar que não bate com o do gabarito: vermelho, como o ban errado)
-                text = cell(ref, value, (6 if row.score_check.split(":")[0] == "ERROU" else 5) + edge)
+                text = _cell(ref, value, (6 if row.score_check.split(":")[0] == "ERROU" else 5) + edge)
             else:
-                text = cell(ref, value, edge)
+                text = _cell(ref, value, edge)
             cells.append(text or (f'<c r="{ref}" s="{edge}"/>' if edge else ""))
         rows.append(f'<row r="{i}">{"".join(cells)}</row>')
-    widths = "".join(f'<col min="{n}" max="{n}" width="{w}" customWidth="1"/>'
-                     for n, (_, _, w) in enumerate(SHEET_COLUMNS, start=1))
-    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    return _sheet_xml(rows, [w for _, _, w in SHEET_COLUMNS])
+
+
+def _save_xlsx(tabs: list[tuple[str, str, str | None]], path: Path) -> None:
+    """Grava o .xlsx com as abas (nome, conteúdo da aba, área do filtro ou None), sem biblioteca extra."""
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    main = _XML_MAIN
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
-    sheet = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="{main}">'
-             '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
-             'state="frozen"/></sheetView></sheetViews>'
-             f'<cols>{widths}</cols><sheetData>{"".join(rows)}</sheetData></worksheet>')
+    sheets = "".join(f'<sheet name="{escape(name)}" sheetId="{n}" r:id="rId{n}"/>'
+                     for n, (name, _, _) in enumerate(tabs, start=1))
+    # (o filtro da linha de cima precisa também do nome escondido dele, como o Excel grava)
+    area = lambda name, ref: "'" + name + "'!" + re.sub(r"([A-Z]+)(\d+)", r"$\1$\2", ref)
+    filters = "".join(f'<definedName name="_xlnm._FilterDatabase" localSheetId="{n}" hidden="1">{escape(area(name, ref))}'
+                      '</definedName>' for n, (name, _, ref) in enumerate(tabs) if ref)
+    last = len(tabs)
     files = {
         "[Content_Types].xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -1018,8 +1156,9 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             '<Default Extension="xml" ContentType="application/xml"/>'
             '<Override PartName="/xl/workbook.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            '<Override PartName="/xl/worksheets/sheet1.xml" '
-            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            + "".join(f'<Override PartName="/xl/worksheets/sheet{n}.xml" '
+                      'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                      for n in range(1, last + 1)) +
             '<Override PartName="/xl/styles.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             '</Types>'),
@@ -1028,11 +1167,12 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             f'<Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
         "xl/workbook.xml": (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="{main}" xmlns:r="{rel}">'
-            '<sheets><sheet name="Rounds" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+            f'<sheets>{sheets}</sheets>{f"<definedNames>{filters}</definedNames>" if filters else ""}</workbook>'),
         "xl/_rels/workbook.xml.rels": (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="{pkg}">'
-            f'<Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/>'
-            f'<Relationship Id="rId2" Type="{rel}/styles" Target="styles.xml"/></Relationships>'),
+            + "".join(f'<Relationship Id="rId{n}" Type="{rel}/worksheet" Target="worksheets/sheet{n}.xml"/>'
+                      for n in range(1, last + 1)) +
+            f'<Relationship Id="rId{last + 1}" Type="{rel}/styles" Target="styles.xml"/></Relationships>'),
         "xl/styles.xml": (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="{main}">'
             '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts>'
@@ -1050,7 +1190,7 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             f'<cellXfs count="{2 * BORDERED}">{_cell_formats(0)}{_cell_formats(1)}</cellXfs>'
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             '</styleSheet>'),
-        "xl/worksheets/sheet1.xml": sheet,
+        **{f"xl/worksheets/sheet{n}.xml": content for n, (_, content, _) in enumerate(tabs, start=1)},
     }
     tmp = path.with_suffix(".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -1116,6 +1256,28 @@ def cause_lines(match: MatchMap) -> list[str]:
                + (f"  [{fixed_note(ev.result, ev.fixed_from)}]" if ev.fixed_from else "") for ev in match.rounds])
 
 
+def clock_lines(match: MatchMap) -> list[str]:
+    """O bloco "Relógio das kills" do mapa no resultado.txt: em cada round, uma linha por kill, por morte e pelo plant, no
+    formato do analista ("Spiritz kill 2:20")."""
+    lines = ["Relógio das kills (o que o relógio do round marcava; \"plant +0:12\" = 12 s depois do plant; ? = não deu para saber):"]
+    for ev in match.rounds:
+        found = round_fields(ev)
+        if found:
+            lines.append(f"  round {ev.round_no}:")
+            lines.extend(f"    {m.text()}" for m in found)
+    return lines if len(lines) > 1 else []
+
+
+def _clock_html(source: VideoSource, ev: RoundEvent) -> str:
+    """A célula "Relógio das kills" do round no relatório: uma linha por momento, com o link do vídeo uns segundos antes."""
+    out = []
+    for m in round_fields(ev):
+        link = source.link_at(m.t - LINK_BEFORE_S) if m.t is not None else None
+        text = html.escape(m.text())
+        out.append(f"<a href='{html.escape(link)}'>{text}</a>" if link else text)
+    return "<br>".join(out)
+
+
 def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
     lines = [f"Vídeo: {source.title}"]
     if not maps:
@@ -1139,6 +1301,7 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
             from .tabkd import map_lines
 
             lines.extend(map_lines(match))
+            lines.extend(clock_lines(match))
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
     doubtful += [(m, ev) for m in maps for ev in m.discarded]
     if doubtful:
@@ -1291,6 +1454,7 @@ img.lobby { height:120px; border-radius:4px; display:block; margin-bottom:8px; }
 .ok { color:var(--w); font-weight:600; }
 .review td { background:color-mix(in srgb, var(--u) 12%, transparent); }
 a { color:inherit; }
+td.clock { white-space:nowrap; font-size:12px; font-variant-numeric:tabular-nums; }
 .wrap { overflow-x:auto; }
 """
 
@@ -1331,10 +1495,13 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
         ) + "</div>")
         if match.bans is not None:
             parts.append(_bans_html(match.bans))
+        clock = any(round_fields(ev) for ev in match.rounds)
         parts.append("<div class='wrap'><table><tr><th>Round</th><th>Resultado</th><th>Placar depois</th>"
                      "<th>Momento</th><th>Banner</th><th>Telas</th><th>Como</th>"
                      "<th title='Como o round acabou e o nosso lado, pelo ícone da linha do tempo do placar (TAB)'>"
-                     "Causa</th><th>Observações</th></tr>")
+                     "Causa</th>"
+                     + ("<th title='O que o relógio do round marcava em cada kill e em cada morte nossa'>Relógio das kills"
+                        "</th>" if clock else "") + "<th>Observações</th></tr>")
         for ev in match.rounds:
             if ev.placeholder:
                 when = "&mdash;"
@@ -1354,6 +1521,7 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
                 f"{' <span class=muted>' + NOT_IN_VOD + '</span>' if ev.before_recording else ''}</td>"
                 f"<td>{score}</td><td>{when}</td><td>{img_tag}</td><td>{esc(tiles_text(ev))}</td>"
                 f"<td>{esc(ev.how)}</td><td>{esc(cause_text(ev)) if ev.cause or ev.side else ''}</td>"
+                f"{f'<td class=clock>{_clock_html(source, ev)}</td>' if clock else ''}"
                 f"<td>{esc('; '.join(ev.notes))}</td></tr>"
             )
         parts.append("</table></div>")

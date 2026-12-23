@@ -870,6 +870,14 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             stats.kills_note = silent_text(silent)
             data["aviso"] = stats.kills_note
             log(f"Kill feed: aviso: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")
+    # o que o relógio do round marcava em cada kill e em cada morte nossa, por último: só olha o que já foi decidido
+    from . import momentos
+
+    try:
+        momentos.decide(maps, data)
+        log(f"  Relógio das kills: {momentos.summary(maps)}")
+    except Exception as exc:      # noqa: BLE001 (é só mais um campo: o que já foi lido vale, e ele sai "?")
+        log(f"  Relógio das kills: parou no meio ({type(exc).__name__}: {exc})")
     if stats.readings is not None:
         stats.readings["kills"] = data
         if crops is not None:
