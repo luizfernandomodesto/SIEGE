@@ -19,6 +19,7 @@ Medido nas lives de treino (os números de cada constante estão do lado dela).
 
 from __future__ import annotations
 
+import copy
 import csv
 import math
 import re
@@ -117,12 +118,26 @@ def _next_seen(match, n: int, after: float) -> tuple[float | None, int]:
     return None, 0
 
 
+def _played_again(match):
+    """O mapa com o round refeito no remake no lugar do original, quando as kills do round são as dele
+    (``killfeed._from_redone``): do original nada conta, e o link é o do começo do refeito."""
+    from .killfeed import _redone_rounds
+
+    again = {i: match.discarded[k] for _, i, k in _redone_rounds([match])
+             if getattr(match.rounds[i].kills, "redone", None) == match.discarded[k].t_start}
+    if again:
+        match = copy.copy(match)
+        match.rounds = [again.get(i, ev) for i, ev in enumerate(match.rounds)]
+    return match
+
+
 def round_starts(match, prev_end: float) -> dict[int, float]:
     """Posição do round no mapa (1 a n) -> segundo do vídeo em que ele começa.
 
     ``prev_end``: o fim do mapa anterior (0 no primeiro do vídeo). Round jogado antes de a gravação
     começar fica de fora. Num jogo recriado (remake), vale o começo do round que contou, depois do
-    lobby, e não o que foi abandonado."""
+    lobby, e não o que foi abandonado (``_played_again``)."""
+    match = _played_again(match)
     starts: dict[int, float] = {}
     end = prev_end              # o fim do último round visto antes deste
     previous = None             # o que veio antes: None (nada neste mapa), "antes da gravação", "banner", "sem banner"

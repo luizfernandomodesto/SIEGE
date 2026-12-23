@@ -178,6 +178,33 @@ def test_remake_that_restarted_from_round_1_is_like_a_new_game():
     assert round_starts(_match([300.0, 520.0, 900.0], **more), 0.0)[3] == 650.0
 
 
+@pytest.mark.parametrize("more, start", [
+    ({"screens": [(4, 1333.0)]}, 1100.0 - BEFORE_SCREEN_S),                                 # a tela de abertura do refeito
+    ({"reveals": [(1105.0, "MIR", "ACE"), (1127.0, "KAI", "THE")]}, 1105.0 - REVEAL_NEW_GAME_S),    # ... ou a fase de ban
+    ({}, 1050.0),                                                                           # ... ou, sem elas, o lobby
+])
+def test_the_round_with_the_kills_of_the_one_played_again_has_its_link_too(more, start):
+    """O round 3 acabou na saída dos adversários e foi jogado de novo no jogo recriado, com o mesmo resultado
+    (``killfeed._from_redone``): "se o round foi refeito, nada dele conta", e o link é o do refeito, depois do lobby. Os
+    outros rounds ficam como estavam. Sem as kills do refeito (o original teve duelo), o link é o do original."""
+    from r6rounds.killfeed import RoundKills
+
+    match = _match([300.0, 520.0, 562.0, 1600.0], lobbies=[600.0, 1050.0], remake=True, **more)
+    match.scores += [ScoreObs(t, 2, 0, kind="intro") for t in (533.0, *((1100.0, 1101.0) if "screens" in more else ()))]
+    match.intro_times[3] = 533.0
+    again = _round(1, 1320.0)
+    again.redone, match.discarded = 3, [again]
+    before = round_starts(match, 0.0)
+    assert before[3] == 533.0 - BEFORE_SCREEN_S
+    match.rounds[2].kills = RoundKills()
+    assert round_starts(match, 0.0) == before
+    match.rounds[2].kills = RoundKills(redone=1320.0)
+    after = round_starts(match, 0.0)
+    assert after[3] == start and [after[n] for n in (1, 2)] == [before[n] for n in (1, 2)]
+    assert after[4] == (1333.0 - BEFORE_SCREEN_S if "screens" in more else 1322.0 + AFTER_BANNER_S)
+    assert match.rounds[2].t_start == 562.0 and match.discarded == [again]                 # o mapa não muda
+
+
 def test_links_of_each_map_even_when_the_map_repeats():
     maps = [_match([300.0, 520.0], number=1, name="Villa"),
             _match([1400.0, 1700.0], number=2, name="Bank"),

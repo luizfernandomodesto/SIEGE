@@ -202,7 +202,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    que mostram as duas (a que nasceu antes, ou a de cima no mesmo quadro). Quando
    duas linhas entram juntas numa tela e a de cima (a mais velha) só foi lida nela,
    com nota a partir de 0,68, ela também entra nessa ordem; se for ela o primeiro
-   duelo, a kill ou a morte dela conta.
+   duelo, a kill ou a morte dela conta. A linha que ficou só 1 s na tela não é o primeiro
+   duelo do round que tem outra, a não ser que ela apareça no mesmo quadro em 3 telas ou
+   mais (desde a 0.17.53): aí é uma linha de verdade, e não a leitura errada de uma tela.
    Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. A mesma
    nota como vítima e como quem matou, em 2 leituras ou mais da linha, é a mesma
    janela, no lugar de quem matou: aí vale quem matou. **Fogo amigo nosso
@@ -521,7 +523,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    telas, com o ícone do dono apagado (ou, sem dono conhecido, a única tela que perdeu a
    barra), conta mesmo sem a linha no feed; e quando a 1ª morte pelos ícones vem pelo
    menos meio segundo antes da 1ª linha do feed, do outro lado, ela dá o 1º duelo (OPD
-   de quem morreu; OPK de quem tem a kill no feed a até 3 s). 3 ou mais mortes no mesmo
+   de quem morreu; OPK de quem tem a kill no feed a até 3 s). O OPD não é de quem o feed só
+   mostra morrendo mais de 3 s depois (em 2 telas ou mais): ninguém morre duas vezes, e quem
+   apagou ali foi outro, ou ele só foi derrubado (desde a 0.17.53). 3 ou mais mortes no mesmo
    meio segundo são a grade trocando de telas e não valem. O ícone do dono só dá o nome
    se caiu de uma vez (os 3 s depois até 85% dos 3 s antes): o que vai apagando devagar
    não é morte. Com 4 das 5 telas com dono conhecido, a 5ª é do nosso que sobra (esse
@@ -1009,7 +1013,11 @@ depois do round 6 em que o jogo novo volta direto no round seguinte aos já
 jogados da 2ª metade (ex.: 9 rounds jogados, jogo novo voltando no "ROUND 4").
 Se o jogo novo recomeça do round 1, é remake da 2ª metade só se o placar dele
 bater com os rounds já jogados dela. Os rounds refeitos não contam de novo: vale
-o resultado original, e eles ficam em "Descartados".
+o resultado original, e eles ficam em "Descartados". A exceção é o último round de
+antes do remake que acabou sem duelo, porque o outro time saiu do jogo: dele nada
+conta, e as kills, as mortes, o primeiro duelo, o Objetivo, a bomb, os personagens
+e o link são os do refeito. Desde a 0.17.53, vale também quando eles saem ainda na
+escolha de operador, antes de a ação poder começar.
 
 **Placar recriado errado.** Num remake, quem recria a partida pode errar o
 placar (ex.: 1-2 em vez de 2-1). Nesses casos sempre valem os rounds analisados

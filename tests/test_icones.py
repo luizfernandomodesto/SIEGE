@@ -224,6 +224,27 @@ def test_the_icons_give_the_first_duel_when_the_feed_line_came_late():
     assert rk.icon_opening is None and rk.opening == ("Kason", "OPD")
 
 
+@pytest.mark.parametrize("dies, tiles, opening", [
+    (None, 0, ("Gomez", "OPD")),            # a linha da morte dele não foi lida: vale o ícone
+    (193.0, 3, ("Gomez", "OPD")),           # a até ICON_NEAR_S do ícone: é a mesma morte
+    (193.5, 3, ("Atom", "OPK")),            # mais tarde: o ícone de 190 não é a morte dele
+    (260.0, 2, ("Atom", "OPK")),
+    (260.0, 1, ("Gomez", "OPD")),           # numa tela só: pode ser a de outro com o nome trocado
+])
+def test_who_dies_later_in_the_feed_did_not_die_at_the_icon(dies, tiles, opening):
+    """O ícone do dono (o GMZ) apaga em 190, antes da 1ª linha do feed (a kill do Atom), e o feed só mostra a morte dele
+    mais tarde: ninguém morre duas vezes no round, e fica o primeiro duelo do feed (WC 5/22 Nighthaven Labs round 2: o
+    ícone do Atom apaga 55 s antes de ele morrer). A linha dele nunca some da conta das mortes."""
+    feed = [_feed(k, 191.0, killer="Atom") for k in range(3)]
+    if dies is not None:
+        feed += [_feed(k, dies, victim="GMZ") for k in range(tiles)]
+    for icons in (_icon_rows([(190.0, {0: 1, 1: 3, 2: 2, 3: 4, 4: 2})]),                       # o ícone do dono dela
+                  _icon_rows([(190.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2})], lost=(3, 190.5))):     # ... ou a barra perdida
+        rk = _icon_round(feed, {"quadros": icons}, owners={3: "GMZ"})
+        assert rk.opening == opening and "GMZ" in rk.died
+        assert (rk.icon_opening is None) == (opening[1] == "OPK")
+
+
 def test_the_icons_do_not_turn_around_the_order_of_the_feed():
     """(0.17.48) A kill que daria o nome do OPK entra no feed embaixo da morte do Kason (depois dela): a morte deles que
     os ícones viram antes não é essa, e o primeiro duelo fica o do feed (FaZe 5/3 Bank round 9)."""

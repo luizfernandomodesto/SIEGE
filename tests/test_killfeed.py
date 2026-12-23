@@ -618,6 +618,23 @@ def test_a_one_second_flash_on_the_grid_is_not_the_opening():
     assert KF.RoundKills({}, set(), KF.events(flash + real, owners={})).opening == ("Spiritz", "OPK")
 
 
+@pytest.mark.parametrize("births, opening", [
+    ((100.0, 100.0, 100.0), ("Spiritz", "OPK")),                      # 3 telas no mesmo quadro: linha de verdade
+    ((100.0, 100.0, 100.0, 101.0), ("Spiritz", "OPK")),
+    ((100.0, 100.0), ("Hotancold", "OPK")),
+    ((100.0, 100.5, 101.0), ("Hotancold", "OPK")),                    # 3 telas, cada uma na sua hora: não prova nada
+])
+def test_a_one_second_flash_on_three_tiles_at_once_is_the_opening(births, opening):
+    """A linha de verdade vista só 1 s (no começo ou no fim da vida dela) nasce no mesmo quadro nas telas todas, com o
+    mesmo nome: a leitura falsa de uma tela não se repete assim. Ela abre o round, e continua contando como kill."""
+    flash = [_line(tile, t, killer="Spiritz", n=KF.MIN_OBS) for tile, t in enumerate(births, start=1)]
+    real = [_line(t, 140.0, killer="Hotancold", n=11) for t in (1, 2, 3)]
+    match = MatchMap(1, [_round(1, 300.0)], name="Bank")
+    KF.decide([match], flash + real)
+    rk = match.rounds[0].kills
+    assert rk.opening == opening and rk.kills == {"Spiritz": 1, "Hotancold": 1}
+
+
 def test_the_crop_follows_a_tile_that_moved_but_not_a_jittering_box():
     """SSG 6/16 parte 1: depois do round 1 a grade subiu 24 px (de y 204 para 180). Com o
     recorte preso na primeira caixa, o feed saía do lugar calibrado: 97% dos nomes lidos no

@@ -486,6 +486,19 @@ def test_the_round_played_again_only_counts_when_its_feed_was_read(presence, tak
     assert (rk.opening, rk.redone) == ((("Atom", "OPK"), 760.0) if taken else (None, None))
 
 
+@pytest.mark.parametrize("length, taken", [(42.0, True), (74.0, True), (80.0, False)])
+def test_the_round_that_ended_before_the_action_has_nothing_to_read(length, taken):
+    """O outro time saiu do jogo ainda na escolha de operador: o round acabou antes de a ação poder começar (``QUIET_S``
+    depois do banner anterior), e ninguém matou nem morreu nele. Não há ação para ler, e vale o refeito, mesmo sem nenhuma
+    linha do feed no original. Com a ação já podendo ter começado, sem linhas não dá para saber."""
+    match = _redone(_redone_lines(()), action=length - KF.QUIET_S + 3.0)       # (o banner anterior dura 3 s)
+    (lo,), t = [lo for ev, lo, _ in KF.round_windows([match]) if ev is match.rounds[1]], match.rounds[1].t_start
+    assert t - lo == length
+    rk = match.rounds[1].kills
+    assert (rk.opening, rk.kills, rk.died, rk.redone) == ((("Atom", "OPK"), {"Atom": 1}, {"GMZ"}, 760.0) if taken
+                                                          else (None, {}, set(), None))
+
+
 def test_what_the_feed_says_of_the_original_round_is_not_of_the_round_played_again(monkeypatch):
     """A morte deles sem kill nossa e o adversário que saiu no round original não entram na conta do refeito; os do refeito
     entram, com a hora dele."""
