@@ -1846,6 +1846,32 @@ def test_a_reading_without_result_is_not_the_end_of_the_round(n, after, round_no
             == [(ev.round_no, lo, hi) for ev, lo, hi in reading_windows([clean])])
 
 
+@pytest.mark.parametrize("before", [1.0, 4.0])
+def test_the_score_read_with_the_banner_does_not_hold_the_loose_reading(before):
+    """OL 9/1 Chalet round 7: o placar já com o round contado foi lido 1 s antes do banner dele (o banner foi lido
+    atrasado). Não prova que o round acabou na leitura solta de 2 minutos antes."""
+    score = ScoreObs(VILLA_ENDS[6] - before, 4, 3, "Villa")
+    match, = _villa(_loose(VILLA_ENDS[5] + 120, 7, "ROUND7"), scores=[score])
+    assert match.letters == "WWLLWLWLWWLL" and _ends(match) == VILLA_ENDS
+
+
+def test_two_loose_readings_of_the_same_round():
+    """A abertura "ROUND 3" e, depois dela, um texto sem número: nenhuma das duas é um round."""
+    loose = _loose(VILLA_ENDS[1] + 110, 3, "ROUND3") + _loose(VILLA_ENDS[1] + 160, None, "1FfinngRoomo", conf=0.3)
+    match, = _villa(loose)
+    assert match.letters == "WWLLWLWLWWLL" and _ends(match) == VILLA_ENDS
+
+
+def test_a_loose_reading_without_number_before_the_first_round_of_the_next_map():
+    """O mapa anterior parou no round 8, veio o lobby, e a abertura do mapa novo foi lida sem o número: ela não é o
+    round 9 do mapa anterior (os dois mapas viravam um só)."""
+    first, second = "WLWLWLWW", "LWWLLWWLWWWW"
+    t = _end(100.0, first) + 700.0
+    dets = _grid_map(first, 100.0) + _grid_map(second, t, tiles=(4, 5, 6)) + _loose(t - 120.0, None, "RUUND", tiles=(5,))
+    maps = build_rounds(dets, max_rounds=12, lobbies=[t - 400.0])
+    assert letters(maps) == [first, second] and maps[1].rounds[0].t_start == t
+
+
 def test_the_opening_of_a_second_map_is_not_the_end_of_its_first_round():
     first, second = "WLWLWLWLWLWW", "LWWL"
     dets = _grid_map(first, 100.0)
@@ -1913,18 +1939,23 @@ def test_the_abandoned_round_before_a_remake_is_still_a_remake():
     assert gone.t_start == t_fake and "REMAKE" in match.rounds[3].notes[0]
 
 
+def _event(t, n, result=None, conf=None, tiles=(0,)):
+    """Um evento só: leitura sem resultado (``result`` None) ou banner lido pelo texto."""
+    if result is None:
+        return group_detections(_loose(t, n, "ROUND", tiles=tiles))[0]
+    dets = [Detection(t, Reading(n, result, conf or 0.85, f"ROUND {n}", how="texto"), tile=tile) for tile in tiles]
+    return group_detections(dets)[0]
+
+
+def _left(*events, **kw):
+    from r6rounds.rounds import drop_unread_ends
+
+    out = drop_unread_ends(list(events), lobbies=kw.pop("lobbies", []), **kw)
+    return [(e.t_start, e.round_no) for e in out]
+
+
 def test_only_the_reading_of_the_same_round_goes_away():
-    from r6rounds.rounds import RoundEvent, drop_unread_ends
-
-    def ev(t, n, result=None):
-        dets = _loose(t, n, "ROUND") if result is None else _banner(t, n, result)
-        return group_detections(dets)[0]
-
-    def left(*events, **kw):
-        out = drop_unread_ends(list(events), lobbies=kw.pop("lobbies", []), **kw)
-        assert all(isinstance(e, RoundEvent) for e in out)
-        return [(e.t_start, e.round_no) for e in out]
-
+    ev, left = _event, _left
     assert left(ev(100, 2, WIN), ev(200, None), ev(400, 3, LOSS)) == [(100, 2), (400, 3)]
     # o round 3 sem número, e o 4 depois: os dois são rounds
     assert left(ev(100, 2, WIN), ev(200, None), ev(400, 4, LOSS)) == [(100, 2), (200, None), (400, 4)]
@@ -1933,6 +1964,48 @@ def test_only_the_reading_of_the_same_round_goes_away():
     assert left(ev(200, 3), ev(300, 7, WIN), ev(400, 3, LOSS)) == [(200, 3), (300, 7), (400, 3)]
     assert left(ev(200, 3), ev(400, 3, LOSS), lobbies=[300.0]) == [(200, 3), (400, 3)]
     assert left(ev(200, 3), ev(400, 3, LOSS), lobbies=None) == [(200, 3), (400, 3)]
-    # depois do round 12 vem o round 1 de outro mapa; duas leituras soltas do mesmo round saem as duas
+    # depois do round 12 vem o round 1 de outro mapa; duas leituras soltas do mesmo round saem as duas, com número ou não
     assert left(ev(100, 12, WIN), ev(200, None), ev(400, 1, LOSS)) == [(100, 12), (400, 1)]
     assert left(ev(200, 1), ev(300, 1), ev(400, 1, LOSS)) == [(400, 1)]
+    assert left(ev(100, 2, WIN), ev(200, 3), ev(300, None), ev(400, 3, LOSS)) == [(100, 2), (400, 3)]
+    assert left(ev(100, 2, WIN), ev(200, None), ev(300, 3), ev(400, 3, LOSS)) == [(100, 2), (400, 3)]
+    # o fim ilegível do round 3 ("ROUND 3" sem WON/LOST) fica, e o texto sem número do round 4 sai
+    assert left(ev(100, 2, WIN), ev(200, 3), ev(300, None), ev(400, 4, LOSS)) == [(100, 2), (200, 3), (400, 4)]
+    # o texto sem número antes do round 1: só com o lobby depois do último round (sem ele, o "1" é leitura errada)
+    assert left(ev(100, 8, WIN), ev(300, None), ev(400, 1, LOSS), lobbies=[200.0]) == [(100, 8), (400, 1)]
+    assert left(ev(100, 8, WIN), ev(300, None), ev(400, 1, LOSS)) == [(100, 8), (300, None), (400, 1)]
+    assert left(ev(100, 8, WIN), ev(300, None), ev(400, 1, LOSS), lobbies=None) == [(100, 8), (300, None), (400, 1)]
+    assert left(ev(100, 8, WIN), ev(300, None), ev(400, 2, LOSS), lobbies=[200.0]) == [(100, 8), (300, None), (400, 2)]
+
+
+def test_a_banner_with_the_result_never_goes_away():
+    """A regra é só das leituras sem resultado: dois banners WON/LOST do mesmo número ficam (o ``split_maps`` decide),
+    mesmo que o segundo tenha a nota maior e venha em mais telas."""
+    assert _left(_event(200, 3, WIN, 0.80), _event(400, 3, LOSS, 0.90, (0, 1, 2))) == [(200, 3), (400, 3)]
+
+
+def test_the_banner_is_worth_more_only_by_the_screens_that_agree():
+    """Leitura solta em 2 telas; no banner, 2 telas leram LOST e 1 leu WON (vale mais) ou 1 a 1 (não vale)."""
+    from r6rounds.rounds import RoundEvent
+
+    def banner(*results):
+        dets = [Detection(400.0, Reading(3, r, 0.85, "ROUND 3", how="texto"), tile=i) for i, r in enumerate(results)]
+        ev = group_detections(dets)[0]
+        assert isinstance(ev, RoundEvent) and ev.tiles_total == len(results)
+        return ev
+
+    loose = _event(200, 3, tiles=(0, 1))
+    assert _left(loose, banner(LOSS, LOSS, WIN)) == [(400, 3)]
+    assert _left(loose, banner(LOSS, WIN)) == [(200, 3), (400, 3)]
+
+
+def test_which_score_proves_that_the_round_ended_in_the_reading():
+    """Só o placar com o round contado, e lido bem antes do banner."""
+    def with_score(t, us, them):
+        return _left(_event(100, 2, WIN), _event(200, 3), _event(400, 3, LOSS), scores=[ScoreObs(t, us, them, "Villa")])
+
+    stays, goes = [(100, 2), (200, 3), (400, 3)], [(100, 2), (400, 3)]
+    assert with_score(211.0, 2, 1) == stays and with_score(394.0, 2, 1) == stays
+    assert with_score(396.0, 2, 1) == goes and with_score(399.0, 2, 1) == goes      # é o do próprio banner
+    assert with_score(150.0, 2, 1) == goes and with_score(410.0, 2, 1) == goes      # fora do intervalo
+    assert with_score(300.0, 1, 1) == goes and with_score(300.0, 3, 1) == goes      # o de antes, e um lido errado

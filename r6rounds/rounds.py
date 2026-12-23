@@ -57,6 +57,10 @@ LOBBY_WITH_BANNER_S = 8.0
 # começado depois do lobby está no round 1 (e depois 2, 3...: o remake às vezes refaz
 # rounds às pressas) ou, recriado com o placar, segue a partida de antes: esses ficam.
 LOBBY_TO_ROUND_MIN_S = 120.0
+# O placar com o round já contado aparece ~1 s depois do banner, e o banner pode ser lido até ~4 s atrasado: placar lido
+# até estes segundos antes da hora do banner é o do próprio banner, e não prova que o round acabou antes dele (OL 9/1
+# Chalet round 7, SSG 8/30 Chalet round 3, 5F 8/21 Kafe round 6: lido 1 s antes).
+SCORE_WITH_BANNER_S = 5.0
 # O banner de um round aparece no máximo tanto tempo antes da tela "ROUND N+1"
 # (que fica na tela uns segundos depois do banner).
 BANNER_BEFORE_INTRO_S = 60.0
@@ -1199,26 +1203,44 @@ def drop_unread_ends(events: list[RoundEvent], scores: list[ScoreObs] | None = N
     pelo placar, mas o round acabava no meio: as kills dali até o banner não eram lidas, e o link, a bomb e os
     personagens saíam da hora errada.
 
-    A leitura sai quando o banner seguinte (nenhum outro no meio) é o do mesmo lugar na sequência (o mesmo número; sem
-    número, o round seguinte ao de antes) e vale mais que ela: resultado lido pelo texto, em tantas telas ou mais, com
-    nota maior. Fica, como antes, se o lobby apareceu entre os dois (partida recriada) ou se o placar de depois do round
-    foi lido entre eles: aí o round acabou mesmo ali, e o banner de depois é um vídeo dele (em 5.569 pares de rounds
-    seguidos das leituras de treino, esse placar nunca foi lido antes do banner do próprio round). A leitura tirada não
-    vai para os descartados: a janela das kills começa no fim do round descartado, e este round não acabou ali."""
+    A leitura sai quando o banner seguinte (nenhum outro no meio) é o do mesmo lugar na sequência (``_same_place``) e
+    vale mais que ela: resultado lido pelo texto, em tantas telas ou mais, com nota maior. Fica, como antes, se o lobby
+    apareceu entre os dois (partida recriada) ou se o placar de depois do round foi lido entre eles, mais de
+    ``SCORE_WITH_BANNER_S`` antes do banner: aí o round acabou mesmo ali, e o banner de depois é um vídeo dele. A
+    leitura tirada não vai para os descartados: a janela das kills começa no fim do round descartado, e este round não
+    acabou ali.
+
+    Continua como antes, com o round acabando na leitura solta (nenhum caso nas leituras gravadas): a vista em mais telas
+    do que as que leram o resultado no banner, e a sem número num jogo recriado que voltou a contar os rounds."""
     events = sorted(events, key=lambda e: e.t_start)
     kept: list[RoundEvent] = []
     for i in range(len(events) - 1, -1, -1):
         ev, banner = events[i], kept[-1] if kept else None
-        if ev.result == UNKNOWN and banner is not None and banner.round_no is not None:
-            before = next((e.round_no for e in reversed(events[:i]) if e.round_no is not None), 0)
-            n = ev.round_no if ev.round_no is not None else before + 1 if before < max_rounds else 1
-            if (n == banner.round_no and banner.how.startswith("texto") and banner.tiles_agree >= ev.tiles_total
-                    and banner.confidence > max(d.reading.confidence for d in ev.readings)
-                    and not lobby_between(lobbies, ev.t_end, banner.t_start)
-                    and not any(ev.t_end < o.t < banner.t_start and o.us + o.them == n for o in scores or [])):
-                continue
+        if (ev.result == UNKNOWN and banner is not None and _same_place(ev, banner, events[:i], lobbies, max_rounds)
+                and banner.how.startswith("texto") and banner.tiles_agree >= ev.tiles_total
+                and banner.confidence > max(d.reading.confidence for d in ev.readings)
+                and not lobby_between(lobbies, ev.t_end, banner.t_start)
+                and not any(ev.t_end < o.t < banner.t_start - SCORE_WITH_BANNER_S and o.us + o.them == banner.round_no
+                            for o in scores or [])):
+            continue
         kept.append(ev)
     return kept[::-1]
+
+
+def _same_place(ev: RoundEvent, banner: RoundEvent, before: list[RoundEvent], lobbies: list[float] | None,
+                max_rounds: int) -> bool:
+    """A leitura sem resultado ``ev`` é do round do ``banner`` seguinte? Pelo número lido nela; sem número, quando o
+    banner é o do round seguinte ao último de antes (``before``): o último com resultado, ou uma leitura sem resultado
+    que trouxe o número (o fim ilegível de um round). Se o lobby apareceu depois do último round com resultado, a leitura
+    antes do banner do round 1 é dele, seja qual for o round em que o mapa anterior parou."""
+    if ev.round_no is not None or banner.round_no is None:
+        return ev.round_no is not None and ev.round_no == banner.round_no
+    numbered = [e for e in before if e.round_no is not None]
+    ended = [e for e in numbered if e.result != UNKNOWN]
+    last = {found[-1].round_no if found else 0 for found in (numbered, ended)}
+    if banner.round_no in {n + 1 if n < max_rounds else 1 for n in last}:
+        return True
+    return banner.round_no == 1 and bool(ended) and lobby_between(lobbies, ended[-1].t_end, ev.t_start)
 
 
 def _step(before: tuple[int, int], after: tuple[int, int]) -> str | None:
