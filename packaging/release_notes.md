@@ -1,10 +1,12 @@
 ## Novidades nesta versão
 
-- **O programa agora lê com que personagem cada jogador nosso jogou, na defesa.** Sai da escolha de operador: o nome do personagem e o nick na plaquinha de baixo. Vale a última escolha, quem troca no fim sai com o personagem certo.
-- Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem". No ataque elas ficam vazias por enquanto.
-- "?" quer dizer que o card apareceu, mas não dá para saber com qual ele ficou (uma tela só no fim da escolha, telas que discordam, ou ninguém escolhido até o fim).
-- Os personagens ainda não vão para a planilha oficial, e as lives já rodadas não ganham a coluna: é preciso rodar o vídeo de novo.
-- **Link do round:** numa pasta de versão antiga, o round que não está no vídeo não repete mais o link do round seguinte. Fica vazio.
+- **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
+- **Defesa:** sai da escolha de operador, com o nome do personagem e o nick na plaquinha. Vale a última escolha: quem troca no fim sai com o personagem certo.
+- **Ataque:** a tela da escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar. O programa espera a fase de ação começar (o relógio em "2:") e lê os 5 ícones do lado do placar, juntando todas as telas. Da tela da escolha ele só usa a ordem dos jogadores.
+- Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem".
+- **"?" quer dizer que ele viu e ficou em dúvida:** as telas discordam, o nome não deu para ler, dois personagens ficaram parecidos demais, ou o nick não é de nenhum dos 5 (alguém jogando no lugar de um titular). Dá para achar com Ctrl+F. Vazio quer dizer que ele não viu.
+- Os personagens ainda não vão para a planilha oficial, e as lives já rodadas não ganham as colunas: é preciso rodar o vídeo de novo.
+- **Link do round:** em pasta de versão antiga, o round que não está no vídeo repetia o link do round seguinte. Agora fica vazio, e no envio para a oficial ele também vai sem link.
 - O código que está no Google é o mesmo da 0.17.51: não precisa colar de novo.
 - W/L, placar, bans, kills, 1º duelo, objetivo e bomb não mudam em nenhuma live.
 
