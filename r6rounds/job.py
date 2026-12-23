@@ -9,7 +9,7 @@ from pathlib import Path
 from .analyze import Options, ScanStats, scan, timing_text
 from .parts import PART_SIZE, PartReady, SetParts, part_folder_name  # noqa: F401 - subpastas do conjunto
 from .report import (
-    COMBINED_SHEET_FILE, SHEET_FILE, apply_opening_fixes, apply_round_fixes, map_title, safe_name,
+    COMBINED_SHEET_FILE, SHEET_FILE, apply_objective_fixes, apply_opening_fixes, apply_round_fixes, map_title, safe_name,
     write_combined_sheet, write_outputs, write_sheet,
 )
 from .rounds import MatchMap
@@ -423,8 +423,9 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         folder = safe_name(source.title) + (f"_{source.video_id}" if source.video_id else "")
         # round de resultado fixado pelo analista para esta live (video.ROUND_FIXES): com a
         # análise pronta, antes de gravar os arquivos e de conferir com os gabaritos. E o primeiro duelo que não
-        # aparece no vídeo (video.OPENING_FIXES)
-        for match, ev in apply_round_fixes(maps, folder) + apply_opening_fixes(maps, folder):
+        # aparece no vídeo (video.OPENING_FIXES), e quem plantou ou desativou (video.OBJECTIVE_FIXES)
+        for match, ev in (apply_round_fixes(maps, folder) + apply_opening_fixes(maps, folder)
+                          + apply_objective_fixes(maps, folder)):
             log(f"{map_title(match)}, round {ev.round_no}: {ev.notes[-1]}")
         # no conjunto, a subpasta da vez (de 4 em 4 vídeos, na ordem em que ficam prontos)
         out_dir = settings.parts.place(folder) if settings.parts is not None else settings.output_dir / folder

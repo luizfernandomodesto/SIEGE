@@ -10,6 +10,8 @@ análise feita antes de a live entrar na lista.
 import csv
 import datetime as dt
 
+import pytest
+
 from test_answers import _ban_sheet, _maps
 from test_links import _xlsx
 
@@ -17,9 +19,12 @@ from r6rounds import job
 from r6rounds.answers import HIT, combine, compare, read_answer_file
 from r6rounds.killfeed import FeedEvent, RoundKills
 from r6rounds.report import (
-    FIXED_NOTE, apply_opening_fixes, apply_round_fixes, combined_rows, needs_review, read_sheet, write_outputs, write_sheet,
+    FIXED_NOTE, apply_objective_fixes, apply_opening_fixes, apply_round_fixes, combined_rows, needs_review, read_sheet,
+    write_outputs, write_sheet,
 )
-from r6rounds.video import OPENING_FIXES, ROUND_FIXES, VideoSource, opening_fixes, round_fixes
+from r6rounds.video import (
+    OBJECTIVE_FIXES, OPENING_FIXES, ROUND_FIXES, VideoSource, objective_fixes, opening_fixes, round_fixes,
+)
 
 SHOPIFY = "Isws61l1emk"
 FOLDER = f"Shopify_6_4_{SHOPIFY}"
@@ -275,3 +280,66 @@ def test_the_given_first_duel_goes_to_the_sheets_new_and_old(tmp_path, monkeypat
     assert [(r.op_name, r.op_kind) for r in new] == duels and new[0].op_check == ""
     assert [r._replace(op_name="", op_kind="", op_check="") for r in new[:1]] == [
         r._replace(op_name="", op_kind="", op_check="") for r in combined_rows(results) if (r.map, r.round) == ("Kafe", 1)]
+
+
+# ---------------------------------------------------------------- quem plantou ou desativou, dado pelo analista
+
+CAG = "-dLtCbLEPeI"
+CAG_FOLDER = f"11_-_4_-_CAG_{CAG}"
+WHO = "quem fez o objetivo foi dado pelo analista para esta live: Hotancold"
+
+
+def _bank_maps(objective=(None, "defuse")):
+    """O Bank do CAG 11/4: no round 7 desativamos e o vídeo não mostra quem; no round 3 também não se sabe quem foi."""
+    maps = _maps(("WWWLLLWW", "Bank"), ("WLLWWLWW", "Villa"))
+    for match in maps:
+        for ev in match.rounds:
+            ev.kills = RoundKills(kills={"Atom": 2}, died=set(), events=[FeedEvent(45.0, "kill", "Atom", 1, 3)],
+                                  objective=())
+        for n in (3, 7):
+            match.rounds[n - 1].kills.objective = objective
+            match.rounds[n - 1].kills.objective_note = "não deu para ver a tela"
+    return maps
+
+
+def test_who_defused_comes_from_the_list_when_the_video_does_not_show():
+    """CAG 11/4 Bank round 7 (o analista: "Hotancold, mas o programa não conseguiria detectar, pode lançar como exceção")."""
+    assert OBJECTIVE_FIXES == {CAG: {("Bank", 7): "Hotancold"}}
+    assert objective_fixes(CAG) == objective_fixes(CAG_FOLDER) == {("Bank", 7): "Hotancold"}
+    assert objective_fixes(M80) == objective_fixes(None) == objective_fixes("") == {}
+    maps = _bank_maps()
+    [(match, ev)] = apply_objective_fixes(maps, CAG_FOLDER)
+    assert (match.name, ev.round_no, ev.kills.objective, ev.notes) == ("Bank", 7, ("Hotancold", "defuse"), [WHO])
+    assert "desativou: Hotancold" in ev.kills.text() and "não deu para ver" not in ev.kills.text()
+    assert (ev.kills.kills, ev.kills.died, ev.result) == ({"Atom": 2}, set(), "W") and not needs_review(ev)
+    # os outros rounds sem dono, do mesmo mapa e do outro, continuam sem dono
+    assert [m.rounds[n].kills.objective for m, n in ((maps[0], 2), (maps[1], 2), (maps[1], 6))] == [(None, "defuse")] * 3
+    assert apply_objective_fixes(maps, CAG_FOLDER) == [] and ev.notes == [WHO]
+    assert apply_objective_fixes(_bank_maps(), "abcdefghijk") == []
+
+
+@pytest.mark.parametrize("seen", [("Atom", "defuse"), (), None])
+def test_the_given_name_never_replaces_what_the_video_shows(seen):
+    """Nome lido no vídeo, round sem plant nem desativação nossa e round não lido ficam como estão."""
+    maps = _bank_maps(seen)
+    assert apply_objective_fixes(maps, CAG) == []
+    assert maps[0].rounds[6].kills.objective == seen and maps[0].rounds[6].notes == []
+
+
+def test_the_given_name_goes_to_the_sheets_new_and_old(tmp_path, monkeypatch):
+    monkeypatch.setattr(job, "scan", lambda *_a, **_k: _bank_maps())
+    source = VideoSource(path=tmp_path / "v.mp4", title="11 - 4 - CAG", video_id=CAG, date="2026-11-04")
+    logs: list[str] = []
+    result = job.analyze_video(job.Fetched(f"https://youtu.be/{CAG}", source, 1.0), None,
+                               job.JobSettings(output_dir=tmp_path / "out", videos_dir=tmp_path / "videos"),
+                               log=logs.append)
+    assert logs == [f"Mapa 1 (Bank), round 7: {WHO}"]
+    given, unknown = ("FALSE", "FALSE", "TRUE", "FALSE", "FALSE"), ("?",) * 5
+    rows = {(r.map, r.round): r.obj for r in read_sheet(result.out_dir / "planilha.xlsx")}
+    assert rows["Bank", 7] == given and rows["Bank", 3] == rows["Villa", 7] == unknown
+    # a pasta analisada antes da lista: a planilha geral (e o botão da oficial, que parte dela) sai com o nome dado
+    results = tmp_path / "resultados"
+    write_outputs(source, _bank_maps(), results / CAG_FOLDER)
+    assert {(r.map, r.round): r.obj for r in read_sheet(results / CAG_FOLDER / "planilha.xlsx")}["Bank", 7] == unknown
+    rows = {(r.map, r.round): r.obj for r in combined_rows(results)}
+    assert rows["Bank", 7] == given and rows["Bank", 3] == rows["Villa", 7] == unknown

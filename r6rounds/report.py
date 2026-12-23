@@ -15,7 +15,9 @@ from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
 from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
-from .video import VideoSource, fixed_date, fixed_opponent, format_time, opening_fixes, round_fixes
+from .video import (
+    VideoSource, fixed_date, fixed_opponent, format_time, objective_fixes, opening_fixes, round_fixes,
+)
 
 
 def safe_name(text: str, limit: int = 60) -> str:
@@ -53,7 +55,9 @@ def tiles_text(ev: RoundEvent) -> str:
 FIXED_NOTE = "resultado fixado pelo analista para esta live"
 # Primeiro duelo dado pelo analista (``video.OPENING_FIXES``), do mesmo jeito.
 OPENING_NOTE = "primeiro duelo dado pelo analista para esta live"
-_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE)
+# Quem plantou ou desativou, dado pelo analista (``video.OBJECTIVE_FIXES``), do mesmo jeito.
+OBJECTIVE_NOTE = "quem fez o objetivo foi dado pelo analista para esta live"
+_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE, OBJECTIVE_NOTE)
 
 
 def fixed_note(letter: str, shown: str) -> str:
@@ -99,6 +103,24 @@ def apply_opening_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[
                 continue
             ev.notes.append(f"{OPENING_NOTE}: {duel[1]} {duel[0]}")
             ev.kills.fixed_opening = duel
+            changed.append((match, ev))
+    return changed
+
+
+def apply_objective_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[tuple[MatchMap, RoundEvent]]:
+    """Põe quem plantou ou desativou, dado pelo analista para rounds desta live (``video.OBJECTIVE_FIXES``), e devolve os
+    rounds mudados, com o mapa de cada um. Com a análise pronta, e só no round em que o programa viu o plant ou a
+    desativação e não soube de quem ("?"): nome lido no vídeo nunca é trocado."""
+    fixes = objective_fixes(folder_or_id)
+    changed = []
+    for match in maps if fixes else ():
+        for ev in match.rounds:
+            who = fixes.get((sheet_map_name(match.name), ev.round_no))
+            if not who or ev.kills is None or not ev.kills.objective or ev.kills.objective[0] is not None:
+                continue
+            ev.notes.append(f"{OBJECTIVE_NOTE}: {who}")
+            ev.kills.objective = (who, ev.kills.objective[1])
+            ev.kills.objective_note = ""
             changed.append((match, ev))
     return changed
 
@@ -658,6 +680,19 @@ def with_opening_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[S
     return out
 
 
+def with_objective_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
+    """As linhas de UM vídeo com quem plantou ou desativou dado pelo analista (``video.OBJECTIVE_FIXES``), como em
+    ``with_round_fixes``. Só na linha em que o Objetivo saiu "?"."""
+    fixes = objective_fixes(folder_or_id)
+    out = []
+    for r in rows:
+        who = fixes.get((r.map, r.round))
+        if who and "?" in r.obj:
+            r = r._replace(obj=tuple("TRUE" if name == who else "FALSE" for name in KILL_NAMES), obj_check="")
+        out.append(r)
+    return out
+
+
 def video_lookup(rows: list[SheetRow], *sheets) -> dict:
     """O adversário de cada mapa das linhas de UM vídeo quando o do título não está na planilha
     (``answers.video_opponents``, como na conferência depois da análise); vazio, procura pelo do título.
@@ -794,8 +829,10 @@ def combined_rows(results_dir: Path, keys: list | None = None, ban_keys: list | 
             # analisada antes da 0.17.29 com "vs" no meio do título ("Tryout ... vs G2") ou com o
             # título sem adversário ("Tryout Kason/Hotancold and Vivas 05/05"): o adversário de agora
             rows = [r._replace(opponent=opponent_name(r.opponent)) for r in rows]
-        # round de resultado (ou de primeiro duelo) fixado pelo analista, na análise feita antes da lista
-        rows = with_opening_fixes(with_round_fixes(rows, sheet.parent.name), sheet.parent.name)
+        # round de resultado (ou de primeiro duelo, ou de quem fez o objetivo) fixado pelo analista, na análise feita
+        # antes da lista
+        for fix in (with_round_fixes, with_opening_fixes, with_objective_fixes):
+            rows = fix(rows, sheet.parent.name)
         lookup = video_lookup(rows, keys, ban_keys, kill_keys, listed)
         if ban_keys is not None:
             rows = with_ban_marks(rows, ban_keys, lookup)

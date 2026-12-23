@@ -85,6 +85,14 @@ OPENING_FIXES = {
 }
 
 
+# Rounds com quem plantou ou desativou dado pelo analista, porque o vídeo não mostra: o jogador, como em
+# ``killfeed.KILL_NAMES``. CAG 11/4, Bank: no fim do round 7 a gravação sai da grade, só o Atom e o Hotancold estavam vivos,
+# e o programa sabe que desativamos, mas não quem (23/12). Caso isolado, como em ``ROUND_FIXES``.
+OBJECTIVE_FIXES = {
+    "-dLtCbLEPeI": {("Bank", 7): "Hotancold"},   # CAG 11/4
+}
+
+
 def _listed(table: dict, folder_or_id: str | None):
     name = folder_or_id or ""
     for video_id, value in table.items():
@@ -125,6 +133,12 @@ def opening_fixes(folder_or_id: str | None) -> dict[tuple[str, int], tuple[str, 
     """Os rounds de uma live com o primeiro duelo dado pelo analista (``OPENING_FIXES``), pelo id do vídeo ou pelo nome da
     pasta de resultados: {(mapa, round): (Nome, OPK/OPD)}; vazio para qualquer outro vídeo."""
     return _listed(OPENING_FIXES, folder_or_id) or {}
+
+
+def objective_fixes(folder_or_id: str | None) -> dict[tuple[str, int], str]:
+    """Os rounds de uma live com quem plantou ou desativou dado pelo analista (``OBJECTIVE_FIXES``), pelo id do vídeo ou
+    pelo nome da pasta de resultados: {(mapa, round): jogador}; vazio para qualquer outro vídeo."""
+    return _listed(OBJECTIVE_FIXES, folder_or_id) or {}
 
 
 @dataclass
