@@ -84,6 +84,12 @@ TEAM_KILLS = 5                           # nenhum round tem mais kills nossas qu
 _UNSURE_RE = re.compile(r"\bfaltam? \d|perdido por eliminação com \d|o máximo é \d|kills não lidas")
 UNSURE = "?"                             # o que vai para a célula na dúvida, para ele achar e conferir (analista, 22/12)
 MARKED = "Objetivo já marcado"           # a sobreposição do Objetivo que ele já marcou: o "Marcar todas" não a marca
+# Por que um vídeo não tem a hora das kills (``MapOut.no_clock``)
+CLOCK_NOT_READ = "nenhuma kill do vídeo ficou com a hora do round"
+CLOCK_NOT_YET = ('a live foi rodada antes de o programa ler o relógio: clique em "Relógio das kills" para a pasta dela (o botão '
+                 'embaixo de "Abrir planilha geral") e envie de novo')
+CLOCK_NEVER = ("a live foi rodada antes de o programa ler o relógio, e não tem a caixa-preta (só as rodadas desde a 0.17.49 têm): "
+               "só rodando o vídeo de novo")
 _KEY_FIELDS = ("team", "map", "date")                 # os que valem para o bloco todo
 _ROUND_FIELDS = ("map", "date", "side", "result", "op_kind", "op_name")
 
@@ -115,6 +121,7 @@ class RoundOut:
     # o que o programa viu e não sabe qual é ("result", "bomb", "kills", "obj", "pick:Atom"): vai "?" para a planilha
     unsure: frozenset[str] = frozenset()
     picks: dict[str, str] = field(default_factory=dict)      # {"Atom": "mir"}: só os personagens que o programa sabe
+    moments: tuple = ()                      # o relógio de cada kill, morte e plant (``momentos.Moment``): ``oficial_relogio``
 
 
 @dataclass(frozen=True)
@@ -128,6 +135,7 @@ class MapOut:
     video: str = ""                          # título do vídeo ou nome da pasta dele
     bans: tuple[str, ...] = ()               # os 12, na ordem de ``bans.SHEET_TITLES``; () = não lidos
     problem: str = ""                        # por que o mapa não pôde ser lido (planilha.xlsx corrompida...)
+    no_clock: str = ""                       # por que nenhuma kill do vídeo tem a hora do round ("" = tem, ou não há kills)
 
 
 def maps_from_result(result) -> list[MapOut]:
@@ -144,7 +152,7 @@ def maps_from_result(result) -> list[MapOut]:
         rows = lines[at:at + len(match.rounds)]
         at += len(match.rounds)
         if rows:
-            out.append(_map_out(rows, {}, video))
+            out.append(_map_out(rows, {}, video, "" if _timed(lines) or not any(r.kills for r in lines) else CLOCK_NOT_READ))
     return out
 
 
@@ -168,6 +176,7 @@ def maps_from_folder(folder) -> list[MapOut]:
             why = f"a {SHEET_FILE} da pasta {video} não abriu ({type(exc).__name__})"
             out.append((("", n_video), MapOut("", None, "", (), video, problem=why)))
             continue
+        rows, no_clock = _with_clock(rows, sheet.parent)
         groups: list[list] = []
         for row in rows:
             if groups and groups[-1][-1].map == row.map and row.round > groups[-1][-1].round:
@@ -176,7 +185,7 @@ def maps_from_folder(folder) -> list[MapOut]:
                 groups.append([row])
         links = {} if any(getattr(row, "link", "") for row in rows) else _folder_links(sheet.parent)
         for group in groups:
-            out.append(((group[0].date or "9999", n_video), _map_out(group, links, video)))
+            out.append(((group[0].date or "9999", n_video), _map_out(group, links, video, no_clock)))
     return [m for _, m in sorted(out, key=lambda x: x[0])]
 
 
@@ -202,14 +211,32 @@ def _folder_links(folder: Path) -> dict[tuple[str, int], str]:
         return {}
 
 
-def _map_out(rows, links: dict, video: str) -> MapOut:
+def _timed(rows) -> bool:
+    """Alguma kill, morte ou plant destas linhas tem a hora do round?"""
+    return any(m.clock != UNSURE for row in rows for m in row.moments)
+
+
+def _with_clock(rows: list, folder: Path) -> tuple[list, str]:
+    """As linhas de um vídeo com a hora de cada kill, e por que não há nenhuma. A live rodada antes de o programa ler o relógio
+    (0.17.53) tem a que o botão "Relógio das kills" já leu; a caixa-preta não é aberta aqui."""
+    if _timed(rows) or not any(row.kills for row in rows):
+        return rows, ""
+    from . import relogio_lives
+
+    found = relogio_lives.kept(rows, folder)
+    if found is not None:
+        return found, "" if _timed(found) else CLOCK_NOT_READ
+    return rows, CLOCK_NOT_YET if relogio_lives.can_read(folder) else CLOCK_NEVER
+
+
+def _map_out(rows, links: dict, video: str, no_clock: str = "") -> MapOut:
     """As linhas da planilha do programa (``report.SheetRow``) de um mapa -> ``MapOut``. ``links``: os de uma
     pasta antiga, que não tem a coluna."""
     first = rows[0]
     rounds = tuple(_round_out(row, getattr(row, "link", "") or links.get((canonical_map(row.map), row.round), ""), i)
                    for i, row in enumerate(rows, start=1))
     bans = next((tuple(row.bans) for row in reversed(rows) if any(getattr(row, "bans", ()) or ())), ())
-    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans)
+    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans, no_clock=no_clock)
 
 
 def _round_out(row, url: str, position: int) -> RoundOut:
@@ -242,7 +269,8 @@ def _round_out(row, url: str, position: int) -> RoundOut:
                     row.side if row.side in ("Ataque", "Defesa") else "", url,
                     (opening[1], opening[0]) if opening else None, kills, died, obj,
                     NOT_IN_VOD not in (row.note or ""), doubt, bomb=_bomb(bomb, row.map), unsure=unsure,
-                    picks={who: sigla for who, pick in read.items() if (sigla := _pick(pick))})
+                    picks={who: sigla for who, pick in read.items() if (sigla := _pick(pick))},
+                    moments=tuple(getattr(row, "moments", ()) or ()))
 
 
 def _bomb(value: str, name: str) -> str:

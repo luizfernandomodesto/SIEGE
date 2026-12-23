@@ -16,29 +16,40 @@ protegida) vai sem o "?" ou sem os personagens, se era isso; se não era, fica d
 O que foi gravado fica em ``enviado_oficial.csv``, na pasta de cada vídeo: a planilha é também o gabarito, e
 uma célula preenchida por aqui não prova que o programa acertou.
 
+Depois da "Dados das Taticas" vêm os horários das kills (``_send_clock``), numa aba à parte, com as regras de
+``oficial_relogio``. São um extra: o que der errado neles vira um aviso (``no_clock``) e não muda nada do que já foi feito.
+O que entrou e o que saiu dela fica em ``enviado_relogio.csv``.
+
 O envio para a Homepage (``HOMEPAGE``, o outro botão) é o mesmo caminho, com a lógica de ``homepage.py`` no lugar da
 de ``oficial.py`` e o arquivo ``enviado_homepage.csv``.
 """
 
 from __future__ import annotations
 
+import copy
 import csv
 import datetime as dt
 import re
 import threading
+import traceback
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import homepage, oficial
+from . import homepage, oficial, oficial_relogio
 from .oficial import (CHOOSE, PICKS_SCRIPT, UNSURE, Cell, Clash, MapOut, MapPlan, SheetProblem, _same_value,
                       maps_from_folder, maps_from_result, titles)
-from .oficial_rede import UPDATE_PICKS, OficialError
+from .oficial_rede import UPDATE_CLOCK, UPDATE_PICKS, UPDATE_PICKS_AND_CLOCK, OficialError
+from .oficial_relogio import ClockClash, MapIn, Swap, Want
 
 SENT_FILE = "enviado_oficial.csv"
 GONE = "o lugar deste mapa na planilha ficou vazio depois do envio: gravar de novo?"
 SENT_HEADER = ("quando", "linha", "mapa", "round", "coluna", "antes", "depois", "situação")
+CLOCK_FILE = "enviado_relogio.csv"
+CLOCK_HEADER = ("quando", "mapa", "round", "jogador", "evento", "relógio", "pós-plant", "link", "situação")
+CLOCK_LINES = 1500           # linhas da aba dos horários por gravação: as novas, as que mudam e as de antes delas
 WRITTEN = "gravado"
 NO_REPLY = "sem resposta do Google: pode ter sido gravado"
+CLOCK_UNSORTED = (f'a aba "{oficial_relogio.TAB}" não está na ordem da "{oficial.TAB}": os rounds novos foram para o fim dela')
 TRIES = 3                    # leituras de novo seguidas, sem nada gravado entre elas
 PAUSE_S = 3.0                # espera antes de ler de novo (outra gravação em andamento, resposta perdida)
 # Recusas em que nada foi gravado e que outra leitura resolve: a planilha não está mais como foi lida
@@ -105,6 +116,15 @@ class MapState:
     warnings: list[str] = field(default_factory=list)   # o que não saiu como devia
     refused: str = ""                        # por que a planilha não aceitou a última gravação do vídeo dele
     asked: set[tuple[int, int]] = field(default_factory=set)     # as células do mapa que estão com "?" na planilha
+    # os horários das kills: quantos entraram, quantos saíram "?", os outros rounds que mudaram, {round: por que espera}, avisos
+    # e perguntas
+    clock_new: int = 0
+    clock_unknown: int = 0
+    clock_changed: int = 0
+    clock_waits: dict[int, str] = field(default_factory=dict)
+    clock_notes: list[str] = field(default_factory=list)
+    clock_problem: str = ""                                      # por que os horários deste vídeo não foram agora
+    clock_clashes: list[ClockClash] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -133,7 +153,9 @@ class MapState:
     @property
     def clashes(self) -> list[Clash]:
         """O que já estava preenchido com outra coisa (de mapa sem confirmação, ainda não é hora de perguntar)."""
-        return self.plan.clashes if self.plan is not None and not self.outside and not self.waiting else []
+        if self.plan is None or self.outside or self.waiting:
+            return []
+        return [*self.plan.clashes, *self.clock_clashes]
 
 
 @dataclass
@@ -148,6 +170,28 @@ class _Batch:
     in_file: bool = False                    # já está no enviado_oficial.csv como "sem resposta"
 
 
+@dataclass
+class _ClockBatch:
+    """Uma gravação na aba dos horários: os rounds novos (com a linha em que cada um entra embaixo) e os que mudam."""
+
+    new: list[tuple[int, Want]] = field(default_factory=list)
+    swaps: list[Swap] = field(default_factory=list)
+    in_file: bool = False                    # já está no enviado_relogio.csv como "sem resposta"
+
+    @property
+    def rounds(self) -> list[tuple[Want, list, tuple, bool]]:
+        """(o round, as linhas como ficam, as de antes, ele mandou trocar?) de cada um."""
+        return [(w, w.rows, (), False) for _, w in self.new] + [(x.want, x.after, x.before, x.asked) for x in self.swaps]
+
+    @property
+    def blocks(self) -> list[tuple[int, list[list]]]:
+        """As linhas novas como o ``write_clock`` as quer: (a linha de cima, as linhas), um bloco para cada lugar."""
+        out: dict[int, list[list]] = {}
+        for below, want in self.new:
+            out.setdefault(below, []).extend(list(row) for row in want.rows)
+        return list(out.items())
+
+
 class Sending:
     """Um envio: os mapas, o que já foi gravado e o que falta perguntar. Uma operação de cada vez
     (``send``, ``confirm``, ``replace``, ``retry``); entre elas, os mapas (``maps``) podem ser lidos pela janela.
@@ -155,7 +199,8 @@ class Sending:
     ``error``: por que a última operação parou ("" se foi até o fim), pronto para mostrar, e ``code``, o
     código dele (``OficialError.code``). ``changed``: o que ele marcou e não foi trocado, porque a planilha
     já não era a que ele viu. ``warnings``: avisos do envio todo. ``no_picks``: por que os personagens não foram (o resto
-    vai do mesmo jeito), "" se foram ou se o programa não tem nenhum. ``tab``: a aba (``client`` tem que ser o dela).
+    vai do mesmo jeito), "" se foram ou se o programa não tem nenhum. ``no_clock``: o mesmo, dos horários das kills;
+    ``clock_left``: tentar de novo resolve. ``tab``: a aba (``client`` tem que ser o dela).
     ``only``: só o mapa desta posição de ``items``; os outros são do mesmo vídeo e só ajudam a achar o lugar dele.
     ``choose``: nada é gravado antes de ele escolher os mapas (``confirm``)."""
 
@@ -172,6 +217,9 @@ class Sending:
         self.changed: list[tuple[int, Clash]] = []
         self.warnings: list[str] = []
         self.no_picks = ""
+        self.no_clock = ""
+        self.clock_left = False
+        self.trace = ""                      # o erro do programa nos horários, só para o registro
         self._say = say or (lambda text: None)
         self._stop = stop or threading.Event()
         self._now = now
@@ -195,6 +243,12 @@ class Sending:
         self._arrived: set[str] = set()      # as que faltavam e agora há (ele colou o código novo no meio do envio)
         self._sheet = None                   # a planilha como está agora: a última leitura e o que foi gravado depois
         self._unsaved: dict[tuple[int, int], object] = {}     # o que o plano já conta e não foi gravado -> o que há lá
+        self._fresh = False                  # a "Dados das Taticas" foi lida nesta operação?
+        self._clock_mine: dict[tuple[int, int], list] = {}    # (mapa, round) -> as linhas dele na aba dos horários, certas
+        self._clock_follow: set[tuple[int, int]] = set()      # (linha do bloco, round) em que ele mandou trocar algo agora
+        self._clock_doubtful: list[_ClockBatch] = []          # gravações dos horários de que não veio resposta
+        self._clock_refused: set = set()                      # os vídeos cujos horários a planilha não aceitou agora
+        self._clock_todo: list[tuple[int, ClockClash]] = []   # as perguntas dos horários que ele marcou
 
     # ---------------------------------------------------------------- o que ele pode mandar fazer
 
@@ -239,9 +293,11 @@ class Sending:
 
     def replace(self, chosen) -> None:
         """Troca as sobreposições que ele marcou: pares (posição do mapa, ``Clash`` de ``clashes``)."""
-        self._todo = [(i, x) for i, x in dict.fromkeys(chosen) if x in self.maps[i].clashes]
+        marked = [(i, x) for i, x in dict.fromkeys(chosen) if x in self.maps[i].clashes]
+        self._clock_todo = [(i, x) for i, x in marked if isinstance(x, ClockClash)]
+        self._todo = [t for t in marked if t not in self._clock_todo]
         self._run(lambda: self._loop(self._next_clashes))
-        self._todo = []
+        self._todo, self._clock_todo = [], []
 
     # ---------------------------------------------------------------- contas para a janela
 
@@ -259,6 +315,13 @@ class Sending:
         return sum(len(s.left) for s in self.maps if not s.waiting)
 
     @property
+    def notices(self) -> list[str]:
+        """O que não foi do envio todo: os personagens e os horários das kills (um aviso só, se é o código antigo no Google)."""
+        if (self.no_picks, self.no_clock) == (UPDATE_PICKS, UPDATE_CLOCK):
+            return [UPDATE_PICKS_AND_CLOCK]
+        return [text for text in (self.no_picks, self.no_clock) if text]
+
+    @property
     def waiting(self) -> list[int]:
         return [i for i, s in enumerate(self.maps) if s.waiting]
 
@@ -272,6 +335,7 @@ class Sending:
         self.error = self.code = ""
         self.warnings, self.changed = [], []
         self._refused, self._again, self._arrived = set(), set(), set()
+        self._fresh, self._clock_follow, self.no_clock, self.clock_left = False, set(), "", False
         self._end_trial()                        # (a de antes parou no meio: ainda não se sabe se eram os personagens)
         for s in self.maps:
             s.refused = ""
@@ -283,6 +347,8 @@ class Sending:
             self.error, self.code = str(exc), getattr(exc, "code", "planilha")
         finally:
             self._note_doubtful()
+        if not self.tab.homepage and not self.error:
+            self._send_clock()
 
     def _read(self) -> None:
         """Lê a planilha, vê o que das gravações sem resposta está nela e planeja tudo de novo."""
@@ -290,6 +356,7 @@ class Sending:
         self._say("Lendo a planilha...")
         sheet = self._sheet = self.tab.read(self._reply())
         self._settle(sheet)
+        self._fresh = True
         if not self.tab.homepage:
             sheet.ours = frozenset().union(*(b.wrote for b in self._doubtful if not b.clashes))
         self._say("Comparando com o que o programa leu...")
@@ -388,12 +455,12 @@ class Sending:
                 p.notes = _marks_refused(p.notes, only_picks=not bare)
         return plans
 
-    def _reply(self) -> dict:
-        """A leitura. "ocupado" é outra gravação que não terminou (talvez a daqui, de que a resposta se perdeu):
-        espera e pede de novo."""
+    def _reply(self, read=None) -> dict:
+        """A leitura (``read``: a da aba dos horários). "ocupado" é outra gravação que não terminou (talvez a daqui, de que a
+        resposta se perdeu): espera e pede de novo."""
         for left in reversed(range(TRIES)):
             try:
-                return self.client.read()
+                return (read or self.client.read)()
             except OficialError as exc:
                 if exc.code != "ocupado" or not left:
                     raise
@@ -624,8 +691,9 @@ class Sending:
                 here = {at: c.after for at, c in done.items() if s.plan.rows[0] <= at[0] <= s.plan.rows[1]}
                 s.asked = s.asked - here.keys() | {at for at, after in here.items() if after == UNSURE}
         if batch.clashes:
-            for i, _ in batch.clashes:
+            for i, x in batch.clashes:
                 self.maps[i].replaced += 1
+                self._clock_follow.add((self.maps[i].plan.rows[0], x.round))
             self._after_replace(batch)
         mine = {i for i, _ in batch.clashes or batch.cells}
         match = {(self.maps[i].plan.rows, self.maps[i].item.out.map) for i in mine}
@@ -705,8 +773,9 @@ class Sending:
                 if not batch.clashes:
                     for i, _ in here:
                         self.maps[i].filled += 1
-                for i, _ in whole:
+                for i, x in whole:
                     self.maps[i].replaced += 1
+                    self._clock_follow.add((self.maps[i].plan.rows[0], x.round))
                 self._save(replace(batch, cells=here), lambda c: WRITTEN)
             batch = replace(batch, cells=[(i, c) for i, c in cells if (c.row, c.col) not in found])
             if batch.cells:
@@ -725,6 +794,201 @@ class Sending:
     def _warn(self, text: str) -> None:
         if text not in self.warnings:
             self.warnings.append(text)
+
+    # ---------------------------------------------------------------- os horários das kills
+
+    def _send_clock(self) -> None:
+        """A aba dos horários, com a "Dados das Taticas" como ela ficou agora. Nada daqui muda o resultado do resto."""
+        self.trace, self._clock_refused = "", set()
+        for s in self.maps:
+            s.clock_problem = ""
+        done = self._clock_done()
+        try:
+            self._clock()
+            self.clock_left = bool(self._clock_refused)
+        except (OficialError, SheetProblem) as exc:
+            code = getattr(exc, "code", "")
+            some = "nem todos os horários das kills foram" if self._clock_done() > done else "os horários das kills não foram"
+            self.no_clock = UPDATE_CLOCK if code == "versao" else f"{some}: {exc}"
+            self.clock_left = code != "versao"
+        except Exception as exc:  # noqa: BLE001 - erro do programa: só o tipo e o lugar vão para o registro
+            self.no_clock = f"os horários das kills não foram: erro do programa ({type(exc).__name__})"
+            self.trace = "".join(traceback.format_tb(exc.__traceback__))
+        if self._clock_doubtful:
+            rounds = sum(len(b.rounds) for b in self._clock_doubtful)
+            self.no_clock = (f"não sei se os horários de {rounds} round(s) foram gravados (a resposta do Google não chegou): "
+                             f"envie de novo, e o programa confere")
+            for batch in self._clock_doubtful:
+                if not batch.in_file:
+                    batch.in_file = True
+                    self._save_clock(batch, NO_REPLY)
+
+    def _clock_done(self) -> int:
+        return sum(s.clock_new + s.clock_changed for s in self.maps)
+
+    def _clock(self) -> None:
+        """Lê a aba, grava o que falta e lê de novo a cada gravação (as linhas mudam de lugar), até não faltar nada."""
+        swapped = {start for start, _ in self._clock_follow}
+        for s in self.maps:
+            if s.plan is not None and s.plan.rows and s.plan.rows[0] in swapped:
+                s.clock_notes = []                             # (ele trocou as kills: o aviso de antes já não vale)
+        sheet = self._sheet
+        if not self._fresh and any(r.moments for s in self.maps for r in s.item.out.rounds):
+            # (a troca não lê a planilha; outro cliente, para a próxima troca ainda ser conferida com o que ele viu)
+            self._say("Lendo a planilha...")
+            sheet = self.tab.read(self._reply(copy.copy(self.client).read))
+        maps = self._clock_maps(sheet)
+        first = oficial_relogio.wanted(sheet, maps)
+        self._show_clock(first, asked=False)
+        if not first.wants:
+            return
+        if sheet.script < oficial_relogio.SCRIPT:
+            self.no_clock = UPDATE_CLOCK
+            return
+        fails, alone, again = 0, False, set()
+        while True:
+            self._check_stop()
+            self._say("Lendo os horários das kills...")
+            tab = oficial_relogio.Tab.from_reply(self._reply(self.client.read_clock))
+            plan = oficial_relogio.plan(sheet, maps, tab, self._clock_mine, self._clock_follow)
+            fails = 0 if self._settle_clock(plan) else fails
+            self._take_marked(plan)
+            self._show_clock(plan)
+            batch, rest = self._clock_batch(plan, alone)
+            if not batch.rounds:
+                return
+            self._say(f"Gravando os horários das kills: {batch.rounds[0][0].label}{rest}...")
+            try:
+                swaps = [([list(line) for line in x.before], [list(row) for row in x.after]) for x in batch.swaps]
+                self.client.write_clock(batch.blocks, swaps, not tab.exists)
+            except OficialError as exc:
+                here = {self._video(w.at) for w, *_ in batch.rounds}
+                fails += 1
+                if exc.unsure:
+                    self._clock_doubtful.append(batch)
+                elif exc.undone and not here & again:          # (um tropeço do Google: vai de novo igual, uma vez)
+                    again |= here
+                elif exc.code == "valor" or exc.undone:
+                    fails = 0
+                    alone = True                               # (um vídeo não segura os outros)
+                    if len(here) == 1:
+                        self._clock_refused |= here
+                        self.maps[batch.rounds[0][0].at].clock_problem = f"{oficial_relogio.NONE}{exc}"
+                elif exc.code not in READ_AGAIN - {"cabecalho"}:
+                    raise
+                if fails >= TRIES:
+                    raise
+                if exc.unsure or exc.undone or exc.code == "ocupado":
+                    self._stop.wait(self._pause)
+                continue
+            fails = 0
+            self._clock_written(batch)
+            if plan.unsorted and batch.new:
+                self._warn(CLOCK_UNSORTED)
+            if not rest:
+                return                                         # (foi tudo: não precisa ler de novo)
+
+    def _clock_maps(self, sheet) -> list[MapIn]:
+        """Os mapas com o lugar deles. O que ele moveu de linha depois do plano (a troca não lê a planilha de novo) espera."""
+        was, out = self._sheet, []
+        for i, s in enumerate(self.maps):
+            if s.plan is None:
+                continue
+            start = s.plan.rows[0] if s.plan.rows else None
+            moved = start is not None and was is not sheet and any(
+                not _same_value(was.get(start + n, name), sheet.get(start + n, name))
+                for n in range(oficial.BLOCK) for name in ("round", "map", "date", "team"))
+            out.append(MapIn(i, s.item.out, s.label, start, bool(s.waiting), moved))
+        return out
+
+    def _show_clock(self, plan: oficial_relogio.Plan, asked: bool = True) -> None:
+        """``asked=False``: a aba ainda não foi lida, e as perguntas de antes ficam."""
+        for i, s in enumerate(self.maps):
+            s.clock_waits = plan.waits.get(i, {})
+            s.clock_notes = list(dict.fromkeys([*s.clock_notes, *plan.notes.get(i, ())]))
+            s.clock_clashes = [x for at, x in plan.clashes if at == i] if asked else s.clock_clashes
+
+    def _settle_clock(self, plan: oficial_relogio.Plan) -> bool:
+        """Das gravações de que não veio resposta, os rounds que a aba agora tem certos foram gravados por aqui."""
+        done, lost = False, self._clock_doubtful
+        self._clock_doubtful = []                              # (o que não está lá vai de novo, com o plano de agora)
+        for batch in lost:
+            here = _ClockBatch([x for x in batch.new if x[1].key in plan.same],
+                               [x for x in batch.swaps if x.want.key in plan.same])
+            if here.rounds:
+                self._clock_written(here)
+                done = True
+        self._clock_mine |= plan.same
+        return done
+
+    def _take_marked(self, plan: oficial_relogio.Plan) -> None:
+        """As perguntas que ele marcou e que ainda são as que ele viu passam a ser trocas. As outras voltam para ele."""
+        for i, old in self._clock_todo:
+            new = next((x for at, x in plan.clashes if (at, x.round) == (i, old.round)), None)
+            if new is None:
+                continue
+            want = next(w for w in plan.wants if w.key == (i, old.round))
+            swapped = (want.start, want.round) in self._clock_follow and new.seen == old.seen
+            if (new.sheet, new.program) == (old.sheet, old.program) or swapped:
+                plan.clashes.remove((i, new))
+                plan.swaps.append(Swap(want, new.before, list(new.after), True))
+            else:
+                self.changed.append((i, new))
+        back = {(i, x.round) for i, x in self.changed if isinstance(x, ClockClash)}
+        self._clock_todo = [(i, x) for i, x in self._clock_todo if (i, x.round) not in back]
+
+    def _clock_batch(self, plan: oficial_relogio.Plan, alone: bool) -> tuple[_ClockBatch, str]:
+        """Os primeiros rounds que cabem numa gravação, na ordem do envio (``alone``: os de um vídeo só), e quantos mapas ficam
+        para depois: a cada gravação a aba é lida de novo."""
+        size = {w.key: len(w.rows) for _, w in plan.new} | {x.want.key: len(x.before) + len(x.after) for x in plan.swaps}
+        left = sorted(key for key in size if self._video(key[0]) not in self._clock_refused)
+        now, lines = set(), 0
+        for key in left:
+            if now and (lines + size[key] > CLOCK_LINES or alone and self._video(key[0]) != self._video(left[0][0])):
+                break
+            now.add(key)
+            lines += size[key]
+        rest = len({key[0] for key in left if key not in now})
+        return (_ClockBatch([x for x in plan.new if x[1].key in now], [x for x in plan.swaps if x.want.key in now]),
+                f" (e mais {rest} mapa(s))" if rest else "")
+
+    def _clock_written(self, batch: _ClockBatch) -> None:
+        if self.client.notice:
+            self._warn(self.client.notice)
+        if self.client.unverified:
+            lines = oficial._rounds_text(row for row, *_ in self.client.unverified)
+            self._warn(f'a aba "{oficial_relogio.TAB}" guardou o link de outro jeito nas linhas {lines}: confira')
+        for want, rows, before, asked in batch.rounds:
+            s = self.maps[want.at]
+            was = [values[10:12] for values in before]
+            put = sum(row.time is not None for row in rows) - sum(any(v not in ("", oficial.UNSURE) for v in x) for x in was)
+            unknown = sum(row.time is None for row in rows) - sum(oficial.UNSURE in x for x in was)
+            if asked or put <= 0 and unknown <= 0:
+                s.clock_changed += 1
+            else:
+                s.clock_new += max(put, 0)
+                s.clock_unknown += max(unknown, 0)
+            self._clock_mine[want.key] = rows
+            self._clock_todo = [t for t in self._clock_todo if (t[0], t[1].round) != want.key]
+        self._save_clock(batch, "")
+
+    def _save_clock(self, batch: _ClockBatch, status: str) -> None:
+        """As linhas que entraram e as que saíram, no ``enviado_relogio.csv`` da pasta de cada vídeo."""
+        when = self._now().strftime("%Y-%m-%d %H:%M:%S")
+        files: dict[Path, list] = {}
+        for want, rows, before, _ in batch.rounds:
+            folder = self.maps[want.at].item.folder
+            if folder is None:
+                continue
+            was, now = [tuple(values[8:]) for values in before], [tuple(row[7:]) for row in rows]
+            # (a linha que era só o lugar reservado não saiu: ganhou a hora)
+            lines = [(x, "saiu") for x in was if x not in now and (x[2] or x[3])]
+            lines += [(x, WRITTEN) for x in now if x not in was]
+            files.setdefault(folder, []).extend((when, _shown(want.label), want.round, *map(_shown, values), status or what)
+                                                for values, what in lines)
+        for folder, lines in files.items():
+            if not append_sent(folder, lines, CLOCK_FILE, CLOCK_HEADER):
+                self._warn(f"não consegui gravar o {CLOCK_FILE} na pasta {Path(folder).name} (a pasta mudou de lugar?)")
 
     # ---------------------------------------------------------------- enviado_oficial.csv
 
@@ -800,7 +1064,7 @@ def _shown(value) -> str:
     return "'" + text if text.startswith(("=", "+", "-", "@")) else text
 
 
-def append_sent(folder, rows, name: str = SENT_FILE) -> bool:
+def append_sent(folder, rows, name: str = SENT_FILE, header=SENT_HEADER) -> bool:
     """Acrescenta as linhas ao ``enviado_oficial.csv`` (``name``) da pasta. Aberto no Excel (que não deixa gravar), vai para
     ``enviado_oficial_2.csv``, ``_3``..."""
     folder = Path(folder)
@@ -811,7 +1075,7 @@ def append_sent(folder, rows, name: str = SENT_FILE) -> bool:
             with path.open("a", newline="", encoding="utf-8-sig" if new else "utf-8") as fh:
                 writer = csv.writer(fh, delimiter=";")
                 if new:
-                    writer.writerow(SENT_HEADER)
+                    writer.writerow(header)
                 writer.writerows(rows)
             return True
         except OSError:

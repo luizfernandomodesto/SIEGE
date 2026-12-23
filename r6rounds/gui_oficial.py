@@ -18,6 +18,7 @@ import re
 import threading
 import traceback
 import webbrowser
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,9 +28,14 @@ from tkinter import font as tkfont
 
 from . import oficial_rede, theme
 from .homepage import Home
-from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem
+from .oficial import MARKED, PICKS_SCRIPT, TAB, Sheet, SheetProblem
 from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
 from .oficial_rede import OficialError
+from .oficial_relogio import NONE as NO_CLOCK
+from .oficial_relogio import SCRIPT as CLOCK_SCRIPT
+from .oficial_relogio import TAB as CLOCK_TAB
+from .oficial_relogio import WHAT as CLOCK_WHAT
+from .oficial_relogio import Tab as ClockTab
 
 SEND_TEXT = "Enviar para a oficial"
 FOLDER_TEXT = "Enviar uma pasta para a oficial"
@@ -69,7 +75,7 @@ GROUPS = (("Round inteiro", lambda what: what == "Round inteiro"), ("W/L", lambd
           ("Primeiro duelo", lambda what: what == "Primeiro duelo"),
           ("Kills", lambda what: what == "Kills"), ("Mortes", lambda what: what.endswith(" Died")),
           ("Objetivo", lambda what: what == "Objetivo"), (MARKED, lambda what: what == MARKED),
-          ("Personagens", lambda what: what == "Personagens"),
+          ("Personagens", lambda what: what == "Personagens"), (CLOCK_WHAT, lambda what: what == CLOCK_WHAT),
           ("Link do round", lambda what: what == "Round URL"),
           ("Placar", lambda what: what in ("ATK", "DEF", "RESULT")), ("Bans", lambda what: what.startswith("Ban ")),
           ("Link do mapa", lambda what: what == "VOD LINK"),
@@ -171,10 +177,13 @@ def headline(s: Sending) -> str:
     if outside:
         parts.append(f"{count(outside, 'mapa não foi', 'mapas não foram')} para a planilha.")
     check = sum(m.to_check for m in s.maps)
+    clock = clock_lines(s)
     if not parts and not s.error:
         if not s.maps:
             return "Não há nenhum mapa para enviar."
-        parts.append("Nada a preencher." if check else "Tudo o que o programa leu já está na planilha.")
+        parts.append("Nada a preencher." if check else "Tudo o que o programa leu já está na "
+                     + (f'aba "{TAB}".' if clock else "planilha."))
+    parts += clock
     if check:
         asked = ' com "?"' if any(m.asked for m in s.maps) else ""
         parts.append(f"{count(check, 'round', 'rounds')}{asked} para você conferir no vídeo.")
@@ -185,6 +194,27 @@ def headline(s: Sending) -> str:
     return "\n".join(parts)
 
 
+def clock_lines(s: Sending) -> list[str]:
+    """Os horários das kills: quantos foram, quantos rounds esperam e por quê, e os vídeos que não têm hora."""
+    parts = []
+    new, unknown = (sum(getattr(m, name) for m in s.maps) for name in ("clock_new", "clock_unknown"))
+    if new or unknown:
+        parts.append(f'{count(new, "horário", "horários")} na aba "{CLOCK_TAB}", em '
+                     f"{count(sum(1 for m in s.maps if m.clock_new or m.clock_unknown), 'mapa', 'mapas')}"
+                     + (f', e "?" em {count(unknown, "linha", "linhas")}, que o programa não viu.' if unknown else "."))
+    if changed := sum(m.clock_changed for m in s.maps):
+        parts.append(f'{count(changed, "round acertado", "rounds acertados")} na aba "{CLOCK_TAB}".')
+    if none := len({m.item.out.video for m in s.maps if any(note.startswith(NO_CLOCK) for note in m.clock_notes)}):
+        parts.append(f"{count(none, 'vídeo ficou', 'vídeos ficaram')} sem os horários das kills: veja por que no aviso "
+                     f"{'dele' if none == 1 else 'de cada um'}, embaixo.")
+    waits = Counter(why for m in s.maps for why in m.clock_waits.values())
+    if waits and not s.no_clock:
+        n = sum(waits.values())
+        why = "; ".join(f"{k} {text}" if len(waits) > 1 else text for text, k in waits.items())
+        parts.append(f"Os horários das kills de {count(n, 'round', 'rounds')} esperam ({why}).")
+    return parts
+
+
 def summary(s: Sending, name: str) -> str:
     """A linha do registro."""
     text = (f"{target_of(s).log} ({name}): {s.filled} célula(s) preenchida(s) em {sum(1 for m in s.maps if m.filled)} de "
@@ -193,10 +223,13 @@ def summary(s: Sending, name: str) -> str:
                     (sum(m.choice for m in s.maps), "mapa(s) para escolher"),
                     (sum(bool(m.waiting) and not m.choice for m in s.maps), "mapa(s) à espera de confirmação"),
                     (sum(bool(m.refused) for m in s.maps), "mapa(s) que a planilha não aceitou"),
-                    (sum(m.outside for m in s.maps), "mapa(s) fora da planilha")):
+                    (sum(m.outside for m in s.maps), "mapa(s) fora da planilha"),
+                    (sum(m.clock_new for m in s.maps), "horário(s) de kill"),
+                    (sum(m.clock_changed for m in s.maps), "round(s) trocado(s) nos horários"),
+                    (sum(len(m.clock_waits) for m in s.maps), "round(s) à espera nos horários")):
         if n:
             text += f", {n} {what}"
-    return ". ".join([text] + ([f"Parou: {s.error}"] if s.error else []) + [capital(w) for w in (*s.warnings, s.no_picks) if w])
+    return ". ".join([text] + ([f"Parou: {s.error}"] if s.error else []) + [capital(w) for w in (*s.warnings, *s.notices)])
 
 
 def map_text(m) -> str:
@@ -220,6 +253,8 @@ def map_text(m) -> str:
         done.append(f"{count(len(m.left), 'célula', 'células')} por preencher")
     if not done:
         done.append("nenhuma célula vazia para preencher" if m.clashes or m.to_check else "já estava tudo na planilha")
+    if m.clock_new:
+        done.append(count(m.clock_new, "horário", "horários"))
     if m.to_check:
         done.append(f"{count(m.to_check, 'round', 'rounds')} para conferir")
     return text + ", ".join(done)
@@ -538,7 +573,13 @@ class SetupWindow(_Window):
                 home = Home.from_reply(oficial_rede.Oficial(url, key, homepage=True).read())
             except (OficialError, SheetProblem) as exc:
                 home = exc                       # o outro botão funciona assim mesmo
-            return sheet.filled_rounds, sheet.next_free(), home, sheet.script
+            clock = None
+            if sheet.script >= CLOCK_SCRIPT:
+                try:
+                    clock = ClockTab.from_reply(oficial_rede.Oficial(url, key).read_clock())
+                except (OficialError, SheetProblem) as exc:
+                    clock = exc
+            return sheet.filled_rounds, sheet.next_free(), home, sheet.script, clock
 
         self.panel.run(work, lambda value, problem: self._tested(value, problem, (url, key, link)))
 
@@ -556,7 +597,7 @@ class SetupWindow(_Window):
         if problem:
             self._say(f"Não deu certo: {problem}", "Err.TLabel")
             return
-        rounds, free, home, script = value
+        rounds, free, home, script, clock = value
         place = (f"o próximo mapa novo entra na linha {free}" if free else
                  "não há mais linha livre para mapa novo (crie mais no fim da aba)")
         text = f"Ligado! A planilha tem {count(rounds, 'round preenchido', 'rounds preenchidos')}, e {place}. "
@@ -565,11 +606,17 @@ class SetupWindow(_Window):
                 home = f"o código que está no Google é de antes dele. Aqui mesmo, {oficial_rede.UPDATE_STEPS}"
             self._say(f"{text}O botão \"{SEND_TEXT}\" já funciona. O \"{HOME_TEXT}\" ainda não: {home}.", "Err.TLabel")
         elif script < PICKS_SCRIPT:
-            self._say(f"{text}Os botões já funcionam, mas os personagens (Atom OP a Kas OP) ainda não vão: o código que está "
-                      f"no Google é de antes deles. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
+            self._say(f"{text}Os botões já funcionam, mas os personagens (Atom OP a Kas OP) e os horários das kills ainda "
+                      f"não vão: o código que está no Google é de antes deles. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.",
+                      "Err.TLabel")
+        elif isinstance(clock, Exception):
+            self._say(f"{text}Os botões já funcionam, mas os horários das kills ainda não vão: {clock}.", "Err.TLabel")
         else:
+            times = (f'A aba "{CLOCK_TAB}" tem {count(len(clock.raw), "linha", "linhas")}, '
+                     f'{clock.reserved or "nenhuma"} à espera da hora' if clock.exists else
+                     f'A aba "{CLOCK_TAB}" é criada no primeiro envio que tiver a hora das kills')
             self._say(f"{text}A Homepage tem {count(home.filled, 'mapa', 'mapas')}, e o próximo entra na linha "
-                      f"{home.next_free}. Agora é só fechar esta janela e clicar em \"{SEND_TEXT}\" ou em "
+                      f"{home.next_free}. {times}. Agora é só fechar esta janela e clicar em \"{SEND_TEXT}\" ou em "
                       f"\"{HOME_TEXT}\".", "Ok.TLabel")
         self.app.status.set("O programa está ligado com a planilha oficial.")
 
@@ -811,6 +858,8 @@ class SendWindow(_Window):
         self.marked -= {_mark_key(*t) for t in self.sending.changed}      # estas ele olha de novo
         text = summary(self.sending, self.name)
         self.app.log(text + (f". {capital(self.problem)}" if self.problem else ""))
+        if self.sending.trace:
+            self.app.log(f"{CLOCK_TAB}: onde foi o erro do programa\n{self.sending.trace}")
         if not self.app.busy():
             choose = any(m.choice for m in self.sending.maps)
             self.app.status.set(f"{self.target.log}: " + ("o envio parou no meio, veja na janela dele."
@@ -868,13 +917,13 @@ class SendWindow(_Window):
         s = self.sending
         error = self.problem or (s.error if s else "")
         code = s.code if s and not self.problem else ""
-        started = bool(s and (s.filled or s.replaced or s.warnings))
+        started = bool(s and (s.filled or s.replaced or s.warnings))      # (com erro, os horários nem começaram)
         text = headline(s) if s else ""
         self.head.configure(text=text)
         lines = [f"{'Parou no meio' if started else 'Não enviei'}: {error}."] if error else []
         if code in SETUP_CODES:
             lines.append("Se precisar mexer na ligação, o botão é o \"Ligação com a planilha...\", embaixo.")
-        lines += [capital(w) + "." for w in ([*s.warnings, s.no_picks] if s else []) if w]
+        lines += [capital(w) + "." for w in ([*s.warnings, *s.notices] if s else [])]
         if changed := sum(self._other_question(i) for i in self._chosen()):
             lines.append(f"A pergunta de {count(changed, 'mapa marcado', 'mapas marcados')} mudou: leia de novo e, se for "
                          "isso, marque outra vez.")
@@ -890,7 +939,7 @@ class SendWindow(_Window):
         """Só aparece o que tem alguma coisa; a tabela, quando existe, fica com a maior parte da altura."""
         s = self.sending
         clashes = bool(s and s.clashes)
-        failed = bool(self.problem or s and (s.error or s.left))
+        failed = bool(self.problem or s and (s.error or s.left or s.clock_left))
         for widget, wanted in ((self.head, self.head.cget("text")), (self.trouble, self.trouble.cget("text")),
                                (self.again_button, failed), (self.close_button, not clashes),
                                (self.yes_box, bool(s and s.waiting)),
@@ -1030,7 +1079,7 @@ class SendWindow(_Window):
             text.insert("end", "\n")
         for warning in ([m.refused] if m.refused else []) + m.warnings:
             text.insert("end", capital(warning) + "\n", ("bad",))
-        for note in m.notes:
+        for note in (*m.notes, *filter(None, (*m.clock_notes, m.clock_problem))):
             text.insert("end", capital(note) + "\n", ("why" if m.outside else "note",))
 
     # ---------------------------------------------------------------- a tabela

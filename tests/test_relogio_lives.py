@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from r6rounds import cli, readings, relogio, relogio_lives, report, video
+from r6rounds import cli, oficial, readings, relogio, relogio_lives, report, video
 from r6rounds.answers import read_tables
 
 DATA = Path(__file__).parent / "data"
@@ -431,3 +431,78 @@ def test_the_command_line(tmp_path, capsys, monkeypatch):
     assert cli.main(["--relogio-das-kills", str(tmp_path / "nao_existe")]) == 2
     monkeypatch.setattr(relogio_lives, "make", lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
     assert cli.main(["--relogio-das-kills", str(tmp_path)]) == 130
+
+
+# ------------------------------------------------------------------------------------------------ para o "Enviar para a oficial"
+
+def _moments(folder: Path) -> tuple[list, str]:
+    """(os momentos dos rounds, por que o vídeo não tem a hora) da pasta, como o "Enviar para a oficial" a lê."""
+    out = oficial.maps_from_folder(folder)
+    assert len({m.no_clock for m in out}) == 1
+    return [(r.moments, r.url) for m in out for r in m.rounds], out[0].no_clock
+
+
+def test_the_sending_uses_the_clocks_the_button_already_read(tmp_path, monkeypatch, no_box_read):
+    """A live de antes do relógio, no envio para a oficial: vale o que o botão "Relógio das kills" já leu; a caixa-preta nunca é
+    aberta, e o que já foi visto não é refeito."""
+    folder = put(tmp_path, ONE)
+    before = prints(tmp_path)
+    moments, why = _moments(folder)
+    assert {m.clock for found, _ in moments for m in found} <= {"?"} and why == oficial.CLOCK_NOT_YET and prints(tmp_path) == before
+    monkeypatch.undo()
+    result = relogio_lives.make(tmp_path)
+    monkeypatch.setattr(relogio, "from_box", lambda *_: 1 / 0)
+    monkeypatch.setattr(readings, "replay", lambda *_: 1 / 0)
+    after = prints(tmp_path)
+    moments, why = _moments(folder)
+    assert why == "" and moments == [(row.moments, row.link) for row in result.rows] and any(m for m, _ in moments)
+    got = [(m.who, report.CLOCK_EVENTS[m.kind], m.clock) for m in moments[0][0] if m.kind != "plant"]
+    near(got[:7], SEEN[ONE])                                   # (a 8ª é a linha do feed que o TAB não confirma, sem a hora)
+    (folder / "caixa_preta.zip").unlink()                      # ele apagou a caixa-preta: o que foi lido dela vale
+    assert _moments(folder) == (moments, "")
+    assert {k: v for k, v in after.items() if "caixa_preta" not in k} == prints(tmp_path)
+
+
+def test_the_clocks_of_another_version_are_made_again_from_what_was_read(tmp_path, monkeypatch):
+    """O programa novo pode contar as kills de outro jeito: elas são refeitas uma vez, sem abrir a caixa-preta."""
+    folder = put(tmp_path, GRID)
+    relogio_lives.make(tmp_path)
+    monkeypatch.setattr(relogio, "from_box", lambda *_: 1 / 0)
+    file = folder / relogio_lives.SPANS_FILE
+    now, moments = json.loads(file.read_text(encoding="utf-8")), _moments(folder)
+    assert now["momentos"]["versao"] == relogio_lives.__version__
+    for old in ({k: v for k, v in now.items() if k != "momentos"}, {**now, "momentos": {**now["momentos"], "versao": "0.0"}},
+                {**now, "momentos": {"versao": relogio_lives.__version__, "leituras": now["momentos"]["leituras"]}}):
+        file.write_text(json.dumps(old), encoding="utf-8")
+        assert _moments(folder) == moments and json.loads(file.read_text(encoding="utf-8")) == now
+    for broken in ("", "[]", '{"leitor": 1}', json.dumps({**now, "caixa_preta": 1}), json.dumps({**now, "leitor": -1}),
+                   json.dumps({**now, "momentos": {}, "trechos": [["x"]]})):
+        file.write_text(broken, encoding="utf-8")
+        assert _moments(folder)[1] == oficial.CLOCK_NOT_YET    # (o botão lê de novo)
+
+
+def test_the_photos_of_the_single_screen_serve_too(tmp_path, monkeypatch, no_box_read):
+    folder = put(tmp_path, ONE)
+    (folder / "caixa_preta.zip").unlink()
+    assert not relogio_lives.can_read(folder) and _moments(folder)[1] == oficial.CLOCK_NEVER      # (o trecho não tem as fotos)
+    monkeypatch.setattr(readings, "load_kill_crops", lambda _: {"barras": []})
+    assert relogio_lives.can_read(folder) and _moments(folder)[1] == oficial.CLOCK_NOT_YET
+    monkeypatch.setattr(relogio, "from_photos", lambda crops, lines: [[0, 1.0, 55.0, 14, 81.9, 80.0]])
+    result = relogio_lives.make(tmp_path)
+    monkeypatch.setattr(relogio, "from_photos", lambda *_: 1 / 0)
+    assert result.named(relogio_lives.PHOTOS) == [ONE] and _moments(folder) == ([(r.moments, r.link) for r in result.rows], "")
+
+
+def test_the_clock_in_the_readings_is_the_one_of_the_analysis(tmp_path, no_box_read):
+    """A live já rodada com o relógio: a aba "Relógio das kills" da planilha dela, ou as leituras, se a planilha não a tem."""
+    folder = put(tmp_path, GRID)
+    rewrite(folder, lambda kills: kills.update(relogio=[]))
+    assert _moments(folder)[1] == oficial.CLOCK_NOT_READ       # (o relógio não ficou legível: o botão não tem o que fazer)
+
+
+def test_a_live_with_nothing_to_read_the_clock_from_is_said(tmp_path, no_box_read):
+    folder = put(tmp_path, GRID)
+    (folder / "caixa_preta.zip").unlink()
+    assert not relogio_lives.can_read(folder) and _moments(folder)[1] == oficial.CLOCK_NEVER
+    (folder / readings.FILE).unlink()
+    assert not relogio_lives.can_read(folder) and _moments(folder)[1] == oficial.CLOCK_NEVER

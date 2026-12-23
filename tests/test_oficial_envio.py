@@ -18,6 +18,7 @@ from r6rounds import oficial_envio as E
 from r6rounds import oficial_rede
 from r6rounds.job import JobResult
 from r6rounds.oficial import MARKED, PLAYERS
+from r6rounds.oficial_relogio import HEADER as CLOCK_TITLES
 from r6rounds.report import write_sheet
 from r6rounds.video import VideoSource
 
@@ -46,6 +47,8 @@ class FakeScript:
         self.busy = 0                                 # tantas leituras seguidas pegam outra gravação em andamento
         self.home: dict | None = None                 # a resposta de "ler_homepage"; None: o script é o de antes dela
         self.fresh: list = []                         # as linhas novas de cada gravação da Homepage
+        self.clock: list[list] | None = None          # as linhas da aba "Relógio das kills" (12 valores); None: ela não existe
+        self.clock_plays: list = []                   # o que acontece em cada gravação dela: "gravou", "nada", uma recusa ou uma função
 
     @property
     def rows(self):
@@ -67,6 +70,8 @@ class FakeScript:
         self.log.append(ask["acao"])
         if ask["acao"].endswith("_homepage"):
             return json.dumps(self._homepage(ask)).encode()
+        if ask["acao"].endswith("_relogio"):
+            return json.dumps(self._relogio(ask)).encode()
         if ask["acao"] == "ler":
             if self.busy:
                 self.busy -= 1
@@ -102,6 +107,49 @@ class FakeScript:
             assert rows[r - first][c - 1] == before and self.home["cabecalho"][c - 1] not in ("", "Tier", "OPK & OPD")
             rows[r - first][c - 1] = after
         return {"ok": True, "gravadas": len(ask["celulas"]), "nao_conferidas": [], "aviso": ""}
+
+    def _relogio(self, ask):
+        """A aba dos horários (a de verdade é testada com o script de verdade): tudo ou nada, e só com a aba como foi lida."""
+        if self.data["versao"] < 3:
+            return {"ok": False, "erro": "interno",
+                    "mensagem": "este script é de uma versão antiga e não conhece o pedido do programa"}
+        if ask["acao"] == "ler_relogio":
+            return {"ok": True, "versao": 3, "existe": False} if self.clock is None else {
+                "ok": True, "versao": 3, "existe": True, "cabecalho": list(CLOCK_TITLES), "livre": len(self.clock) + 2,
+                "linhas": [[n, *row] for n, row in enumerate(self.clock, start=2)]}
+        play = self.clock_plays.pop(0) if self.clock_plays else ""
+        if callable(play):
+            play()
+        elif isinstance(play, dict):
+            return {"ok": False, **play}
+        elif play == "nada":
+            raise TimeoutError("demorou")
+        rows = self.clock or []
+        now = {n: [n, *row] for n, row in enumerate(rows, start=2)}
+        if (ask["versao_da_aba"] == "nova") != (self.clock is None) or ask["livre"] != len(rows) + 2 or any(
+                now.get(line[0]) != line for swap in ask["trocas"] for line in swap["antes"]):
+            return {"ok": False, "erro": "mudou", "mensagem": "a aba mudou", "diferentes": []}
+        out: dict[int, list] = {1: [], **{n: [row] for n, row in enumerate(rows, start=2)}}
+        below = [group["depois_de"] for group in ask["novas"]]
+        assert len(set(below)) == len(below) and all(n in out for n in below)
+        for swap in ask["trocas"]:
+            lines = sorted(line[0] for line in swap["antes"])
+            assert lines and swap["depois"] and len({tuple(r[:4]) for r in swap["depois"]}) == 1
+            for n in lines:
+                out[n] = []
+            for i, row in enumerate(swap["depois"]):
+                out[lines[min(i, len(lines) - 1)]].append(row)
+            for group in ask["novas"]:                # (embaixo do round todo, já trocado)
+                group["depois_de"] = lines[-1] if group["depois_de"] in lines else group["depois_de"]
+        for group in ask["novas"]:
+            out[group["depois_de"]] += group["linhas"]
+        done = [row for part in (*ask["novas"], *ask["trocas"]) for row in part.get("linhas") or part["depois"]]
+        for row in done:
+            assert len(row) == 12 and bool(row[9]) != bool(row[10]) and row[8] in ("Kill", "Morreu", "Plant"), row
+        self.clock = [row for n in sorted(out) for row in out[n]]
+        if play == "gravou":
+            raise TimeoutError("demorou")
+        return {"ok": True, "gravadas": len(done), "aviso": ""}
 
     def _write(self, ask):
         for col, title in ask["titulos"].items():

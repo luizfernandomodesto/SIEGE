@@ -10,7 +10,8 @@ baixado, e nada do que está na pasta da live muda.
 - Live já com o relógio nas leituras: vale a aba "Relógio das kills" da planilha dela.
 - Sem a caixa-preta inteira: na live de uma tela só, as fotos da barra de cima do kills_linhas.npz (uma por linha do feed); nas
   outras, "?" no que faltar.
-- O que foi lido da caixa-preta fica em ``relogio.json``, na pasta da live: na próxima vez ela não é lida de novo.
+- O que foi lido da caixa-preta (ou das fotos) fica em ``relogio.json``, na pasta da live: na próxima vez ela não é lida de novo.
+  A hora de cada kill também fica lá: é com ela que o "Enviar para a oficial" preenche a aba "Relógio das kills" (``kept``).
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import momentos, readings, relogio, report
+from . import __version__, momentos, readings, relogio, report
 from .caixapreta import FILE as BOX_FILE, box_path
 from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
+from .momentos import Moment
 from .video import VideoSource
 
 SHEET = "relogio_das_kills.xlsx"
@@ -244,11 +246,97 @@ def _timed(rows: list, folder: Path, live: Live, tell) -> list:
     else:
         spans = _spans(folder, kills, live, tell)
     tell("vendo a hora de cada kill", BOX_SHARE)
-    maps = readings.replay({**data, "kills": {**kills, "relogio": spans}})
+    rows = _replayed(rows, folder, data, spans)
+    if live.how in (BOX, PHOTOS):
+        _keep(folder, rows, spans, live.how)
+    return rows
+
+
+def _replayed(rows: list, folder: Path, data: dict, spans: list) -> list:
+    """As kills refeitas pelas leituras (``data``) com os trechos do relógio: as linhas da planilha, com os momentos."""
+    maps = readings.replay({**data, "kills": {**data["kills"], "relogio": spans}})
     report.apply_round_fixes(maps, folder.name)
     csv_rows = _csv_rows(folder)
     source = VideoSource(folder, folder.name, _video_id(folder, csv_rows))
     return _joined(rows, maps, source, csv_rows)
+
+
+# ------------------------------------------------------------------------------------------------ o que fica guardado
+
+def _saved(folder: Path) -> dict:
+    """O ``SPANS_FILE`` da live, se é da leitura de hoje e da caixa-preta (ou das fotos) que está lá; {} se não."""
+    try:
+        saved = json.loads((folder / SPANS_FILE).read_text(encoding="utf-8"))
+        if saved["leitor"] != READER or not isinstance(saved["trechos"], list):
+            return {}
+        box = next((p for p in (folder / BOX_FILE, box_path(folder)) if p.exists()), None)
+        # (sem a caixa-preta, que ele pode ter apagado, vale o que foi lido dela)
+        return {} if box is not None and saved.get("caixa_preta", box.stat().st_size) != box.stat().st_size else saved
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _write(path: Path, saved: dict) -> None:
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(saved, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:           # (sem espaço ou pasta só de leitura: na próxima vez é lido de novo)
+        pass
+
+
+def _keep(folder: Path, rows: list, spans: list, how: str) -> None:
+    """Guarda no ``SPANS_FILE`` a hora de cada kill já vista. (A caixa-preta lida pela metade não guarda nada: é lida de novo.)"""
+    saved = _saved(folder) if how == BOX else {"leitor": READER, "trechos": spans}
+    if saved:
+        groups = [[(row.map, row.round, row.result, [list(m) for m in row.moments]) for row in group] for group in _matches(rows)]
+        _write(folder / SPANS_FILE, {**saved, "momentos": {**_moments_stamp(folder), "partidas": groups}})
+
+
+def _moments_stamp(folder: Path) -> dict:
+    """As kills são refeitas pelo programa de hoje: noutra versão (ou com outras leituras) a conta pode ser outra."""
+    return {"versao": __version__, "leituras": (folder / readings.FILE).stat().st_size}
+
+
+def kept(rows: list, folder: Path) -> list | None:
+    """As linhas da planilha de uma live antiga com a hora de cada kill que o botão "Relógio das kills" já leu (ou a análise dela,
+    se o relógio está nas leituras); None se ele ainda não passou por ela. A caixa-preta nunca é aberta aqui; feito noutra versão
+    do programa, só as kills são refeitas."""
+    saved = _saved(folder)
+    try:
+        if not saved:
+            data = readings.load(folder / readings.FILE)
+            if "relogio" not in (data.get("kills") or {}):
+                return None
+            return rows if any(row.moments for row in rows) else _replayed(rows, folder, data, data["kills"]["relogio"])
+        stamp = _moments_stamp(folder)
+        done = saved.get("momentos") or {}
+        groups = _matches(rows)
+        same = {key: done.get(key) for key in stamp} == stamp
+        if same and [was[0][0] for was in done.get("partidas") or ()] == [group[0].map for group in groups]:
+            out = []
+            for group, was in zip(groups, done["partidas"]):
+                found = {(no, wl): tuple(Moment(*m) for m in moments) for _, no, wl, moments in was}
+                out += [row._replace(moments=found.get((row.round, row.result), ()) if row.kills else ()) for row in group]
+            return out
+        rows = _replayed(rows, folder, readings.load(folder / readings.FILE), saved["trechos"])
+        _keep(folder, rows, saved["trechos"], BOX if "caixa_preta" in saved else PHOTOS)
+        return rows
+    except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
+        return None
+
+
+def can_read(folder: Path) -> bool:
+    """O botão "Relógio das kills" tem de onde tirar a hora desta live (a caixa-preta ou, na de uma tela só, as fotos)?"""
+    folder = Path(folder)
+    if any(p.exists() for p in (folder / BOX_FILE, box_path(folder))):
+        return True
+    try:
+        if "ocr" not in (readings.load(folder / readings.FILE).get("kills") or {}):
+            return False
+        return "barras" in (readings.load_kill_crops(folder) or {})
+    except Exception:  # noqa: BLE001 - sem as leituras, ou estragadas
+        return False
 
 
 def _spans(folder: Path, kills: dict, live: Live, tell) -> list:
@@ -275,12 +363,12 @@ def _spans(folder: Path, kills: dict, live: Live, tell) -> list:
     return spans
 
 
-def _box_spans(path: Path, kept: Path, tell) -> tuple[list, str]:
+def _box_spans(path: Path, file: Path, tell) -> tuple[list, str]:
     """Os trechos do relógio lidos da caixa-preta (ou do ``SPANS_FILE``, se ela já foi lida) e, se ela não tem a live toda, o que
     dizer dela."""
     stamp = {"leitor": READER, "caixa_preta": path.stat().st_size}
     try:
-        saved = json.loads(kept.read_text(encoding="utf-8"))
+        saved = json.loads(file.read_text(encoding="utf-8"))
         if all(saved.get(key) == value for key, value in stamp.items()):
             return saved["trechos"], saved.get("falta", "")
     except (OSError, ValueError, KeyError, AttributeError):
@@ -306,13 +394,7 @@ def _box_spans(path: Path, kept: Path, tell) -> tuple[list, str]:
         raise _Broken("os quadros da caixa-preta dela não abriram")
     if left:                  # (o ffmpeg parou no meio: vale o que deu para ler, e na próxima vez ela é lida de novo)
         return spans, "a caixa-preta dela só foi lida até um pedaço; tente de novo"
-    try:
-        tmp = kept.with_suffix(".tmp")
-        tmp.write_text(json.dumps({**stamp, **({"falta": missing} if missing else {}), "trechos": spans}, separators=(",", ":")),
-                       encoding="utf-8")
-        os.replace(tmp, kept)
-    except OSError:           # (sem espaço ou pasta só de leitura: na próxima vez ela é lida de novo)
-        pass
+    _write(file, {**stamp, **({"falta": missing} if missing else {}), "trechos": spans})
     return spans, missing
 
 

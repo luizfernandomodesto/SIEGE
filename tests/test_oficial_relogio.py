@@ -1,0 +1,609 @@
+"""O relógio das kills na planilha oficial: a aba "Relógio das kills", uma linha por kill, por morte e por plant.
+
+A planilha destes testes é inventada, e o script do Google é o de mentira de ``test_oficial_envio`` (nos últimos testes, o de
+verdade, no node). Os horários vão depois da "Dados das Taticas", que não muda, e nada deles pode atrapalhar o resto."""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import replace
+
+import pytest
+from test_oficial import WLS, block, link, map_out, reply, who
+from test_oficial_envio import FakeScript, half_done, sending, shopify
+
+from r6rounds import oficial_envio as E
+from r6rounds import oficial_relogio as C
+from r6rounds.momentos import Moment
+from r6rounds.oficial import CLOCK_NEVER, CLOCK_NOT_YET, PLAYERS, Sheet
+from r6rounds.oficial_rede import UPDATE_CLOCK, UPDATE_PICKS, UPDATE_PICKS_AND_CLOCK
+
+BOMB = "(Border) Armory"
+
+
+def moment(name, kind, clock, n, at, video="abcdefghijk"):
+    """Um momento do round ``n``, ``at`` segundos depois do começo dele."""
+    return Moment(name, kind, clock, 300.0 * n + at + 5, link(n, video, at) if clock != "?" else "")
+
+
+def timed(n, video="abcdefghijk"):
+    """Os momentos do round das kills de ``round_out``: GMZ, Atom, a morte do Kason, o plant (do Atom no ataque, deles na defesa)
+    e a 2ª kill do Atom depois."""
+    return (moment("GMZ", "kill", "2:20", n, 40, video), moment("Atom", "kill", "2:00", n, 60, video),
+            moment("Kason", "morreu", "1:30", n, 90, video),
+            moment("Atom" if n <= 6 else "Adversário", "plant", "0:41", n, 139, video),
+            moment("Atom", "kill", "plant +0:12", n, 151, video))
+
+
+def live(name="Border", changes=None, vod="abcdefghijk", **kw):
+    """Um mapa com a hora de cada kill. ``changes``: {round: campos do ``RoundOut``}; ``vod``: o vídeo dos links."""
+    out = map_out(name, changes=changes, **kw)
+    return replace(out, rounds=tuple(replace(r, url=r.url and link(r.round, vod), moments=r.moments or timed(r.round, vod))
+                                     for r in out.rounds))
+
+
+def rows_of(script, n, name="Border"):
+    """(jogador, evento, relógio, pós-plant) das linhas do round, na ordem da aba."""
+    return [tuple(row[7:11]) for row in script.clock or () if (row[2], row[3]) == (name, n)]
+
+
+def filled(script, n, **values):
+    """Põe valores na linha do round ``n`` do Border (linhas 14 a 25)."""
+    for title, value in values.items():
+        script.put(13 + n, title.replace("_", " "), value)
+
+
+ROUND = [("GMZ", "Kill", "2:20", ""), ("Atom", "Kill", "2:00", ""), ("Kason", "Morreu", "1:30", ""), ("Atom", "Plant", "0:41", ""),
+         ("Atom", "Kill", "", "0:12")]
+DEFENSE = [("Adversário", *row[1:]) if row[1] == "Plant" else row for row in ROUND]
+
+
+@pytest.fixture
+def sheet():
+    return FakeScript(shopify(), half_done())
+
+
+def sent(script, *maps, **kw):
+    s = sending(script, *(maps or (live(),)), **kw)
+    s.send()
+    return s
+
+
+# ------------------------------------------------------------------ as linhas
+
+def test_the_tab_is_made_and_each_kill_has_its_line(sheet, tmp_path):
+    s = sent(sheet, folder=tmp_path)
+    assert (s.error, s.notices, s.clashes) == ("", [], []) and sheet.log == ["ler", "gravar", "ler_relogio", "gravar_relogio"]
+    assert len(sheet.clock) == 60 and [r[3] for r in sheet.clock] == sorted(r[3] for r in sheet.clock)
+    assert sheet.clock[0] == ["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", BOMB, "GMZ", "Kill", "2:20", "", link(1, slip=40)]
+    assert sheet.clock[4][7:] == ["Atom", "Kill", "", "0:12", link(1, slip=151)]
+    assert all(rows_of(sheet, n) == (ROUND if n <= 6 else DEFENSE) for n in range(1, 13))
+    m, = s.maps
+    assert (m.clock_new, m.clock_unknown, m.clock_changed, m.clock_waits, m.clock_notes) == (60, 0, 0, {}, [])
+    raw = (tmp_path / "live" / E.CLOCK_FILE).read_bytes()
+    lines = list(csv.reader(raw.decode("utf-8-sig").splitlines(), delimiter=";"))
+    assert raw.startswith(b"\xef\xbb\xbf") and tuple(lines[0]) == E.CLOCK_HEADER and len(lines) == 61
+    assert lines[1] == ["2027-03-06 21:30:00", "Five Fears 03/05 Border", "1", "GMZ", "Kill", "2:20", "", link(1, slip=40), "gravado"]
+
+
+def test_sending_again_changes_nothing(sheet, tmp_path):
+    sent(sheet, folder=tmp_path)
+    before, tab = [list(r) for r in sheet.rows], [list(r) for r in sheet.clock]
+    s = sent(sheet, folder=tmp_path)
+    assert sheet.log[4:] == ["ler", "ler_relogio"] and (sheet.rows, sheet.clock) == (before, tab)
+    assert (s.maps[0].clock_new, s.clashes, s.notices, s.maps[0].clock_notes) == (0, [], [], [])
+
+
+def test_the_rest_of_the_sheet_is_never_a_line_different(sheet):
+    """A "Dados das Taticas" recebe exatamente o que recebia antes de a aba existir."""
+    other = FakeScript(shopify(), half_done())
+    sent(other, map_out())
+    sent(sheet)
+    assert sheet.rows == other.rows and other.clock is None and "ler_relogio" not in other.log
+
+
+def test_the_kills_are_the_ones_of_the_sheet(sheet):
+    """Ele corrigiu kills na planilha: jogador e quantidade são os de lá, e o que o programa não viu sai "?"."""
+    filled(sheet, 1, GMZ_Kills=2, Atom_Kills=1, Kason_Died=True)
+    filled(sheet, 2, Spiritz_Kills=3, GMZ_Died=True)
+    s = sent(sheet)
+    # (com 2 kills lidas e 1 na planilha, não se sabe qual das duas é: "?")
+    assert rows_of(sheet, 1) == [("GMZ", "Kill", "2:20", ""), ("Kason", "Morreu", "1:30", ""), ("Atom", "Plant", "0:41", ""),
+                                 ("Atom", "Kill", "?", ""), ("GMZ", "Kill", "?", "")]
+    assert rows_of(sheet, 2) == [("Atom", "Plant", "0:41", ""), ("GMZ", "Morreu", "?", "")] + [("Spiritz", "Kill", "?", "")] * 3
+    assert {r[11] for r in sheet.clock if r[3] == 2 and r[9] == "?"} == {link(2)}       # sem a hora, o começo do round
+    note, = s.maps[0].clock_notes
+    assert note.startswith("horários das kills: nos rounds 1 e 2 valem as kills e mortes da planilha, que não são as do programa")
+    assert "(round 1: Atom 1 (programa: 2), GMZ 2 (programa: 1); round 2: Atom 0 (programa: 2)" in note
+    assert note.endswith("GMZ morreu (programa: não), Kason não morreu (programa: morreu))")
+    # a pergunta das kills continua lá, e não segura a hora; no envio seguinte, nada muda e o aviso não se repete
+    assert [x.round for _, x in s.clashes if x.what == "Kills"] == [1, 2]
+    tab = [list(r) for r in sheet.clock]
+    s = sent(sheet)
+    assert sheet.clock == tab and not s.maps[0].clock_notes and s.maps[0].clock_new == 0
+
+
+def test_the_planter_is_the_one_of_the_sheet(sheet):
+    kills = {"kills": {**dict.fromkeys(PLAYERS, 0), "Atom": 1}, "died": who("GMZ")}
+    base = (moment("Atom", "kill", "2:00", 1, 60), moment("GMZ", "morreu", "1:30", 1, 90))
+    plants = {1: "?", 2: "Atom", 3: "Adversário", 4: "Atom", 5: "?"}
+    changes = {n: {**kills, "moments": (*base, moment(name, "plant", "0:41", n, 139))} for n, name in plants.items()}
+    changes[6] = {**kills, "moments": base}                    # (o plant que o programa não viu)
+    for n in (1, 2, 3, 6):
+        filled(sheet, n, Kason_Objetivo=True)
+    s = sent(sheet, live(changes=changes))
+    assert [next((r[0], r[2]) for r in rows_of(sheet, n) if r[1] == "Plant") for n in changes] == [
+        ("Kason", "0:41"), ("Kason", "0:41"), ("Kason", "0:41"), ("Atom", "0:41"), ("?", "0:41"), ("Kason", "?")]
+    assert s.error == ""
+    # na defesa, o plant é deles, e o Objetivo é a desativação
+    out = live(changes={9: {**kills, "moments": (*base, moment("?", "plant", "0:41", 9, 139))}})
+    script = FakeScript(shopify(), half_done())
+    filled(script, 9, Kason_Objetivo=True)
+    sent(script, out)
+    assert ("Adversário", "Plant", "0:41", "") in rows_of(script, 9)
+
+
+def test_a_round_without_kills_and_deaths_is_not_one_he_did_not_fill():
+    """Tudo em branco espera; o 0 escrito, não: é um round em que só houve o plant."""
+    zero = {f"{name} Kills": 0 for name in PLAYERS}
+    rows = block("Five Fears", "2027-03-05", "Border", 1, WLS, {2: zero, 3: {"Kason Died": True}, 4: {"GMZ Kills": "?"}})
+    plan = C.wanted(Sheet.from_reply(reply(rows)), [C.MapIn(0, live(), "Border", 2)])
+    assert plan.waits == {0: dict.fromkeys((1, *range(4, 13)), C.ASKED)}
+    assert [[r[7:11] for r in w.rows] for w in plan.wants] == [
+        [("Atom", "Plant", "0:41", "")], [("Kason", "Morreu", "1:30", ""), ("Atom", "Plant", "0:41", "")]]
+
+
+def test_what_the_google_would_read_as_a_formula_never_goes():
+    assert C._text("  '=SOMA(A1)") == "SOMA(A1)" and C._text("-") == "" and C._text(" ? ") == "?" and len(C._text("x" * 90)) == 60
+    assert C._times("plant +0:12") == ("", "0:12") and C._times("2:20") == ("2:20", "") and C._times("02:20") == ("2:20", "")
+    assert C._times("?") == C._times("4:10") == C._times("=1") == C._times("plant +") == ("?", "")
+    assert C._url("https://youtu.be/abcdefghijk?t=65") == "https://www.youtube.com/watch?v=abcdefghijk&t=65s" and C._url("=1") == ""
+
+
+# ------------------------------------------------------------------ a aba já criada, com o lugar de cada kill
+
+def reserved(script):
+    """A aba feita à mão da "Dados das Taticas": por jogador, as kills e a morte dele, e o plant no fim; sem as horas."""
+    sheet, rows = Sheet.from_reply(script.data), []
+    for b in sorted((b for b in sheet.blocks if b.date), key=lambda b: (b.date, b.start)):
+        for n in range(1, 13):
+            at = b.start + n - 1
+            events = [(who, "Kill") for who in PLAYERS for _ in range(sheet.get(at, f"kills:{who}") or 0)]
+            events += [(who, "Morreu") for who in PLAYERS if sheet.get(at, f"died:{who}") is True]
+            events += [(who, "Plant") for who in PLAYERS if sheet.get(at, f"obj:{who}") is True and n <= 6]
+            rows += [[b.date.isoformat(), b.team, b.map, n, sheet.get(at, "side"), sheet.get(at, "result"),
+                      sheet.get(at, "bomb"), *event, "", "", sheet.get(at, "url")] for event in events]
+    script.clock = rows
+    return script
+
+
+@pytest.fixture
+def ready():
+    """Dois mapas já preenchidos na "Dados das Taticas" e a aba com o lugar deles: o Bank de 01/03 e o Border de 05/03."""
+    script = FakeScript(block("Shopify", "2027-03-01", "Bank"), block("Five Fears", "2027-03-05", "Border"))
+    sent(script, bank(moments=()), replace(live(), rounds=map_out().rounds))
+    assert script.clock is None and script.get(14, "Atom Kills") == 2
+    filled(script, 1, Atom_Objetive=True)
+    return reserved(script)
+
+
+def bank(**kw):
+    out = live("Bank", team="SHOPIFY", date="2027-03-01", vod="bankbankban")
+    return replace(out, rounds=tuple(replace(r, **kw) for r in out.rounds))
+
+
+def test_the_reserved_lines_are_filled_without_asking(ready, tmp_path):
+    """É a regra dele: o que está em branco e já tem o lugar, o programa preenche sozinho."""
+    before, places = [list(r) for r in ready.rows], [r[:4] for r in ready.clock]
+    assert rows_of(ready, 1) == [("Atom", "Kill", "", "")] * 2 + [("GMZ", "Kill", "", ""), ("Kason", "Morreu", "", ""),
+                                                                  ("Atom", "Plant", "", "")]
+    s = sent(ready, folder=tmp_path)
+    assert (s.clashes, s.notices, s.warnings, s.error) == ([], [], [], "") and ready.rows == before
+    # na ordem do relógio, com o link do momento; o plant que não tinha lugar entrou
+    assert [rows_of(ready, n) for n in (1, 2, 7)] == [ROUND, ROUND, DEFENSE] and ready.clock[48][11] == link(1, slip=40)
+    m, = s.maps
+    assert (m.clock_new, m.clock_unknown, m.clock_changed) == (60, 0, 0) and len(ready.clock) == len(places) + 11
+    # o mapa que não foi neste envio continua em branco, e a ordem da aba é a mesma
+    assert {tuple(r[9:11]) for r in ready.clock if r[2] == "Bank"} == {("", "")}
+    assert [r[:4] for r in ready.clock] == sorted(r[:4] for r in ready.clock)
+    lines = list(csv.reader((tmp_path / "live" / E.CLOCK_FILE).read_text(encoding="utf-8-sig").splitlines(), delimiter=";"))
+    assert len(lines) == 61 and {r[-1] for r in lines[1:]} == {"gravado"}
+    tab = [list(r) for r in ready.clock]
+    s = sent(ready)
+    assert ready.clock == tab and not s.maps[0].clock_new and not s.maps[0].clock_changed and ready.log[-1] == "ler_relogio"
+
+
+def test_what_the_program_does_not_know_is_a_question_mark_and_he_can_write_over_it(ready):
+    unknown = tuple(m._replace(clock="?", link="") if m.who == "Kason" else m for m in timed(1))
+    old = live(changes={1: {"moments": unknown}, 2: {"moments": tuple(m._replace(clock="?", link="") for m in timed(2))}})
+    s = sent(ready, old)
+    assert rows_of(ready, 1) == [("Kason", "Morreu", "?", "") if r[0] == "Kason" else r for r in ROUND]
+    assert {r[2] for r in rows_of(ready, 2)} == {"?"} and {r[11] for r in ready.clock if r[2:4] == ["Border", 2]} == {link(2)}
+    assert (s.maps[0].clock_new, s.maps[0].clock_unknown) == (54, 6) and not s.clashes
+    death = next(i for i, r in enumerate(ready.clock) if r[2:4] == ["Border", 1] and r[8] == "Morreu")
+    ready.clock[death][9] = "01:31"                            # (do jeito que ele digitar)
+    tab = [list(r) for r in ready.clock]
+    s = sent(ready, old)
+    assert ready.clock == tab and not s.clashes
+    s = sent(ready)                                            # a versão nova lê as que faltavam: a dele fica
+    assert not s.clashes and rows_of(ready, 2) == ROUND
+    assert (ready.clock[death][9], ready.clock[death][11]) == ("1:31", link(1, slip=90))
+
+
+def test_a_round_he_started_to_write(ready):
+    """As horas que ele digitou batem (até 1 s): o resto do round entra sozinho. Uma não bate: uma pergunta para o round."""
+    def write(n, name, event, value, col=9):
+        next(r for r in ready.clock if r[2:4] == ["Border", n] and r[7:9] == [name, event] and not r[9] and not r[10])[col] = value
+
+    write(1, "Atom", "Kill", "2:01")
+    write(1, "Atom", "Kill", "0:12", 10)
+    write(2, "GMZ", "Kill", "1:55")
+    write(3, "Kason", "Morreu", "1:30")
+    write(3, "Atom", "Kill", "1:59")
+    write(4, "Atom", "Kill", "2.00")                           # (escrita de outro jeito)
+    s = sent(ready)
+    assert rows_of(ready, 1) == [r if r[2] != "2:00" else ("Atom", "Kill", "2:01", "") for r in ROUND]
+    assert rows_of(ready, 3) == [r if r[2] != "2:00" else ("Atom", "Kill", "1:59", "") for r in ROUND]
+    assert next(r[11] for r in ready.clock if r[2:4] == ["Border", 1] and r[9] == "2:01") == link(1, slip=60)
+    (_, x), = s.clashes
+    assert (x.round, x.sheet, x.program) == (2, "GMZ Kill 1:55", "GMZ Kill 2:20; Atom Plant 0:41")
+    assert x.note == "o round passa de 4 para 5 linhas" and [r[2] for r in rows_of(ready, 2)].count("") == 3
+    assert "o round 4 tem na aba uma linha escrita de outro jeito" in s.maps[0].clock_notes[0] and ("Atom", "Kill", "2.00", "") in \
+        rows_of(ready, 4)
+    s.replace(s.clashes)
+    assert rows_of(ready, 2) == ROUND and not s.clashes
+
+
+def test_the_kills_he_corrected_after_the_tab_was_made(ready):
+    """A linha reservada da kill que saiu da "Dados das Taticas" sai sozinha, e a que entrou ganha a dela."""
+    filled(ready, 1, Atom_Kills=1, Spiritz_Kills=1)
+    filled(ready, 2, Side="Defesa", Bomb="(Border) Vent", W_OR_L="L")
+    s = sent(ready)
+    assert [x.what for _, x in s.clashes if x.what == C.WHAT] == []
+    assert rows_of(ready, 1) == [("GMZ", "Kill", "2:20", ""), ("Kason", "Morreu", "1:30", ""), ("Atom", "Plant", "0:41", ""),
+                                 ("Atom", "Kill", "?", ""), ("Spiritz", "Kill", "?", "")]
+    assert {tuple(r[4:7]) for r in ready.clock if r[2:4] == ["Border", 2]} == {("Defesa", "L", "(Border) Vent")}
+    assert rows_of(ready, 2) == DEFENSE
+
+
+def test_the_map_he_corrected_after_the_tab_was_made(ready):
+    """Outro time na "Dados das Taticas": as linhas reservadas são achadas pelo começo do round, e seguem sem perguntar."""
+    for n in range(12):
+        ready.put(14 + n, "Team Name", "Outro Time")
+    size = len(ready.clock)
+    s = sent(ready, live(team="OUTRO TIME"))
+    assert not s.clashes and {r[1] for r in ready.clock if r[2] == "Border"} == {"Outro Time"} and len(ready.clock) == size + 11
+
+
+def test_a_new_round_goes_to_its_place_in_the_tab(ready):
+    """A ordem da aba é a da "Dados das Taticas" (o dia, e nele a ordem dos blocos), e não a do envio."""
+    whole = [list(r) for r in ready.clock]
+    ready.clock = [r for r in whole if (r[2], r[3]) not in (("Border", 1), ("Border", 5), ("Border", 6), ("Bank", 12))]
+    kafe = live("Kafe", team="SHOPIFY", date="2027-03-03", video="kafe", vod="kafekafekaf")      # (bloco novo, no fim da planilha)
+    s = sent(ready, kafe, live(), replace(bank(), video="bank"))
+    assert (s.clashes, s.warnings) == ([], []) and ready.get(26, "Map") == "Kafe"
+    order = list(dict.fromkeys((r[2], r[3]) for r in ready.clock))
+    assert order == [(name, n) for name in ("Bank", "Kafe", "Border") for n in range(1, 13)] and len(ready.clock) == 180
+    assert ready.log.count("gravar_relogio") == 1
+
+
+def test_with_the_tab_in_another_order_the_new_rounds_go_to_the_end(ready):
+    ready.clock = sorted((r for r in ready.clock if (r[2], r[3]) != ("Bank", 4)), key=lambda r: (r[7], r[8], r[0], r[3]))
+    s = sent(ready)                                            # (nada de novo: só o que já tem lugar)
+    assert not s.warnings and not s.clashes and all(sorted(rows_of(ready, n)) == sorted(ROUND) for n in range(1, 7))
+    s = sent(ready, bank())
+    assert s.warnings == [E.CLOCK_UNSORTED] and rows_of(ready, 4, "Bank") == ROUND
+    assert [r[2:4] for r in ready.clock[-5:]] == [["Bank", 4]] * 5 and not s.clashes
+
+
+# ------------------------------------------------------------------ o que espera
+
+def test_rounds_he_did_not_fill_yet_wait(sheet):
+    """Kills "?", linha "Not Played" e mapa sem a confirmação: a hora vai no envio de depois de ele resolver."""
+    doubt = {"doubt": "round ganho por eliminação com 3 kills (faltam 2)", "unsure": frozenset({"kills"})}
+    filled(sheet, 3, W_OR_L="Not Played")
+    out, other = live(changes={2: doubt}), live("Kafe", team="TIME NOVO", video="outra")
+    s = sent(sheet, out, other)
+    assert sheet.get(15, "Atom Kills") == "?" and s.waiting == [1]
+    assert s.maps[0].clock_waits == {2: C.ASKED, 3: C.HELD} and s.maps[1].clock_waits == dict.fromkeys(range(1, 13), C.UNSURE_MAP)
+    assert {r[3] for r in sheet.clock} == {1, *range(4, 13)} and {r[2] for r in sheet.clock} == {"Border"}
+    s.confirm([1])
+    assert len([r for r in sheet.clock if r[2] == "Kafe"]) == 60 and not s.maps[1].clock_waits and s.maps[0].clock_new == 50
+    # ele conferiu as kills no vídeo e escreveu na planilha
+    filled(sheet, 2, Atom_Kills=2, GMZ_Kills=1, Hotancold_Kills=0, Spiritz_Kills=0, Kason_Kills=0, Kason_Died=True)
+    s = sent(sheet, out)
+    assert rows_of(sheet, 2) == ROUND and s.maps[0].clock_new == 5
+    assert [r[3] for r in sheet.clock[:15]] == [1] * 5 + [2] * 5 + [4] * 5       # (no lugar dele, e não no fim)
+
+
+def test_only_waiting_rounds_do_not_make_an_empty_tab():
+    script = FakeScript(shopify())
+    s = sent(script, live(team="TIME NOVO"))
+    assert s.waiting == [0] and script.clock is None and script.log == ["ler"]
+
+
+def test_the_times_follow_the_kills_he_replaces(sheet, tmp_path):
+    """Ele manda trocar as kills do round na janela: as linhas do programa na aba mudam junto, sem outra pergunta."""
+    filled(sheet, 1, Atom_Kills=3, GMZ_Kills=1, Kason_Died=True)
+    s = sent(sheet, folder=tmp_path)
+    assert rows_of(sheet, 1) == [*ROUND, ("Atom", "Kill", "?", "")]
+    s.replace([t for t in s.clashes if t[1].what == "Kills"])
+    assert sheet.get(14, "Atom Kills") == 2 and rows_of(sheet, 1) == ROUND and s.maps[0].clock_changed == 1
+    assert sheet.log[4:] == ["gravar", "ler", "ler_relogio", "gravar_relogio"] and not s.clashes and not s.maps[0].clock_notes
+    last = list(csv.reader((tmp_path / "live" / E.CLOCK_FILE).read_text(encoding="utf-8-sig").splitlines(), delimiter=";"))[-10:]
+    assert last[-1][3:7] + last[-1][8:] == ["Atom", "Kill", "?", "", "saiu"] and {r[-1] for r in last[:-1]} == {"gravado"}
+
+
+def test_what_he_wrote_in_the_tab_does_not_follow(sheet):
+    """Trocadas as kills, o round da aba em que ele mexeu continua sendo uma pergunta."""
+    filled(sheet, 1, Atom_Kills=3, GMZ_Kills=1, Kason_Died=True)
+    s = sent(sheet)
+    sheet.clock[0][9] = "2:55"
+    s.replace([t for t in s.clashes if t[1].what == "Kills"])
+    (_, x), = s.clashes
+    assert (x.what, x.round) == (C.WHAT, 1) and x.sheet.startswith("GMZ Kill 2:55") and rows_of(sheet, 1)[0][2] == "2:55"
+
+
+# ------------------------------------------------------------------ o que já está na aba
+
+def test_what_he_wrote_is_a_question_for_each_round(sheet):
+    sent(sheet)
+    sheet.clock[0][9] = "2:55"                                 # round 1: outra hora
+    del sheet.clock[1]                                         # ... e apagou uma kill
+    sheet.clock[4][7] = "Hotancold"                            # round 2: a kill do GMZ é de outro
+    sheet.clock.insert(9, [*sheet.clock[9][:7], "Spiritz", "Morreu", "1:05", "", ""])      # round 3: uma morte a mais
+    s = sent(sheet)
+    assert [(x.what, x.round, x.sheet, x.program) for _, x in s.clashes] == [
+        (C.WHAT, 1, "GMZ Kill 2:55", "GMZ Kill 2:20; Atom Kill 2:00"), (C.WHAT, 2, "Hotancold Kill 2:20", "GMZ Kill 2:20"),
+        (C.WHAT, 3, "Spiritz Morreu 1:05", "não tem")]
+    assert [x.note for _, x in s.clashes] == ["o round passa de 4 para 5 linhas", "", "o round passa de 6 para 5 linhas"]
+    assert s.clashes[0][1].url == link(1)
+    s.replace(s.clashes[:2])
+    assert rows_of(sheet, 1) == rows_of(sheet, 2) == ROUND and len(sheet.clock) == 61
+    assert [x.round for _, x in s.clashes] == [3] and s.maps[0].clock_changed == 2 and s.replaced == 0
+    assert "gravar" not in sheet.log[-5:]                      # a "Dados das Taticas" só foi lida
+
+
+def test_what_is_a_copy_of_the_sheet_follows_it(sheet):
+    """Side, W/L, Bomb e o link do momento não são perguntas, e a linha que falta entra sozinha."""
+    sent(sheet)
+    want = [list(r) for r in sheet.clock]
+    sheet.clock[0][4:7], sheet.clock[1][11] = ["Defesa", "?", "(Border) Vent"], link(1)
+    del sheet.clock[7]
+    s = sent(sheet)
+    assert (s.clashes, sheet.clock) == ([], want) and (s.maps[0].clock_new, s.maps[0].clock_changed) == (1, 1)
+    # o link de outro vídeo da mesma partida serve, e o "?" da planilha não apaga a bomb da aba
+    sheet.clock[1][11] = link(1, "lmnopqrstuv", 60)
+    filled(sheet, 1, Bomb="?")
+    s = sent(sheet, live(changes={1: {"bomb": ""}}))
+    assert sheet.clock[1][11] == link(1, "lmnopqrstuv", 60) and sheet.clock[0][6] == BOMB and not s.maps[0].clock_changed
+
+
+def test_a_question_that_changed_comes_back_to_him(sheet):
+    sent(sheet)
+    sheet.clock[0][9] = "2:55"
+    s = sent(sheet)
+    sheet.clock[0][9] = "2:50"
+    s.replace(s.clashes)
+    assert [(x.sheet, x.program) for _, x in s.changed] == [("GMZ Kill 2:50", "GMZ Kill 2:20")] and rows_of(sheet, 1)[0][2] == "2:50"
+
+
+def test_the_question_mark_is_filled_and_never_erases(sheet):
+    """A versão nova sabe a hora que era "?": entra sozinha. A que ele pôs no lugar do "?" fica, também com o "?" de novo."""
+    unknown = tuple(m._replace(clock="?", link="") if m.kind in ("morreu", "plant") else m for m in timed(1))
+    old = live(changes={1: {"moments": unknown, "bomb": ""}})
+    sent(sheet, old)
+    assert ("Kason", "Morreu", "?", "") in rows_of(sheet, 1) and {r[6] for r in sheet.clock[:5]} == {"?"}
+    plant = next(r for r in sheet.clock if r[8] == "Plant")
+    plant[9] = "0:44"
+    s = sent(sheet, old)
+    assert not s.clashes and s.maps[0].clock_changed == 0 and plant[9] == "0:44"
+    filled(sheet, 1, Bomb=BOMB)
+    s = sent(sheet, live(changes={1: {"moments": tuple(m for m in timed(1) if m.kind != "plant")}}))
+    assert not s.clashes and s.maps[0].clock_new == 1 and {r[6] for r in sheet.clock[:5]} == {BOMB}
+    assert rows_of(sheet, 1) == [("Atom", "Plant", "0:44", "") if r[1] == "Plant" else r for r in ROUND]
+    assert next(r[11] for r in sheet.clock[:5] if r[8] == "Morreu") == link(1, slip=90)
+
+
+def test_one_second_of_difference_is_the_same_time(sheet):
+    sent(sheet)
+    near = tuple(m._replace(clock={"2:20": "2:21", "plant +0:12": "plant +0:11"}.get(m.clock, m.clock)) for m in timed(1))
+    far = tuple(m._replace(clock="2:22" if m.clock == "2:20" else m.clock) for m in timed(2))
+    s = sent(sheet, live(changes={1: {"moments": near}, 2: {"moments": far}}))
+    assert [(x.round, x.sheet, x.program) for _, x in s.clashes] == [(2, "GMZ Kill 2:20", "GMZ Kill 2:22")]
+    assert rows_of(sheet, 1) == ROUND and not s.maps[0].clock_changed
+
+
+def test_he_may_sort_the_tab_and_erase_rounds(sheet):
+    s = sent(sheet)
+    sheet.clock.sort(key=lambda r: (r[7], r[9], -r[3]))
+    tab = [list(r) for r in sheet.clock]
+    assert sent(sheet).clashes == [] and sheet.clock == tab
+    # o round que ele apagou não volta neste envio; num envio novo, volta
+    sheet.clock = [r for r in sheet.clock if r[3] != 5]
+    s.retry()
+    assert len(sheet.clock) == 55 and s.maps[0].clock_new == 60
+    assert sent(sheet).maps[0].clock_new == 5 and len(sheet.clock) == 60
+
+
+def test_a_line_written_in_another_way_is_left_alone(sheet):
+    sent(sheet)
+    for change in ({8: "TK"}, {9: "uns 2 min"}, {9: "2:20", 10: "0:12"}, {3: "5b"}):
+        row = next(r for r in sheet.clock if r[3] == 5)
+        was = list(row)
+        for col, value in change.items():
+            row[col] = value
+        s = sent(sheet)
+        assert not s.clashes and s.maps[0].clock_new == (3 in change) and len(sheet.clock) == 60 + (3 in change)
+        # (com o número do round estragado, não se sabe de que round ela é: a que falta entra)
+        assert s.maps[0].clock_notes == ([] if 3 in change else [
+            f"horários das kills: o round 5 tem na aba uma linha escrita de outro jeito (a {sheet.clock.index(row) + 2}): não mexi"])
+        row[:] = was
+
+
+def test_the_team_he_corrected_later_is_a_question_and_not_new_lines(sheet):
+    sent(sheet)
+    for n in range(12):
+        sheet.put(14 + n, "Team Name", "Outro Time")
+    s = sent(sheet, live(team="OUTRO TIME"))
+    assert len(sheet.clock) == 60 and len(s.clashes) == 12 and not s.maps[0].clock_new
+    assert (s.clashes[0][1].sheet, s.clashes[0][1].program) == ("Team Five Fears", "Team Outro Time")
+    s.replace(s.clashes)
+    assert {r[1] for r in sheet.clock} == {"Outro Time"} and len(sheet.clock) == 60 and not s.clashes
+
+
+# ------------------------------------------------------------------ o mesmo mapa duas vezes, dois vídeos
+
+def twice():
+    """O mesmo time e mapa duas vezes no dia, no mesmo vídeo: o 2º jogo começa 4000 s depois."""
+    first = live()
+    late = tuple(replace(r, result="L" if r.result == "W" else "W", url=link(r.round, slip=4000),
+                         moments=tuple(m._replace(link=link(r.round, slip=4000 + i)) for i, m in enumerate(r.moments)))
+                 for r in first.rounds)
+    return first, replace(first, rounds=late)
+
+
+def test_the_same_map_twice_in_a_day():
+    script = FakeScript(shopify())
+    s = sent(script, *(replace(m, opponent="SHOPIFY") for m in twice()))
+    s.confirm(s.waiting)                                       # (o 2º pergunta: o vídeo tem mais de um Border)
+    assert len(script.clock) == 120 and [r[5] for r in script.clock if r[3] == 1] == ["W"] * 5 + ["L"] * 5
+    for _ in range(2):
+        s = sent(script, *(replace(m, opponent="SHOPIFY") for m in twice()))
+        assert len(script.clock) == 120 and not s.clashes and not s.maps[0].clock_new and not s.maps[1].clock_new
+        script.clock.sort(key=lambda r: (r[7], r[3]))
+    # sem o link, não dá para saber de qual das duas é a linha
+    for row in script.clock:
+        row[11] = "" if row[3] == 4 else row[11]
+    script.clock = [r for r in script.clock if r[3] != 4 or r[7] != "GMZ"]
+    s = sent(script, *(replace(m, opponent="SHOPIFY") for m in twice()))
+    assert not s.clashes and all("não sei de qual das duas partidas" in m.clock_notes[0] for m in s.maps)
+
+
+def test_two_videos_of_the_same_match_are_one_set_of_lines(sheet):
+    """A grade e a tela única: uma linha por kill, e a hora que uma não leu vem da outra."""
+    unknown = tuple(m._replace(clock="?", link="") if m.who == "Kason" else m for m in timed(1))
+    grid = live(changes={1: {"moments": unknown}}, video="grade")
+    solo = live(video="tela única", vod="lmnopqrstuv")
+    s = sent(sheet, grid, solo)
+    assert len(sheet.clock) == 60 and rows_of(sheet, 1) == ROUND and s.error == ""
+    assert "lmnopqrstuv" in sheet.clock[2][11] and "abcdefghijk" in sheet.clock[0][11]
+    # depois, só o outro vídeo: os links dele não são uma diferença
+    s = sent(sheet, solo)
+    assert [x for _, x in s.clashes if x.what == C.WHAT] == [] and len(sheet.clock) == 60
+
+
+# ------------------------------------------------------------------ o que dá errado não atrapalha o resto
+
+def test_the_old_script_only_leaves_the_times_out():
+    script = FakeScript(shopify(), half_done(), versao=2)
+    s = sent(script)
+    assert s.error == "" and s.filled and s.notices == [UPDATE_CLOCK] and script.log == ["ler", "gravar"] and not s.clock_left
+    s = sent(script, live(picks={"Atom": "mir"}))              # os personagens também não foram: um aviso só
+    assert (s.no_picks, s.no_clock, s.notices) == (UPDATE_PICKS, UPDATE_CLOCK, [UPDATE_PICKS_AND_CLOCK])
+
+
+@pytest.mark.parametrize("refusal, left", [
+    ({"erro": "cabecalho", "mensagem": "a aba tem outros títulos"}, True), ({"erro": "aba", "mensagem": "a aba não é essa"}, True),
+    ({"erro": "interno", "mensagem": "este script é de uma versão antiga e não conhece o pedido do programa"}, False)])
+def test_a_tab_that_can_not_be_read_only_leaves_the_times_out(sheet, monkeypatch, refusal, left):
+    real = sheet._relogio
+    monkeypatch.setattr(sheet, "_relogio", lambda ask: {"ok": False, **refusal})
+    s = sent(sheet)
+    assert (s.error, s.warnings, s.clock_left) == ("", [], left) and s.filled and s.left == 0 and sheet.clock is None
+    assert s.notices == [UPDATE_CLOCK if not left else f"os horários das kills não foram: {refusal['mensagem']}"]
+    monkeypatch.setattr(sheet, "_relogio", real)
+    s.retry()                                                  # o "Tentar de novo" da janela
+    assert not s.notices and len(sheet.clock) == 60
+
+
+def test_a_mistake_of_the_program_only_leaves_the_times_out(sheet, monkeypatch):
+    monkeypatch.setattr(C, "plan", lambda *a: 1 / 0)
+    s = sent(sheet)
+    assert s.error == "" and s.filled and s.notices == ["os horários das kills não foram: erro do programa (ZeroDivisionError)"]
+    assert "oficial_envio.py" in s.trace
+
+
+def test_no_times_when_the_sending_stops(sheet):
+    sheet.lost = ["caiu"]
+    s = sent(sheet)
+    assert s.error and not s.notices and sheet.clock is None
+
+
+@pytest.mark.parametrize("play", ["gravou", "nada"])
+def test_a_lost_reply_never_repeats_lines(sheet, tmp_path, play):
+    sheet.clock_plays = [play]
+    s = sent(sheet, folder=tmp_path)
+    assert len(sheet.clock) == 60 and s.maps[0].clock_new == 60 and not s.notices
+    assert sheet.log[2:] == ["ler_relogio", "gravar_relogio", "ler_relogio"] + ["gravar_relogio"] * (play == "nada")
+    # a internet caiu junto: fica dito, e o envio seguinte confere
+    script = FakeScript(shopify(), half_done())
+    script.clock_plays = [lambda: setattr(script, "offline", True), ""]
+    real = script._relogio
+
+    def cut(ask):
+        answer = real(ask)
+        if ask["acao"] == "gravar_relogio":
+            script.offline = True
+            raise TimeoutError("demorou")
+        return answer
+
+    script._relogio = cut
+    s = sending(script, live(), folder=tmp_path)
+    s.send()
+    assert s.error == "" and s.clock_left and s.notices[0].startswith("não sei se os horários de 12 round(s) foram gravados")
+    script.offline, script._relogio = False, real
+    s.retry()
+    assert len(script.clock) == 60 and s.maps[0].clock_new == 60 and not s.notices
+    last = (tmp_path / "live" / E.CLOCK_FILE).read_text(encoding="utf-8-sig").splitlines()[-120:]
+    assert [line.split(";")[-1] for line in last] == [E.NO_REPLY] * 60 + ["gravado"] * 60
+
+
+def test_the_tab_that_changes_is_read_again(sheet):
+    sent(sheet, live("Kafe", team="SHOPIFY", video="outra"))
+    sheet.clock_plays = [lambda: sheet.clock.insert(0, sheet.clock.pop())] + [lambda: sheet.clock.pop(0)]
+    s = sent(sheet)
+    assert s.notices == [] and rows_of(sheet, 1) == ROUND and s.maps[0].clock_new == 60
+
+
+def test_a_video_the_tab_refuses_does_not_hold_the_others(sheet, tmp_path):
+    no = {"erro": "valor", "mensagem": "a linha do round 3 não serve"}
+    sheet.clock_plays = [no, no]
+    s = sent(sheet, live(video="a"), live("Kafe", team="SHOPIFY", video="b"), folder=tmp_path)
+    assert {r[2] for r in sheet.clock} == {"Kafe"} and s.clock_left and not s.notices and s.error == ""
+    assert [m.clock_problem for m in s.maps] == ["os horários das kills não foram: a linha do round 3 não serve", ""]
+    s.retry()
+    assert len(sheet.clock) == 120 and not s.clock_left and not s.maps[0].clock_problem
+
+
+def test_big_folders_go_in_parts(monkeypatch):
+    sheet = FakeScript(shopify(), spare=6)
+    monkeypatch.setattr(E, "CLOCK_LINES", 130)
+    maps = [live(name, team="SHOPIFY", video=name) for name in ("Kafe", "Labs", "Lair", "Villa", "Chalet")]
+    s = sent(sheet, *maps)
+    assert sheet.log.count("gravar_relogio") == 3 and len(sheet.clock) == 300 and not s.notices
+    assert list(dict.fromkeys(r[2] for r in sheet.clock)) == ["Kafe", "Labs", "Lair", "Villa", "Chalet"]
+
+
+# ------------------------------------------------------------------ as lives sem a hora
+
+def test_a_live_without_the_clock_is_said_and_does_not_fill_the_tab_with_doubts(sheet):
+    """Uma pasta com lives de versões diferentes: vai a que tem a hora, e as outras dizem o que fazer."""
+    old = [replace(map_out(name, team="SHOPIFY", video=video), no_clock=why) for name, video, why in (
+        ("Kafe", "velha", CLOCK_NOT_YET), ("Labs", "velha", CLOCK_NOT_YET), ("Lair", "sem caixa", CLOCK_NEVER))]
+    s = sent(sheet, live(), *old)
+    assert {r[2] for r in sheet.clock} == {"Border"} and s.notices == []
+    assert [len(m.clock_notes) for m in s.maps] == [0, 1, 0, 1]            # (um aviso por vídeo)
+    assert '"Relógio das kills"' in s.maps[1].clock_notes[0] and "caixa-preta" in s.maps[3].clock_notes[0]
+    script = FakeScript(shopify())
+    s = sent(script, *old)
+    assert script.log == ["ler", "gravar", "gravar"] and script.clock is None and len(s.maps[0].clock_notes) == 1
+
+
+def test_the_sheet_is_the_one_of_after_the_sending():
+    """As linhas saem da "Dados das Taticas" como ela ficou, também no mapa que acabou de entrar."""
+    script = FakeScript(shopify())
+    s = sent(script, live("Kafe", team="SHOPIFY", results=WLS[:7]))
+    assert s.maps[0].kind == "novo" and {(r[1], r[2], r[4], r[5]) for r in script.clock} == {
+        ("Shopify", "Kafe", "Ataque", "W"), ("Shopify", "Kafe", "Ataque", "L"), ("Shopify", "Kafe", "Defesa", "W")}
+    assert Sheet.from_reply(reply(block())).filled_rounds == 0
