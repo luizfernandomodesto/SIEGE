@@ -278,6 +278,15 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    Quando um tipo de mensagem tem poucos candidatos na live, o molde da live sai dos
    120 recortes de maior nota acima de 0,55, fora das linhas que já são outra mensagem
    (FaZe 5/3 +198 linhas, SSG 5/21 +128, Tryout 5/7 +104, todas a frase).
+   **A mensagem que a tela não teve tempo de aprender (grade, desde a 0.17.53):** a tela que
+   dura um round só (a grade muda de arrumação e volta) não repete as mensagens o bastante para
+   ter o molde dela, e a frase passava como nick. No 5F 7/7 Bank round 1, "Friendly Fire turned
+   off until Action Phase" virava kill e OPK do Kason, o round ia a 6 kills e a trava das 5
+   tirava a do Hotancold, que era de verdade. Agora a kill ou a morte em que a rede (abaixo) leu
+   todas as linhas e não vê nenhum nome nosso (tudo abaixo de 0,10) não conta; a linha em que
+   os moldes leem dois dos nossos (fogo amigo) fica, porque mensagem só tem um nome. Nas kills de
+   verdade do treino, a mais fraca dá 0,23; nas mensagens, no máximo 0,07. Em 2195 rounds de
+   treino mudam 4, e nos 4 a linha era uma mensagem do jogo.
    **Leitor de nomes por rede neural (grade, desde a 0.17.46):** uma rede pequena
    (`r6rounds/assets/leitor_linhas.onnx`, ONNX Runtime na CPU) lê a fileira inteira do
    feed e dá quem matou e a vítima (os 5 nomes nossos ou "outro"); treinada só com lives

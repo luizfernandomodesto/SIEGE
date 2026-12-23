@@ -3031,29 +3031,45 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                                  score=float(q0[0]), margin=float(q0[1]), lines=tuple(ln for ln, _ in g)))
     out += _order_only(pending, accepted)
     if grid:
+        out = [e for e in out if not _net_silent(e.lines, owners)]
         against = _against(out, lines_)
-        out = [e for e in out if id(e) not in against and not _nameless(e)]
+        out = [e for e in out if id(e) not in against]
     return sorted(out, key=lambda e: (e.t, e.kind, e.who))
 
 
-NAMELESS = 0.10          # a rede não vê nem sombra de nome nosso na linha, nem de quem matou, nem de quem morreu ...
-NAMELESS_TILES = 2       # ... nas linhas do evento, em pelo menos estas telas
+# (0.17.53) A linha sem nome nosso para a rede (``_net_silent``): todas as notas dela abaixo disto. No treino as mensagens
+# lidas como kill ou morte dão até 0,07, e a kill de verdade mais fraca, 0,23
+NET_SILENT = 0.10
 
 
-def _nameless(e: FeedEvent) -> bool:
-    """A kill que só os moldes leem: em todas as linhas dela, de NAMELESS_TILES telas ou mais, a rede não vê nome nosso
-    nenhum (``Line.net_all``, as 10 notas abaixo de NAMELESS). É uma mensagem do jogo que passou pelo ``feedmsg``: os
-    moldes acham o nick em qualquer lugar da linha, e a rede só no lugar de quem mata ou de quem morre. (A morte fica: no
-    fogo amigo os moldes leem os dois nomes, e mensagem nenhuma tem dois.)
+def _two_ours(ln: Line, owners: dict[int, str] | None = None) -> bool:
+    """Os moldes leem dois dos nossos na linha, um como quem matou e outro como vítima (TEAMKILL_MIN nos dois), na leitura
+    de sempre ou nela com a segunda."""
+    you = (owners or {}).get(ln.tile)
+    return any(None not in (victim, killer) and victim != killer and min(vq[0], kq[0]) >= TEAMKILL_MIN
+               for victim, killer, vq, kq in (_label_one(ln, you), label(ln, you)))
 
-    C9 6/29 Lair round 12: "SpiriTz.100T has left the game", 1 a 2 s no feed antes de o mapa acabar (curta e apagada
-    demais para o ``feedmsg`` e o ``feeddeles``), contava como kill do Spiritz, que já estava morto.
-    5F 7/7 Bank round 1: "Friendly Fire turned off until Action Phase" era a 1ª kill do round, do Kason. Nos 16.418 eventos
-    das 68 lives em grade do treino são só esses 2 e um "Kason.100T has found the bombs" (que já saía depois), com 0,01 a
-    0,07; a kill ou morte de verdade com a menor nota tem 0,23."""
-    nets = [getattr(ln, "net_all", None) for ln in e.lines]
-    return (e.kind == "kill" and len({ln.tile for ln in e.lines}) >= NAMELESS_TILES and all(p is not None for p in nets)
-            and max(max(p[:2 * len(NAMES)]) for p in nets) < NAMELESS)
+
+def _net_silent(lines, owners: dict[int, str] | None = None) -> bool:
+    """A rede leu todas as linhas do evento (``Line.net_all``) e não vê nome nosso em nenhuma, nem como quem matou nem
+    como vítima: é uma mensagem do jogo que os moldes leram como nick, e não é kill nem morte nossa.
+
+    O ``feedmsg`` aprende o desenho das mensagens de cada tela com as repetições dela. A tela que dura um round só (a
+    grade muda de arrumação e volta) não tem repetições que cheguem, e a frase passava. No 5F 7/7 Bank round 1, "Friendly
+    Fire turned off until Action Phase" em 4 telas assim virou "kill do Kason": deu o OPK a ele, o round foi a 6 kills e a
+    trava das 5 (``cap_kills``, que guarda a do primeiro duelo) tirou a do Hotancold, que era de verdade.
+
+    Nas 65 lives de treino com a rede (23/12, 2195 rounds) mudam 4 rounds, e nos 4 a linha era mensagem (vista nos
+    recortes): esse, "GMZ.100T has found the bombs" (SSG 6/16 pt 2 Lair round 12, uma kill a mais do GMZ),
+    "SpiriTz.100T has left the game" (C9 6/29 Lair round 12, uma kill a mais do Spiritz) e "Savage.SECRET has left the
+    game" (M80 5/26 Border round 4, o Kason morto sem ter morrido). Tem que ser em TODAS as telas: uma tela sozinha às
+    vezes fica muda numa linha de verdade (2 de 47 mil linhas, com outras 4 telas vendo o nome).
+
+    A linha com dois nomes nossos nos moldes (``_two_ours``) nunca é mensagem, que só tem um: é o nosso fogo amigo, em que
+    a rede é mais fraca (as 3 linhas de verdade com menos nota do treino, 0,23 a 0,28, são fogo amigo nosso)."""
+    nets = [getattr(ln, "net_all", None) for ln in lines or ()]
+    return (bool(nets) and all(p is not None and max(p) < NET_SILENT for p in nets)
+            and not any(_two_ours(ln, owners) for ln in lines))
 
 
 # (0.17.48) A kill lida ao contrário (``_against``): uma tela borrada lê "X matou" na linha em que X morreu, ou o inverso
@@ -5908,6 +5924,11 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     evs = events(feed, owners=owners, calibrated=calibrated, grid=not single, wiped=not single,
                  profiles=None if single else profiles, messages=said)
     by_birth = {(ln.tile, round(ln.birth, 2)): ln for ln in feed}    # (F5) ``_add_extra``
+    if labeled:
+        # (a leitura com os nicks aprendidos não tem a rede: vale a das mesmas linhas na leitura de sempre)
+        same = {_line_key(ln): ln for ln in feed}
+        labeled = [fe for fe in labeled if not _net_silent([same.get(_line_key(x)) for x in fe.lines or ()], owners)
+                   or any(_two_ours(x, owners) for x in fe.lines)]
     # as kills que só valem para a conta do round (CONTA-F) ficam de fora de tudo o mais, também da ÚLTIMA-F
     needed = [fe for fe in evs if fe.needed_only]
     evs = [fe for fe in evs if not fe.needed_only]
