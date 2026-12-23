@@ -320,9 +320,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    Ctrl+F. Vazia, só a do round que não está no vídeo e a da live analisada antes da 0.17.48.
    **O aviso que some num instante (desde a 0.17.53):** no Packer 8/19 Border round 7 (29:17) o
    "BOMBS FOUND" ficou menos de meio segundo. Duas telas com a mesma bomb ao mesmo tempo já bastam,
-   mesmo num quadro só; uma tela só vale quando a mensagem "X has found the bombs" nasce no kill
-   feed na mesma hora. Se a mensagem está lá e nenhuma tela foi lida, o programa abre o vídeo de
-   novo só naqueles segundos e lê todos os quadros (uns 3 a 10 s por trecho).
+   mesmo num quadro só. Se só uma tela leu, ou se a mensagem "X has found the bombs" está no kill
+   feed e nenhuma leu, o programa abre o vídeo de novo só naqueles segundos e lê todos os quadros
+   (uns 3 a 10 s por trecho). Aí uma tela só vale com a mensagem no feed na mesma hora; sem a
+   mensagem, só duas telas juntas, ou a tela cheia com o aviso por 1 segundo.
    **Bomb em dúvida (desde a 0.17.50):** sai "?" quando a faixa da defesa foi vista e não dá para
    saber qual bomb ficou: uma tela só da grade no fim da escolha, telas que discordam, ou "RANDOM"
    até o fim. Desde a 0.17.52 o "?" vai para a oficial, para você achar e conferir. O round com as

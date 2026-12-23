@@ -22,7 +22,8 @@ DATA = HERE / "data" / "bomba_telas.npz"
 # na própria tela. "" = sem bomb: a escolha de operador do ataque (os pontos de entrada no lugar da faixa) e o aviso
 # "YOUR TEAM DROPPED THE DEFUSER", no mesmo lugar do "BOMBS FOUND" e também com um losango amarelo. Os 3 últimos são da foto
 # do analista (23/12, Packer 8/19 Border round 7, 29:17): o aviso que ficou um instante; ``DIM`` é a 4ª tela dela, clara
-# demais para o texto ser lido.
+# demais para o texto ser lido. ``FALSE`` (fora dos casos) é a mira aberta do CAG 6/28 Lair round 9, sem aviso nenhum, que o
+# leitor dá como "(Lair) Bunks" (nota 0,46) em 6 quadros seguidos.
 
 
 def _cases() -> list[tuple[str, str, str, str]]:
@@ -41,7 +42,7 @@ def _tile(name: str) -> np.ndarray:
 
 
 CASES = _cases()
-DIM = "c38"
+DIM, FALSE = "c38", "falsa"
 QUICK = [c[0] for c in CASES if c[2] == "Border" and c[1] == B.CENTER]
 
 
@@ -291,6 +292,39 @@ def test_one_screen_counts_with_the_message_of_the_feed():
     assert _decide(_maps("DEF"), alone, told=[[90.0, 90.5]]) == ["?"]
 
 
+def test_one_screen_with_a_low_note_does_not_count_with_the_message():
+    """OL 8/28 Labs round 4: 0,5 s depois da mensagem, uma tela leu Basement num quadro (nota 0,44); a bomb era CCTV, que 4
+    telas leram logo depois. Se o aviso sumisse ali, Basement não podia sair. A nota é a da bomb do mapa, não a de outra."""
+    wrong = _run("A", 5, 90.5, 90.5, "(Labs) Basement", n=1, note=44)
+    maps = lambda: _maps("ATK", name="Nighthaven Labs")        # noqa: E731
+    assert _decide(maps(), wrong, told=[[90.0, 90.5]]) == ["?"]
+    right = [_run("A", t, 91, 93, "(Labs) CCTV", note=60) for t in (1, 2, 3, 5)]
+    assert _decide(maps(), wrong, *right, told=[[90.0, 90.5]]) == ["(Labs) CCTV"]
+    wrong[6][NAMES["A"].index("(Lair) Bunks")] = 55
+    assert _decide(maps(), wrong, told=[[90.0, 90.5]]) == ["?"]
+    wrong[6][NAMES["A"].index("(Labs) Basement")] = 50
+    assert _decide(maps(), wrong, told=[[90.0, 90.5]]) == ["(Labs) Basement"]
+
+
+def test_the_second_look_has_the_last_word_on_a_bomb_of_one_screen():
+    """A bomb de uma tela só com a mensagem é lida de novo quadro a quadro: a segunda olhada confirma, troca ou desmente (não
+    viu nada: "?"). Ela não toca na de duas telas, nem na leitura que ficou fora dos trechos que ela leu."""
+    alone, told = _run("A", 2, 90, 90, "(Chalet) Dining", n=1, note=54), [[90.0, 90.5]]
+
+    def look(*close, runs=(alone,), spans=((89.0, 91.5),)):
+        maps = _maps("ATK")
+        B.decide(maps, {"nomes": NAMES, "corridas": list(runs),
+                        "perto": {"trechos": [list(s) for s in spans], "corridas": list(close)}}, told)
+        return maps[0].rounds[0].bomb
+
+    same = _run("A", 2, 89.9, 90.1, "(Chalet) Dining", n=6, note=57)
+    bar = [_run("A", t, 90.2, 91, "(Chalet) Bar", n=20) for t in (1, 3)]
+    assert (look(same), look(*bar), look(same, *bar), look()) == ("(Chalet) Dining", "(Chalet) Bar", "(Chalet) Bar", "?")
+    assert look(same, _run("A", 2, 90.2, 90.4, "(Chalet) Bar", n=6)) == "?"         # (a mesma tela diz duas)
+    two = [_run("A", t, 90, 90, "(Chalet) Dining", n=1, note=47) for t in (1, 2)]
+    assert look(runs=two) == look(spans=()) == look(spans=[(150.0, 153.0)]) == "(Chalet) Dining"
+
+
 def test_when_the_message_of_the_feed_was_born():
     """``message_times``: a mensagem em duas telas ou mais da grade; na live de uma tela só, a linha lida pelo OCR."""
     lines = [{"t": t, "tela": tile} for t, tile in ((50, 1), (90, 1), (90.5, 2), (91, 3), (200, 1), (200, 1), (300, 1), (303, 2))]
@@ -315,10 +349,45 @@ def test_the_second_look_only_counts_when_the_first_found_nothing():
     assert _decide(_maps("ATK"), close=alone(2), told=[[90.0, 90.5]]) == ["?"]
     assert _decide(_maps("ATK"), close=alone(3), told=[[90.0, 90.5]]) == ["(Chalet) Bar"]
     assert _decide(_maps("ATK"), close=alone(9)) == ["?"]
+    short = [_run("A", t, 90, 90.1, "(Chalet) Bar", n=2) for t in (1, 2)]
+    assert _decide(_maps("ATK"), close=short, told=[[90.0, 90.5]]) == ["?"]
+    weak = _run("A", 1, 90, 90.2, "(Chalet) Bar", n=6, note=45)
+    assert _decide(_maps("ATK"), close=[weak], told=[[90.0, 90.5]]) == ["?"]
+
+
+def test_the_same_screen_in_two_spans_is_not_two_screens():
+    """O número das telas recomeça em cada trecho: a tela 1 que lê a bomb no primeiro e no segundo, 3 s depois, é uma só (o
+    jogador vendo outra partida). Duas telas no mesmo trecho valem; dois trechos com bombs diferentes, não."""
+    one = lambda span, tile, t, bomb="(Chalet) Bar": _run("A", B.SPAN_IDS * span + tile, t, t + 0.3, bomb, n=9)    # noqa: E731
+    assert _decide(_maps("ATK"), close=[one(0, 1, 90), one(1, 1, 93)]) == ["?"]
+    assert _decide(_maps("ATK"), close=[one(0, 1, 90), one(0, 2, 93)]) == ["(Chalet) Bar"]
+    both = [one(0, 1, 90), one(0, 2, 90), one(1, 1, 93, "(Chalet) Master"), one(1, 2, 93, "(Chalet) Master")]
+    assert _decide(_maps("ATK"), close=both) == ["?"]
+    assert _decide(_maps("ATK"), close=both[:3]) == ["(Chalet) Bar"]
+
+
+def test_the_full_screen_in_the_second_look():
+    """Na tela cheia não há outra tela para confirmar. Sem a mensagem do feed, o aviso tem que ficar na tela o que a passada
+    pede (1 s); poucos quadros soltos dão "?" (a mira do CAG 6/28 Lair round 9 deu Bunks em 6 seguidos)."""
+    def look(name, bomb, frames, told=()):
+        map_name = next(m for m, site in B.SITES.items() if f"({site[0]})" in bomb)
+        tile = cv2.resize(_tile(name), (1920, 1080), interpolation=cv2.INTER_CUBIC)
+        watcher = B.BombWatcher((B.CENTER,))
+        for i in range(frames):
+            watcher.look(90 + i / B.CLOSE_FPS, tile, 0)
+        (run,) = watcher.runs
+        assert run[4] == frames and run[5] == 1920
+        assert B._site(run, NAMES["A"], B.labels_of(map_name)) == bomb
+        return _decide(_maps("ATK", name=map_name), close=[run], told=told)[0]
+
+    aim, notice = (FALSE, "(Lair) Bunks"), (QUICK[0], "(Border) Armory")
+    assert look(*aim, 3) == look(*aim, 6) == look(*aim, 6, [[90.0, 90.0]]) == "?"
+    assert look(*notice, 3) == look(*notice, 6) == "?" and look(*notice, B.CLOSE_FULL) == "(Border) Armory"
+    assert look(*notice, 3, [[90.5, 90.5]]) == "(Border) Armory" and look(*notice, 6, [[95.0, 95.0]]) == "?"
 
 
 def test_where_the_second_look_goes():
-    """Só nos rounds de ataque sem bomb, em volta da mensagem do feed e das leituras soltas de uma tela."""
+    """Só nos rounds de ataque sem bomb (ou com a de uma tela só), em volta da mensagem do feed e das leituras soltas."""
     maps = _maps("ATK", "ATK", "DEF", "ATK", None)
     data = {"nomes": NAMES, "corridas": [*(_run("A", t, 90, 94, "(Chalet) Bar", n=9) for t in (1, 2)),
                                          _run("A", 1, 250, 250, "(Chalet) Bar", n=1), _run("A", 1, 700, 700, "(Lair) Bunks")]}
@@ -328,6 +397,10 @@ def test_where_the_second_look_goes():
     assert B.close_spans(maps, data, []) == [(249.0, 251.0)] and B.close_spans(maps, None, told) == []
     many = [[210.0 + 3 * i, 210.0 + 3 * i] for i in range(40)]
     assert len(B.close_spans(maps, data, many)) == B.CLOSE_MAX
+    # uma tela só com a mensagem: a bomb já saiu, e o trecho é lido de novo do mesmo jeito
+    maps, data = _maps("ATK"), {"nomes": NAMES, "corridas": [_run("A", 1, 90, 90, "(Chalet) Bar", n=1)]}
+    B.decide(maps, data, [[90.5, 91.0]])
+    assert maps[0].rounds[0].bomb == "(Chalet) Bar" and B.close_spans(maps, data, [[90.5, 91.0]]) == [(89.0, 92.0)]
 
 
 def test_the_message_shows_on_all_the_screens_together():
@@ -390,8 +463,8 @@ def test_the_watcher_groups_the_frames_and_never_breaks_the_pass():
     assert watcher.errors == 1 and len(watcher.runs) == 1
 
 
-def test_readings_with_and_without_the_bombs(tmp_path):
-    """O leituras.json.gz guarda as leituras e a refação dá a mesma bomb; o de antes (sem "bomba") abre igual."""
+def _live():
+    """As leituras de uma live com 3 rounds de Chalet (os banners em 200, 400 e 600 s), sem os kills."""
     from r6rounds.banner import Reading
     from r6rounds.rounds import Detection, ScoreObs
 
@@ -400,7 +473,12 @@ def test_readings_with_and_without_the_bombs(tmp_path):
         t = 200.0 * i
         detections += [Detection(t + d, Reading(i, "W", 0.95, "ROUND WON"), tile=0) for d in (0.0, 0.5, 1.0)]
         scores += [ScoreObs(t - 60 + d, i - 1, 0, "Chalet") for d in (0, 5, 10)]
-    data = readings.dump(detections, scores, max_rounds=12, lobbies=[], in_lobby=[], start=0.0)
+    return readings.dump(detections, scores, max_rounds=12, lobbies=[], in_lobby=[], start=0.0)
+
+
+def test_readings_with_and_without_the_bombs(tmp_path):
+    """O leituras.json.gz guarda as leituras e a refação dá a mesma bomb; o de antes (sem "bomba") abre igual."""
+    data = _live()
     old = readings.replay(data)
     assert [ev.bomb for m in old for ev in m.rounds] == [""] * sum(len(m.rounds) for m in old)
     data["kills"] = {"bomba": {"nomes": NAMES, "corridas": [_run("D", 1, 230, 240, "(Chalet) Dining"),
@@ -454,18 +532,109 @@ def test_the_kill_feed_pass_reads_every_screen(tmp_path):
         assert got[0] == got[1]
 
 
+# ------------------------------------------------------------------ a análise e a refação chamam tudo isso
+
+def _analysis(monkeypatch, runs, lines, close, kinds=None, texts=None):
+    """``analyze.read_kills`` com a passada do vídeo trocada pelo que ela leria: as leituras da bomb (``runs``), as linhas do
+    feed (``lines``: [(tela, hora)]), as de cada tipo de mensagem (``kinds``) ou, na live de uma tela só, os textos do OCR
+    (``texts``); ``close``: o que a segunda olhada lê. Devolve (as bombs da análise, as da refação do que ela gravou, o
+    "bomba" gravado, os trechos pedidos, as mensagens que a decisão do round refeito recebeu, na análise e na refação)."""
+    import json
+    from types import SimpleNamespace
+
+    from r6rounds import analyze, feedalt, feedmsg, feedocr, replaycard, tabkd
+    from r6rounds import killfeed as KF
+
+    blank = [(0.1, False, 0.1, False)] * 5
+    native = [KF.Line(k, t, 4, [KF.Obs(t + 0.5 * i, 0, blank, (0.1, False, 0.1, False)) for i in range(4)]) for k, t in lines]
+    asked, redone, single = [], [], texts is not None
+
+    class Search:
+        def __init__(self, path, **kwargs):
+            self.seconds, self.frame_w, self.lines, self.bombs, self.picks = 0.0, 1920, native, None, None
+            self.cards, self.replay, self.grid_replay = kwargs["cards"], kwargs["replay"], kwargs["grid_replay"]
+            self.tab = SimpleNamespace(frames=0)
+
+        def run(self, todo):
+            return native
+
+    def message_lines(crops, which=None):
+        if which is not None:
+            which.update(kinds)
+        return {"linhas": sorted(set().union(*kinds.values())), "tipos": {}}
+
+    def look_closer(path, spans, data, **kwargs):
+        asked.extend(spans)
+        data["perto"] = {"trechos": [list(span) for span in spans], "corridas": close}
+
+    tiles = [{"tela": t, "perfil": 1, "quadros": 10, "retangulo": [0, 0, 640, 360]} for t in sorted({k for k, _ in lines})]
+    monkeypatch.setattr(analyze, "probe", lambda path: (1920, 1080, 30.0))
+    monkeypatch.setattr(KF, "KillFeedSearch", Search)
+    monkeypatch.setattr(KF, "to_readings", lambda search: {
+        "telas": tiles, "linhas": [ln.to_dict() for ln in native], "objetivo": [], "desarme": [], "dono": [],
+        "plant_aviso": [], "bomba": {"nomes": NAMES, "corridas": runs}})
+    monkeypatch.setattr(KF, "single_screen", lambda telas, w: single)
+    monkeypatch.setattr(KF, "line_crops", lambda search: {"recortes": []})
+    monkeypatch.setattr(feedmsg, "message_lines", message_lines)
+    monkeypatch.setattr(feedalt, "second_reading", lambda *a, **k: None)
+    monkeypatch.setattr(feedocr, "read", lambda reader, crops: texts)
+    monkeypatch.setattr(feedocr, "keep_read", lambda crops, texts: crops)
+    monkeypatch.setattr(feedocr, "read_neighbors", lambda reader, crops: [])
+    monkeypatch.setattr(tabkd, "apply", lambda *a: None)
+    monkeypatch.setattr(replaycard, "apply", lambda *a: None)
+    monkeypatch.setattr(B, "look_closer", look_closer)
+    monkeypatch.setattr(B, "decide_redone", lambda maps, data, told=(): redone.append(told))
+    live = _live()
+    maps, stats = readings.replay(live), analyze.ScanStats(readings={})
+    analyze.read_kills(VideoSource(path=Path("x.mp4"), title="x"), analyze.Options(), maps, stats, log=lambda *_: None,
+                       reader=object())
+    saved = json.loads(json.dumps({**live, "kills": stats.readings["kills"]}))
+    bombs = lambda maps: [ev.bomb for match in maps for ev in match.rounds]        # noqa: E731
+    return bombs(maps), bombs(readings.replay(saved)), saved["kills"]["bomba"], asked, redone
+
+
+def test_the_analysis_of_the_grid_uses_the_message_of_the_feed(monkeypatch):
+    """Na análise da grade: só as linhas de "X has found the bombs" contam (não as de outra mensagem do jogo, que no round 2
+    nasce junto com uma leitura solta), a segunda olhada é aberta em volta delas e o que saiu fica gravado. A refação, sem o
+    vídeo, dá as mesmas bombs."""
+    lines = [(1, 250.0), (2, 250.0), (1, 350.0), (2, 350.5), (1, 500.0), (3, 500.0)]
+    runs = [_run("A", t, 100, 104, "(Chalet) Garage", n=9) for t in (1, 2)]
+    runs += [_run("A", 4, 250, 250, "(Chalet) Master", n=1), _run("A", 4, 500, 500, "(Chalet) Dining", n=1)]
+    close = [_run("A", B.SPAN_IDS + t, 350.1, 350.3, "(Chalet) Bar", n=5) for t in (1, 2)]
+    close += [_run("A", 2 * B.SPAN_IDS + 4, 499.9, 500.2, "(Chalet) Dining", n=6)]
+    here, again, bombs, asked, redone = _analysis(monkeypatch, runs, lines, close, {"ff": {0, 1}, "bombs": {2, 3, 4, 5}})
+    assert here == again == ["(Chalet) Garage", "(Chalet) Bar", "(Chalet) Dining"]
+    assert asked == [(249.0, 251.0), (349.0, 351.5), (499.0, 501.0)]
+    told = [[350.0, 350.5], [500.0, 500.0]]
+    assert bombs["mensagem"] == told and [tuple(span) for span in bombs["perto"]["trechos"]] == asked
+    assert redone == [told, told]                    # (a do round refeito também recebe a mensagem, na análise e na refação)
+
+
+def test_the_analysis_of_the_single_screen_uses_the_message_of_the_feed(monkeypatch):
+    """A live de uma tela só: a mensagem sai do OCR das linhas; com ela, poucos quadros da tela cheia valem."""
+    lines = [(0, 250.0), (0, 350.0), (0, 500.0)]
+    texts = [[0, 0, "Kason.100T", 0.9], [1, 0, "Kason.100T has found the bombs", 0.9], [2, 0, "Atom.100T", 0.9]]
+    runs = [_run("A", 0, 100, 104, "(Chalet) Garage", n=9, w=1920), _run("A", 0, 500, 500, "(Chalet) Dining", n=1, w=1920)]
+    close = [_run("A", 0, 350.1, 350.3, "(Chalet) Bar", n=5, w=1920),
+             _run("A", B.SPAN_IDS, 499.9, 500.1, "(Chalet) Dining", n=6, w=1920)]
+    here, again, bombs, asked, _ = _analysis(monkeypatch, runs, lines, close, texts=texts)
+    assert here == again == ["(Chalet) Garage", "(Chalet) Bar", "?"]
+    assert asked == [(349.0, 351.0), (499.0, 501.0)] and bombs["mensagem"] == [[350.0, 350.0]]
+
+
 # ------------------------------------------------------------------ a segunda olhada, num vídeo montado
 
 GRID = [(6, 180), (646, 180), (1286, 180), (326, 542), (966, 542)]       # as 5 telas (canto), como na foto do analista
 
 
-def _grid_video(path, notice, seconds=4.0, fps=30):
-    """Um vídeo de 1920x1080 com 5 telas; ``notice``: (começo, fim) do aviso da foto, em 4 delas."""
+def _grid_video(path, *notices, names=(DIM, *QUICK), seconds=4.0, fps=30):
+    """Um vídeo de 1920x1080 com 5 telas; ``notices``: (começo, fim) de cada vez que o aviso da foto aparece, nas telas de
+    ``names``."""
     import subprocess
 
     from r6rounds.video import ffmpeg_exe
 
-    pictures = [_tile(name) for name in [DIM, *QUICK]] + [np.zeros((354, 629, 3), np.uint8)]
+    pictures = [_tile(name) for name in names] + [np.zeros((354, 629, 3), np.uint8)] * (len(GRID) - len(names))
     rng = np.random.default_rng(7)
     frames = []
     for with_notice in (False, True):
@@ -482,8 +651,20 @@ def _grid_video(path, notice, seconds=4.0, fps=30):
            "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16", "-pix_fmt", "yuv420p", str(path)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
         for i in range(int(seconds * fps)):
-            proc.stdin.write(frames[notice[0] <= i / fps < notice[1]])
+            proc.stdin.write(frames[any(a <= i / fps < b for a, b in notices)])
     assert proc.returncode == 0
+
+
+def _pass(path, seconds):
+    """A passada (2 quadros por segundo) no vídeo montado."""
+    from r6rounds.layout import LayoutTracker
+    from r6rounds.video import iter_frames
+
+    watcher, tracker = B.BombWatcher(), LayoutTracker()
+    for t, frame in iter_frames(path, 2.0, start=0.0, end=seconds, max_height=1080):
+        for tile in tracker.update(frame):
+            watcher.look(t, tile.crop(frame), tile.id)
+    return watcher
 
 
 def test_the_second_look_finds_the_notice_between_two_frames_of_the_pass(tmp_path):
@@ -493,16 +674,10 @@ def test_the_second_look_finds_the_notice_between_two_frames_of_the_pass(tmp_pat
     from types import SimpleNamespace
 
     from r6rounds import analyze as A
-    from r6rounds.layout import LayoutTracker
-    from r6rounds.video import iter_frames
 
     path = tmp_path / "v.mp4"
     _grid_video(path, (2.3, 2.5))
-    first = B.BombWatcher()
-    tracker = LayoutTracker()
-    for t, frame in iter_frames(path, 2.0, start=0.0, end=4.0, max_height=1080):
-        for tile in tracker.update(frame):
-            first.look(t, tile.crop(frame), tile.id)
+    first = _pass(path, 4.0)
     assert first.frames >= 35 and not first.runs
 
     def maps():
@@ -532,6 +707,28 @@ def test_the_second_look_finds_the_notice_between_two_frames_of_the_pass(tmp_pat
     said.clear()
     assert look(SimpleNamespace(path=tmp_path / "nada.mp4"), {"linhas": lines, "bomba": first.to_dict()}) == ["?", "?"]
     assert said
+
+
+def test_the_second_look_in_two_spans_of_the_same_screen(tmp_path):
+    """Uma tela só mostra o aviso duas vezes, com 3 s entre elas, e não há mensagem no feed: são dois trechos na segunda
+    olhada, e a tela é a mesma. Com a mensagem junto de uma das vezes, vale."""
+    from types import SimpleNamespace
+
+    from r6rounds import analyze as A
+
+    path = tmp_path / "v.mp4"
+    _grid_video(path, (2.6, 2.9), (5.6, 5.9), names=QUICK[:1], seconds=8.0)
+    first = _pass(path, 8.0)
+    assert [r[2:5] for r in first.runs] == [[2.5, 2.5, 1], [5.5, 5.5, 1]] and len({r[1] for r in first.runs}) == 1
+    for lines, want in (([], "?"), ([{"t": 5.5, "tela": k} for k in (0, 1)], "(Border) Armory")):
+        (match,) = _maps("ATK", name="Border")
+        data = {"linhas": lines, "bomba": first.to_dict()}
+        B.decide([match], data["bomba"])
+        A.bombs_with_message(SimpleNamespace(path=path), A.Options(), [match], data, A.ScanStats(), range(len(lines)),
+                             log=lambda *_: None)
+        assert data["bomba"]["perto"]["trechos"] == [[1.5, 3.5], [4.5, 6.5]]
+        assert [r[1] // B.SPAN_IDS for r in data["bomba"]["perto"]["corridas"] if r[4] >= B.CLOSE_RUN] == [0, 1]
+        assert match.rounds[0].bomb == want
 
 
 def test_the_live_without_the_bombs_is_left_alone():
