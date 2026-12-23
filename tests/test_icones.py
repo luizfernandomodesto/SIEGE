@@ -97,14 +97,14 @@ def _code(dead=()):
 
 def _icon_rows(deaths, tiles=range(5), t0=80.0, t1=505.0, lost=None):
     """As linhas [hora, tela, achou, código] das telas de ``t0`` a ``t1``, um quadro a cada 0,5 s. ``deaths``:
-    [(hora, {tela: ícone})]: o ícone apaga nessa hora e fica apagado. ``lost``: (tela, hora) em que a tela perde a
-    barra (a câmera da morte)."""
+    [(hora, {tela: ícone})]: o ícone apaga nessa hora e fica apagado. ``lost``: (tela, hora[, hora em que volta]) em que
+    a tela perde a barra (a câmera da morte)."""
     rows = []
     for tile in tiles:
         for i in range(int((t1 - t0) / 0.5)):
             t = t0 + 0.5 * i
             dead = {by[tile] for when, by in deaths if t >= when and tile in by}
-            found = 0 if lost and lost[0] == tile and t >= lost[1] else 1
+            found = 0 if lost and lost[0] == tile and lost[1] <= t < (*lost, t1)[2] else 1
             rows.append([t, tile, found, _code(dead)])
     return rows
 
@@ -259,6 +259,18 @@ def test_who_dies_later_in_the_feed_is_not_the_first_death_of_the_icons_either(d
     assert rk.opening == opening and "GMZ" in rk.died
 
 
+@pytest.mark.parametrize("dies, opening", [(None, ("Kason", "OPD")), (260.0, ("Atom", "OPK"))])
+def test_who_dies_later_does_not_pass_the_first_duel_to_another(dies, opening):
+    """A tela do GMZ perde a barra na 1ª morte do round, que o feed diz que é a do Kason, depois da kill do Atom. O OPD é
+    do Kason; com o GMZ morrendo mais tarde no feed, a hora dos ícones não vale, e fica o primeiro duelo do feed."""
+    feed = [_feed(k, 191.0, killer="Atom") for k in range(3)] + [_feed(k, 192.0, victim="Kason") for k in range(3)]
+    if dies is not None:
+        feed += [_feed(k, dies, victim="GMZ") for k in range(3)]
+    icons = {"quadros": _icon_rows([(190.0, {0: 1, 1: 3, 2: 2, 3: 0, 4: 2})], lost=(3, 190.5))}
+    rk = _icon_round(feed, icons, owners={3: "GMZ"})
+    assert rk.opening == opening and rk.died == {"Kason"} | ({"GMZ"} if dies is not None else set())
+
+
 def test_the_icons_do_not_turn_around_the_order_of_the_feed():
     """(0.17.48) A kill que daria o nome do OPK entra no feed embaixo da morte do Kason (depois dela): a morte deles que
     os ícones viram antes não é essa, e o primeiro duelo fica o do feed (FaZe 5/3 Bank round 9)."""
@@ -375,26 +387,227 @@ def _real_rounds():
     return {c["nome"]: c for c in json.loads(gzip.decompress(path.read_bytes()))["casos"]}
 
 
-@pytest.mark.parametrize("name", ["packer_8_19_villa_r8", "5f_8_21_chalet_r2", "tryout_5_5_lair_r7",
+def _real_round(case, rows):
+    events = [KF.FeedEvent(t, kind, who, n, tiles) for t, kind, who, n, tiles in case["eventos"]]
+    rk = KF.RoundKills(events=events, died={e.who for e in events if e.kind == "morte"})
+    ev = RoundEvent(t_start=case["banner"], t_end=case["banner"] + 3, round_no=1, result=case["resultado"], how="",
+                    confidence=1.0, cause="kills", kills=rk)
+    KF._icon_rules([(ev, *case["janela"])], {"quadros": rows}, {int(k): w for k, w in case["donos"].items()}, maps=[0])
+    return rk
+
+
+@pytest.mark.parametrize("name", ["packer_8_19_villa_r8", "5f_8_21_chalet_r2", "packer_8_19_villa_r5", "tryout_5_5_lair_r7",
                                   "jj_12_11_fim_do_round", "5_fears_5_7_fim_do_round"])
 def test_real_rounds_alive_later_and_dead_at_the_end(name):
     """Rounds reais de treino, com os ícones das 5 telas e os eventos do feed:
 
     - Packer 8/19 Villa round 8 (o Atom, 3 kills depois) e 5F 8/21 Chalet round 2 (o Kason, a última kill do round): os
       ícones davam a morte de um vivo, conferidos linha a linha no feed das 5 telas;
+    - Packer 8/19 Villa round 5: o GMZ morre, com a linha no feed, e a kill dele entra 20 s depois; a morte continua, e
+      os ícones não dão a de mais ninguém;
     - Tryout 5/5 Lair round 7: a troca de kills do Hotancold, com a linha da morte dele tirada do feed: a kill entra
       1,5 s depois de o ícone apagar, e os ícones continuam dando a morte;
     - JJ 12/11 Border round 6 e 5 Fears 5/7 Fortress round 4: morte de verdade no fim do round (1,5 s antes do banner),
       com a linha dela tirada do feed: os ícones continuam dando, pela barra perdida e pelo ícone do dono."""
     case = _real_rounds()[name]
-    events = [KF.FeedEvent(t, kind, who, n, tiles) for t, kind, who, n, tiles in case["eventos"]]
-    in_feed = {e.who for e in events if e.kind == "morte"}
-    rk = KF.RoundKills(events=events, died=set(in_feed))
-    ev = RoundEvent(t_start=case["banner"], t_end=case["banner"] + 3, round_no=1, result=case["resultado"], how="",
-                    confidence=1.0, cause="kills", kills=rk)
-    KF._icon_rules([(ev, *case["janela"])], {"quadros": case["quadros"]}, {int(k): w for k, w in case["donos"].items()},
-                   maps=[0])
+    rk = _real_round(case, case["quadros"])
+    in_feed = {e.who for e in rk.events if e.kind == "morte"}
     assert [w for w, _t in rk.icon_deaths] == case["dao"] and rk.died == in_feed | set(case["dao"])
     assert case["vivo"] not in rk.died
     if name.endswith("fim_do_round"):
         assert all(case["banner"] - t <= 2.0 for _w, t in rk.icon_deaths)
+
+
+OTHER = {0: 1, 1: 3, 2: 2, 3: 0, 4: 2}            # a morte de um nosso sem dono de tela conhecido (nenhum 5º ícone)
+
+
+def test_the_death_the_feed_already_gave_is_not_of_who_lost_the_bar():
+    """Uma morte dos ícones é de uma pessoa só (5F 8/26 Kafe rounds 9 e 12): a tela do GMZ perdeu a barra na morte do
+    Spiritz, que o feed dá. O mesmo no 2º ícone do dono da mesma morte (Outlast 6/4 Consulate round 2)."""
+    kill = [_feed(k, 200.0, killer="Atom") for k in range(3)]
+    dead = kill + [_feed(k, 302.5, victim="Spiritz") for k in range(3)]
+    bar = {"quadros": _icon_rows([(302.0, OTHER)], lost=(3, 302.5))}
+    icon = {"quadros": _icon_rows([(302.0, {**OTHER, 1: 4, 3: 4})])}
+    for icons, owners in ((bar, {3: "GMZ"}), (icon, {1: "Spiritz", 3: "GMZ"})):
+        assert "GMZ" in _icon_round(kill, icons, owners=owners).died
+        rk = _icon_round(dead, icons, owners=owners)
+        assert rk.icon_deaths == [] and rk.died == {"Spiritz"}
+
+
+def test_two_of_ours_dying_together_with_one_line_in_the_feed():
+    """O contrário: os ícones mostram 2 mortes nossas quase juntas, e o feed deu uma. A que sobra é a de quem perdeu a
+    barra, mesmo que a linha do outro case com a dela na hora."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, 302.0, victim="Spiritz") for k in range(3)]
+    second = {0: 0, 1: 1, 2: 0, 3: 1, 4: 1}
+    for lost, one, two in (((3, 302.5), 302.0, 303.5), ((3, 303.9), 301.5, 303.5)):
+        icons = {"quadros": _icon_rows([(one, OTHER), (two, second)], lost=lost)}
+        assert [w for w, _t in _icon_round(feed, icons, owners={3: "GMZ"}).icon_deaths] == ["GMZ"]
+
+
+def test_the_second_death_that_few_tiles_show_still_counts():
+    """A conta de cada tela não chega às 2 mortes (cada uma vista em 3 das 5 telas), mas sobra uma morte dos ícones sem
+    nome a até 2 s: a de quem perdeu a barra vale, mesmo com a linha do feed mais perto dela (Tryout 5/5 Consulate
+    round 5)."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, 302.0, victim="Spiritz") for k in range(3)]
+    icons = {"quadros": _icon_rows([(302.0, {0: 1, 1: 3, 2: 2}), (304.0, {2: 0, 3: 1, 4: 1})], lost=(3, 302.5))}
+    assert I.ours_out(I.tile_series(icons["quadros"]), 80.0, 499.5) == 1
+    assert _icon_round(feed, icons, owners={3: "GMZ"}).icon_deaths == [("GMZ", 302.0)]
+
+
+def test_the_feed_gives_the_death_to_someone_whose_own_tile_shows_alive():
+    """O feed leu Spiritz na morte do GMZ, e a tela do Spiritz segue com o ícone dele aceso: o nome do feed está errado, e a
+    morte é de quem perdeu a barra, mesmo que a tela dele não volte. Com o ícone do Spiritz apagado, ela é do Spiritz."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, 302.5, victim="Spiritz") for k in range(3)]
+    for slot, dies in ((3, True), (4, False)):
+        icons = {"quadros": _icon_rows([(302.0, {**OTHER, 1: slot})], lost=(3, 302.5))}
+        rk = _icon_round(feed, icons, owners={1: "Spiritz", 3: "GMZ"})
+        assert rk.icon_deaths == ([("GMZ", 302.0)] if dies else []) and rk.died == {"Spiritz"} | ({"GMZ"} if dies else set())
+
+
+@pytest.mark.parametrize("t", [250.0, 350.0])
+def test_the_deaths_the_icons_gave_are_known_too(t):
+    """2 mortes nossas nas telas: a do Kason, que o feed perdeu e o ícone do dono deu, e a do Spiritz, do feed. Não sobra
+    nenhuma para o GMZ, que perdeu a barra na do Spiritz, venha a do Kason antes ou depois dela."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, 302.5, victim="Spiritz") for k in range(3)]
+    icons = {"quadros": _icon_rows([(t, {0: 0, 1: 1, 2: 4, 3: 1, 4: 1}), (302.0, OTHER)], lost=(3, 302.5))}
+    rk = _icon_round(feed, icons, owners={2: "Kason", 3: "GMZ"})
+    assert rk.icon_deaths == [("Kason", t)] and rk.died == {"Kason", "Spiritz"}
+
+
+@pytest.mark.parametrize("t", [250.0, 350.0])
+def test_the_death_named_by_the_order_of_the_icons_is_known_too(monkeypatch, t):
+    """O mesmo com a do Kason dada pela ordem dos ícones no mapa (``_order_name``), sem o dono da tela dele."""
+    monkeypatch.setattr(KF, "_order_name", lambda d, order: "Kason" if d.side == "nosso" and d.t == t else None)
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, 302.5, victim="Spiritz") for k in range(3)]
+    icons = {"quadros": _icon_rows([(t, {0: 0, 1: 1, 2: 0, 3: 1, 4: 1}), (302.0, OTHER)], lost=(3, 302.5))}
+    ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result="W", how="", confidence=1.0, cause="kills")
+    KF.decide([MatchMap(1, [ev], name="Fortress")], feed)
+    KF._icon_rules(KF._windows([MatchMap(1, [ev], name="Fortress")]), icons, {3: "GMZ"}, maps=[0])
+    assert ev.kills.icon_deaths == [("Kason", t)]
+
+
+def test_only_as_many_deaths_as_the_tiles_show():
+    """3 mortes nossas nas telas e 2 no feed, com a tela de outro perdendo a barra em cada uma das 2: a que falta é uma só,
+    e só um deles ganha a morte."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [
+        _feed(k, t, victim=w) for t, w in ((302.5, "Spiritz"), (350.5, "Hotancold")) for k in range(3)]
+    rows = _icon_rows([(302.0, OTHER), (350.0, {0: 0, 1: 1, 2: 0, 3: 1, 4: 1}), (400.0, {0: 2, 1: 0, 2: 1, 3: 2, 4: 0})])
+    for r in rows:
+        r[2] = 0 if r[1] in (3, 4) and r[0] >= {3: 302.5, 4: 350.5}[r[1]] else 1
+    rk = _icon_round(feed, {"quadros": rows}, owners={3: "GMZ", 4: "Kason"})
+    assert rk.icon_deaths == [("GMZ", 302.0)] and rk.died == {"Spiritz", "Hotancold", "GMZ"}
+
+
+def test_who_still_kills_is_not_one_of_the_known_deaths():
+    """A 2ª morte das telas dá o nome do Atom, que ainda mata depois: não se sabe de quem ela é, e a conta (2 nas telas, 1 no
+    feed) dá a que falta ao GMZ, que perdeu a barra e não voltou."""
+    feed = [_feed(k, 302.5, victim="Spiritz") for k in range(3)] + [_feed(k, 400.0, killer="Atom") for k in range(3)]
+    icons = {"quadros": _icon_rows([(302.0, OTHER), (350.0, {0: 4, 1: 1, 2: 0, 3: 1, 4: 1})], lost=(3, 302.5))}
+    rk = _icon_round(feed, icons, owners={0: "Atom", 3: "GMZ"})
+    assert rk.icon_deaths == [("GMZ", 302.0)] and rk.died == {"GMZ", "Spiritz"}
+
+
+def test_who_lost_the_bar_and_died_later_has_the_later_death():
+    """O GMZ perde a barra na morte do Spiritz, volta uns segundos e morre depois: a morte dele é a do ícone do dono, e a
+    1ª do round continua a do Spiritz."""
+    kill = [_feed(k, 220.0, killer="Atom") for k in range(3)]
+    dead = [_feed(k, 202.0, victim="Spiritz") for k in range(3)]
+    icons = {"quadros": _icon_rows([(201.0, OTHER), (350.0, {0: 0, 1: 1, 2: 1, 3: 4, 4: 1})], lost=(3, 201.5, 216.0))}
+    rk = _icon_round(dead + kill, icons, owners={3: "GMZ"})
+    assert rk.icon_deaths == [("GMZ", 350.0)] and rk.opening == ("Spiritz", "OPD")
+
+
+def test_the_tile_back_with_the_owner_icon_out_beats_the_name_in_the_feed():
+    """O feed leu o nome errado (Spiritz) na morte do GMZ: a tela dele perde a barra e volta, com ele olhando um
+    companheiro, com o ícone do dono apagado. É prova da morte: ela e o primeiro duelo são dele. A tela que não volta não
+    prova nada, e fica o nome do feed."""
+    for t, opening in ((302.0, ("Atom", "OPK")), (190.0, (KF.OPENING_NAMES.get("GMZ", "GMZ"), "OPD"))):
+        feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, t + 1.0, victim="Spiritz") for k in range(3)]
+        others = {k: v for k, v in OTHER.items() if k != 3}
+        for back, dies in ((t + 4.0, True), (t + 400.0, False)):
+            icons = {"quadros": _icon_rows([(t, others), (back, {3: 4})], lost=(3, t + 0.5, back))}
+            rk = _icon_round(feed, icons, owners={3: "GMZ"})
+            assert rk.icon_deaths == ([("GMZ", t)] if dies else []) and rk.died == {"Spiritz"} | ({"GMZ"} if dies else set())
+            assert rk.opening == (opening if dies or t > 200.0 else ("Spiritz", "OPD"))
+
+
+def test_the_late_line_of_the_feed_tells_no_death():
+    """A morte achada só no fim da linha (LATE) não tem hora certa: não diz de quem é a morte dos ícones."""
+    d = I.IconDeath(302.0, "nosso", OTHER, lost=["GMZ"])
+    line = KF.FeedEvent(302.5, "morte", "Spiritz", 1, 3)
+    assert KF._told_by_feed([d], [line]) == {id(d): "Spiritz"}
+    line.late = True
+    assert KF._told_by_feed([d], [line]) == {}
+
+
+def test_the_first_duel_of_the_feed_is_not_of_who_lost_the_bar():
+    """A 1ª morte do round, que o feed dá 1 s depois (o Spiritz), não vira OPD de quem perdeu a barra nela. Com outra
+    morte nossa logo depois, a 1ª é mesmo a dele, e a linha do feed é da 2ª."""
+    feed = [_feed(k, 202.0, victim="Spiritz") for k in range(3)] + [_feed(k, 220.0, killer="Atom") for k in range(3)]
+    one = {"quadros": _icon_rows([(201.0, OTHER)], lost=(3, 201.5))}
+    assert _icon_round(feed, one, owners={3: "GMZ"}).opening == ("Spiritz", "OPD")
+    two = {"quadros": _icon_rows([(200.5, OTHER), (202.1, {0: 0, 1: 1, 2: 0, 3: 1, 4: 1})], lost=(3, 201.0))}
+    rk = _icon_round(feed, two, owners={3: "GMZ"})
+    assert rk.opening == (KF.OPENING_NAMES.get("GMZ", "GMZ"), "OPD") and rk.died == {"GMZ", "Spiritz"}
+
+
+def test_the_owner_icon_back_without_color_is_not_lit():
+    """O ícone do dono que volta claro e com menos cor não prova que ele está vivo (Tryout 5/7 Kafe round 3: o Atom morreu, e
+    volta com 90% do brilho e 77% da cor de antes), nem que morreu (Tryout Weibo 5/6, em 9923,5: o Spiritz, com 91% e 82%,
+    mata 4 depois). Escuro como o de um morto, prova."""
+    ts = np.arange(280.0, 330.0, 0.5)
+    found = np.where((ts >= 302.0) & (ts < 306.0), 0.0, 1.0)
+    for color, lit in ((150, True), (110, None), (60, False)):
+        a = np.full((len(ts), 10, 4), 200.0)
+        a[:, :, 1] = np.where(ts < 302.0, 150, color)[:, None]
+        assert I._lit_after((ts, a, found), 301.5) is lit
+    assert I._lit_after((ts, a, np.where(ts < 302.0, 1.0, 0.0)), 301.5) is None      # a tela não voltou: não se sabe
+
+
+def test_the_owner_icon_alone_beats_the_name_in_the_feed():
+    """O ícone do dono sozinho na morte continua dando o nome: aí é o feed que leu o nick errado."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)] + [_feed(k, 302.5, victim="Spiritz") for k in range(3)]
+    rk = _icon_round(feed, {"quadros": _icon_rows([(302.0, {**OTHER, 3: 4})])}, owners={3: "GMZ"})
+    assert rk.icon_deaths == [("GMZ", 302.0)]
+
+
+def test_the_order_of_the_icons_beats_the_name_in_the_feed(monkeypatch):
+    """O nome pela ordem dos ícones no mapa também: com os nicks ainda não aprendidos, o feed lê o Kason como Atom
+    (Shopify 6/4 Fortress round 2)."""
+    monkeypatch.setattr(KF, "_order_name", lambda d, order: "Kason" if d.side == "nosso" else None)
+    feed = [_feed(k, 200.0, killer="GMZ") for k in range(3)] + [_feed(k, 302.5, victim="Atom") for k in range(3)]
+    ev = RoundEvent(t_start=500.0, t_end=503.0, round_no=1, result="W", how="", confidence=1.0, cause="kills")
+    KF.decide([MatchMap(1, [ev], name="Fortress")], feed)
+    KF._icon_rules(KF._windows([MatchMap(1, [ev], name="Fortress")]), {"quadros": _icon_rows([(302.0, OTHER)])}, {}, maps=[0])
+    assert ev.kills.icon_deaths == [("Kason", 302.0)]
+
+
+def test_the_tile_back_with_the_owner_icon_lit_is_of_someone_alive():
+    """A tela que perdeu a barra por uns segundos e volta com o ícone do dono aceso é de um vivo: não dá a morte nem o
+    primeiro duelo dele, mesmo sem a linha de quem morreu no feed. Sem voltar, ou só com um quadro, continua dando."""
+    feed = [_feed(k, 200.0, killer="Atom") for k in range(3)]
+    for t, opening in ((302.0, ("Atom", "OPK")), (190.0, (KF.OPENING_NAMES.get("GMZ", "GMZ"), "OPD"))):
+        for back, dies in ((t + 5.0, False), (t + 14.5, True), (t + 400.0, True)):
+            rk = _icon_round(feed, {"quadros": _icon_rows([(t, OTHER)], lost=(3, t + 0.5, back))}, owners={3: "GMZ"})
+            assert (rk.icon_deaths == [("GMZ", t)], "GMZ" in rk.died) == (dies, dies)
+            assert rk.opening == (opening if dies else ("Atom", "OPK"))
+
+
+def test_how_many_of_ours_are_out_at_the_end():
+    """``ours_out``: os ícones nossos que caíram e ficaram apagados, a mediana das telas (a de baixo nas pares)."""
+    rows = _icon_rows([(300.0, OTHER), (300.2, {k: 7 for k in range(5)}), (400.0, {0: 0, 1: 1, 2: 0})])
+    assert I.ours_out(I.tile_series(rows), 80.0, 499.5) == 2
+    assert I.ours_out(I.tile_series([r for r in rows if r[1]]), 80.0, 499.5) == 1
+    assert I.ours_out({}, 80.0, 499.5) == 0
+
+
+@pytest.mark.parametrize("name", ["5f_8_26_kafe_r9", "5f_8_26_kafe_r12", "5f_8_26_kafe_r12_sem_a_linha_do_kason"])
+def test_real_rounds_the_bar_lost_when_another_died(name):
+    """5F 8/26 Kafe (treino), com os ícones das 5 telas e os eventos do feed: a tela de um vivo perdeu a barra na morte
+    de outro, e ele não mata mais no round (o Atom no 9, o GMZ no 12). Com a linha da morte do Kason tirada do feed, os
+    ícones continuam dando a dele, e só ela."""
+    path = Path(__file__).parent / "data" / "icones_outro_morreu.json.gz"
+    cases = {c["nome"]: c for c in json.loads(gzip.decompress(path.read_bytes()))["casos"]}
+    case = cases[name]
+    rk = _real_round(case, cases[case.get("quadros_de", name)]["quadros"])
+    assert [w for w, _t in rk.icon_deaths] == case["dao"] and case["vivo"] not in rk.died

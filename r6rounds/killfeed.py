@@ -5838,12 +5838,20 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
     original conta, nem a kill de antes de todos saírem ("se o round foi refeito, nada dele conta", o analista). Sem o feed do
     refeito lido, ficam as do original, com o aviso (``RoundKills.abandoned``).
 
+    A morte (e o duelo) que só os ícones da barra deram, com o feed lido e sem uma linha, não é duelo (``only_left``): o
+    ícone de quem sai do jogo também apaga nas outras telas, e a tela dele também perde a barra. No Tryout 5/7 Fortress
+    round 8, o Spiritz sai em 1692 s, os outros em 1698 e o banner vem em 1707. Se o refeito não foi lido, elas ficam.
+
     Só quando a passada do feed leu o trecho do refeito (``presence``): as leituras de antes da 0.17.49 pulavam esse trecho
     e só têm as linhas que ainda estavam na tela depois do banner dele, as últimas do round. No mesmo 5F 5/25, lido na
     0.17.27, elas davam o primeiro duelo ao GMZ (o gabarito diz Atom), e o round ficava sem nada até a 0.17.48. (A leitura de
     antes da 0.17.15 não tem ``presence``: o que o original tem não sai por ela.)"""
     def empty(rk) -> bool:
         return rk is not None and not (rk.kills or rk.died or rk.events or rk.order_only or rk.icon_opening or rk.objective)
+
+    def only_left(rk) -> bool:
+        return (rk is not None and rk.died <= {w for w, _t in rk.icon_deaths}
+                and not (rk.kills or rk.events or rk.order_only or rk.objective))
 
     def was_read(match, old, new) -> bool:
         start, end = redone_start(match, old, new) + QUIET_S, new.t_start
@@ -5857,7 +5865,7 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
         ev, again = maps[n].rounds[i], maps[n].discarded[k]
         if again.replayed and ev.kills is not None:
             ev.kills.abandoned = again.t_start              # (sai com as kills dele, se o refeito foi lido)
-        left = again.replayed and presence or (empty(ev.kills) and id(ev) in begin
+        left = again.replayed and presence or (only_left(ev.kills) and id(ev) in begin
                                                and _action_read(lines_, begin[id(ev)], ev.t_start))
         if left and was_read(maps[n], ev, again):
             todo.append((n, i, k))
@@ -6443,6 +6451,63 @@ def _alive_after(rk: RoundKills, who: str, t: float) -> bool:
             and not any(e.kind == "morte" and abs(e.t - t) <= ICON_NEAR_S for e in own))
 
 
+def _told_by_feed(ours: list, evs: list[FeedEvent]) -> dict[int, str]:
+    """As mortes nossas dos ícones (``ours``) que o feed já diz de quem são: {``id`` da morte: nome}. Cada morte do feed
+    casa com uma só dos ícones, a até ``ICON_NEAR_S``: primeiro a que os ícones também dizem que é dele, depois a mais
+    perto na hora. A da LATE, de hora incerta, não casa; nem a de quem a própria tela mostra vivo depois dela, com o ícone
+    dele aceso (``icones.IconDeath.lit``): o feed leu o nome errado."""
+    alive = [{_FROM_OPENING.get(w, w) for w in d.lit if w} for d in ours]
+    pairs = sorted((e.who not in _icon_victims(d), abs(e.t - d.t), i, j) for i, d in enumerate(ours)
+                   for j, e in enumerate(evs) if e.kind == "morte" and not e.late and abs(e.t - d.t) <= ICON_NEAR_S
+                   and e.who not in alive[i])
+    told: dict[int, str] = {}
+    used: set[int] = set()
+    for _other, _gap, i, j in pairs:
+        if id(ours[i]) not in told and j not in used:
+            told[id(ours[i])] = evs[j].who
+            used.add(j)
+    return told
+
+
+def _death_proof(d, who: str, ours: list, told: dict[int, str]) -> int | None:
+    """Quanto se sabe que a morte ``d`` dos ícones, que dá o nome de ``who`` (``_icon_victims``), é a dele:
+
+    - 0: o feed diz o mesmo nome (``told``), ou é só o dele o ícone do dono que apagou nela;
+    - 1: o feed não diz de quem ela é, ou diz que é a de outro e sobra outra morte nossa sem nome a até ``ICON_PAIR_S``;
+    - 2: o feed diz que é a de outro, mas a tela dele perdeu a barra e volta com o ícone dele apagado (``IconDeath.out``):
+      o feed é que leu o nome errado;
+    - 3: o feed diz que é a de outro, e só a conta das mortes desmente (``icones.ours_out``);
+    - None: não é a dele. A tela perdeu a barra e volta com o ícone dele aceso (``IconDeath.lit``): ele está vivo."""
+    by_owner, lit, out = ({_FROM_OPENING.get(w, w) for w in names if w} for names in (d.owners, d.lit, d.out))
+    if who not in by_owner and who in lit:
+        return None
+    if told.get(id(d)) == who or by_owner == {who}:
+        return 0
+    if id(d) not in told or any(id(x) not in told and abs(x.t - d.t) <= ICON_PAIR_S for x in ours):
+        return 1
+    return 2 if who in out else 3
+
+
+def _whose_deaths(rk: RoundKills, ours: list, told: dict, by_order: dict[int, str], banner: float) -> dict[str, int]:
+    """Quem dos nossos já se sabe que morreu no round, e qual das mortes dos ícones (``ours``) é a dele: {nome: ``id`` da
+    morte, ou 0 se só o feed deu}. Vai do mais certo para o menos (``_death_proof``, com o nome pela ordem dos ícones depois
+    dos certos) e olha o round inteiro antes de decidir cada morte: não importa a ordem em que elas vieram. A linha do feed
+    que entra com o banner não conta: é de uma morte que a janela dos ícones já não vê."""
+    proofs = [(_death_proof(d, who, ours, told), d, who) for d in ours for who in _icon_victims(d)
+              if not _alive_after(rk, who, d.t)]
+    whose = {who: id(d) for p, d, who in reversed(proofs) if p == 0}
+    for e in rk.events:
+        if e.kind == "morte" and e.t < banner:
+            whose.setdefault(e.who, 0)
+    for i, who in by_order.items():
+        whose.setdefault(who, i)
+    for level in (1, 2):
+        for p, d, who in proofs:
+            if p == level:
+                whose.setdefault(who, id(d))
+    return whose
+
+
 def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None) -> dict:
     """Os 10 ícones da barra de cima (``icones.IconWatcher``, leituras da 0.17.39 em diante; ideia do analista): o
     ícone de quem morre apaga em todas as telas no mesmo meio segundo; o 5º dos nossos é o do dono da tela, e a tela
@@ -6464,6 +6529,20 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       Medido nas 23 lives de treino com os ícones: das 8 mortes só pelos ícones, saem as 5 falsas e ficam as 3 certas;
       nada mais muda. O rótulo do nick (``icon_seen``) fica: sem o do Hotancold no Shopify 6/4 Bank round 12, os nicks
       aprendidos mudam e a morte do Kason no Fortress round 2 vira do Atom, que mata no fim.
+    - Cada morte dos ícones é de uma pessoa só (``_whose_deaths``, com a prova de cada nome em ``_death_proof``). A tela que
+      perdeu a barra e a mostra de novo com o ícone do dono aceso (``icones.IconDeath.lit``) é de um vivo: não dá o nome.
+      A morte que o feed já diz de quem é (``_told_by_feed``) não dá outro nome pela barra perdida nem pelo 2º dono dela, a
+      não ser que o feed tenha lido o nome errado: a tela de quem ele diz segue com o ícone dele aceso, sobra outra morte
+      sem nome a até ``ICON_PAIR_S``, a tela que perdeu a barra volta com o ícone do dono apagado (``icones.IconDeath.out``),
+      ou há mais ícones nossos apagados no fim (``icones.ours_out``) que mortes conhecidas no round inteiro. 5F 8/26 Kafe
+      round 12: a tela do GMZ perde a barra na morte do Spiritz, volta com o ícone dele aceso, e as 5 telas acabam o round
+      com 2 ícones nossos apagados, os das 2 mortes do feed; no round 9, a do Atom na morte do GMZ. O nome pelo ícone do dono
+      sozinho e o da ordem dos ícones valem mesmo assim: aí o feed é que erra o nome (antes dos nicks aprendidos, 3 de 3 no
+      Outlast 6/4 e no Shopify 6/4).
+      Medido nas 30 lives de treino com os ícones (1.057 rounds): das 5 mortes só pelos ícones, saem as 2 falsas e ficam
+      as 3 certas; o primeiro duelo não muda. Tirando do feed uma morte por vez (3.456), os ícones dão 2.374 das 2.381 que
+      davam sem esta regra, com o mesmo 1 nome errado. Trocando o nome dela pelo de cada um dos vivos (2.734), a morte certa
+      sai em 2.193 das 2.235 e o primeiro duelo nos mesmos 2.592.
     - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas.
     - O OPD dos ícones não é de quem o feed só mostra morrendo mais de ``ICON_NEAR_S`` depois, em 2 telas ou mais
       (``_dies_later``). Medido nas 30 lives de treino com os ícones: das 1.908 mortes com nome que os dois viram, 11 têm
@@ -6472,7 +6551,9 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       4522,5, e o duelo é a kill do Kason). Quando o feed também dá uma morte nossa ali, o ícone tem outro nome em 26
       rounds, e em 5 deles o feed só mostra esse nome morrendo mais de ``ICON_NEAR_S`` depois: nos 4 com gabarito, o
       certo é o do feed. Nenhum primeiro duelo do treino muda. A ideia veio do DZ 12/7 Chalet round 1, da prova cega,
-      apontado pelo analista; a folga (``ICON_NEAR_S``) e as 2 telas são do treino.
+      apontado pelo analista; a folga (``ICON_NEAR_S``) e as 2 telas são do treino. Na regra do tipo ela vem antes da
+      regra de cima (cada morte é de uma pessoa só): o OPD também não passa para quem o feed diz que morreu ali (no mesmo
+      round do WC 5/22 é o Kason, que mata antes de morrer).
     - A tela sem dono conhecido, com as outras 4 da janela conhecidas, é do nosso que sobra
       (``_owners_by_elimination``). Medido nas 6 lives de treino da icones_parte_1: Died +6, 1º duelo +1, nenhum pior.
     - Primeiro duelo OPD dos dois lados (feed e ícones) com nomes diferentes: vale o do ícone do dono (um nome só, não
@@ -6489,7 +6570,8 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
 
     Devolve {``id`` do round: (a ordem dos ícones do mapa, as mortes nossas dos ícones do mapa, as do round)}, como em
     ``_icon_order``: daí sai de quem é cada ícone na hora de um plant (``_bar_order``)."""
-    from .icones import OWNER_SLOT, tile_series
+    from .icones import END_PAD_S as ICON_PAD_S
+    from .icones import OWNER_SLOT, ours_out, tile_series
 
     series = tile_series(icons["quadros"])
     pre: list = []
@@ -6523,20 +6605,34 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         if not found:
             continue
         by_order: dict[int, str] = {}
-        for d in found:
-            if d.side != "nosso":
-                continue
+        ours = [d for d in found if d.side == "nosso"]
+        for d in ours:
             if guessed and len(d.owners) > 1:
                 d.owners = [w for w in d.owners if w not in guessed]
-            victims = _icon_victims(d)
-            if not victims and maps is not None:
+            if maps is not None and not _icon_victims(d):
                 w = _order_name(d, order.get(maps[k], {}))
                 if w is not None and not any(e.kind == "kill" and e.who == w and e.t > d.t + ULTIMA_DEAD_S
                                              for e in rk.events):
                     by_order[id(d)] = w
-            for who in victims:
+        told = _told_by_feed(ours, rk.events)
+        whose = _whose_deaths(rk, ours, told, by_order, ev.t_start)
+
+        def not_his(d, who: str) -> bool:
+            """A morte ``d`` não é a de ``who``: ele está vivo, a dele é outra, ou esta é a de outro, que o feed já deu."""
+            proof = _death_proof(d, who, ours, told)
+            if proof is None:
+                return True
+            if proof == 0 or id(d) not in told:
+                return False
+            if who in whose:
+                return whose[who] != id(d)
+            known = {*whose, *(w for w, _t in rk.icon_deaths)} - {who}
+            return ours_out(series, lo + quiet, ev.t_start - ICON_PAD_S) <= len(known)
+
+        for d in ours:
+            for who in _icon_victims(d):
                 rk.icon_seen.append((who, d.t))
-                if who not in rk.died and not _alive_after(rk, who, d.t):
+                if who not in rk.died and not _alive_after(rk, who, d.t) and not not_his(d, who):
                     rk.died.add(who)
                     rk.icon_deaths.append((who, d.t))
             if id(d) in by_order and by_order[id(d)] not in rk.died:
@@ -6568,7 +6664,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                     # Nighthaven round 5, SSG 6/16 Bank round 5, Shopify 6/4 Bank round 12). A kill emendada, de hora
                     # estimada, não entra: ela nunca muda o primeiro duelo
                     if (len(vs) == 1 and vs[0] != feed.who and first.t <= feed.t - ICON_EARLY_S
-                            and not (guessed and vs[0] in guessed)
+                            and not (guessed and vs[0] in guessed) and not not_his(first, vs[0])
                             and not any(e.who == vs[0] and not e.spliced for e in rk.events)):
                         rk.icon_opening = (OPENING_NAMES.get(vs[0], vs[0]), OPD)
                         if vs[0] not in rk.died:
@@ -6581,7 +6677,11 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         if feed is not None and first.t > feed.t - ICON_EARLY_S:
             continue
         if kind == OPD:
-            who = next((w for w in _icon_victims(first) if not _alive_after(rk, w, first.t)), by_order.get(id(first)))
+            names = [w for w in _icon_victims(first) if not _alive_after(rk, w, first.t)]
+            # (quem o feed mostra morrendo só mais tarde: a 1ª morte dos ícones não abre o round, nem com o nome de outro)
+            if names and _dies_later(rk, names[0], first.t):
+                continue
+            who = next((w for w in names if not not_his(first, w)), by_order.get(id(first)))
             if who is None:
                 who = next((e.who for e in rk.events if e.kind == "morte" and abs(e.t - first.t) <= ICON_NEAR_S), None)
         else:

@@ -622,6 +622,27 @@ def test_the_hole_after_the_round_played_again_starts_at_its_end():
     assert r4.kills.died == {"Kason"} and not r4.kills.kills
 
 
+@pytest.mark.parametrize("case", ["saiu", "o refeito não foi lido", "com kill no feed"])
+def test_who_leaves_the_original_round_did_not_die_there(monkeypatch, case):
+    """O ícone de quem sai do jogo também apaga nas outras telas, e a tela dele perde a barra (Tryout 5/7 Fortress round 8:
+    o Spiritz). Essa morte só pelos ícones, sem linha no feed, não segura as kills do round refeito; se ele não foi lido,
+    ou se o feed do original deu uma kill nossa, o original fica como está."""
+    from tests.test_icones import OTHER, _icon_rows
+
+    rules = KF._icon_rules
+    monkeypatch.setattr(KF, "_icon_rules", lambda w, icons, owners, maps=None: rules(w, icons, {3: "Spiritz"}, maps))
+    icons = {"quadros": _icon_rows([(415.0, OTHER)], t0=300.0, t1=440.0, lost=(3, 415.5))}
+    more = [_line(tile, 400.0, kill={"Kason": 0.90}) for tile in range(3)] if case == "com kill no feed" else []
+    match = _redone([], decide=False)
+    KF.decide([match], _background() + _redone_lines() + more, [], icons=icons,
+              presence=[[0, 0.0, 431.0], [0, 758.0, 1005.0]] if case == "o refeito não foi lido" else None)
+    rk = match.rounds[1].kills
+    if case == "saiu":
+        assert (rk.opening, rk.kills, rk.died, rk.redone) == (("Atom", "OPK"), {"Atom": 1}, {"GMZ"}, 760.0)
+    else:
+        assert rk.redone is None and rk.died == {"Spiritz"} and rk.kills == ({"Kason": 1} if more else {})
+
+
 def test_the_round_played_again_is_read_from_the_video():
     match = _redone([], decide=False)
     more = [(ev.t_start, lo, hi) for ev, lo, hi in KF.reading_windows([match]) if ev not in match.rounds]

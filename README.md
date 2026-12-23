@@ -362,7 +362,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    0.17.49, `r6rounds/feeddeles.py`):** fogo amigo, queda ou explosivo do outro time é achado
    no feed, entra na conta do round e o aviso diz a hora. **Round refeito no remake (desde a
    0.17.49):** o que acabou sem duelo porque o outro time saiu usa as kills do refeito; o que o
-   placar prova que foi jogado de novo, também quando o original teve kill (desde a 0.17.53).
+   placar prova que foi jogado de novo, também quando o original teve kill (desde a 0.17.53). A
+   morte que só os ícones da barra deram não conta: o ícone de quem sai também apaga.
    **Round sem leitura do feed:** se nada nosso (nem kill, nem morte) foi lido no round e uma
    parte dele ficou sem leitura, ou o começo dele não está no vídeo, as kills saem "?" na
    planilha, nunca 0, e o aviso diz o trecho que faltou. O mesmo no round que acabou pela
@@ -562,7 +563,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    mais de 3 s depois não morreu ali: a tela de um vivo também perde a barra por uns
    segundos, e na barra medida fora do lugar o 5º ícone é o de outro. Os ícones não dão a
    morte nem o OPD dele, a não ser que a morte dele esteja no feed a até 3 s: aí a kill de
-   depois é a de quem ele tinha derrubado (desde a 0.17.53). Quando o feed e os ícones
+   depois é a de quem ele tinha derrubado (desde a 0.17.53). **Cada morte dos ícones é de uma
+   pessoa só (desde a 0.17.53):** a tela que perdeu a barra e volta com o ícone do dono aceso
+   é de um vivo, e a morte que o feed já diz de quem é (a até 3 s) não dá o nome de outro (no
+   5F 8/26 Kafe, rounds 9 e 12, o Atom e o GMZ saíam mortos na morte de um companheiro). Só dá
+   quando é o feed que leu o nome errado: a tela de quem ele diz continua com o ícone do dono
+   aceso, a do outro volta com o dele apagado, ou as telas mostram mais mortes nossas que as
+   conhecidas no round inteiro. O ícone do dono sozinho e a ordem dos ícones continuam
+   valendo mais que o nome do feed. Quando o feed e os ícones
    dão OPD com nomes diferentes, vale o do ícone do dono (desde a 0.17.44: um nome só,
    não achado por eliminação, o ícone do dono apagando numa tela só e a até meio segundo
    depois da 1ª linha do feed). **A ordem dos ícones de cada tela (desde a 0.17.45):**

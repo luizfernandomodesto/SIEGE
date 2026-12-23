@@ -316,6 +316,7 @@ SHARP, SHARP_S = 0.85, 3.0   # o ícone do dono só dá o nome de quem morreu se
                              # nocauteado, conferido pelo analista em 20/12)
 LOST_PRE_S, LOST_POST_S = 5.0, 3.0   # a tela de quem morre perde a barra (câmera da morte)
 LOST_PRE_MIN, LOST_POST_MAX = 0.6, 0.3
+LIT_FROM_S, LIT_S, LIT_MIN = 1.0, 15.0, 2   # ... e volta com o ícone do dono apagado; a de um vivo, aceso (``_lit_after``)
 
 
 def tile_series(rows) -> dict:
@@ -372,6 +373,14 @@ def drops(ts: np.ndarray, icons: np.ndarray, lo: float, hi: float) -> dict[int, 
     return out
 
 
+def ours_out(series: dict, lo: float, hi: float) -> int:
+    """Quantos dos nossos as telas mostram mortos no fim da janela [lo, hi): os ícones nossos que caíram e ficaram
+    apagados (``drops``) em cada tela, a mediana das telas (a de baixo, com número par delas)."""
+    n = sorted(sum(1 for s in drops(ts, a, lo, hi) if s <= OWNER_SLOT) for ts, a, _f in series.values()
+               if ((ts >= lo) & (ts < hi)).sum() >= MIN_FRAMES)
+    return n[(len(n) - 1) // 2] if n else 0
+
+
 @dataclass
 class IconDeath:
     t: float
@@ -379,6 +388,8 @@ class IconDeath:
     slots: dict[int, int]                       # tela -> ícone que apagou
     owners: list[str] = field(default_factory=list)   # dono das telas em que o ícone do dono apagou (``sharp``)
     lost: list[str] = field(default_factory=list)     # dono das telas que perderam a barra logo depois
+    out: list[str] = field(default_factory=list)      # ... e das que, delas, voltaram com o ícone dele apagado
+    lit: list[str] = field(default_factory=list)      # dono das telas com o ícone dele aceso depois dela (``_lit_after``)
 
 
 def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = None) -> list[IconDeath]:
@@ -412,7 +423,7 @@ def deaths(series: dict, lo: float, hi: float, owners: dict[int, str] | None = N
             out.append(IconDeath(when, side, got,
                                  [owners.get(k) for k, v in got.items() if side == "nosso" and v == OWNER_SLOT
                                   and v not in dim[k] and sharp(series[k], v, next(g[0] for g in grp if g[1] == k))],
-                                 _lost_bar(series, when, owners)))
+                                 *_owner_tiles(series, when, owners)))
     out.sort(key=lambda d: (d.t, d.side))
     return out
 
@@ -436,12 +447,43 @@ def _dimmed(d: dict[int, float]) -> set[int]:
     return bad
 
 
-def _lost_bar(series: dict, t: float, owners: dict[int, str]) -> list[str]:
-    """Dono das telas que tinham a barra e a perderam logo depois de ``t`` (a câmera da morte de quem morreu)."""
-    out = []
-    for tile, (ts, _a, found) in series.items():
+def _lit_after(ser, t: float) -> bool | None:
+    """O ícone do dono da tela continua aceso (True) depois da morte em ``t``, ou apagou (False)? Nos quadros com o placar
+    achado de ``LIT_FROM_S`` a ``LIT_S`` s depois (``LIT_MIN`` ou mais), contra os ``SHARP_S`` s antes. Aceso: mais de
+    ``SHARP`` do brilho e da cor; ele está vivo, mesmo que a tela tenha ficado uns segundos sem a barra. Apagado: escuro como
+    em ``drops`` (``DARK``, ``DARK_C``); ele morreu (olhando um companheiro, o 5º ícone continua o dele). None: a barra não
+    voltou, ou o ícone está entre um e outro, e não se sabe.
+
+    Medido nas 30 lives de treino com os ícones. Nas telas que perderam a barra: das 633 que voltam de quem morreu ali, 629
+    vêm apagadas e nenhuma acesa; das 33 de quem não morreu no round, 26 vêm acesas e 1 apagada (M80 6/23 Bank round 12: o
+    Hotancold, que mata depois; ``killfeed._alive_after``). Com ``SHARP`` no lugar de ``DARK``, 7 das 33 viriam apagadas.
+    Em todas as telas: a de quem o feed diz que morreu ali fica acesa em 10 de 2.560; a de quem não morreu no round, em
+    1.888 de 2.406."""
+    ts, a, found = ser
+    v, c = a[:, OWNER_SLOT, 0], a[:, OWNER_SLOT, 0] * a[:, OWNER_SLOT, 1] / 255
+    pre = (ts >= t - SHARP_S) & (ts < t) & (found > 0)
+    post = (ts >= t + LIT_FROM_S) & (ts < t + LIT_S) & (found > 0)
+    if not pre.any() or post.sum() < LIT_MIN:
+        return None
+    v0, v1, c0, c1 = np.median(v[pre]), np.median(v[post]), np.median(c[pre]), np.median(c[post])
+    if v1 > SHARP * v0 and c1 > SHARP * c0:
+        return True
+    return False if v1 < DARK * v0 or c1 < DARK_C * c0 else None
+
+
+def _owner_tiles(series: dict, t: float, owners: dict[int, str]) -> tuple[list[str], list[str], list[str]]:
+    """O que a tela de cada um mostra na morte em ``t``, pelo nome do dono: as que tinham a barra e a perderam logo depois (a
+    câmera da morte de quem morreu), as que, delas, voltaram com o ícone dele apagado, e as que, de todas, seguem com ele
+    aceso (``_lit_after``)."""
+    lost, out, lit = [], [], []
+    for tile, (ts, a, found) in series.items():
+        who, back = owners.get(tile, f"tela{tile}"), _lit_after((ts, a, found), t)
+        if back:
+            lit.append(who)
         pre = found[(ts >= t - LOST_PRE_S) & (ts < t)]
         post = found[(ts >= t) & (ts < t + LOST_POST_S)]
         if len(pre) >= 4 and len(post) >= 3 and pre.mean() >= LOST_PRE_MIN and post.mean() < LOST_POST_MAX:
-            out.append(owners.get(tile, f"tela{tile}"))
-    return out
+            lost.append(who)
+            if back is False:
+                out.append(who)
+    return lost, out, lit
