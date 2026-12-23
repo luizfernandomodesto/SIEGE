@@ -453,7 +453,8 @@ def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[dict[in
 START_S = 20.0                  # a janela de uma tela começa até isso depois da primeira: mais tarde, o dono dela pode já ter
                                 # morrido, e a tela que passa a assistir um colega mostra os ícones em outra ordem
 ROUND_GAP_S = 40.0              # janelas separadas por mais que isso são de rounds diferentes (o abandonado e o refeito)
-MIN_READS = 2                   # quadros lidos na janela para a tela contar
+MIN_READS = 3                   # quadros lidos na janela para a tela contar (nos 3 segundos finais de um round o relógio vira
+                                # "2.13", e dá uma leitura)
 SURE_ORDER = 4                  # lugares com o jogador lido para a ordem de uma tela valer
 
 

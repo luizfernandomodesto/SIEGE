@@ -37,7 +37,7 @@ SIDES = ("atk", "def")
 GAP_PX = 200.0
 CLOCK = (100, 44)                       # largura e altura do recorte, no meio dos dois números
 DIGIT_AT = (0, 44, 0, 46)               # onde o 1º algarismo e os dois pontos são procurados (y0, y1, x0, x1)
-CLOCK_MIN, CLOCK_GAP = 0.75, 0.10       # nota do "2:" e a folga para "0:" e "1:"
+CLOCK_MIN, CLOCK_GAP = 0.60, 0.15       # nota do "2:" e a folga para "0:" e "1:"
 
 # --- Os ícones ---------------------------------------------------------------------------------------------------------
 ICON = (24, 18)                         # largura e altura do molde (3/4 de cima do ícone: embaixo é a faixa colorida)
