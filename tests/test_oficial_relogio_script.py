@@ -1,4 +1,4 @@
-"""A aba "Relógio das kills" da planilha oficial: o script do Google de verdade (``assets/oficial.gs``, rodado em Node contra
+"""A aba "Kill Timings" da planilha oficial: o script do Google de verdade (``assets/oficial.gs``, rodado em Node contra
 a planilha de mentira de ``oficial_falso.js``) e o cliente dele (``Oficial.read_clock`` e ``write_clock``).
 
 O que não pode acontecer nunca: perder ou trocar de lugar alguma coisa do analista, duplicar linhas e apagar linha que não
@@ -20,8 +20,8 @@ from test_oficial_rede import KEY, URL, Google, day, needs_node, script_before_t
 
 pytestmark = needs_node
 
-TAB = "Relógio das kills"
-HEAD = ["Data", "Team", "Mapa", "Round", "Side", "W/L", "Bomb", "Jogador", "Evento", "Relógio", "Pós-plant", "Link"]
+TAB = "Kill Timings"
+HEAD = ["Date", "Team", "Map", "Round", "Side", "W/L", "Bomb", "Player", "Event", "Clock", "Post-plant", "Link"]
 CLOCK = "[h]:mm"
 ZONES = [("America/Sao_Paulo", "Asia/Tokyo"), ("Asia/Tokyo", "America/Los_Angeles"), ("Pacific/Auckland", "Etc/GMT")]
 
@@ -35,7 +35,7 @@ def line(number=1, who="Spiritz", event="Kill", clock="2:20", after="", *, team=
 def round_(number=1, **other) -> list[list]:
     """Quatro linhas de um round: a kill, a morte, o plant e a kill de depois dele."""
     base = number * 200
-    return [line(number, t=base, **other), line(number, "Atom", "Morreu", "1:05", t=base + 75, **other),
+    return [line(number, t=base, **other), line(number, "Atom", "Died", "1:05", t=base + 75, **other),
             line(number, "GMZ", "Plant", "0:41", t=base + 99, **other),
             line(number, "Kason", "Kill", "", "0:12", t=base + 111, **other)]
 
@@ -147,7 +147,7 @@ def test_the_tab_is_created_at_the_end_with_everything_in_place(sheet_zone, scri
     google = Google(sheet(zone=sheet_zone), script_zone)
     others = copy.deepcopy(values(google.sheet))
     assert google.ask(acao="ler_relogio") == {"ok": True, "versao": 3, "existe": False} and not google.touched
-    rows = [*FULL, line(6, "?", "Plant", "?", bomb="", wl="?", side="", t=None), line(6, "Adversário", "Plant", "0:00"),
+    rows = [*FULL, line(6, "?", "Plant", "?", bomb="", wl="?", side="", t=None), line(6, "Enemy", "Plant", "0:00"),
             line(7, clock="3:59", map_="Nighthaven Labs")]
     assert save(google, rows, create=True) == good(23, 2)
     assert set(google.opened) == {TAB} and not google.deleted      # nenhuma outra aba é aberta
@@ -173,7 +173,7 @@ def test_the_tab_is_created_at_the_end_with_everything_in_place(sheet_zone, scri
     assert first[11]["v"] == rows[0][11] and not first[11].get("link")                      # o endereço escrito
     assert new["linhas"][4][10]["v"] == 12 / 1440 and new["linhas"][21][9]["v"] == "?"
     reply = google.ask(acao="ler_relogio")
-    assert reply["linhas"][:2] == [[2, *rows[0]], [3, *[None] * 7, "Atom", "Morreu", "1:05", "", rows[1][11]]]
+    assert reply["linhas"][:2] == [[2, *rows[0]], [3, *[None] * 7, "Atom", "Died", "1:05", "", rows[1][11]]]
     assert read(google) == {"ok": True, "versao": 3, "existe": True, "cabecalho": HEAD, "linhas": at(rows, 2), "livre": 25}
     assert not google.touched and google.sheet["abas"][2] == new
 
@@ -192,7 +192,7 @@ def test_the_same_request_twice_never_repeats_a_row():
         return again
 
     twice(FULL, FULL, free=2, create=True)                                            # a aba já existe
-    more = [line(6), line(6, "Atom", "Morreu", "?")]
+    more = [line(6), line(6, "Atom", "Died", "?")]
     twice([*FULL, *more], more)
     # a troca que só acrescenta uma linha também: as de antes continuam iguais no lugar delas
     longer = [*ROUNDS[2], line(2, "Atom", clock="?")]
@@ -236,7 +236,7 @@ def test_a_tab_that_could_not_be_taken_away_is_said():
     assert reply["desfeito"] is False and "apague essa aba" in reply["mensagem"]
 
 
-@pytest.mark.parametrize("name", ["Relogio das kills", "RELÓGIO DAS KILLS", "Relógio das kills "])
+@pytest.mark.parametrize("name", ["kill timings", "KILL TIMINGS", "Kill Timings ", "KillTimings"])
 def test_only_the_exact_name(name):
     """Uma aba de nome parecido não é mexida, e também não se cria outra ao lado dela."""
     book = clock_tab()
@@ -248,14 +248,14 @@ def test_only_the_exact_name(name):
 
 
 def test_another_header_is_refused_and_explained():
-    moved = ["Data", "Team", "Minha coluna", *HEAD[2:]]
+    moved = ["Date", "Team", "Minha coluna", *HEAD[2:]]
     for head in (moved, [""] * 12, HEAD[:11] + ["Vídeo"]):
         google = Google(clock_tab(head=head, right=16 - len(head)))
         for reply in (google.ask(acao="ler_relogio"), save(google, ROUNDS[1])):
-            assert reply["erro"] == "cabecalho" and "Data, Team, Mapa, Round, Side" in reply["mensagem"], head
+            assert reply["erro"] == "cabecalho" and "Date, Team, Map, Round, Side" in reply["mensagem"], head
         assert not google.touched
-    google = Google(clock_tab(head=["data", "TEAM", "Mapa ", "round", "Side", "W / L", "Bomb", "Jogador", "Evento", "Relogio",
-                                    "Pos plant", "LINK"]))
+    google = Google(clock_tab(head=["date", "TEAM", "Map ", "round", "Side", "W / L", "Bomb", "Player", "Event", "Clock",
+                                    "Póst plant", "LINK"]))
     assert read(google)["livre"] == 22                               # maiúscula, acento e espaço não contam
     narrow = clock_tab()
     narrow["abas"][2]["linhas"] = [r[:8] for r in narrow["abas"][2]["linhas"]]
@@ -271,7 +271,7 @@ def test_reads_the_clock_whatever_the_format_and_the_zone(sheet_zone, script_zon
     lines = book["abas"][2]["linhas"]
     for i, fmt in ((1, "hh:mm"), (2, "h:mm:ss"), (3, "h:mm"), (5, "General"), (6, "[hh]:mm:ss")):       # ele mudou o formato
         lines[i][9]["n"] = fmt
-    lines[7][9] = {"v": "00:41", "n": "@"}                           # e digitou um como texto
+    lines[7][9], lines[7][3] = {"v": "00:41", "n": "@"}, {"v": "2", "n": "@"}         # e digitou como texto
     lines[1][0]["n"] = "dd/mm/yyyy"
     google = Google(book, script_zone)
     assert [row[1:] for row in read(google)["linhas"]] == FULL
@@ -402,7 +402,7 @@ def test_many_rows_in_few_calls():
     assert time.monotonic() - start < 20 and sum(google.calls.values()) < 60
     # muitas trocas de uma vez também, cada uma com uma linha a mais: a planilha é lida e esvaziada poucas vezes
     rounds = [FULL[k:k + 4] for k in range(0, 20, 4)] + [rows[k:k + 4] for k in range(0, 600, 4)]
-    swaps = [(at(old, 2 + 4 * i), [[*old[0][:9], "1:11", *old[0][10:]], *old[1:], line(old[0][3], "Adversário", "Plant", "?",
+    swaps = [(at(old, 2 + 4 * i), [[*old[0][:9], "1:11", *old[0][10:]], *old[1:], line(old[0][3], "Enemy", "Plant", "?",
               team=old[0][1])]) for i, old in enumerate(rounds)]
     assert save(google, swaps=swaps, free=622)["gravadas"] == 775
     assert google.calls["insertRowsAfter"] == 155 and google.calls["flush"] < 40 and google.calls["getValues"] < 10
@@ -412,13 +412,13 @@ def test_many_rows_in_few_calls():
 # ------------------------------------------------------------------ as trocas
 
 BUSY = [line(2, "Kason", clock="2:41", t=1), line(2, "Atom", clock="2:20", t=2), line(2, "Kason", clock="1:58", t=3),
-        line(2, "Atom", "Morreu", "1:02", t=4), line(2, "GMZ", "Plant", "0:39", t=5),
+        line(2, "Atom", "Died", "1:02", t=4), line(2, "GMZ", "Plant", "0:39", t=5),
         line(2, "Atom", clock="", after="0:05", t=6)]
 
 
 def test_the_reserved_rows_of_a_round_are_filled_in_the_order_of_the_clock():
     rows = [*reserved(ROUNDS[1]), *reserved(BUSY), *reserved(ROUNDS[3])]
-    assert [row[7:9] for row in rows[4:10]] == [["Atom", "Kill"], ["Atom", "Kill"], ["Atom", "Morreu"], ["Kason", "Kill"],
+    assert [row[7:9] for row in rows[4:10]] == [["Atom", "Kill"], ["Atom", "Kill"], ["Atom", "Died"], ["Kason", "Kill"],
                                                 ["Kason", "Kill"], ["GMZ", "Plant"]]
     google = Google(clock_tab(rows))
     seen = read(google)["linhas"]
@@ -426,9 +426,9 @@ def test_the_reserved_rows_of_a_round_are_filled_in_the_order_of_the_clock():
     assert save(google, swaps=[(seen[4:10], BUSY)], free=16) == good(6)
     assert written(google) == [*rows[:4], *BUSY, *rows[10:]] and {c[0] for c in google.touched} == set(range(6, 12))
     # com o plant deles, que não tinha lugar, e o que o programa não viu; a linha que não serve mais sai
-    theirs = line(3, "Adversário", "Plant", "0:30")
+    theirs = line(3, "Enemy", "Plant", "0:30")
     filled = [[*ROUNDS[3][0][:9], "?", "", ROUNDS[3][0][11]], theirs, ROUNDS[3][3]]
-    first = [*ROUNDS[1][:2], line(1, "Adversário", "Plant", "0:50"), *ROUNDS[1][2:]]
+    first = [*ROUNDS[1][:2], line(1, "Enemy", "Plant", "0:50"), *ROUNDS[1][2:]]
     assert save(google, swaps=[(seen[10:14], filled), (seen[:4], first)], free=16) == good(8)
     assert written(google) == [*first, *BUSY, *filled] and google.deleted == [[""] * 16]
     # ele digitou uns e deixou outros: um lugar guardado pode continuar em branco
@@ -446,7 +446,7 @@ def test_what_he_wrote_beside_a_kill_stays_beside_it(mine):
     row = book["abas"][2]["linhas"][8]                               # a 1ª kill do Kason
     row[col - 1] = {**(row[col - 1] if col < 13 else {}), **(what if isinstance(what, dict) else {"v": what})}
     google = Google(book)
-    more = [*BUSY, line(2, "Adversário", "Plant", "?")]
+    more = [*BUSY, line(2, "Enemy", "Plant", "?")]
     reply = save(google, swaps=[(at(old, 6), more), (at(reserved(ROUNDS[1]), 2), ROUNDS[1])], free=16)
     assert reply["ok"] and reply["aviso"].endswith("não ficou na ordem do relógio o round da linha 6")
     kept = [BUSY[1], BUSY[5], BUSY[3], BUSY[0], BUSY[2], BUSY[4], more[6]]
@@ -533,7 +533,7 @@ def test_of_two_equal_rows_the_one_without_a_note_leaves():
 
 def test_many_swaps_and_new_rows_at_once():
     google = Google(clock_tab(notes={n: f"linha {n}" for n in (2, 6, 13, 14, 21)}))
-    a = [*ROUNDS[1], line(1, "Atom", clock="0:50"), line(1, "GMZ", "Morreu", "0:49")]
+    a = [*ROUNDS[1], line(1, "Atom", clock="0:50"), line(1, "GMZ", "Died", "0:49")]
     b = ROUNDS[2][:1]
     c = [*ROUNDS[3][:1], line(3, "Atom", clock="?"), *ROUNDS[3][1:]]
     e = [line(5, "Atom", clock="2:01"), *ROUNDS[5][1:]]
@@ -659,14 +659,14 @@ def test_a_formula_in_the_columns_of_the_program_is_not_erased():
     assert save(google, [line(6)])["ok"]                             # (nas linhas novas ela não atrapalha)
     for at_line, text in ((0, '=IMPORTRANGE("x";"y")'), (1, "=ARRAYFORMULA(1)")):
         book = clock_tab()
-        book["abas"][2]["linhas"][at_line][0] = {**(day("2026-07-01") if at_line else {"v": "Data"}), "f": text}
+        book["abas"][2]["linhas"][at_line][0] = {**(day("2026-07-01") if at_line else {"v": "Date"}), "f": text}
         google = Google(book)
         assert save(google, [line(6)])["erro"] == "formula" and not google.touched
 
 
 # ------------------------------------------------------------------ o Google falha ou alguém digita no meio
 
-CHANGE = ([(9, round_(7)[:2]), (21, [line(6), line(6, "Atom", "Morreu", "?")])],
+CHANGE = ([(9, round_(7)[:2]), (21, [line(6), line(6, "Atom", "Died", "?")])],
           [(at(ROUNDS[1], 2), [*ROUNDS[1][:2], line(1, "Hotancold", clock="1:00"), *ROUNDS[1][2:]]),
            (at(ROUNDS[3], 10), ROUNDS[3][1:3]), (at(ROUNDS[4], 14), [[*row[:5], "L", *row[6:]] for row in ROUNDS[4]])])
 DONE = [*CHANGE[1][0][1], *ROUNDS[2], *CHANGE[0][0][1], *CHANGE[1][1][1], *CHANGE[1][2][1], *ROUNDS[5], *CHANGE[0][1][1]]

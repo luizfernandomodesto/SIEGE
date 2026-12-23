@@ -270,7 +270,7 @@ class Oficial:
         return done if isinstance(done, int) else len(sent)
 
     def read_clock(self) -> dict:
-        """A aba "Relógio das kills": {"existe": False}, ou "existe", "cabecalho", "linhas" ([o número da linha, os 12
+        """A aba "Kill Timings": {"existe": False}, ou "existe", "cabecalho", "linhas" ([o número da linha, os 12
         valores]) e "livre" (a primeira linha embaixo delas). ``code`` "versao": o script colado é de antes dela."""
         reply = self._call({"acao": "ler_relogio"}, writing=False, old=UPDATE_CLOCK)
         rows, free = reply.get("linhas"), reply.get("livre")
@@ -287,7 +287,7 @@ class Oficial:
         return reply
 
     def write_clock(self, new_rows, swaps=(), create: bool = False) -> int:
-        """Grava na aba "Relógio das kills" e devolve quantas linhas. ``new_rows``: pares (linha, as que entram embaixo dela,
+        """Grava na aba "Kill Timings" e devolve quantas linhas. ``new_rows``: pares (linha, as que entram embaixo dela,
         cada uma com os 12 valores), com os números da última leitura (1: logo embaixo do título). ``swaps``: um par (antes,
         depois) por round, com as linhas dele como vieram em ``read_clock`` e as que ficam no lugar delas. ``create``: a aba
         ainda não existe. É tudo ou nada, e só vale para a última leitura: se a aba mudou depois dela (até por este mesmo

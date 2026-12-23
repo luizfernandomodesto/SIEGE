@@ -7,7 +7,7 @@
  *   "gravar" preenche só as células pedidas, e só se TODAS estiverem como o programa viu na leitura;
  *   "ler_homepage" e "gravar_homepage" fazem o mesmo na tabela da aba "(Scrim) Homepage", uma linha por mapa. A
  *   linha nova ganha o formato, as caixinhas e as fórmulas dos ícones da linha de cima;
- *   "ler_relogio" e "gravar_relogio" cuidam só da aba "Relógio das kills" (uma linha por kill, morte ou plant), que o
+ *   "ler_relogio" e "gravar_relogio" cuidam só da aba "Kill Timings" (uma linha por kill, morte ou plant), que o
  *   script cria se ela não existe. Não olham nem mexem nas outras.
  * Nenhuma regra de jogo mora aqui: tudo isso fica no programa, que se atualiza sozinho.
  *
@@ -16,10 +16,10 @@
 const PLANILHA = '__PLANILHA__';
 const CHAVE = '__CHAVE__';
 
-const VERSAO = 3;                      // (3: os personagens, "Atom OP" a "Kas OP", e a aba "Relógio das kills")
+const VERSAO = 3;                      // (3: os personagens, "Atom OP" a "Kas OP", e a aba "Kill Timings")
 const ABA = 'Dados das Taticas';
 const ABA_HOMEPAGE = '(Scrim) Homepage';
-const ABA_RELOGIO = 'Relógio das kills';
+const ABA_RELOGIO = 'Kill Timings';
 const LINHAS_ATE_A_TABELA = 200;       // a tabela da Homepage começa embaixo das estatísticas: procura até aqui
 const LINHAS_A_MAIS = 360;     // linhas em branco, depois do último time, que vão junto na leitura
 const MAXIMO_DE_CELULAS = 20000;
@@ -48,18 +48,18 @@ const curto_ = (v) => typeof v === 'string' && TEXTO_CURTO.test(v);
 const OUTRA_DATA = /^(?=.*d)(?=.*y)/i;
 const OUTRO_RELOGIO = /^\[?hh?\]?:mm(:ss)?$/i;
 const COLUNAS_DO_RELOGIO = [
-  { titulo: 'Data', largura: 105, formato: FORMATO_DE_DATA, serve: OUTRA_DATA, vale: (v) => serial_(v) !== null },
+  { titulo: 'Date', largura: 105, formato: FORMATO_DE_DATA, serve: OUTRA_DATA, vale: (v) => serial_(v) !== null },
   { titulo: 'Team', largura: 150, negrito: true, formato: '@', vale: curto_ },
-  { titulo: 'Mapa', largura: 135, negrito: true, formato: '@', vale: curto_ },
+  { titulo: 'Map', largura: 135, negrito: true, formato: '@', vale: curto_ },
   { titulo: 'Round', largura: 110, formato: '0', vale: (v) => Number.isInteger(v) && v >= 1 && v <= 15 },
   { titulo: 'Side', largura: 95, formato: '@', vale: (v) => v === '' || curto_(v) },
   { titulo: 'W/L', largura: 90, formato: '@', vale: (v) => ['W', 'L', '?', ''].includes(v) },
   { titulo: 'Bomb', largura: 220, esquerda: true, formato: '@', vale: (v) => v === '' || curto_(v) },
-  { titulo: 'Jogador', largura: 130, formato: '@', vale: curto_ },
-  { titulo: 'Evento', largura: 120, formato: '@', vale: (v) => ['Kill', 'Morreu', 'Plant'].includes(v) },
-  { titulo: 'Relógio', largura: 130, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
+  { titulo: 'Player', largura: 130, formato: '@', vale: curto_ },
+  { titulo: 'Event', largura: 120, formato: '@', vale: (v) => ['Kill', 'Died', 'Plant'].includes(v) },
+  { titulo: 'Clock', largura: 130, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
     vale: (v) => v === '' || v === '?' || (typeof v === 'string' && RELOGIO.test(v)) },
-  { titulo: 'Pós-plant', largura: 150, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
+  { titulo: 'Post-plant', largura: 150, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
     vale: (v) => v === '' || (typeof v === 'string' && RELOGIO.test(v)) },
   { titulo: 'Link', largura: 380, esquerda: true, formato: 'General', serve: /^/,
     vale: (v) => v === '' || (typeof v === 'string' && LINK_DO_YOUTUBE.test(v)) },
@@ -67,7 +67,7 @@ const COLUNAS_DO_RELOGIO = [
 const LARGURA_DO_RELOGIO = COLUNAS_DO_RELOGIO.length;
 const LINHA_VAZIA = COLUNAS_DO_RELOGIO.map(() => '');
 const [COL_DATA, COL_ROUND, COL_JOGADOR, COL_EVENTO, COL_RELOGIO, COL_POS, COL_LINK] = [0, 3, 7, 8, 9, 10, 11];
-// A linha em que a Data, o Team ou o Mapa não são os da de cima (sem ";" nem ",": o separador muda com o idioma da planilha)
+// A linha em que Date, Team ou Map não são os da de cima (sem ";" nem ",": o separador muda com o idioma da planilha)
 const COMECO_DE_MAPA = '=($A2<>"")*(($A2<>$A1)+($B2<>$B1)+($C2<>$C1))>0';
 const ENCHE_A_COLUNA = /ARRAYFORMULA|IMPORTRANGE|QUERY|FILTER|MAP\(|^=\s*\{/i;     // na 1ª linha da tabela: a fórmula é da coluna
 
@@ -503,7 +503,7 @@ function estenderFiltro_(p, novas) {
   }
 }
 
-// ---------------------------------------------------------------- a aba "Relógio das kills"
+// ---------------------------------------------------------------- a aba "Kill Timings"
 
 /** A aba dos horários, com os títulos conferidos ("aba" vazio se ela ainda não existe). Nenhuma outra é aberta. */
 function abrirRelogio_() {
@@ -577,7 +577,7 @@ function fotografar_(p, primeira, quantas) {
     if (v === '') return '';
     if (j === COL_RELOGIO || j === COL_POS) return horaLida_(v, typeof v === 'string' ? v : mostrado(i, j));
     if (j === COL_DATA && ehData_(v)) return p.data(v, 'yyyy-MM-dd');
-    if (j === COL_ROUND && typeof v === 'number') return v;
+    if (j === COL_ROUND && (typeof v === 'number' || /^\d\d?$/.test(v))) return Number(v);
     if (j !== COL_LINK || ehEndereco_(v)) return typeof v === 'string' ? v : mostrado(i, j);
     if (!ricos.length) ricos = coluna(j).getRichTextValues();
     return String(enderecoDoLink_(ricos[i][0], mostrado(i, j)));
