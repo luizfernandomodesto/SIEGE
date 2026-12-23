@@ -384,11 +384,16 @@ REBORN_LIFE = 13
 LAG_MAX_S = 4.0
 # As telas com a morte que tiram do 1º duelo a mesma morte vista antes por uma tela adiantada (``RoundKills._before_ahead``)
 AHEAD_TILES = 3
-# O relâmpago (``FeedEvent.short``) que nasce no mesmo quadro em tantas telas ou mais é uma linha de verdade, vista só no
-# começo ou no fim da vida dela, e pode ser o primeiro duelo (``_flash``): a leitura falsa é um acidente dos pixels de uma
-# tela, e não se repete com o mesmo nome, no mesmo quadro, em 3. Nas 126 lives de treino (23/12, 2.640 rounds com kill ou
-# morte): dos 56 relâmpagos em 3 telas ou mais, os 13 do jogador com gabarito no round estão certos (nenhum era a 1ª linha
-# do round: o primeiro duelo não muda em nenhum); os 3 que vinham antes da 1ª linha, os três falsos, tinham 1, 1 e 2 telas.
+# O relâmpago (``FeedEvent.short``) que nasce no mesmo quadro em tantas telas ou mais, nítido em pelo menos uma delas
+# (``FeedEvent.clear``), pode ser o primeiro duelo (``_flash``). A linha do feed entra em todas as telas ao mesmo tempo; a
+# leitura de 1 s de uma coisa que não é linha, não. Nas 126 lives de treino (23/12): dos 97 relâmpagos com nome nosso na
+# escolha de operador e na preparação, quando ninguém morre, nenhum se repete em outra tela e nenhum é nítido; os 3 antes
+# da 1ª linha de um round, os três falsos, tinham 1, 1 e 2 telas. Dos 57 em 3 telas ou mais, 34 têm uma tela nítida e 13
+# têm gabarito, com o nome certo nos 13; mas 55 são a linha cortada pelo banner e 2 são a cópia de uma linha empurrada por
+# outra. Nenhum é a 1ª linha do round: o primeiro duelo não muda em nenhum, e o caso da regra não tem exemplo no treino (a
+# ideia veio do DZ 12/7 Chalet round 1, da prova cega, apontado pelo analista).
+# A nítida é pela mensagem do jogo, que também está em todas as telas: "Kason.100T has found the bombs" saiu como kill em
+# 3 (5F 6/3 Border, 4403,0 s; no 5F 7/7 Kafe, 4119,0 s, sem recorte, tudo indica o mesmo). Nenhuma das 6 leituras é nítida.
 SHORT_TILES = 3
 # Kill lida numa tela só, sem nota nítida (SINGLE_KILLER), que outra tela de outro perfil de moldes
 # (``tile_profiles``: os moldes de um perfil erram igual em todas as telas dele) também mostra na mesma
@@ -2306,6 +2311,8 @@ class FeedEvent:
     # grade: todas as linhas do evento vistas só MIN_OBS vezes (um relâmpago de 1 s na tela; a
     # linha de verdade fica uns 5 s): não vira o primeiro duelo, a não ser em várias telas (``_flash``)
     short: bool = field(default=False, compare=False)
+    # alguma tela leu a linha tão nítida que ela já valeria sozinha (SINGLE_VICTIM, SINGLE_KILLER)
+    clear: bool = field(default=False, compare=False)
     # morte lida numa tela só abaixo de SINGLE_VICTIM (com WIPED_VICTIM): só vale no round com o
     # time eliminado, para quem o feed não deu outra morte nele (``decide``)
     wiped_only: bool = field(default=False, compare=False)
@@ -2354,9 +2361,9 @@ class FeedEvent:
 
 def _flash(e: FeedEvent) -> bool:
     """``e`` é um relâmpago (``FeedEvent.short``) que pode ser leitura falsa: visto só 1 s, em menos de ``SHORT_TILES``
-    telas ao mesmo tempo. Não abre o round que tem outro evento (``RoundKills.first_event``)."""
+    telas ao mesmo tempo ou sem nenhuma nítida. Não abre o round que tem outro evento (``RoundKills.first_event``)."""
     births = [t for t, _ in e.order.values()]
-    return e.short and all(births.count(t) < SHORT_TILES for t in births)
+    return e.short and not (e.clear and any(births.count(t) >= SHORT_TILES for t in births))
 
 
 def _came_first(a: FeedEvent, b: FeedEvent) -> bool | None:
@@ -2969,6 +2976,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             out.append(FeedEvent(g[0][0].birth, kind, who, n, len(per), order,
                                  bare=kind == "morte" and all(ln.bare for ln, _ in g),
                                  short=grid and all(ln.seen <= MIN_OBS for ln, _ in g),
+                                 clear=any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in g),
                                  reborn=reborn, copies=copies,
                                  old_lines=grid and all(ln.obs and ln.obs[0].pos >= 1 for ln, _ in g),
                                  lines=tuple(ln for ln, _ in g)))
@@ -3573,7 +3581,7 @@ class RoundKills:
         na grade, as linhas do evento vistas só 1 s) não é o primeiro duelo se o round tem outro
         evento: no WC 7/1 Bank round 11, uma "kill do Spiritz" lida 1 s em 2 telas, 40 s antes da
         kill do Hotancold (lida em 5 telas), dava "Spiritz OPK". Ela continua contando como kill.
-        O que nasce no mesmo quadro em ``SHORT_TILES`` telas ou mais é linha de verdade e entra (``_flash``).
+        O que nasce no mesmo quadro em ``SHORT_TILES`` telas ou mais, nítido em uma delas, entra (``_flash``).
         A kill que só valeu pela linha física (``FeedEvent.by_line``: lida numa tela só, com a mesma
         linha na outra tela) entra (desde a 0.17.44).
 
@@ -5384,16 +5392,18 @@ REDONE_STEP_S = 30.0
 REDONE_END_S = 12.0      # e, no fim do round, também nestes últimos segundos (as mensagens de quem saiu)
 
 
-def _action_read(lines_, lo: float, t_end: float) -> bool:
+def _action_read(lines_, lo: float | None, t_end: float) -> bool:
     """O feed foi lido na ação inteira do round que vai de ``lo`` (o fim do anterior) ao banner em ``t_end``?
 
-    O round que acabou antes de a ação poder começar (``QUIET_S`` depois do anterior: a escolha de operador e a preparação)
-    não tem ação para ler, e ninguém matou nem morreu nele: o outro time saiu do jogo na escolha. Nas 126 lives de treino a
-    1ª kill ou morte mais cedo veio 79,5 s depois do banner anterior, e o único round que acabou antes de ``QUIET_S`` (SSG
-    17/8 Kafe round 5, 37,5 s) foi abandonado e jogado de novo."""
-    begin, hi = lo + QUIET_S, t_end
-    if hi <= begin:
+    ``lo`` None: o round acabou a menos de ``QUIET_S`` do banner do anterior (``_since_banner``) e não tem ação para ler. O
+    outro time saiu do jogo na escolha de operador ou na preparação, e ninguém matou nem morreu nele. Nas 126 lives de
+    treino a 1ª kill ou morte mais cedo veio 79,5 s depois do banner anterior, e o único round que acabou antes de
+    ``QUIET_S`` (SSG 17/8 Kafe round 5, 37,5 s) foi abandonado e jogado de novo. Conta o tempo desde o banner do round
+    anterior, e não o da janela do round, que também pode começar num round descartado, na tela de abertura ou no começo da
+    gravação: aí a ação pode ter existido."""
+    if lo is None:
         return True
+    begin, hi = lo + QUIET_S, t_end
     spans = [(t_end - REDONE_END_S, t_end)]
     while not spans[1:] or hi > begin:
         spans.append((max(hi - REDONE_STEP_S, begin) - 5.0, hi))    # (a ação que mal começou: o fim da preparação também)
@@ -5421,7 +5431,9 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
         start, end = redone_start(match, old, new) + QUIET_S, new.t_start
         return 2 * sum(b - a for a, b in _unread(presence, {int(t) for t, *_ in presence or ()}, start, end)) <= end - start
 
-    begin = {id(ev): lo for ev, lo, _ in round_windows(maps)}
+    # (o round sem ação para ler só vale com o trecho do refeito lido com certeza: sem ``presence`` não se sabe)
+    since = _since_banner(maps) if presence else {}
+    begin = {id(ev): None if since.get(id(ev), QUIET_S) < QUIET_S else lo for ev, lo, _ in round_windows(maps)}
     todo = []
     for n, i, k in _redone_rounds(maps):
         ev = maps[n].rounds[i]
@@ -5929,6 +5941,15 @@ def _icon_deaths(icons: dict, owners: dict[int, str], start: float, banner: floa
     return [d for i, d in enumerate(found) if i not in burst]
 
 
+def _dies_later(rk: RoundKills, who: str, t: float) -> bool:
+    """O feed só mostra a morte de ``who`` mais de ``ICON_NEAR_S`` depois de ``t`` (a hora de uma morte nossa dos ícones):
+    ninguém morre duas vezes no round, e a dos ícones não é a dele (é a de outro nosso com o nome trocado, ou ele só foi
+    derrubado). Lida numa tela só, a de mais tarde pode ser a de outro com o nome trocado, e não prova (C9 5/29 Consulate
+    round 1: o Hotancold morre em 6767,5, em 5 telas, e de novo em 6772,0, numa só, na hora da do Spiritz)."""
+    own = [e for e in rk.events if e.kind == "morte" and e.who == who and not e.late]
+    return any(e.tiles > 1 for e in own) and min(e.t for e in own) > t + ICON_NEAR_S
+
+
 def _alive_after(rk: RoundKills, who: str, t: float) -> bool:
     """O feed mostra ``who`` vivo depois de ``t`` (a hora de uma morte nossa dos ícones): uma kill dele mais de
     ``ICON_NEAR_S`` depois. A folga é a mesma entre os ícones e o feed das outras regras daqui, e não a de 1 s entre
@@ -5966,11 +5987,14 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       nada mais muda. O rótulo do nick (``icon_seen``) fica: sem o do Hotancold no Shopify 6/4 Bank round 12, os nicks
       aprendidos mudam e a morte do Kason no Fortress round 2 vira do Atom, que mata no fim.
     - 3 ou mais mortes no mesmo meio segundo (``ICON_BURST``) não valem: é a grade trocando de telas.
-    - O OPD dos ícones não é de quem o feed só mostra morrendo mais de ``ICON_NEAR_S`` depois, em 2 telas ou mais. Medido
-      nas 30 lives de treino com os ícones: das 1.908 mortes com nome que os dois viram, 11 têm a linha dele tão depois,
-      e nas 11 é outro nosso que morre na hora do ícone; nas 4 com gabarito em que ela abria o round, o primeiro duelo é
-      o do feed (WC 5/22 Nighthaven Labs round 2: o ícone do Atom em 4467,5, a morte dele em 4522,5, e o duelo é a kill
-      do Kason). Nenhum primeiro duelo do treino muda.
+    - O OPD dos ícones não é de quem o feed só mostra morrendo mais de ``ICON_NEAR_S`` depois, em 2 telas ou mais
+      (``_dies_later``). Medido nas 30 lives de treino com os ícones: das 1.908 mortes com nome que os dois viram, 11 têm
+      a linha dele tão depois, e nas 11 é outro nosso que morre na hora do ícone; nas 4 com gabarito em que ela abria o
+      round, o primeiro duelo é o do feed (WC 5/22 Nighthaven Labs round 2: o ícone do Atom em 4467,5, a morte dele em
+      4522,5, e o duelo é a kill do Kason). Quando o feed também dá uma morte nossa ali, o ícone tem outro nome em 26
+      rounds, e em 5 deles o feed só mostra esse nome morrendo mais de ``ICON_NEAR_S`` depois: nos 4 com gabarito, o
+      certo é o do feed. Nenhum primeiro duelo do treino muda. A ideia veio do DZ 12/7 Chalet round 1, da prova cega,
+      apontado pelo analista; a folga (``ICON_NEAR_S``) e as 2 telas são do treino.
     - A tela sem dono conhecido, com as outras 4 da janela conhecidas, é do nosso que sobra
       (``_owners_by_elimination``). Medido nas 6 lives de treino da icones_parte_1: Died +6, 1º duelo +1, nenhum pior.
     - Primeiro duelo OPD dos dois lados (feed e ícones) com nomes diferentes: vale o do ícone do dono (um nome só, não
@@ -6047,7 +6071,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
             if kind == OPD:
                 named = [w for w in dict.fromkeys(_FROM_OPENING.get(w, w) for w in first.owners if w) if w in NAMES]
                 if (len(named) == 1 and named[0] != feed.who and first.t <= feed.t + ICON_OWNER_LAG_S
-                        and not _alive_after(rk, named[0], first.t)
+                        and not _alive_after(rk, named[0], first.t) and not _dies_later(rk, named[0], first.t)
                         and sum(1 for x in first.slots.values() if x == OWNER_SLOT) == 1
                         and not (guessed and named[0] in guessed)
                         and not any(d is not first and d.side == "nosso" and abs(d.t - first.t) <= ICON_TIE_S
@@ -6094,14 +6118,8 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                 continue
         if who is None:
             continue
-        if kind == OPD:
-            # a morte dele está no feed, mais de ICON_NEAR_S depois do ícone: ninguém morre duas vezes no round, e essa
-            # morte dos ícones não é a dele (a de outro nosso com o nome trocado, ou ele só foi derrubado). Fica o do feed.
-            # Lida numa tela só, a de mais tarde pode ser a de outro com o nome trocado, e não conta (C9 5/29 Consulate
-            # round 1: o Hotancold morre em 6767,5, em 5 telas, e de novo em 6772,0, numa só, na hora da do Spiritz)
-            own = [e for e in rk.events if e.kind == "morte" and e.who == who and not e.late]
-            if any(e.tiles > 1 for e in own) and min(e.t for e in own) > first.t + ICON_NEAR_S:
-                continue
+        if kind == OPD and _dies_later(rk, who, first.t):
+            continue
         rk.icon_opening = (OPENING_NAMES.get(who, who), kind)
         if kind == OPD and who not in rk.died:
             rk.died.add(who)

@@ -220,6 +220,21 @@ def test_links_of_each_map_even_when_the_map_repeats():
     assert map_links(maps, _source())[3, 1] == link.format(1702)
 
 
+def test_the_round_played_again_also_ends_the_map():
+    """O último round do mapa foi jogado de novo no remake: o mapa seguinte começa depois do banner do refeito, com as kills
+    dele valendo ou não. O descartado que não é um refeito (uma live assistida no fim) não conta."""
+    maps = [_match([300.0, 520.0], number=1, name="Villa"), _match([1240.0, 1500.0], number=2, name="Bank")]
+    again = _round(1, 1000.0)
+    maps[0].discarded = [again]
+    link = "https://www.youtube.com/watch?v=" + VIDEO + "&t={}s"
+    before = map_links(maps, _source())
+    assert before[2, 1] == link.format(1240 - int(LONGEST_FIRST_S))
+    again.redone = 2
+    after = map_links(maps, _source())
+    assert after[2, 1] == link.format(1002)
+    assert {k: v for k, v in after.items() if k != (2, 1)} == {k: v for k, v in before.items() if k != (2, 1)}
+
+
 def test_no_link_without_youtube_or_before_the_recording():
     match = _match([None, 150.0])
     match.rounds[0].before_recording = True

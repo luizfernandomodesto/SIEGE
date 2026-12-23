@@ -486,17 +486,46 @@ def test_the_round_played_again_only_counts_when_its_feed_was_read(presence, tak
     assert (rk.opening, rk.redone) == ((("Atom", "OPK"), 760.0) if taken else (None, None))
 
 
-@pytest.mark.parametrize("length, taken", [(42.0, True), (74.0, True), (80.0, False)])
-def test_the_round_that_ended_before_the_action_has_nothing_to_read(length, taken):
-    """O outro time saiu do jogo ainda na escolha de operador: o round acabou antes de a ação poder começar (``QUIET_S``
-    depois do banner anterior), e ninguém matou nem morreu nele. Não há ação para ler, e vale o refeito, mesmo sem nenhuma
-    linha do feed no original. Com a ação já podendo ter começado, sem linhas não dá para saber."""
-    match = _redone(_redone_lines(()), action=length - KF.QUIET_S + 3.0)       # (o banner anterior dura 3 s)
-    (lo,), t = [lo for ev, lo, _ in KF.round_windows([match]) if ev is match.rounds[1]], match.rounds[1].t_start
-    assert t - lo == length
+READ = [[tile, 0.0, 1005.0] for tile in range(3)]        # as telas lidas o vídeo todo (``presence``)
+
+
+@pytest.mark.parametrize("since, presence, taken", [
+    (42.0, READ, True), (74.5, READ, True),
+    (75.5, READ, False),            # a ação já podia ter começado: sem linhas não dá para saber
+    (42.0, None, False),            # leitura de antes da 0.17.15: não se sabe se o trecho do refeito foi lido
+])
+def test_the_round_that_ended_before_the_action_has_nothing_to_read(since, presence, taken):
+    """O outro time saiu do jogo ainda na escolha de operador: o round acabou antes de a ação poder começar (a menos de
+    ``QUIET_S`` do banner anterior), e ninguém matou nem morreu nele. Não há ação para ler, e vale o refeito, mesmo sem
+    nenhuma linha do feed no original."""
+    match = _redone([], decide=False, action=since - KF.QUIET_S)
+    assert match.rounds[1].t_start - match.rounds[0].t_start == since
+    KF.decide([match], _background() + _redone_lines(()), presence=presence)
     rk = match.rounds[1].kills
     assert (rk.opening, rk.kills, rk.died, rk.redone) == ((("Atom", "OPK"), {"Atom": 1}, {"GMZ"}, 760.0) if taken
                                                           else (None, {}, set(), None))
+
+
+@pytest.mark.parametrize("case", ["descartado", "abertura", "gravação"])
+def test_the_window_that_does_not_start_at_the_banner_before_does_not_prove_a_round_without_action(case):
+    """A janela do round também começa num banner descartado, na tela de abertura (que vem uns 65 s antes da ação) ou no
+    começo da gravação: acabar menos de ``QUIET_S`` depois disso não prova que ninguém jogou, e o round sem o feed lido
+    continua vazio."""
+    from r6rounds.rounds import ScoreObs
+
+    match = _redone([], decide=False, action=200.0)
+    if case == "descartado":
+        match.discarded.insert(0, RoundEvent(t_start=395.0, t_end=398.0, round_no=2, result="W", how="", confidence=1.0))
+    elif case == "abertura":
+        match.scores, match.intro_times = [ScoreObs(364.0, 1, 0, kind="intro")], {2: 364.0}
+    else:
+        match.rounds[0] = RoundEvent(0.0, 0.0, 1, "W", "placar", 0.5, placeholder=True, before_recording=True)
+        match.rounds[1].t_start, match.rounds[1].t_end = 57.0, 60.0
+    (lo,) = [lo for ev, lo, _ in KF.round_windows([match]) if ev is match.rounds[1]]
+    assert match.rounds[1].t_start - lo < KF.QUIET_S
+    KF.decide([match], _background() + _redone_lines(()), presence=READ)
+    rk = match.rounds[1].kills
+    assert (rk.opening, rk.kills, rk.died, rk.redone) == (None, {}, set(), None)
 
 
 def test_what_the_feed_says_of_the_original_round_is_not_of_the_round_played_again(monkeypatch):

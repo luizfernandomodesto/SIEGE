@@ -245,6 +245,20 @@ def test_who_dies_later_in_the_feed_did_not_die_at_the_icon(dies, tiles, opening
         assert (rk.icon_opening is None) == (opening[1] == "OPK")
 
 
+@pytest.mark.parametrize("dies, tiles, opening", [
+    (None, 0, ("Gomez", "OPD")), (193.0, 3, ("Gomez", "OPD")), (193.5, 3, ("Kason", "OPD")), (260.0, 2, ("Kason", "OPD")),
+    (260.0, 1, ("Gomez", "OPD")),
+])
+def test_who_dies_later_in_the_feed_is_not_the_first_death_of_the_icons_either(dies, tiles, opening):
+    """O mesmo quando o feed também dá uma morte nossa ali, a do Kason: o ícone do dono (o GMZ) só troca o nome dela se o
+    feed não o mostra morrendo mais tarde."""
+    feed = [_feed(k, 190.5, victim="Kason") for k in range(3)]
+    if dies is not None:
+        feed += [_feed(k, dies, victim="GMZ") for k in range(tiles)]
+    rk = _icon_round(feed, {"quadros": _icon_rows([(190.0, {0: 1, 1: 3, 2: 2, 3: 4, 4: 2})])}, owners={3: "GMZ"})
+    assert rk.opening == opening and "GMZ" in rk.died
+
+
 def test_the_icons_do_not_turn_around_the_order_of_the_feed():
     """(0.17.48) A kill que daria o nome do OPK entra no feed embaixo da morte do Kason (depois dela): a morte deles que
     os ícones viram antes não é essa, e o primeiro duelo fica o do feed (FaZe 5/3 Bank round 9)."""

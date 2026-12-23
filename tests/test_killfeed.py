@@ -618,16 +618,26 @@ def test_a_one_second_flash_on_the_grid_is_not_the_opening():
     assert KF.RoundKills({}, set(), KF.events(flash + real, owners={})).opening == ("Spiritz", "OPK")
 
 
-@pytest.mark.parametrize("births, opening", [
-    ((100.0, 100.0, 100.0), ("Spiritz", "OPK")),                      # 3 telas no mesmo quadro: linha de verdade
-    ((100.0, 100.0, 100.0, 101.0), ("Spiritz", "OPK")),
-    ((100.0, 100.0), ("Hotancold", "OPK")),
-    ((100.0, 100.5, 101.0), ("Hotancold", "OPK")),                    # 3 telas, cada uma na sua hora: não prova nada
+def _kill_line(tile, t, who, note, gap, n):
+    """A linha com ``who`` como quem matou, na nota dada e com a folga dada sobre o 2º nome."""
+    second = KF.NAMES[(KF.NAMES.index(who) + 1) % 5]
+    names = [(0.30, False, {who: note, second: note - gap}.get(w, 0.35), w in (who, second)) for w in KF.NAMES]
+    return KF.Line(tile, t, n, [KF.Obs(t + 0.5 * i, 0, names, (0.2, False, 0.2, False)) for i in range(n)])
+
+
+@pytest.mark.parametrize("births, notes, opening", [
+    ((100.0, 100.0, 100.0), [(0.90, 0.50)] * 3, ("Spiritz", "OPK")),                    # 3 telas no mesmo quadro
+    ((100.0, 100.0, 100.0, 101.0), [(0.90, 0.50)] * 4, ("Spiritz", "OPK")),
+    ((100.0, 100.0, 100.0), [(0.70, 0.05), (0.76, 0.16), (0.70, 0.05)], ("Spiritz", "OPK")),    # nítida numa delas
+    ((100.0, 100.0), [(0.90, 0.50)] * 2, ("Hotancold", "OPK")),
+    ((100.0, 100.5, 101.0), [(0.90, 0.50)] * 3, ("Hotancold", "OPK")),                  # cada uma na sua hora
+    # as notas de "Kason.100T has found the bombs" lida como kill em 3 telas (5F 6/3 Border, 4403,0 s): nenhuma nítida
+    ((100.0, 100.0, 100.0), [(0.743, 0.010), (0.737, 0.126), (0.694, 0.142)], ("Hotancold", "OPK")),
 ])
-def test_a_one_second_flash_on_three_tiles_at_once_is_the_opening(births, opening):
-    """A linha de verdade vista só 1 s (no começo ou no fim da vida dela) nasce no mesmo quadro nas telas todas, com o
-    mesmo nome: a leitura falsa de uma tela não se repete assim. Ela abre o round, e continua contando como kill."""
-    flash = [_line(tile, t, killer="Spiritz", n=KF.MIN_OBS) for tile, t in enumerate(births, start=1)]
+def test_a_one_second_flash_on_three_tiles_at_once_is_the_opening(births, notes, opening):
+    """A linha do feed entra em todas as telas no mesmo quadro. A vista só 1 s em 3 telas ou mais, nítida em pelo menos uma,
+    abre o round; as outras não, e todas continuam contando como kill."""
+    flash = [_kill_line(tile, t, "Spiritz", *q, KF.MIN_OBS) for tile, (t, q) in enumerate(zip(births, notes), start=1)]
     real = [_line(t, 140.0, killer="Hotancold", n=11) for t in (1, 2, 3)]
     match = MatchMap(1, [_round(1, 300.0)], name="Bank")
     KF.decide([match], flash + real)

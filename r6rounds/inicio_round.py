@@ -185,11 +185,12 @@ def _start(match, n: int, ev, end: float, previous: str | None) -> float:
 
 def _all_starts(maps) -> list[tuple]:
     """(mapa, ``round_starts`` dele) de cada mapa do vídeo. O fim do mapa anterior é o último banner dos outros
-    mapas antes do primeiro deste."""
+    mapas antes do primeiro deste (o do round refeito no remake também: ele foi jogado depois do original)."""
     out = []
     for match in maps:
         first = min((ev.t_start for ev in _real(match.rounds)), default=None)
-        others = [ev.t_end for m in maps if m is not match for ev in _real(m.rounds)]
+        others = [ev.t_end for m in maps if m is not match
+                  for ev in _real([*m.rounds, *(d for d in m.discarded if d.redone is not None)])]
         out.append((match, round_starts(match, max((t for t in others if first is None or t < first), default=0.0))))
     return out
 

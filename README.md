@@ -204,7 +204,7 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    com nota a partir de 0,68, ela também entra nessa ordem; se for ela o primeiro
    duelo, a kill ou a morte dela conta. A linha que ficou só 1 s na tela não é o primeiro
    duelo do round que tem outra, a não ser que ela apareça no mesmo quadro em 3 telas ou
-   mais (desde a 0.17.53): aí é uma linha de verdade, e não a leitura errada de uma tela.
+   mais, com o nome nítido em pelo menos uma (desde a 0.17.53).
    Linha com um nosso dos dois lados (teamkill) conta a morte, não a kill. A mesma
    nota como vítima e como quem matou, em 2 leituras ou mais da linha, é a mesma
    janela, no lugar de quem matou: aí vale quem matou. **Fogo amigo nosso
@@ -1017,7 +1017,8 @@ o resultado original, e eles ficam em "Descartados". A exceção é o último ro
 antes do remake que acabou sem duelo, porque o outro time saiu do jogo: dele nada
 conta, e as kills, as mortes, o primeiro duelo, o Objetivo, a bomb, os personagens
 e o link são os do refeito. Desde a 0.17.53, vale também quando eles saem ainda na
-escolha de operador, antes de a ação poder começar.
+escolha de operador, antes de a ação poder começar. Essa exceção é só da grade: na live de
+uma tela só, o round fica com o que o feed do original mostrou.
 
 **Placar recriado errado.** Num remake, quem recria a partida pode errar o
 placar (ex.: 1-2 em vez de 2-1). Nesses casos sempre valem os rounds analisados
