@@ -354,6 +354,15 @@ def test_the_link_of_the_round_played_again_does_not_need_the_kills(tmp_path):
     assert rows[8].link == LINK.format(2080) and rows[8].result == WIN
 
 
+def test_the_opening_of_a_new_game_that_was_also_abandoned_is_not_the_proof():
+    # O jogo recriado que abriu em 2-0 também foi largado (outro lobby depois da abertura), e do seguinte, em que o round
+    # acabou, não há abertura lida: ele pode ter refeito os rounds desde o primeiro
+    data = _data("dz_acad_7_13_chalet")
+    data["lobbies"] = sorted(data["lobbies"] + [2150.0])
+    match = _one_map(data)
+    assert _again(match).t_start == 2324.0 and not _again(match).replayed and match.letters == "LLWWWWWWWWWL"
+
+
 def _copy_kill(kills: dict, src: float, tiles, at: float, who: str | None = None) -> None:
     """Copia as linhas da kill nascida em ``src`` nas telas ``tiles`` para o segundo ``at``. ``who``: com o nome trocado pelo dele."""
     alt, names = kills["segunda_leitura"], KF.NAMES
@@ -400,18 +409,18 @@ def test_the_round_after_the_one_played_again_is_read_with_one_more_screen_on_th
         assert (a.kills, a.died, a.opening) == (b.kills, b.died, b.opening)
 
 
-def _opening(s):
+def _opening_2_0(s):
     return s["kind"] == "intro" and 2050 < s["t"] < 2100
 
 
 @pytest.mark.parametrize("case", ["sem a abertura", "abertura numa tela só", "o original acabou mesmo", "refeito desde o 1º round"])
 def test_without_the_proof_in_the_score_the_round_was_not_played_again(case):
-    first = next(s for s in DATA["dz_acad_7_13_chalet"]["placares"] if _opening(s))
+    first = next(s for s in DATA["dz_acad_7_13_chalet"]["placares"] if _opening_2_0(s))
     cut, more = None, []
     if case == "sem a abertura":
-        cut = _opening
+        cut = _opening_2_0
     elif case == "abertura numa tela só":
-        cut = lambda s: _opening(s) and s["tile"] != first["tile"]     # noqa: E731
+        cut = lambda s: _opening_2_0(s) and s["tile"] != first["tile"]     # noqa: E731
     elif case == "o original acabou mesmo":                            # a tela do round 10 depois do banner do 9
         more = [{**first, "t": 1739.0, "us": 7, "them": 2, "tile": tile} for tile in (0, 1)]
     else:                                                              # o jogo novo passou pelo placar 1-0 antes

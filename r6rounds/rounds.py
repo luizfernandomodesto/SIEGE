@@ -1933,9 +1933,9 @@ def _reopened(a: MatchMap, b: MatchMap, ea: RoundEvent, eb: RoundEvent, lobbies:
         return False
     scores = a.scores + b.scores
     opening = _recreated_opening(eb.round_no, ea.t_end, eb.t_start, lobbies, scores)
-    if not opening:
+    since = max((t for t in lobbies or [] if ea.t_end <= t <= eb.t_start), default=math.inf)
+    if not opening or opening[0].t < since:              # (outro lobby depois da abertura: aquele jogo também foi largado)
         return False
-    since = max(t for t in lobbies if ea.t_end <= t <= eb.t_start)
     return not any(since < o.t < opening[0].t and o.us + o.them < eb.round_no - 1 for o in scores)
 
 
