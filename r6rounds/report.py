@@ -12,6 +12,7 @@ import cv2
 
 from .banner import LOSS, WIN
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
+from .bombsite import NOTE as BOMB_NOTE
 from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
 from .killfeed import NAMES as KILL_NAMES
 from .rounds import UNKNOWN, MatchMap, RoundEvent
@@ -59,7 +60,7 @@ OPENING_NOTE = "primeiro duelo dado pelo analista para esta live"
 OBJECTIVE_NOTE = "quem fez o objetivo foi dado pelo analista para esta live"
 # As kills do round dadas pelo analista (``video.KILL_FIXES``), do mesmo jeito.
 KILLS_NOTE = "kills dadas pelo analista para esta live"
-_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE, OBJECTIVE_NOTE, KILLS_NOTE)
+_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE, OBJECTIVE_NOTE, KILLS_NOTE, BOMB_NOTE)
 
 
 def fixed_note(letter: str, shown: str) -> str:
