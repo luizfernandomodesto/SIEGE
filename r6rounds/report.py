@@ -268,9 +268,9 @@ class SheetRow(NamedTuple):
     # a bomb do round, como na coluna Bomb da planilha do analista: "(Chalet) Bar"; "?" = não achada; "" = round fora do
     # vídeo, ou live analisada antes de a bomb existir (0.17.48)
     bomb: str = ""
+    moments: tuple = ()   # o relógio do round em cada kill, morte e plant (``momentos.Moment``): a 2ª aba, não uma coluna
     link: str = ""        # o vídeo no começo do round (inicio_round); "" sem YouTube ou antes da gravação
     picks: tuple = ()     # o personagem de cada jogador ("Mira"; "?" em dúvida, "" não lido); () = nenhum lido
-    moments: tuple = ()   # o relógio do round em cada kill, morte e plant (``momentos.Moment``): a 2ª aba, não uma coluna
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
