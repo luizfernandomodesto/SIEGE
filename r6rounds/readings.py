@@ -301,7 +301,9 @@ def replay(data: dict) -> list[MatchMap]:
             # que ela decide completa a decisão (killfeed._add_extra) e, desde a 0.17.44, troca o nome de um evento
             # (killfeed._rename); sem a chave, tudo como antes. Desde a 0.17.46 a "segunda_leitura" vem com a rede
             # ("rede", feedalt.NET_TAG) e a "leitura_rotulada" sai da leitura de moldes (feedalt.add_to_readings)
-            from .feedalt import KEY as ALT_KEY, LBL_KEY, attach, extra_events, rename_events
+            # "emendas_lidas" (a segunda metade das linhas que duraram mais que uma vida, feedalt.joined_reading), a
+            # partir da 0.17.53
+            from .feedalt import JOIN_KEY, KEY as ALT_KEY, LBL_KEY, attach, extra_events, rename_events
             from .feedcor import KEY as COR_KEY, attach as color_attach
             from .feedmsg import indices
             from .killfeed import tile_profiles
@@ -320,7 +322,7 @@ def replay(data: dict) -> list[MatchMap]:
                 extra = extra_events(first, kills[LBL_KEY])
                 renames = rename_events(first, kills[LBL_KEY])
             decide(maps, color_attach(attach(from_readings(kills), kills.get(ALT_KEY)), kills.get(COR_KEY)),
-                   *pos, labeled=extra, renames=renames, **args)
+                   *pos, labeled=extra, renames=renames, joined=kills.get(JOIN_KEY), **args)
             # "replay_grade" (o card WATCHING do replay do fim do round lido nas telas da grade,
             # replaycard), a partir da 0.17.33: o nome de quem desativou; sem a chave, tudo como antes
             if kills.get("replay_grade"):

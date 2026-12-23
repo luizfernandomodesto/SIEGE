@@ -830,7 +830,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                 ln.__dict__.pop("net_all", None)
                 ln.__dict__.pop("alt_net", None)
             feedalt.attach(lines, alt)
-        decide(maps, lines, *pos, labeled=extra, renames=renames, **args)
+        # a segunda metade das linhas que duraram mais que uma vida: a kill que entrou no lugar da outra
+        joined = feedalt.joined_reading(data, crops)
+        if joined is not None:
+            data[feedalt.JOIN_KEY] = joined
+        decide(maps, lines, *pos, labeled=extra, renames=renames, joined=joined, **args)
         # o card WATCHING do replay lido nas telas da grade dá o nome de quem desativou (a desativação
         # nossa sem dono, com o lado DEF firme)
         replaycard.apply_grid(maps, data.get("replay_grade"))

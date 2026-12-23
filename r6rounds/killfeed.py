@@ -4385,10 +4385,22 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
                 continue
             if index is not None and _net_denies(fe, index):
                 continue
+            if _own_kill(fe, rk):
+                continue
             rk.events.append(replace(fe, late=True, extra=True))
             rk.died.add(fe.who)
         put = True
     return put
+
+
+def _own_kill(fe: FeedEvent, rk: RoundKills) -> bool:
+    """(0.17.53) A morte da leitura com os nicks aprendidos está nas mesmas linhas da tela (metade ou mais das dela) de
+    uma kill já contada do mesmo jogador: é a linha da kill, "Hotancold.100T -> Vulspur", lida ao contrário. Packer 1/6
+    Labs rounds 3 e 10 (conferidos nos recortes): o Hotancold ganhava uma morte na hora da própria kill."""
+    mine = {(x.tile, round(x.birth, 2)) for x in fe.lines or ()}
+    return bool(mine) and any(e.kind == "kill" and e.who == fe.who
+                              and 2 * len(mine & {(x.tile, round(x.birth, 2)) for x in e.lines or ()}) >= len(mine)
+                              for e in rk.events)
 
 
 def _net_denies(fe: FeedEvent, index: dict) -> bool:
@@ -4609,6 +4621,62 @@ def _rename(rk: RoundKills, cands: list) -> bool:
 def _alive_at(rk: RoundKills, who: str, t: float) -> bool:
     """``who`` não tem morte contada no round antes de ``t`` (com a folga ULTIMA_DEAD_S)."""
     return not any(e.kind == "morte" and e.who == who and e.t < t - ULTIMA_DEAD_S for e in rk.events)
+
+
+# (0.17.53) A 2ª kill de uma linha que durou mais que uma vida (``CROP_OBS_AGAIN``), lida pela rede na segunda metade
+# (``feedalt.joined_reading``). Quem matou com JOIN_SURE numa tela e JOIN_VOTE em JOIN_TILES telas (a segunda metade de
+# outra linha longa, ou uma linha solta de outra tela nascida a até JOIN_NEAR_S), sem outra kill contada dele a até
+# JOIN_GAP_S. Nas 2 lives de treino com esses recortes (C9 29/5 e 5F 2/8, 72 rounds conferidos no olho): das 31 linhas
+# longas com nome nosso, a regra conta 2 kills, as 2 de verdade que faltavam (Fortress round 8, a do Atom que entrou no
+# lugar da morte do Kason; Chalet round 5, duas kills seguidas do GMZ em 5 telas), e nenhuma falsa.
+JOIN_SURE, JOIN_VOTE, JOIN_TILES = 0.70, 0.45, 2
+JOIN_OTHER = 0.30             # um nome nosso como vítima na segunda metade com isto ou mais: não é kill nossa
+JOIN_SAME = 0.93              # a tela parada: o mesmo jogador matando nas duas metades, com a vítima igual a isto ou mais
+JOIN_NEAR_S, JOIN_GAP_S = 1.0, 3.0
+JOIN_LIFE, JOIN_STEP_S = 11, 0.5     # a linha fica 11 quadros no feed, um a cada meio segundo
+
+
+def _joined_halves(lines_: list[Line], joined: dict, messages: set[int]) -> list[tuple[float, Line, str, float]]:
+    """[(hora em que a 2ª linha nasceu, a linha longa, quem matou, nota)] das segundas metades que a rede lê como kill de
+    um dos nossos. A hora é a do sumiço da linha menos uma vida dela."""
+    out, n = [], len(NAMES)
+    for i, second, first, same in joined.get("lista", ()):
+        if i in messages or not 0 <= i < len(lines_):
+            continue
+        ln = lines_[i]
+        k = max(range(n), key=lambda j: second[j])
+        if ln.seen <= JOIN_LIFE or second[k] < JOIN_VOTE or max(second[n:]) >= JOIN_OTHER:
+            continue
+        if first[k] >= JOIN_VOTE and same >= JOIN_SAME:
+            continue
+        out.append((ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S, ln, NAMES[k], second[k]))
+    return sorted(out, key=lambda h: h[0])
+
+
+def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line]) -> bool:
+    """Conta as kills das segundas metades (``_joined_halves``) do round: ver JOIN_SURE. Entram como as que completam a
+    conta (``FeedEvent.filled``): nunca são o primeiro duelo, e nunca passam das 5 do round."""
+    put = False
+    used = {id(ln) for e in rk.events for ln in e.lines or ()}
+    while halves:
+        t, _, who, _ = halves[0]
+        group = [h for h in halves if h[2] == who and h[0] - t <= JOIN_NEAR_S + JOIN_STEP_S]
+        halves = [h for h in halves if not any(h is g for g in group)]
+        t = sorted(h[0] for h in group)[len(group) // 2]
+        tiles = {h[1].tile for h in group}
+        w = NAMES.index(who)
+        loose = {ln.tile for ln in feed if abs(ln.birth - t) <= JOIN_NEAR_S and id(ln) not in used
+                 and (getattr(ln, "net_all", None) or (0,) * len(NAMES))[w] >= JOIN_VOTE}
+        if max(h[3] for h in group) < JOIN_SURE or len(tiles | loose) < JOIN_TILES:
+            continue
+        if any(e.kind == "kill" and e.who == who and abs(e.t - t) <= JOIN_GAP_S for e in rk.events):
+            continue
+        if sum(rk.kills.values()) >= ROUND_KILLS or not _alive_at(rk, who, t):
+            continue
+        rk.events.append(FeedEvent(t, "kill", who, 1, len(tiles | loose), {}, filled=True))
+        rk.kills[who] = rk.kills.get(who, 0) + 1
+        put = True
+    return put
 
 
 def _fresh_kills(rk: RoundKills, fresh: list[FeedEvent]) -> int:
@@ -4983,7 +5051,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
            their_tk: list[tuple[float, int]] | None = None, cards: list | None = None,
            presence: list | None = None, messages: list[int] | None = None,
            profiles: dict[int, int] | None = None, icons: dict | None = None,
-           labeled: list[FeedEvent] | None = None, renames: list | None = None) -> None:
+           labeled: list[FeedEvent] | None = None, renames: list | None = None, joined: dict | None = None) -> None:
     """A decisão das kills, mortes, primeiro duelo e Objetivo de cada round (``_decide``). O round sem banner lido em que
     o feed mostra o fim (``_hidden_banners``) é decidido como se o banner fosse nessa hora, e depois volta a ser o
     round sem banner (o relatório não dá link para uma hora estimada)."""
@@ -4991,7 +5059,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         moved: list[tuple] = []
         try:
             _decide(maps_, lines_, objective, devices, slots, single, prompts, their_tk, cards, presence, messages, profiles,
-                    icons, labeled, renames, moved)
+                    icons, labeled, renames, moved, joined)
         finally:
             for ev, t_start, t_end in moved:
                 ev.t_start, ev.t_end, ev.placeholder = t_start, t_end, True
@@ -5068,7 +5136,7 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
 
 
 def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, prompts, their_tk, cards, presence, messages,
-            profiles, icons, labeled, renames, moved: list[tuple]) -> None:
+            profiles, icons, labeled, renames, moved: list[tuple], joined: dict | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -5152,6 +5220,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     fresh = {} if single else _fresh_late_events(evs, windows)
     solo = [] if single else _solo_lines(feed, owners)
     banner = None if single else _BannerLines(feed, owners, said)
+    halves = _joined_halves(lines_, joined, set(messages or ())) if joined and not single else []
     side_index = None
     apart_index = None
     for ev, lo, hi, quiet in windows:
@@ -5247,6 +5316,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.kills[fe.who] -= fe.count
                 if not rk.kills[fe.who]:
                     del rk.kills[fe.who]
+        if halves and _joined_kills(rk, [h for h in halves if start <= h[0] < hi], feed):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         reason = getattr(ev, "reason_text", "") or ""
         loss = _team_loss(ev, reason) if getattr(ev, "result", None) == LOSS else None
         if weak and loss is not None and (loss[0] or loss[1]):

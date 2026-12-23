@@ -64,6 +64,9 @@ LEFT_KEY = "saiu"      # quem saiu do jogo ("X has left the game", ``who_left``)
 LEFT_SHIFTS = (-9, -5, -2, 1)    # onde o fim do nome cai, em px a partir do fim da fileira
 LEFT_MIN = 0.20        # nota mínima do nome de quem saiu, só entre os nossos ...
 LEFT_APART = 2.0       # ... e quantas vezes a do segundo nome nosso
+JOIN_KEY = "emendas_lidas"   # a segunda metade das linhas que duraram mais que uma vida (``joined_reading``), desde a 0.17.53
+JOIN_SEEN = 0.30       # a nota de um nome nosso, numa das metades, para a linha ir para o leituras.json.gz
+JOIN_TEXT = 110        # as colunas do fim da fileira (a vítima) comparadas entre as duas metades, no tamanho da rede
 NET_THREADS = 2        # núcleos do ONNX Runtime (a saída é a mesma, bit a bit, com 1, 2, 4 ou todos)
 
 
@@ -710,6 +713,48 @@ def who_left(kills: dict, crops: dict | None) -> dict | None:
     return {"rede": NET_TAG, "lista": out, feeddeles.KEY: theirs}
 
 
+def _same_text(a: np.ndarray, b: np.ndarray) -> float:
+    """A semelhança (NCC) do fim de duas fileiras (a vítima), com folga de 2 px: perto de 1 é o mesmo nome."""
+    a, b = a[:, -JOIN_TEXT:], b[:, -JOIN_TEXT:]
+    big = cv2.copyMakeBorder(a, 1, 1, 2, 2, cv2.BORDER_REPLICATE)
+    return float(cv2.matchTemplate(big, b, cv2.TM_CCOEFF_NORMED).max())
+
+
+def joined_reading(kills: dict, crops: dict | None) -> dict | None:
+    """A rede nas linhas que duraram mais que uma vida: {"rede": NET_TAG, "lista": [[linha, as 5 notas de quem
+    matou e as 5 de vítima na segunda metade, as 10 da primeira, a semelhança da vítima entre as duas metades]]}. Só
+    as linhas com um nome nosso (JOIN_SEEN) numa das metades; None sem recortes ou sem a rede.
+
+    Duas kills seguidas na mesma fileira viram uma linha só no rastreio (``killfeed.CROP_OBS_AGAIN``): a 2ª só aparece na
+    segunda metade, e ``killfeed._joined_kills`` a conta."""
+    if crops is None or not len(crops.get("emendas", ())) or _net() is None:
+        return None
+    pitch = {int(t["tela"]): float(t["geometria"][2]) for t in kills.get("telas", []) if t.get("geometria")}
+    raw = kills["linhas"]
+    late: dict[int, list[int]] = {}
+    for j, i in enumerate(crops["emenda_linha"]):
+        if int(raw[i]["tela"]) in pitch:
+            late.setdefault(int(i), []).append(j)
+    early: dict[int, list[int]] = {i: [] for i in late}
+    for j in np.nonzero(np.isin(crops["linha"], sorted(late)))[0]:
+        early[int(crops["linha"][j])].append(int(j))
+    out = []
+    order = [NET_NAMES.index(n) for n in kf.NAMES]       # (as notas vão na ordem dos nomes do programa)
+    for i in sorted(late):
+        if not early[i]:
+            continue
+        p = pitch[int(raw[i]["tela"])]
+        a, b = [crops["recortes"][j] for j in early[i]], [crops["emendas"][j] for j in late[i]]
+        pk, pv = net_probs(a + b, p)
+        first, second = (np.concatenate([pk[s].mean(axis=0)[order], pv[s].mean(axis=0)[order]])
+                         for s in (slice(0, len(a)), slice(len(a), None)))
+        if max(first.max(), second.max()) < JOIN_SEEN:
+            continue
+        same = max(_same_text(_net_input(x, p), _net_input(y, p)) for x in a[-2:] for y in b)
+        out.append([i, [round(float(x), 3) for x in second], [round(float(x), 3) for x in first], round(same, 3)])
+    return {"rede": NET_TAG, "lista": out}
+
+
 def add_to_readings(data: dict, crops: dict | None) -> dict:
     """Leituras de antes da 0.17.35 (sem a segunda leitura), de live em grade, com os recortes do
     kills_linhas.npz: monta a segunda leitura como a análise de agora faria (para refazer e
@@ -751,6 +796,10 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
             left = who_left(kills, crops)
             if left is not None:
                 kills[LEFT_KEY] = left
+        if (kills.get(JOIN_KEY) or {}).get("rede") != NET_TAG:
+            joined = joined_reading(kills, crops)
+            if joined is not None:
+                kills[JOIN_KEY] = joined
     return data
 
 
