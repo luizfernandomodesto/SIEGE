@@ -535,7 +535,7 @@ def test_full_calibration_buffer_keeps_the_first_frames(monkeypatch):
     """Tela com pouco feed no começo (Lair): o buffer enche antes das 150 linhas.
     Calibra com o que já tem, em vez de jogar fora os primeiros minutos (o round 1)."""
     monkeypatch.setattr(KF, "CAL_MAX_FRAMES", 20)
-    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 2)
+    monkeypatch.setattr(KF, "_text_rows", lambda roi, s, x0, y0: [(113, 400, 541, True)] * 2)
     tracked = []
     feed = KF._TileFeed(1, (0, 0, 626, 352), [])
     monkeypatch.setattr(feed, "_track", lambda t, *a: tracked.append(t))
@@ -544,7 +544,7 @@ def test_full_calibration_buffer_keeps_the_first_frames(monkeypatch):
         feed.frame(i / 2, roi, 0, 0, 626)
     assert feed.prof is not None and tracked == [i / 2 for i in range(30)]
     # sem feed nenhum: aí sim descarta os mais antigos
-    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [])
+    monkeypatch.setattr(KF, "_text_rows", lambda roi, s, x0, y0: [])
     empty = KF._TileFeed(2, (0, 0, 626, 352), [])
     for i in range(30):
         empty.frame(i / 2, roi, 0, 0, 626)
@@ -1045,7 +1045,7 @@ def test_single_screen_live_is_told_apart_from_a_grid():
 def test_full_screen_lines_keep_their_crops_through_calibration(monkeypatch):
     """Os quadros guardados até a geometria sair (comprimidos) também dão recorte: as
     linhas do começo da live (o round 1) não ficam sem."""
-    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 6)
+    monkeypatch.setattr(KF, "_text_rows", lambda roi, s, x0, y0: [(113, 400, 541, True)] * 6)
     f = 626 / 1916
     tile = np.full((1076, 1916, 3), 20, np.uint8)
     rng = np.random.default_rng(5)
@@ -1322,7 +1322,7 @@ def test_grid_lines_are_cropped_from_the_read_region():
 def test_grid_lines_keep_their_crops_through_calibration(monkeypatch):
     """Na grade, os quadros guardados até calibrar não levam uma cópia da região (o recorte sai
     dela mesma), e as linhas saem com os recortes do tamanho da grade."""
-    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 6)
+    monkeypatch.setattr(KF, "_text_rows", lambda roi, s, x0, y0: [(113, 400, 541, True)] * 6)
     tile = np.full((352, 626, 3), 20, np.uint8)
     rng = np.random.default_rng(5)
     for x in range(400, 538, 6):                       # "letras" na linha de baixo do feed
@@ -1415,7 +1415,7 @@ def test_each_line_is_also_cropped_in_color(width):
 def test_lines_keep_their_colors_through_calibration(monkeypatch, width):
     """Os quadros guardados até a régua da tela sair também dão o recorte em cores (a região já
     reduzida, em JPEG): as linhas do começo da live também têm a cor."""
-    monkeypatch.setattr(KF, "lines", lambda roi, s, x0, y0: [(113, 400, 541)] * 6)
+    monkeypatch.setattr(KF, "_text_rows", lambda roi, s, x0, y0: [(113, 400, 541, True)] * 6)
     monkeypatch.setattr(KF, "measure", lambda found, width: (COLOR_XR, COLOR_YB))
     tile = _colored_tile(width)
     out = []

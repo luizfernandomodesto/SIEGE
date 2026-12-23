@@ -994,12 +994,12 @@ class _TileFeed:
                       None if bar is None else cv2.imencode(".png", bar)[1],
                       *_pack_color(*(native[3:5] if len(native) >= 5 else (None, None)), f))
         self.buffer.append((t, roi, x0, y0, native))
-        found = lines(roi, 1.0, x0, y0)
+        rows = _text_rows(roi, 1.0, x0, y0)             # (uma conta só para as duas listas: ``lines`` e ``LOOSE_*``)
+        found = [r[:3] for r in rows if r[3]]
         self.found += found
         self.right_lines += sum(x1 >= 0.8 * width for _, _, x1 in found)
         if len(self.loose_lines) < LOOSE_KEEP:
-            self.loose_lines += [[round(float(t), 2), int(cy), int(x1)] for cy, _, x1, _ in _text_rows(roi, 1.0, x0, y0)
-                                 if x1 >= 0.8 * width]
+            self.loose_lines += [[round(float(t), 2), int(cy), int(x1)] for cy, _, x1, _ in rows if x1 >= 0.8 * width]
         if self.right_lines >= CAL_LINES:
             self.calibrate()
         elif len(self.buffer) > CAL_MAX_FRAMES:
