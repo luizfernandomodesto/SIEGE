@@ -18,8 +18,10 @@ HEADER = ["Team Name", "HIGHLIGHT", "Round URL", "Round \nNumber", "Ban 1 Nosso"
           "Bomb", "Side", "Strat", "W OR L", "Date", "OPK OR \nOPD", "Nome", ""]
 for _who in O.PLAYERS:
     HEADER += [f"{_who}\nKills", f"{_who}\nDied", f"{_who}\n{'Objetive' if _who in ('Atom', 'GMZ') else 'Objetivo'}"]
-HEADER += ["", "Atom\nOP", "Atom\n1vX"]
+HEADER += ["", "Atom\nOP", "Gomez\nOP", "Hot\nOP", "Spi\nOP", "Kas\nOP", "Atom\n1vX"]
 COL = {title: i for i, title in enumerate(HEADER)}
+OPS = ("Atom OP", "Gomez OP", "Hot OP", "Spi OP", "Kas OP")       # o personagem de cada jogador, na ordem de PLAYERS
+FIVE = dict(zip(O.PLAYERS, ("mir", "aza", "smo", "sol", "sent")))
 VIDEO = "abcdefghijk"
 WLS = "WLWWLLWLWLWW"
 BOMB = "(Border) Armory"
@@ -51,7 +53,7 @@ def block(team="", date="", name="", tier="", results="", rounds=None, sides=("A
 
 def reply(*blocks, spare=3, **extra):
     rows = [r for b in blocks for r in b] + [r for _ in range(spare) for r in block()]
-    return {"ok": True, "versao": 1, "aba": O.TAB, "cabecalho": HEADER, "primeira": 2, "linhas": rows,
+    return {"ok": True, "versao": 3, "aba": O.TAB, "cabecalho": HEADER, "primeira": 2, "linhas": rows,
             "maximo": len(rows) + 1} | extra
 
 
@@ -85,7 +87,7 @@ def the_plan(sheet, *maps, **kw):
     """O plano, com o que vale para qualquer um: só enche célula vazia, só nas colunas permitidas, nada
     repetido; gravado, o envio repetido não tem nada a preencher; trocadas as sobreposições, nada sobra."""
     plans = O.plan(sheet, list(maps), **kw)
-    allowed = {"Team Name", "Round URL", "Map", "Bomb", "Side", "W OR L", "Date", "OPK OR OPD", "Nome"} | {
+    allowed = {"Team Name", "Round URL", "Map", "Bomb", "Side", "W OR L", "Date", "OPK OR OPD", "Nome", *OPS} | {
         f"{w} {t}" for w in O.PLAYERS for t in ("Kills", "Died", "Objetive", "Objetivo")}
     after, seen = sheet, set()
     for p in plans:
@@ -859,6 +861,157 @@ def test_apply_refuses_what_changed_after_the_reading():
 
 
 # --------------------------------------------------------------------------
+# Os personagens ("Atom OP" a "Kas OP")
+# --------------------------------------------------------------------------
+
+def picks_of(p, row):
+    """O que o plano põe nas cinco colunas na linha ("-" = nada)."""
+    cells = written(p.fills)
+    return [cells.get((row, title), "-") for title in OPS]
+
+
+def full_block(rounds=None):
+    """O Border do pedido, com tudo o que não é personagem já preenchido: só eles aparecem no plano."""
+    base = {"Bomb": BOMB, "OPK OR OPD": "OPK", "Nome": "Gomez", "Atom Kills": 2, "GMZ Kills": 1, "Hotancold Kills": 0,
+            "Spiritz Kills": 0, "Kason Kills": 0, "Kason Died": True}
+    return block("Five Fears", "2027-03-05", "Border", 1, WLS, {
+        n: {**base, "Round URL": link(n), **(rounds or {}).get(n, {})} for n in range(1, 13)})
+
+
+def test_the_picks_go_to_the_blank_cells_with_the_sigla():
+    sheet = sheet_of(full_block({2: dict(zip(OPS, ("?", "?", "", "", "")))}))
+    p = the_plan(sheet, map_out(picks=FIVE))
+    assert written(p.fills) == {(row, title): pick for row in range(2, 14) for title, pick in zip(OPS, FIVE.values())}
+    assert not p.clashes and not p.notes
+
+
+def test_what_he_wrote_is_a_question_only_when_it_is_another_character():
+    """Uma pergunta por round, só com os que mudam; o igual (com qualquer maiúscula) não aparece, e o vazio ao lado é
+    preenchido sozinho."""
+    his = {3: dict(zip(OPS, ("MIR", "ela", "", " Smo", "sen")))}
+    p = the_plan(sheet_of(full_block(his)), map_out(picks=FIVE))
+    assert picks_of(p, 4) == ["-", "-", "smo", "-", "-"]
+    [x] = p.clashes
+    assert (x.round, x.what, x.sheet, x.program, x.url) == (
+        3, "Personagens", "GMZ ela, Spiritz Smo, Kason sen", "GMZ aza, Spiritz sol, Kason sent", link(3))
+    assert written(x.cells) == {(4, "Gomez OP"): "aza", (4, "Spi OP"): "sol", (4, "Kas OP"): "sent"}
+    # (os outros do round têm que continuar como estavam: a pergunta é o round, com o que foi preenchido agora)
+    assert {(c.column, c.before, c.after) for c in x.same} == {("Atom OP", "MIR", "MIR"), ("Hot OP", "smo", "smo")}
+
+
+def test_a_pick_the_program_does_not_know_gets_the_question_mark():
+    """Visto em dúvida, ou sem leitura num mapa em que o programa procurou: "?" para ele achar. Nunca em cima do que ele
+    escreveu."""
+    two = {who: FIVE[who] for who in ("Atom", "GMZ")}
+    changes = {2: {"picks": two, "unsure": frozenset({"pick:Hotancold"})}, 3: {"picks": {}}, 4: {"picks": {}}}
+    p = the_plan(sheet_of(full_block({4: dict(zip(OPS, ("jag", "", "?", "ELA", "")))})), map_out(picks=FIVE, changes=changes))
+    assert picks_of(p, 3) == ["mir", "aza", "?", "?", "?"] and picks_of(p, 4) == ["?"] * 5
+    assert picks_of(p, 5) == ["-", "?", "-", "-", "?"] and not p.clashes
+    assert p.notes == ['pus "?" em algum personagem dos rounds 2 a 4: confira no vídeo']
+    # basta um "?" num round para se saber que o programa procurou
+    p = the_plan(sheet_of(full_block()), map_out(changes={7: {"unsure": frozenset({"pick:Kason"})}}))
+    assert all(picks_of(p, row) == ["?"] * 5 for row in range(2, 14))
+
+
+def test_the_folder_of_an_old_version_sends_no_pick_at_all():
+    """Sem nenhum personagem no mapa, a versão não os lia: nem "?" vai, e nada muda no resto."""
+    blocks = (block("Shopify", "2027-03-01", "Bank", 1, WLS), block("Five Fears", "2027-03-05", "Border", 1, WLS))
+    for script in (2, 3):
+        p = the_plan(sheet_of(*blocks, versao=script), map_out(bomb=""))
+        assert p.fills and not any(c.is_pick for c in p.fills) and not p.clashes
+        assert not any("personage" in note for note in p.notes)
+
+
+def test_the_picks_only_go_with_the_new_script():
+    """O código do Google de antes recusa o envio inteiro se vier uma coluna que ele não conhece: com ele, tudo igual, só
+    sem os personagens."""
+    his = {3: {"Atom OP": "ela"}, 5: {"W OR L": "Not Played"}, 6: {"Bomb": "(Border) Vents"}}
+    blocks = block("Shopify", "2027-03-01", "Bank", 1, WLS), block("Five Fears", "2027-03-05", "Border", 1, WLS, his)
+    ours = map_out(changes={4: {"picks": {}}}, picks=FIVE)
+    new = O.plan(sheet_of(*blocks, versao=3), [ours])[0]
+    assert any(c.is_pick for c in new.fills) and {x.what for x in new.clashes} == {"Personagens", "Round inteiro", "Bomb"}
+    for script in (0, 1, 2):
+        old = O.plan(sheet_of(*blocks, versao=script), [ours])[0]
+        assert old.fills == [c for c in new.fills if not c.is_pick]
+        assert [(x.what, x.round, x.cells) for x in old.clashes] == [
+            (x.what, x.round, tuple(c for c in x.cells if not c.is_pick)) for x in new.clashes if x.what != "Personagens"]
+
+
+def test_the_picks_follow_the_rules_of_the_round():
+    """Round fora do vídeo: nada. "Not Played" que o programa tem: vão com o round inteiro, e o "?" não troca nem o que
+    ele escreveu; "Not in the VOD" dos dois lados: nada."""
+    held = {title: "Not in the VOD" for title in ("W OR L", "OPK OR OPD", "Nome")}
+    his = {2: {"W OR L": "Not Played", "Atom OP": "MIR", "Gomez OP": "ela", "Hot OP": "doc", "Spi OP": "Not Played"},
+           3: held, 4: {"W OR L": "Not Played", "Atom OP": "Not Played"}}
+    out = {"in_video": False}
+    ours = map_out(picks=FIVE, changes={1: {"in_video": False}, 3: out, 4: out,
+                                        2: {"picks": {who: FIVE[who] for who in ("Atom", "GMZ", "Spiritz")}}})
+    p = the_plan(sheet_of(full_block(his)), ours)
+    assert [picks_of(p, row) for row in range(2, 6)] == [["-"] * 5] * 4 and picks_of(p, 6) == list(FIVE.values())
+    whole = {x.round: written(x.cells) for x in p.clashes}
+    assert {t: v for (_, t), v in whole[2].items() if t in OPS} == {"Gomez OP": "aza", "Spi OP": "sol", "Kas OP": "?"}
+    assert {t: v for (_, t), v in whole[4].items() if t in OPS} == {"Atom OP": ""}      # (só o "Not Played" sai)
+    assert {x.what for x in p.clashes} == {"Round inteiro"} and 3 not in whole
+
+
+def test_the_picks_alone_do_not_make_a_round():
+    """A linha só com os personagens não é uma linha preenchida (o próximo mapa entra ali), nem um round que ele já pôs."""
+    lone = dict(zip(OPS, FIVE.values()))
+    empty = block(rounds={n: lone for n in range(1, 13)})
+    sheet = sheet_of(block("Shopify", "2027-03-01", "Bank", 1, WLS), empty)
+    assert (sheet.last_filled, sheet.next_free(), sheet.filled_rounds) == (13, 14, 12)
+    assert the_plan(sheet, map_out(team="SHOPIFY", picks=FIVE)).rows == (14, 25)
+    # espaço reservado com os personagens: continua reservado
+    bare = sheet_of(block("Five Fears", "2027-03-05", rounds={n: lone for n in range(1, 13)}))
+    assert bare.blocks[0].bare and the_plan(bare, map_out(picks=FIVE)).kind == "reservado"
+    # sem kill nem morte dele, as kills são do programa: nenhuma pergunta
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {3: lone})), map_out(picks=FIVE))
+    assert written(p.fills)[4, "Atom Kills"] == 2 and not p.clashes
+
+
+def test_a_pick_column_with_a_formula_is_left_alone():
+    """O script do Google diz onde há fórmula: a coluna (fórmula na linha 2) ou a célula ficam de fora, com o aviso."""
+    his = {3: {"Spi OP": "ela", "Kas OP": "ela"}}
+    formulas = [[2, COL["Atom\nOP"] + 1], [4, COL["Spi\nOP"] + 1]]
+    p = the_plan(sheet_of(full_block(his), formulas=formulas), map_out(picks=FIVE, changes={5: {"picks": {}}}))
+    assert not any(title == "Atom OP" for _, title in written(p.fills)) and picks_of(p, 6) == ["-", "?", "?", "?", "?"]
+    [x] = p.clashes
+    assert (x.sheet, x.program) == ("Kason ela", "Kason sent") and [c.column for c in x.cells] == ["Kas OP"]
+    assert "não escrevi em Atom OP, Spi OP: a célula tem uma fórmula" in p.notes
+
+
+def test_a_pick_column_that_is_not_there_does_not_stop_the_rest():
+    data = reply(full_block({1: {"Bomb": ""}}))
+    for change in ("Gomez\nOP", "Atom\n1vX"):              # um título que mudou; dois iguais
+        header = [("Outra coisa" if "1vX" not in change else "Gomez OP") if h == change else h for h in HEADER]
+        sheet = O.Sheet.from_reply(dict(data, cabecalho=header))
+        assert sheet.missing_picks == ["Gomez OP"]
+        p = O.plan(sheet, [map_out(picks=FIVE)])[0]
+        assert {t for _, t in written(p.fills)} == {"Bomb", *OPS} - {"Gomez OP"}
+
+
+def test_two_videos_of_the_match_with_the_picks():
+    """Um não sabe, o outro sabe: vale o que sabe, nos dois sentidos. Os dois sabem e discordam: pergunta."""
+    some = {3: {"picks": {**FIVE, "Atom": "jag"}}, 4: {"picks": {who: FIVE[who] for who in ("GMZ", "Kason")}}}
+    for one, two in (({}, some), (some, {})):
+        maps = [map_out(video="grade", picks=FIVE, changes=one), map_out(video="tela", picks=FIVE, changes=two)]
+        first, second = the_plan(sheet_of(full_block()), *maps)
+        cells = {**written(first.fills), **written(second.fills)}
+        assert [cells[5, title] for title in OPS] == list(FIVE.values())
+        [x] = second.clashes
+        assert (x.round, x.what, {x.sheet, x.program}) == (3, "Personagens", {"Atom mir", "Atom jag"})
+        assert x.note == 'preenchido agora pelo vídeo "grade"' and not first.clashes
+
+
+def test_the_answers_do_not_read_the_picks():
+    """A planilha também é o gabarito: as colunas dos personagens não podem parecer as dos kills."""
+    from r6rounds.answers import _kill_header
+
+    found = _kill_header([*OPS, *HEADER])                 # (mesmo antes delas: vale o primeiro título que serve)
+    assert found and min(found.values()) >= len(OPS)
+
+
+# --------------------------------------------------------------------------
 # Os mapas do programa
 # --------------------------------------------------------------------------
 
@@ -969,3 +1122,29 @@ def test_the_bomb_in_doubt_is_not_a_bomb():
 
     assert O._bomb(DOUBT, "Border") == O._bomb("", "Border") == ""
     assert O._bomb("(Border) Armory", "Border") == "(Border) Armory" and O._bomb("(Villa) Maps", "Border") == ""
+
+
+def test_the_picks_of_a_sheet_of_the_program():
+    """A sigla ou o nome inteiro (uma versão de teste); o "?" e o que não é um personagem não são lidos, e o "?" fica
+    como dúvida."""
+    from r6rounds.report import SheetRow
+
+    row = SheetRow(1, "Border", "W", "Five Fears", "2027-03-05", picks=("mir", "Jäger", "?", "", "isso não"))
+    r = O._round_out(row, "", 1)
+    assert r.picks == {"Atom": "mir", "GMZ": "jag"} and r.unsure == {"pick:Hotancold"}
+    assert O._round_out(row._replace(picks=()), "", 1).picks == {}
+    assert O._with_unread(r, (r,)).unsure == {"pick:Hotancold", "pick:Spiritz", "pick:Kason"}
+
+
+def test_the_picks_come_from_the_window_and_from_the_folder(tmp_path):
+    from r6rounds.personagens import SENS
+
+    maps = _played()
+    maps[0].rounds[0].picks = {"Atom": "MIR", "GMZ": "SEN", "Hotancold": SENS, "Kason": "?"}
+    source = VideoSource(tmp_path / "v.mp4", "vs 5F 3/5", VIDEO, date="2027-03-05")
+    folder = tmp_path / f"v_{VIDEO}"
+    folder.mkdir()
+    write_sheet(maps, folder / "planilha.xlsx", source)
+    for labs in (O.maps_from_result(JobResult(source, maps, tmp_path))[0], O.maps_from_folder(folder)[0]):
+        assert [r.picks for r in labs.rounds] == [{"Atom": "mir", "GMZ": "sent", "Hotancold": "sen"}, {}, {}]
+        assert labs.rounds[0].unsure == {"pick:Kason"}

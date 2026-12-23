@@ -88,6 +88,7 @@ def test_every_defender_of_the_bans_has_a_name():
     ops = Path(P.MOLDS_FILE).parent / "operadores"
     assert {f.stem[4:] for f in ops.glob("def_???.png")} <= set(P.NAMES)
     assert (P.name_of("MIR"), P.name_of("JAG"), P.name_of("NOO")) == ("Mira", "Jäger", "Noor")
+    assert (P.sigla("MIR"), P.sigla("JAG"), P.sigla("GRID"), P.sigla("BB")) == ("mir", "jag", "grid", "bb")
     assert set(P.molds()["nomes"][0]) <= set(P.NAMES) and set(P.molds()["nicks"][0]) == {*P.PLAYERS, P.YOU}
 
 
@@ -309,11 +310,36 @@ def test_the_sheet_has_the_picks_last(tmp_path):
     assert SHEET_HEADER[-5:] == PICK_TITLES and SHEET_HEADER[-6] == "Link do round"
     assert set(NAMES) == set(P.PLAYERS)
     source = VideoSource(path=tmp_path / "v.mp4", title="treino")
-    wanted = {"Atom": "Jäger", "GMZ": "?", "Hotancold": "Smoke", "Spiritz": "Solis", "Kason": ""}
+    wanted = {"Atom": "jag", "GMZ": "?", "Hotancold": "smo", "Spiritz": "sol", "Kason": ""}
     right = [tuple(wanted[who] for who in NAMES), ()]
     assert [r.picks for r in sheet_rows(maps, source)] == right
     write_sheet(maps, tmp_path / "planilha.xlsx", source)
     assert [r.picks for r in read_sheet(tmp_path / "planilha.xlsx")] == right
+
+
+def test_the_sigla_of_each_character():
+    """Uma sigla para cada um, a dos bans em minúsculas; no ataque o Sens é "sen", e na defesa a Sentry é "sent"."""
+    from r6rounds.reveal import ATK, DEF
+    from r6rounds.reveal import NAMES as OPS
+
+    assert (P.sigla(P.SENS), P.sigla("SEN"), P.sigla(P.DOUBT), P.sigla("")) == ("sen", "sent", "?", "")
+    codes = [*P.NAMES, *P.ATK_NAMES]
+    assert len({P.sigla(c) for c in codes}) == len(codes) == len({*OPS[ATK], *OPS[DEF], "NOO"}) + 1      # (SEN é de dois)
+    assert all(P.sigla(c) == c.lower() for c in codes if c not in ("SEN", P.SENS))
+    for code in codes:                              # a sigla e o nome inteiro, de qualquer jeito
+        for text in (P.sigla(code), P.sigla(code).upper(), P.name_of(code), P.name_of(code).upper()):
+            assert P.read_sigla(text) == P.sigla(code), text
+    assert [P.read_sigla(t) for t in ("Jager", "Skopos", "Nokk", "?", "", "Mirra")] == ["jag", "sko", "nok", "", "", ""]
+
+
+def test_a_sheet_with_the_whole_names_is_read_with_the_siglas(tmp_path, monkeypatch):
+    """Uma versão de teste escreveu o nome inteiro na planilha.xlsx: a pasta dela vale, com as siglas."""
+    from r6rounds import report
+
+    monkeypatch.setattr(report, "pick_values", lambda ev: ("Jäger", "?", "Sentry", "Sens", "alguma coisa"))
+    report.write_sheet(_maps("DEF"), tmp_path / "planilha.xlsx", VideoSource(path=tmp_path / "v.mp4", title="treino"))
+    # (o que não é um personagem fica como está: quem envia para a oficial é que não o leva)
+    assert [r.picks for r in report.read_sheet(tmp_path / "planilha.xlsx")] == [("jag", "?", "sent", "sen", "alguma coisa")]
 
 
 def test_the_summary_counts_the_full_rounds():

@@ -8,6 +8,8 @@ os mapas do programa (``MapOut``) e sai o plano de cada mapa (``plan`` -> ``MapP
 - célula com outra coisa: não mexe, vira uma sobreposição para ele decidir (``clashes``);
 - as kills de um round são uma coisa só: quem não matou leva 0, e o que é diferente do que ele pôs é uma pergunta para o
   round inteiro. Round sem kill e sem morte está vazio, e o Objetivo que ele já marcou nele fica;
+- os personagens do round ("Atom OP" a "Kas OP", com a sigla dos bans) também são uma pergunta só. Só vão com o código do
+  Google da 0.17.53 (``PICKS_SCRIPT``): o de antes recusaria o envio inteiro;
 - mapa que não está na planilha: usa o espaço reservado do dia (bloco com time e data, sem o mapa)
   ou o primeiro bloco livre depois da última linha preenchida;
 - qualquer dúvida sobre QUAL é o bloco (outro dia, outro time, W/L que não batem): ``confirm`` diz o
@@ -15,7 +17,7 @@ os mapas do programa (``MapOut``) e sai o plano de cada mapa (``plan`` -> ``MapP
 
 A aba tem um bloco de 12 linhas seguidas por mapa (Round Number de 1 a 12, já digitado). As colunas são
 achadas sempre pelo título, nunca pela letra. O programa nunca escreve o Strat (não lê), o Tier (pedido do
-analista, 22/12), nem as colunas de fórmula (bans, "1vX", "OP"). Os bans vão para a outra aba: ``homepage.py``.
+analista, 22/12), nem as colunas de fórmula (bans, "1vX"). Os bans vão para a outra aba: ``homepage.py``.
 """
 
 from __future__ import annotations
@@ -60,11 +62,17 @@ for _who in PLAYERS:
     for _word in ("objetivo", "objetive", "objective"):
         _TITLES[f"{_who.lower()}{_word}"] = f"obj:{_who}"
 FIELDS = tuple(f for f in dict.fromkeys(_TITLES.values()) if f != "tier")      # (o Tier é dele: nem lido, nem escrito)
-WRITABLE = frozenset(FIELDS) - {"round"}
+# O personagem de cada jogador (pedido do analista, 23/12). Estas podem faltar: sem elas, só os personagens não vão
+PICKS = {"pick:Atom": "Atom OP", "pick:GMZ": "Gomez OP", "pick:Hotancold": "Hot OP", "pick:Spiritz": "Spi OP",
+         "pick:Kason": "Kas OP"}
+_PICK_TITLES = {_plain(title): name for name, title in PICKS.items()}
+PICKS_SCRIPT = 3             # a versão do código do Google que grava nelas
+WRITABLE = frozenset((*FIELDS, *PICKS)) - {"round"}
 _NAMES = {"team": "Team Name", "url": "Round URL", "round": "Round Number", "map": "Map",
           "bomb": "Bomb", "side": "Side", "result": "W OR L", "date": "Date", "op_kind": "OPK OR OPD",
           "op_name": "Nome", "kills": "Kills", "died": "Died", "obj": "Objetivo"}
-# Colunas de fórmula ("Ban 1 Nosso", "Atom 1vX", "Gomez OP"): não contam como linha preenchida
+# Colunas de fórmula ("Ban 1 Nosso", "Atom 1vX") e as dos personagens ("Gomez OP"): sozinhas, não contam como linha
+# preenchida nem como round jogado
 _FORMULA_RE = re.compile(r"ban\d.*|.*1vx|(?:atom|gmz|gomez|hot|hotancold|spi|spiritz|kas|kason)op")
 # "round ganho por eliminação com 3 kills (faltam 2)", "o começo do round não está no vídeo": kills a menos. E "um
 # adversário saiu do jogo em 1:53:59", com 4 kills: ele pode ter morrido antes de sair, numa kill que o programa não viu
@@ -103,8 +111,9 @@ class RoundOut:
     in_video: bool = True                    # False = NOT IN THE VOD
     doubt: str = ""                          # a coluna "Conferir kills": a conta dos kills não fecha
     bomb: str = ""                           # "(Border) Armory", como na lista da coluna Bomb; "" = não achada
-    # o que o programa viu e não sabe qual é ("result", "bomb", "kills", "obj"): vai "?" para a planilha
+    # o que o programa viu e não sabe qual é ("result", "bomb", "kills", "obj", "pick:Atom"): vai "?" para a planilha
     unsure: frozenset[str] = frozenset()
+    picks: dict[str, str] = field(default_factory=dict)      # {"Atom": "mir"}: só os personagens que o programa sabe
 
 
 @dataclass(frozen=True)
@@ -223,13 +232,16 @@ def _round_out(row, url: str, position: int) -> RoundOut:
     if objective is not None and not nobody:
         obj = {who: bool(objective) and who == objective[0] for who in PLAYERS}
     bomb = getattr(row, "bomb", "") or ""
-    unsure = frozenset(what for what, doubtful in (("result", row.result == UNSURE), ("bomb", bomb == UNSURE),
-                                                   ("kills", _UNSURE_RE.search(doubt)), ("obj", nobody)) if doubtful)
+    read = dict(zip(PLAYERS, getattr(row, "picks", ()) or ()))
+    unsure = frozenset(what for what, doubtful in (
+        ("result", row.result == UNSURE), ("bomb", bomb == UNSURE), ("kills", _UNSURE_RE.search(doubt)), ("obj", nobody),
+        *((f"pick:{who}", pick == UNSURE) for who, pick in read.items())) if doubtful)
     return RoundOut(row.round if row.round is not None else position,
                     row.result if row.result in ("W", "L") else "",
                     row.side if row.side in ("Ataque", "Defesa") else "", url,
                     (opening[1], opening[0]) if opening else None, kills, died, obj,
-                    NOT_IN_VOD not in (row.note or ""), doubt, bomb=_bomb(bomb, row.map), unsure=unsure)
+                    NOT_IN_VOD not in (row.note or ""), doubt, bomb=_bomb(bomb, row.map), unsure=unsure,
+                    picks={who: sigla for who, pick in read.items() if (sigla := _pick(pick))})
 
 
 def _bomb(value: str, name: str) -> str:
@@ -238,6 +250,15 @@ def _bomb(value: str, name: str) -> str:
 
     ours = [label for game in SITES if canonical_map(game) == canonical_map(name) for label in labels_of(game)]
     return value if value in ours else ""
+
+
+def _pick(value: str) -> str:
+    """A sigla do personagem; "" para o que não é um (o "?", ou o que alguém escreveu na planilha do vídeo)."""
+    if not value or value == UNSURE:
+        return ""
+    from .personagens import read_sigla
+
+    return read_sigla(value)
 
 
 # --------------------------------------------------------------------------
@@ -258,6 +279,11 @@ class Cell:
     def column(self) -> str:
         """O título numa linha só ("Atom Kills"), para mostrar."""
         return " ".join(self.title.split())
+
+    @property
+    def is_pick(self) -> bool:
+        """É o personagem de um jogador ("Atom OP")?"""
+        return _plain(self.title) in _PICK_TITLES
 
 
 @dataclass(frozen=True)
@@ -460,8 +486,10 @@ class Sheet:
 
     ours: frozenset = frozenset()
 
-    def __init__(self, header: list, rows: list[list], first: int = 2, max_row: int | None = None, formulas=()):
+    def __init__(self, header: list, rows: list[list], first: int = 2, max_row: int | None = None, formulas=(),
+                 script: int = PICKS_SCRIPT):
         self.header = ["" if h is None else str(h) for h in header]
+        self.script = script                     # a versão do código colado no Google: o de antes recusa os personagens
         self.first = first
         self.rows = rows
         self.max_row = max_row if max_row is not None else first + len(rows) - 1
@@ -488,7 +516,8 @@ class Sheet:
             # =IMPORTRANGE(...) na A1: escrever no meio do que ela enche apagaria a aba inteira
             raise SheetProblem("essa planilha é uma cópia que se atualiza sozinha (a linha 1 vem de uma fórmula): "
                                "use o link da planilha oficial")
-        return cls(header, rows, int(reply.get("primeira") or 2), int(reply.get("maximo") or 0) or None, formulas)
+        return cls(header, rows, int(reply.get("primeira") or 2), int(reply.get("maximo") or 0) or None, formulas,
+                   int(reply.get("versao") or 0))
 
     def _find_columns(self) -> dict[str, int]:
         found: dict[str, int] = {}
@@ -506,7 +535,15 @@ class Sheet:
         if missing:
             raise SheetProblem(f'não achei na aba "{TAB}" {"a coluna" if len(missing) == 1 else "as colunas"} '
                                f'{", ".join(missing)}: o título mudou?')
+        if self.script >= PICKS_SCRIPT:
+            picks = [_PICK_TITLES.get(_plain(title)) for title in self.header]
+            found |= {name: picks.index(name) + 1 for name in PICKS if picks.count(name) == 1}
         return found
+
+    @property
+    def missing_picks(self) -> list[str]:
+        """As colunas dos personagens que não dá para usar (não há nenhuma com o título, ou há duas)."""
+        return [title for name, title in PICKS.items() if name not in self.columns]
 
     def _row_filled(self, row: list) -> bool:
         """A linha tem alguma coisa além do Round Number e das colunas de fórmula? (o 0 numa coluna que o
@@ -805,7 +842,7 @@ class _Planner:
             self.pending.setdefault(p.rows[0], p.out.video)
 
     def _writable(self) -> set[int]:
-        return {self.sheet.columns[f] for f in WRITABLE}
+        return {self.sheet.columns[f] for f in WRITABLE if f in self.sheet.columns}
 
     def _group(self, col: int) -> list[int]:
         """As colunas preenchidas junto com esta: um kill (ou uma morte) preenchido agora diz que os 0 e as
@@ -1236,6 +1273,7 @@ class _Writer:
             return                               # jogado antes da gravação: só o W/L e o lado, que vêm do placar
         # ("Bombs vazias tem que aparecer como "?" pra eu dar ctrl F", 23/12: também no round em que ele já pôs kills)
         self._simple(row, r, "bomb", "Bomb", r.bomb, mark=True)
+        self._picks(row, r)
         self._url(row, r)
         before = len(self.p.fills) + len(self.p.clashes)
         self._opening(row, r)
@@ -1263,6 +1301,31 @@ class _Writer:
             self._fill(row, name, ours)
         elif (_letter(value) or _plain(_text(value))) != (ours if name == "result" else _plain(ours)):
             self._clash(r, what, _text(value), ours, [self._cell(row, name, ours)])
+
+    def _picks(self, row: int, r: RoundOut) -> None:
+        """Os personagens dos cinco: vazio (ou "?") preenche; o que o programa procurou e não sabe fica com "?", também no
+        round que ele já preencheu, como a bomb. Os diferentes são uma pergunta só para o round, como as kills: dois
+        jogadores não têm o mesmo personagem, e trocar o de um sem o do outro deixaria a dupla errada."""
+        other, same = [], []
+        for name in PICKS:
+            if name not in self.sheet.columns:
+                continue
+            who, value = name.partition(":")[2], self.sheet.get(row, name)
+            ours, blank = r.picks.get(who, ""), not _has(value)
+            if not ours:
+                if blank and name in r.unsure and (mark := self._free([self._cell(row, name, UNSURE)])):
+                    self.unread.setdefault("Personagem?", []).append(r.round)
+                    self.p.fills += mark
+            elif blank or _asked(value):
+                fill = self._free([self._cell(row, name, ours)])
+                self.p.fills += fill
+                same += [replace(c, before=ours) for c in fill]
+            elif _plain(_text(value)) != ours:
+                other += [(who, _text(value), c) for c in self._free([self._cell(row, name, ours)])]
+            else:
+                same.append(self._cell(row, name, value))
+        self._clash(r, "Personagens", ", ".join(f"{who} {value}" for who, value, _ in other),
+                    ", ".join(f"{who} {c.after}" for who, _, c in other), [c for *_, c in other], same=tuple(same))
 
     def _url(self, row: int, r: RoundOut) -> None:
         value = self.sheet.get(row, "url")
@@ -1455,11 +1518,15 @@ class _Writer:
         wanted = dict(self.keys, side=r.side, result=r.result)
         op = r.op if r.in_video and r.op else ("", "")
         wanted.update(op_kind=op[0], op_name=op[1], url=r.url if r.in_video else "", bomb=r.bomb if r.in_video else "")
+        wanted.update({name: r.picks.get(name.partition(":")[2], "") if r.in_video else "" for name in PICKS
+                       if name in self.sheet.columns})
         if r.in_video:
-            wanted.update({name: UNSURE for name in ("result", "bomb") if name in r.unsure})
-            value = self.sheet.get(row, "bomb")
-            if wanted["bomb"] == UNSURE and _has(value) and not _placeholder(value):
-                wanted["bomb"] = ""              # (o "?" nunca troca a bomb que ele escreveu)
+            wanted.update({name: UNSURE for name in wanted if name in r.unsure})
+            for name in wanted.keys() & {"bomb", *PICKS}:
+                value = self.sheet.get(row, name)
+                if _has(value) and not _placeholder(value) and (
+                        wanted[name] == UNSURE or name in PICKS and _plain(_text(value)) == wanted[name]):
+                    wanted[name] = ""            # (o "?" nunca troca o que ele escreveu)
         cells = []
         for name, after in wanted.items():
             value = self.sheet.get(row, name)
@@ -1495,6 +1562,7 @@ class _Writer:
     def _note_unread(self) -> None:
         """O que o programa não leu e a planilha também não tem: nunca é preenchido, só avisado."""
         texts = {"W/L?": 'pus "?" no W/L {}: confira no vídeo', "Bomb?": 'pus "?" na Bomb {}: confira no vídeo',
+                 "Personagem?": 'pus "?" em algum personagem {}: confira no vídeo',
                  "kills?": 'pus "?" nas kills {}, que não foram lidas: confira no vídeo',
                  "kills=": "kills e mortes {} ficaram como estão: uma das kills é uma fórmula",
                  "Objetivo?": 'pus "?" no Objetivo {} (não lido, ou visto sem saber de quem): confira no vídeo',
@@ -1514,13 +1582,16 @@ def _kills_read(r: RoundOut) -> bool:
 
 
 def _with_unread(r: RoundOut, rounds: tuple[RoundOut, ...]) -> RoundOut:
-    """O round do vídeo com o que o programa devia ter lido e não leu entre as dúvidas dele: os kills, o Objetivo ou a
-    bomb, quando outro round do mapa os tem (sem nenhum, a pasta é de uma versão que não os lia)."""
+    """O round do vídeo com o que o programa devia ter lido e não leu entre as dúvidas dele: os kills, o Objetivo, a bomb
+    ou o personagem de um jogador, quando outro round do mapa os tem (sem nenhum, a pasta é de uma versão que não os
+    lia)."""
     if not r.in_video:
         return replace(r, unsure=frozenset())
     unread = {"kills": not _kills_read(r) and any(map(_kills_read, rounds)),
               "obj": r.obj is None and any(o.obj is not None for o in rounds),
               "bomb": not r.bomb and any(o.bomb for o in rounds)}
+    if any(o.picks or o.unsure & PICKS.keys() for o in rounds):
+        unread |= {name: name.partition(":")[2] not in r.picks for name in PICKS}
     return replace(r, unsure=r.unsure | {what for what, missing in unread.items() if missing})
 
 

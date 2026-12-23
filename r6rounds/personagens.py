@@ -107,6 +107,25 @@ def name_of(code: str) -> str:
     return SHOWN.get(code) or (NAMES.get(code) or ATK_NAMES.get(code, code)).capitalize()
 
 
+def sigla(code: str) -> str:
+    """O personagem como o analista escreve, na planilha do vídeo e na oficial (decisão dele, 23/12): a sigla dos bans da
+    Homepage, em minúsculas. "MIR" -> "mir"; o Sens (ataque) é "sen" e a Sentry (defesa), "sent"."""
+    return {SENS: "sen", "SEN": "sent"}.get(code, code.lower())
+
+
+@lru_cache(maxsize=1)
+def _written() -> dict[str, str]:
+    """Os jeitos de escrever cada personagem (a sigla ou o nome) -> a sigla."""
+    codes = (*NAMES, *ATK_NAMES)
+    return {_plain(name_of(code)): sigla(code) for code in codes} | {_plain(sigla(code)): sigla(code) for code in codes}
+
+
+def read_sigla(text: str) -> str:
+    """A sigla do personagem escrito numa planilha do programa, que pode estar com o nome inteiro ("Jäger", numa versão de
+    teste da 0.17.53); "" se não é um personagem."""
+    return _written().get(_plain(text), "")
+
+
 @lru_cache(maxsize=1)
 def molds() -> dict[str, tuple[list[str], list[np.ndarray], list[np.ndarray]]]:
     """Dos nicks e dos nomes: (de quem é cada molde, os moldes, os moldes na metade do tamanho)."""

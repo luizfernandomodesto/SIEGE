@@ -14,7 +14,7 @@
 const PLANILHA = '__PLANILHA__';
 const CHAVE = '__CHAVE__';
 
-const VERSAO = 2;
+const VERSAO = 3;                      // (3: os personagens, "Atom OP" a "Kas OP")
 const ABA = 'Dados das Taticas';
 const ABA_HOMEPAGE = '(Scrim) Homepage';
 const LINHAS_ATE_A_TABELA = 200;       // a tabela da Homepage começa embaixo das estatísticas: procura até aqui
@@ -29,7 +29,8 @@ const FORMATO_DE_DATA = 'mm/dd/yy';
 const JOGADORES = ['atom', 'gmz', 'hotancold', 'spiritz', 'kason'];
 const COLUNAS_PERMITIDAS = new Set(
   // (o Tier: o programa não escreve mais nele, mas a versão 0.17.50 ainda manda, e tem que continuar funcionando)
-  ['teamname', 'roundurl', 'tier', 'map', 'bomb', 'side', 'worl', 'date', 'opkoropd', 'nome'].concat(
+  ['teamname', 'roundurl', 'tier', 'map', 'bomb', 'side', 'worl', 'date', 'opkoropd', 'nome',
+    'atomop', 'gomezop', 'hotop', 'spiop', 'kasop'].concat(
     ...JOGADORES.map((j) => ['kills', 'died', 'objetive', 'objetivo'].map((t) => j + t))));
 // Na Homepage, os títulos da tabela; os bans têm um título só para cada três ("100T BANS", com o ícone ao lado de cada um).
 const TITULOS_HOMEPAGE = ['day', 'team', 'map', 'atk', 'def', 'result', 'vodlink'];

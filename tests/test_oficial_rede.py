@@ -32,7 +32,8 @@ URL = "https://script.google.com/macros/s/AKfycb_endereco_de_teste/exec"
 
 HEAD = ["Team Name", "HIGHLIGHT", "Round URL", "Round \nNumber", "Ban 1 Nosso", "Tier", "Map", "Bomb", "Side", "Strat",
         "W OR L", "Date", "OPK OR \nOPD", "Nome", "", "Atom\nKills", "Atom\nDied", "Atom\nObjetive",
-        "Kason\nKills", "Kason\nDied", "Kason\nObjetivo", "Atom\nOP"]
+        "Kason\nKills", "Kason\nDied", "Kason\nObjetivo", "Atom\nOP", "Gomez\nOP", "Hot\nOP", "Spi\nOP", "Kas\nOP", "Atom\n1vX"]
+OPS = ("AtomOP", "GomezOP", "HotOP", "SpiOP", "KasOP")
 COL = {t.replace("\n", ""): i for i, t in enumerate(HEAD, 1)}
 MAPS = {"tipo": "VALUE_IN_LIST", "valores": ["Bank", "Border", "Villa"]}
 CHECK = {"tipo": "CHECKBOX"}
@@ -130,7 +131,7 @@ def test_read_gives_typed_values_and_the_day_of_the_sheet(sheet_zone, script_zon
     lines[4][COL["Ban 1 Nosso"] - 1] = {"v": "x", "f": "=ARRAYFORMULA(1)"}
     lines[0][COL["Tier"] - 1] = {"v": "Tier", "f": '={"Tier";1}'}
     reply = Google(book, script_zone).ask(acao="ler")
-    assert reply["ok"] and reply["versao"] == 2 and reply["aba"] == "Dados das Taticas" and reply["primeira"] == 2
+    assert reply["ok"] and reply["versao"] == 3 and reply["aba"] == "Dados das Taticas" and reply["primeira"] == 2
     assert reply["cabecalho"] == HEAD
     assert reply["maximo"] == 49 and len(reply["linhas"]) == 48     # menos que 360 linhas a mais: vai até o fim da aba
     first = reply["linhas"][0]
@@ -274,7 +275,7 @@ def test_replaced_date_in_a_text_column():
 @needs_node
 def test_columns_have_to_be_allowed_and_in_the_same_place():
     google = Google(sheet())
-    for title in ("Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "AtomOP", ""):
+    for title in ("Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "Atom1vX", ""):
         reply = google.write([[14, 3, "", "x"], [14, COL[title], "", "x"]])
         assert reply["erro"] == "coluna", title
         assert reply["diferentes"] == [[14, COL[title], ""]]
@@ -295,6 +296,62 @@ def test_columns_have_to_be_allowed_and_in_the_same_place():
     assert google.ask(acao="ler")["cabecalho"][5:7] == ["Coluna nova", "Tier"]
     # título com outra maiúscula, acento ou quebra de linha é o mesmo
     assert Google(sheet()).write([[14, COL["OPK OR OPD"], "", "OPK"]], {str(COL["OPK OR OPD"]): "Opk or Opd"})["ok"]
+
+
+@needs_node
+def test_the_script_writes_the_picks():
+    """As cinco colunas dos personagens (a versão 3): a sigla e o "?" entram como texto, a leitura diz onde há fórmula, e a
+    do "1vX" continua fechada."""
+    google = Google(sheet())
+    cells = [[14, COL[title], "", pick] for title, pick in zip(OPS, ("mir", "sen", "sent", "?", "bb"), strict=True)]
+    assert google.write(cells) == {"ok": True, "gravadas": 5, "nao_conferidas": []}
+    assert [google.cell(14, COL[title]) for title in OPS] == ["mir", "sen", "sent", "?", "bb"]
+    titles = {str(COL[title]): HEAD[COL[title] - 1] for title in ("SpiOP", "AtomOP")}
+    assert google.write([[14, COL["SpiOP"], "?", "ela"]], titles, conferir=[[14, COL["AtomOP"], "mir"]])["ok"]
+    assert google.write([[14, COL["SpiOP"], "ela", "sol"]], titles, conferir=[[14, COL["AtomOP"], "aza"]])["erro"] == "mudou"
+    book = sheet()
+    book["abas"][1]["linhas"][3][COL["HotOP"] - 1] = {"v": "mir", "f": '="mir"'}
+    google = Google(book)
+    assert google.ask(acao="ler")["formulas"] == [[4, COL["HotOP"]]]
+    assert google.write([[4, COL["HotOP"], "mir", "aza"]])["erro"] == "formula" and not google.touched
+
+
+def script_before_the_picks(code: str) -> str:
+    """O código do Google da 0.17.51 e da 0.17.52, de antes dos personagens."""
+    for new, old in (("const VERSAO = 3;", "const VERSAO = 2;"), (",\n    'atomop', 'gomezop', 'hotop', 'spiop', 'kasop']", "]")):
+        assert code.count(new) == 1
+        code = code.replace(new, old)
+    return code
+
+
+@needs_node
+@pytest.mark.parametrize("old", [False, True])
+def test_the_whole_send_with_the_new_and_with_the_old_script(old):
+    """O envio contra o código de verdade. Com o de antes, que recusaria o pedido inteiro por uma coluna que ele não
+    conhece, vai tudo menos os personagens."""
+    from test_oficial import FIVE, HEADER, WLS, block, map_out
+    from test_oficial import OPS as TITLES
+
+    from r6rounds import oficial_envio as E
+
+    rows = block("Shopify", "2027-03-01", "Bank", 1, WLS) + block("Five Fears", "2027-03-05", "Border", 1, WLS) + block()
+    google = Google({"fuso": "America/Sao_Paulo", "abas": [{"nome": "Dados das Taticas", "linhas": [HEADER, *rows]}]})
+    if old:
+        google.code = script_before_the_picks(google.code)
+        cell = [[14, HEADER.index("Atom\nOP") + 1, "", "mir"]]
+        assert google.write(cell, {str(cell[0][1]): "Atom\nOP"})["erro"] == "coluna"
+    ours = map_out(picks=FIVE, changes={4: {"picks": {}}})
+    s = E.Sending(Oficial(URL, KEY, post=google), [E.Item(ours)], pause=0)
+    s.send()
+    assert (s.error, s.left, s.warnings, s.clashes) == ("", 0, [], []) and s.no_picks == (oficial_rede.UPDATE_PICKS if old else "")
+    lines = google.sheet["abas"][0]["linhas"]
+    at = [HEADER.index(title.replace(" ", "\n")) for title in TITLES]
+    got = [[line[i]["v"] if isinstance(line[i], dict) else line[i] for i in at] for line in lines[13:25]]
+    assert got == [[""] * 5 if old else ["?"] * 5 if n == 4 else list(FIVE.values()) for n in range(1, 13)]
+    assert lines[13][HEADER.index("Atom\nKills")]["v"] == 2
+    again = E.Sending(Oficial(URL, KEY, post=google), [E.Item(ours)], pause=0)
+    again.send()
+    assert not again.filled and not again.error
 
 
 @needs_node

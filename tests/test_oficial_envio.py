@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import pytest
 from test_answers import _maps
-from test_oficial import HEADER, WLS, block, link, map_out, reply, who
+from test_oficial import FIVE, HEADER, OPS, WLS, block, link, map_out, reply, who
 
 from r6rounds import oficial_envio as E
 from r6rounds import oficial_rede
@@ -23,7 +23,7 @@ from r6rounds.video import VideoSource
 
 URL = "https://script.google.com/macros/s/AKfycb_endereco_de_teste/exec"
 KEY = "chave-de-teste_" + "k" * 28
-FORBIDDEN = {"Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "Ban 1 Inimigo", "Atom OP", "Atom 1vX", ""}
+FORBIDDEN = {"Strat", "HIGHLIGHT", "Round Number", "Ban 1 Nosso", "Ban 1 Inimigo", "Atom 1vX", ""}
 
 
 class FakeScript:
@@ -113,8 +113,9 @@ class FakeScript:
                    or isinstance(self.rows[r - 2][c - 1], bool) != isinstance(before, bool)]
         if changed:
             return {"ok": False, "erro": "mudou", "mensagem": "a planilha mudou", "diferentes": changed}
+        old = OPS if self.data["versao"] < 3 else ()          # (o código de antes não conhece os personagens)
         for r, c, _, after in ask["celulas"]:
-            assert " ".join(self.data["cabecalho"][c - 1].split()) not in FORBIDDEN
+            assert " ".join(self.data["cabecalho"][c - 1].split()) not in {*FORBIDDEN, *old}
             self.rows[r - 2][c - 1] = after
         return {"ok": True, "gravadas": len(ask["celulas"]), "nao_conferidas": []}
 
@@ -716,13 +717,14 @@ def test_a_write_cut_in_the_middle_finishes_the_round():
         s.replace(s.clashes)
         assert (kills_in(script, 16), s.replaced, s.changed, s.clashes, s.error) == (kills, 1, [], [], "")
     # no preenchimento, a kill de um jogador não faz do round um round dele
+    blank = border().rows
     for cut in range(1, 200, 7):
         script = border()
         s = sending(script, map_out(), map_out(video="tela unica"))
         script.lost = [cut]
         s.send()
         assert not s.clashes and not s.error and s.filled == len({
-            (r, c) for r, row in enumerate(script.rows) for c, v in enumerate(row) if v != border().rows[r][c] or v is True})
+            (r, c) for r, row in enumerate(script.rows) for c, v in enumerate(row) if v != blank[r][c] or v is True})
         assert all(kills_in(script, n) == {**NOBODY, "Atom": 2, "GMZ": 1} and dead(script, n) == ["Kason"] for n in range(14, 26))
 
 
@@ -845,3 +847,105 @@ def test_only_the_last_notice_of_the_script_stays(tmp_path):
                                    E.Item(map_out("Kafe", team="SHOPIFY", video="live 2"), None)], pause=0)
     s.send()
     assert not s.error and s.warnings == ["o filtro vai só até a linha 8"]
+
+
+# ------------------------------------------------------------------ os personagens ("Atom OP" a "Kas OP")
+
+def ops_in(script, line):
+    return [script.get(line, title) for title in OPS]
+
+
+def test_the_picks_are_written_and_kept_in_the_file(tmp_path):
+    script = border()
+    ours = map_out(picks=FIVE, changes={3: {"picks": {"Atom": "jag"}}})
+    s = sending(script, ours, folder=tmp_path)
+    s.send()
+    assert (s.error, s.warnings, s.no_picks, s.clashes) == ("", [], "", [])
+    assert ops_in(script, 14) == list(FIVE.values()) and ops_in(script, 16) == ["jag", "?", "?", "?", "?"]
+    lines = sent_file(tmp_path / "live")
+    assert ["2027-03-06 21:30:00", "14", "Five Fears 03/05 Border", "1", "Kas OP", "", "sent", "gravado"] in lines
+    assert ["2027-03-06 21:30:00", "16", "Five Fears 03/05 Border", "3", "Gomez OP", "", "?", "gravado"] in lines
+    assert s.maps[0].to_check == 1                            # o round com o "?" está entre os para conferir
+    writes = script.log.count("gravar")
+    again = sending(script, ours, folder=tmp_path)
+    again.send()
+    assert script.log.count("gravar") == writes and again.maps[0].to_check == 1
+
+
+def test_the_old_script_gets_everything_but_the_picks(tmp_path):
+    """O código do Google de antes: as mesmas células de hoje, sem erro, e o aviso com o que fazer. A pasta de uma versão
+    antiga, que não tem personagem nenhum, não avisa nada."""
+    his = {"Bomb": "(Border) Vents", "Atom_OP": "ela"}
+    new, old = border(**his), border(**his)
+    old.data["versao"] = 2
+    for script in (new, old):
+        s = sending(script, map_out(picks=FIVE), folder=tmp_path)
+        s.send()
+        assert (s.error, s.left, s.warnings) == ("", 0, []) and script.log == ["ler", "gravar"]
+        s.replace(s.clashes)                                  # (o aviso continua na janela depois da troca)
+        assert s.error == "" and s.no_picks == ("" if script is new else oficial_rede.UPDATE_PICKS)
+    first = HEADER.index("Atom\nOP")
+    assert ops_in(old, 14) == [""] * 5 and ops_in(old, 16) == ["ela", "", "", "", ""] and ops_in(new, 16) == list(FIVE.values())
+    assert [row[:first] + row[first + 5:] for row in old.rows] == [row[:first] + row[first + 5:] for row in new.rows]
+    said = oficial_rede.UPDATE_PICKS
+    assert said.startswith("os personagens (Atom OP a Kas OP) não foram") and oficial_rede.UPDATE_STEPS in said
+    script = border()
+    script.data["versao"] = 2
+    s = sending(script, map_out())
+    s.send()
+    assert s.filled and not s.no_picks
+
+
+def test_a_sheet_without_the_column_of_a_pick_says_so():
+    script = border()
+    script.data["cabecalho"] = [h if h != "Hot\nOP" else "Hot" for h in HEADER]
+    s = sending(script, map_out(picks=FIVE))
+    s.send()
+    assert not s.error and not s.left and s.no_picks == ('os personagens de Hot OP não foram: não achei a coluna na aba "Dados '
+                                                         'das Taticas", ou há duas com o mesmo título')
+    assert script.get(14, "Kas OP") == "sent"
+
+
+def test_two_videos_never_leave_a_round_with_the_picks_of_both():
+    """Os dois discordam da planilha em jogadores diferentes: trocados os dois, o round ficaria com o mesmo personagem duas
+    vezes. Vale o primeiro marcado, e o outro volta com o que há agora."""
+    script = border(**{title.replace(" ", "_"): pick for title, pick in zip(OPS, ("mir", "ela", "smo", "sol", "sent"))})
+    s = sending(script, map_out(video="grade", changes={3: {"picks": FIVE}}),
+                map_out(video="tela", changes={3: {"picks": {**FIVE, "Atom": "aza", "GMZ": "ela"}}}))
+    s.send()
+    assert [(i, x.what, x.sheet, x.program) for i, x in s.clashes] == [
+        (0, "Personagens", "GMZ ela", "GMZ aza"), (1, "Personagens", "Atom mir", "Atom aza")]
+    s.replace(s.clashes)
+    assert ops_in(script, 16) == list(FIVE.values()) and s.replaced == 1
+    assert [(x.sheet, x.program) for _, x in s.clashes] == [("Atom mir, GMZ aza", "Atom aza, GMZ ela")] and s.changed == s.clashes
+    s.replace(s.clashes)
+    assert ops_in(script, 16)[:2] == ["aza", "ela"] and not s.clashes and not s.error
+
+
+def test_a_pick_the_sheet_does_not_take_never_holds_the_rest():
+    """Uma lista na coluna do personagem: sem o "?", vão as siglas; sem a sigla, os personagens ficam de fora. O "?" da
+    Bomb e o resto do vídeo vão do mesmo jeito."""
+    ours = map_out(picks=FIVE, changes={2: {"picks": {who: FIVE[who] for who in ("Atom", "GMZ")}, "bomb": ""}})
+    other = map_out("Kafe", team="SHOPIFY", video="live 2", picks=FIVE)
+    for taken in ({"mir", "aza", "smo", "sol", "sent"}, {"mir", "?"}):
+        script = border()
+        real = script._write
+
+        def write(ask, real=real, taken=taken):
+            bad = [[r, c, ""] for r, c, _, after in ask["celulas"] if c - 1 in {HEADER.index(t.replace(" ", "\n")) for t in OPS}
+                   and after not in taken]
+            if bad:
+                return {"ok": False, "erro": "valor", "mensagem": "a lista da célula não tem isso", "diferentes": bad}
+            return real(ask)
+
+        script._write = write
+        s = sending(script, ours, other)
+        s.send()
+        assert (s.error, s.left, s.warnings, [m.refused for m in s.maps]) == ("", 0, [], ["", ""])
+        assert script.get(15, "Bomb") == "?" and script.get(26, "Map") == "Kafe"
+        if "aza" in taken:
+            assert ops_in(script, 15) == ["mir", "aza", "", "", ""] and ops_in(script, 26) == list(FIVE.values())
+            assert s.no_picks.startswith('o "?" dos personagens não foi, porque a planilha não aceitou (a lista')
+        else:
+            assert {v for line in range(14, 38) for v in ops_in(script, line)} == {""}
+            assert s.no_picks.startswith("os personagens não foram, porque a planilha não aceitou (a lista")

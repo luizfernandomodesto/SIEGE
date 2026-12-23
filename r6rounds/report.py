@@ -268,7 +268,7 @@ class SheetRow(NamedTuple):
     # vídeo, ou live analisada antes de a bomb existir (0.17.48)
     bomb: str = ""
     link: str = ""        # o vídeo no começo do round (inicio_round); "" sem YouTube ou antes da gravação
-    picks: tuple = ()     # o personagem de cada jogador ("Mira"; "?" em dúvida, "" não lido); () = nenhum lido
+    picks: tuple = ()     # o personagem de cada jogador ("mir"; "?" em dúvida, "" não lido); () = nenhum lido
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -341,14 +341,18 @@ def objective_values(ev: RoundEvent) -> tuple:
 
 
 def pick_values(ev: RoundEvent) -> tuple:
-    """O personagem de cada jogador, com o nome do jogo ("Mira"); "?" = visto, mas em dúvida; "" = não lido; () se nenhum
-    foi lido no round."""
-    from .personagens import DOUBT, name_of
+    """O personagem de cada jogador, com a sigla que o analista usa nos bans ("mir"); "?" = visto, mas em dúvida; "" = não
+    lido; () se nenhum foi lido no round."""
+    from .personagens import sigla
 
-    if not ev.picks:
-        return ()
-    return tuple(DOUBT if code == DOUBT else name_of(code) if code else ""
-                 for code in (ev.picks.get(who, "") for who in KILL_NAMES))
+    return tuple(sigla(ev.picks.get(who, "")) for who in KILL_NAMES) if ev.picks else ()
+
+
+def _read_pick(text: str) -> str:
+    """O personagem de uma planilha do vídeo: a sigla, também quando ela tem o nome inteiro (versão de teste)."""
+    from .personagens import read_sigla
+
+    return read_sigla(text) or text
 
 
 def kill_doubt(ev: RoundEvent) -> str:
@@ -636,7 +640,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
             elif field and field.startswith("obj:"):
                 obj[int(field[4:])] = cell.strip()
             elif field and field.startswith("pick:"):
-                picks[int(field[5:])] = cell.strip()
+                picks[int(field[5:])] = _read_pick(cell.strip()) if cell.strip() else ""
             elif field and field.startswith("kill:"):
                 value = cell.strip()
                 kills[int(field[5:])] = int(float(value)) if re.fullmatch(r"\d+(\.0+)?", value) else value

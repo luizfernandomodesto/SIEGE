@@ -26,7 +26,7 @@ from tkinter import font as tkfont
 
 from . import oficial_rede, theme
 from .homepage import Home
-from .oficial import MARKED, Sheet, SheetProblem
+from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem
 from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
 from .oficial_rede import OficialError
 
@@ -56,7 +56,7 @@ class Target:
 
 
 TO_DADOS = Target(DADOS, SEND_TEXT, "Planilha oficial", "a planilha oficial",
-                  'O Strat e o Tier ficam para você preencher. A Bomb que não apareceu na tela vai com "?".')
+                  'O Strat e o Tier ficam para você preencher. A Bomb e o personagem que o programa não soube vão com "?".')
 TO_HOME = Target(HOMEPAGE, HOME_TEXT, "Homepage", "a Homepage da planilha oficial",
                  "O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você.")
 
@@ -66,6 +66,7 @@ GROUPS = (("Round inteiro", lambda what: what == "Round inteiro"), ("W/L", lambd
           ("Primeiro duelo", lambda what: what == "Primeiro duelo"),
           ("Kills", lambda what: what == "Kills"), ("Mortes", lambda what: what.endswith(" Died")),
           ("Objetivo", lambda what: what == "Objetivo"), (MARKED, lambda what: what == MARKED),
+          ("Personagens", lambda what: what == "Personagens"),
           ("Link do round", lambda what: what == "Round URL"),
           ("Placar", lambda what: what in ("ATK", "DEF", "RESULT")), ("Bans", lambda what: what.startswith("Ban ")),
           ("Link do mapa", lambda what: what == "VOD LINK"),
@@ -190,7 +191,7 @@ def summary(s: Sending, name: str) -> str:
                     (sum(m.outside for m in s.maps), "mapa(s) fora da planilha")):
         if n:
             text += f", {n} {what}"
-    return ". ".join([text] + ([f"Parou: {s.error}"] if s.error else []) + [capital(w) for w in s.warnings])
+    return ". ".join([text] + ([f"Parou: {s.error}"] if s.error else []) + [capital(w) for w in (*s.warnings, s.no_picks) if w])
 
 
 def map_text(m) -> str:
@@ -532,7 +533,7 @@ class SetupWindow(_Window):
                 home = Home.from_reply(oficial_rede.Oficial(url, key, homepage=True).read())
             except (OficialError, SheetProblem) as exc:
                 home = exc                       # o outro botão funciona assim mesmo
-            return sheet.filled_rounds, sheet.next_free(), home
+            return sheet.filled_rounds, sheet.next_free(), home, sheet.script
 
         self.panel.run(work, lambda value, problem: self._tested(value, problem, (url, key, link)))
 
@@ -550,7 +551,7 @@ class SetupWindow(_Window):
         if problem:
             self._say(f"Não deu certo: {problem}", "Err.TLabel")
             return
-        rounds, free, home = value
+        rounds, free, home, script = value
         place = (f"o próximo mapa novo entra na linha {free}" if free else
                  "não há mais linha livre para mapa novo (crie mais no fim da aba)")
         text = f"Ligado! A planilha tem {count(rounds, 'round preenchido', 'rounds preenchidos')}, e {place}. "
@@ -558,6 +559,9 @@ class SetupWindow(_Window):
             if getattr(home, "code", "") == "versao":
                 home = f"o código que está no Google é de antes dele. Aqui mesmo, {oficial_rede.UPDATE_STEPS}"
             self._say(f"{text}O botão \"{SEND_TEXT}\" já funciona. O \"{HOME_TEXT}\" ainda não: {home}.", "Err.TLabel")
+        elif script < PICKS_SCRIPT:
+            self._say(f"{text}Os botões já funcionam, mas os personagens (Atom OP a Kas OP) ainda não vão: o código que está "
+                      f"no Google é de antes deles. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
         else:
             self._say(f"{text}A Homepage tem {count(home.filled, 'mapa', 'mapas')}, e o próximo entra na linha "
                       f"{home.next_free}. Agora é só fechar esta janela e clicar em \"{SEND_TEXT}\" ou em "
@@ -865,7 +869,7 @@ class SendWindow(_Window):
         lines = [f"{'Parou no meio' if started else 'Não enviei'}: {error}."] if error else []
         if code in SETUP_CODES:
             lines.append("Se precisar mexer na ligação, o botão é o \"Ligação com a planilha...\", embaixo.")
-        lines += [capital(w) + "." for w in (s.warnings if s else [])]
+        lines += [capital(w) + "." for w in ([*s.warnings, s.no_picks] if s else []) if w]
         if changed := sum(self._other_question(i) for i in self._chosen()):
             lines.append(f"A pergunta de {count(changed, 'mapa marcado', 'mapas marcados')} mudou: leia de novo e, se for "
                          "isso, marque outra vez.")

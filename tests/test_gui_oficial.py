@@ -7,7 +7,7 @@ import threading
 import time
 
 import pytest
-from test_oficial import WLS, block, link, map_out, who
+from test_oficial import FIVE, OPS, WLS, block, link, map_out, who
 from test_oficial_envio import KEY, URL, FakeScript, half_done, sent_file, shopify, video_result
 
 from r6rounds import gui, gui_oficial, oficial_rede
@@ -115,7 +115,7 @@ HIS = ["2027-01-05", "Shopify", 1, "Kafe", "3x3", "4x2", "7x5", link(1, "outrovi
 
 def homepage(*rows) -> dict:
     """A resposta de "ler_homepage" do script."""
-    return {"ok": True, "versao": 2, "cabecalho": HOME, "titulo": 6, "primeira": 7, "linhas": [list(r) for r in rows],
+    return {"ok": True, "versao": 3, "cabecalho": HOME, "titulo": 6, "primeira": 7, "linhas": [list(r) for r in rows],
             "maximo": 60, "formulas": []}
 
 
@@ -166,10 +166,17 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     said = w.message.cget("text")
     assert "\"Enviar para a Homepage\" ainda não" in said and "Nova versão" in said and "o projeto que você já criou" in said
     assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
-    script.home = homepage(HIS)
+    script.home, script.data["versao"] = homepage(HIS), 2     # o de antes dos personagens: os dois botões já funcionam
     w.test()
     pump(app)
-    assert "A Homepage tem 1 mapa, e o próximo entra na linha 8" in w.message.cget("text")
+    said = w.message.cget("text")
+    assert "Os botões já funcionam, mas os personagens (Atom OP a Kas OP) ainda não vão" in said and "Nova versão" in said
+    assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
+    script.data["versao"] = 3
+    w.test()
+    pump(app)
+    said = w.message.cget("text")
+    assert "A Homepage tem 1 mapa, e o próximo entra na linha 8" in said and "personagens" not in said
     # quem já ligou atualiza o projeto que criou: o botão abre a lista dos projetos, e não um projeto novo
     assert "Abra o projeto que você criou da outra vez" not in labels(w.win)
     w.close()
@@ -248,7 +255,7 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     # (o que o programa não lê é dito sempre: "pronto" não quer dizer que a planilha está completa)
     assert window.head.cget("text").splitlines() == [
         "Tudo o que o programa leu já está na planilha.",
-        'O Strat e o Tier ficam para você preencher. A Bomb que não apareceu na tela vai com "?".']
+        'O Strat e o Tier ficam para você preencher. A Bomb e o personagem que o programa não soube vão com "?".']
     assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
 
 
@@ -264,6 +271,42 @@ def test_the_window_says_how_many_rounds_have_a_question_mark(app, monkeypatch, 
     assert "2 rounds para conferir" in text_of(window)
     again = open_send(app, found, key="de novo")
     assert "Nada a preencher." in again.head.cget("text") and asks in again.head.cget("text")
+
+
+def test_the_picks_are_a_group_of_their_own_and_the_old_script_is_said(app, monkeypatch, tmp_path):
+    """Os personagens diferentes aparecem num grupo, um por round, e o "Marcar todas" os marca. Com o código do Google de
+    antes, a janela diz que eles não foram e como atualizar; o resto vai."""
+    his = {4: {"Atom OP": "ela", "Gomez OP": "jag"}, 5: {"Kas OP": "ela"}}
+    found = items(tmp_path, map_out(picks=FIVE, changes={9: {"picks": {}}}))
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, his))
+    connect(monkeypatch, script)
+    window = open_send(app, found)
+    tree = window.tree
+    [group] = tree.get_children()
+    assert tree.item(group, "text") == "Personagens (2)" and not window.trouble.cget("text")
+    assert [[str(v) for v in tree.item(line, "values")] for line in tree.get_children(group)] == [
+        ["4", "Personagens", "Atom ela, GMZ jag", "Atom mir, GMZ aza", ""], ["5", "Personagens", "Kason ela", "Kason sent", ""]]
+    assert '1 round com "?" para você conferir no vídeo.' in window.head.cget("text")
+    window.mark_all.invoke()
+    window.replace_button.invoke()
+    pump(app)
+    assert [script.get(17, title) for title in OPS] == list(FIVE.values()) and "2 trocas feitas" in window.head.cget("text")
+    window.close()
+
+    script = FakeScript(shopify(), block("Five Fears", "2027-03-05", "Border", 1, WLS, his))
+    script.data["versao"] = 2
+    connect(monkeypatch, script)
+    window = open_send(app, found)
+    said = window.trouble.cget("text")
+    assert said.startswith("Os personagens (Atom OP a Kas OP) não foram") and "Nova versão" in said
+    assert "Não enviei" not in said and "Parou" not in said and not window.again_button.winfo_ismapped()
+    assert "células vazias preenchidas em 1 mapa" in window.head.cget("text") and not window.tree.get_children()
+    assert "Os personagens (Atom OP a Kas OP) não foram" in app.log_box.get("1.0", "end")
+    script.offline = True                                     # o envio que falha depois diz o que falhou, e não "no meio"
+    window.again()
+    pump(app)
+    window = open_send(app, found, key="outro")
+    assert window.trouble.cget("text").startswith("Não enviei: não consegui falar com o Google")
 
 
 def test_only_what_he_marks_is_replaced(app, monkeypatch, tmp_path):
@@ -373,20 +416,24 @@ def bottom(widget) -> int:
 
 @pytest.mark.parametrize("letter, size", [(1, 8), (1, 9), (1, 11), (1.25, 8), (1.25, 9), (1.25, 11), (1.5, 8), (1.5, 9),
                                           (1.5, 11), (1.75, 9)])
-@pytest.mark.parametrize("marks", [False, True])
+@pytest.mark.parametrize("marks", [False, True, "código de antes"])
 def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, letter, size, marks):
     """A altura da letra muda de um computador para outro (no Windows, a caixinha saía cortada em 3 a 7 px): numa janela
     baixa, a caixinha, os botões de baixo e um pedaço da tabela aparecem inteiros com qualquer uma. ``marks``: com um
-    round para conferir ("?"), que é mais uma linha em cima."""
+    round para conferir ("?"), que é mais uma linha em cima; ou, além dele, com o aviso do código do Google de antes dos
+    personagens, que é o texto mais comprido de cima."""
     from tkinter import font as tkfont
     app.root.tk.call("tk", "scaling", letter * 96 / 72)
     for name in ("TkDefaultFont", "TkTextFont"):
         tkfont.nametofont(name, root=app.root).configure(size=size)
-    connect(monkeypatch, FakeScript(shopify(), overlapping(), spare=30))
+    script = FakeScript(shopify(), overlapping(), spare=30)
+    connect(monkeypatch, script)
+    old = {"picks": FIVE} if marks not in (False, True) else {}
+    script.data["versao"] = 2 if old else 3
     changes = {7: {"obj": None, "unsure": frozenset({"obj"})}} if marks else {}
-    window = open_send(app, items(tmp_path, map_out(changes=changes), map_out("Kafe", team="TIME NOVO", video="outra")))
+    window = open_send(app, items(tmp_path, map_out(changes=changes, **old), map_out("Kafe", team="TIME NOVO", video="outra")))
     check, text, tree = window.waiting_widgets[0], window.text, window.tree
-    assert ("para você conferir" in window.head.cget("text")) == marks
+    assert ("para você conferir" in window.head.cget("text")) == bool(marks) and bool(window.trouble.cget("text")) == bool(old)
 
     def shrink(height):
         window.win.geometry(f"1040x{height}")

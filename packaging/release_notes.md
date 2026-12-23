@@ -3,14 +3,18 @@
 - **O programa agora lê com que personagem cada jogador nosso jogou em cada round, na defesa e no ataque.**
 - **Defesa:** sai da escolha de operador, com o nome do personagem e o nick na plaquinha. Vale a última escolha: quem troca no fim sai com o personagem certo.
 - **Ataque:** a tela da escolha nunca vale para o personagem, porque na dronagem ainda dá para trocar. O programa espera eles travarem ("operators locked") e lê os 5 ícones do lado do placar já na fase de ação, juntando todas as telas. Da tela da escolha ele só usa a ordem dos jogadores, para saber de quem é cada ícone.
-- Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem".
+- Fica nas 5 últimas colunas da planilha do vídeo: "Atom Personagem", "GMZ Personagem", "Hotancold Personagem", "Spiritz Personagem" e "Kason Personagem". Sai com a mesma sigla que você usa nos bans ("mir", "aza", "grim"...). O Sens, do ataque, é "sen", e a Sentry, da defesa, é "sent".
+- **O "Enviar para a oficial" agora preenche também Atom OP, Gomez OP, Hot OP, Spi OP e Kas OP**, com a sigla.
+  - Célula vazia (ou com "?") é preenchida sozinha.
+  - Onde você já escreveu outro personagem, nada muda sem você marcar. É uma pergunta só por round, em "Personagens", e ela mostra só os jogadores que mudam. A troca é do round inteiro, porque dois jogadores nunca têm o mesmo personagem.
+  - O que ele procurou e não soube vai como "?", nunca em cima do que você escreveu.
+- **Cole o código no Google de novo, uma vez, para os personagens irem:** no ⚙, Copiar o código e Abrir o Google Apps Script; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve; depois Implantar > Gerenciar implantações > lápis > Nova versão > Implantar. O endereço é o mesmo. Até lá o envio funciona como sempre, só sem os personagens, e a janela avisa.
 - **"?" quer dizer que ele viu e ficou em dúvida:** as telas discordam, o nome não deu para ler, dois personagens ficaram parecidos demais, ou o nick não é de nenhum dos 5 (alguém jogando no lugar de um titular). Dá para achar com Ctrl+F. Vazio quer dizer que ele não viu.
-- Os personagens ainda não vão para a planilha oficial, e as lives já rodadas não ganham as colunas: é preciso rodar o vídeo de novo.
+- As lives já rodadas não têm os personagens: é preciso rodar o vídeo de novo. Ao enviar uma pasta antiga, essas 5 colunas ficam como estão, sem nem um "?".
 - **Link do round:** em pasta de versão antiga, o round que não está no vídeo repetia o link do round seguinte. Agora fica vazio, e no envio para a oficial ele também vai sem link.
 - **Duas kills seguidas que viravam uma.** Quando uma linha do kill feed some e outra entra no mesmo lugar no mesmo instante, o programa via uma linha só, comprida. Agora ele lê também a segunda metade dela. No 5F 2/8 Chalet r5 o GMZ passa de 2 para 3 kills, e no C9 29/5 Fortress r8 o Atom passa de 1 para 2: os dois rounds agora fecham a conta certa.
 - Esse conserto vale para live rodada na 0.17.48 ou mais nova: as antigas não guardaram essa parte da linha.
 - **Morte inventada na linha da própria kill.** No Packer 1/6 Labs r3 e r10, a linha "Hotancold matou" também era lida como "Hotancold morreu". As duas mortes saem.
-- O código que está no Google é o mesmo da 0.17.51: não precisa colar de novo.
 - W/L, placar, bans, 1º duelo, objetivo e bomb não mudam em nenhuma das 168 lives. Kills e mortes só mudam nesses 4 rounds de treino e em 2 da prova cega, todos conferidos nas fotos do kill feed.
 
 ### Versão 0.17.52
