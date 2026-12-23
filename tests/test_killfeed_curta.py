@@ -4,6 +4,7 @@ leem o mesmo nome nosso como quem matou e o adversário como vítima, no round g
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -731,6 +732,22 @@ def test_three_lines_entering_together_are_all_tracked():
     # sem as duas de baixo, o que está na fileira 2 não é linha entrando
     assert _tracked(empty + [(None, None, THREE[2])] * 8) == []
     assert _tracked(empty + [(THREE[0], None, THREE[2])] * 8) == [(102.0, 0)]
+
+
+def test_three_lines_entering_together_on_the_five_real_tiles():
+    """JJ 12/11 Labs round 3 (prints do analista, 23/12): nas 5 telas a kill do Hotancold, o 1º duelo, está na 3ª fileira,
+    empurrada pela kill do Kason e pela morte do Hotancold. A leitura antiga só a seguia numa tela."""
+    z = np.load(Path(__file__).parent / "data" / "feed_tres_linhas.npz")
+    for tile in range(2, 7):
+        roi, (right, bottom, pitch, prof, x0, y0) = z[f"tela{tile}"], z[f"geo{tile}"]
+        feed = KF._TileFeed(tile, (0, 0, 626, 352), [])
+        feed.geo, feed.top = (int(right), bottom, pitch), int(round(bottom - 3 * pitch - 7))
+        feed.prof = KF.profiles()[int(prof)]
+        for i in range(14):
+            img = roi if i >= 4 else np.full_like(roi, 40)
+            feed._track(100.0 + i / 2, img, int(x0), int(y0), (img, 1.0, None))
+        feed._flush()
+        assert sorted((ln.birth, ln.obs[0].pos) for ln in feed.out) == [(102.0, 0), (102.0, 1), (102.0, 2)], tile
 
 
 # ---------------------------------------------------------------- o fim do trecho na grade (GRID_TAIL_S, 0.17.49)
