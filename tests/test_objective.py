@@ -568,6 +568,55 @@ def test_won_round_after_their_plant_with_the_yellow_defuse_prompt_is_our_defuse
     assert decided(result="L") == () and decided(reason="ENEMIES ELIMINATED") == ()
 
 
+def test_a_blurred_reason_counts_as_not_read():
+    """Os motivos lidos de verdade nas lives de treino: o borrado que não parece nenhum motivo conhecido não diz nada; o
+    que ainda parece eliminação, tempo ou plant nosso diz outra coisa que não a desativação."""
+    for text in ("UERUSER OISARL", "UEPUSER CISAELED", "DEFUSERRISADLR", "TEFUSERUISABLED", "DEFUSER DISARLED", "RAH", "", None):
+        assert not OBJ.other_reason(text), text
+    for text in ("ENEMESELIAINATED", "ELIMINATERENEM", "NEESLLIMRA", "PROTE", "PROTECTED BOMBS", "BOMBDISARMED", "BOMBOISARMEO",
+                 "FAILED TO DISARM A BOMB", "FAILED TO DISABLE THE DEFUSER", "FAILED TO PROTECT THE DEFUSER",
+                 "YOUR TEAM HAS BEEN ELIMINATED"):
+        assert OBJ.other_reason(text), text
+
+
+def test_won_round_after_their_plant_with_a_blurred_reason_is_our_defuse():
+    """Packer 8/19 Chalet round 6: o "DEFUSER DISABLED" do banner saiu "UERUSER OISARL" e o ícone do placar não foi lido.
+    Com o plant deles e o aparelho na tela até o banner, desativamos, como no motivo sem nenhum texto; o que o placar ou o
+    banner dizem com clareza continua mandando."""
+    owners = {0: "Atom", 1: "GMZ", 2: "Hotancold", 3: "Kason", 4: "Spiritz"}
+    device = [[593.5 + 0.5 * i, k, 0.75] for i in range(14) for k in range(5)]
+    others = ("GMZ", "Hotancold", "Kason", "Spiritz")
+
+    def decided(*reasons, result="W", records=(_their_plant(562.5),), devices=device, died=others, cause=None, side="DEF",
+                prompts=None):
+        rounds = [_round(1, 300.0), _round(2, 600.0, result)]
+        for k, reason in enumerate(reasons or ("UERUSER OISARL",)):
+            rounds[1].readings.append(Detection(600.0 + 0.2 * k, Reading(2, result, 1.0, "WON ROUND 2", reason_text=reason)))
+        for ev in rounds:
+            ev.kills = KF.RoundKills()
+        rounds[1].kills.died = set(died)
+        rounds[1].cause, rounds[1].side = cause, side
+        OBJ.decide([MatchMap(1, rounds, name="Chalet")], list(records), owners, KF.NAMES, devices, prompts=prompts)
+        return rounds[1].kills.objective
+
+    assert decided() == ("Atom", "defuse")                                   # o único vivo
+    assert decided(side=None) == ("Atom", "defuse")
+    assert decided(died=("GMZ", "Hotancold", "Kason")) == (None, "defuse")   # 2 vivos com o aparelho igual: "?"
+    prompt = [[594.0 + 0.5 * i, 0, 31, 2, 0.5, 0.666] for i in range(12)]
+    assert decided(devices=[], prompts=prompt) == ("Atom", "defuse")         # só o aviso amarelo, como no motivo vazio
+    # a desativação começada e largada: não vai até o fim do round
+    gave_up = [[t - 25, *rest] for t, *rest in device]
+    assert decided(devices=gave_up) == () and decided(result="L", devices=gave_up) == ()
+    assert decided(result="L") == ()                                         # parou no fim e a bomba explodiu
+    assert decided(devices=[]) == () and decided(devices=None) == ()         # sem o aparelho nem o aviso
+    # ganho por eliminação ou no tempo: ninguém plantou antes
+    assert decided(records=()) == () and decided(records=[_their_plant(596.0)]) == ()
+    assert decided(cause="kills") == () and decided(cause="tempo") == ()     # o ícone lido manda
+    for said in ("ENEMESELIAINATED", "PROTECTED BOMBS", "PROTE"):            # e o motivo que dá para ler também
+        assert decided(said) == () and decided("UERUSER OISARL", "UERUSER OISARL", said) == ()
+    assert decided(side="ATK") == ()                                         # atacando, ninguém nosso desativa
+
+
 DEVICE = Path(__file__).parent / "data" / "objetivo_desarme.npz"
 # Telas (em cinza, já reduzidas para 312x175) dos trechos que o analista baixou, com o desativador
 # plantado: "com_" mostra o aparelho de desativar (de quem desativa, ou de quem assiste quem

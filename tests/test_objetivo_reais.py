@@ -216,6 +216,28 @@ def test_maio_o_que_o_analista_conferiu_no_replay_do_fim_do_round():
     assert {m.name: m for m in readings.replay(old)}["Lair"].rounds[10].kills.objective == (None, "defuse")
 
 
+def test_packer_8_19_a_desativacao_com_o_motivo_do_banner_borrado():
+    """Packer 8/19 Chalet round 6: plant deles, o Atom, o único vivo, matou os 2 últimos e desativou. O banner foi lido
+    "UERUSER OISARL" e o ícone do placar não foi lido; o aparelho está nas 5 telas até o banner e o replay do fim do round
+    traz o nome dele. Os outros rounds ganhos na defesa (1 e 4 no tempo, 2 por eliminação) ficam sem Objetivo, e o 6 também
+    se a tentativa tivesse sido largada antes do fim."""
+    data = readings.load(CASES / "packer_8_19.json.gz")
+    chalet, = readings.replay(data)
+    assert (chalet.name, chalet.letters, [ev.side for ev in chalet.rounds]) == ("Chalet", "WWLWLW", ["DEF"] * 6)
+    r6 = chalet.rounds[5]
+    assert (r6.reason_text, r6.cause, sorted(r6.kills.died)) == ("UERUSER OISARL", None, ["GMZ", "Hotancold", "Kason", "Spiritz"])
+    assert r6.kills.objective == ("Atom", "defuse")
+    assert "confirmado pelo card WATCHING do replay na grade" in r6.kills.objective_note
+    assert [ev.cause for ev in chalet.rounds[:5]] == ["tempo", "kills", "kills", "tempo", "kills"]
+    assert [ev.kills.objective for ev in chalet.rounds[:5]] == [()] * 5
+    device = data["kills"]["desarme"]
+    assert len({k for t, k, nota in device if nota >= 0.65 and r6.t_start - 9 <= t <= r6.t_start}) == 5
+    gave_up = dict(data, kills=dict(data["kills"], desarme=[[t - 12, *rest] for t, *rest in device],
+                                    plant_aviso=[[t - 12, *rest] for t, *rest in data["kills"]["plant_aviso"]]))
+    chalet, = readings.replay(gave_up)
+    assert chalet.rounds[5].kills.objective == ()
+
+
 def _objectives(data: dict) -> list:
     return [(m.name, ev.round_no, ev.result, ev.kills.objective if ev.kills else None,
              ev.kills.objective_note if ev.kills else None) for m in readings.replay(data) for ev in m.rounds]

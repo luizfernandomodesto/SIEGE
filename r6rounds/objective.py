@@ -121,6 +121,13 @@ PLANTED_RE = re.compile(r"PROTECT")  # "FAILED TO PROTECT THE DEFUSER": plantamo
 # "FAILED TO DISARM A BOMB" (LOST: acabou o tempo sem plant) nem "PROTECTED BOMBS" (WON na defesa).
 DISARMED = "BOMBDISARMED"
 DISARMED_MIN = 0.75
+# Motivo lido borrado (``other_reason``): o texto conta como outro motivo se parece com um destes em
+# REASON_MIN ou mais, e mais do que com a nossa desativação. O que não parece nenhum ("UERUSER OISARL",
+# Packer 8/19 Chalet round 6) é motivo não lido, como o banner sem texto
+DEFUSED = "DEFUSERDISABLED"
+OTHER_REASONS = ("ENEMIESELIMINATED", "PROTECTEDBOMBS", DISARMED, "YOURTEAMHASBEENELIMINATED",
+                 "FAILEDTODISARMABOMB", "FAILEDTODISABLETHEDEFUSER", "FAILEDTOPROTECTTHEDEFUSER")
+REASON_MIN = 0.5
 PLANT, DEFUSE = "plant", "defuse"
 # Aparelho de desativar na mão: molde (cinza, com DEVICE_MARGIN px de sobra em volta) tirado da
 # tela do Atom no CAG 28/06 round 5, comparado pelas bordas (log da força da borda: vale para
@@ -1056,7 +1063,9 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
     defesa só ganha desativando (SSG 6/16 Labs round 6; nos trechos CAG 28/06 round 5 e M80 23/06
     round 3, conferidos, o motivo também não foi lido). Vale também com o aviso amarelo de desativar
     nos últimos segundos (``defuse_prompt_seen``), quando a nota do aparelho não chega ao mínimo em
-    nenhuma tela."""
+    nenhuma tela. O motivo borrado (``blurred_reason``) é motivo não lido, com o aparelho nesses últimos
+    segundos: no Packer 8/19 Chalet round 6 o "DEFUSER DISABLED" saiu "UERUSER OISARL", e o Atom, o único
+    vivo, com o aparelho nas 5 telas até o banner, ficava sem a desativação."""
     from .killfeed import _windows
 
     full = _windows(maps)
@@ -1091,11 +1100,14 @@ def decide(maps, records: list[dict], owners: dict[int, str], names: tuple[str, 
             rec = max((r for r in action if r["apoio"] >= PLANT_MIN_SUPPORT), key=lambda r: r["apoio"],
                       default=None)
         defused = ev.result == "W" and bool(DEFUSED_RE.search(reason)) and "FAIL" not in reason
-        if not defused and ev.result == "W" and rec is None and not re.sub(r"[^A-Z]", "", reason):
+        blurred = blurred_reason(ev)
+        if not defused and ev.result == "W" and rec is None and (blurred or not re.sub(r"[^A-Z]", "", reason)):
             theirs = next((r for r in action if r["apoio"] >= PLANT_MIN_SUPPORT and not carried(r)
                            and r["t"] <= ev.t_start - DEFUSE_S), None)
-            defused = theirs is not None and (device_seen(devices, theirs["t"], hi)
-                                              or defuse_prompt_seen(prompts, max(theirs["t"], hi - WATCHED_LOOK_S), hi))
+            if theirs is not None:
+                last = max(theirs["t"], hi - WATCHED_LOOK_S)       # (o motivo borrado pede o aparelho até o fim)
+                defused = (device_seen(devices, last if blurred else theirs["t"], hi)
+                           or defuse_prompt_seen(prompts, last, hi))
         if icon is not None:
             defused = icon == OUR_DEFUSE
         if defused:
@@ -1406,6 +1418,26 @@ def banner_objective(ev) -> str | None:
     if result == "W" and any(bomb_disarmed(d.reading.reason_text) for d in getattr(ev, "readings", ())):
         return OUR_PLANT
     return None
+
+
+def other_reason(reason: str) -> bool:
+    """O motivo lido no banner diz outra coisa que não a nossa desativação: parece com um dos
+    ``OTHER_REASONS`` (``REASON_MIN``) mais do que com "DEFUSER DISABLED"?"""
+    from difflib import SequenceMatcher
+
+    s = re.sub(r"[^A-Z]", "", (reason or "").upper())
+    best = max(SequenceMatcher(None, s, other).ratio() for other in OTHER_REASONS)
+    return best >= REASON_MIN and best > SequenceMatcher(None, s, DEFUSED).ratio()
+
+
+def blurred_reason(ev) -> bool:
+    """O motivo lido no banner tem letras, mas não diz nada: nenhuma leitura dele parece outro motivo
+    (``other_reason``), e o lado do round, se o placar disse, não é o ataque (lá ninguém nosso desativa)."""
+    from .cause import ATK
+
+    reasons = [d.reading.reason_text or "" for d in getattr(ev, "readings", ())]
+    return (any(re.search(r"[A-Z]", r.upper()) for r in reasons) and not any(map(other_reason, reasons))
+            and for_decision(ev)[1] != ATK)
 
 
 def bomb_disarmed(reason: str) -> bool:
