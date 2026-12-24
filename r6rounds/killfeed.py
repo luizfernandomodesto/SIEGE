@@ -378,7 +378,8 @@ LATE_S = END_PAD_SINGLE_S
 # que mostra as duas: na grade, duas kills juntas (o 2º maior número de linhas por tela) precisam de
 # uma tela com as duas linhas vivas ao mesmo tempo (ELI 5/28 Consulate round 4: o GMZ matou 2 em 2 s,
 # e só uma tela mostrou as duas juntas; na outra, a 1ª linha sumiu quando a 2ª nasceu). A cópia não
-# conta, menos no round ganho em que a conta só fecha com ela (``_reborn_needed``).
+# conta, menos no round ganho em que a conta só fecha com ela (``_reborn_needed``), e só depois de todas as regras que
+# acham uma linha de verdade (``_count_copies``), a não ser que outra tela mostre as duas (``_beside``).
 REBORN_TRACK_S = 1.0
 REBORN_WINDOW_S = 6.0
 REBORN_END_S = 1.0
@@ -3743,9 +3744,28 @@ def _shown_once(g, who: str, done, counted: list[Line], by_tile: dict[int, list[
     return once >= ONCE_TILES
 
 
+def _frames(ln: Line) -> list[float]:
+    """As horas em que a linha foi vista: as observações guardadas e, depois delas, um quadro a cada 1/FPS (como em
+    ``_last_seen``)."""
+    if not ln.obs:
+        return [ln.birth + i / FPS for i in range(ln.seen)]
+    return [o.t for o in ln.obs] + [ln.obs[-1].t + i / FPS for i in range(1, ln.seen - len(ln.obs) + 1)]
+
+
+def _side_by_side(m: Line, ln: Line) -> bool:
+    """(0.17.57) As duas trilhas da mesma tela, a 2ª nascida antes de a 1ª acabar, são duas linhas do feed? São, se algum
+    quadro mostra as duas, ou se juntas passam da vida de uma linha (REBORN_LIFE). Senão a 2ª é a 1ª nos quadros em que o
+    rastreio a perdeu: vs DZ 6/11 Border round 11, tela 19, "GMZ.100T -> Shuttle.DZ" seguida de 2621,0 a 2626,0 com dois
+    quadros faltando, e outra trilha justo nesses dois quadros. A kill contava duas vezes."""
+    if m is ln or m.seen + ln.seen > REBORN_LIFE:
+        return True
+    ts = _frames(m)
+    return any(abs(t - x) < 0.5 / FPS for t in _frames(ln) for x in ts)
+
+
 def _together(lines_: list[Line]) -> int:
     """O máximo de linhas (de uma tela) vivas ao mesmo tempo."""
-    return max(sum(m.birth <= ln.birth <= _last_seen(m) for m in lines_) for ln in lines_)
+    return max(sum(m.birth <= ln.birth <= _last_seen(m) and _side_by_side(m, ln) for m in lines_) for ln in lines_)
 
 
 def _continues(ln: Line, before: list[Line], tile_lines: list[Line]) -> bool:
@@ -4574,6 +4594,68 @@ def _reborn_needed(ev, rk: RoundKills, extra: int) -> bool:
             and for_decision(ev)[0] is None)
 
 
+def _extra(reborn: list[FeedEvent]) -> int:
+    """Quantas kills a mais as cópias dão: o evento inteiro (``FeedEvent.reborn``) ou só as ``copies`` dele."""
+    return sum(fe.count if fe.reborn else fe.copies for fe in reborn)
+
+
+def _beside(fe: FeedEvent, feed: list[Line], owners: dict[int, str]) -> bool:
+    """(0.17.57) A cópia ``fe`` é uma linha de verdade? É, se noutra tela nasce com ela, na fileira de baixo, uma linha com o
+    mesmo jogador na frente como quem matou, ao lado de outra dele ainda viva: são duas kills, mesmo sem nota para o nome.
+    vs SSG 6/3 Labs round 7: "Kason.100T" matou às 7107,0 e às 7109,0, e duas telas mostram as duas linhas; só uma tinha a nota
+    da 2ª, que passava pela 1ª atrasada (``_lagged``). Nas 13 repetidas vistas nos recortes, nenhuma tela mostra as duas.
+    As telas da própria cópia não provam nada: vs WC 7/29 Lair round 8, a do Kason
+    (10143,0) lida "GMZ" em três delas."""
+    who = NAMES.index(fe.who)
+    tiles, born = {ln.tile for ln in fe.lines}, min((ln.birth for ln in fe.lines), default=fe.t)
+
+    def his(ln: Line) -> bool:
+        victim, _, killer, _ = _tile_scores(ln, owners.get(ln.tile))
+        return killer[who] >= LINE_LEAD and killer[who] >= max(killer) and killer[who] > max(victim)
+    for ln in feed:
+        if (ln.tile in tiles or not ln.obs or ln.obs[0].pos != 0 or ln.seen < FILL_SEEN or abs(ln.birth - born) > LINE_GAP_S
+                or not his(ln)):
+            continue
+        if any(o.tile == ln.tile and o.obs and 0 < ln.birth - o.birth <= REBORN_WINDOW_S and _last_seen(o) >= ln.birth
+               and _side_by_side(o, ln) and his(o) for o in feed):
+            return True
+    return False
+
+
+def _count_copies(ev, rk: RoundKills, reborn: list[FeedEvent], before: list[FeedEvent]) -> bool:
+    """(0.17.57) As cópias (``reborn``) voltam a contar no round que só fecha com elas (``_reborn_needed``), como o último
+    recurso: depois de todas as regras que acham uma linha de verdade. Postas antes, elas fechavam as 5 e ninguém procurava a
+    kill que faltava: vs DZ 6/11 Labs round 7, "GMZ.100T -> Shuttle.DZ" contava em 8498,5 e em 8501,0, e
+    "Hotancold.100T -> Solo.DZ" (8501,0, nas 5 telas) ficava de fora.
+
+    ``before``: os eventos do round antes dessas regras. A kill do mesmo jogador que uma delas pôs a até REBORN_S da cópia é a
+    linha da cópia: as duas não contam juntas."""
+    known = {id(ln) for e in before for ln in e.lines}
+    new = [e for e in rk.events if e.kind == "kill" and not any(id(ln) in known for ln in e.lines)
+           and not any(e is x for x in before)]
+    back: list[tuple[FeedEvent, FeedEvent | None]] = []      # (a cópia, o evento que já conta, se ela é só as ``copies`` dele)
+    for fe in reborn:
+        if any(e.who == fe.who and abs(e.t - fe.t) <= REBORN_S for e in new):
+            continue
+        lines = {id(ln) for ln in fe.lines}
+        now = None if fe.reborn else next((e for e in rk.events if e.kind == "kill" and (
+            e is fe or any(id(ln) in lines for ln in e.lines))), None)
+        if fe.reborn or now is not None:
+            back.append((fe, now))
+    if not back or not _reborn_needed(ev, rk, _extra([fe for fe, _ in back])):
+        return False
+    for fe, now in back:
+        if now is None:
+            rk.events.append(replace(fe, reborn=False, copies=0))
+            rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
+        else:
+            # (o evento já contava, sem as cópias)
+            rk.events[next(i for i, e in enumerate(rk.events) if e is now)] = replace(now, count=now.count + fe.copies,
+                                                                                     copies=0)
+            rk.kills[now.who] = rk.kills.get(now.who, 0) + fe.copies
+    return True
+
+
 def _late_events(evs: list[FeedEvent], windows: list[tuple]) -> dict[int, list[FeedEvent]]:
     """Grade: round (``id``) -> os eventos achados de novo logo depois do banner dele (``LATE_S``): fora de
     todas as janelas (``_windows``), nascidos do fim da janela até LATE_S depois do banner, com todas as
@@ -4745,8 +4827,27 @@ FILL_MARGIN = 0.05      # folga do nome de quem matou sobre o 2º nome, na tela 
 FILL_NEAR = 2           # outras telas com uma linha nascida junto (a até LINE_GAP_S): a linha física existe
 
 
+def _doubtful(fe: FeedEvent, feed: list[Line], owners: dict[int, str]) -> bool:
+    """(0.17.57) O nome da kill lida numa tela só é fraco para entrar no lugar de uma cópia? É, sem a nota e a folga da troca
+    de nome (RENAME_MIN, RENAME_MARGIN), ou com outro dos nossos na frente como quem matou (LINE_LEAD) em mais telas da mesma
+    linha física (a mesma fileira, nascida a até LINE_GAP_S, vista FILL_SEEN vezes) do que ele."""
+    if fe.score < RENAME_MIN or round(fe.margin, 6) < RENAME_MARGIN:
+        return True
+    mine = max(fe.lines, key=lambda m: m.seen)
+    ahead: dict[str, set[int]] = {fe.who: {mine.tile}}
+    for m in feed:
+        if (m.tile == mine.tile or not m.obs or not mine.obs or m.obs[0].pos != mine.obs[0].pos or m.seen < FILL_SEEN
+                or abs(m.birth - mine.birth) > LINE_GAP_S):
+            continue
+        k = _tile_scores(m, owners.get(m.tile))[2]
+        if max(k) >= LINE_LEAD:
+            ahead.setdefault(NAMES[int(np.argmax(k))], set()).add(m.tile)
+    return any(len(v) > len(ahead[fe.who]) for v in ahead.values())
+
+
 def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], opener: FeedEvent | None = None,
-                apart: tuple[list[float], list[Line]] | None = None) -> int:
+                apart: tuple[list[float], list[Line]] | None = None, owners: dict[int, str] | None = None,
+                waiting: int = 0) -> int:
     """CONTA-F: no round ganho por eliminação (``_by_elimination``) que, depois da ÚLTIMA-F, ainda tem menos de
     ``ROUND_KILLS`` kills, os 5 adversários morreram e falta kill nossa: as kills lidas numa tela só (``need``,
     ``FeedEvent.needed_only``: abaixo de SINGLE_KILLER e sem o apoio da linha física) completam a conta, das de nota
@@ -4762,6 +4863,11 @@ def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], ope
     kills comuns) não completa: é o adversário matando o adversário (SSG 6/16 pt 2 Border round 11: "Raid.SSG ->
     Dream.SSG", lado -0,05 a 0,12 em 4 telas, contava como a 5ª kill, do GMZ; nas kills completadas certas da mesma
     live o lado fica de 0,75 a 1,13).
+
+    ``waiting``: quantas cópias esperam a conta fechar (``_reborn_needed``). A linha com o nome em dúvida (``_doubtful``,
+    com o dono de cada tela em ``owners``) não tira o lugar delas. vs DZ 6/11 Border round 8: "Kason.100T -> Kiru4KT.DZ"
+    (1984,5), lida "Spiritz" (0,68, folga 0,07) numa tela, com o Kason na frente em três. As 7 de treino que entram no lugar
+    de uma cópia têm de 0,72 a 0,81, e de 0,08 a 0,14 de folga.
 
     No round que só se sabe que acabou cedo (``RoundEvent.early_end``), não: os adversários que faltam podem ter saído do jogo
     vivos, e a linha fraca viraria uma kill que não existiu.
@@ -4797,6 +4903,8 @@ def _fill_kills(ev, rk: RoundKills, need: list[FeedEvent], feed: list[Line], ope
                for e in rk.events):
             continue
         if apart is not None and _same_team(fe, apart):
+            continue
+        if waiting and sum(rk.kills.values()) + waiting >= ROUND_KILLS and _doubtful(fe, feed, owners or {}):
             continue
         rk.events.append(replace(fe, needed_only=False, filled=True))
         rk.kills[fe.who] = rk.kills.get(fe.who, 0) + 1
@@ -6105,7 +6213,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     ganha a kill da linha nova nascida logo depois do banner (R4, ``_fresh_kills``) ou, sem ela, a da
     linha do banner pelo voto contra o fundo de cada tela (ÚLTIMA-F, ``_last_kills``); nenhuma das
     duas é o primeiro duelo. Se ainda faltar kill, a conta do round (CONTA-F, ``_fill_kills``) completa com as
-    kills lidas numa tela só, que também não são o primeiro duelo.
+    kills lidas numa tela só, que também não são o primeiro duelo. Só se nada disso (nem as regras de baixo) fechou as 5
+    a cópia de uma kill já contada volta a contar (``_count_copies``).
 
     ``labeled`` (grade): os eventos da leitura com os nicks aprendidos (``feedalt.extra_events``). Eles só completam o
     round, depois de tudo o mais (``_add_extra``): nada do que esta leitura decidiu sai. ``renames`` (grade,
@@ -6268,15 +6377,12 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.kills[first.who] = rk.kills.get(first.who, 0) + 1
             else:
                 rk.died.add(first.who)
-        if reborn and _reborn_needed(ev, rk, sum(fe.count if fe.reborn else fe.copies for fe in reborn)):
-            # a conta do round ganho só fecha com elas: ficam como antes (REBORN_*)
-            for fe in reborn:
-                if not fe.reborn:
-                    rk.events.remove(fe)    # o evento já contava, sem as cópias
-                extra = fe.count if fe.reborn else fe.copies
-                rk.kills[fe.who] = rk.kills.get(fe.who, 0) + extra
-                rk.events.append(replace(fe, count=fe.count + (0 if fe.reborn else fe.copies), reborn=False, copies=0))
+        # (0.17.57) a cópia que outra tela mostra como linha nova não é cópia: volta antes das regras que procuram a que falta
+        real = [fe for fe in reborn if fe.reborn and _beside(fe, feed, owners)]
+        if real and _count_copies(ev, rk, real, rk.events):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+            reborn = [fe for fe in reborn if not any(fe is x for x in real)]
+        before = list(rk.events)
         edge = [fe for fe in fresh.get(id(ev), []) if fe.t <= ev.t_start + EDGE_S and fe.tiles >= EDGE_TILES]
         if edge and _fresh_kills(rk, edge):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
@@ -6309,7 +6415,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.last_hint = None
         if need and apart_index is None:
             apart_index = _apart_index(feed)
-        if need and _fill_kills(ev, rk, need, feed, opener, apart_index):
+        waiting = _extra(reborn) if reborn and _reborn_needed(ev, rk, _extra(reborn)) else 0
+        if need and _fill_kills(ev, rk, need, feed, opener, apart_index, owners, waiting):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None
@@ -6328,6 +6435,11 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
                 if sum(rk.kills.values()) >= ROUND_KILLS:
                     rk.last_hint = None
+        # (0.17.57) as cópias, só depois de todas as regras que acham a linha de verdade
+        if reborn and _count_copies(ev, rk, reborn, before):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+            if sum(rk.kills.values()) >= ROUND_KILLS:
+                rk.last_hint = None
         # o lado pela cor da kill da CONTA-F e da morte extra (elas só são o 1º duelo com a cor confirmando)
         for i, e in enumerate(rk.events):
             if _by_color(e) and e.side is None:
