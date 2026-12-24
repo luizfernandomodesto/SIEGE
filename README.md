@@ -167,7 +167,7 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    a revelação do round 1 (ou do 7) mostrou os 2 bans do time, um depois do outro, e os ícones mostram
    os mesmos 2 operadores trocados, vale a ordem da revelação (sai GRIM, SNA, ACE), e o relatório avisa:
    "os ícones mostram os mesmos bans da tela de revelação em outra ordem (...), e não se viu a sala
-   ser recriada; vale a ordem da revelação". Fica a ordem dos ícones, como antes, com operador
+   ser recriada neste tempo; vale a ordem da revelação". Fica a ordem dos ícones, como antes, com operador
    diferente nos ícones (não dá para saber se é ícone mal lido ou sala refeita com outro ban), com um
    nome só na revelação (não dá para saber se ele foi o 1º ou o 2º) e sem revelação. Nas lives de
    treino, em todas as fileiras em que a revelação mostrou os 2 bans a ordem dela é a da planilha; os

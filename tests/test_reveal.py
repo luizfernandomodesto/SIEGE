@@ -236,7 +236,7 @@ def test_the_hud_with_the_same_two_bans_swapped_keeps_the_reveal_order():
     result = bans.decide(match, hud, reveals)
     assert result.values[6:] == ["ACE", "THE", "GLA", "MIR", "KAI", "SMO"]
     assert result.notes == ["Nosso ATK: os ícones mostram os mesmos bans da tela de revelação em outra ordem (THE ACE "
-                            "GLA), e não se viu a sala ser recriada; vale a ordem da revelação"]
+                            "GLA), e não se viu a sala ser recriada neste tempo; vale a ordem da revelação"]
     assert result.votes[6:9] == [23, 23, 20]                # as leituras vão junto com o nome
     # poucas leituras do HUD ao contrário também não trocam a ordem da revelação (antes, uma já trocava)
     assert bans.decide(match, hud[:1], reveals).values[6:8] == ["ACE", "THE"]
@@ -269,6 +269,9 @@ def test_the_hud_order_stays_when_the_reveal_does_not_give_the_order_or_the_oper
     parked = [Reveal(t + 10 + 3.0 * k, 2, "THE", ATK, "KAI", DEF) for k in range(9)]    # 24 s na mesma tela
     assert bans.stuck_reveals(first + parked) == {("THE", "KAI")}
     result = bans.decide(match, hud, first + parked)
+    assert result.values[6:] == swapped and result.notes == []
+    # a revelação de antes do fim do mapa anterior (``not_before``) é de outro mapa: não dá a ordem
+    result = bans.decide(match, hud, first + second, not_before=t + 60.0)
     assert result.values[6:] == swapped and result.notes == []
     together = first + _reveals(t + 1, "THE", ATK, "KAI", DEF)             # o 2º entra antes de o 1º sair
     result = bans.decide(match, hud, together)
@@ -591,7 +594,7 @@ def test_the_reveal_order_wins_the_swapped_hud_even_without_a_recreated_room_in_
     assert kafe.name == "Kafe" and bans._new_games(kafe) == [] and bans._early_rooms(kafe, 1) == []
     assert " ".join(kafe.bans.sheet_values()) == "WAM AZA MIR GRIM MON HIB GRIM SNA ACE WAM KAI PUL"
     assert kafe.bans.notes == ["Nosso ATK: os ícones mostram os mesmos bans da tela de revelação em outra ordem (SNA "
-                               "GRIM ACE), e não se viu a sala ser recriada; vale a ordem da revelação"]
+                               "GRIM ACE), e não se viu a sala ser recriada neste tempo; vale a ordem da revelação"]
     observations = [bans.BanObs.from_dict(d) for d in data["bans"]]
     reveals = [Reveal.from_dict(d) for d in data["revelacoes"]]
     round_1 = bans._counted_phases(kafe, reveals, -1e18)[1]

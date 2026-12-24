@@ -869,7 +869,8 @@ REVEAL_BEFORE_BANNER_S = 330.0
 # revelação vale isso (as do HUD valem a diferença de nota, ~0,1-0,3 cada).
 REVEAL_SIDE_WEIGHT = 5.0
 # Fases de 2 bans: desempate pela ordem das revelações (em leituras; uma leitura do
-# HUD a mais numa das vagas já decide a ordem).
+# HUD a mais numa das vagas já decide a ordem, menos quando o HUD mostra os 2 revelados
+# trocados: aí vale a revelação, ver ``decide``).
 REVEAL_ORDER_BONUS = 0.05
 # Somado ao peso de um nome revelado: mais que qualquer quantidade de leituras do HUD.
 REVEAL_FIRST = 1_000_000.0
@@ -1411,7 +1412,7 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
                 if first and [cell_votes[i].hud_top() for i in idx[:2]] == first[::-1]:
                     order = _first_order(last, [(first + [UNKNOWN], False)])
                     why = ("os ícones mostram os mesmos bans da tela de revelação em outra ordem ({}), e não se viu a "
-                           "sala ser recriada; vale a ordem da revelação")
+                           "sala ser recriada neste tempo; vale a ordem da revelação")
             if order != last:
                 notes.append(f"{label}: " + why.format(" ".join(last)))
                 row_bans = [row_bans.pop([b[0] for b in row_bans].index(name)) for name in order]
