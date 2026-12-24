@@ -39,6 +39,7 @@ BINS = 6                            # as chaves virtuais (``Reader.add_bins``): 
 JUMPS = (-1., 0., 1.)               # a busca: a borda da letra pode andar isto
 WORSE, PER_STATE, PER_PLACE, PER_LETTER, TIGHTEN = 500., 3, 30, 6, 100.
 CACHE = 30_000                      # desenhos guardados
+LETTERS = 1500                      # ... e letras já postas num lugar, de cada conjunto de recortes
 
 
 @dataclass(slots=True, eq=False)
@@ -49,6 +50,20 @@ class Shot:
     key: tuple
     noise: float                    # a variância do ruído dele
     n: int                          # de quantos recortes
+
+
+def _moved_ink(font: Font) -> tuple[np.ndarray, int]:
+    """(o quanto a letra andou para o lado, linha, letra e x na rede fina; o tamanho da rede): as letras do atlas nos lugares de onde
+    o borrão as soma."""
+    ink = np.pad(font.ink, ((0, 0), (12, 12), (0, 0)))
+    net = np.arange(0, font.glyph_w + 16, HALF) - 8.
+    out = np.zeros((2 * KX + 1, ink.shape[1], font.n, len(net)))
+    for b, dx in enumerate(range(-KX, KX + 1)):
+        x = np.clip(net - dx * KSTEP, 0, font.glyph_w - 1.001)
+        i = x.astype(int)
+        inside = (net - dx * KSTEP >= 0) & (net - dx * KSTEP <= font.glyph_w - 1.001)
+        out[b] = ((ink[:, :, i] * (1 - (x - i)) + ink[:, :, i + 1] * (x - i)) * inside).transpose(1, 0, 2)
+    return out, len(net)
 
 
 def writing_prices(chars: list[str]) -> np.ndarray:
@@ -110,20 +125,39 @@ class Batch:
         self.which = np.array([ids.index(id(reader.strips[o.key])) for o in shots])
         self.noise = np.array([o.noise for o in shots], np.float32)
         self.offset = self.rows[:, 0].sum(1) * np.log(FREE_VAR / self.noise)
+        self.y_rows = (self.y * self.rows).astype(float)
+        self.tall = self.rows.sum(2).astype(float)
+        self.y1, self.y2 = self.y_rows.sum(2), (self.y_rows ** 2).sum(2)
         self.costs: dict = {}
+        self._letters: dict = {}
 
     def draw(self, reader: "Reader", text: str) -> np.ndarray:
         ii, places = reader.place(text)
         out = np.zeros(self.y.shape, np.float32)
-        for a, at in zip(ii, places):
+        for a, at in zip(ii.tolist(), places.tolist()):
+            first, ink = self._letter(reader, a, at)
+            out[:, first:first + ink.shape[1]] += ink
+        return out + self.base
+
+    def _letter(self, reader: "Reader", a: int, at: float) -> tuple[int, np.ndarray]:
+        """(a primeira coluna, a tinta em cada recorte) da letra no lugar ``at``. As grafias comparadas mudam uma letra por vez: a
+        maioria das letras já foi desenhada no mesmo lugar."""
+        key = a, round(at, 6)
+        found = self._letters.get(key)
+        if found is None:
+            if len(self._letters) > LETTERS:
+                self._letters.clear()
             u = (self.x - at + reader.font.ink_x + 8.) / HALF
             o, c = np.nonzero((u >= 0) & (u < self.wide - 1))
+            first = int(c.min()) if len(c) else 0
+            ink = np.zeros((len(u), int(c.max()) + 1 - first if len(c) else 0, ROWS), np.float32)
             v = u[o, c]
             k = v.astype(int)
             part = (v - k)[:, None].astype(np.float32)
             q = self.which[o]
-            out[o, c] += self.strips[q, a, k] * (1 - part) + self.strips[q, a, k + 1] * part
-        return out + self.base
+            ink[o, c - first] = self.strips[q, a, k] * (1 - part) + self.strips[q, a, k + 1] * part
+            found = self._letters[key] = first, ink
+        return found
 
     def cost(self, reader: "Reader", text: str) -> float:
         key = text, reader.slack.get(text), reader.shift.get(text, 0.)
@@ -132,23 +166,22 @@ class Batch:
         return self.costs[key]
 
     def _cost(self, reader: "Reader", text: str) -> float:
-        m = self.draw(reader, text)
+        m = (self.draw(reader, text) * self.rows).astype(float)
         inside = self.ok & (self.x >= reader.left(text) - MARGIN)
-        w = inside[:, :, None] * self.rows
-        n = w.sum((1, 2))
-        mean = (m * w).sum((1, 2)) / n
-        flat = (m - mean[:, None, None]) * w
-        a = np.clip((self.y * flat).sum((1, 2)) / ((flat * flat).sum((1, 2)) + 1e-9), *CONTRAST)
-        b = (self.y * w).sum((1, 2)) / n - a * mean
-        y = (self.y - b[:, None, None]) / a[:, None, None]
-        miss = ((y - m) ** 2 * self.rows).sum(2)
+        # (tudo pelas somas de cada coluna: do desenho m, da imagem y e dos produtos deles)
+        m1, m2, my = m.sum(2), np.einsum("ncr,ncr->nc", m, m), np.einsum("ncr,ncr->nc", m, self.y_rows)
+        n = (inside * self.tall).sum(1)
+        mean, light = (m1 * inside).sum(1) / n, (self.y1 * inside).sum(1)
+        a = np.clip(((my * inside).sum(1) - mean * light) / ((m2 * inside).sum(1) - n * mean * mean + 1e-9), *CONTRAST)[:, None]
+        b = light[:, None] / n[:, None] - a * mean[:, None]
+        light1 = (self.y1 - b * self.tall) / a                                    # (a soma da imagem já no contraste do desenho)
+        light2 = (self.y2 - 2 * b * self.y1 + b * b * self.tall) / (a * a)        # ... e a dos quadrados
+        miss = (light2 - 2 * (my - b * m1) / a + m2) / self.noise[:, None]
+        free = (light2 - 2 * FREE * light1 + FREE * FREE * self.tall) / FREE_VAR + self.offset[:, None]
         outside = self.ok & ~inside
-        out = (miss * inside).sum(1) / self.noise
-        text_ = miss / self.noise[:, None]
-        free = ((y - FREE) ** 2 * self.rows).sum(2) / FREE_VAR + self.offset[:, None]
         # (à esquerda do nome: o desenho segue até onde compensa, e daí para a frente é fundo)
-        return float((out + (free * outside).sum(1)
-                      + np.minimum(0, np.cumsum(((text_ - free) * outside)[:, ::-1], 1).min(1))).sum())
+        return float(((miss * inside).sum(1) + (free * outside).sum(1)
+                      + np.minimum(0, np.cumsum(((miss - free) * outside)[:, ::-1], 1).min(1))).sum())
 
     def distance(self, reader: "Reader", a: str, b: str) -> float:
         """Quanto o custo devia mudar entre duas grafias, se uma delas é a certa."""
@@ -175,6 +208,7 @@ class Reader:
         self.x0 = -REACH - 8.
         self.places = int((12 - self.x0) / HALF) + 1
         self.net = self.x0 + HALF * np.arange(self.places)
+        self._ink = None                                # (``_moved_ink``)
 
     def _add_window(self, key, ruler) -> None:
         right, qx, top, qy = ruler
@@ -327,26 +361,20 @@ class Reader:
     def _blurred_letters(self, key, kernels: np.ndarray) -> np.ndarray:
         """(letra, linha, x): cada letra já borrada, com x na rede fina; a tinta começa em ``ink_x``."""
         font, (_, _, top, qy) = self.font, self.ruler[key]
-        ink = np.pad(font.ink, ((0, 0), (12, 12), (0, 0)))
-        net = np.arange(0, font.glyph_w + 16, HALF) - 8.
-        out = np.zeros((font.n, ROWS, len(net)), np.float32)
-        moved = {}
-        for dx in range(-KX, KX + 1):
-            x = np.clip(net - dx * KSTEP, 0, font.glyph_w - 1.001)
-            i = x.astype(int)
-            part = x - i
-            inside = (net - dx * KSTEP >= 0) & (net - dx * KSTEP <= font.glyph_w - 1.001)
-            moved[dx] = (ink[:, :, i] * (1 - part) + ink[:, :, i + 1] * part) * inside
+        if self._ink is None:
+            self._ink = _moved_ink(font)
+        ink, wide = self._ink
+        tall = ink.shape[1]
+        weights = np.zeros((ROWS, 2 * KX + 1, tall))
         for r in range(ROWS):
-            if not kernels[r].any():
-                continue
             for a, dy in enumerate(range(-KY, KY + 1)):
-                y = np.clip((r - top) * qy + 4 - dy * KSTEP + 12, 0, ink.shape[1] - 1.001)
+                y = np.clip((r - top) * qy + 4 - dy * KSTEP + 12, 0, tall - 1.001)
                 i = int(y)
-                part = y - i
-                for b, dx in enumerate(range(-KX, KX + 1)):
-                    out[:, r] += kernels[r, a * (2 * KX + 1) + b] * (moved[dx][:, i] * (1 - part) + moved[dx][:, i + 1] * part)
-        return out
+                across = kernels[r, a * (2 * KX + 1):(a + 1) * (2 * KX + 1)]
+                weights[r, :, i] += across * (1 - (y - i))
+                weights[r, :, i + 1] += across * (y - i)
+        out = weights.reshape(ROWS, -1) @ ink.reshape(ink.shape[0] * tall, -1)
+        return out.reshape(ROWS, font.n, wide).transpose(1, 0, 2).astype(np.float32)
 
     # -------------------------------------------------------------------------------------------- o desenho e o custo
 
@@ -527,16 +555,17 @@ class Reader:
         gain, both, text, rest = tables
         f, n, last = self.font, self.font.n, self.places - 1
         letters = np.arange(n)
-        score = np.full((self.places, n, PER_STATE), -1e18)
+        score = [[[-1e18] * PER_STATE for _ in range(n)] for _ in range(self.places)]
         back = {}
 
         def snap(x):
             return np.clip(np.round((x - self.x0) / HALF).astype(int), -1, last)
 
         def put(at: int, c: int, v: float, came) -> None:
-            r = score[at, c]
-            k = int(r.argmin())
-            if v > r[k]:
+            r = score[at][c]
+            low = min(r)
+            if v > low:
+                k = r.index(low)
                 r[k] = v
                 back[(at, c, k)] = came
 
@@ -545,15 +574,15 @@ class Reader:
             at = snap(ends + d)
             v = gain[letters, at] - LETTER_PRICE - END_SPRING * d * d
             for c in range(n):
-                put(int(at[c]), c, v[c], (None, d))
+                put(int(at[c]), c, float(v[c]), (None, d))
         steps = -f.left_gap[:, None] - f.right_gap[None] - f.width_of[None]
         prices, springs = GAP_SPRING * np.array(JUMPS) ** 2, f.spring.T
         done, bound = [], -1e18
         for at in range(last, -1, -1):
-            best = score[at].max()
+            flat = np.array(score[at]).ravel()
+            best = flat.max()
             if best < -1e17:
                 continue
-            flat = score[at].ravel()
             o = np.argpartition(-flat, PER_PLACE)[:PER_PLACE]
             o = o[flat[o] > best - WORSE]
             done += [(flat[j] - rest[at], at, j // PER_STATE, j % PER_STATE) for j in o]
@@ -572,11 +601,12 @@ class Reader:
             keep = np.argpartition(-total, min(PER_LETTER, len(total) - 1), 0)[:PER_LETTER]
             values = np.take_along_axis(total, keep, 0)
             keep[values < values.max(0) - WORSE] = -1
-            for a in range(n):
-                for i in keep[:, a]:
-                    if i >= 0 and total[i, a] > -1e8:
-                        j = i % len(o)
-                        put(int(to[i, a]), a, total[i, a], ((at, int(c[j]), int(k[j])), JUMPS[i // len(o)]))
+            place = np.take_along_axis(to, keep, 0).T.tolist()
+            came = [((at, int(x), int(y)), d) for d in JUMPS for x, y in zip(c, k)]
+            for a, (picks, tops) in enumerate(zip(keep.T.tolist(), values.T.tolist())):
+                for m, i in enumerate(picks):
+                    if i >= 0 and tops[m] > -1e8:
+                        put(place[a][m], a, tops[m], came[i])
         done.sort(key=lambda z: -z[0])
         out, seen = [], set()
         for v, at, c, k in done[:top * 8] if longest < 99 else done[:top]:
