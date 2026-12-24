@@ -559,6 +559,19 @@ def test_the_tile_alone_one_second_before_all_the_others():
     assert M._agreed([(16.0, 1164.0, True), (15.0, 1165.0, True), (13.5, 1166.5, True)])[1] == 1164.0
 
 
+def test_the_link_without_a_clock_is_of_the_time_most_tiles_agree_on():
+    """Sem o relógio lido, o link abre na hora em que as telas concordam, e não na de uma tela só enganada."""
+    def video_time(rows):
+        rk = _rk([_event("kill", "GMZ", rows)])
+        assert _decided(rk, spans=[]) == ["GMZ kill ?"]
+        return rk.moments[0].t
+
+    assert video_time({2: [(1286.5, 0, 11)], 1: [(1290.0, 0, 11)], 4: [(1290.5, 0, 10)], 5: [(1290.5, 0, 10)]}) == 1290.0
+    # as telas que concordam: a que a viu antes; sem maioria também, para o link nunca abrir depois do duelo
+    assert video_time({1: [(1290.0, 0, 11)], 4: [(1290.5, 0, 10)]}) == 1290.0
+    assert video_time({1: [(1286.5, 0, 11)], 4: [(1290.5, 0, 10)]}) == 1286.5
+
+
 def test_the_kill_in_the_same_frame_as_the_plant():
     """CAG 6/28 Lair round 5 (conferido no vídeo): a kill do Atom entrou 0,25 s antes do vermelho, com o relógio parado em 0:44;
     saía "0:43", uma hora que nunca apareceu, e depois do plant. Um quadro depois do plant já é "plant +0:00"."""

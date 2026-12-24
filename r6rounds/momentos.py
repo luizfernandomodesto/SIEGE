@@ -391,6 +391,15 @@ def _agreed(found: list[tuple[float, float, bool]]) -> tuple[float, float] | Non
     return left + entered_before(most), t
 
 
+def _seen_at(hits: list[tuple[int, float, bool]], default: float | None) -> float | None:
+    """A hora do vídeo da linha, para o link, quando não se sabe o que o relógio marcava: a em que as telas concordam e, sem
+    maioria, a da que a viu antes. Uma tela só enganada (a linha achada de novo no lugar de outra) não puxa o link (M80
+    8/27 Bank round 8: a 2ª kill do GMZ abria 3,5 s antes, na hora da 1ª). Medido em 4.058 linhas de 18 vídeos de treino que têm
+    o relógio lido (24/12): fora de 1 s da hora com o relógio ficavam 17, ficam 10, e nenhuma piora."""
+    got = _agreed([(-t, t, ok) for _, t, ok in hits])
+    return got[1] if got is not None else min((t for _, t, _ in hits), default=default)
+
+
 def entered_before(tiles: int) -> float:
     """Quanto antes do quadro em que foi vista a linha entrou, em média: a passada do feed lê um quadro a cada meio segundo; com
     várias telas (cada uma num ponto do meio segundo), a que a viu antes estava mais perto da hora certa."""
@@ -456,7 +465,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Mo
             mine += [e for e in rk.order_only if e.kind == "kill" and e.who == w][:1]
         for e in mine:
             for k, hits in enumerate(_hits(e, clocks, over)):
-                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None), e,
+                put(w, KILL, timed(hits), _seen_at(hits, e.t if e.tiles else None), e,
                     _named(names and names.kill, e, k))
         if w not in rk.died:
             continue
