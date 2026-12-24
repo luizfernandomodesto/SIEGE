@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from functools import lru_cache
 from pathlib import Path
 
@@ -66,6 +67,7 @@ JITTER_S = 0.35                         # a leitura cai na reta com até isso de
                                         # chega mais cedo e a mais tarde, 0,7 s
 RECENT = 12                             # leituras que dizem onde a reta está agora
 MIN_READS = 3                           # leituras que concordam para um trecho valer
+WAITING = 12                            # quadros de cada tela que esperam o placar ter lugar certo (``from_box``)
 JOIN_S = 60.0                           # dois pedaços da mesma reta com mais que isso sem leitura entre eles não se juntam
 GEO_FAR = 2.0                           # px: o placar achado longe de onde o relógio já foi lido nesta tela
 
@@ -426,6 +428,9 @@ def from_box(box, tell=None) -> list[list]:
     from .caixapreta import _span
 
     icons, clock = IconWatcher(), ClockWatcher()
+    # tela -> os quadros dela de antes de o placar ter lugar certo (``icones.GEO_MIN``): lidos assim que ele tem. Com um quadro a cada
+    # poucos segundos, eles são o começo do vídeo inteiro: a live que já começa no meio do round 1 ficava sem a hora das kills dele
+    waiting: dict[int, deque] = {}
     kept = box.index["regiao"]
     frames, total = box.frames("feed"), len(box.videos.get("feed", {}).get("t", ()))
     try:
@@ -442,8 +447,15 @@ def from_box(box, tell=None) -> list[list]:
                 tile = np.zeros((h, w, 3), np.uint8)
                 tile[y0:y1, x0:x1] = part[:h - y0, :w - x0]
                 bar = icons.look(t, tile, index)
-                if bar is not None:
-                    clock.look(t, tile, bar[1], index, now=True)
+                before = waiting.setdefault(index, deque(maxlen=WAITING))
+                if before and before[-1][1].shape != tile.shape:
+                    before.clear()                   # (a tela mudou de tamanho: o lugar do placar é outro)
+                if bar is None:
+                    before.append((t, tile))
+                    continue
+                while before:
+                    clock.look(*before.popleft(), bar[1], index, now=True)
+                clock.look(t, tile, bar[1], index, now=True)
     finally:
         frames.close()                               # (parada no meio: o ffmpeg e a pasta temporária dele saem já)
     return clock.to_list()

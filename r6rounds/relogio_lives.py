@@ -36,7 +36,7 @@ SPANS_FILE = "relogio.json"
 READER = 1                    # muda quando a leitura do relógio muda: o relogio.json de antes não vale mais
 # Muda quando a conta das kills ou da hora delas muda (``momentos``, ``killfeed``): as lives em que o botão já passou refazem as
 # kills no próximo envio, uns 10 s cada. Não é a versão do programa: seria toda pasta de novo a cada atualização.
-COUNT = 1
+COUNT = 2
 NAMED = (momentos.KILL, momentos.DEATH)     # os momentos que têm um adversário
 BOX_SHARE = 0.7               # quanto do tempo de uma live é a leitura da caixa-preta (o resto refaz as kills)
 

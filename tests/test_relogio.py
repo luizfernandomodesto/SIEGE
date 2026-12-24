@@ -185,6 +185,33 @@ def test_a_tile_whose_reads_break_does_not_stop_the_readings(monkeypatch):
     assert R.summary(search.clock).endswith("a tela 2 ficou sem relógio (RuntimeError: quebrou)")
 
 
+def test_the_first_frames_of_the_box_wait_for_the_place_of_the_scoreboard(monkeypatch):
+    """M80 6/21 Kafe round 1: o vídeo começa no meio do round, e a caixa-preta tem 6 quadros dele. O lugar do placar só fica certo no
+    5º (``icones.GEO_MIN``): os de antes ficavam sem ler, e as 5 kills e mortes do round, sem hora."""
+    monkeypatch.setattr(R, "notes", lambda tile, geo, heights=R.STRETCH: (int(tile[5, 5, 0]), 1.0))
+    monkeypatch.setattr(R, "value", lambda got: got[0] or None)
+    looks = []
+
+    class Icons:
+        def look(self, t, tile, index):
+            looks.append(t)
+            return (None, (1.0, 2.0, 3.0, 4.0)) if len(looks) >= 5 else None
+    monkeypatch.setattr(R, "IconWatcher", Icons)
+
+    class Box:
+        index = {"regiao": (0.0, 1.0, 0.0, 1.0)}
+        videos = {"feed": {"t": [23.0, 27.0, 43.0, 47.0, 48.0, 49.5]}}
+
+        def frames(self, name):
+            for i, t in enumerate(self.videos[name]["t"]):
+                yield i, t, np.full((40, 60, 3), 0 if t == 27.0 else shown(110.5, t), np.uint8)    # (27 s: a tela preta)
+
+        def tiles(self, i):
+            return [[3, 0, 0, 60, 40, 0, 0, 60, 40], [-6, 0, 0, 60, 40, 0, 0, 60, 40]]
+    (span,) = R.from_box(Box())
+    assert span[:4] == [3, 23.0, 49.5, 5] and span[R.END] == pytest.approx(110.5, abs=0.5)
+
+
 def test_the_readings_keep_the_clock():
     """``kills.relogio``: os trechos, e a lista vazia quando nada foi lido (a chave diz que o leitor rodou)."""
     search = KF.KillFeedSearch("x.mp4", max_height=1080, make_tracker=None)
