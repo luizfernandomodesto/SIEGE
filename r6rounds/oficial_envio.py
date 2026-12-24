@@ -198,6 +198,11 @@ class _ClockBatch:
         return [(w, w.rows, (), False) for _, w in self.new] + [(x.want, x.after, x.before, x.asked) for x in self.swaps]
 
     @property
+    def names(self) -> set[tuple[int, int]]:
+        """Os rounds que só ganham nomes: a pergunta deles continua."""
+        return {x.want.key for x in self.swaps if x.names}
+
+    @property
     def blocks(self) -> list[tuple[int, list[list]]]:
         """As linhas novas como o ``write_clock`` as quer: (a linha de cima, as linhas), um bloco para cada lugar."""
         out: dict[int, list[list]] = {}
@@ -957,10 +962,11 @@ class Sending:
     def _settle_clock(self, plan: oficial_relogio.Plan) -> bool:
         """Das gravações de que não veio resposta, os rounds que a aba agora tem certos foram gravados por aqui."""
         done, lost = False, self._clock_doubtful
+        waiting = {x.want.key for x in plan.swaps if x.names}
         self._clock_doubtful = []                              # (o que não está lá vai de novo, com o plano de agora)
         for batch in lost:
             here = _ClockBatch([x for x in batch.new if x[1].key in plan.same],
-                               [x for x in batch.swaps if x.want.key in plan.same])
+                               [x for x in batch.swaps if x.want.key in plan.same or x.names and x.want.key not in waiting])
             if here.rounds:
                 self._clock_written(here)
                 done = True
@@ -977,6 +983,7 @@ class Sending:
             swapped = (want.start, want.round) in self._clock_follow and new.seen == old.seen
             if (new.sheet, new.program) == (old.sheet, old.program) or swapped:
                 plan.clashes.remove((i, new))
+                plan.swaps = [x for x in plan.swaps if x.want is not want]                # (os nomes vão junto)
                 plan.swaps.append(Swap(want, new.before, list(new.after), True))
             else:
                 self.changed.append((i, new))
@@ -1016,6 +1023,8 @@ class Sending:
             else:
                 s.clock_new += max(put, 0)
                 s.clock_unknown += max(unknown, 0)
+            if want.key in batch.names:                          # (o resto do round é dele: não vai atrás de uma troca)
+                continue
             self._clock_mine[want.key] = rows
             self._clock_todo = [t for t in self._clock_todo if (t[0], t[1].round) != want.key]
         self._save_clock(batch, "")

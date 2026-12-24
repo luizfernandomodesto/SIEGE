@@ -778,13 +778,10 @@ def unsure(name: str, spelled: Spelled) -> list[Doubt]:
 
 
 def with_doubts(text: str, doubts: list[Doubt]) -> str:
-    """O nome como sai: "?" no lugar de cada letra em dúvida ("Sha?iko.G2"). Dúvidas demais são um nome mal lido."""
+    """O nome como sai: com letra em dúvida, a melhor leitura dela ("Shaliko.G2" pelo Shaiiko.G2). O jogador é o mesmo em toda a
+    partida, e é isso que conta (analista, 24/12); o "?" é só de quem não se sabe quem é. Dúvidas demais são um nome mal lido."""
     marks = [any(d.at <= i < d.at + d.size for d in doubts) for i in range(len(text))]
-    if sum(marks) > MOST_DOUBTS:
-        return UNKNOWN
-    out = "".join("" if m and i and marks[i - 1] and any(d.at < i < d.at + d.size for d in doubts) else UNKNOWN if m else c
-                  for i, (c, m) in enumerate(zip(text, marks)))
-    return out
+    return UNKNOWN if sum(marks) > MOST_DOUBTS else text
 
 
 def with_list(reader: Reader, names: list[str], found: dict[str, Name], others: list[str]) -> dict[str, str]:

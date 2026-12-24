@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -202,6 +203,44 @@ def test_the_feed_lines_keep_what_was_read():
     assert got and [p.enemy for ln in got for p in ln.reads if p.killer == "GMZ"] == ["fashn.m8o", "ashn.m8o"]
     assert any(p.victim == "Atom" and p.other.startswith("savage") for ln in got for p in ln.reads)
     assert KF.Line(0, 1.0, 1, []) == KF.Line(0, 1.0, 1, [], reads=got[0].reads)      # (não entra na comparação)
+
+
+# ------------------------------------------------------------------ um nome só por jogador na partida
+
+FIVE = ("DDMan.CAG", "Nina.SCARZ", "REC.SCARZ", "ShuReap.CAG", "chibisiuuu")
+
+
+@pytest.mark.parametrize("there, pairs, expected", [
+    # a letra trocada: vale o que está escrito mais vezes; no empate, o do programa
+    ({"DOMan": 7}, {("DOMan", "DDMan.CAG"): 5}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
+    ({"DOMan": 2, "DDMan.CAG": 5}, {}, {"DOMan": "DDMan.CAG", "DDMan.CAG": "DDMan.CAG"}),
+    ({"DOMan": 2, "DDMan": 2}, {}, {"DOMan": "DDMan.CAG", "DDMan": "DDMan.CAG", "DDMan.CAG": "DDMan.CAG"}),
+    ({"DDMan": 3}, {("DDMan", "DDMan.CAG"): 3}, {"DDMan": "DDMan.CAG", "DDMan.CAG": "DDMan.CAG"}),
+    # muito diferente: só com vários lances em que os dois são o mesmo
+    ({"chibislin": 4}, {("chibislin", "chibisiuuu"): 4}, {"chibislin": "chibislin", "chibisiuuu": "chibislin"}),
+    # ... ou por ser o que sobra: o time só tem 5
+    ({"chibislin": 4}, {}, {"chibislin": "chibislin", "chibisiuuu": "chibislin"}),
+    ({"chibislin": 4}, {("chibislin", "Nina.SCARZ"): 1}, {"chibislin": "chibislin"}),
+    ({"Canadian.SR": 4}, {("Canadian.SR", "Nina.SCARZ"): 4}, {"Canadian.SR": "Canadian.SR"}),
+    # os dois jeitos de lá, de um jogador que o programa de agora não lê
+    ({"Spoit.BD": 4, "Spolt": 1}, {}, {"Spoit.BD": "Spoit.BD", "Spolt": "Spoit.BD"}),
+    # os lances dizem que é outro jogador
+    ({"RINA": 4}, {("RINA", "REC.SCARZ"): 4}, {"RINA": "RINA"}),
+    ({"RED": 1}, {("RED", "REC.SCARZ"): 1}, {"RED": "RED.SCARZ", "REC.SCARZ": "RED.SCARZ"}),
+    ({"TK": 3, "?": 2, "": 1}, {}, {}),
+])
+def test_one_player_has_one_name(there, pairs, expected):
+    assert OP.one_name(Counter(there), FIVE, Counter(pairs)) == expected
+
+
+def test_two_players_with_names_alike_are_never_one():
+    five = ("JJ.5F", "NJ.5F", "FO.5F", "Eddy.C9", "Ewzy.C9")
+    there = Counter({"JJ.5F": 5, "NJ": 3, "Eddy": 9, "Ewzy.C9": 2})
+    assert OP.one_name(there, five, Counter({("JJ.5F", "NJ.5F"): 5})) == {
+        "JJ.5F": "JJ.5F", "NJ": "NJ.5F", "NJ.5F": "NJ.5F", "Eddy": "Eddy.C9", "Eddy.C9": "Eddy.C9", "Ewzy.C9": "Ewzy.C9"}
+    assert OP.one_name(there, five[1:], Counter({("JJ.5F", "NJ.5F"): 1}))["JJ.5F"] == "JJ.5F"
+    # nome curto parecido com outro não é ele, se os dois cabem no time
+    assert OP.one_name(Counter({"RED": 1}), FIVE[1:], Counter({("RED", "REC.SCARZ"): 1})) == {"RED": "RED"}
 
 
 # ------------------------------------------------------------------ a planilha do programa

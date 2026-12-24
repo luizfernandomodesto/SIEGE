@@ -379,20 +379,26 @@ def with_picks(rows: list, folder: Path) -> list:
 
 def named(rows: list, folder: Path, data: dict | None = None, tell=None) -> list:
     """O nome do adversário nas kills e mortes de uma live rodada antes de o programa o ler (ou de o escrever com a sigla): só o
-    nome muda; hora, link e kills ficam como estão, e o nome que ele corrigiu também. ``tell(de 0 a 1)``: o andamento, que pode
-    levantar ``Stopped``."""
+    nome muda; hora, link e kills ficam como estão, e o nome que ele corrigiu também. Cada adversário sai com um nome só na live
+    inteira (``oponente.one_name``). ``tell(de 0 a 1)``: o andamento, que pode levantar ``Stopped``."""
     if not any(m.kind in NAMED and _unfinished(m.opponent) for row in rows for m in row.moments):
         return rows
     try:
         found, spelled = _names(rows, folder, data, tell)
         if not found:
             return rows
-        out = []
+        out, now = [], Counter()
         for group, was in zip(_matches(rows), found, strict=True):
             rounds = {(no, wl): [Moment(who, kind, "", None, link, name) for who, kind, link, name in moments]
                       for no, wl, moments in was}
-            out += [row._replace(moments=_with_names(row.moments, rounds.get((row.round, row.result), ()), spelled)) for row in group]
-        return out
+            now.update(m.opponent for moments in rounds.values() for m in moments)
+            out += [(row, rounds.get((row.round, row.result), ())) for row in group]
+        joined = [_with_names(row.moments, new, spelled) for row, new in out]
+        pairs = Counter(pair for (row, new), moments in zip(out, joined) for pair in _same_plays(moments, new))
+        there = Counter(m.opponent for moments in joined for m in moments if m.kind in NAMED)
+        names = oponente.one_name(there, now, pairs)
+        return [row._replace(moments=tuple(m._replace(opponent=names.get(m.opponent, m.opponent)) if m.kind in NAMED else m
+                                           for m in moments)) for (row, _), moments in zip(out, joined)]
     except Stopped:
         raise
     except Exception:  # noqa: BLE001 - é só mais um campo: sem ele o resto vai como estava
@@ -449,25 +455,35 @@ def _names_of_today(data: dict) -> bool:
 def _with_names(was: tuple, new, spelled=()) -> tuple:
     """Os momentos ``was`` de um round com o nome que a conta de agora (``new``) dá: o que falta, o mesmo jogador escrito mais
     completo (``oponente.better``), ou o que o OCR do TAB escreveu com a letra errada (``spelled``: o que ele leu -> o que sai). A
-    kill é a mesma se o jogador, o evento e o link (o segundo do vídeo) são os mesmos, e tantas vezes numa conta como na outra; senão,
-    fica como está."""
-    def key(m):
-        return m.who, m.kind, m.link
-
+    kill é a mesma (``_plays``) ou fica como está."""
     def join(old: str, name: str) -> str:
         if old in ("", oponente.DOUBT):
             return name or old
-        if old in spelled and name == oponente.whole(spelled[old]):
-            return name
+        if old in spelled:
+            return oponente.whole(spelled[old])
         return oponente.better(old, name) if name not in ("", oponente.DOUBT) and oponente.same_nick(old, name) else old
+
+    return tuple(m._replace(opponent=join(m.opponent, name or "")) if m.kind in NAMED and (name is not None or m.opponent in spelled) else m
+                 for m, name in _plays(was, new))
+
+
+def _plays(was: tuple, new) -> list[tuple]:
+    """[(o momento de ``was``, o nome que a conta de agora dá a ele; None se não se sabe qual é)]. A kill é a mesma se o jogador, o
+    evento e o link (o segundo do vídeo) são os mesmos, e tantas vezes numa conta como na outra."""
+    def key(m):
+        return m.who, m.kind, m.link
 
     found: dict = {}
     for m in new:
         found.setdefault(key(m), []).append(m.opponent)
     count = Counter(key(m) for m in was)
     take = {k: iter(names) for k, names in found.items() if len(names) == count[k]}
-    return tuple(m._replace(opponent=join(m.opponent, next(take[key(m)]))) if m.kind in NAMED and key(m) in take else m
-                 for m in was)
+    return [(m, next(take[key(m)]) if key(m) in take else None) for m in was]
+
+
+def _same_plays(was: tuple, new) -> list[tuple[str, str]]:
+    """[(o nome que ficou, o da conta de agora)] dos lances em que os dois são um nome."""
+    return [(m.opponent, name) for m, name in _plays(was, new) if m.kind in NAMED and name and oponente.known(name) and oponente.known(m.opponent)]
 
 
 def can_read(folder: Path) -> bool:

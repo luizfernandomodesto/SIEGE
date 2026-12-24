@@ -8,7 +8,7 @@ Na grade, junta o que o próprio vídeo mostra, e só ele (nenhum nome vem de fo
 3. o TAB (``tabnomes``) é a segunda prova de quem é o nome, e escolhe entre duas letras que o kill feed não separa (menos i, l
    e I, que nele também são o mesmo desenho). No mapa em que ele foi visto, o nome que não está lá não sai.
 
-A letra que nada disso decide sai "?" no lugar dela ("Sha?iko.G2").
+A letra que nada disso decide sai como foi mais bem lida: o jogador tem o mesmo nome na live inteira, e é isso que conta.
 
 O resultado vai para as leituras (``kills[oponente.KEY]``) com as linhas do feed de cada lance: a refação põe os mesmos nomes sem
 ler nada de novo. Um erro aqui deixa os nomes em "?" e o resto da live como está.

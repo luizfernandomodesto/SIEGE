@@ -40,6 +40,7 @@ TAB_AFTER_S = 45.0         # o TAB aberto até tanto tempo depois do último rou
 TEAM = 5
 SUB_SHARE = 1 / 3          # um 6º nick visto ao menos isto do 5º: não se sabe qual é o quinto
 NAME_MAX = 40
+SAME_SHARE, SAME_PLAYS = .8, 3   # dois jeitos de escrever são o mesmo jogador: em tantos dos lances dele, e em quantos se mudam muito
 _TAG = re.compile(r"\s*\.\s*[A-Za-z0-9?]{1,6}$")
 _OURS = tuple(feedocr._key(feedocr.canon(n)) for n in NAMES)
 
@@ -80,6 +81,86 @@ def better(was: str, now: str) -> str:
     if DOUBT in now and DOUBT not in was:
         return was
     return now if DOUBT in was and DOUBT not in now or shown(was) == whole(was) and shown(now) != whole(now) else was
+
+
+def known(name: str) -> bool:
+    """É o nome de um adversário (e não vazio, "?" ou "TK")?"""
+    return name not in ("", DOUBT, TK)
+
+
+def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
+    """{cada jeito de escrever um jogador: o que fica}: numa partida ele tem um nome só, mesmo que com uma letra errada (pedido do
+    analista, 24/12: "não quero que tenha DOMan e DDMan na mesma partida").
+
+    ``there``: os nomes que já estão escritos, e quantas vezes; ``now``: os que o programa dá, um por jogador; ``pairs``: {(o de lá,
+    o do programa): em quantos lances os dois são o mesmo}. Fica o mais escrito (no empate, o do programa), com a sigla ou a letra
+    que o outro tem a mais (``better``). O nome que não se parece com nenhum fica como está."""
+    players = [n for n in dict.fromkeys(now) if known(n)]
+    forms: dict[str, list[str]] = {n: [] for n in players}
+    alone = []                                            # os de lá que o programa não tem
+    for name in sorted((n for n in there if known(n)), key=lambda n: (-there[n], n)):
+        same = [n for n in forms if same_nick(name, n)]
+        if len(same) > 1:
+            continue
+        found = same[0] if same else _respelled(name, list(forms), pairs)
+        if found is None:
+            alone.append(name)
+        forms.setdefault(found or name, []).append(name)
+    while len(forms) > TEAM:                              # (o time só tem 5: dois destes são o mesmo)
+        free = [n for n in players if n in forms and not forms[n]]
+        far = sorted((_distance(a, b)[0], a, b) for a in alone for b in free
+                     if _half_alike(a, b) and not any(pairs[a, n] for n in players if n != b))
+        if not far or len(far) > 1 and far[0][0] == far[1][0]:
+            break
+        _, name, found = far[0]
+        forms[found] = forms.pop(name)
+        alone.remove(name)
+    out = {}
+    for name, others in forms.items():
+        most = Counter()
+        for other in others:
+            most[None if same_nick(other, name) else other] += there[other]
+        if not most:
+            continue
+        final = max(most, key=lambda x: (most[x], x is None))
+        if final is None:
+            final = next(x for x in others if same_nick(x, name))
+            for other in (*(x for x in others if same_nick(x, name)), name):
+                final = better(final, other)
+        if shown(final) == whole(final):                  # (a sigla é a mesma, em qualquer grafia)
+            tags = Counter({whole(x)[len(shown(x)):]: there[x] for x in (name, *others) if shown(x) != whole(x)})
+            final += max(tags, key=tags.get) if tags else ""
+        out |= {x: final for x in (*others, name)}
+    return out
+
+
+def _distance(a: str, b: str) -> tuple[int, int]:
+    """Quantas letras mudam entre dois nicks, sem a sigla, e o tamanho do maior."""
+    x, y = key(shown(a)), key(shown(b))
+    return feedocr._lev(x, y), max(len(x), len(y))
+
+
+def _half_alike(a: str, b: str) -> bool:
+    far, size = _distance(a, b)
+    return 2 * far <= size
+
+
+def _respelled(name: str, now: list[str], pairs: Counter) -> str | None:
+    """O jogador do programa que ``name`` é, escrito com outras letras; None se não dá para dizer. Uma letra de diferença (duas, num
+    nome comprido) chega, se os lances não dizem outra coisa; mais que isso, só com vários lances em que os dois são o mesmo."""
+    mine = key(shown(name))
+
+    def like(other: str) -> bool:                         # ("JJ" e "NJ" também têm uma letra de diferença)
+        return min(len(mine), len(key(shown(other)))) > feedocr.NICK_LETTERS and _near(mine, key(shown(other)))
+
+    votes = {n: pairs[name, n] for n in now if pairs[name, n]}
+    if votes:
+        best = max(votes, key=votes.get)
+        if votes[best] < SAME_SHARE * sum(votes.values()):
+            return None
+        return best if like(best) or votes[best] >= SAME_PLAYS and _half_alike(name, best) else None
+    near = [n for n in now if like(n)]
+    return near[0] if len(near) == 1 else None
 
 
 def _ours(k: str) -> bool:

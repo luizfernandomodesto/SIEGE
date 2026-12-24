@@ -5,8 +5,9 @@
 - **O link direto no duelo:** cada linha do resultado.txt e do relatório abre o vídeo 5 segundos antes de a kill entrar no feed, e o da aba "Relógio das kills" abre com um clique. Conferi 322 no próprio vídeo, e todos abrem no duelo certo.
 - **Os personagens do nosso time (Atom OP a Kas OP), agora também nas lives já rodadas** com várias telas, desde a 0.17.49. Conferidos a olho em 28 lives: 4.842 certos, 0 errados, 83 "?". A Kali saía Twitch no ataque: consertado.
 - **Nas lives já rodadas, nada é baixado:** clique em "Relógio das kills" na pasta do conjunto e depois em "Enviar uma pasta para a oficial". Aqui levou de 2 a 5 minutos por live, só na primeira vez.
-- **Na dúvida, "?":** nas lives em grade, 9 de cada 10 linhas saem com o nome. "Sha?iko.G2" é aquele jogador, com uma letra que não deu para ver. A live borrada sai quase toda com "?" (Shopify 4/6, Outlast 4/6, Packer 5/6).
-- **Na "Kill Timings",** o "Kyno" da versão passada vira "Kyno.DZ" sozinho. O nome que você escreveu e a hora que já está lá só mudam se você marcar.
+- **Um nome só por adversário em cada partida (pedido seu):** uma letra pode sair errada, mas "DOMan" e "DDMan" nunca ficam juntos na mesma partida. Vale na live nova, nas já rodadas e na "Kill Timings": o programa usa o nome que já está lá.
+- **Na dúvida sobre quem foi, "?":** nas lives em grade, 9 de cada 10 linhas saem com o nome. A live borrada sai quase toda com "?" (Shopify 4/6, Outlast 4/6, Packer 5/6).
+- **Na "Kill Timings",** o "Kyno" da versão passada vira "Kyno.DZ" sozinho. A hora que já está lá só muda se você marcar, e o nome de outro jogador que você escreveu também. Se você escreveu o mesmo jogador de outro jeito, fica o jeito que aparece mais vezes na partida.
 - **Não precisa colar o código no Google de novo,** se você já colou o da 0.17.55.
 - W/L, placar, bans, kills, mortes, 1º duelo e objetivo são os mesmos: refiz 166 leituras de lives, e nenhuma mudou.
 
@@ -16,7 +17,7 @@
 - **Quantas linhas têm nome:** nas 54 lives em grade que tenho aqui, 6.009 de 6.625 kills e 5.708 de 6.346 mortes. Sem as 3 borradas, 95 de cada 100.
 - **Prova cega dos nomes** (18 lives em grade, medidas com tudo pronto): 2.138 de 2.403 kills e 1.762 de 1.988 mortes com o nome. Em 2 delas dá para conferir pela tela única: 409 certas, 0 erradas. Uma, borrada (o 5F de junho), sai toda com "?".
 - **Letra trocada:** numa live borrada, o nick do jogador certo ainda pode sair com uma letra errada. No Packer 19/5, "syic-" deve ser "sylo-". E no Falcons 5/11 saiu um nick que é só "Falcon", que não tive como conferir. Se achar um errado, me diga o round.
-- **Live de uma tela só:** o nome vem do TAB, e o TAB às vezes sai com letra errada (no CAG 4/12, "DOMan" e "NIna"). Agora ele é conferido letra por letra com o kill feed e com a imagem: sai "DDMan.CAG" e "Nina.SCARZ". Se os dois não concordam, a letra vira "?". O "DOMan" que já foi para a "Kill Timings" pela 0.17.55 vira uma pergunta no envio.
+- **Live de uma tela só:** o nome vem do TAB, e o TAB às vezes sai com letra errada (no CAG 4/12, "DOMan" e "NIna"). Agora ele é conferido letra por letra com o kill feed e com a imagem: sai "DDMan.CAG" e "Nina.SCARZ". Se os dois não concordam, fica a melhor leitura, a mesma na partida toda. Se a 0.17.55 já pôs "DOMan" na "Kill Timings", essa partida continua com "DOMan" em todas as linhas (com a sigla), sem perguntar.
 - **Relógio:** em 4.022 campos de 16 lives, os "?" caíram de 29 para 21; na prova cega (12 lives, 3.146 campos), de 34 para 17. Das 11 horas consertadas, 5 são do M80 23/6 Border round 1 (o plant de 2:13 saía 0:02); as outras, quase todas, mudam até 2 segundos. No sorteio de 385 vistos a olho, 382 estão certos no meio segundo e 3 têm até 1 segundo e meio de diferença.
 - **Hora do vídeo nas lives sem o relógio:** quando uma kill entra logo depois de outra, a linha dela podia ser confundida com a de antes, e o link abria fora do duelo. Em 79 lances de treino assim, que dá para conferir pelas outras telas, 74 ficam no meio segundo certo (eram 22).
 - **Personagens:** treino, 2.700 certos e 65 "?" em 16 lives; prova cega, 2.142 certos e 18 "?" em 12 lives. Nenhum errado nas duas.
@@ -27,7 +28,7 @@
 - **Hora:** a kill que nenhuma tela mostrou entrando (o link dela abre no começo do round), e a live em grade rodada antes da 0.17.49, que não tem a caixa-preta.
 - **Personagem:** round em que a grade do Discord mudou de lugar, round sem a fase de ação na caixa-preta e personagem novo, que o programa ainda não conhece. A live de uma tela só que já foi rodada não ganha personagem.
 
-- **Na "Kill Timings":** o round em que o programa tem uma pergunta para você fica como está, sem os nomes novos, até você responder.
+- **Na "Kill Timings":** no round em que o programa tem uma pergunta para você, os nomes que faltavam entram; o resto fica como está até você responder.
 
 O vídeo novo em grade leva uns 2 minutos a mais, no fim da análise (num computador lento, pode passar de 3).
 

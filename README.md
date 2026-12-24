@@ -1459,7 +1459,7 @@ As duas da hora ficam separadas para a média não misturar uma com a outra. Se 
 
 - **Opponent:** na linha "Kill", quem o nosso jogador matou; na "Died", quem o matou; na "Plant", vazio. O nick sai como está no
   kill feed, com a sigla do time ("Kyno.DZ", "Spiker.SR"). O "Kyno" que uma versão anterior escreveu é completado sozinho para
-  "Kyno.DZ", e o "Sha?iko.G2" vira o nome inteiro quando ele souber; o contrário nunca acontece. Ver "O adversário de cada kill".
+  "Kyno.DZ"; o contrário nunca acontece. Em cada partida um adversário tem um nome só. Ver "O adversário de cada kill".
 
 - **As kills e as mortes são as da "Dados das Taticas"**, com o que você corrigiu lá. O programa só dá a hora. A que ele não viu
   fica "?" no Clock, e, quando as kills de lá não são as que ele leu, a janela diz em qual round e o que é diferente.
@@ -1691,16 +1691,19 @@ jogador que troca de nick sai com o nick daquele dia. Você não aponta nem conf
   só então diz de quem é cada linha. Cada jogador sai escrito de um jeito só no vídeo inteiro.
 - **Na live de uma tela só** a letra é grande, e o nick lido é conferido contra os 5 adversários que o TAB mostrou naquele mapa. A
   grafia do TAB também é conferida, letra por letra, com o que o kill feed diz e com a imagem (`r6rounds/nomeunica.py`; "DOMan" no TAB
-  era "DDMan.CAG"): se os dois não concordam e a imagem não decide, a letra vira "?".
+  era "DDMan.CAG"): se os dois não concordam e a imagem não decide, fica a melhor leitura.
 - **O lobby e o TAB ajudam na grade** quando o vídeo mostra (`r6rounds/lobbynomes.py` e `r6rounds/tabnomes.py`): o lobby com os 5 nicks confirmados dá a grafia; o TAB aberto em
   alguma tela derruba o nome de quem não estava naquele mapa. Nenhum dos dois é preciso.
 - **Na dúvida, "?"**: linha mal lida, dois nomes disputando, kill que veio só da conta do TAB, morte sem autor no feed, ou o
   mesmo adversário "morrendo" duas vezes no round. O programa não chuta. A live em que ele não separa bem os 5 jogadores fica
   com "?" em tudo, ou nos nomes que não leu bem.
-- **"?" no meio do nome** ("Sha?iko.G2"): o jogador é aquele, e só essa letra não deu para ver.
+- **Um nome só por jogador em cada partida** (`oponente.one_name`): uma letra pode sair errada, mas "DOMan" e "DDMan" nunca ficam na
+  mesma partida. Vale na live nova, na já rodada, nos dois vídeos da mesma partida (grade e tela única) e na aba "Kill Timings",
+  onde fica o jeito que já aparece mais vezes. Os dois são o mesmo jogador se mudam uma letra (duas, num nome comprido), se
+  aparecem trocados nos mesmos lances, ou se a partida ficaria com 6 adversários. O nome de outro jogador nunca é trocado assim.
 - **"TK"** quando foi entre dois jogadores nossos.
-- Na aba "Kill Timings", o nome que você escrever fica: o programa só preenche a célula vazia ou "?" e, quando o dele é outro,
-  pergunta antes. O round com uma pergunta fica como está, sem os nomes novos, até você responder.
+- Na aba "Kill Timings", o nome de outro jogador que você escrever fica: o programa só preenche a célula vazia ou "?" e, quando o
+  dele é outro, pergunta antes. No round com uma pergunta, os nomes que faltam entram, e o resto fica como está até você responder.
 - **Lives já rodadas** ganham o nome sem rodar o vídeo de novo, pelo botão abaixo ou no envio de uma pasta. Ele sai das fotos do
   kill feed que ficaram no `kills_linhas.npz` da live, e leva de 1 a 2 minutos por live em grade, só na primeira vez (o que foi
   lido fica no `nomes.json`). A live em grade de antes de essas fotos existirem fica com "?".

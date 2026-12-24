@@ -128,12 +128,11 @@ def test_the_lobby_gives_the_spelling_only_when_the_feed_agrees(read, monkeypatc
     assert "Hyper.DZ" not in got["nomes"] and set(got["nomes"]) == THEIRS
 
 
-def test_the_letter_in_doubt_is_a_question_mark(read, monkeypatch):
-    """"Shaliko.G2" era Shaiiko.G2: a imagem não separava, e a regra do inglês escolhia. Agora a letra sai "?"."""
+def test_the_letter_in_doubt_comes_out_as_it_was_best_read(read, monkeypatch):
+    """"Shaliko.G2" é o Shaiiko.G2, e a imagem não separa: sai um nome inteiro, o mesmo na live toda (pedido dele, 24/12)."""
     monkeypatch.setattr(nomegrade, "unsure", lambda n, spelled: [Doubt(1, 1, ["v"])] if n == "Kyno.DZ" else [])
     got = again(read, monkeypatch)
-    assert set(got["nomes"]) == THEIRS - {"Kyno.DZ"} | {"K?no.DZ"}
-    assert Counter(n for *_, n in got["lances"])["K?no.DZ"] == Counter(n for *_, n in read.got["lances"])["Kyno.DZ"] > 5
+    assert set(got["nomes"]) == THEIRS and got["lances"] == read.got["lances"]
 
     # o lobby e o TAB decidem a letra; o TAB nunca decide i, l e I
     def seen(gaps, doubts):
@@ -231,11 +230,11 @@ def test_an_error_in_the_names_never_stops_the_analysis(monkeypatch):
 
 # ------------------------------------------------------------------ a escrita dos nomes
 
-def test_the_question_mark_goes_in_the_place_of_the_letter():
+def test_no_name_has_a_question_mark_in_the_middle():
     text = nomegrade.with_doubts
-    assert text("Shaliko.G2", [Doubt(3, 1, ["i"])]) == "Sha?iko.G2"
+    assert text("Shaliko.G2", [Doubt(3, 1, ["i"])]) == "Shaliko.G2"
     assert text("Kyno.DZ", []) == "Kyno.DZ"
-    assert text("Vinmx.DZ", [Doubt(2, 2, ["w"])]) == "Vi?x.DZ"                # (duas letras que podem ser uma)
+    assert text("Vinmx.DZ", [Doubt(2, 2, ["w"])]) == "Vinmx.DZ"              # (duas letras que podem ser uma)
     assert text("Milioner", [Doubt(1, 1, ["l"]), Doubt(2, 1, ["i"]), Doubt(3, 1, ["l"])]) == "?"          # (nome mal lido)
 
 
@@ -337,9 +336,9 @@ def test_the_name_the_tab_misreads_comes_from_the_kill_feed(monkeypatch):
 
     rest = {n: f"{n}.DZ" for n in ("Kyno", "Fultz", "njr", "J90")}
     assert nomefeed.read([], with_tab("Nuens"), crops)["grafias"] == rest | {"Nuens": "Nuers.DZ"}
-    # sem a imagem, ou com a imagem do lado do TAB, a letra fica em dúvida: nunca uma grafia errada
-    assert nomefeed.read([], with_tab("Nuens"), None)["grafias"] == {"Nuens": "Nue?s"}
-    assert nomefeed.read([], with_tab("Nuers", "Nuens"), crops)["grafias"] == rest | {"Nuers": "Nue?s.DZ"}
+    # sem a imagem vale o que quase todas as leituras do kill feed dizem; com a imagem do lado do TAB, o do TAB
+    assert nomefeed.read([], with_tab("Nuens"), None)["grafias"] == {"Nuens": "Nuers"}
+    assert nomefeed.read([], with_tab("Nuers", "Nuens"), crops)["grafias"] == rest | {"Nuers": "Nuers.DZ"}
     # o OCR do feed que se divide não troca o nome do TAB
     split = with_tab("Nuers")
     split["ocr"].append([split["ocr"][0][0], 1, "GMz.100TNuens.Dz", .9])
@@ -348,7 +347,7 @@ def test_the_name_the_tab_misreads_comes_from_the_kill_feed(monkeypatch):
 
 def test_a_letter_missing_or_too_many_in_the_tab():
     """CAG 12/4 Villa round 12: o TAB dava "OMan" (no round 1, "DOMan"), e o kill feed diz "DDMan". Com uma letra a mais ou a menos, o
-    nome é o que o kill feed e a imagem dizem; sem a imagem, "?" no que muda."""
+    nome é o que o kill feed e a imagem dizem; sem a imagem, o do TAB."""
     kills, crops = single("Dz")
 
     def names(old: str, new: str, images) -> dict:
@@ -356,19 +355,18 @@ def test_a_letter_missing_or_too_many_in_the_tab():
         return nomeunica.names({**kills, "tab": {"leituras": rows}}, images)
 
     rest = {n: f"{n}.DZ" for n in ("Kyno", "Fultz", "njr", "J90", "Nuers")}
-    for old, new, doubt in (("Kyno", "Kyo", "Ky?o"), ("Kyno", "yno", "?yno"), ("J90", "J9", "J9?"), ("Nuers", "Nuerrs", "Nuer?s"),
-                            ("Fultz", "Futz", "Fu?tz")):
+    for old, new in (("Kyno", "Kyo"), ("Kyno", "yno"), ("J90", "J9"), ("Nuers", "Nuerrs"), ("Fultz", "Futz")):
         others = {n: text for n, text in rest.items() if n != old}
         assert names(old, new, crops) == others | {new: rest[old]}, new
-        assert names(old, new, None) == {new: doubt}
+        assert names(old, new, None) == {}
 
 
 def test_a_letter_of_an_icon_does_not_enter_the_name():
-    """O OCR do kill feed cola no nick um pedaço do ícone ("TKyno"): a imagem diz que o nome é o do TAB, ou sai "?" ali."""
+    """O OCR do kill feed cola no nick um pedaço do ícone ("TKyno"): a imagem diz que o nome é o do TAB."""
     kills, crops = single("Dz")
     for junk in "TW":
         dirty = [[i, k, text.replace("Kyno", junk + "Kyno"), x] for i, k, text, x in kills["ocr"]]
-        assert nomeunica.names({**kills, "ocr": dirty}, crops)["Kyno"] in ("Kyno.DZ", "?Kyno.DZ")
+        assert nomeunica.names({**kills, "ocr": dirty}, crops)["Kyno"] == "Kyno.DZ"
         # uma vez ou outra, nem se pergunta
         once = [*kills["ocr"], *dirty[-3:]]
         assert nomeunica.names({**kills, "ocr": once}, None) == {}

@@ -8,8 +8,8 @@ letras quase sempre maiúsculas, não. Aqui a imagem decide: cada jeito de escre
 A sigla que a imagem não decide não sai: fica "Kyno". Nenhum nome nem sigla vem de fora do vídeo.
 
 O nome do TAB também é conferido com o que o OCR lê nas linhas do kill feed (``misread``): no CAG 12/4 Villa o TAB dava sempre
-"DOMan" e "NIna" (noutro round, "OMan"), e o kill feed diz "DDMan" e "Nina". Se os dois discordam e a imagem dá razão ao kill feed, o
-nome é o dele; se não dá, o que muda entre eles vira "?".
+"DOMan" e "NIna" (noutro round, "OMan"), e o kill feed diz "DDMan" e "Nina". Se os dois discordam, a imagem decide; sem ela, um dos
+dois. O que sai é sempre um nome só para cada jogador na live inteira, e é isso que conta (analista, 24/12).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from . import feedocr
 from .feedletras import ALPHABET, PAD, Font
 from .killfeed import from_readings
 from .lobbynomes import retag, team_tag
-from .oponente import CLEAR, DOUBT, Lines, Roster, Tab, key, shown
+from .oponente import CLEAR, Lines, Roster, Tab, key, shown
 
 SCALE = .5                    # o desenho das letras é feito em meio px da tela de 1080 linhas
 SCALES = np.arange(.3, .72, .01)
@@ -152,26 +152,21 @@ def _resized(texts: list[str], players: dict[str, str]) -> dict[str, tuple[str, 
     return out
 
 
-def _between(name: str, best: str) -> str:
-    """O que as duas grafias têm igual, com "?" no que muda."""
-    if len(name) == len(best):
-        return "".join(a if a == b else DOUBT for a, b in zip(name, best))
-    small = min(len(name), len(best))
-    head = next((i for i in range(small) if name[i] != best[i]), small)
-    tail = next((i for i in range(small - head) if name[-1 - i] != best[-1 - i]), small - head)
-    return name[:head] + DOUBT + name[len(name) - tail:]
+def _guess(name: str, best: str, clear: bool) -> str:
+    """Sem a imagem: o nome do kill feed, se quase todas as leituras dele dizem isso; com outro tamanho (a letra a mais pode ser de
+    um ícone), o do TAB."""
+    return best if clear and len(name) == len(best) else name
 
 
 def settle(judge: Judge, rows: list[int], name: str, best: str, clear: bool, rest: str = "") -> str:
-    """O nome entre o do TAB (``name``) e o do kill feed (``best``): o do feed, se as leituras dele e a imagem dizem; ou "?" no que
-    muda. Com uma letra a mais ou a menos vale também o do TAB, se é ele que a imagem mostra (a letra a mais era de um ícone).
-    ``rest``: a sigla, que diz onde o nome acaba."""
+    """O nome entre o do TAB (``name``) e o do kill feed (``best``): o que a imagem mostra; se ela não decide, ``_guess``. ``rest``: a
+    sigla, que diz onde o nome acaba."""
     if not clear or not all(c in judge.font.index for c in name + best + rest):
-        return _between(name, best)
+        return _guess(name, best, clear)
     if len(name) == len(best):
         parts = judge.parts(rows, best)
         sure = _gain(judge, parts, best, name) / max(EXPECT, _apart(judge, best, name)) if parts else 0
-        return best if sure >= SURE else _between(name, best)
+        return name if sure <= -SURE else best
     # (um nome pode caber inteiro no outro, e aí a imagem do comprido dá razão aos dois: conta também o que se espera se for o curto)
     theirs, tabs = best + rest, name + rest
     parts = judge.parts(rows, max(theirs, tabs, key=len))
@@ -180,7 +175,7 @@ def settle(judge: Judge, rows: list[int], name: str, best: str, clear: bool, res
         at = (_gain(judge, parts, theirs, tabs) + down) / max(EXPECT, up + down)
         if abs(at - .5) >= SURE:
             return best if at > .5 else name
-    return _between(name, best)
+    return _guess(name, best, clear)
 
 
 def _gain(judge: Judge, parts: list[np.ndarray], a: str, b: str) -> float:
@@ -216,7 +211,7 @@ def names(kills: dict, crops: dict | None) -> dict[str, str]:
                 out[name] = text
     other = misread(kills, written)
     if crops is None or not written:
-        return out | {name: _between(name, best) for name, (best, _) in other.items()}
+        return out | {name: text for name, found in other.items() if (text := _guess(name, *found)) != name}
     rows = _rows(kills, crops, Roster({key(name): name for name in written} | {key(best): name for name, (best, _) in other.items()}))
     judge = Judge(np.asarray(crops["recortes"]))
     words = [(i, written[name]) for name, ids in rows.items() if name not in other for i in ids[:TUNE]]
@@ -224,13 +219,11 @@ def names(kills: dict, crops: dict | None) -> dict[str, str]:
         words = [(i, written[name]) for name, ids in rows.items() for i in ids[:TUNE]]
     if words:
         judge.tune(words)
-    # (o nome que sai, e o que é desenhado para achar a sigla: ele, ou o do kill feed se ficou dúvida)
     final = {name: settle(judge, rows.get(name, []), name, *found, written[name][len(name):]) for name, found in other.items()}
-    out |= final
+    out |= {name: text for name, text in final.items() if text != name}
     if not words:
         return out
-    drawn = {name: best if DOUBT in final[name] else final[name] for name, (best, _) in other.items()}
-    written = {name: drawn[name] + text[len(name):] if name in drawn else text for name, text in written.items()}
+    written = {name: final.get(name, name) + text[len(name):] for name, text in written.items()}   # (desenhado para achar a sigla)
     # os jogadores de cada sigla, juntos: um que só aparece num recorte tem a mesma dos outros
     teams: dict[str, dict[str, str]] = defaultdict(dict)
     for name, text in written.items():
@@ -241,7 +234,7 @@ def names(kills: dict, crops: dict | None) -> dict[str, str]:
         parts = {name: judge.parts(rows.get(name, []), written[name]) for name in players}
         parts = {name: found for name, found in parts.items() if found}
         if sum(map(len, parts.values())) >= LEAST:
-            tag = pick(judge, {drawn.get(name, name): found for name, found in parts.items()},
+            tag = pick(judge, {final.get(name, name): found for name, found in parts.items()},
                        Counter(players.values()).most_common(1)[0][0])
             out |= {name: f"{final.get(name, name)}.{tag}" for name in players if tag}
     return out

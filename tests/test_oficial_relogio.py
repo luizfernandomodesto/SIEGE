@@ -875,9 +875,7 @@ def test_two_kills_close_together_never_swap_their_opponents(there, now, expecte
 @pytest.mark.parametrize("there, now, stays, writes", [
     ("Kyno", "Kyno.DZ", "Kyno.DZ", True),                # (a 0.17.55 escrevia sem a sigla: é o mesmo jogador, e sai completo)
     ("", "Kyno.DZ", "Kyno.DZ", True),
-    ("?", "Sha?iko.G2", "Sha?iko.G2", True),
-    ("Sha?iko.G2", "Shaiiko.G2", "Shaiiko.G2", True),    # (a letra que faltava)
-    ("Shaiiko.G2", "Sha?iko.G2", "Shaiiko.G2", False),   # (e nunca o contrário)
+    ("?", "Shaliko.G2", "Shaliko.G2", True),
     ("Kyno.DZ", "Kyno", "Kyno.DZ", False),
     ("Kyno.DZ", "?", "Kyno.DZ", False),
 ])
@@ -924,6 +922,94 @@ def test_the_tab_of_the_last_version_gets_the_tag_without_asking(sheet):
     tab, log = [list(r) for r in sheet.clock], len(sheet.log)
     s = sent(sheet, with_opponents(str))
     assert (sheet.clock, s.clashes, sheet.log[log:]) == (tab, [], ["ler", "ler_relogio"])
+
+
+def respelled(name):
+    """O programa de outra versão (ou a grade, no lugar da tela única) lê uma letra trocada em dois dos nomes."""
+    return {"Kyno.DZ": "Kymo.DZ", "Fultz.DZ": "Futlz.DZ"}.get(name, name)
+
+
+def names_in(script, name="Border"):
+    return {r[9] for r in script.clock if r[2] == name} - {"", "?"}
+
+
+def test_one_player_has_one_name_in_the_match(sheet):
+    """"Não quero que tenha DOMan e DDMan na mesma partida" (24/12): os rounds que entram depois usam o nome que a aba já tem, e
+    nada disso é pergunta."""
+    first = with_opponents(str)
+    half = replace(first, rounds=tuple(replace(r, moments=()) if r.round > 5 else r for r in first.rounds))
+    filled(sheet, 6, Atom_Kills="?")                           # (os rounds de 6 em diante esperam)
+    sent(sheet, half)
+    before = [list(r) for r in sheet.clock if r[9] not in ("", "?")]
+    assert {r[3] for r in before} >= {1, 2, 3, 4, 5}
+    s = sent(sheet, with_opponents(respelled))
+    assert not s.error and not [x for _, x in s.clashes if x.what == C.WHAT]
+    assert names_in(sheet) == set(FIVE) - {"?"} and all(r in sheet.clock for r in before)
+    tab = [list(r) for r in sheet.clock]
+    assert not [x for _, x in sent(sheet, with_opponents(respelled)).clashes if x.what == C.WHAT] and sheet.clock == tab
+
+
+def test_two_names_already_in_the_tab_become_one(sheet):
+    sent(sheet, with_opponents(str))
+    kyno = [r for r in sheet.clock if r[9] == "Kyno.DZ"]
+    for r in kyno[:2]:
+        r[9] = "Kymo"
+    s = sent(sheet, with_opponents(respelled))
+    assert not s.clashes and names_in(sheet) == set(FIVE) - {"?"} and len(kyno) > 4
+
+
+def test_the_names_do_not_wait_for_another_question(sheet):
+    """A hora que ele mudou é uma pergunta; os nomes daquele round entram já, e o que é dele fica como está até ele responder."""
+    sent(sheet, with_opponents(lambda n: n.partition(".")[0]))
+    row = next(r for r in sheet.clock if r[9] == "Kyno")
+    row[10], row[11] = "2:59", ""
+    other = next(r for r in sheet.clock if r[3] == row[3] and r[9] not in ("Kyno", "", "?"))
+    other[9] = "?"
+    s = sent(sheet, with_opponents(respelled))
+    assert [(x.what, x.round) for _, x in s.clashes] == [(C.WHAT, row[3])] and "2:59" in s.clashes[0][1].sheet
+    assert "2:59" in [r[10] for r in sheet.clock]
+    assert all("." in n for n in names_in(sheet)) and len(names_in(sheet)) == 5
+    tab = [list(r) for r in sheet.clock]
+    # ele troca as kills de outro round, e o que ele escreveu neste não vai atrás; a resposta dele vale na mesma pergunta
+    s.replace(s.clashes)
+    assert not s.clashes and not s.changed and "2:59" not in [r[10] for r in sheet.clock] and len(sheet.clock) == len(tab)
+    assert len(names_in(sheet)) == 5
+
+
+def test_a_name_that_is_not_like_any_other_is_still_a_question(sheet):
+    sent(sheet, with_opponents(str))
+    row = next(r for r in sheet.clock if r[9] == "Kyno.DZ")
+    row[9] = "Canadian.SR"
+    s = sent(sheet, with_opponents(respelled))
+    assert [x.round for _, x in s.clashes] == [row[3]] and "Canadian.SR" in names_in(sheet)
+
+
+def test_two_videos_of_the_match_give_one_name(sheet):
+    """A grade e a tela única da mesma partida, cada uma com metade dos rounds e a sua grafia."""
+    def part(name, rounds, vod):
+        out = with_opponents(name)
+        return replace(out, video=vod, rounds=tuple(replace(r, moments=r.moments if r.round in rounds else (), in_video=r.round in rounds)
+                                                    for r in out.rounds))
+
+    s = sent(sheet, part(str, range(1, 8), "grade"), part(respelled, range(5, 13), "tela única"))
+    assert not s.error and names_in(sheet) == set(FIVE) - {"?"} and {r[3] for r in sheet.clock} == set(range(1, 13))
+
+
+@needs_node
+def test_with_the_real_script_one_name_and_the_question_stays(ready):
+    from test_oficial_relogio_script import written
+
+    sent(ready, with_opponents(lambda n: n.partition(".")[0]))
+    row = next(r for r in ready.clock if r[2] == "Border" and r[9] == "Kyno")
+    row[10], row[11] = "2:59", ""
+    google = in_google(ready)
+    s = sent(google, with_opponents(respelled))
+    lines = [r for r in written(google) if r[2] == "Border"]
+    assert s.error == "" and [x.round for _, x in s.clashes if x.what == C.WHAT] == [row[3]]
+    assert "2:59" in [r[10] for r in lines] and len({r[9] for r in lines} - {"", "?"}) == 5
+    book = google.sheet
+    s = sent(google, with_opponents(respelled))
+    assert google.sheet == book and not s.error
 
 
 @needs_node
