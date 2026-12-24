@@ -688,7 +688,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (cada trecho é lido até SINGLE_TAIL_S depois do fim numa tela só e GRID_TAIL_S na grade, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, relogio, replaycard, tabkd
+    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, relogio, replaycard, tabgrade, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -710,7 +710,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             # com a fase de ação já começada (ataque)
                             picks=personagens.PickWatcher(reader, [lo for _, lo, _, _ in _windows(maps)]),
                             # a caixa-preta: só olha os quadros já lidos
-                            box=box)
+                            box=box,
+                            # o TAB aberto numa tela da grade: o nick do adversário (também só olha)
+                            grid_tab=tabgrade.GridTabWatcher())
     if box is not None:
         box.plan(maps)
     mark = stage_mark()
@@ -883,8 +885,21 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         log(f"  Relógio das kills: {momentos.summary(maps)}")
     except Exception as exc:      # noqa: BLE001 (é só mais um campo: o que já foi lido vale, e ele sai "?")
         log(f"  Relógio das kills: parou no meio ({type(exc).__name__}: {exc})")
+    if "tab_grade" in data:
+        from . import tabnomes
+
+        # os nicks do adversário no TAB das telas da grade: nada acima depende deles
+        t0 = time.time()
+        tabs = search.grid_tab.arrays()
+        data[tabnomes.KEY] = tabnomes.live_names(data["tab_grade"], tabs)
+        stats.t_kills += time.time() - t0
+        log(f"  TAB na grade: {tabnomes.summary(data[tabnomes.KEY])}")
     if stats.readings is not None:
         stats.readings["kills"] = data
+        if "tab_grade" in data:
+            from .readings import TAB_GRID_KEY
+
+            stats.readings[TAB_GRID_KEY] = tabs
         if crops is not None:
             from .readings import KILL_CROPS_KEY
 
