@@ -487,6 +487,20 @@ def test_the_line_lost_when_another_pushed_it_up():
     assert _single(events, tracks) == ["Atom kill 1:18", "Spiritz kill 1:18"]
 
 
+def test_the_line_whose_track_went_on_with_the_one_that_pushed_it():
+    """M80 23/6 Bank round 10 (conferido nos recortes): a morte do Kason entra, e quando a kill do Atom a empurra o rastreio segue a
+    do Atom no lugar dela e a acha de novo na 2ª fileira. Quatro telas concordavam na hora errada: saía 1:18."""
+    def kason(*seen):
+        return _rk([_event("morte", "Kason", {k: [(1100.0, 0, n)] for k, n in enumerate(seen)}),
+                    _event("morte", "Kason", {k: [(1102.0, 1, 7)] for k in range(3)})], died={"Kason"})
+    spans = [[k, 1001.0, 1170.0, 90, 1180.0, 179.0] for k in range(3)]
+    assert _decided(kason(15, 15), spans) == ["Kason morreu 1:20"]
+    # a trilha de baixo não dá uma vida até a de cima sumir: é outra linha
+    late = _rk([_event("morte", "Kason", {k: [(1102.0, 1, 3)] for k in range(3)}), _event("kill", "Atom", {0: [(1100.0, 0, 15)]})],
+               died={"Kason"})
+    assert _decided(late, spans) == ["Atom kill 1:20", "Kason morreu 1:18"]
+
+
 def test_two_kills_in_a_row_with_the_first_one_lost_when_the_second_came():
     """CAG 4/11 Bank round 3: duas kills do Atom, a 1ª lida embaixo e achada de novo em cima quando a 2ª entrou. A de cima não é a
     2ª kill, e a 2ª não ganha a hora da 1ª."""

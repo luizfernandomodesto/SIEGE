@@ -246,6 +246,14 @@ class _Clocks:
                 # na fileira de cima (5F 21/8 Bank round 3: a kill do Atom saía 1,5 s depois, e atrás da do Spiritz)
                 return host.birth, True
         rows = {x.row for x in self.near(tile, t - DOUBLE_GAP_S, t + DOUBLE_GAP_S)}
+        if row == 1 and 0 not in rows and mine is not None and seen < WHOLE_LIFE[0]:
+            # nada nasceu embaixo dela: a trilha de baixo era a dela até outra a empurrar, e seguiu na que entrou (M80 23/6 Bank
+            # round 10: a morte do Kason saía 2 s depois, na hora da kill do Atom)
+            under = [x.birth for x in self.near(tile, t - LIFE_S[1], t - DOUBLE_GAP_S - 0.01)
+                     if x.row == x.last_row == 0 and x.last > t and x.birth not in known
+                     and LIFE_S[0] <= mine.last - x.birth <= LIFE_S[1]]
+            if under:
+                return under[-1], True
         return t, (all(p in rows for p in range(row))
                    and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ())))
 
