@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .banner import Reading
 from .caixapreta import KEY as BOX_KEY, box_path
+from .lobbynomes import FILE as LOBBY_SHOTS_FILE, SHOTS_KEY as LOBBY_SHOTS_KEY
 from .rounds import Detection, MatchMap, ScoreObs, build_rounds
 
 FILE = "leituras.json.gz"
@@ -91,6 +92,7 @@ def save(out_dir: Path, data: dict) -> Path:
     strips = data.pop(TAB_STRIPS_KEY, None)
     cards = data.pop(REPLAY_CROPS_KEY, None)
     box = data.pop(BOX_KEY, None)
+    lobby = data.pop(LOBBY_SHOTS_KEY, None)
     path = Path(out_dir) / FILE
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
@@ -126,6 +128,13 @@ def save(out_dir: Path, data: dict) -> Path:
                                            if key in cards})
     elif cards_path.exists():
         cards_path.unlink()
+    lobby_path = Path(out_dir) / LOBBY_SHOTS_FILE
+    if lobby:
+        import numpy as np
+
+        np.savez(lobby_path, **lobby)      # os recortes já são jpg
+    elif lobby_path.exists():
+        lobby_path.unlink()
     if box is not None:
         box.store(Path(out_dir))       # nunca levanta: sem espaço ou com o arquivo aberto, só o aviso no registro
     else:
