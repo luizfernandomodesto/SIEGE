@@ -78,6 +78,7 @@ SURE_W = 600                        # tela mais estreita que isto não confirma 
 WIDE_W = 760                        # duas imagens da MESMA tela só confirmam com esta largura (a grade de 4): na de 5 o erro se
 #                                     repete de um quadro para o outro ("RivaLSSG" duas vezes, com a tela real reduzida a 626)
 DOUBLED = 0.2                       # fração das leituras com a letra dobrada que basta para valer ela
+THIN_END = "ilLIjJt1"               # letra que, no fim do nick, se junta com o ponto da sigla ("Mili.oL" sai "MiLoL")
 SOLO_W = 1000                       # numa imagem só, vale a leitura igual nas duas vezes se a tela tem esta largura ou mais
 
 # ---- a ligação com o kill feed (``match``): custo de 0 (a leitura é o nick) a 1 (nada a ver)
@@ -325,14 +326,16 @@ class Player:
     votes: Counter = field(default_factory=Counter)     # grafia -> quantas leituras
     weight: Counter = field(default_factory=Counter)    # ... e a soma das notas
     images: dict = field(default_factory=dict)          # ... e as imagens, {(t, tela): (largura da tela, as duas leituras são ela?)}
-    seen: list = field(default_factory=list)            # (t, tela, está na coluna dos nossos?) de cada tela em que está
+    seen: list = field(default_factory=list)            # (t, tela, está na coluna dos nossos?, (lado, linha)) de cada tela
 
-    def add(self, screen: Screen, texts: list[tuple[str, float]]) -> None:
-        for text, score in texts:
+    def add(self, screen: Screen, texts: list[tuple[str, float, bool]]) -> None:
+        """As leituras (texto, nota, pode confirmar?) do jogador numa imagem."""
+        for text, score, firm in texts:
             self.votes[text] += 1
             self.weight[text] += score
-            twice = [a for a, _ in texts].count(text) > 1
-            self.images.setdefault(text, {})[screen.t, screen.tile] = (screen.w, twice)
+            images = self.images.setdefault(text, {})
+            if firm:
+                images[screen.t, screen.tile] = (screen.w, [a for a, *_ in texts].count(text) > 1)
 
     def spelling(self) -> str:
         return max(self.votes, key=lambda s: (self.votes[s], self.weight[s], s))
@@ -438,6 +441,12 @@ def retag(text: str, tag: str, common: str) -> str:
     return f"{base}.{tag}" if len(base) >= 2 else text
 
 
+def _firm(read_as: str, text: str) -> bool:
+    """A leitura pode confirmar a grafia? A que ganhou o ponto de volta só vota se o nick acaba em letra fina ou L: ali o OCR junta o
+    fim do nick com o ponto ("Mili.oL" sai "MiLoL")."""
+    return bool(_tag(read_as)) or not _tag(text) or stem(text)[-1] not in THIN_END
+
+
 @dataclass
 class MapNames:
     """Os adversários de um mapa pelo lobby antes dele."""
@@ -478,12 +487,35 @@ def players(screens: list[Screen]) -> list[Player]:
                 i = len(out)
                 out.append(Player())
             used.add(i)
-            texts = [(retag(text, tag, common), score) for text, score in screen.rows[spot] if NICK.match(text)]
-            out[i].add(screen, [(text, score) for text, score in texts if same_nick(text, name)])
-            out[i].seen.append((screen.t, screen.tile, mine is not None and spot[0] == mine))
+            texts = [(retag(text, tag, common), score, _firm(text, retag(text, tag, common)))
+                     for text, score in screen.rows[spot] if NICK.match(text)]
+            out[i].add(screen, [x for x in texts if same_nick(x[0], name)])
+            out[i].seen.append((screen.t, screen.tile, mine is not None and spot[0] == mine, spot))
     for p in out:
         p.tidy()
     return out
+
+
+def _join_rows(people: list[Player], now: list[Screen]) -> list[Player]:
+    """O nick lido tão mal que virou um jogador por tela ("Mili.oL": MILoL, MLoL, MnOL): todas as telas mostram o outro time na
+    mesma ordem, então quem está sempre na mesma linha, em telas diferentes e sem grafia confirmada, é um só. Sai em dúvida."""
+    spots = [{(t, tile): spot for t, tile, _, spot in p.seen} for p in people]
+    here = {(s.t, s.tile) for s in now}
+    out: list[tuple[Player, dict]] = []
+    for p, mine in zip(people, spots):
+        rows = {spot for at, spot in mine.items() if at in here}
+        twin = next((q for q, other in out if len(rows) == 1 and not set(mine) & set(other)
+                     and {spot for at, spot in other.items() if at in here} == rows and not (p.nick()[1] or q.nick()[1])), None)
+        if twin is None:
+            out.append((p, mine))
+            continue
+        twin.votes.update(p.votes)
+        twin.weight.update(p.weight)
+        for text, images in p.images.items():
+            twin.images.setdefault(text, {}).update(images)
+        twin.seen += p.seen
+        next(other for q, other in out if q is twin).update(mine)
+    return [p for p, _ in out]
 
 
 def decide(screens: list[Screen]) -> MapNames:
@@ -498,10 +530,12 @@ def decide(screens: list[Screen]) -> MapNames:
     now = [s for s in final if s.t == newest[s.tile]]
     sided = [s for s in now if _our_side(s) is not None]
     everyone = players(screens)
+    if len(everyone) > TEAM:
+        everyone = _join_rows(everyone, now)
     names, others, sure = [], [], []
     for p in everyone:
         text, ok = p.nick()
-        at_end = {(t, tile): mine for t, tile, mine in p.seen}
+        at_end = {(t, tile): mine for t, tile, mine, _ in p.seen}
         there = [at_end[s.t, s.tile] for s in now if (s.t, s.tile) in at_end]
         if there and not (sided and sum(there) * 2 > len(there)):
             names.append(text)

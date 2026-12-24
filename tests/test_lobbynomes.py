@@ -161,6 +161,20 @@ def test_the_dot_the_ocr_missed_comes_back():
     assert L.decide([_screen(OURS, no_tag, tile=i) for i in (0, 1)]).names == no_tag
 
 
+def test_a_thin_letter_next_to_the_missed_dot_does_not_confirm():
+    """"Mili.oL" numa grade de 5 real (Outlast, telas de 625 px): o OCR junta o fim do nick com o ponto. O nome sai em dúvida."""
+    reads = [["MICOL", "MIOL", "MINOL", "MnOL"], ["MLOL", "MLoL", "MLoL", "MLOL"], ["MiLoL", "MILoL", "MILoL", "MILoL"]]
+    team = ["Trevmak.oL", "iconic.oL", "Tyrant.oL", "Surf.oL"]
+    screens = [_screen(OURS, [None] + team, tile=i, w=625) for i in range(3)]
+    for screen, texts in zip(screens, reads):
+        screen.rows["right", 0] = [(t, 0.8) for t in texts]
+    found = L.decide(screens)
+    assert found.names[1:] == team and found.sure == [False, True, True, True, True] and not found.complete
+    found = L.decide([_screen(OURS, ["MiLoL"] + team, tile=i, w=625) for i in range(3)])      # o mesmo erro nas três telas
+    assert not found.sure[0] and not found.complete
+    assert L.decide([_screen(OURS, ["Mili.oL"] + team, tile=i, w=625) for i in range(3)]).complete
+
+
 def test_the_tag_is_written_the_same_for_the_team():
     names = ["Bae94.WC", "kanzen.wc", "Adrian.WC", "Spiker.WC", "bbySharKK.WC"]
     assert L.decide([_screen(OURS, names, tile=i) for i in (0, 1)]).names == WC
