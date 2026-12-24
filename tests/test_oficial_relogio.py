@@ -889,3 +889,53 @@ def test_the_same_player_written_in_full_is_no_question(there, now, stays, write
 def test_another_player_is_always_a_question():
     level, *_ = C.compare([_kill_row("1:20", "Kyno.DZ")], [_kill_row("1:20", "Nuers.DZ")])
     assert level == C.ASK
+
+
+FIVE = ("Kyno.DZ", "Nuers.DZ", "njr.DZ", "J90.DZ", "?", "Fultz.DZ")
+
+
+def with_opponents(name, changes=None):
+    """Os momentos do ``timed`` com o adversário de cada kill e de cada morte (``name``: o jogador inteiro -> como sai)."""
+    def of(n):
+        return tuple(m if m.kind == "plant" else m._replace(opponent=(changes or {}).get((n, i), name(FIVE[(n + i) % len(FIVE)])))
+                     for i, m in enumerate(timed(n)))
+    return live(changes={n: {"moments": of(n)} for n in range(1, 13)})
+
+
+def test_the_tab_of_the_last_version_gets_the_tag_without_asking(sheet):
+    """A aba que a 0.17.55 encheu ("Kyno", sem a sigla): o envio de agora completa todos sem perguntar e não apaga nenhum; o round
+    em que ele escreveu outro nome é uma pergunta, e fica como está até ele responder. O envio seguinte não grava nada."""
+    def column():
+        return [r[9] for r in sheet.clock]
+
+    sent(sheet, with_opponents(lambda n: n.partition(".")[0]))
+    old = column()
+    assert set(old) == {"Kyno", "Nuers", "njr", "J90", "Fultz", "?", ""}
+    mine = next(i for i, x in enumerate(old) if x == "Kyno")
+    sheet.clock[mine][9] = "Canadian.SR"
+    s = sent(sheet, with_opponents(str))
+    full = {n.partition(".")[0]: n for n in FIVE} | {"": ""}
+    his = sheet.clock[mine][3]
+    assert not s.error and [c.round for _, c in s.clashes] == [his]
+    assert [x for r, x in zip(sheet.clock, column()) if r[3] != his] == [full[x] for r, x in zip(sheet.clock, old) if r[3] != his]
+    assert column()[mine] == "Canadian.SR" and full["Kyno"] not in [r[9] for r in sheet.clock if r[3] == his]
+    s.replace(s.clashes)
+    assert column() == [full[x] for x in old] and not s.clashes
+    tab, log = [list(r) for r in sheet.clock], len(sheet.log)
+    s = sent(sheet, with_opponents(str))
+    assert (sheet.clock, s.clashes, sheet.log[log:]) == (tab, [], ["ler", "ler_relogio"])
+
+
+@needs_node
+def test_with_the_real_script_the_tag_enters_without_asking(ready):
+    from test_oficial_relogio_script import written
+
+    sent(ready, with_opponents(lambda n: n.partition(".")[0]))
+    old = [r[9] for r in ready.clock if r[2] == "Border"]
+    google = in_google(ready)
+    s = sent(google, with_opponents(str))
+    full = {n.partition(".")[0]: n for n in FIVE} | {"": ""}
+    assert (s.error, s.clashes) == ("", []) and [r[9] for r in written(google) if r[2] == "Border"] == [full[x] for x in old]
+    book = google.sheet
+    s = sent(google, with_opponents(str))
+    assert google.sheet == book and not s.clashes and not s.error
