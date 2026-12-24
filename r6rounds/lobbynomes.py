@@ -1,0 +1,593 @@
+"""Os nicks do outro time pela tela do lobby, com a sigla (dica do analista, 24/12).
+
+Antes de cada mapa os jogadores esperam na partida personalizada, e a tela mostra os dois times::
+
+    BACK                     CUSTOM GAME | BOMB / MAPA / Day
+    YOUR TEAM                                      ENEMY TEAM
+    [? (@) Hotancold.100T  ]        [? (@) Aiden.SSG         ]
+    [? (@) Kason.100T      ]        [? (@) Rival.SSG         ]
+     ... até 5 de cada lado, e embaixo os lugares de quem só assiste
+
+A letra é bem maior que a do kill feed: numa tela da grade o OCR do programa lê o nick inteiro. O kill feed continua dizendo
+*qual* dos cinco é cada linha (``match``); o lobby dá a grafia. Cada partida descobre os nomes dela: aqui não há nenhuma lista
+de nomes prontos, e o jogador que troca de nick de um vídeo para outro sai com o nick do dia.
+
+- **Quem é do outro time.** Enquanto a sala enche, os jogadores caem em qualquer coluna (o GMZ debaixo de "ENEMY TEAM", o
+  adversário debaixo de "YOUR TEAM"). Então quem é nosso nunca é adversário, esteja onde estiver (``ours``), e o que vale é o
+  fim do lobby, com os dois times já separados: nesse ponto a coluna onde estão os nossos é a nossa.
+- **Quando procurar.** De trás para a frente, a partir de ``BEFORE_BANNER_S`` antes do primeiro banner do mapa, em pedaços de
+  ``CHUNK_S``, só com os quadros-chave (a tela é parada), até achar o lobby e ler os últimos segundos dele (``LobbyNames``).
+- **Confirmado** (``MapNames.complete``) são 5 nomes, na coluna que não é a nossa, cada um com a mesma leitura em duas imagens
+  ou mais (telas ou quadros diferentes). Fora disso os nomes lidos saem como estão, sem o "confirmado".
+
+É leitura à parte: nada do W/L, do remake, dos bans e das kills usa isto, e um erro qualquer aqui só vira um aviso no registro.
+Vai para ``leituras.json.gz`` (``KEY``) e, com um recorte pequeno do lobby, para o ``FILE``.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .feedocr import _lev
+from .killfeed import NAMES
+from .lobby import BACK, CUSTOM_GAME, _matches
+
+KEY = "lobby_nomes"                 # em ``ScanStats.readings``
+SHOTS_KEY = "lobby_fotos"           # os recortes, até ``readings.save``
+FILE = "lobby_fotos.npz"
+FORMAT = 1
+TEAM = 5
+
+# ---- a tela
+BAND = (0.14, 0.86)                 # a parte da tela lida (frações da altura): dos títulos aos lugares de quem assiste
+OCR_W = 1300                        # largura da tela para o OCR (a mesma da busca do lobby, ``lobby.OCR_WIDTHS``)
+MIN_W = 380                         # tela mais estreita que isso não é lida: o OCR troca letras
+ENEMY, OURS = ("ENEMYTEAM", "EQUIPEINIMIGA"), ("YOURTEAM", "SUAEQUIPE")
+# Medidas em frações de D, a distância da borda esquerda do título da esquerda à borda direita do título da direita
+# (telas de 523 a 1274 px de D, com e sem a imagem esticada):
+NICK_LEFT, NICK_RIGHT = 0.0165, -0.3146      # onde começa o nick: à direita do título esquerdo; à esquerda da borda direita
+LINE_X = (-0.035, 0.075)                     # onde pode começar a linha do OCR (às vezes ele pega o desenho antes do nick)
+NICK_W = 0.325                               # até o microfone
+PITCH = (0.040, 0.064)                       # de uma linha à outra (a imagem esticada muda a altura)
+FIRST = 1.15                                 # do título à 1ª linha, em passos
+ROW_TOL = 0.28                               # a linha do OCR fica a até tanto da linha do lobby (em passos)
+GAP = 0.55                                   # vão sem tinta que acaba o nick (em passos): o que vem depois é marca d'água
+
+# ---- o teste barato, só pela imagem (as bordas horizontais das 10 linhas), antes do OCR
+LOOK_SIZE, LOOK_EDGE, LOOK_MIN = (160, 90), 60, 0.50
+SAME = 1.6                          # diferença média de cinza até onde duas imagens da mesma tela são a mesma
+
+# ---- os nomes
+NICK = re.compile(r"[A-Za-z][A-Za-z0-9._-]{2,14}\Z")     # as regras do nick da Ubisoft: 3 a 15, começando com letra
+YOU = "you"                         # o próprio jogador, com o nome escondido ("modo streamer"): é um dos nossos
+FINAL_S = 14.0                      # o fim do lobby: as leituras dos últimos segundos dele
+AGREE = 2                           # imagens diferentes (telas ou quadros) com a mesma leitura que confirmam a grafia
+SHARE = 0.6                         # ... e que fração das leituras do nick ela tem que ser
+SOLO_W = 1000                       # numa imagem só, vale a leitura igual nas duas vezes se a tela tem esta largura ou mais
+
+# ---- a busca
+BEFORE_BANNER_S = 90.0              # do fim do lobby ao banner do 1º round passam pelo menos ban, preparação e ação
+BACK_S = 480.0                      # até onde se volta (o lobby mais longe do banner visto: 360 s)
+ROUND_S = 230.0                     # ... e mais isso por round sem banner antes do primeiro lido
+CHUNK_S = 32.0
+AFTER_PREVIOUS_S = 5.0              # depois do último banner do mapa anterior
+MAX_KEYFRAME_S = 6.0                # quadros-chave mais espaçados que isso: lê o vídeo normalmente
+STEP_S = 2.0
+MAX_READS = 24                      # leituras (OCR) por mapa
+MAX_SECONDS = 25.0                  # e tempo por mapa: a busca para e fica com o que leu
+SHOTS = 2                           # recortes guardados por mapa
+SHOT_W = 640
+
+
+# ---------------------------------------------------------------- textos
+
+def clean(text: str) -> str:
+    """O nick no texto do OCR: sem espaços, e sem o desenho do lado esquerdo lido como símbolo."""
+    text = text.replace("。", ".").replace("．", ".").replace("，", ".").replace(",", ".").replace(":", ".").replace("：", ".")
+    text = re.sub(r"[^A-Za-z0-9._-]", "", text)
+    return re.sub(r"\.{2,}", ".", text).strip("._-")
+
+
+def key(nick: str) -> str:
+    """O nick para comparar: minúsculas, sem o que o OCR troca (0 e o; 1, i e l) e só letras e algarismos."""
+    return re.sub(r"[^a-z0-9]", "", nick.lower().translate(str.maketrans("01i|", "olll")))
+
+
+def stem(nick: str) -> str:
+    """O nick sem a sigla do time ("Aiden.SSG" -> "Aiden"; "A_Star_2309.SSG" -> "A_Star_2309")."""
+    head, dot, tag = nick.rpartition(".")
+    return head if dot and len(head) >= 2 and 1 <= len(tag) <= 6 else nick
+
+
+_OURS = tuple(key(n) for n in NAMES)
+_OUR_TAG = key("100T")
+
+
+def ours(nick: str) -> bool:
+    """É um dos nossos? O nick sem a sigla é o de um deles, com qualquer sigla (Kason.SSG, Hotancold.M80); com letra trocada
+    pelo OCR ("SpiTz.10T"), só com a nossa sigla no fim."""
+    whole = key(nick)
+    if key(stem(nick)) in _OURS + (YOU,) or whole in _OURS:
+        return True
+    for n in range(len(_OUR_TAG) + 1, 1, -1):
+        base, tag = whole[:-n], whole[-n:]
+        if _lev(tag, _OUR_TAG) <= 1 and any(_lev(base, o) <= (1 if len(o) < 6 else 2) for o in _OURS):
+            return True
+    return False
+
+
+def same_nick(a: str, b: str) -> bool:
+    """Duas leituras do mesmo nick? (sem contar a sigla, que é igual nos cinco; "GitySSG" é "Gity.SSG" sem o ponto)"""
+    x, y = key(stem(a)), key(stem(b))
+    if x == y or key(a) == key(b):
+        return True
+    n = min(len(x), len(y))
+    return n >= 4 and _lev(x, y) <= (1 if n < 8 else 2)
+
+
+# ---------------------------------------------------------------- uma tela
+
+@lru_cache(maxsize=1)
+def _molds() -> np.ndarray:
+    with np.load(Path(__file__).parent / "assets" / "lobby_linhas.npz") as data:
+        return data["moldes"].astype(np.float32)
+
+
+def looks_like(tile: np.ndarray) -> float:
+    """Quanto a imagem parece o lobby (0 a 1), só pelas bordas horizontais das linhas dos dois times. Nas telas de treino o
+    lobby dá 0,55 a 0,85 e o resto menos de 0,48."""
+    gray = cv2.cvtColor(tile, cv2.COLOR_BGR2GRAY) if tile.ndim == 3 else tile
+    small = cv2.resize(gray, LOOK_SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)
+    edge = cv2.GaussianBlur(np.abs(cv2.Sobel(small, cv2.CV_32F, 0, 1, ksize=3)), (0, 0), 0.8)
+    edge = np.minimum(edge, LOOK_EDGE)[14:82, 18:146]
+    return max(float(cv2.matchTemplate(edge, m, cv2.TM_CCOEFF_NORMED).max()) for m in _molds())
+
+
+@dataclass
+class Screen:
+    """O lobby numa tela: os textos lidos em cada linha de cada coluna."""
+    t: float
+    tile: int
+    w: int
+    enemy: str                                      # a coluna do título "ENEMY TEAM": "left" ou "right"
+    rows: dict = field(default_factory=dict)        # (coluna, linha 0 a 4) -> [(texto, nota), ...]
+    box: tuple = ()                                 # o pedaço da tela com os nomes (x0, y0, x1, y1), para o recorte
+    times: int = 1                                  # quadros com esta mesma imagem
+
+    def name(self, spot) -> str:
+        """O nick da linha: a leitura de maior nota entre as que podem ser um nick."""
+        texts = [(score, text) for text, score in self.rows[spot] if NICK.match(text)]
+        return max(texts)[1] if texts else ""
+
+    def to_dict(self) -> dict:
+        return {"t": round(float(self.t), 2), "tela": int(self.tile), "w": int(self.w), "deles": self.enemy, "vezes": self.times,
+                "linhas": [[side[0], int(k), [[text, round(float(score), 3)] for text, score in texts]]
+                           for (side, k), texts in sorted(self.rows.items())]}
+
+    @staticmethod
+    def from_dict(data: dict) -> "Screen":
+        side = {"l": "left", "r": "right"}
+        return Screen(float(data["t"]), int(data["tela"]), int(data["w"]), data["deles"],
+                      {(side[s], int(k)): [(str(a), float(b)) for a, b in texts] for s, k, texts in data["linhas"]},
+                      times=int(data.get("vezes", 1)))
+
+
+def _grid(ys: list[float], title: float, d: float) -> tuple[float, float] | None:
+    """(altura da 1ª linha, passo) da lista de cada time, pelas linhas achadas pelo OCR."""
+    if not ys:
+        return None
+    best = None
+    for pitch in np.linspace(PITCH[0] * d, PITCH[1] * d, 33):
+        for off in np.linspace(-0.25, 0.25, 11):
+            first = title + (FIRST + off) * pitch
+            rel = (np.asarray(ys) - first) / pitch
+            k = np.round(rel)
+            fit = (np.abs(rel - k) <= ROW_TOL) & (k >= 0) & (k < TEAM)
+            if not fit.any():
+                continue
+            cost = (-int(fit.sum()), float(np.abs(rel - k)[fit].mean()) + 0.2 * abs(off))
+            if best is None or cost < best[0]:
+                best = (cost, first, pitch)
+    return best and (best[1], best[2])
+
+
+def _ink_end(gray: np.ndarray, pitch: float) -> int | None:
+    """Onde acaba o nick no recorte da linha (None sem letra nenhuma): no primeiro vão sem tinta."""
+    base, top = float(np.median(gray)), float(np.percentile(gray, 99.5))
+    if top - base < 40:
+        return None
+    ink = np.flatnonzero((gray > base + 0.45 * (top - base)).sum(axis=0) > 0)
+    if not len(ink):
+        return None
+    jump = np.flatnonzero(np.diff(ink) > GAP * pitch)
+    return int(ink[jump[0]] if len(jump) else ink[-1])
+
+
+def read(reader, tile: np.ndarray, t: float = 0.0, index: int = 0) -> Screen | None:
+    """Os nicks dos dois times numa tela do lobby (uma tela da grade ou a tela cheia); None se não é o lobby."""
+    h, w = tile.shape[:2]
+    if w < MIN_W or h < 120:
+        return None
+    y0 = int(BAND[0] * h)
+    scale = OCR_W / w
+    band = cv2.resize(tile[y0:int(BAND[1] * h)], None, fx=scale, fy=scale,
+                      interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA)
+    lines = reader.ocr(band)
+    titles: dict[str, tuple] = {}
+    marks = 0
+    for line in lines:
+        x = line.cx / OCR_W
+        if _matches(line.text, BACK) and x < 0.25 or _matches(line.text, CUSTOM_GAME) and 0.3 < x < 0.65:
+            marks += 1
+            continue
+        for who, words in (("enemy", ENEMY), ("ours", OURS)):
+            if _matches(line.text, words) and not (0.4 < x < 0.6):
+                titles.setdefault(who, (line, "left" if x < 0.5 else "right"))
+    if not marks or len(titles) < 2 or titles["enemy"][1] == titles["ours"][1]:
+        return None
+    left, right = sorted((titles["enemy"][0], titles["ours"][0]), key=lambda line: line.cx)
+    d = right.right - left.left
+    title = ((left.top + left.bottom) + (right.top + right.bottom)) / 4
+    if d < 0.45 * OCR_W or abs((left.top + left.bottom) - (right.top + right.bottom)) > 0.05 * d:
+        return None
+    starts = {"left": left.left + NICK_LEFT * d, "right": right.right + NICK_RIGHT * d}
+    found: list[tuple[str, float, str, float]] = []
+    for line in lines:
+        y = (line.top + line.bottom) / 2
+        if not title + 0.6 * PITCH[0] * d < y < title + (FIRST + TEAM - 0.4) * PITCH[1] * d:
+            continue
+        for side, x in starts.items():
+            if LINE_X[0] * d <= line.left - x <= LINE_X[1] * d:
+                found.append((side, y, clean(line.text), float(line.score)))
+    out = Screen(float(t), int(index), int(w), titles["enemy"][1])
+    grid = _grid([y for _, y, _, _ in found], title, d)
+    if grid is None:
+        grid = (title + FIRST * 0.0555 * d, 0.0555 * d)
+    first, pitch = grid
+    for side, y, text, score in found:
+        k = round((y - first) / pitch)
+        if 0 <= k < TEAM and abs((y - first) / pitch - k) <= ROW_TOL and text:
+            out.rows.setdefault((side, k), []).append((text, score))
+    # a segunda leitura: cada linha recortada do começo ao fim do nick, só com o reconhecedor (sem o desenho da esquerda)
+    for side, x in starts.items():
+        for k in range(TEAM):
+            if (side, k) not in out.rows:
+                continue
+            yc = first + k * pitch
+            ys = [y for s, y, _, _ in found if s == side and abs(y - yc) <= ROW_TOL * pitch]
+            yc = float(np.mean(ys)) if ys else yc
+            a, b = int(max(0, yc - 0.36 * pitch)), int(yc + 0.36 * pitch) + 1
+            c0, c1 = int(max(0, x - 0.004 * d)), int(x + NICK_W * d)
+            row = band[a:b, c0:c1]
+            if row.shape[0] < 8 or row.shape[1] < 20:
+                continue
+            end = _ink_end(cv2.cvtColor(row, cv2.COLOR_BGR2GRAY), pitch)
+            if end is None:
+                continue
+            text, score = reader.recognize(row[:, :min(row.shape[1], end + max(4, int(0.15 * pitch)))])
+            if clean(text):
+                out.rows[side, k].append((clean(text), float(score)))
+    top, low = title - 0.6 * pitch, first + (TEAM - 0.4) * pitch
+    out.box = (max(0, int((left.left - 0.06 * d) / scale)), max(0, int(top / scale) + y0),
+               min(w, int((right.right + 0.06 * d) / scale)), min(h, int(low / scale) + y0))
+    return out
+
+
+# ---------------------------------------------------------------- os nomes de um mapa
+
+@dataclass
+class Player:
+    """Um jogador que não é nosso, com tudo o que foi lido dele."""
+    votes: Counter = field(default_factory=Counter)     # grafia -> quantas leituras
+    weight: Counter = field(default_factory=Counter)    # ... e a soma das notas
+    images: dict = field(default_factory=dict)          # ... e as imagens, {(t, tela): largura da tela se as duas leituras são ela}
+    seen: list = field(default_factory=list)            # (t, tela, está na coluna dos nossos?) de cada tela em que está
+
+    def add(self, screen: Screen, texts: list[tuple[str, float]]) -> None:
+        for text, score in texts:
+            self.votes[text] += 1
+            self.weight[text] += score
+            twice = [a for a, _ in texts].count(text) > 1
+            self.images.setdefault(text, {})[screen.t, screen.tile] = screen.w if twice else 0
+
+    def spelling(self) -> str:
+        return max(self.votes, key=lambda s: (self.votes[s], self.weight[s], s))
+
+    def _undot(self) -> None:
+        """A leitura que perdeu o ponto ("GitySSG") conta para a que tem ("Gity.SSG")."""
+        for text in [s for s in self.votes if "." not in s]:
+            full = [s for s in self.votes if "." in s and s.replace(".", "") == text and self.votes[s] * 2 >= self.votes[text]]
+            if len(full) == 1:
+                self.votes[full[0]] += self.votes.pop(text)
+                self.weight[full[0]] += self.weight.pop(text)
+                self.images.pop(text)
+
+    def nick(self) -> tuple[str, bool]:
+        """(a grafia, se está confirmada): a mais lida; sem maioria, letra por letra entre as leituras do mesmo tamanho."""
+        self._undot()
+        text, total = self.spelling(), sum(self.votes.values())
+        images = self.images[text]
+        if self.votes[text] >= SHARE * total and (len(images) >= AGREE or max(images.values()) >= SOLO_W):
+            return text, True
+        size = Counter()
+        for s, n in self.votes.items():
+            size[len(s)] += n
+        long = max(size, key=lambda n: (size[n], n))
+        group = [s for s in self.votes if len(s) == long]
+        letters, sure = [], size[long] >= SHARE * total
+        for i in range(long):
+            count, weight, where = Counter(), Counter(), {}
+            for s in group:
+                count[s[i]] += self.votes[s]
+                weight[s[i]] += self.weight[s]
+                where.setdefault(s[i], set()).update(self.images[s])
+            letter = max(count, key=lambda c: (count[c], weight[c], c))
+            letters.append(letter)
+            sure &= len(where[letter]) >= AGREE and count[letter] >= SHARE * size[long]
+        voted = "".join(letters)
+        return (voted, sure) if NICK.match(voted) else (text, False)
+
+
+def team_tag(nicks: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
+    """A sigla é a mesma no time: a de quem não foi confirmado, lida a uma letra da sigla confirmada em 3 jogadores ou mais
+    ("Rival.SG", "Spiker.Wc"), é ela. A sigla diferente mesmo (um jogador emprestado) fica como está."""
+    tags = Counter(n[len(stem(n)) + 1:] for n, ok in nicks if ok and stem(n) != n)
+    if not tags:
+        return nicks
+    tag, count = tags.most_common(1)[0]
+    if count < 3:
+        return nicks
+    out = []
+    for nick, ok in nicks:
+        mine = nick[len(stem(nick)) + 1:]
+        if not ok and mine and mine != tag and _lev(key(mine), key(tag)) <= 1:
+            nick = f"{stem(nick)}.{tag}"
+        out.append((nick, ok))
+    return out
+
+
+@dataclass
+class MapNames:
+    """Os adversários de um mapa pelo lobby antes dele."""
+    names: list = field(default_factory=list)       # os nicks, com a sigla
+    complete: bool = False                          # os 5, confirmados
+    t: float | None = None                          # a hora da última leitura do lobby
+    others: list = field(default_factory=list)      # quem passou pelo lobby e não estava mais no fim (nem é nosso)
+    screens: list = field(default_factory=list)     # ``Screen``
+
+    def candidates(self) -> list[str]:
+        return list(self.names) + [n for n in self.others if n not in self.names]
+
+
+def _our_side(screen: Screen) -> str | None:
+    """A coluna dos nossos nesta tela, quando os times já estão separados: 3 ou mais nossos nela e nenhum na outra."""
+    mine = Counter(side for side, k in screen.rows if ours(screen.name((side, k))))
+    side = max(mine, key=mine.get, default=None)
+    return side if side and mine[side] >= 3 and sum(mine.values()) == mine[side] else None
+
+
+def players(screens: list[Screen]) -> list[Player]:
+    """Os jogadores que não são nossos nessas telas. Dois nicks da mesma tela são dois jogadores, por mais parecidos que
+    sejam; entre telas, o mesmo nick é o que se parece (``same_nick``)."""
+    out: list[Player] = []
+    for screen in sorted(screens, key=lambda s: (-s.w, -s.t)):
+        mine = _our_side(screen)
+        used: set[int] = set()
+        for spot in sorted(screen.rows):
+            name = screen.name(spot)
+            if not name or ours(name):
+                continue
+            rank = sorted((0 if key(p.spelling()) == key(name) else _lev(key(p.spelling()), key(name)), i)
+                          for i, p in enumerate(out) if i not in used and same_nick(p.spelling(), name))
+            if rank:
+                i = rank[0][1]
+            else:
+                i = len(out)
+                out.append(Player())
+            used.add(i)
+            out[i].add(screen, [(text, score) for text, score in screen.rows[spot] if NICK.match(text) and same_nick(text, name)])
+            out[i].seen.append((screen.t, screen.tile, mine is not None and spot[0] == mine))
+    return out
+
+
+def decide(screens: list[Screen]) -> MapNames:
+    """Os adversários do mapa: os que estão no fim do lobby (``FINAL_S``), do lado que não é o nosso."""
+    screens = [s for s in screens if s.rows]
+    if not screens:
+        return MapNames()
+    last = max(s.t for s in screens)
+    # a última imagem de cada tela no fim do lobby (a tela que saiu dele antes não conta quem entrou depois)
+    final = [s for s in screens if last - s.t <= FINAL_S]
+    newest = {tile: max(s.t for s in final if s.tile == tile) for tile in {s.tile for s in final}}
+    now = [s for s in final if s.t == newest[s.tile]]
+    sided = [s for s in now if _our_side(s) is not None]
+    everyone = players(screens)
+    names, others, sure = [], [], True
+    for p, (text, ok) in zip(everyone, team_tag([p.nick() for p in everyone])):
+        at_end = {(t, tile): mine for t, tile, mine in p.seen}
+        there = [at_end[s.t, s.tile] for s in now if (s.t, s.tile) in at_end]
+        if there and not (sided and sum(there) * 2 > len(there)):
+            names.append(text)
+            sure &= ok
+        elif sum(p.votes.values()) >= AGREE:
+            others.append(text)
+    complete = sure and len(names) == TEAM and bool(sided)
+    return MapNames(names, complete, last, others, screens)
+
+
+# ---------------------------------------------------------------- a busca no vídeo
+
+class LobbyNames:
+    """Procura o lobby antes de cada mapa e lê os nicks. Nunca levanta: um erro vira um aviso (``error``)."""
+
+    def __init__(self, path, reader, *, max_height: int, make_tracker, frames=None, interval=None, log=print, on_progress=None):
+        from . import video
+
+        self.path, self.reader, self.max_height, self.make_tracker = path, reader, max_height, make_tracker
+        self.frames = frames or video.iter_frames
+        self.interval = interval or video.keyframe_interval
+        self.log, self.on_progress = log, on_progress
+        self.maps: dict[int, MapNames] = {}
+        self.shots: list[tuple[int, float, int, np.ndarray]] = []       # (mapa, hora, tela, recorte)
+        self.seconds, self.reads, self.looked = 0.0, 0, 0
+        self.error = ""
+
+    def run(self, maps, *, start: float = 0.0, end: float | None = None) -> dict[int, MapNames]:
+        t0 = time.time()
+        todo = windows(maps, start, end)
+        for i, (number, lo, hi) in enumerate(todo):
+            if self.on_progress is not None:
+                self.on_progress(100.0 * i / len(todo), "nomes no lobby")
+            try:
+                self.maps[number] = self._map(number, lo, hi)
+            except Exception as exc:        # noqa: BLE001 (os nomes do lobby são só um campo a mais: a análise segue)
+                self.error = f"{type(exc).__name__}: {exc}"
+        self.seconds += time.time() - t0
+        return self.maps
+
+    def _map(self, number: int, lo: float, hi: float) -> MapNames:
+        t0, reads0 = time.time(), self.reads
+        gop = self.interval(self.path, lo, min(60.0, hi - lo))
+        quick = gop is not None and gop <= MAX_KEYFRAME_S
+        screens: list[Screen] = []
+        kept: dict[tuple[float, int], np.ndarray] = {}
+        found, b = False, hi
+        while b > lo + 1 and time.time() - t0 < MAX_SECONDS and self.reads - reads0 < MAX_READS:
+            a = max(lo, b - CHUNK_S)
+            tiles, tracker = [], None
+            for t, frame in self.frames(self.path, 1.0 / STEP_S, start=a, end=b, max_height=self.max_height,
+                                        keyframes_only=quick):
+                if tracker is None:
+                    tracker = self.make_tracker(frame)
+                for tile in tracker.update(frame):
+                    if tile.w < MIN_W or tile.h < 120:
+                        continue
+                    self.looked += 1
+                    img = tile.crop(frame)
+                    if looks_like(img) >= LOOK_MIN:
+                        tiles.append((t, tile.id, img.copy()))
+            before = len(screens)
+            self._read(tiles, screens, kept, t0, reads0)
+            if len(screens) > before:
+                found = True
+            names = decide(screens)
+            # os 5 confirmados; ou o lobby acabou de aparecer e o pedaço de antes dele já foi visto também
+            if names.complete or found and len(screens) == before:
+                break
+            if found and names.t is not None and names.t - a > 3 * FINAL_S:
+                break
+            b = a
+        names = decide(screens)
+        self._keep_shots(number, names, kept)
+        return names
+
+    def _read(self, tiles, screens: list[Screen], kept: dict, t0: float, reads0: int) -> None:
+        """Lê as telas do pedaço, da última para a primeira; a imagem igual à já lida da mesma tela só conta mais uma vez."""
+        seen: dict[int, list[tuple[np.ndarray, Screen | None]]] = {}
+        for t, index, img in sorted(tiles, key=lambda x: (-x[0], x[1])):
+            small = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (240, 135), interpolation=cv2.INTER_AREA).astype(np.float32)
+            twin = next((s for sig, s in seen.get(index, ()) if float(np.abs(sig - small).mean()) <= SAME), False)
+            if twin is not False:
+                if twin is not None:
+                    twin.times += 1
+                continue
+            if self.reads - reads0 >= MAX_READS or time.time() - t0 >= MAX_SECONDS:
+                return
+            self.reads += 1
+            screen = read(self.reader, img, t, index)
+            seen.setdefault(index, []).append((small, screen))
+            if screen is not None:
+                screens.append(screen)
+                kept[screen.t, screen.tile] = img
+            if len(screens) >= TEAM and decide(screens).complete:
+                return
+
+    def _keep_shots(self, number: int, names: MapNames, kept: dict) -> None:
+        best = sorted((s for s in names.screens if (s.t, s.tile) in kept and s.box),
+                      key=lambda s: (-len(s.rows), -s.t, -s.w))[:SHOTS]
+        for s in best:
+            x0, y0, x1, y1 = s.box
+            crop = kept[s.t, s.tile][y0:y1, x0:x1]
+            if crop.size and crop.shape[1] > SHOT_W:
+                crop = cv2.resize(crop, (SHOT_W, max(1, round(crop.shape[0] * SHOT_W / crop.shape[1]))), interpolation=cv2.INTER_AREA)
+            if crop.size:
+                self.shots.append((number, s.t, s.tile, crop))
+
+    # ------------------------------------------------------------ gravação
+
+    def to_dict(self) -> dict:
+        out = {"formato": FORMAT, "segundos": round(self.seconds, 1), "leituras": self.reads, "mapas": [
+            {"mapa": int(n), "nomes": m.names, "completo": m.complete, "t": None if m.t is None else round(m.t, 2),
+             "outros": m.others, "telas": [s.to_dict() for s in m.screens]} for n, m in sorted(self.maps.items())]}
+        if self.error:
+            out["erro"] = self.error[:200]
+        return out
+
+    def shot_arrays(self) -> dict | None:
+        """Os recortes, em jpg, para o ``FILE``."""
+        if not self.shots:
+            return None
+        jpgs = [cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].ravel() for *_, img in self.shots]
+        return {"mapa": np.array([s[0] for s in self.shots], np.int32), "t": np.array([s[1] for s in self.shots], np.float64),
+                "tela": np.array([s[2] for s in self.shots], np.int32),
+                "tamanho": np.array([len(j) for j in jpgs], np.int64), "jpg": np.concatenate(jpgs)}
+
+    def summary(self) -> str:
+        text = "; ".join(f"mapa {n}: {', '.join(m.names) or 'lobby não achado'}{' (os 5)' if m.complete else ''}"
+                         for n, m in sorted(self.maps.items()))
+        return (text or "nenhum mapa") + (f" (erro: {self.error})" if self.error else "")
+
+
+def windows(maps, start: float = 0.0, end: float | None = None) -> list[tuple[int, float, float]]:
+    """(número do mapa, começo, fim) de onde o lobby de cada mapa pode estar no vídeo: do último banner do mapa anterior a
+    ``BEFORE_BANNER_S`` antes do primeiro banner deste, sem voltar mais que ``BACK_S``."""
+    out, previous = [], start
+    for match in maps:
+        real = [(k, ev) for k, ev in enumerate(match.rounds) if not ev.placeholder]
+        if real:
+            k, first = real[0]
+            hi = first.t_start - BEFORE_BANNER_S
+            if end is not None:
+                hi = min(hi, end)
+            lo = max(previous, first.t_start - BACK_S - ROUND_S * k)
+            if hi - lo > 2:
+                out.append((match.number, lo, hi))
+            previous = max(ev.t_end for _, ev in real) + AFTER_PREVIOUS_S
+    return out
+
+
+# ---------------------------------------------------------------- das leituras gravadas
+
+def from_readings(data: dict | None) -> dict[int, MapNames]:
+    """Os nomes de cada mapa pelas leituras gravadas (``readings["lobby_nomes"]``), decididos de novo."""
+    out = {}
+    for m in (data or {}).get("mapas", []):
+        out[int(m["mapa"])] = decide([Screen.from_dict(s) for s in m.get("telas", [])])
+    return out
+
+
+def load_shots(path) -> list[tuple[int, float, int, np.ndarray]]:
+    """Os recortes do ``FILE``: (mapa, hora, tela, imagem)."""
+    with np.load(path) as data:
+        ends = np.cumsum(data["tamanho"])
+        jpg = data["jpg"]
+        return [(int(m), float(t), int(i), cv2.imdecode(jpg[b - n:b], cv2.IMREAD_COLOR))
+                for m, t, i, n, b in zip(data["mapa"], data["t"], data["tela"], data["tamanho"], ends)]
+
+
+def roster(found: dict[int, MapNames], number: int) -> tuple[list[str], bool]:
+    """(nicks candidatos do mapa ``number``, são os 5 deste mapa?). O vídeo quase sempre começa com o 1º mapa andando, sem o
+    lobby dele: aí valem os do lobby mais perto, sem a garantia (o time pode ter trocado alguém)."""
+    mine = found.get(number)
+    if mine is not None and mine.names:
+        return mine.candidates(), mine.complete
+    near = sorted((abs(n - number), -n) for n, m in found.items() if m.names)
+    return (found[-near[0][1]].candidates(), False) if near else ([], False)
