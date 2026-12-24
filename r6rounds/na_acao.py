@@ -14,7 +14,7 @@ só diz QUEM está em cada lugar (os nicks); QUAL personagem sai só destes íco
 2. Os ícones (``notes``): cada um dos cinco vira um recorte de tamanho padrão, comparado com os moldes
    (``assets/barra.npz``: o ícone oficial, desenhado como o jogo o põe na barra, e a média dos recortes das lives de treino), na cor
    e com uma folga de posição. O oficial é o que reconhece o personagem que ainda não apareceu no treino: o ícone puro, sobre um
-   fundo liso, parecia-se só .78 com o da barra, e o Kali (KAL) saía Twitch ou Montagne nas lives de agosto; com o fundo em degradê, a
+   fundo liso, parecia-se só .78 com o da barra, e a Kali (KAL) saía Twitch ou Montagne nas lives de agosto; com o fundo em degradê, a
    cor borrada e o tamanho ajustados aos personagens que já têm recorte (um molde na barra escura e outro na clara), .95.
    ``ActionWatcher`` lê os primeiros ``READS`` quadros de cada tela em que a barra aparece, no começo da ação ou mais tarde (a
    tela tampada pelo TAB, que caiu e voltou...), e guarda a média da metade de maior nota.

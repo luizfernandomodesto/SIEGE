@@ -514,7 +514,7 @@ ICONS = Path(__file__).parent / "data" / "barra_icones.npz"
 @pytest.mark.parametrize("op", ["KAL", "IQ", "MAV", "NOK", "ZER", "VIG", "DOC", "ROO"])
 def test_the_operators_never_seen_in_training(op):
     """Recortes da barra (lives de treino, conferidos a olho) dos personagens que nenhuma live usada nos moldes tinha: só o ícone
-    oficial os reconhece, e ele tem de se parecer com o da barra. Com o ícone puro, o Kali (KAL) saía Twitch ou Montagne, o
+    oficial os reconhece, e ele tem de se parecer com o da barra. Com o ícone puro, a Kali (KAL) saía Twitch ou Montagne, o
     Vigil (VIG) saía Jäger, e o Doc e o Rook, Aruni."""
     with np.load(ICONS) as z:
         side = {code: side for side, code, _ in z["meta"]}[op]
