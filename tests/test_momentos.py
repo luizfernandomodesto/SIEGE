@@ -244,9 +244,9 @@ def test_the_second_tab_of_the_sheet(tmp_path):
     assert book.sheetnames == ["Rounds", CLOCK_TAB]
     rows = [list(r) for r in book[CLOCK_TAB].iter_rows(values_only=True)]
     assert rows[0] == [title for title, _ in CLOCK_COLUMNS]
-    assert rows[1][1:] == ["DARKZERO", "Chalet", 1, None, "W", "Spiritz", "Kill", "2:20",
+    assert rows[1][1:] == ["DARKZERO", "Chalet", 1, None, "W", "Spiritz", "Kill", "?", "2:20",
                            "https://www.youtube.com/watch?v=abcdefghijk&t=1035s"]
-    assert [r[6:9] for r in rows[1:]] == [["Spiritz", "Kill", "2:20"], ["Spiritz", "Morreu", "1:30"]] * 2
+    assert [r[6:10] for r in rows[1:]] == [["Spiritz", "Kill", "?", "2:20"], ["Spiritz", "Morreu", "?", "1:30"]] * 2
     # de volta: as linhas do vídeo com os momentos, também no mapa jogado duas vezes
     again = read_sheet(path)
     assert [[m.text() for m in r.moments] for r in again] == [["Spiritz kill 2:20", "Spiritz morreu 1:30"], [], []] * 2
@@ -310,7 +310,7 @@ def test_an_error_in_the_clocks_does_not_lose_the_sheet(tmp_path, monkeypatch):
     write_outputs(SOURCE, [_match()], tmp_path / "live")
     path = tmp_path / "live" / "planilha.xlsx"
     assert read_tables(path)[0] == read_tables(tmp_path / "a.xlsx")[0]
-    assert [r[6:9] for r in read_tables(path)[1][1:]] == [["Spiritz", "Kill", "?"], ["Spiritz", "Morreu", "?"]]
+    assert [r[6:10] for r in read_tables(path)[1][1:]] == [["Spiritz", "Kill", "?", "?"], ["Spiritz", "Morreu", "?", "?"]]
     text = (tmp_path / "live" / "resultado.txt").read_text(encoding="utf-8")
     assert "    erro do programa (RuntimeError: quebrou)" in text and "Kills e mortes" in text
     assert "erro do programa (RuntimeError: quebrou)" in (tmp_path / "live" / "relatorio.html").read_text(encoding="utf-8")
@@ -349,7 +349,7 @@ def test_the_clock_typed_in_excel(tmp_path):
     import datetime
 
     book = openpyxl.load_workbook(path)
-    book[CLOCK_TAB]["I2"] = datetime.time(1, 5)
+    book[CLOCK_TAB]["J2"] = datetime.time(1, 5)
     book.save(path)
     assert [m.text() for m in read_sheet(path)[0].moments] == ["Spiritz kill 1:05", "Spiritz morreu 1:30"]
     assert [_typed_clock(x) for x in ("0.0451388888888889", "3.125E-2", "0.125", "6.9444444444444447E-4")] == ["1:05", "0:45", "3:00", "0:01"]

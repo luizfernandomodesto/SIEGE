@@ -766,6 +766,8 @@ class Line:
     bar: np.ndarray | None = field(default=None, repr=False, compare=False)    # barra de cima (BAR)
     # live de uma tela só: morte lida sem ninguém antes do nick (``feedocr.FeedText.bare``)
     bare: bool = field(default=False, repr=False, compare=False)
+    # live de uma tela só: o texto lido da linha (``feedocr.FeedText``), para o nome do adversário (``oponente``)
+    reads: tuple = field(default=(), repr=False, compare=False)
     # de cada recorte: (em qual vez que a linha foi vista, 0 = a 1ª; a hora; a posição). Os
     # tardios (CROP_OBS_LATE) passam das KEEP_OBS observações guardadas: a hora só está aqui
     crop_at: list[tuple[int, float, int]] = field(default_factory=list, repr=False, compare=False)

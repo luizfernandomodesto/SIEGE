@@ -16,7 +16,7 @@
 const PLANILHA = '__PLANILHA__';
 const CHAVE = '__CHAVE__';
 
-const VERSAO = 3;                      // (3: os personagens, "Atom OP" a "Kas OP", e a aba "Kill Timings")
+const VERSAO = 4;                      // (3: os personagens e a aba "Kill Timings"; 4: a coluna "Opponent" dela)
 const ABAS_DOS_ROUNDS = ['Dados das Taticas', 'Round Data'];       // a mesma aba, com o nome velho ou com o novo
 const ABA_HOMEPAGE = '(Scrim) Homepage';
 const ABA_RELOGIO = 'Kill Timings';
@@ -40,8 +40,9 @@ const COLUNAS_PERMITIDAS = new Set(
 // Na Homepage, os títulos da tabela; os bans têm um título só para cada três ("100T BANS", com o ícone ao lado de cada um).
 const TITULOS_HOMEPAGE = ['day', 'team', 'map', 'atk', 'def', 'result', 'vodlink'];
 const GRUPOS_DE_BANS = ['100tbans', 'enemybans'];
-// A aba dos horários: as 12 primeiras colunas são do programa, e da 13ª em diante é tudo do analista. "serve" é outro
-// formato que ele pode ter escolhido para a coluna sem atrapalhar.
+// A aba dos horários: as 13 primeiras colunas são do programa, e da 14ª em diante é tudo do analista. "serve" é outro
+// formato que ele pode ter escolhido para a coluna sem atrapalhar; "outros", outros títulos que valem. A aba de antes da
+// versão 4 não tem a "Opponent": ela é lida assim mesmo, e a coluna entra na primeira gravação (criarColuna_).
 const TEXTO_CURTO = /^[^\s=+\-@'][^\n]{0,59}$/;
 const RELOGIO = /^[0-3]:[0-5]\d$/;
 // (só as páginas de vídeo: "youtube.com/redirect" leva a qualquer outro site)
@@ -59,6 +60,7 @@ const COLUNAS_DO_RELOGIO = [
   { titulo: 'Bomb', largura: 220, esquerda: true, formato: '@', vale: (v) => v === '' || curto_(v) },
   { titulo: 'Player', largura: 130, formato: '@', vale: curto_ },
   { titulo: 'Event', largura: 120, formato: '@', vale: (v) => ['Kill', 'Died', 'Plant'].includes(v) },
+  { titulo: 'Opponent', largura: 140, formato: '@', outros: ['Oponente'], vale: (v) => v === '' || curto_(v) },
   { titulo: 'Clock', largura: 130, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
     vale: (v) => v === '' || v === '?' || (typeof v === 'string' && RELOGIO.test(v)) },
   { titulo: 'Post-plant', largura: 150, formato: FORMATO_DE_RELOGIO, serve: OUTRO_RELOGIO,
@@ -68,7 +70,11 @@ const COLUNAS_DO_RELOGIO = [
 ];
 const LARGURA_DO_RELOGIO = COLUNAS_DO_RELOGIO.length;
 const LINHA_VAZIA = COLUNAS_DO_RELOGIO.map(() => '');
-const [COL_DATA, COL_ROUND, COL_JOGADOR, COL_EVENTO, COL_RELOGIO, COL_POS, COL_LINK] = [0, 3, 7, 8, 9, 10, 11];
+const [COL_DATA, COL_ROUND, COL_JOGADOR, COL_EVENTO, COL_OPONENTE, COL_RELOGIO, COL_POS, COL_LINK] = [0, 3, 7, 8, 9, 10, 11,
+  12];
+const COLUNAS_DE_ANTES = COLUNAS_DO_RELOGIO.filter((c, j) => j !== COL_OPONENTE);
+// Quantas colunas do programa a aba tem agora (p.semColuna: ainda sem a "Opponent").
+const largura_ = (p) => LARGURA_DO_RELOGIO - (p.semColuna ? 1 : 0);
 // A linha em que Date, Team ou Map não são os da de cima (sem ";" nem ",": o separador muda com o idioma da planilha)
 const COMECO_DE_MAPA = '=($A2<>"")*(($A2<>$A1)+($B2<>$B1)+($C2<>$C1))>0';
 const ENCHE_A_COLUNA = /ARRAYFORMULA|IMPORTRANGE|QUERY|FILTER|MAP\(|^=\s*\{/i;     // na 1ª linha da tabela: a fórmula é da coluna
@@ -521,7 +527,9 @@ function abrirRelogio_() {
   const aba = planilha.getSheetByName(ABA_RELOGIO);
   const p = { planilha: planilha, aba: aba, data: datas_(planilha), linhaDosTitulos: 1, homepage: false };
   const titulos = (folha) => folha.getRange(1, 1, 1, folha.getMaxColumns()).getValues()[0].map((v) => String(lido_(p, v)));
-  const saoOsDela = (vistos) => COLUNAS_DO_RELOGIO.every((c, j) => titulo_(vistos[j] || '') === titulo_(c.titulo));
+  const nomes = (c) => [c.titulo].concat(c.outros || []).map(titulo_);
+  const saoOs = (vistos, colunas) => colunas.every((c, j) => nomes(c).includes(titulo_(vistos[j] || '')));
+  const saoOsDela = (vistos) => saoOs(vistos, COLUNAS_DO_RELOGIO) || saoOs(vistos, COLUNAS_DE_ANTES);
   if (!aba) {
     // (com outro nome e os mesmos títulos é ela: criar outra deixaria os horários divididos em duas)
     const parecida = planilha.getSheets().find((s) => titulo_(s.getName()) === titulo_(ABA_RELOGIO)
@@ -532,9 +540,16 @@ function abrirRelogio_() {
   }
   p.titulos = titulos(aba);
   if (!saoOsDela(p.titulos)) {
-    throw recusa_('cabecalho', 'os títulos da aba "' + ABA_RELOGIO + '" não são os do programa: as 12 primeiras colunas têm '
-      + 'que ser ' + COLUNAS_DO_RELOGIO.map((c) => c.titulo).join(', ') + ', nesta ordem. Volte os títulos, ou mude o nome '
-      + 'dessa aba para o programa criar outra');
+    throw recusa_('cabecalho', 'os títulos da aba "' + ABA_RELOGIO + '" não são os do programa: as primeiras colunas têm '
+      + 'que ser ' + COLUNAS_DO_RELOGIO.map((c) => c.titulo).join(', ') + ', nesta ordem (sem a "Opponent", o programa a '
+      + 'cria). Volte os títulos, ou mude o nome dessa aba para o programa criar outra');
+  }
+  p.semColuna = !saoOs(p.titulos, COLUNAS_DO_RELOGIO);
+  // (uma "Opponent" dele em outro lugar: criar a segunda deixaria os nomes divididos em duas)
+  const solta = p.semColuna ? p.titulos.findIndex((t) => nomes(COLUNAS_DO_RELOGIO[COL_OPONENTE]).includes(titulo_(t))) : -1;
+  if (solta >= 0) {
+    throw recusa_('cabecalho', 'a aba "' + ABA_RELOGIO + '" já tem uma coluna "' + p.titulos[solta] + '" fora do lugar (a '
+      + 'coluna ' + letra_(solta + 1) + '): ponha essa coluna logo depois de "Event", ou mude o título dela, e envie de novo');
   }
   return p;
 }
@@ -552,8 +567,8 @@ function lerRelogio_() {
     acima = linha;
   });
   return {
-    ok: true, versao: VERSAO, existe: true, cabecalho: p.titulos.slice(0, LARGURA_DO_RELOGIO), linhas: linhas,
-    livre: livre_(foto),
+    ok: true, versao: VERSAO, existe: true, cabecalho: COLUNAS_DO_RELOGIO.map((c) => c.titulo), linhas: linhas,
+    livre: livre_(foto), sem_coluna: p.semColuna,
   };
 }
 
@@ -561,7 +576,7 @@ function vazia_(linha) {
   return linha.every((v) => v === '');
 }
 
-/** A primeira linha livre: a de baixo da última com alguma coisa nas 12 colunas. */
+/** A primeira linha livre: a de baixo da última com alguma coisa nas colunas do programa. */
 function livre_(foto) {
   let quantas = foto.linhas.length;
   while (quantas > 0 && vazia_(foto.linhas[quantas - 1])) quantas--;
@@ -569,16 +584,18 @@ function livre_(foto) {
 }
 
 /**
- * As 12 colunas de um pedaço da aba. "linhas" é como o programa vê (a data "AAAA-MM-DD", o relógio "2:20", o link o endereço
+ * As 13 colunas de um pedaço da aba (na aba sem a "Opponent", ela vem vazia no lugar dela). "linhas" é como o programa vê (a data "AAAA-MM-DD", o relógio "2:20", o link o endereço
  * dele, e uma fórmula o texto dela); "crus" e "ricos" servem para pôr tudo de volta. O texto que a célula mostra e o link
  * escondido nela são lentos de ler: só são pedidos nas colunas em que alguma célula precisa.
  */
 function fotografar_(p, primeira, quantas) {
   if (quantas < 1) return { crus: [], formulas: [], ricos: [], linhas: [] };
-  const area = p.aba.getRange(primeira, 1, quantas, LARGURA_DO_RELOGIO);
-  const crus = area.getValues();
-  const formulas = area.getFormulas();
-  const coluna = (j) => p.aba.getRange(primeira, j + 1, quantas, 1);
+  const area = p.aba.getRange(primeira, 1, quantas, largura_(p));
+  const abrir = (matriz) => (p.semColuna
+    ? matriz.map((l) => l.slice(0, COL_OPONENTE).concat([''], l.slice(COL_OPONENTE))) : matriz);
+  const crus = abrir(area.getValues());
+  const formulas = abrir(area.getFormulas());
+  const coluna = (j) => p.aba.getRange(primeira, j + 1 - (p.semColuna && j > COL_OPONENTE ? 1 : 0), quantas, 1);
   const mostrados = {};
   const mostrado = (i, j) => {
     mostrados[j] = mostrados[j] || coluna(j).getDisplayValues();
@@ -617,9 +634,9 @@ function horaLida_(valor, texto) {
 }
 
 /**
- * {"versao_da_aba": "nova" ou "existe", "livre": N,
- *  "novas": [{"depois_de": linha, "acima": [12 valores], "abaixo": [12 valores], "linhas": [[12 valores], ...]}, ...],
- *  "trocas": [{"antes": [[linha, 12 valores], ...], "depois": [[12 valores], ...]}, ...]}
+ * {"versao_da_aba": "nova", "existe" ou "sem_coluna" (existe, ainda sem a "Opponent": ela entra antes de gravar), "livre": N,
+ *  "novas": [{"depois_de": linha, "acima": [13 valores], "abaixo": [13 valores], "linhas": [[13 valores], ...]}, ...],
+ *  "trocas": [{"antes": [[linha, 13 valores], ...], "depois": [[13 valores], ...]}, ...]}
  * As novas entram embaixo da linha dada (1: logo embaixo do título), entre as duas que o programa viu ali. Cada troca é um
  * round, com as linhas dele como o programa viu e as que ficam no lugar. "livre" é a primeira linha livre da leitura. O mesmo
  * pedido mandado duas vezes já não acha as linhas, as vizinhas ou a livre como eram, e é recusado.
@@ -643,7 +660,7 @@ function gravarRelogio_(pedido) {
   }
   const nova = pedido.versao_da_aba === 'nova';
   const umRound = (linhas) => linhas.length && linhas.every((l) => iguais_(l.slice(0, 4), linhas[0].slice(0, 4)));
-  if ((!nova && pedido.versao_da_aba !== 'existe') || !Number.isInteger(pedido.livre) || pedido.livre < 2
+  if (!['nova', 'existe', 'sem_coluna'].includes(pedido.versao_da_aba) || !Number.isInteger(pedido.livre) || pedido.livre < 2
       || (nova && (trocas.length || pedido.livre !== 2)) || blocos.some((b) => b.depoisDe >= pedido.livre)
       || trocas.some((t) => !umRound(t.antes.map((l) => l.slice(1))) || !umRound(t.depois))
       || antes.some((l) => vazia_(l.slice(1))) || new Set(antes.map((l) => l[0])).size !== antes.length) {
@@ -653,7 +670,21 @@ function gravarRelogio_(pedido) {
   if (nova === !!p.aba) {
     throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" ' + (nova ? 'já existe' : 'não está mais na planilha'));
   }
-  if (!nova) return escreverRelogio_(p, pedido.livre, blocos, trocas);
+  if (!nova) {
+    if ((pedido.versao_da_aba === 'sem_coluna') !== p.semColuna) {
+      throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" mudou depois da leitura: a coluna "Opponent" '
+        + (p.semColuna ? 'saiu' : 'já está lá'));
+    }
+    const criou = p.semColuna;
+    if (criou) criarColuna_(p, pedido.livre, blocos, trocas);
+    const feito = escreverRelogio_(p, pedido.livre, blocos, trocas);
+    if (criou) {
+      feito.aviso = ['a aba "' + ABA_RELOGIO + '" ganhou a coluna "Opponent" depois de "Event" (a coluna '
+        + letra_(COL_OPONENTE + 1) + '): o que estava dali para a direita andou uma coluna', feito.aviso]
+        .filter((a) => a).join('; ');
+    }
+    return feito;
+  }
   try {
     criarRelogio_(p);
     return escreverRelogio_(p, 2, blocos, []);
@@ -661,6 +692,37 @@ function gravarRelogio_(pedido) {
     // (alguém já escreveu na aba nova: ela fica, com os títulos, e o programa lê de novo)
     if (erro && erro.recusa && erro.recusa.erro === 'mudou') throw erro;
     throw semAAba_(p, erro);
+  }
+}
+
+/**
+ * A aba de antes da coluna "Opponent": com a leitura do programa ainda valendo, põe a coluna logo depois de "Event". O que
+ * está dali para a direita (Clock, Post-plant, Link e as colunas do analista) anda uma coluna, sem perder nada.
+ */
+function criarColuna_(p, livre, blocos, trocas) {
+  conferirRelogio_(p, fotografar_(p, 2, p.aba.getMaxRows() - 1), livre, blocos, trocas);
+  const coluna = COL_OPONENTE + 1;
+  try {
+    p.aba.insertColumnAfter(coluna - 1);
+    SpreadsheetApp.flush();
+  } catch (erro) {
+    throw recusa_('interno', 'a planilha não deixou criar a coluna "Opponent" na aba "' + ABA_RELOGIO + '" (ela é '
+      + 'protegida?), e nada foi gravado (' + limpo_(erro) + ')', [], { desfeito: true });
+  }
+  p.semColuna = false;
+  try {
+    SpreadsheetApp.flush();
+    const linhas = p.aba.getMaxRows();
+    p.aba.getRange(1, coluna - 1, linhas, 1).copyTo(p.aba.getRange(1, coluna, linhas, 1),
+      SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    p.aba.getRange(2, coluna, linhas - 1, 1).setNumberFormat(COLUNAS_DO_RELOGIO[COL_OPONENTE].formato);
+    p.aba.getRange(1, coluna, 1, 1).setValues([[COLUNAS_DO_RELOGIO[COL_OPONENTE].titulo]]);
+    p.aba.setColumnWidth(coluna, COLUNAS_DO_RELOGIO[COL_OPONENTE].largura);
+    SpreadsheetApp.flush();
+  } catch (erro) {
+    tentar_(() => SpreadsheetApp.flush());
+    throw recusa_('interno', 'a coluna nova da aba "' + ABA_RELOGIO + '" ficou pela metade, e nada mais foi gravado: escreva '
+      + '"Opponent" no alto da coluna ' + letra_(coluna) + ' e envie de novo (' + limpo_(erro) + ')', [], { desfeito: false });
   }
 }
 
@@ -811,7 +873,7 @@ function escreverRelogio_(p, livre, blocos, trocas) {
 
 /** As linhas das trocas e as vizinhas das novas têm que estar como o programa viu, e a primeira livre tem que ser a mesma. */
 function conferirRelogio_(p, foto, livre, blocos, trocas) {
-  const topo = p.aba.getRange(1, 1, 1, LARGURA_DO_RELOGIO).getFormulas()[0];
+  const topo = p.aba.getRange(1, 1, 1, largura_(p)).getFormulas()[0];
   if (topo.some((f) => f) || (foto.formulas[0] || []).some((f) => ENCHE_A_COLUNA.test(f))) {
     throw recusa_('formula', 'a aba "' + ABA_RELOGIO + '" vem de uma fórmula: o script não escreve nela');
   }
@@ -828,8 +890,8 @@ function conferirRelogio_(p, foto, livre, blocos, trocas) {
   }
   const comFormula = antes.find((linha) => foto.formulas[linha[0] - 2].some((f) => f));
   if (comFormula) {
-    throw recusa_('formula', 'a linha ' + comFormula[0] + ' da aba "' + ABA_RELOGIO + '" tem uma fórmula nas 12 primeiras '
-      + 'colunas: o script não escreve nela');
+    throw recusa_('formula', 'a linha ' + comFormula[0] + ' da aba "' + ABA_RELOGIO + '" tem uma fórmula nas '
+      + largura_(p) + ' primeiras colunas: o script não escreve nela');
   }
 }
 
@@ -903,7 +965,7 @@ function pedaco_(linhas) {
 }
 
 /**
- * Das linhas dadas, as com alguma coisa do analista: escrita à direita das 12 colunas, ou numa nota. O que ele escreveu é
+ * Das linhas dadas, as com alguma coisa do analista: escrita à direita das 13 colunas, ou numa nota. O que ele escreveu é
  * daquela kill, e não do lugar. (A fórmula não conta: ela faz a conta da linha, seja qual for a kill.)
  */
 function anotadas_(p, linhas) {
@@ -942,13 +1004,17 @@ function casar_(antes, depois, anotadas) {
   const mesmas = (i, j, colunas) => colunas.every((c) => antes[i][c + 1] === depois[j][c]);
   const mesmaKill = (i, j) => mesmas(i, j, [COL_JOGADOR, COL_EVENTO]);
   const mesmaHora = (i, j) => mesmas(i, j, [COL_RELOGIO, COL_POS]);
+  const mesmoOponente = (i, j) => !['', '?'].includes(depois[j][COL_OPONENTE]) && mesmas(i, j, [COL_OPONENTE]);
   const nota = (i, j) => (iguais_(antes[i].slice(1), depois[j]) ? 8 : mesmaKill(i, j) ? (mesmaHora(i, j) ? 6 : 4)
-    : mesmaHora(i, j) && mesmas(i, j, [COL_EVENTO]) ? 2 : 0) + (anotadas.has(antes[i][0]) ? 1 : 0);
+    : mesmaHora(i, j) && mesmas(i, j, [COL_EVENTO]) ? 2 : 0) + (mesmaKill(i, j) && mesmoOponente(i, j) ? 0.5 : 0)
+    + (anotadas.has(antes[i][0]) ? 1 : 0);
+  // (com o adversário já escrito na linha, "a mesma kill" é também a do mesmo adversário)
+  const doMesmo = (i, j) => mesmaKill(i, j) && (['', '?'].includes(antes[i][COL_OPONENTE + 1]) || mesmas(i, j, [COL_OPONENTE]));
   const juntas = antes[antes.length - 1][0] - antes[0][0] === antes.length - 1;
   if (juntas) {
     const pares = casarEmOrdem_(antes.length, depois.length, nota);
-    const perdida = antes.some((linha, i) => anotadas.has(linha[0]) && depois.some((_, j) => mesmaKill(i, j))
-      && !(pares.includes(i) && mesmaKill(i, pares.indexOf(i))));
+    const perdida = antes.some((linha, i) => anotadas.has(linha[0]) && depois.some((_, j) => doMesmo(i, j))
+      && !(pares.includes(i) && doMesmo(i, pares.indexOf(i))));
     if (!perdida) return { pares: pares, emOrdem: true, preso: false };
   }
   const pares = depois.map(() => -1);
@@ -1086,7 +1152,7 @@ function paraACelula_(valor, j) {
   return (m * 60 + s) / 1440;          // (2:20 é guardado como duas horas e vinte, igual ao que ele digita)
 }
 
-/** Grava as 12 colunas das linhas, em pedaços de linhas seguidas. O formato vai antes: é ele que segura o texto. */
+/** Grava as 13 colunas das linhas, em pedaços de linhas seguidas. O formato vai antes: é ele que segura o texto. */
 function escreverLinhas_(p, escritas) {
   for (const grupo of linhasSeguidas_(escritas)) {
     const area = p.aba.getRange(grupo[0].linha, 1, grupo.length, LARGURA_DO_RELOGIO);
@@ -1626,9 +1692,14 @@ function serial_(texto, qualquerAno) {
 
 /** {linha: 12, coluna: 28} -> "AB12". */
 function endereco_(celula) {
+  return letra_(celula.coluna) + celula.linha;
+}
+
+/** 28 -> "AB". */
+function letra_(coluna) {
   let letras = '';
-  for (let n = celula.coluna; n > 0; n = Math.floor((n - 1) / 26)) {
+  for (let n = coluna; n > 0; n = Math.floor((n - 1) / 26)) {
     letras = String.fromCharCode(65 + (n - 1) % 26) + letras;
   }
-  return letras + celula.linha;
+  return letras;
 }

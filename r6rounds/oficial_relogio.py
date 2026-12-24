@@ -16,6 +16,8 @@ Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada k
 - Quem plantou é o do Objetivo de lá: sem ninguém marcado, o plant sai com "?" no jogador, e ganha o nome no envio de depois.
 - Entra sem perguntar: a hora na linha reservada ou com "?", a linha que falta (o plant deles), a ordem do relógio dentro do
   round, e o Side, o W/L, a Bomb e o Link, que são cópia da "Dados das Taticas" e do vídeo.
+- "Opponent" (0.17.55): o nick do adversário da kill ou da morte (``oponente``; "?" sem certeza, vazio no plant). Entra sem
+  perguntar na célula vazia ou com "?"; um nome que já está lá fica, e outro diferente vira a pergunta do round.
 - A hora que já está lá (dele ou do programa) fica, se é a mesma (até ``SLACK_S`` de diferença) ou se o programa não sabe. Se é
   outra, ou se a kill dela não está mais na "Dados das Taticas", é uma pergunta por round (``ClockClash``).
 - A ordem da aba é a da "Dados das Taticas" (``_Order``): o round novo entra embaixo do que vem antes dele. Se ele ordenou a aba
@@ -32,14 +34,15 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from . import oficial as O
+from . import oponente
 from .answers import _plain, canonical_map
 from .momentos import DEATH, DOUBT, KILL, PLANT, THEIRS, Moment, fields
 from .oficial import PLAYERS, Clash, MapOut, RoundOut, Sheet, SheetProblem
 
 TAB = "Kill Timings"                     # (o nome e os títulos em inglês foram pedido dele; a janela fala português)
 WHAT = "Relógio das kills"               # o grupo da tabela das sobreposições
-SCRIPT = 3                               # a versão do código do Google que conhece a aba
-HEADER = ("Date", "Team", "Map", "Round", "Side", "W/L", "Bomb", "Player", "Event", "Clock", "Post-plant", "Link")
+SCRIPT = 4                               # a versão do código do Google que conhece a aba (4: a coluna "Opponent")
+HEADER = ("Date", "Team", "Map", "Round", "Side", "W/L", "Bomb", "Player", "Event", "Opponent", "Clock", "Post-plant", "Link")
 EVENTS = {KILL: "Kill", DEATH: "Died", PLANT: "Plant"}
 ENEMY = "Enemy"                          # quem plantou, quando foi o outro time
 _SHOWN = {EVENTS[DEATH]: "Morreu", ENEMY: THEIRS}                    # na janela
@@ -79,14 +82,16 @@ class Row(NamedTuple):
     bomb: str
     who: str
     event: str                           # "Kill", "Died" ou "Plant"
+    opponent: str                        # o nick do adversário, "TK", "?" ou "" (plant, ou a linha só reservada)
     clock: str                           # "2:20", "?" ou "" (depois do plant, ou a linha só reservada)
     after: str                           # "0:12", o tempo desde o plant, ou ""
     link: str
 
     def text(self) -> str:
-        """Como a janela mostra: "Spiritz Kill 2:20", "Spiritz Morreu 0:12 depois do plant"."""
+        """Como a janela mostra: "Spiritz Kill 2:20", "Spiritz Morreu 0:12 depois do plant", "Atom Kill 1:31 (Spiff)"."""
         who, event = (_SHOWN.get(x, x) for x in (self.who, self.event))
-        return f"{who} {event} " + (f"{self.after} depois do plant" if self.after else self.clock)
+        return (f"{who} {event} " + (f"{self.after} depois do plant" if self.after else self.clock)
+                + ("" if _unknown(self.opponent) else f" ({self.opponent})"))
 
     @property
     def time(self) -> tuple[int, int] | None:
@@ -98,7 +103,7 @@ class Row(NamedTuple):
 
 
 def _row(values: list) -> Row | None:
-    """Os 12 valores de uma linha; None se ela não segue o formato (ele escreveu algo nela)."""
+    """Os valores de uma linha (os de ``HEADER``); None se ela não segue o formato (ele escreveu algo nela)."""
     number = O._whole(values[3]) if len(values) == len(HEADER) else None
     if number is None:
         return None
@@ -121,10 +126,11 @@ def _minutes(text: str) -> str | None:
 # --------------------------------------------------------------------------
 
 class Tab:
-    """A aba como o script a leu (``oficial_rede.Oficial.read_clock``)."""
+    """A aba como o script a leu (``oficial_rede.Oficial.read_clock``). ``old``: ela ainda não tem a coluna "Opponent" (o
+    script manda as linhas já com ela, vazia, e a cria na primeira gravação)."""
 
-    def __init__(self, exists: bool = False, lines=(), free: int = 2):
-        self.exists, self.free = exists, free
+    def __init__(self, exists: bool = False, lines=(), free: int = 2, old: bool = False):
+        self.exists, self.free, self.old = exists, free, old
         self.raw = {int(line[0]): line for line in lines}          # (a linha volta para o script exatamente como veio)
         self.rows: dict[int, Row] = {}
         self._at: dict[tuple, list[int]] = {}                      # (data, mapa, round) -> as linhas da aba
@@ -147,8 +153,8 @@ class Tab:
         if not reply.get("existe"):
             return cls()
         if [_plain(str(t)) for t in reply.get("cabecalho") or ()][:len(HEADER)] != [_plain(t) for t in HEADER]:
-            raise SheetProblem(f'a aba "{TAB}" da planilha tem outros títulos nas 12 primeiras colunas: não mexi nela')
-        return cls(True, reply.get("linhas") or (), int(reply.get("livre") or 2))
+            raise SheetProblem(f'a aba "{TAB}" da planilha tem outros títulos nas {len(HEADER)} primeiras colunas: não mexi nela')
+        return cls(True, reply.get("linhas") or (), int(reply.get("livre") or 2), bool(reply.get("sem_coluna")))
 
     @property
     def blank(self) -> list[int]:
@@ -228,6 +234,13 @@ def _url(link: str) -> str:
     return f"https://www.youtube.com/watch?v={found[0]}&t={found[1]}s" if found else ""
 
 
+def _enemy(k: Moment) -> str:
+    """O campo "Opponent" do momento: o nick (sem nada que o Google leria como fórmula), "?" sem certeza; vazio no plant."""
+    if k.kind == PLANT:
+        return ""
+    return re.sub(r"^[=+\-@'\s]+", "", k.opponent or "")[:MAX_TEXT].strip() or DOUBT
+
+
 def _times(clock: str) -> tuple[str, str]:
     """O campo do momento ("2:20", "plant +0:12" ou "?") -> (Clock, Post-plant)."""
     value = _minutes(clock.removeprefix("plant +"))
@@ -275,7 +288,8 @@ def _want(sheet: Sheet, m: MapIn, r: RoundOut) -> Want | str:
     common = (day.isoformat(), team, name, r.round, _text(sheet.get(line, "side")),
               O._letter(value) or (DOUBT if O._asked(value) else ""), _text(sheet.get(line, "bomb")))
     start = _url(r.url) or _url(sheet.get(line, "url"))
-    rows = [Row(*common, ENEMY if k.who == THEIRS else k.who, EVENTS[k.kind], *_times(k.clock), _url(k.link) or start)
+    rows = [Row(*common, ENEMY if k.who == THEIRS else k.who, EVENTS[k.kind], _enemy(k), *_times(k.clock),
+                _url(k.link) or start)
             for k in fields(kills, died, moments)]
     links = frozenset(at for at in (O._link(r.url), O._link(sheet.get(line, "url"))) if at)
     return Want(m.at, m.label, m.start, r.round, rows, r.url, _differs(r, kills, died), links)
@@ -307,6 +321,29 @@ def _unknown(value: str) -> bool:
     return value in ("", DOUBT)
 
 
+def _same_enemy(a: str, b: str) -> bool:
+    """O mesmo adversário, escrito de outro jeito? (com a sigla do time, maiúsculas, o "i" lido como "l")"""
+    x, y = (oponente.key(oponente.shown(n)) for n in (a, b))
+    return x == y if x or y else a.strip() == b.strip()
+
+
+def _enemy_of(was: str, now: str, sure: bool) -> tuple[str, bool]:
+    """(o "Opponent" que fica, o programa diz outro nome que o da aba?). O que está lá fica; a célula vazia ou com "?" recebe o
+    do programa. ``sure``: as duas linhas são mesmo da mesma kill (``_sure``); sem isso, o nome do programa não entra."""
+    if not _unknown(was):
+        return was, sure and not _unknown(now) and not _same_enemy(was, now)
+    if sure and now:
+        return now, False
+    return was or (DOUBT if now else ""), False
+
+
+def _sure(a: Row, b: Row, now: list[Row]) -> bool:
+    """A linha ``a`` da aba e a ``b`` do programa são da mesma kill? Pela hora; ou porque o jogador só tem uma dessas no round;
+    ou porque a linha da aba só estava reservada, sem hora e sem nome, e recebe tudo de ``b``."""
+    return (_near(a, b) or a.time is None and _unknown(a.opponent)
+            or sum((x.who, x.event) == (b.who, b.event) for x in now) == 1)
+
+
 def _alike(name: str, a: str, b: str) -> bool:
     if name == "team":
         return O._same(a, b)
@@ -325,17 +362,22 @@ def _known_first(was: Row, now: Row, names) -> tuple[dict[str, str], list[str]]:
     return out, other
 
 
-def _joined(was: Row, now: Row, starts=frozenset()) -> tuple[Row, list[str]]:
-    """A linha da aba com o que o programa sabe a mais, e os campos dela que ele tem que deixar trocar (só se ela tem hora)."""
+def _joined(was: Row, now: Row, starts=frozenset(), sure: bool = True) -> tuple[Row, list[str]]:
+    """A linha da aba com o que o programa sabe a mais, e os campos dela que ele tem que deixar trocar (os horários, só se ela
+    tem hora; "Opponent", só se ela tem um nome). ``sure``: ``_sure``."""
     out, other = _known_first(was, now, (*_KEY, "who"))
     out |= _known_first(was, now, _COPIED)[0]
     kept = _kept(was.link, now.link)
     if O._link(now.link) not in {None, *starts} and _loose(was.link, now.link, starts):      # (o programa tem o da kill)
         kept = kept if now.time is None and was.time is not None else now.link
+    out["opponent"], enemy = _enemy_of(was.opponent, now.opponent, sure)
+    if enemy:
+        out["opponent"] = now.opponent
     if was.time is None:
         out |= {"clock": now.clock, "after": now.after, "link": now.link or was.link} if now.time else {
             "clock": DOUBT, "after": "", "link": kept}
-        return was._replace(**out), []
+        return was._replace(**out), ["opponent"] if enemy else []
+    other += ["opponent"] if enemy else []
     if now.time is None or _near(was, now):
         out |= {"link": kept}
     else:
@@ -363,15 +405,19 @@ _RULES = (lambda a, b: a.time is not None and a.time == b.time, _near,
 
 
 def _pairs(there: list[Row], now: list[Row]) -> tuple[dict[int, int], list[int]]:
-    """(a linha de ``now`` -> a de ``there`` que é a mesma, as de ``there`` que sobram)."""
+    """(a linha de ``now`` -> a de ``there`` que é a mesma, as de ``there`` que sobram). Em cada regra, primeiro as de mesmo
+    adversário (duas kills do mesmo jogador na mesma hora não trocam de nome)."""
     left, pairs = list(range(len(there))), {}
     for fits in _RULES:
-        for i, b in enumerate(now):
-            found = next((n for n in left if i not in pairs and there[n].event == b.event
-                          and (there[n].who == b.who or b.event == EVENTS[PLANT]) and fits(there[n], b)), None)
-            if found is not None:
-                left.remove(found)
-                pairs[i] = found
+        for named in (True, False):
+            for i, b in enumerate(now):
+                found = next((n for n in left if i not in pairs and there[n].event == b.event
+                              and (there[n].who == b.who or b.event == EVENTS[PLANT]) and fits(there[n], b)
+                              and (not named or not _unknown(b.opponent) and not _unknown(there[n].opponent)
+                                   and _same_enemy(there[n].opponent, b.opponent))), None)
+                if found is not None:
+                    left.remove(found)
+                    pairs[i] = found
     return pairs, left
 
 
@@ -397,10 +443,10 @@ def compare(there: list[Row], now: list[Row], starts=frozenset()) -> tuple[str, 
             changed = True
             continue
         a = there[pairs[i]]
-        row, other = _joined(a, b, starts)
+        row, other = _joined(a, b, starts, _sure(a, b, now))
         changed |= row != a
         (late if b.time is None and row.time is not None else rows).append(row)
-        if {"who", "time"} & set(other):
+        if {"who", "time", "opponent"} & set(other):
             theirs.append(a.text())
             ours.append(row.text())
         moved |= {name: (a, b) for name in other if name in _KEY}
@@ -430,8 +476,15 @@ def _completed(rows: list[Row], other: list[Row]) -> list[Row]:
         a = rows[pairs[i]] if i in pairs else None
         if a is None:
             late += [b] if b.event == EVENTS[PLANT] else []
-        elif a.time is None and b.time is not None:
-            late.append(_joined(out.pop(pairs[i]), b)[0])
+            continue
+        if not _unknown(b.opponent) and _sure(a, b, other):
+            if _unknown(a.opponent):
+                a = out[pairs[i]] = a._replace(opponent=b.opponent)
+            elif not _same_enemy(a.opponent, b.opponent):       # (os dois vídeos dizem nomes diferentes: nenhum)
+                a = out[pairs[i]] = a._replace(opponent=DOUBT)
+                b = b._replace(opponent=DOUBT)
+        if a.time is None and b.time is not None:
+            late.append(_joined(out.pop(pairs[i]), b, sure=_sure(a, b, other))[0])
         elif a.who == DOUBT:
             out[pairs[i]] = a._replace(who=b.who)
     return _place([out[i] for i in sorted(out)], late)
@@ -619,7 +672,8 @@ class _Order:
         for line, values in sorted(tab.raw.items()):
             row, day, no = tab.rows.get(line), O._day(values[1]), O._whole(values[4])
             twins = blocks.of(row.date if row else day.isoformat() if day else "", O._text(values[2]), O._text(values[3]))
-            start = twins[0] if len(twins) == 1 else blocks.owner(O._text(values[12]), no, twins) if twins and no else None
+            start = (twins[0] if len(twins) == 1 else
+                     blocks.owner(O._text(values[len(HEADER)]), no, twins) if twins and no else None)     # (a última é o link)
             if start is not None and no:         # (a linha que não se sabe de onde é não conta)
                 places.append((blocks.place(start, no), line))
         self._places, self._lines = [p for p, _ in places], [n for _, n in places]

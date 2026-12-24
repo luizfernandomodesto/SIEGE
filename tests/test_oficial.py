@@ -53,7 +53,7 @@ def block(team="", date="", name="", tier="", results="", rounds=None, sides=("A
 
 def reply(*blocks, spare=3, **extra):
     rows = [r for b in blocks for r in b] + [r for _ in range(spare) for r in block()]
-    return {"ok": True, "versao": 3, "aba": O.TAB, "cabecalho": HEADER, "primeira": 2, "linhas": rows,
+    return {"ok": True, "versao": 4, "aba": O.TAB, "cabecalho": HEADER, "primeira": 2, "linhas": rows,
             "maximo": len(rows) + 1} | extra
 
 

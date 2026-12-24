@@ -258,7 +258,8 @@ class Intervalo {
   }
   copyTo(para, tipo, transposto) {
     contar('copyTo ' + tipo);
-    if (transposto !== false || this.nl !== 1 || para.nc !== this.nc) throw new Error('cópia não imitada');
+    // (uma linha repetida para baixo, ou um pedaço copiado para outro do mesmo tamanho)
+    if (transposto !== false || (this.nl !== 1 && this.nl !== para.nl) || para.nc !== this.nc) throw new Error('cópia não imitada');
     if (escondida(this.aba, this.l)) return;
     if (tipo === 'PASTE_CONDITIONAL_FORMATTING') {        // a regra da linha copiada passa a valer também na de destino
       for (const r of this.aba.condicional || []) {
@@ -270,7 +271,7 @@ class Intervalo {
       return;
     }
     para.mapa((_, l, c) => {
-      const de = this.aba.linhas[this.l - 1][this.c - 1 + c - para.c];
+      const de = this.aba.linhas[this.l - 1 + (this.nl === 1 ? 0 : l - para.l)][this.c - 1 + c - para.c];
       fila.push({ aba: para.aba, l, c, falha: (falhas.copia || {})[tipo], fazer: (alvo) => {
         const troca = (nome) => { if (de[nome] === undefined) delete alvo[nome]; else alvo[nome] = de[nome]; };
         if (tipo === 'PASTE_FORMAT') FORMATO.forEach(troca);
@@ -410,6 +411,29 @@ function porLinhas(aba, metodo, depois, n, modelo) {
   if (m && m.feito && m.nome === metodo && chamadas[metodo] === m.vez) throw new Error('Service error: Spreadsheets');
 }
 
+/** Entra uma coluna depois da dada, com o formato da que está à esquerda; o que é preso ao número da coluna anda. */
+function porColuna(aba, depois) {
+  contar('insertColumnAfter');
+  esvaziar();
+  if (!(depois >= 1 && depois <= aba.linhas[0].length)) throw new Error('Those columns are out of bounds.');
+  if (falhas.coluna) throw new Error('You are trying to edit a protected cell or object.');
+  aba.linhas.forEach((linha) => {
+    const nova = { v: '' };
+    for (const nome of FORMATO) if (linha[depois - 1][nome] !== undefined) nova[nome] = linha[depois - 1][nome];
+    linha.splice(depois, 0, nova);
+  });
+  const andou = (c) => (c <= depois ? c : c + 1);
+  const chaves = (o) => o && Object.fromEntries(Object.entries(o).map(([c, v]) => [andou(Number(c)), v]));
+  aba.larguras = chaves(aba.larguras);
+  if (aba.arrays) aba.arrays = aba.arrays.map(andou);
+  for (const f of [aba.filtro, ...(aba.condicional || [])]) {
+    if (!f) continue;
+    if (depois < f.c) f.c += 1;
+    else if (depois < f.c + f.nc - 1) f.nc += 1;
+  }
+  if (aba.filtro) aba.filtro.criterios = chaves(aba.filtro.criterios);
+}
+
 function apagarLinhas(aba, l, n) {
   esvaziar();
   if (!(l >= 1 && n >= 1) || l + n - 1 > aba.linhas.length) throw new Error('Those rows are out of bounds.');
@@ -447,6 +471,7 @@ const abaFalsa = (aba) => ({
   insertRowsAfter: (depois, n) => porLinhas(aba, 'insertRowsAfter', depois, n, depois),
   insertRowsBefore: (antes, n) => porLinhas(aba, 'insertRowsBefore', antes - 1, n, planilha.antes_herda_de_cima ? antes - 1 : antes),
   deleteRow: (l) => { contar('deleteRow'); apagarLinhas(aba, l, 1); },
+  insertColumnAfter: (depois) => porColuna(aba, depois),
   setFrozenRows: (n) => { contar('setFrozenRows'); aba.congeladas = n; },
   setFrozenColumns: (n) => { contar('setFrozenColumns'); aba.colunas_congeladas = n; },
   setHiddenGridlines: (sim) => { contar('setHiddenGridlines'); aba.sem_grade = sim; },

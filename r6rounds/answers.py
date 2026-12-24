@@ -283,7 +283,8 @@ def is_clock_tab(table: list[list[str]]) -> bool:
     from .report import CLOCK_COLUMNS
 
     header = [_plain(title) for title, _ in CLOCK_COLUMNS]
-    return bool(table) and [_plain(c) for c in table[0][:len(header)]] == header
+    before = [title for title in header if title != _plain("Opponent")]      # (a de antes da coluna "Opponent")
+    return bool(table) and any([_plain(c) for c in table[0][:len(x)]] == x for x in (header, before))
 
 
 def _has_a_line_for_each_kill(table: list[list[str]]) -> bool:

@@ -45,7 +45,7 @@ SENT_FILE = "enviado_oficial.csv"
 GONE = "o lugar deste mapa na planilha ficou vazio depois do envio: gravar de novo?"
 SENT_HEADER = ("quando", "linha", "mapa", "round", "coluna", "antes", "depois", "situação")
 CLOCK_FILE = "enviado_relogio.csv"
-CLOCK_HEADER = ("quando", "mapa", "round", "jogador", "evento", "relógio", "pós-plant", "link", "situação")
+CLOCK_HEADER = ("quando", "mapa", "round", "jogador", "evento", "adversário", "relógio", "pós-plant", "link", "situação")
 CLOCK_LINES = 1500           # linhas da aba dos horários por gravação: as novas, as que mudam e as de antes delas
 WRITTEN = "gravado"
 NO_REPLY = "sem resposta do Google: pode ter sido gravado"
@@ -996,7 +996,8 @@ class Sending:
             self._warn(f'a aba "{oficial_relogio.TAB}" guardou o link de outro jeito nas linhas {lines}: confira')
         for want, rows, before, asked in batch.rounds:
             s = self.maps[want.at]
-            was = [values[10:12] for values in before]
+            at = 1 + oficial_relogio.HEADER.index("Clock")       # (na frente vem o número da linha)
+            was = [values[at:at + 2] for values in before]
             put = sum(row.time is not None for row in rows) - sum(any(v not in ("", oficial.UNSURE) for v in x) for x in was)
             unknown = sum(row.time is None for row in rows) - sum(oficial.UNSURE in x for x in was)
             if asked or put <= 0 and unknown <= 0:
@@ -1018,7 +1019,7 @@ class Sending:
                 continue
             was, now = [tuple(values[8:]) for values in before], [tuple(row[7:]) for row in rows]
             # (a linha que era só o lugar reservado não saiu: ganhou a hora)
-            lines = [(x, "saiu") for x in was if x not in now and (x[2] or x[3])]
+            lines = [(x, "saiu") for x in was if x not in now and (x[3] or x[4])]       # (x: de Player a Link)
             lines += [(x, WRITTEN) for x in now if x not in was]
             files.setdefault(folder, []).extend((when, _shown(want.label), want.round, *map(_shown, values), status or what)
                                                 for values, what in lines)
@@ -1100,6 +1101,12 @@ def _shown(value) -> str:
     return "'" + text if text.startswith(("=", "+", "-", "@")) else text
 
 
+def _columns(path: Path) -> int:
+    """Quantas colunas tem a primeira linha do arquivo."""
+    with path.open(newline="", encoding="utf-8-sig", errors="replace") as fh:
+        return len(next(csv.reader(fh, delimiter=";"), ()))
+
+
 def append_sent(folder, rows, name: str = SENT_FILE, header=SENT_HEADER) -> bool:
     """Acrescenta as linhas ao ``enviado_oficial.csv`` (``name``) da pasta. Aberto no Excel (que não deixa gravar), vai para
     ``enviado_oficial_2.csv``, ``_3``..."""
@@ -1108,6 +1115,8 @@ def append_sent(folder, rows, name: str = SENT_FILE, header=SENT_HEADER) -> bool
         path = folder / (name if n == 1 else name.replace(".csv", f"_{n}.csv"))
         try:
             new = not path.exists() or not path.stat().st_size
+            if not new and _columns(path) != len(header):      # (arquivo de antes de uma coluna nova: as linhas sairiam tortas)
+                continue
             with path.open("a", newline="", encoding="utf-8-sig" if new else "utf-8") as fh:
                 writer = csv.writer(fh, delimiter=";")
                 if new:

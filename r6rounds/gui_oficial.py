@@ -36,7 +36,7 @@ from .oficial_relogio import NONE_IN_MAP, UNSURE_MAP
 from .oficial_relogio import SCRIPT as CLOCK_SCRIPT
 from .oficial_relogio import TAB as CLOCK_TAB
 from .oficial_relogio import WHAT as CLOCK_WHAT
-from .oficial_relogio import Tab as ClockTab
+from .oficial_relogio import SCRIPT as CLOCK_SCRIPT, Tab as ClockTab
 
 SEND_TEXT = "Enviar para a oficial"
 FOLDER_TEXT = "Enviar uma pasta para a oficial"
@@ -631,6 +631,9 @@ class SetupWindow(_Window):
             self._say(f"{text}Os botões já funcionam, mas os personagens (Atom OP a Kas OP) e os horários das kills ainda "
                       f"não vão: o código que está no Google é de antes deles. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.",
                       "Err.TLabel")
+        elif sheet.script < CLOCK_SCRIPT:
+            self._say(f"{text}Os botões já funcionam, mas os horários das kills ainda não vão: o código que está no Google é "
+                      f"de antes da coluna \"Opponent\". Aqui mesmo, {oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
         elif isinstance(clock, Exception):
             self._say(f"{text}Os botões já funcionam, mas os horários das kills ainda não vão: {clock}.", "Err.TLabel")
         else:

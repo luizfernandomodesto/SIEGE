@@ -114,8 +114,8 @@ class FakeScript:
             return {"ok": False, "erro": "interno",
                     "mensagem": "este script é de uma versão antiga e não conhece o pedido do programa"}
         if ask["acao"] == "ler_relogio":
-            return {"ok": True, "versao": 3, "existe": False} if self.clock is None else {
-                "ok": True, "versao": 3, "existe": True, "cabecalho": list(CLOCK_TITLES), "livre": len(self.clock) + 2,
+            return {"ok": True, "versao": 4, "existe": False} if self.clock is None else {
+                "ok": True, "versao": 4, "existe": True, "cabecalho": list(CLOCK_TITLES), "livre": len(self.clock) + 2,
                 "linhas": [[n, *row] for n, row in enumerate(self.clock, start=2)]}
         play = self.clock_plays.pop(0) if self.clock_plays else ""
         if callable(play):
@@ -145,7 +145,7 @@ class FakeScript:
             out[group["depois_de"]] += group["linhas"]
         done = [row for part in (*ask["novas"], *ask["trocas"]) for row in part.get("linhas") or part["depois"]]
         for row in done:
-            assert len(row) == 12 and bool(row[9]) != bool(row[10]) and row[8] in ("Kill", "Died", "Plant"), row
+            assert len(row) == 13 and bool(row[10]) != bool(row[11]) and row[8] in ("Kill", "Died", "Plant"), row
         self.clock = [row for n in sorted(out) for row in out[n]]
         if play == "gravou":
             raise TimeoutError("demorou")

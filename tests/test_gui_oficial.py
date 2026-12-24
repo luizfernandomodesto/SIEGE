@@ -118,7 +118,7 @@ HIS = ["2027-01-05", "Shopify", 1, "Kafe", "3x3", "4x2", "7x5", link(1, "outrovi
 
 def homepage(*rows) -> dict:
     """A resposta de "ler_homepage" do script."""
-    return {"ok": True, "versao": 3, "cabecalho": HOME, "titulo": 6, "primeira": 7, "linhas": [list(r) for r in rows],
+    return {"ok": True, "versao": 4, "cabecalho": HOME, "titulo": 6, "primeira": 7, "linhas": [list(r) for r in rows],
             "maximo": 60, "formulas": []}
 
 
@@ -183,7 +183,7 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
     script.data = data
     assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
-    script.data["versao"] = 3
+    script.data["versao"] = 4
     w.test()
     pump(app)
     said = w.message.cget("text")
@@ -545,7 +545,7 @@ def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, 
     script = FakeScript(shopify(), overlapping(), spare=30)
     connect(monkeypatch, script)
     old = {"picks": FIVE} if marks not in (False, True) else {}
-    script.data["versao"] = 2 if old else 3
+    script.data["versao"] = 2 if old else 4
     changes = {7: {"obj": None, "unsure": frozenset({"obj"})}} if marks else {}
     window = open_send(app, items(tmp_path, map_out(changes=changes, **old), map_out("Kafe", team="TIME NOVO", video="outra")))
     check, text, tree = window.waiting_widgets[0], window.text, window.tree

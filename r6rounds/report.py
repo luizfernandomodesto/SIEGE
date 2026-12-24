@@ -325,7 +325,8 @@ SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 FIRST_TAB = "Rounds"
 CLOCK_TAB = "Relógio das kills"
 CLOCK_COLUMNS = (("Data", 12), ("Adversário", 18), ("Mapa", 20), ("Round", 8), ("Lado", 9), ("Resultado", 11),
-                 ("Jogador", 13), ("Evento", 14), ("Relógio", 13), ("Link", 52))
+                 ("Jogador", 13), ("Evento", 14), ("Opponent", 16), ("Relógio", 13), ("Link", 52))
+# "Opponent" (0.17.55, pedido do analista): o nick do adversário da kill ou da morte (``oponente``), à direita do evento
 CLOCK_EVENTS = {KILL: "Kill", DEATH: "Morreu", PLANT: "Plant", UNREAD: "Kills do round"}      # (a última: o round de kills "?")
 
 
@@ -592,6 +593,7 @@ class ClockRow(NamedTuple):
     result: str
     who: str
     event: str
+    opponent_nick: str
     clock: str
     link: str
 
@@ -613,7 +615,8 @@ def clock_rows(rows: list[SheetRow]) -> list[ClockRow]:
         died = [who for i, who in enumerate(KILL_NAMES) if str(row.kills[2 * i + 1]).upper() == "TRUE"]
         planter = next((who for who, done in zip(KILL_NAMES, row.obj) if done == "TRUE"), None)
         out += [ClockRow(row.date, row.opponent, row.map, row.round, row.side, row.result, m.who, CLOCK_EVENTS[m.kind],
-                         m.clock, m.link or row.link) for m in moment_fields(kills, died, row.moments, planter, unread)]
+                         (m.opponent or DOUBT) if m.kind in (KILL, DEATH) else "", m.clock, m.link or row.link)
+                for m in moment_fields(kills, died, row.moments, planter, unread)]
     return out
 
 
@@ -749,18 +752,24 @@ def _link_second(link: str) -> int | None:
 
 def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
     """As linhas de uma planilha de vídeo com os momentos da aba "Relógio das kills" dela (sem a aba, ficam como estão)."""
-    from .answers import is_clock_tab
+    from .answers import _plain, is_clock_tab
 
     table = next((t for t in tables if is_clock_tab(t)), None)
     if table is None:
         return rows
     kinds = {name: kind for kind, name in CLOCK_EVENTS.items()}
+    # (pelo título: a planilha de antes da coluna "Opponent" tem uma coluna a menos)
+    titles = {_plain(title): field for (title, _), field in zip(CLOCK_COLUMNS, ClockRow._fields)}
+    fields_of = [titles.get(_plain(c)) for c in table[0]]
     found: dict[tuple[str, str], list[tuple[Moment, tuple]]] = {}
     for raw in table[1:]:
-        row = ClockRow(*([c.strip() for c in raw] + [""] * len(CLOCK_COLUMNS))[:len(CLOCK_COLUMNS)])
+        values = dict.fromkeys(ClockRow._fields, "")
+        values |= {name: c.strip() for name, c in zip(fields_of, raw) if name}
+        row = ClockRow(**values)
         if row.event in kinds:
             at = _link_second(row.link)
-            moment = Moment(row.who, kinds[row.event], _typed_clock(row.clock), at + LINK_BEFORE_S if at is not None else None, row.link)
+            moment = Moment(row.who, kinds[row.event], _typed_clock(row.clock), at + LINK_BEFORE_S if at is not None else None,
+                            row.link, row.opponent_nick)
             found.setdefault((row.map, row.round), []).append((moment, (row.side, row.result)))
     out = []
     for i, row in enumerate(rows):
@@ -1145,7 +1154,7 @@ def _clock_tab(rows: list[ClockRow]) -> tuple[str, str, str]:
             ref = f"{c}{i}"
             if field == "date":
                 text = _date_cell(ref, value, edge)
-            elif field in ("clock", "who") and value == DOUBT:
+            elif field in ("clock", "who", "opponent_nick") and value == DOUBT:
                 text = _cell(ref, value, 8 + edge)
             else:
                 text = _cell(ref, value, (5 if field == "clock" else 0) + edge)

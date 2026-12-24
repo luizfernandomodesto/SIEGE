@@ -46,7 +46,7 @@ def live(name="Border", changes=None, vod="abcdefghijk", **kw):
 
 def rows_of(script, n, name="Border"):
     """(jogador, evento, relógio, pós-plant) das linhas do round, na ordem da aba."""
-    return [tuple(row[7:11]) for row in script.clock or () if (row[2], row[3]) == (name, n)]
+    return [(row[7], row[8], row[10], row[11]) for row in script.clock or () if (row[2], row[3]) == (name, n)]
 
 
 def filled(script, n, **values):
@@ -77,15 +77,15 @@ def test_the_tab_is_made_and_each_kill_has_its_line(sheet, tmp_path):
     s = sent(sheet, folder=tmp_path)
     assert (s.error, s.notices, s.clashes) == ("", [], []) and sheet.log == ["ler", "gravar", "ler_relogio", "gravar_relogio"]
     assert len(sheet.clock) == 60 and [r[3] for r in sheet.clock] == sorted(r[3] for r in sheet.clock)
-    assert sheet.clock[0] == ["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", BOMB, "GMZ", "Kill", "2:20", "", link(1, slip=40)]
-    assert sheet.clock[4][7:] == ["Atom", "Kill", "", "0:12", link(1, slip=151)]
+    assert sheet.clock[0] == ["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", BOMB, "GMZ", "Kill", "?", "2:20", "", link(1, slip=40)]
+    assert sheet.clock[4][7:] == ["Atom", "Kill", "?", "", "0:12", link(1, slip=151)]
     assert all(rows_of(sheet, n) == (ROUND if n <= 6 else DEFENSE) for n in range(1, 13))
     m, = s.maps
     assert (m.clock_new, m.clock_unknown, m.clock_changed, m.clock_waits, m.clock_notes) == (60, 0, 0, {}, [])
     raw = (tmp_path / "live" / E.CLOCK_FILE).read_bytes()
     lines = list(csv.reader(raw.decode("utf-8-sig").splitlines(), delimiter=";"))
     assert raw.startswith(b"\xef\xbb\xbf") and tuple(lines[0]) == E.CLOCK_HEADER and len(lines) == 61
-    assert lines[1] == ["2027-03-06 21:30:00", "Five Fears 03/05 Border", "1", "GMZ", "Kill", "2:20", "", link(1, slip=40), "gravado"]
+    assert lines[1] == ["2027-03-06 21:30:00", "Five Fears 03/05 Border", "1", "GMZ", "Kill", "?", "2:20", "", link(1, slip=40), "gravado"]
 
 
 def test_sending_again_changes_nothing(sheet, tmp_path):
@@ -113,7 +113,7 @@ def test_the_kills_are_the_ones_of_the_sheet(sheet):
     assert rows_of(sheet, 1) == [("GMZ", "Kill", "2:20", ""), ("Kason", "Died", "1:30", ""), ("Atom", "Plant", "0:41", ""),
                                  ("Atom", "Kill", "?", ""), ("GMZ", "Kill", "?", "")]
     assert rows_of(sheet, 2) == [("Atom", "Plant", "0:41", ""), ("GMZ", "Died", "?", "")] + [("Spiritz", "Kill", "?", "")] * 3
-    assert {r[11] for r in sheet.clock if r[3] == 2 and r[9] == "?"} == {link(2)}       # sem a hora, o começo do round
+    assert {r[12] for r in sheet.clock if r[3] == 2 and r[10] == "?"} == {link(2)}       # sem a hora, o começo do round
     note, = s.maps[0].clock_notes
     assert note.startswith("horários das kills: nos rounds 1 e 2 valem as kills e mortes da planilha, que não são as do programa")
     assert "(round 1: Atom 1 (programa: 2), GMZ 2 (programa: 1); round 2: Atom 0 (programa: 2)" in note
@@ -164,7 +164,7 @@ def test_a_round_without_kills_and_deaths_is_not_one_he_did_not_fill():
     rows = block("Five Fears", "2027-03-05", "Border", 1, WLS, {2: zero, 3: {"Kason Died": True}, 4: {"GMZ Kills": "?"}})
     plan = C.wanted(Sheet.from_reply(reply(rows)), [C.MapIn(0, live(), "Border", 2)])
     assert plan.waits == {0: dict.fromkeys((1, *range(4, 13)), C.ASKED)}
-    assert [[r[7:11] for r in w.rows] for w in plan.wants] == [
+    assert [[(r.who, r.event, r.clock, r.after) for r in w.rows] for w in plan.wants] == [
         [("?", "Plant", "0:41", "")], [("Kason", "Died", "1:30", ""), ("?", "Plant", "0:41", "")]]
 
 
@@ -187,7 +187,7 @@ def reserved(script):
             events += [(who, "Died") for who in PLAYERS if sheet.get(at, f"died:{who}") is True]
             events += [(who, "Plant") for who in PLAYERS if sheet.get(at, f"obj:{who}") is True and n <= 6]
             rows += [[b.date.isoformat(), b.team, b.map, n, sheet.get(at, "side"), sheet.get(at, "result"),
-                      sheet.get(at, "bomb"), *event, "", "", sheet.get(at, "url")] for event in events]
+                      sheet.get(at, "bomb"), *event, "", "", "", sheet.get(at, "url")] for event in events]
     script.clock = rows
     return script
 
@@ -219,11 +219,11 @@ def test_the_reserved_lines_are_filled_without_asking(ready, tmp_path):
     s = sent(ready, folder=tmp_path)
     assert (s.clashes, s.notices, s.warnings, s.error) == ([], [], [], "") and ready.rows == before
     # na ordem do relógio, com o link do momento; o plant que não tinha lugar entrou
-    assert [rows_of(ready, n) for n in (1, 2, 7)] == [ROUND, ROUND, DEFENSE] and ready.clock[48][11] == link(1, slip=40)
+    assert [rows_of(ready, n) for n in (1, 2, 7)] == [ROUND, ROUND, DEFENSE] and ready.clock[48][12] == link(1, slip=40)
     m, = s.maps
     assert (m.clock_new, m.clock_unknown, m.clock_changed) == (60, 0, 0) and len(ready.clock) == len(places) + 11
     # o mapa que não foi neste envio continua em branco, e a ordem da aba é a mesma
-    assert {tuple(r[9:11]) for r in ready.clock if r[2] == "Bank"} == {("", "")}
+    assert {tuple(r[10:12]) for r in ready.clock if r[2] == "Bank"} == {("", "")}
     assert [r[:4] for r in ready.clock] == sorted(r[:4] for r in ready.clock)
     lines = list(csv.reader((tmp_path / "live" / E.CLOCK_FILE).read_text(encoding="utf-8-sig").splitlines(), delimiter=";"))
     assert len(lines) == 61 and {r[-1] for r in lines[1:]} == {"gravado"}
@@ -237,16 +237,16 @@ def test_what_the_program_does_not_know_is_a_question_mark_and_he_can_write_over
     old = live(changes={1: {"moments": unknown}, 2: {"moments": tuple(m._replace(clock="?", link="") for m in timed(2))}})
     s = sent(ready, old)
     assert rows_of(ready, 1) == [("Kason", "Died", "?", "") if r[0] == "Kason" else r for r in ROUND]
-    assert {r[2] for r in rows_of(ready, 2)} == {"?"} and {r[11] for r in ready.clock if r[2:4] == ["Border", 2]} == {link(2)}
+    assert {r[2] for r in rows_of(ready, 2)} == {"?"} and {r[12] for r in ready.clock if r[2:4] == ["Border", 2]} == {link(2)}
     assert (s.maps[0].clock_new, s.maps[0].clock_unknown) == (54, 6) and not s.clashes
     death = next(i for i, r in enumerate(ready.clock) if r[2:4] == ["Border", 1] and r[8] == "Died")
-    ready.clock[death][9] = "01:31"                            # (do jeito que ele digitar)
+    ready.clock[death][10] = "01:31"                            # (do jeito que ele digitar)
     tab = [list(r) for r in ready.clock]
     s = sent(ready, old)
     assert ready.clock == tab and not s.clashes
     s = sent(ready)                                            # a versão nova lê as que faltavam: a dele fica
     assert not s.clashes and rows_of(ready, 2) == ROUND
-    assert (ready.clock[death][9], ready.clock[death][11]) == ("1:31", link(1, slip=90))
+    assert (ready.clock[death][10], ready.clock[death][12]) == ("1:31", link(1, slip=90))
 
 
 def test_the_line_with_a_question_mark_opens_the_video_at_the_kill(ready):
@@ -254,29 +254,29 @@ def test_the_line_with_a_question_mark_opens_the_video_at_the_kill(ready):
     unread = tuple(m._replace(clock="?") if m.who == "Kason" else m for m in timed(1))
     sent(ready, live(changes={1: {"moments": unread}}))
     at = next(i for i, r in enumerate(ready.clock) if r[2:4] == ["Border", 1] and r[8] == "Died")
-    assert ready.clock[at][9:] == ["?", "", link(1, slip=90)]
+    assert ready.clock[at][10:] == ["?", "", link(1, slip=90)]
     # sem o ponto do vídeo, o link que está lá fica
     sent(ready, live(changes={1: {"moments": tuple(m._replace(link="") for m in unread)}}))
-    assert ready.clock[at][11] == link(1, slip=90)
+    assert ready.clock[at][12] == link(1, slip=90)
 
 
 def test_a_link_that_is_not_a_video_does_not_hold_the_live(ready):
     """Ele pôs o link de um clipe de outro site numa linha: o script só grava links do YouTube, e recusaria o vídeo inteiro."""
     row = next(r for r in ready.clock if r[2:4] == ["Border", 1] and r[8] == "Died")
-    row[11] = "https://exemplo.com/clipe"
+    row[12] = "https://exemplo.com/clipe"
     unread = tuple(m._replace(clock="?", link="") if m.who == "Kason" else m for m in timed(1))
     s = sent(ready, live(changes={1: {"moments": unread}}))
     assert not s.clashes and ("Kason", "Died", "?", "") in rows_of(ready, 1)
-    assert {r[11] for r in ready.clock if r[2:4] == ["Border", 1] and r[8] == "Died"} == {link(1)}
+    assert {r[12] for r in ready.clock if r[2:4] == ["Border", 1] and r[8] == "Died"} == {link(1)}
 
 
 def test_a_round_he_started_to_write(ready):
     """As horas que ele digitou batem (até 1 s): o resto do round entra sozinho. Uma não bate: uma pergunta para o round."""
-    def write(n, name, event, value, col=9):
-        next(r for r in ready.clock if r[2:4] == ["Border", n] and r[7:9] == [name, event] and not r[9] and not r[10])[col] = value
+    def write(n, name, event, value, col=10):
+        next(r for r in ready.clock if r[2:4] == ["Border", n] and r[7:9] == [name, event] and not r[10] and not r[11])[col] = value
 
     write(1, "Atom", "Kill", "2:01")
-    write(1, "Atom", "Kill", "0:12", 10)
+    write(1, "Atom", "Kill", "0:12", 11)
     write(2, "GMZ", "Kill", "1:55")
     write(3, "Kason", "Died", "1:30")
     write(3, "Atom", "Kill", "1:59")
@@ -284,7 +284,7 @@ def test_a_round_he_started_to_write(ready):
     s = sent(ready)
     assert rows_of(ready, 1) == [r if r[2] != "2:00" else ("Atom", "Kill", "2:01", "") for r in ROUND]
     assert rows_of(ready, 3) == [r if r[2] != "2:00" else ("Atom", "Kill", "1:59", "") for r in ROUND]
-    assert next(r[11] for r in ready.clock if r[2:4] == ["Border", 1] and r[9] == "2:01") == link(1, slip=60)
+    assert next(r[12] for r in ready.clock if r[2:4] == ["Border", 1] and r[10] == "2:01") == link(1, slip=60)
     (_, x), = s.clashes
     assert (x.round, x.sheet, x.program) == (2, "GMZ Kill 1:55", "GMZ Kill 2:20; Atom Plant 0:41")
     assert x.note == "o round passa de 4 para 5 linhas" and [r[2] for r in rows_of(ready, 2)].count("") == 3
@@ -353,7 +353,7 @@ def test_with_the_names_in_english(ready):
     assert english.clock == [[*r[:4], SIDES[r[4]], *r[5:]] for r in ready.clock] and rows_of(english, 9) == DEFENSE
     # a linha com o lado na língua antiga acompanha a "Round Data" quando o round é mexido, e a ordem trocada cita o nome dela
     row = next(r for r in english.clock if r[2:4] == ["Border", 1] and r[8] == "Plant")
-    row[4], row[9] = "Ataque", "?"
+    row[4], row[10] = "Ataque", "?"
     english.clock.sort(key=lambda r: (r[7], r[8]))
     s = sent(english, live(), live("Villa", team="SHOPIFY", video="d", date="2027-03-02"))
     assert (row in english.clock, {r[4] for r in english.clock}) == (False, set(SIDES.values()))
@@ -393,14 +393,14 @@ def test_the_times_follow_the_kills_he_replaces(sheet, tmp_path):
     assert sheet.get(14, "Atom Kills") == 2 and rows_of(sheet, 1) == ROUND and s.maps[0].clock_changed == 1
     assert sheet.log[4:] == ["gravar", "ler", "ler_relogio", "gravar_relogio"] and not s.clashes and not s.maps[0].clock_notes
     last = list(csv.reader((tmp_path / "live" / E.CLOCK_FILE).read_text(encoding="utf-8-sig").splitlines(), delimiter=";"))[-10:]
-    assert last[-1][3:7] + last[-1][8:] == ["Atom", "Kill", "?", "", "saiu"] and {r[-1] for r in last[:-1]} == {"gravado"}
+    assert last[-1][3:5] + last[-1][6:8] + last[-1][9:] == ["Atom", "Kill", "?", "", "saiu"] and {r[-1] for r in last[:-1]} == {"gravado"}
 
 
 def test_what_he_wrote_in_the_tab_does_not_follow(sheet):
     """Trocadas as kills, o round da aba em que ele mexeu continua sendo uma pergunta."""
     filled(sheet, 1, Atom_Kills=3, GMZ_Kills=1, Kason_Died=True, Atom_Objetive=True)
     s = sent(sheet)
-    sheet.clock[0][9] = "2:55"
+    sheet.clock[0][10] = "2:55"
     s.replace([t for t in s.clashes if t[1].what == "Kills"])
     (_, x), = s.clashes
     assert (x.what, x.round) == (C.WHAT, 1) and x.sheet.startswith("GMZ Kill 2:55") and rows_of(sheet, 1)[0][2] == "2:55"
@@ -410,10 +410,10 @@ def test_what_he_wrote_in_the_tab_does_not_follow(sheet):
 
 def test_what_he_wrote_is_a_question_for_each_round(sheet):
     sent(sheet)
-    sheet.clock[0][9] = "2:55"                                 # round 1: outra hora
+    sheet.clock[0][10] = "2:55"                                 # round 1: outra hora
     del sheet.clock[1]                                         # ... e apagou uma kill
     sheet.clock[4][7] = "Hotancold"                            # round 2: a kill do GMZ é de outro
-    sheet.clock.insert(9, [*sheet.clock[9][:7], "Spiritz", "Died", "1:05", "", ""])      # round 3: uma morte a mais
+    sheet.clock.insert(9, [*sheet.clock[9][:7], "Spiritz", "Died", "", "1:05", "", ""])      # round 3: uma morte a mais
     s = sent(sheet)
     assert [(x.what, x.round, x.sheet, x.program) for _, x in s.clashes] == [
         (C.WHAT, 1, "GMZ Kill 2:55", "GMZ Kill 2:20; Atom Kill 2:00"), (C.WHAT, 2, "Hotancold Kill 2:20", "GMZ Kill 2:20"),
@@ -430,15 +430,15 @@ def test_what_is_a_copy_of_the_sheet_follows_it(sheet):
     """Side, W/L, Bomb e o link do momento não são perguntas, e a linha que falta entra sozinha."""
     sent(sheet)
     want = [list(r) for r in sheet.clock]
-    sheet.clock[0][4:7], sheet.clock[1][11] = ["Defesa", "?", "(Border) Vent"], link(1)
+    sheet.clock[0][4:7], sheet.clock[1][12] = ["Defesa", "?", "(Border) Vent"], link(1)
     del sheet.clock[7]
     s = sent(sheet)
     assert (s.clashes, sheet.clock) == ([], want) and (s.maps[0].clock_new, s.maps[0].clock_changed) == (1, 1)
     # o link de outro vídeo da mesma partida serve, e o "?" da planilha não apaga a bomb da aba
-    sheet.clock[1][11] = link(1, "lmnopqrstuv", 60)
+    sheet.clock[1][12] = link(1, "lmnopqrstuv", 60)
     filled(sheet, 1, Bomb="?")
     s = sent(sheet, live(changes={1: {"bomb": ""}}))
-    assert sheet.clock[1][11] == link(1, "lmnopqrstuv", 60) and sheet.clock[0][6] == BOMB and not s.maps[0].clock_changed
+    assert sheet.clock[1][12] == link(1, "lmnopqrstuv", 60) and sheet.clock[0][6] == BOMB and not s.maps[0].clock_changed
 
 
 def test_the_kill_he_gave_to_another_player_later_is_explained(sheet):
@@ -455,9 +455,9 @@ def test_the_kill_he_gave_to_another_player_later_is_explained(sheet):
 
 def test_a_question_that_changed_comes_back_to_him(sheet):
     sent(sheet)
-    sheet.clock[0][9] = "2:55"
+    sheet.clock[0][10] = "2:55"
     s = sent(sheet)
-    sheet.clock[0][9] = "2:50"
+    sheet.clock[0][10] = "2:50"
     s.replace(s.clashes)
     assert [(x.sheet, x.program) for _, x in s.changed] == [("GMZ Kill 2:50", "GMZ Kill 2:20")] and rows_of(sheet, 1)[0][2] == "2:50"
 
@@ -469,14 +469,14 @@ def test_the_question_mark_is_filled_and_never_erases(sheet):
     sent(sheet, old)
     assert ("Kason", "Died", "?", "") in rows_of(sheet, 1) and {r[6] for r in sheet.clock[:5]} == {"?"}
     plant = next(r for r in sheet.clock if r[8] == "Plant")
-    plant[9] = "0:44"
+    plant[10] = "0:44"
     s = sent(sheet, old)
-    assert not s.clashes and s.maps[0].clock_changed == 0 and plant[9] == "0:44"
+    assert not s.clashes and s.maps[0].clock_changed == 0 and plant[10] == "0:44"
     filled(sheet, 1, Bomb=BOMB)
     s = sent(sheet, live(changes={1: {"moments": tuple(m for m in timed(1) if m.kind != "plant")}}))
     assert not s.clashes and s.maps[0].clock_new == 1 and {r[6] for r in sheet.clock[:5]} == {BOMB}
     assert rows_of(sheet, 1) == [("Atom", "Plant", "0:44", "") if r[1] == "Plant" else r for r in ROUND]
-    assert next(r[11] for r in sheet.clock[:5] if r[8] == "Died") == link(1, slip=90)
+    assert next(r[12] for r in sheet.clock[:5] if r[8] == "Died") == link(1, slip=90)
 
 
 def test_one_second_of_difference_is_the_same_time(sheet):
@@ -490,7 +490,7 @@ def test_one_second_of_difference_is_the_same_time(sheet):
 
 def test_he_may_sort_the_tab_and_erase_rounds(sheet):
     s = sent(sheet)
-    sheet.clock.sort(key=lambda r: (r[7], r[9], -r[3]))
+    sheet.clock.sort(key=lambda r: (r[7], r[10], -r[3]))
     tab = [list(r) for r in sheet.clock]
     assert sent(sheet).clashes == [] and sheet.clock == tab
     # o round que ele apagou não volta neste envio; num envio novo, volta
@@ -502,7 +502,7 @@ def test_he_may_sort_the_tab_and_erase_rounds(sheet):
 
 def test_a_line_written_in_another_way_is_left_alone(sheet):
     sent(sheet)
-    for change in ({8: "TK"}, {9: "uns 2 min"}, {9: "2:20", 10: "0:12"}, {3: "5b"}):
+    for change in ({8: "TK"}, {10: "uns 2 min"}, {10: "2:20", 11: "0:12"}, {3: "5b"}):
         row = next(r for r in sheet.clock if r[3] == 5)
         was = list(row)
         for col, value in change.items():
@@ -548,7 +548,7 @@ def test_the_same_map_twice_in_a_day():
         script.clock.sort(key=lambda r: (r[7], r[3]))
     # sem o link, não dá para saber de qual das duas é a linha
     for row in script.clock:
-        row[11] = "" if row[3] == 4 else row[11]
+        row[12] = "" if row[3] == 4 else row[12]
     script.clock = [r for r in script.clock if r[3] != 4 or r[7] != "GMZ"]
     s = sent(script, *(replace(m, opponent="SHOPIFY") for m in twice()))
     assert not s.clashes and all("não sei de qual das duas partidas" in m.clock_notes[0] for m in s.maps)
@@ -561,7 +561,7 @@ def test_two_videos_of_the_same_match_are_one_set_of_lines(sheet):
     solo = live(video="tela única", vod="lmnopqrstuv")
     s = sent(sheet, grid, solo)
     assert len(sheet.clock) == 60 and rows_of(sheet, 1) == ROUND and s.error == ""
-    assert "lmnopqrstuv" in sheet.clock[2][11] and "abcdefghijk" in sheet.clock[0][11]
+    assert "lmnopqrstuv" in sheet.clock[2][12] and "abcdefghijk" in sheet.clock[0][12]
     # depois, só o outro vídeo: os links dele não são uma diferença
     s = sent(sheet, solo)
     assert [x for _, x in s.clashes if x.what == C.WHAT] == [] and len(sheet.clock) == 60
@@ -813,7 +813,7 @@ def test_with_the_real_script_the_reserved_lines_are_filled_in_place(ready):
     assert lines[:first[0]] == same[:first[0]] and lines[first[-1] + 1:] == same[first[-1] + 1:]
     assert list(dict.fromkeys(r[2] for r in lines)) == ["Bank", "Lair", "Border"]
     assert [r for r in lines if r[2] == "Bank"] == [r for r in before if r[2] == "Bank"]
-    noted = [r for r in tab(google)["linhas"][1:] if v(r[12]) == "clutch"]
+    noted = [r for r in tab(google)["linhas"][1:] if v(r[13]) == "clutch"]
     assert [[v(r[3]), *map(v, r[7:9])] for r in noted] == [[1, "GMZ", "Kill"]]
     book = google.sheet
     s = sent(google, live(), new)
@@ -828,7 +828,7 @@ def test_with_the_real_script_the_questions_and_the_lost_reply(ready):
 
     sent(ready, live())
     row = next(r for r in ready.clock if r[2] == "Border" and r[3] == 2 and r[7:9] == ["GMZ", "Kill"])
-    row[9] = "1:58"
+    row[10] = "1:58"
     filled(ready, 3, GMZ_Kills=0, Spiritz_Kills=1)
     google = in_google(ready)
     s = sent(google, live())
@@ -846,8 +846,8 @@ def test_with_the_real_script_the_questions_and_the_lost_reply(ready):
     s.client._post = post
     s.replace([mine[3]])
     lines = [r for r in written(google) if r[2] == "Border"]
-    assert [tuple(r[7:11]) for r in lines if r[3] == 3] == [("Atom", "Kill", "2:00", ""), ("Kason", "Died", "1:30", ""),
+    assert [(r[7], r[8], r[10], r[11]) for r in lines if r[3] == 3] == [("Atom", "Kill", "2:00", ""), ("Kason", "Died", "1:30", ""),
                                                            ("Atom", "Plant", "0:41", ""), ("Atom", "Kill", "", "0:12"),
                                                            ("Spiritz", "Kill", "?", "")]
-    assert [r[9] for r in lines if r[3] == 2 and r[7:9] == ["GMZ", "Kill"]] == ["1:58"] and len(lines) == 60
+    assert [r[10] for r in lines if r[3] == 2 and r[7:9] == ["GMZ", "Kill"]] == ["1:58"] and len(lines) == 60
     assert lost and s.error == "" and [c.round for _, c in s.clashes if c.what == C.WHAT] == [2]

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import functools
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -355,6 +355,8 @@ class FeedText:
     # só tem ícones antes do nick), ou é o marcador do jogador no mapa ou o cartão do jogador
     # assistido, que não são linhas do feed (``killfeed.decide`` separa)
     bare: bool = False
+    # numa morte nossa, o texto antes do nosso nick: quem matou ("Opponent", ``oponente``); não entra nas decisões
+    other: str = field(default="", compare=False)
 
 
 def parse(text: str) -> FeedText | None:
@@ -385,7 +387,7 @@ def parse(text: str) -> FeedText | None:
         # mapa, lado a lado (CAG 12/4 Villa round 6: "Kason.100T" e "Atom.100T" flutuando viravam a
         # morte do Atom, 2 min antes do primeiro kill): ``bare``, como a morte sem ninguém antes
         return FeedText(keep[-2][2], w, bare=True)
-    return FeedText(None, w, bare=len(_letters(t[:s])) < KILLER_LETTERS)
+    return FeedText(None, w, bare=len(_letters(t[:s])) < KILLER_LETTERS, other=t[:s])
 
 
 def _same_enemy(a: str, b: str) -> bool:
@@ -560,6 +562,7 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
     if joined:
         lines, texts = split_joined(lines, texts, joined)
     by: dict[int, list[tuple[int, FeedText, bool]]] = {}      # (observação, leitura, lida na faixa vizinha)
+    said: dict[int, list[FeedText]] = {}                      # linha -> tudo o que foi lido dela (``Line.reads``)
     unread: dict[tuple[int, int], str] = {}                   # (linha, observação) -> texto sem kill nossa
     first: dict[int, tuple[int, str]] = {}                    # linha -> (observação, texto) da 1ª leitura com kill
     spare: dict[int, list[tuple[int, FeedText, str]]] = {}    # linha -> leituras do recorte tardio
@@ -578,6 +581,8 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
         p = parse(text)
         if p is not None and message(j, p):
             p = None                    # (é a mensagem: conta como recorte sem kill nossa)
+        if p is not None:
+            said.setdefault(j, []).append(p)
         if k in CROP_OBS_LATE:
             # (o tardio pode passar das observações guardadas da linha: vale a última delas)
             if _late_kill(p) and 0 <= j < len(lines) and lines[j].obs:
@@ -629,6 +634,7 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
                 own[owner[0]] = set()
             if owner is not None and (not own.get(owner[0]) or (p.killer, p.victim) in own[owner[0]]):
                 by.setdefault(owner[0], []).append((owner[1], p, True))
+                said.setdefault(owner[0], []).append(p)
                 first[owner[0]] = min(first.get(owner[0], (owner[1], text)), (owner[1], text))
             else:
                 # sem linha rastreada naquele lugar, ou a linha rastreada dali tem outra leitura no
@@ -683,6 +689,7 @@ def feed_lines(lines: list[Line], texts: list[list], neighbors: list[list] | Non
             source.append(j)
         if obs:
             line = Line(ln.tile, ln.birth, ln.seen, obs)
+            line.reads = tuple(said.get(j, ()))
             line.bare = all(p.bare for _, p, _ in by[j])
             if line.bare and len(by[j]) < BARE_MIN_READS and all(o.pos >= 1 for o in ln.obs):
                 continue                # o marcador do jogador no mapa (BARE_MIN_READS)
@@ -978,4 +985,5 @@ def _neighbor_lines(center: list[tuple[float, FeedText]], loose: list[tuple], ni
         obs = [Obs(r[0], r[4], _names(p), (0.0, False, 0.0, False)) for r in g]
         out.append(Line(g[0][3], min(r[1] for r in g), max(len(obs), MIN_OBS), obs))
         out[-1].bare = all(r[5].bare for r in g)
+        out[-1].reads = tuple(r[5] for r in g)
     return out

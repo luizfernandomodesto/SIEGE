@@ -51,11 +51,11 @@ def rewrite(folder: Path, change) -> None:
 def table(path: Path) -> list[list[str]]:
     first, *rest = read_tables(path)
     assert not rest and first[0] == [name for name, _ in report.CLOCK_COLUMNS]
-    return [(row + [""] * 10)[:10] for row in first[1:]]
+    return [(row + [""] * 11)[:11] for row in first[1:]]
 
 
 def clocks(path: Path, opponent: str, no: int) -> list[tuple[str, str, str]]:
-    return [(r[6], r[7], r[8]) for r in table(path) if r[1] == opponent and r[3] == str(no)]
+    return [(r[6], r[7], r[9]) for r in table(path) if r[1] == opponent and r[3] == str(no)]
 
 
 def seconds(clock: str) -> int:
@@ -176,7 +176,7 @@ def test_live_already_with_the_clock_keeps_what_its_sheet_says(tmp_path, no_box_
     result = relogio_lives.make(tmp_path)
     assert result.named(relogio_lives.READY) == [ONE]
     rows = table(result.path)
-    assert [r[8] for r in rows].count("1:17") == 1 and [r[9] for r in rows if r[8] == "1:17"] == ["https://www.youtube.com/watch?v=x&t=1s"]
+    assert [r[9] for r in rows].count("1:17") == 1 and [r[10] for r in rows if r[9] == "1:17"] == ["https://www.youtube.com/watch?v=x&t=1s"]
     assert not (folder / relogio_lives.SPANS_FILE).exists()
 
 
@@ -186,7 +186,7 @@ def test_the_link_opens_a_little_before_the_kill(tmp_path):
     csv = tmp_path / "vs_CAG_abcdefghijk" / "rounds.csv"
     csv.write_text(csv.read_text(encoding="utf-8-sig").replace(";57;;", ";57;https://www.youtube.com/watch?v=abcdefghijk&t=57s;"),
                    encoding="utf-8-sig")
-    links = [r[9] for r in table(relogio_lives.make(tmp_path).path)]
+    links = [r[10] for r in table(relogio_lives.make(tmp_path).path)]
     assert links[3] == "https://www.youtube.com/watch?v=abcdefghijk&t=16s"               # Hotancold morreu, aos 21,5 s
 
 
@@ -302,8 +302,8 @@ def test_the_kill_without_a_clock_links_to_the_round(tmp_path):
     row, = report.read_sheet(folder / "planilha.xlsx")
     report._write_xlsx([row._replace(link="", kills=(row.kills[0] + 1, *row.kills[1:]))], folder / "planilha.xlsx")
     rows = table(relogio_lives.make(tmp_path).path)
-    assert {r[8] for r in rows} == {"?"} and len(rows) == 8 and [r[6] for r in rows].count("Atom") == 1
-    assert {re.sub(r"\d+s$", "", r[9]) for r in rows} == {"https://www.youtube.com/watch?v=abcdefghijk&t="}
+    assert {r[9] for r in rows} == {"?"} and len(rows) == 8 and [r[6] for r in rows].count("Atom") == 1
+    assert {re.sub(r"\d+s$", "", r[10]) for r in rows} == {"https://www.youtube.com/watch?v=abcdefghijk&t="}
 
 
 def test_many_lives_with_a_problem_do_not_fill_the_window(tmp_path):

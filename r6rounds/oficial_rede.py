@@ -45,6 +45,7 @@ _KILL_KEYS = tuple(f"{who.lower()}kills" for who in PLAYERS)
 _PEOPLE_KEYS = _KILL_KEYS + tuple(f"{who.lower()}{word}" for who in PLAYERS
                                  for word in ("died", "objetivo", "objetive", "objective"))
 _OLD_SCRIPT = "este script é de uma versão antiga"     # como a resposta do script começa quando ele não conhece o pedido
+CLOCK_VALUES = 14                                       # uma linha da aba dos horários: o número dela e os 13 valores
 UPDATE_STEPS = ("clique em Copiar o código e em Abrir o Google Apps Script; abra o projeto que você já criou (e não um "
                 "novo), apague tudo, cole e salve; depois, em Implantar > Gerenciar implantações, clique no lápis, escolha "
                 "\"Nova versão\" e Implantar. O endereço continua o mesmo")
@@ -55,10 +56,10 @@ UPDATE_SCRIPT = ("o código que está no Google é de uma versão antiga, que n�
 UPDATE_PICKS = ("os personagens (Atom OP a Kas OP) não foram: o código que está no Google é de antes deles. Troque o código "
                 "em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
 # (o mesmo para a aba dos horários, que o código antigo não conhece; e um aviso só quando faltam os dois)
-UPDATE_CLOCK = ("os horários das kills não foram: o código que está no Google é de antes deles. Troque o código em \"Ligação "
-                "com a planilha...\" (os passos estão lá) e envie de novo")
+UPDATE_CLOCK = ("os horários das kills não foram: o código que está no Google é antigo, de antes deles ou da coluna "
+                "\"Opponent\". Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
 UPDATE_PICKS_AND_CLOCK = ("os personagens (Atom OP a Kas OP) e os horários das kills não foram: o código que está no Google é "
-                          "de antes deles. Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
+                          "antigo. Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
 # (o código de antes não grava nas colunas que mudaram de nome quando a aba foi traduzida, em 23/12)
 UPDATE_TITLES = ("o código que está no Google é de antes dos títulos em inglês (Player, Objective). Troque o código em \"Ligação com "
                  "a planilha...\" (os passos estão lá) e envie de novo")
@@ -216,7 +217,8 @@ class Oficial:
         self._script = 0                     # a versão do código colado no Google
         self._last = 0                       # a última linha da tabela da Homepage: as de baixo são novas
         self._clock_free = 0                 # a primeira linha livre da aba dos horários, na última leitura dela
-        self._clock_rows: dict[int, list] = {}          # e as linhas dela: {número: os 12 valores}
+        self._clock_rows: dict[int, list] = {}          # e as linhas dela: {número: os 13 valores}
+        self._clock_old = False                         # ela ainda não tem a coluna "Opponent"
         self.clock_first: list[int] = []     # onde começou cada bloco de linhas novas da última gravação dela
         self.unverified: list[tuple[int, int, object]] = []
         self.notice = ""
@@ -278,25 +280,27 @@ class Oficial:
         return done if isinstance(done, int) else len(sent)
 
     def read_clock(self) -> dict:
-        """A aba "Kill Timings": {"existe": False}, ou "existe", "cabecalho", "linhas" ([o número da linha, os 12
-        valores]) e "livre" (a primeira linha embaixo delas). ``code`` "versao": o script colado é de antes dela."""
+        """A aba "Kill Timings": {"existe": False}, ou "existe", "cabecalho", "linhas" ([o número da linha, os 13
+        valores]), "livre" (a primeira linha embaixo delas) e "sem_coluna" (a aba ainda não tem a coluna "Opponent": as
+        linhas já vêm com ela, vazia). ``code`` "versao": o script colado é de antes dela."""
         reply = self._call({"acao": "ler_relogio"}, writing=False, old=UPDATE_CLOCK)
         rows, free = reply.get("linhas"), reply.get("livre")
         if reply.get("existe") is False:
-            self._clock_free, self._clock_rows = 2, {}
+            self._clock_free, self._clock_rows, self._clock_old = 2, {}, False
             return reply
         if not (isinstance(reply.get("cabecalho"), list) and isinstance(rows, list) and isinstance(free, int)
-                and all(isinstance(row, list) and len(row) == 13 for row in rows) and None not in sum(rows[:1], [])):
+                and all(isinstance(row, list) and len(row) == CLOCK_VALUES for row in rows) and None not in sum(rows[:1], [])):
             raise OficialError("resposta", "o script do Google respondeu sem as linhas da aba dos horários")
         above: list = []
         for i, row in enumerate(rows):       # (são milhares: o valor igual ao da linha de cima vem como null)
             above = rows[i] = [above[j] if value is None else value for j, value in enumerate(row)]
         self._clock_free, self._clock_rows = free, {row[0]: row[1:] for row in rows}
+        self._clock_old = bool(reply.get("sem_coluna"))
         return reply
 
     def write_clock(self, new_rows, swaps=(), create: bool = False) -> int:
         """Grava na aba "Kill Timings" e devolve quantas linhas. ``new_rows``: pares (linha, as que entram embaixo dela,
-        cada uma com os 12 valores), com os números da última leitura (1: logo embaixo do título). ``swaps``: um par (antes,
+        cada uma com os 13 valores), com os números da última leitura (1: logo embaixo do título). ``swaps``: um par (antes,
         depois) por round, com as linhas dele como vieram em ``read_clock`` e as que ficam no lugar delas. ``create``: a aba
         ainda não existe. É tudo ou nada, e só vale para a última leitura: se a aba mudou depois dela (até por este mesmo
         pedido, mandado duas vezes), ``code`` "mudou" e nada é gravado."""
@@ -308,8 +312,9 @@ class Oficial:
             return 0
         if not self._clock_free:
             raise OficialError("mudou", "a aba dos horários ainda não foi lida")
-        near = [[self._clock_rows.get(row, [""] * 12) for row in (after, after + 1)] for after, _ in blocks]
-        reply = self._call({"acao": "gravar_relogio", "versao_da_aba": "nova" if create else "existe",
+        near = [[self._clock_rows.get(row, [""] * (CLOCK_VALUES - 1)) for row in (after, after + 1)] for after, _ in blocks]
+        tab = "nova" if create else "sem_coluna" if self._clock_old else "existe"
+        reply = self._call({"acao": "gravar_relogio", "versao_da_aba": tab,
                             "livre": self._clock_free, "trocas": pairs, "novas": [
                                 {"depois_de": after, "acima": above, "abaixo": below, "linhas": rows}
                                 for (after, rows), (above, below) in zip(blocks, near, strict=True) if rows]},

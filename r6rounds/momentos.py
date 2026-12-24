@@ -22,6 +22,7 @@ leituras do relógio são as do ``relogio``.
   (``UNREAD``), e as que apareceram saem embaixo dela, com a hora: não pode parecer que o round teve só aquelas.
 - Round refeito: a hora é sempre a do que valeu. Sem o feed dele lido, as kills ainda são as da tentativa abandonada
   (``RoundKills.abandoned``) e a hora delas sai "?".
+- Junto vai o adversário da kill e da morte (``oponente``, a coluna "Opponent"): só um campo a mais, que não muda nada.
 
 ``fields`` é o único lugar que faz a conta fechar: um campo por kill e um por morte, por jogador, sempre os mesmos números das
 colunas Kills e Died da planilha.
@@ -32,7 +33,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
-from . import relogio
+from . import oponente, relogio
 from .killfeed import (
     CROP_OBS_LATE, DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _windows, lent_spans, redone_start,
 )
@@ -68,6 +69,7 @@ class Moment(NamedTuple):
     clock: str = DOUBT       # "2:34", "plant +0:12" ou "?"
     t: float | None = None
     link: str = ""
+    opponent: str = ""       # o nick do adversário (``oponente``): "?" sem certeza, "" não procurado (grade, plant)
 
     def text(self) -> str:
         """No formato do analista: "Spiritz kill 2:20", "Spiritz morreu 1:30", "Atom plant 0:41"; e "kills do round: ? (...)"."""
@@ -126,7 +128,7 @@ def decide(maps, kills: dict | None) -> None:
     kills = kills or {}
     windows = {id(ev): (lo + quiet, hi) for ev, lo, hi, quiet in _windows(maps)}
     clocks = _Clocks(kills)
-    for match in maps:
+    for match, names in zip(maps, _opponents(maps, kills)):
         before = 0.0
         for ev in match.rounds:
             rk = getattr(ev, "kills", None)
@@ -140,9 +142,27 @@ def decide(maps, kills: dict | None) -> None:
                 else:
                     ts = [e.t for e in rk.events]
                     window = windows.get(id(ev)) or (before, max(ts, default=before) + 1.0)
-                rk.moments = _round(clocks, ev, rk, *window)
+                rk.moments = _round(clocks, ev, rk, *window, names)
             if not ev.placeholder:
                 before = max(before, ev.t_end)
+
+
+def _opponents(maps, kills: dict) -> list:
+    """Quem dá o adversário de cada partida (``oponente.Match``); None onde não há como. Um erro aqui não tira a hora."""
+    try:
+        return oponente.Video(kills).matches(maps)
+    except Exception:  # noqa: BLE001 - é só mais um campo: sem ele os adversários saem "?"
+        return [None] * len(maps)
+
+
+def _named(found, *args) -> str:
+    """O adversário pelo ``found`` (``Match.kill`` ou ``Match.death``); "" sem ele."""
+    if found is None:
+        return ""
+    try:
+        return found(*args)
+    except Exception:  # noqa: BLE001 - idem
+        return DOUBT
 
 
 def summary(maps) -> str:
@@ -150,8 +170,10 @@ def summary(maps) -> str:
     all_ = [m for match in maps for ev in match.rounds for m in round_fields(ev)]
     ours = [m for m in all_ if m.kind in (KILL, DEATH)]
     unread = sum(m.kind == UNREAD for m in all_)
+    named = sum(m.opponent not in ("", DOUBT) for m in ours)
     return (f"{sum(m.clock != DOUBT for m in ours)} de {len(ours)} kills e mortes com a hora do round, "
-            f"{sum(m.kind == PLANT for m in all_)} plant(s)" + (f", {unread} round(s) com as kills \"?\"" if unread else ""))
+            f"{sum(m.kind == PLANT for m in all_)} plant(s)" + (f", {unread} round(s) com as kills \"?\"" if unread else "")
+            + (f", {named} com o nick do adversário" if any(m.opponent for m in ours) else ""))
 
 
 class _Track(NamedTuple):
@@ -351,7 +373,7 @@ def entered_before(tiles: int) -> float:
     return 1 / FPS / (tiles + 1)
 
 
-def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
+def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Moment]:
     action = [s for s in clocks.spans if s[relogio.T1] >= lo and s[relogio.T0] <= hi
               and relogio.is_action(clocks.spans, s) is not False]
     plant = _plant(clocks, ev, rk, action, lo, hi)
@@ -379,15 +401,16 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
                 found.append((end - t, t, ok))
         return _agreed(found)
 
-    def put(who: str, kind: str, got: tuple[float, float] | None, t: float | None, fe=None) -> None:
+    def put(who: str, kind: str, got: tuple[float, float] | None, t: float | None, fe=None, opponent: str = "") -> None:
         if got is not None and left_at_plant is not None and 0 < left_at_plant - got[0] <= SAME_TIME_S:
             # no mesmo quadro que o plant: o relógio parou no dele, e a linha sai antes (CAG 6/28 Lair round 5: a kill do Atom
             # entrou 0,25 s antes do vermelho, os dois em 0:44, e saía "0:43", depois do plant)
             got = left_at_plant, got[1]
         if got is None or clock_of(got[0]) == DOUBT:
-            rows.append((None, Moment(who, kind, DOUBT, t), None))
+            rows.append((None, Moment(who, kind, DOUBT, t, opponent=opponent), None))
         else:
-            rows.append((got[0], Moment(who, kind, clock_of(got[0]), got[1]), fe if fe is not None and fe.count == 1 else None))
+            rows.append((got[0], Moment(who, kind, clock_of(got[0]), got[1], opponent=opponent),
+                         fe if fe is not None and fe.count == 1 else None))
 
     for w in NAMES:
         # as kills: as do feed e, faltando uma na conta, a linha fraca que virou o primeiro duelo (``RoundKills.order_only``)
@@ -395,8 +418,9 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
         if sum(e.count for e in mine) < rk.kills.get(w, 0):
             mine += [e for e in rk.order_only if e.kind == "kill" and e.who == w][:1]
         for e in mine:
-            for hits in _hits(e, clocks, over):
-                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None), e)
+            for k, hits in enumerate(_hits(e, clocks, over)):
+                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None), e,
+                    _named(names and names.kill, e, k))
         if w not in rk.died:
             continue
         # a morte: a linha dela (a que mais telas viram) ou, sem ela, os ícones da barra de cima apagando
@@ -405,7 +429,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
         tries.append(([(tile, t, over is None or t <= over + HIDDEN_S) for tile, t in rk.icon_times.get(w, {}).items()], None))
         got, fe = next(((x, e) for x, e in ((timed(hits), e) for hits, e in tries) if x is not None), (None, None))
         known = [e.t for e in deaths] + [t for who, t in rk.icon_deaths if who == w]
-        put(w, DEATH, got, known[0] if known else None, fe)
+        put(w, DEATH, got, known[0] if known else None, fe, _named(names and names.death, w, deaths))
     if plant is not None:
         who, clock, left, t = plant
         rows.append((left, Moment(who, PLANT, clock, t), None))
@@ -429,7 +453,9 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float) -> list[Moment]:
                 break
         else:
             break
-    return [m for _, m, _ in rows]
+    out = [m for _, m, _ in rows]
+    once = iter(oponente.once([m.opponent for m in out if m.kind == KILL]))
+    return [m._replace(opponent=next(once)) if m.kind == KILL else m for m in out]
 
 
 def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple[str, str, float | None, float | None] | None:

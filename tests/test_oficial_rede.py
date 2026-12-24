@@ -133,7 +133,7 @@ def test_read_gives_typed_values_and_the_day_of_the_sheet(sheet_zone, script_zon
     lines[4][COL["Ban 1 Nosso"] - 1] = {"v": "x", "f": "=ARRAYFORMULA(1)"}
     lines[0][COL["Tier"] - 1] = {"v": "Tier", "f": '={"Tier";1}'}
     reply = Google(book, script_zone).ask(acao="ler")
-    assert reply["ok"] and reply["versao"] == 3 and reply["aba"] == "Dados das Taticas" and reply["primeira"] == 2
+    assert reply["ok"] and reply["versao"] == 4 and reply["aba"] == "Dados das Taticas" and reply["primeira"] == 2
     assert reply["cabecalho"] == HEAD
     assert reply["maximo"] == 49 and len(reply["linhas"]) == 48     # menos que 360 linhas a mais: vai até o fim da aba
     first = reply["linhas"][0]
@@ -181,7 +181,7 @@ def test_the_tab_in_english(name):
     """Só o nome da aba, "Player" e "Objective" são novos: o resto continua fechado, e a lista do lado só tem as duas palavras."""
     google = Google(translated(sheet(), name))
     reply = google.ask(acao="ler")
-    assert reply["aba"] == name and reply["cabecalho"][COL["Nome"] - 1] == "Player" and reply["versao"] == 3
+    assert reply["aba"] == name and reply["cabecalho"][COL["Nome"] - 1] == "Player" and reply["versao"] == 4
     titles = {str(COL[old]): new for old, new in (("Nome", "Player"), ("AtomObjetive", "Atom\nObjective"),
                                                   ("KasonObjetivo", "Kason\nObjective"), ("Side", "Side"))}
     cells = [[14, COL["Nome"], "", "Atom"], [14, COL["AtomObjetive"], False, True], [14, COL["KasonObjetivo"], False, True],
@@ -375,7 +375,7 @@ def test_the_script_writes_the_picks():
 
 def script_before_the_picks(code: str) -> str:
     """O código do Google da 0.17.51 e da 0.17.52, de antes dos personagens, da aba dos horários e dos nomes em inglês."""
-    for new, old in (("const VERSAO = 3;", "const VERSAO = 2;"), (",\n    'atomop', 'gomezop', 'hotop', 'spiop', 'kasop']", "]"),
+    for new, old in (("const VERSAO = 4;", "const VERSAO = 2;"), (",\n    'atomop', 'gomezop', 'hotop', 'spiop', 'kasop']", "]"),
                      ("'nome', 'player'", "'nome'"), ("'objetivo', 'objective']", "'objetivo']"), (", 'Round Data']", "]")):
         assert code.count(new) == 1
         code = code.replace(new, old)
