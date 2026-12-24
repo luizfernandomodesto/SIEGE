@@ -12,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_oficial import OPS, block
+from test_oficial_envio import FakeScript, sending
 from test_relogio_lives import GRID, ONE, SEEN, clocks, near, prints, put, rewrite
 
 from r6rounds import oficial, personagens, personagens_lives as L, relogio, relogio_lives, report
@@ -70,6 +72,25 @@ def test_the_picks_of_a_live_already_run_go_from_the_box_to_the_sheet(tmp_path, 
     assert (folder / L.FILE).exists() and not any(row.picks for row in report.read_sheet(folder / "planilha.xlsx"))
     done = [d for _, d in said]
     assert done == sorted(done) and any("lendo os personagens na caixa-preta" in text for text, _ in said)
+
+
+def test_the_button_writes_them_only_where_the_cell_is_blank(tmp_path, owners):
+    """Da caixa-preta à "Dados das Taticas" (o script do Google de mentira de ``test_oficial_envio``): a sigla em cada "OP" vazio; o que
+    ele já escreveu fica, e o diferente é uma pergunta. Mandar de novo não muda nada."""
+    put(tmp_path, GRID)
+    relogio_lives.make(tmp_path)
+    out, = oficial.maps_from_folder(tmp_path)
+    results = "".join(r.result or "W" for r in out.rounds)
+    his = {8: {"Gomez OP": "MIR", "Hot OP": "str"}}
+    script = FakeScript(block("DarkZero", out.date, "Kafe", 1, results.ljust(12, "W"), his, ("Defesa", "Ataque")))
+    sending(script, out).send()
+    row = 9                                                                              # (o round 1 é a linha 2)
+    assert [script.get(row, title) for title in OPS] == ["ace", "MIR", "str", "grid", "sna"]
+    again = sending(script, out)
+    again.send()
+    assert [script.get(row, title) for title in OPS] == ["ace", "MIR", "str", "grid", "sna"] and not again.filled
+    clash, = [x for _, x in again.clashes if x.what == "Personagens"]
+    assert (clash.round, clash.sheet, clash.program) == (8, "GMZ MIR", "GMZ ram")
 
 
 def test_the_box_is_opened_only_once(tmp_path, owners, monkeypatch):
