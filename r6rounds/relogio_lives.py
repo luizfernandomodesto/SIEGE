@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 import zipfile
 import zlib
 from dataclasses import dataclass, field
@@ -36,6 +37,7 @@ READER = 1                    # muda quando a leitura do relógio muda: o relogi
 # Muda quando a conta das kills ou da hora delas muda (``momentos``, ``killfeed``): as lives em que o botão já passou refazem as
 # kills no próximo envio, uns 10 s cada. Não é a versão do programa: seria toda pasta de novo a cada atualização.
 COUNT = 1
+NAMED = (momentos.KILL, momentos.DEATH)     # os momentos que têm um adversário
 BOX_SHARE = 0.7               # quanto do tempo de uma live é a leitura da caixa-preta (o resto refaz as kills)
 
 READY, BOX, PHOTOS, NO_BOX, NO_KILLS = "pronta", "caixa-preta", "fotos", "sem caixa-preta", "sem kills"
@@ -241,7 +243,7 @@ def _timed(rows: list, folder: Path, live: Live, tell) -> list:
         raise _Broken(f"o {readings.FILE} dela está estragado") from exc
     if "relogio" in kills and any(row.moments for row in rows):
         live.how = READY
-        return rows
+        return named(rows, folder, data)
     if not kills.get("linhas"):
         live.how = NO_BOX
         return rows
@@ -312,7 +314,8 @@ def kept(rows: list, folder: Path) -> list | None:
             data = readings.load(folder / readings.FILE)
             if "relogio" not in (data.get("kills") or {}):
                 return None
-            return rows if any(row.moments for row in rows) else _replayed(rows, folder, data, data["kills"]["relogio"])
+            return named(rows, folder, data) if any(row.moments for row in rows) else _replayed(rows, folder, data,
+                                                                                                  data["kills"]["relogio"])
         stamp = _moments_stamp(folder)
         done = saved.get("momentos") or {}
         groups = _matches(rows)
@@ -322,12 +325,44 @@ def kept(rows: list, folder: Path) -> list | None:
             for group, was in zip(groups, done["partidas"]):
                 found = {(no, wl): tuple(Moment(*m) for m in moments) for _, no, wl, moments in was}
                 out += [row._replace(moments=found.get((row.round, row.result), ()) if row.kills else ()) for row in group]
-            return out
+            return named(out, folder)
         rows = _replayed(rows, folder, readings.load(folder / readings.FILE), saved["trechos"])
         _keep(folder, rows, saved["trechos"], BOX if "caixa_preta" in saved else PHOTOS)
         return rows
     except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
         return None
+
+
+def named(rows: list, folder: Path, data: dict | None = None) -> list:
+    """O nick do adversário nas kills e mortes de uma live rodada antes da coluna "Opponent" (o OCR e o TAB dela estão nas
+    leituras): as contas são refeitas só para isso e só o nick muda; hora, link e kills ficam como estão. A grade não tem de
+    onde tirar."""
+    if not any(m.kind in NAMED and not m.opponent for row in rows for m in row.moments):
+        return rows
+    try:
+        data = readings.load(folder / readings.FILE) if data is None else data
+        kills = data.get("kills") or {}
+        if "ocr" not in kills or not kills.get("tab"):
+            return rows
+        again = _replayed([row._replace(moments=()) for row in rows], folder, data, kills.get("relogio") or [])
+        return [row._replace(moments=_with_names(row.moments, new.moments)) for row, new in zip(rows, again)]
+    except Exception:  # noqa: BLE001 - é só mais um campo: sem ele o resto vai como estava
+        return rows
+
+
+def _with_names(was: tuple, new: tuple) -> tuple:
+    """Os momentos ``was`` de um round com o nick que a conta de agora (``new``) dá. A kill é a mesma se o jogador, o evento
+    e o link (o segundo do vídeo) são os mesmos, e tantas vezes numa conta como na outra; senão, fica sem nome."""
+    def key(m):
+        return m.who, m.kind, m.link
+
+    found: dict = {}
+    for m in new:
+        found.setdefault(key(m), []).append(m.opponent)
+    count = Counter(key(m) for m in was)
+    take = {k: iter(names) for k, names in found.items() if len(names) == count[k]}
+    return tuple(m._replace(opponent=next(take[key(m)])) if m.kind in NAMED and key(m) in take and not m.opponent else m
+                 for m in was)
 
 
 def can_read(folder: Path) -> bool:

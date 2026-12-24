@@ -180,6 +180,33 @@ def test_live_already_with_the_clock_keeps_what_its_sheet_says(tmp_path, no_box_
     assert not (folder / relogio_lives.SPANS_FILE).exists()
 
 
+def test_the_single_screen_live_has_the_opponents_and_an_older_one_gets_them(tmp_path, monkeypatch):
+    """A tela única tem o nick do adversário (OCR do feed e TAB); o que o botão guardou antes da coluna "Opponent" não tinha, e
+    ele sai na vez seguinte pelas leituras, sem a caixa-preta e sem mudar a hora nem o link. A grade fica "?"."""
+    root = tmp_path / "dezembro"
+    put(root, GRID, "dezembro_parte_1")
+    folder = put(root, ONE, "dezembro_parte_2")
+    result = relogio_lives.make(root)
+    rows = table(result.path)
+    names = [r[8] for r in rows if r[1] == "CYCLOPS"]
+    assert sum(n != "?" for n in names) >= len(names) - 3 and {r[8] for r in rows if r[1] == "DARKZERO"} == {"?"}
+    file = folder / relogio_lives.SPANS_FILE
+    saved = json.loads(file.read_text(encoding="utf-8"))
+    for group in saved["momentos"]["partidas"]:
+        for round_ in group:
+            round_[3] = [m[:5] for m in round_[3]]
+    file.write_text(json.dumps(saved), encoding="utf-8")
+    monkeypatch.setattr(relogio, "from_box", lambda *_: 1 / 0)
+    assert table(relogio_lives.make(root).path) == rows
+    # a planilha da live de antes da coluna, no envio: os momentos dela ganham o nick
+    kept = [row for row in result.rows if row.opponent == "CYCLOPS"]
+    bare = [row._replace(moments=tuple(m._replace(opponent="") for m in row.moments)) for row in kept]
+    assert relogio_lives.named(bare, folder) == kept
+    # com um link que não bate com o da conta, a kill fica sem nome
+    moved = [row._replace(moments=tuple(m._replace(link="x") for m in row.moments)) for row in bare]
+    assert {m.opponent for row in relogio_lives.named(moved, folder) for m in row.moments} == {""}
+
+
 def test_the_link_opens_a_little_before_the_kill(tmp_path):
     folder = put(tmp_path, ONE)
     folder.rename(tmp_path / "vs_CAG_abcdefghijk")

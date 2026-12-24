@@ -224,11 +224,14 @@ def _timed(rows) -> bool:
 
 def _with_clock(rows: list, folder: Path) -> tuple[list, str]:
     """As linhas de um vídeo com a hora de cada kill, e por que não há nenhuma. A live rodada antes de o programa ler o relógio
-    (0.17.53) tem a que o botão "Relógio das kills" já leu; a caixa-preta não é aberta aqui."""
-    if _timed(rows) or not any(row.kills for row in rows):
+    (0.17.53) tem a que o botão "Relógio das kills" já leu; a caixa-preta não é aberta aqui. A de antes da coluna "Opponent"
+    ganha o nick dos adversários pelas leituras (``relogio_lives.named``)."""
+    if not any(row.kills for row in rows):
         return rows, ""
     from . import relogio_lives
 
+    if _timed(rows):
+        return relogio_lives.named(rows, folder), ""
     found = relogio_lives.kept(rows, folder)
     if found is not None:
         return found, "" if _timed(found) else CLOCK_NOT_READ
