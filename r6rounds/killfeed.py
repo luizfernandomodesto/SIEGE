@@ -5161,6 +5161,88 @@ def _same_team(fe: FeedEvent, index: tuple[list[float], list[Line]]) -> bool:
     return len(sd) >= SAME_TEAM_TILES and max(abs(x) for x in sd) < SAME_TEAM_CUT
 
 
+# (0.17.57) O fogo amigo que a rede vê e os moldes não (``_net_teamkill``), na linha física da kill em TK_TILES telas ou mais
+TK_TILES = 3
+TK_SURE = 0.80          # a tela que lê quem matou com isto e a vítima de fora com TK_OUT: é kill, e nada tira
+TK_OUT = 0.90
+TK_VICTIM = 0.45        # o nosso: a média das telas para outro dos nossos como vítima, com
+TK_HALF = 0.50          # ... isto em 2 telas ou mais
+TK_CLEAR = 0.70         # ... e isto numa delas
+TK_BOTH = 1.05          # ... e uma tela da kill com quem matou e a vítima somando isto: a mesma linha tem os dois nomes
+TK_RIVAL = 0.50         # o deles: a média do 2º nome dos nossos é pelo menos esta parte da média do que ganhou a kill
+TK_TRACE = 0.10         # ... e pelo menos isto: a linha em que a rede não vê nada é mensagem (``_net_silent``)
+
+
+def _net_index(feed: list[Line]) -> tuple[list[float], list[Line]]:
+    """As linhas do feed que a rede leu (``Line.net_all``), por nascimento, para o ``_net_teamkill``."""
+    seen = sorted((ln for ln in feed if getattr(ln, "net_all", None) is not None and ln.obs and ln.seen >= MIN_OBS),
+                  key=lambda ln: (ln.birth, ln.tile))
+    return [ln.birth for ln in seen], seen
+
+
+def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[float], list[Line]],
+                  apart: tuple[list[float], list[Line]]) -> tuple[str | None, list[Line]] | None:
+    """A kill ``fe`` é fogo amigo pela rede das telas que mostram a linha física dela (a mesma hora e as mesmas fileiras,
+    ``_same_row``)? Devolve (a vítima nossa, as linhas que a leem), (None, []) se é o adversário matando o adversário, ou
+    None se é kill. É para a linha em que a cor não decide (``_same_team``: não gravada nas leituras de antes da 0.17.30, ou a
+    linha empurrada logo para a 2ª fileira). Só olha a linha com TK_TILES telas ou mais, sem nenhuma que leia a kill com
+    certeza (TK_SURE e TK_OUT) nem que mostre as duas caixinhas de cores diferentes (SAME_TEAM_CUT):
+
+    - fogo amigo nosso: as telas dão outro dos nossos como vítima (TK_VICTIM, TK_HALF e TK_CLEAR), e ele não morre em outra
+      linha do round nem mata depois desta. Uma tela que deu a kill tem que ler os dois nomes na mesma linha (TK_BOTH: cada
+      nota é a média dos quadros, e na linha da kill emendada com a da morte as duas somam até 1). Shopify 6/4 Fortress round
+      10: "Kason.100T -> Hotancold.100T" em 6060,5, empurrada meio segundo depois pela morte do Kason. A rede via o Hotancold
+      morrendo em 3 das 4 telas (0,56, 0,58 e 0,77), mas o rótulo da vítima não passava nas telas 1 e 2, e virava kill do
+      Kason;
+    - o deles: nenhuma tela lê um nosso como quem matou com TK_HALF, e a nota se divide entre dois dos nossos (TK_RIVAL e
+      TK_TRACE): o nick não é de nenhum dos dois. SSG 8/30 Villa round 11: "Dream.SSG -> Gity.SSG" em 3366,0, lida "Kason"
+      pelos moldes em 2 telas (0,61 e 0,71), com a rede dando de 0,20 a 0,29 para o Kason, até 0,34 para o Hotancold e até
+      0,47 para o Atom.
+
+    Nas 6799 kills de 69 lives de treino com a rede (24/12) só essas 2 saem, e nos recortes as duas são fogo amigo. Das kills
+    de verdade sem nenhuma tela certa, a rede só chega perto nas do "Panbazou.100T", que jogava pela C9 com a nossa tag (a
+    vítima lida Hotancold, com média de até 0,31; quem matou com o 2º nome em até 0,36 da nota do 1º), e nelas a cor também
+    diz que é kill. Na kill trocada com uma morte nossa a média da vítima chega a 0,45, mas há sempre uma tela certa."""
+    if fe.count != 1 or not fe.lines:
+        return None
+    w, size = NAMES.index(fe.who), len(NAMES)
+    mine = [ln for ln in fe.lines if getattr(ln, "net_all", None) is not None and ln.obs and ln.seen >= MIN_OBS]
+
+    def sure(ln: Line) -> bool:
+        return ln.net_all[w] >= TK_SURE and 1 - sum(ln.net_all[size:2 * size]) >= TK_OUT
+
+    if not mine or any(sure(ln) for ln in mine):
+        return None
+    rows: dict[int, Line] = {}
+    for ln in mine:
+        if ln.tile not in rows or ln.seen > rows[ln.tile].seen:
+            rows[ln.tile] = ln
+    births, seen = index
+    own = set(rows)
+    for m in seen[bisect_left(births, fe.t - LINE_GAP_S):bisect_right(births, max(ln.birth for ln in mine) + LINE_GAP_S)]:
+        if m.tile not in own and any(_same_row(rows[t], m) for t in own) and (
+                m.tile not in rows or m.seen > rows[m.tile].seen):
+            rows[m.tile] = m
+    lines_ = list(rows.values())
+    if len(lines_) < TK_TILES or any(sure(ln) or ln.seen > REBORN_LIFE for ln in lines_):
+        return None
+    if any(abs(x) >= SAME_TEAM_CUT for x in _event_sides(fe, apart)):
+        return None
+    mean = [sum(ln.net_all[i] for ln in lines_) / len(lines_) for i in range(2 * size)]
+    v = max((i for i in range(size) if i != w), key=lambda i: mean[size + i])
+    hit = [ln for ln in lines_ if ln.net_all[size + v] >= TK_HALF]
+    if (mean[size + v] >= TK_VICTIM and len(hit) >= 2 and max(ln.net_all[size + v] for ln in hit) >= TK_CLEAR
+            and any(rows[t].net_all[w] + rows[t].net_all[size + v] >= TK_BOTH for t in own)
+            and not any(e.who == NAMES[v] and not e.order_only and not e.wiped_only
+                        and (e.kind == "kill" and e.t > fe.t + LINE_GAP_S or e.kind == "morte" and not any(
+                            ln is x or _same_row(ln, x) for ln in lines_ for x in e.lines)) for e in inside)):
+        return NAMES[v], hit
+    rival = max(mean[i] for i in range(size) if i != w)
+    if max(max(ln.net_all[:size]) for ln in lines_) < TK_HALF and rival >= max(TK_TRACE, TK_RIVAL * mean[w]):
+        return None, []
+    return None
+
+
 # a troca de nome pela leitura com os nicks aprendidos (``_rename``)
 RENAME_GAP_S = 1.0      # o evento da leitura rotulada e o de sempre: mesmo tipo, a até isto
 RENAME_MIN = 0.70       # nota do nome novo no papel (quem matou na kill, a vítima na morte), nas linhas rotuladas
@@ -6191,7 +6273,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     (``_objective_by_icon``): ninguém, ou plant/desativação nossa sem saber de quem ("?").
 
     Fogo amigo: nosso matando nosso é a morte da vítima e nenhuma kill (``label``, ``_teamkills``,
-    ``feedocr.parse``), então, como 1ª linha do round, dá o OPD da vítima (a regra do analista).
+    ``_net_teamkill``, ``feedocr.parse``), então, como 1ª linha do round, dá o OPD da vítima (a regra do
+    analista).
     Adversário matando adversário (``their_tk``: (nascimento, posição) das linhas de
     ``feedocr.their_teamkills``, só na live de uma tela só) não é kill nem morte nossa: o primeiro
     duelo continua a 1ª linha com um dos nossos, e o round em que ela veio antes de todas as nossas
@@ -6260,6 +6343,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     halves = _joined_halves(lines_, joined, set(messages or ()), presence) if joined and not single else []
     side_index = None
     apart_index = None
+    net_index = None
     for ev, lo, hi, quiet in windows:
         if single:
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
@@ -6301,11 +6385,30 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 if _same_team(fe, apart_index):
                     friendly.append(fe)
                     continue
+                # (0.17.57) nem a que a rede das telas dela diz que é fogo amigo: a nossa é a morte da vítima
+                if not single:
+                    if net_index is None:
+                        net_index = _net_index(feed)
+                    shot = _net_teamkill(fe, inside, net_index, apart_index)
+                    if shot is not None:
+                        friendly.append(fe)
+                        victim, hit = shot
+                        if victim is not None and victim not in rk.died and not any(
+                                e.kind == "morte" and e.who == victim and not (e.order_only or e.wiped_only) for e in inside):
+                            rk.events.append(FeedEvent(min(ln.birth for ln in hit), "morte", victim, 1, len(hit),
+                                                       {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in hit}, lines=tuple(hit)))
+                            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+                            rk.died.add(victim)
+                        continue
             rk.events.append(fe)
             if fe.kind == "kill":
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
             else:
                 rk.died.add(fe.who)
+        if friendly:
+            # (0.17.57) a linha do fogo amigo achada de novo numa tela não completa a conta do round ganho (CONTA-F, as cópias)
+            need, reborn = ([fe for fe in group if not any(
+                e.who == fe.who and -LINE_GAP_S <= fe.t - e.t <= REBORN_S for e in friendly)] for group in (need, reborn))
         if id(ev) in late:
             # a linha achada de novo depois do banner (LATE_S): conta aqui, se não é a mesma de um evento
             # do round (o mesmo rótulo nos REBORN_S antes)

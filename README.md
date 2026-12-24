@@ -326,7 +326,15 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    juntas, nascidas a 0,5 s ou mais uma da outra, fora a linha velha empurrada para a 2ª
    fileira no instante em que some outra da mesma tela. **Fogo amigo nosso (desde a
    0.17.47):** a kill com as duas caixinhas da mesma cor (lado abaixo de 0,25) em 2 telas
-   ou mais, medidas na linha física com mais linhas do evento, não conta. **Pausa longa
+   ou mais, medidas na linha física com mais linhas do evento, não conta. **Fogo amigo
+   sem a cor (grade, desde a 0.17.57):** sem a cor da linha (leituras de antes da 0.17.30,
+   ou a linha empurrada logo para a 2ª fileira), decide a rede dos nomes nas 3 telas ou
+   mais que mostram a mesma linha, se nenhuma lê a kill com certeza: com outro dos nossos
+   como vítima (média de 0,45, 0,50 em 2 telas e 0,70 numa, e uma tela lendo os dois nomes
+   na mesma linha), que não morre em outra linha nem mata depois, é a morte dele, e não
+   kill; com a nota dividida entre dois dos nossos em quem matou (nenhuma tela com 0,50, e
+   o 2º nome com metade ou mais da nota do 1º), é o adversário matando o adversário, e não
+   é de ninguém. **Pausa longa
    (desde a 0.17.47):** quando a tela de abertura do round vem bem depois do fim da pausa
    de 75 s, a janela do round começa nela. **Morte só pelo ícone, round perdido por
    eliminação (desde a 0.17.47):** a morte do evento que a rede lê como de quem só tem o
