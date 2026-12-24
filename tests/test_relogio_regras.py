@@ -147,11 +147,14 @@ def test_the_round_whose_kills_are_unknown_says_so_in_the_text(tmp_path):
     match = _unread()
     text = summary_text(SOURCE, [match])
     block = text[text.index("Relógio das kills"):].splitlines()
-    assert block[1:7] == ["  round 1:", f"    {NOTICE}", "    Atom kill 0:20", "    GMZ morreu 0:15", "  round 2:", f"    {NOTICE}"]
+    # cada linha com o link do vídeo; a do aviso, com o do começo do round
+    assert [line.split("https://")[0].rstrip() for line in block[1:7]] == [
+        "  round 1:", f"    {NOTICE}", "    Atom kill 0:20", "    GMZ morreu 0:15", "  round 2:", f"    {NOTICE}"]
+    assert [line.split("&t=")[1] for line in block[1:7] if "&t=" in line] == ["830s", "1155s", "1160s", "1202s"]
     assert "  round 3:" not in block                    # (lido inteiro, sem kill nem morte nossa)
     write_outputs(SOURCE, [match], tmp_path)
     page = (tmp_path / "relatorio.html").read_text(encoding="utf-8")
-    assert f"<td class=clock>{NOTICE}<br><a href=" in page and f"<td class=clock>{NOTICE}</td>" in page
+    assert f"&amp;t=830s'>{NOTICE}</a><br><a href=" in page and f"&amp;t=1202s'>{NOTICE}</a></td>" in page
     assert M.summary([match]) == '2 de 2 kills e mortes com a hora do round, 0 plant(s), 2 round(s) com as kills "?"'
 
 
