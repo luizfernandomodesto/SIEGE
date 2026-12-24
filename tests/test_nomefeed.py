@@ -327,6 +327,53 @@ def test_the_tag_of_the_single_tile_comes_from_the_image(monkeypatch):
     assert nomefeed.read([], kills, crops)["grafias"] == {}
 
 
+def test_the_name_the_tab_misreads_comes_from_the_kill_feed(monkeypatch):
+    """CAG 12/4 Villa: o OCR do TAB dava "DOMan" e "NIna" nas 3 leituras, e o kill feed diz "DDMan" e "Nina"."""
+    kills, crops = single("Dz")
+
+    def with_tab(name: str, feed: str = "Nuers") -> dict:
+        tab = {"leituras": [{**r, "linhas": [[n.replace("Nuers", name), *x] for n, *x in r["linhas"]]} for r in kills["tab"]["leituras"]]}
+        return {**kills, "tab": tab, "ocr": [[i, k, text.replace("Nuers", feed), x] for i, k, text, x in kills["ocr"]]}
+
+    rest = {n: f"{n}.DZ" for n in ("Kyno", "Fultz", "njr", "J90")}
+    assert nomefeed.read([], with_tab("Nuens"), crops)["grafias"] == rest | {"Nuens": "Nuers.DZ"}
+    # sem a imagem, ou com a imagem do lado do TAB, a letra fica em dúvida: nunca uma grafia errada
+    assert nomefeed.read([], with_tab("Nuens"), None)["grafias"] == {"Nuens": "Nue?s"}
+    assert nomefeed.read([], with_tab("Nuers", "Nuens"), crops)["grafias"] == rest | {"Nuers": "Nue?s.DZ"}
+    # o OCR do feed que se divide não troca o nome do TAB
+    split = with_tab("Nuers")
+    split["ocr"].append([split["ocr"][0][0], 1, "GMz.100TNuens.Dz", .9])
+    assert nomefeed.read([], split, crops)["grafias"] == rest | {"Nuers": "Nuers.DZ"}
+
+
+def test_a_letter_missing_or_too_many_in_the_tab():
+    """CAG 12/4 Villa round 12: o TAB dava "OMan" (no round 1, "DOMan"), e o kill feed diz "DDMan". Com uma letra a mais ou a menos, o
+    nome é o que o kill feed e a imagem dizem; sem a imagem, "?" no que muda."""
+    kills, crops = single("Dz")
+
+    def names(old: str, new: str, images) -> dict:
+        rows = [{**r, "linhas": [[n.replace(old, new), *x] for n, *x in r["linhas"]]} for r in kills["tab"]["leituras"]]
+        return nomeunica.names({**kills, "tab": {"leituras": rows}}, images)
+
+    rest = {n: f"{n}.DZ" for n in ("Kyno", "Fultz", "njr", "J90", "Nuers")}
+    for old, new, doubt in (("Kyno", "Kyo", "Ky?o"), ("Kyno", "yno", "?yno"), ("J90", "J9", "J9?"), ("Nuers", "Nuerrs", "Nuer?s"),
+                            ("Fultz", "Futz", "Fu?tz")):
+        others = {n: text for n, text in rest.items() if n != old}
+        assert names(old, new, crops) == others | {new: rest[old]}, new
+        assert names(old, new, None) == {new: doubt}
+
+
+def test_a_letter_of_an_icon_does_not_enter_the_name():
+    """O OCR do kill feed cola no nick um pedaço do ícone ("TKyno"): a imagem diz que o nome é o do TAB, ou sai "?" ali."""
+    kills, crops = single("Dz")
+    for junk in "TW":
+        dirty = [[i, k, text.replace("Kyno", junk + "Kyno"), x] for i, k, text, x in kills["ocr"]]
+        assert nomeunica.names({**kills, "ocr": dirty}, crops)["Kyno"] in ("Kyno.DZ", "?Kyno.DZ")
+        # uma vez ou outra, nem se pergunta
+        once = [*kills["ocr"], *dirty[-3:]]
+        assert nomeunica.names({**kills, "ocr": once}, None) == {}
+
+
 def test_the_tag_goes_to_the_moments():
     match = MatchMap(1, [RoundEvent(100.0, 104.0, 1, "W", "", 0.9, kills=KF.RoundKills({}, set(), [], moments=[
         M.Moment("GMZ", M.KILL, "2:20", 90.0, "", "Kyno"), M.Moment("Atom", M.DEATH, "1:30", 95.0, "", "Raid"),

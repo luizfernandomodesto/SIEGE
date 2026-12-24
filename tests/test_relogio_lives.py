@@ -640,6 +640,11 @@ def test_what_he_wrote_as_opponent_stays(tmp_path, monkeypatch):
     assert [join(*x) for x in (("?", "Kyno.DZ"), ("", "Kyno.DZ"), ("Kyno", "Kyno.DZ"), ("Outro", "Kyno.DZ"), ("Kyno.DZ", "?"),
                                ("Sha?iko.G2", "Shaiiko.G2"), ("Shaiiko.G2", "Sha?iko.G2"), ("TK", "Kyno.DZ"))] == [
         "Kyno.DZ", "Kyno.DZ", "Kyno.DZ", "Outro", "Kyno.DZ", "Shaiiko.G2", "Shaiiko.G2", "TK"]
+    # o que o próprio programa escreveu com a letra errada do TAB sai pelo nome certo; o que ele corrigiu fica
+    old = tuple(Moment("Kason", "kill", "1:17", None, n, n) for n in ("DOMan", "NIna", "DDMan", "Domar"))
+    new = [Moment("Kason", "kill", "", None, m.link, n) for m, n in zip(old, ("DDMan.CAG", "N?na", "DDMan.CAG", "DDMan.CAG"))]
+    got = relogio_lives._with_names(old, new, {"DOMan": "DDMan.CAG", "NIna": "N?na"})
+    assert [m.opponent for m in got] == ["DDMan.CAG", "N?na", "DDMan.CAG", "Domar"]
 
 
 def test_an_error_in_the_names_leaves_the_clocks(tmp_path, monkeypatch):

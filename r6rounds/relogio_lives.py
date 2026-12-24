@@ -73,6 +73,7 @@ class Live:
     detail: str = ""          # o erro do programa por trás do ``problem``, só para o registro
     unread: int = 0           # rounds em que as kills são "?"
     picks: tuple = (0, 0)     # personagens lidos da caixa-preta, de quantos (5 por round)
+    names: int = 0            # kills e mortes com o nome do adversário
 
 
 @dataclass
@@ -111,7 +112,9 @@ class Result:
         if shown:
             events, timed = sum(live.events for live in shown), sum(live.timed for live in shown)
             out.append(f"{_count(len(shown), 'live', 'lives')}: {timed} de {events} kills e mortes com a hora do round"
-                       + (f" ({100 * timed / events:.0f}%); as outras saem com \"?\"." if timed < events else "."))
+                       + (f" ({min(99, round(100 * timed / events))}%); as outras saem com \"?\"." if timed < events else "."))
+            named = sum(live.names for live in shown)
+            out.append(f"Nome do adversário: em {named} de {events}" + ("; as outras saem com \"?\"." if named < events else "."))
         picks, places = (sum(live.picks[i] for live in self.lives) for i in (0, 1))
         if picks:
             out.append(f"Personagens do nosso time: {picks} de {places} lidos. Eles não entram nesta planilha: vão para a oficial "
@@ -195,6 +198,7 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
         live.unread = sum(r.event == report.CLOCK_EVENTS[momentos.UNREAD] for r in fields)
         fields = [r for r in fields if r.event in (report.CLOCK_EVENTS[momentos.KILL], report.CLOCK_EVENTS[momentos.DEATH])]
         live.events, live.timed = len(fields), sum(r.clock != momentos.DOUBT for r in fields)
+        live.names = sum(r.opponent_nick not in ("", momentos.DOUBT) for r in fields)
         result.lives.append(live)
         videos.append(rows)
     done = {sheet.parent for sheet in sheets}
@@ -380,14 +384,14 @@ def named(rows: list, folder: Path, data: dict | None = None, tell=None) -> list
     if not any(m.kind in NAMED and _unfinished(m.opponent) for row in rows for m in row.moments):
         return rows
     try:
-        found = _names(rows, folder, data, tell)
+        found, spelled = _names(rows, folder, data, tell)
         if not found:
             return rows
         out = []
         for group, was in zip(_matches(rows), found, strict=True):
             rounds = {(no, wl): [Moment(who, kind, "", None, link, name) for who, kind, link, name in moments]
                       for no, wl, moments in was}
-            out += [row._replace(moments=_with_names(row.moments, rounds.get((row.round, row.result), ()))) for row in group]
+            out += [row._replace(moments=_with_names(row.moments, rounds.get((row.round, row.result), ()), spelled)) for row in group]
         return out
     except Stopped:
         raise
@@ -400,9 +404,10 @@ def _unfinished(name: str) -> bool:
     return oponente.DOUBT in name or oponente.shown(name) == oponente.whole(name) != oponente.TK
 
 
-def _names(rows: list, folder: Path, data: dict | None, tell) -> list:
+def _names(rows: list, folder: Path, data: dict | None, tell) -> tuple[list, dict]:
     """Os nomes dos lances de uma live: [[round, resultado, [[quem, evento, link, nome]...]]...] de cada partida da planilha; [] se
-    os da planilha já são os de hoje. Fica no ``NAMES_FILE``: a leitura de 1 a 2 minutos é uma vez só."""
+    os da planilha já são os de hoje. E, na de uma tela só, {o nome do TAB: como ele sai}. Fica no ``NAMES_FILE``: a leitura de 1 a 2
+    minutos é uma vez só."""
     path = folder / readings.FILE
     stamp = {"leitor": nomefeed.READER, "conta": COUNT, "leituras": path.stat().st_size}
     try:
@@ -411,7 +416,7 @@ def _names(rows: list, folder: Path, data: dict | None, tell) -> list:
     except (OSError, ValueError):
         saved = {}
     if {k: saved.get(k) for k in stamp} == stamp and len(saved.get("partidas") or ()) in (0, len(_matches(rows))):
-        return saved["partidas"]
+        return saved["partidas"], (saved.get("feed") or {}).get("grafias") or {}
     data = readings.load(path) if data is None else data
     kills = data.get("kills") or {}
     feed, out = None, []
@@ -423,14 +428,14 @@ def _names(rows: list, folder: Path, data: dict | None, tell) -> list:
         if feed is None:
             crops = readings.load_kill_crops(folder)
             if crops is None and "ocr" not in kills:     # (a live de antes de os recortes serem guardados)
-                return []
+                return [], {}
             feed = nomefeed.read(maps, kills, crops, data.get("lobby_nomes"), readings.load_tab_grid(folder), tell)
         oponente.fill(maps, {**kills, oponente.KEY: feed})
         again = _with_maps([row._replace(moments=()) for row in rows], folder, maps)
         out = [[[row.round, row.result, [[m.who, m.kind, m.link, m.opponent] for m in row.moments if m.kind in NAMED]]
                 for row in group] for group in _matches(again)]
     _write(folder / NAMES_FILE, {**stamp, **({"feed": feed} if feed else {}), "partidas": out})
-    return out
+    return out, (feed or {}).get("grafias") or {}
 
 
 def _names_of_today(data: dict) -> bool:
@@ -441,16 +446,19 @@ def _names_of_today(data: dict) -> bool:
     return not kills.get("linhas") or (kills.get(oponente.KEY) or {}).get("leitor", 0) >= nomefeed.READER
 
 
-def _with_names(was: tuple, new) -> tuple:
-    """Os momentos ``was`` de um round com o nome que a conta de agora (``new``) dá: o que falta, ou o mesmo jogador escrito mais
-    completo (``oponente.better``). A kill é a mesma se o jogador, o evento e o link (o segundo do vídeo) são os mesmos, e
-    tantas vezes numa conta como na outra; senão, fica como está."""
+def _with_names(was: tuple, new, spelled=()) -> tuple:
+    """Os momentos ``was`` de um round com o nome que a conta de agora (``new``) dá: o que falta, o mesmo jogador escrito mais
+    completo (``oponente.better``), ou o que o OCR do TAB escreveu com a letra errada (``spelled``: o que ele leu -> o que sai). A
+    kill é a mesma se o jogador, o evento e o link (o segundo do vídeo) são os mesmos, e tantas vezes numa conta como na outra; senão,
+    fica como está."""
     def key(m):
         return m.who, m.kind, m.link
 
     def join(old: str, name: str) -> str:
         if old in ("", oponente.DOUBT):
             return name or old
+        if old in spelled and name == oponente.whole(spelled[old]):
+            return name
         return oponente.better(old, name) if name not in ("", oponente.DOUBT) and oponente.same_nick(old, name) else old
 
     found: dict = {}
