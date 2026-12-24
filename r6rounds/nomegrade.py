@@ -49,7 +49,7 @@ MIN_LIKE, AGREE, GAP, OTHER = .6, .8, 25., 20.   # a semelhança mínima; o acor
 GOOD_LIKE = .75                     # o nome tem de casar isto...
 BELOW_OURS = {KILL: -.08, DEATH: -.10}           # ... e quase tão bem quanto o nosso nick no mesmo recorte
 SURE_LETTER, WORDS = 200., 4        # (o que se reaprende com os nomes lidos)
-TAG_COST = 150.                     # a sigla lida diferente custa menos que isto: é a mesma do time
+TAG_COST, TAG_LENGTH = 150., 2      # a sigla lida diferente (até tantas letras a mais) custa menos que isto: é a mesma do time
 OWN_LIKE = .86                      # o nosso nick que casa menos que isto está escrito de outro jeito neste vídeo
 SCREEN_LIKE = .86                   # a tela em que nem as palavras conhecidas casam isto não é lida
 
@@ -62,6 +62,7 @@ TEAM = 5
 WEAK, VOID, FIRM = .35, .15, .5     # a letra que ganha da 2ª opção por menos que isto é fraca; quase nada; firme
 FREE_PAIRS = ({*"liI1jt"}, {*"0O"})   # (as de desenho igual não contam)
 BAD_VIDEO, CHANGED, SAME = .2, .35, .13          # a leitura do vídeo é ruim; o nome mudou demais entre as leituras; quase não mudou
+MOVED, FIRMER = .2, .6              # o nome que mudou mais que isto só vale com todas as letras ganhando por isto
 
 IMAGE_SURE = .12                    # a letra que a imagem prefere por menos que isto está em dúvida
 SAME_DRAWING = {*"Il"}              # (estas têm o mesmo desenho: ``written``)
@@ -556,7 +557,7 @@ class _Finder:
                 if not tag:
                     continue
                 for other, n in count.most_common():
-                    if other == tag or n < count[tag] or abs(len(other) - len(tag)) > 1:
+                    if other == tag or n < count[tag] or abs(len(other) - len(tag)) > TAG_LENGTH:
                         continue
                     if n == count[tag] and found[t].weight >= max([found[x].weight for x in found if _tag(x) == other] or [0]):
                         continue
@@ -716,7 +717,8 @@ def game_rules(events: list[Event], reads: list[Read]) -> tuple[list[str], dict[
 
 
 def trusted(names: list[str], found: dict[str, Name], first: list[tuple[int, str]], ours: dict[str, str]) -> dict[str, bool]:
-    """Os nomes bem lidos: sem letra fraca e parecidos com a 1ª leitura do grupo. No vídeo ruim (as primeiras leituras longe das
+    """Os nomes bem lidos: sem letra fraca (a da sigla conta se nenhum outro nome tem a mesma) e parecidos com a 1ª leitura do
+    grupo; o que ficou menos parecido (``MOVED``) precisa de todas as letras firmes. No vídeo ruim (as primeiras leituras longe das
     finais, ou metade dos nomes mal lida) só fica o nome firme em tudo. A nossa sigla só em kills nossas é fogo amigo."""
     if not names:
         return {}
@@ -725,13 +727,16 @@ def trusted(names: list[str], found: dict[str, Name], first: list[tuple[int, str
         return name.rsplit(".", 1)[1] if "." in name[1:-1] else None
 
     our_tag = Counter(tag(x) for x in ours.values() if tag(x)).most_common(1)
+    tags = Counter(tag(t) for t in names)
     worst, steady, ok = {}, {}, {}
     for t in names:
-        n = len(t.rsplit(".", 1)[0]) if "." in t[1:-1] else len(t)
+        n = len(t.rsplit(".", 1)[0]) if tag(t) and tags[tag(t)] > 1 else len(t)
         margins = [m for i, (_, z, m) in found[t].spelled.rivals.items() if i < n and not any({t[i], z} <= g for g in FREE_PAIRS)]
         worst[t] = min(margins, default=1.)
         steady[t] = min([_changed(r, t) for _, r in first] or [0.])
         ok[t] = worst[t] >= VOID and sum(m < WEAK for m in margins) <= 1 and steady[t] <= CHANGED
+        if steady[t] > MOVED:
+            ok[t] = ok[t] and min((m for i, (_, _, m) in found[t].spelled.rivals.items() if i < n), default=1.) >= FIRMER
     own = {t for t in names if our_tag and tag(t) == our_tag[0][0] and found[t].deaths < max(GROUP, .3 * found[t].kills)}
     far = sum(n * min(_changed(r, t) for t in names) for n, r in first) / max(1, sum(n for n, _ in first))
     if far > BAD_VIDEO or 2 * sum(not ok[t] for t in names if t not in own) >= max(1, len(names) - len(own)):

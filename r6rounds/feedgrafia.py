@@ -44,6 +44,7 @@ PAIR_LONG = {("rn", "m"): .7, ("ni", "m"): .3, ("ri", "n"): .2, ("I.", "L"): .3,
 LONG = (("n", "ri"), ("m", "rn"), ("m", "ni"), ("d", "cl"), ("w", "vv"), ("h", "li"), ("u", "ii"), ("N", "IV"), ("ll", "u"),
         ("rr", "n"), ("nn", "rm"))
 WIDE, THIN = "EFBRHNKD0856", .3     # duas letras finas (Ii) lidas no lugar de uma destas, e o limiar disso
+WIDE_BY_3 = WIDE + "9"              # ... e três (iii), quando a tela é mais borrada
 ENGLISH, ENGLISH_MAX = .05, 6.      # o desempate do l, i e I: peso por unidade de log, e teto
 INNER_I = .4                        # um I maiúsculo no meio de minúsculas
 ZERO_DIGIT, ZERO_LETTER = .3, .15   # o zero é ao lado de algarismo, o O é entre letras
@@ -126,7 +127,7 @@ def swap(reader: Reader, text: str, i: int, n: int, new: str) -> str:
 
 
 def _regroup(reader: Reader, text: str) -> list[tuple[str, int, str, str]]:
-    """As grafias com duas letras no lugar de uma, e o contrário: [(grafia, posição, o que sai, o que entra)]."""
+    """As grafias com duas letras (ou três finas) no lugar de uma, e o contrário: [(grafia, posição, o que sai, o que entra)]."""
     out = []
     for a, b in LONG:
         for p, q in ((a, b), (b, a)):
@@ -138,6 +139,8 @@ def _regroup(reader: Reader, text: str) -> list[tuple[str, int, str, str]]:
     for x in re.finditer(r"(?=([Ii1l]{2}))", text):
         if "I" in x[1] and len(text) > 2:
             out += [(swap(reader, text, x.start(), 2, z), x.start(), x[1], z) for z in WIDE]
+    for x in re.finditer(r"(?=([Ii1l]{3}))", text):
+        out += [(swap(reader, text, x.start(), 3, z), x.start(), x[1], z) for z in WIDE_BY_3]
     for x in re.finditer(r"[Il1]\.(?![A-Za-z0-9])", text):       # (o ponto que não abre sigla: um L)
         out.append((swap(reader, text, x.start(), 2, "L"), x.start(), x[0], "L"))
     return list(dict.fromkeys(out))
@@ -274,7 +277,7 @@ class _Work:
 
     def regroup_margin(self, a: str, i: int, out: str, new: str) -> float:
         if len(out) > len(new):
-            limit = PAIR_LONG.get((out, new), THIN if new in WIDE and set(out) <= set("Ii1l") else 0.)
+            limit = PAIR_LONG.get((out, new), THIN if new in WIDE_BY_3 and set(out) <= set("Ii1l") else 0.)
         else:
             limit = -PAIR_LONG.get((new, out), 0.)
         return self.position(a, i, out, new)[0] - limit

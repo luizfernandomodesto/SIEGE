@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from r6rounds import analyze, nomefeed, nomegrade, nomeunica, readings, tabnomes
+from r6rounds import analyze, feedgrafia, nomefeed, nomegrade, nomeunica, readings, tabnomes
 from r6rounds import killfeed as KF
 from r6rounds import momentos as M
 from r6rounds import oponente as OP
@@ -251,6 +251,54 @@ def test_only_the_image_takes_the_doubt_away():
     assert doubts("Shaliko.G2", (3, "i", -.7, .3)) == [(3, ["i"])]           # só a regra de escrita segura o "l"
     assert doubts("J90.DZ", (2, "O", .15, .3)) == []                         # a imagem decide
     assert doubts("Vulspur", (2, "I", .0, .0)) == []                         # (l e I têm o mesmo desenho: ``written``)
+
+
+# ------------------------------------------------------------------ a tela borrada
+
+def spelled(read, name: str, start: str) -> str:
+    """A grafia que sai dos recortes de ``name`` quando a primeira leitura foi ``start``."""
+    shots, reader = read.feed.found[name].spelled.shots, read.feed.reader.without(name)
+    return feedgrafia.spell(reader, [o for o in shots if len(o.key) == 2], [o for o in shots if len(o.key) == 3],
+                            feedgrafia.neighbours(reader.font), [start]).text
+
+
+def test_three_thin_letters_are_one_wide_letter(read):
+    """No feed borrado a letra larga sai como três finas ("ATIiiRival" no ATKRival, "Rexen.Ciii" no Rexen.C9)."""
+    assert spelled(read, "Kyno.DZ", "Iilyno.DZ") == "Kyno.DZ"
+    assert spelled(read, "J90.DZ", "Jili0.DZ") == "J90.DZ"
+
+
+def test_the_tag_read_in_pieces_becomes_the_one_of_the_team(read):
+    """"Fenz.iliF" onde os outros quatro são .5F: a sigla de até 2 letras a mais também é comparada."""
+    found = dict(read.feed.found)
+    wrong = found.pop("Kyno.DZ")
+    finder = SimpleNamespace(reader=read.feed.reader, found={**found, "Kyno.IIIZ": wrong})
+    nomegrade._Finder._same_tag(finder)
+    assert set(finder.found) == THEIRS
+    # a sigla que é mesmo outra fica: a imagem não aceita a do time
+    finder = SimpleNamespace(reader=read.feed.reader, found={"Kyno.5F": found["Fultz.DZ"], "Mamba.5F": found["Nuers.DZ"], "J90.DZ": found["J90.DZ"]})
+    nomegrade._Finder._same_tag(finder)
+    assert "J90.DZ" in finder.found
+
+
+def test_the_name_that_changed_too_much_or_has_a_weak_tag_does_not_come_out():
+    def ok(first, **margins):
+        """{nome: bem lido?}; ``margins``: a margem da letra mais fraca de cada nome (posição, a outra letra, margem)."""
+        found = {n: SimpleNamespace(spelled=SimpleNamespace(rivals={i: (0., z, m)}), kills=20, deaths=20)
+                 for n, (i, z, m) in ((n.replace("_", "."), x) for n, x in margins.items())}
+        return nomegrade.trusted(list(found), found, [(20, n) for n in first], nomegrade.OURS)
+
+    firm = {"Kyno_DZ": (1, "v", .9), "Nuers_DZ": (1, "o", .9), "J90_DZ": (1, "6", .9)}
+    names = ["Kyno.DZ", "Nuers.DZ", "J90.DZ"]
+    assert all(ok(names + ["Spiff.EVX"], **firm, Spiff_EVX=(6, "F", .9)).values())
+    got = ok(names + ["Spiff.EVX"], **firm, Spiff_EVX=(6, "F", .1))      # (a sigla que só ele tem, e a imagem não decide)
+    assert [n for n in got if not got[n]] == ["Spiff.EVX"]
+    got = ok(names + ["Spiff.EVX"], **{**firm, "J90_DZ": (4, "O", .1)}, Spiff_EVX=(6, "F", .9))        # (a do time: outros a leram)
+    assert all(got.values())
+    # o que mudou bastante desde a 1ª leitura do grupo precisa de todas as letras firmes; o que mudou demais nunca vale
+    assert not ok(names + ["Vulqpur"], **firm, Vuhipur=(2, "k", .3))["Vuhipur"]
+    assert ok(names + ["Vulqpur"], **firm, Vuhipur=(2, "k", .7))["Vuhipur"] and ok(names + ["Vuhipur"], **firm, Vuhipur=(2, "k", .3))["Vuhipur"]
+    assert not ok(names + ["VuIqqpor"], **firm, Vuhipur=(2, "k", .9))["Vuhipur"]
 
 
 # ------------------------------------------------------------------ uma tela só: a sigla
