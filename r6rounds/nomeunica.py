@@ -224,12 +224,13 @@ def names(kills: dict, crops: dict | None) -> dict[str, str]:
         words = [(i, written[name]) for name, ids in rows.items() for i in ids[:TUNE]]
     if words:
         judge.tune(words)
-    # (o nome que sai, e o que é desenhado para achar a sigla: o do kill feed)
+    # (o nome que sai, e o que é desenhado para achar a sigla: ele, ou o do kill feed se ficou dúvida)
     final = {name: settle(judge, rows.get(name, []), name, *found, written[name][len(name):]) for name, found in other.items()}
     out |= final
     if not words:
         return out
-    written = {name: other[name][0] + text[len(name):] if name in other else text for name, text in written.items()}
+    drawn = {name: best if DOUBT in final[name] else final[name] for name, (best, _) in other.items()}
+    written = {name: drawn[name] + text[len(name):] if name in drawn else text for name, text in written.items()}
     # os jogadores de cada sigla, juntos: um que só aparece num recorte tem a mesma dos outros
     teams: dict[str, dict[str, str]] = defaultdict(dict)
     for name, text in written.items():
@@ -240,7 +241,7 @@ def names(kills: dict, crops: dict | None) -> dict[str, str]:
         parts = {name: judge.parts(rows.get(name, []), written[name]) for name in players}
         parts = {name: found for name, found in parts.items() if found}
         if sum(map(len, parts.values())) >= LEAST:
-            tag = pick(judge, {other.get(name, (name,))[0]: found for name, found in parts.items()},
+            tag = pick(judge, {drawn.get(name, name): found for name, found in parts.items()},
                        Counter(players.values()).most_common(1)[0][0])
             out |= {name: f"{final.get(name, name)}.{tag}" for name in players if tag}
     return out
