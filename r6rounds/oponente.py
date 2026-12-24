@@ -80,11 +80,14 @@ class Roster:
         if not self.names:
             return None
         keys = list(self.names)
-        if self.strict:
-            found = sorted((k for k in keys if k in feedocr._key(text)), key=len, reverse=True)
-            nick = found[0] if found and (len(found) == 1 or len(found[1]) < len(found[0])) else None
+        seen = feedocr._key(text)
+        found = sorted((k for k in keys if k in seen), key=len, reverse=True)
+        if any(k not in found[0] for k in found[1:]):
+            return None       # dois nicks do outro time no mesmo texto (duas linhas num recorte, um aviso por cima): qual?
+        if found:
+            nick = found[0]
         else:
-            nick = feedocr.roster_nick(text, keys)
+            nick = None if self.strict else feedocr.roster_nick(text, keys)
         return self.names[nick] if nick else None
 
 

@@ -92,6 +92,13 @@ def test_the_reads_of_a_line_vote_and_a_tie_is_a_doubt():
     assert found.kill(event("Atom", line(ashn)), 0) == "?"
 
 
+def test_two_nicks_of_theirs_in_the_same_text_are_a_doubt():
+    # duas linhas num recorte, ou o aviso de outro por cima: o nick mais comprido não ganha por ser mais comprido
+    found = match()
+    assert found.kill(event("GMZ", line("GMz.100TKyno.M80 Gaveni.M80")), 0) == "?"
+    assert found.death("Atom", [event("Atom", line("Gaveni.M80 Kyno.M80Atom.100T"), kind="morte")]) == "?"
+
+
 def test_our_own_player_is_a_team_kill():
     found = match()
     assert found.kill(event("Atom", line("Atom.100T Kason.100T")), 0) == "TK"
