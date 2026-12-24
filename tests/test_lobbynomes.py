@@ -1,4 +1,5 @@
-"""Os nicks do outro time pela tela do lobby (``lobbynomes``), com telas reais: WC 7/1 (grade de 4) e SSG 8/30 (tela maximizada)."""
+"""Os nicks do outro time pela tela do lobby (``lobbynomes``), com telas reais: WC 7/1 e FaZe de maio (grades de 4) e
+SSG 8/30 (tela maximizada)."""
 
 import json
 import os
@@ -15,6 +16,7 @@ from r6rounds.banner import BannerReader
 DATA = os.path.join(os.path.dirname(__file__), "data")
 WC = ["Bae94.WC", "kanzen.WC", "Adrian.WC", "Spiker.WC", "bbySharKK.WC"]
 SSG = ["Aiden.SSG", "Rival.SSG", "Dream.SSG", "Gity.SSG", "Raid.SSG"]
+FAZE = ["cyber.FaZe", "soulz1.FaZe", "Handyy.FaZe", "kds.FaZe", "vitaking.FaZe"]
 OURS = ["Atom.100T", "SpiriTz.100T", "Hotancold.100T", "Kason.100T", "GMZ.100T"]
 
 
@@ -42,7 +44,7 @@ def test_real_grid_gives_the_five_nicks_with_the_tag(wc):
 
 
 def test_one_grid_screen_alone_does_not_confirm(wc):
-    """Uma tela da grade sozinha lê os cinco, mas só duas imagens iguais confirmam a grafia."""
+    """Uma tela da grade sozinha lê os cinco, mas só duas telas iguais confirmam a grafia."""
     found = L.decide(wc[:1])
     assert found.names == WC and not any(found.sure) and not found.complete
 
@@ -53,6 +55,15 @@ def test_real_maximized_screen(reader):
     found = L.decide([screen, L.Screen(4.0, 0, screen.w, "right", screen.rows)])
     assert found.names == SSG and found.complete
     assert {k for (side, k) in screen.rows if side == "left"} == {0, 1, 2, 3, 4}
+
+
+def test_real_grid_with_the_enemy_on_the_left(reader):
+    """FaZe de maio: o inimigo na coluna da esquerda, uma linha vermelha (o mouse em cima) e dois dos nossos com outra sigla."""
+    screens = [L.read(reader, _load(f"lobby_faze_maio_tela{i}.jpg"), 765.0, i) for i in (0, 2)]
+    assert [s.enemy for s in screens] == ["left", "left"]
+    assert [screens[0].name(("right", k)) for k in range(5)] == ["Atom.100T", "GMZ.100T", "SpiriTz.100T", "Hotancold.M80", "Kason.SSG"]
+    found = L.decide(screens)
+    assert found.names == FAZE and not found.others
 
 
 def test_small_screen_never_confirms(reader):
@@ -121,6 +132,33 @@ def test_letters_are_voted_between_screens():
     screens = [_screen(OURS, [t, "Rival.5F", "Znef.5F", "Mamba.5F", "JJBlaztful.5F"], tile=i) for i, t in enumerate(texts)]
     found = L.decide(screens)
     assert found.names == ["Forrest.5F", "Rival.5F", "Znef.5F", "Mamba.5F", "JJBlaztful.5F"]
+
+
+def test_the_double_letter_the_ocr_ate_comes_back():
+    """"Handyy" lido "Handy" na maioria das vezes (FaZe de maio): o OCR junta a letra dobrada, mas não inventa uma."""
+    texts = ["Handyy.FaZe", "Handy.FaZe", "Handy.Faze", "Handyy.FaZe", "Handy.FaZe"]
+    found = L.decide([_screen(OURS, FAZE[:2] + [t] + FAZE[3:], tile=i) for i, t in enumerate(texts)])
+    assert found.names == FAZE and found.complete
+    screens = [_screen(OURS, FAZE[:2] + ["Handy.FaZe"] + FAZE[3:], tile=i) for i in range(3)]
+    screens[0].rows["right", 2].append(("Handyy.FaZe", 0.9))
+    assert L.decide(screens).names[2] == "Handy.FaZe"       # uma leitura só com a dobrada é pouco
+
+
+def test_the_same_screen_twice_confirms_only_when_wide():
+    """Na grade de 5 (626 px) o mesmo erro se repete de um quadro para o outro: só outra tela confirma."""
+    def found(w, tiles):
+        return L.decide([_screen(OURS, SSG, tile=i, t=100.0 + n, w=w) for n, i in enumerate(tiles)])
+    assert not found(626, [0, 0]).complete and found(626, [0, 1]).complete and found(806, [0, 0]).complete
+    assert not found(560, [0, 1]).complete
+
+
+def test_the_dot_the_ocr_missed_comes_back():
+    """Nas telas pequenas o OCR quase nunca vê o ponto: a sigla é a do time, e uma leitura com ela inteira basta."""
+    small = ["cyber.FaZe", "soulz1FaZe", "HandyyFaZe", "kdsFazo", "vitakingFae"]
+    assert L.decide([_screen(OURS, small, tile=i) for i in (0, 1)]).names == FAZE
+    assert L.decide([_screen(["Atom.100T", "GMZ.100T", "SpiriTz.100T", "HotancoldM80", "KasonSSG"], FAZE)]).names == FAZE
+    no_tag = ["Tyrant", "JoyStiCK", "Trevmak", "iconic", "Mili"]
+    assert L.decide([_screen(OURS, no_tag, tile=i) for i in (0, 1)]).names == no_tag
 
 
 def test_the_tag_is_written_the_same_for_the_team():
@@ -207,7 +245,7 @@ def test_search_goes_back_from_the_map_and_stops_when_the_five_are_confirmed(rea
 
 def test_windows():
     maps = _maps((700.0, 800.0), (1700.0, 2500.0), (9000.0, 9500.0))
-    assert L.windows(maps) == [(1, 220.0, 610.0), (2, 1220.0, 1610.0), (3, 8520.0, 8910.0)]
+    assert L.windows(maps) == [(1, 100.0, 580.0), (2, 1100.0, 1580.0), (3, 8400.0, 8880.0)]
     maps[1].rounds[0].placeholder = True              # o banner do 1º round não foi lido: volta mais
     assert L.windows(maps)[1][1] == max(800.0 + 3 + L.AFTER_PREVIOUS_S, 2500.0 - L.BACK_S - L.ROUND_S)
     assert L.windows(maps[:1], start=650.0) == []

@@ -17,8 +17,8 @@ de nomes prontos, e o jogador que troca de nick de um vídeo para outro sai com 
   fim do lobby, com os dois times já separados: nesse ponto a coluna onde estão os nossos é a nossa.
 - **Quando procurar.** De trás para a frente, a partir de ``BEFORE_BANNER_S`` antes do primeiro banner do mapa, em pedaços de
   ``CHUNK_S``, só com os quadros-chave (a tela é parada), até achar o lobby e ler os últimos segundos dele (``LobbyNames``).
-- **Confirmado** (``MapNames.complete``) são 5 nomes, na coluna que não é a nossa, cada um com a mesma leitura em duas imagens
-  ou mais (telas ou quadros diferentes). Fora disso os nomes lidos saem como estão, sem o "confirmado".
+- **Confirmado** (``MapNames.complete``) são 5 nomes, na coluna que não é a nossa, cada um com a mesma leitura em duas telas
+  (ou em duas imagens, se a tela é larga). Fora disso os nomes lidos saem como estão, sem o "confirmado".
 
 É leitura à parte: nada do W/L, do remake, dos bans e das kills usa isto, e um erro qualquer aqui só vira um aviso no registro.
 Vai para ``leituras.json.gz`` (``KEY``) e, com um recorte pequeno do lobby, para o ``FILE``.
@@ -60,6 +60,8 @@ PITCH = (0.040, 0.064)                       # de uma linha à outra (a imagem e
 FIRST = 1.15                                 # do título à 1ª linha, em passos
 ROW_TOL = 0.28                               # a linha do OCR fica a até tanto da linha do lobby (em passos)
 ALONE = 0.70                        # a linha que só o reconhecedor achou (o detector do OCR passou por cima dela) vale com esta nota
+LOOKS = ((0.30, 0.0), (0.26, 0.0), (0.30, 26.0))     # as leituras de cada linha: meia-altura do recorte (em passos; justo, a letra
+#                                            fica maior) e quanto ele é alargado (vezes passo/D: na imagem espremida, mais)
 GAP = 0.55                                   # vão sem tinta que acaba o nick (em passos): o que vem depois é marca d'água
 
 # ---- o teste barato, só pela imagem (as bordas horizontais das 10 linhas), antes do OCR
@@ -70,9 +72,12 @@ SAME = 1.6                          # diferença média de cinza até onde duas 
 NICK = re.compile(r"[A-Za-z][A-Za-z0-9._-]{2,14}\Z")     # as regras do nick da Ubisoft: 3 a 15, começando com letra
 YOU = "you"                         # o próprio jogador, com o nome escondido ("modo streamer"): é um dos nossos
 FINAL_S = 14.0                      # o fim do lobby: as leituras dos últimos segundos dele
-AGREE = 2                           # imagens diferentes (telas ou quadros) com a mesma leitura que confirmam a grafia
+AGREE = 2                           # telas diferentes com a mesma leitura que confirmam a grafia
 SHARE = 0.6                         # ... e que fração das leituras do nick ela tem que ser
-SURE_W = 560                        # tela mais estreita que isto não confirma nada: o OCR repete o mesmo erro nas letras pequenas
+SURE_W = 600                        # tela mais estreita que isto não confirma nada: o OCR repete o mesmo erro nas letras pequenas
+WIDE_W = 760                        # duas imagens da MESMA tela só confirmam com esta largura (a grade de 4): na de 5 o erro se
+#                                     repete de um quadro para o outro ("RivaLSSG" duas vezes, com a tela real reduzida a 626)
+DOUBLED = 0.2                       # fração das leituras com a letra dobrada que basta para valer ela
 SOLO_W = 1000                       # numa imagem só, vale a leitura igual nas duas vezes se a tela tem esta largura ou mais
 
 # ---- a ligação com o kill feed (``match``): custo de 0 (a leitura é o nick) a 1 (nada a ver)
@@ -87,8 +92,8 @@ WORST = 0.8                         # uma leitura embaralhada pesa no máximo is
 MATCH_MAX, MATCH_GAP = 0.28, 0.18   # o melhor até aqui, e o segundo a esta distância ou mais
 
 # ---- a busca
-BEFORE_BANNER_S = 90.0              # do fim do lobby ao banner do 1º round passam pelo menos ban, preparação e ação
-BACK_S = 480.0                      # até onde se volta (o lobby mais longe do banner visto: 360 s)
+BEFORE_BANNER_S = 120.0             # do fim do lobby ao banner do 1º round passam pelo menos ban, preparação e ação: de 166 a 528 s
+BACK_S = 600.0                      # em 33 mapas de 16 lives de treino (``BACK_S`` é até onde se volta)
 ROUND_S = 230.0                     # ... e mais isso por round sem banner antes do primeiro lido
 CHUNK_S = 32.0
 AFTER_PREVIOUS_S = 5.0              # depois do último banner do mapa anterior
@@ -131,6 +136,8 @@ def ours(nick: str) -> bool:
     whole = key(nick)
     if key(stem(nick)) in _OURS + (YOU,) or whole in _OURS:
         return True
+    if any(nick.lower().startswith(n.lower()) and re.fullmatch(r"[A-Z0-9]{2,5}", nick[len(n):]) for n in NAMES):
+        return True                                         # o OCR não viu o ponto: "HotancoldM80", "KasonSSG"
     for n in range(len(_OUR_TAG) + 1, 1, -1):
         base, tag = whole[:-n], whole[-n:]
         if _lev(tag, _OUR_TAG) <= 1 and any(_lev(base, o) <= (1 if len(o) < 6 else 2) for o in _OURS):
@@ -138,11 +145,18 @@ def ours(nick: str) -> bool:
     return False
 
 
+def _single(text: str) -> str:
+    """O texto sem as letras dobradas ("Handyy" -> "Handy"), que é como o OCR às vezes o lê."""
+    return re.sub(r"(.)\1+", r"\1", text)
+
+
 def same_nick(a: str, b: str) -> bool:
     """Duas leituras do mesmo nick? (sem contar a sigla, que é igual nos cinco; "GitySSG" é "Gity.SSG" sem o ponto)"""
     x, y = key(stem(a)), key(stem(b))
     if x == y or key(a) == key(b):
         return True
+    if (stem(a) == a) != (stem(b) == b) and _lev(key(a), key(b)) <= 1:
+        return True                                         # um deles sem o ponto ("MambaSF" e "Mamba.5F")
     n = min(len(x), len(y))
     return n >= 4 and (_lev(x, y) <= (1 if n < 8 else 2) or max(reading_cost(a, b), reading_cost(b, a)) <= SAME_COST)
 
@@ -271,7 +285,7 @@ def read(reader, tile: np.ndarray, t: float = 0.0, index: int = 0) -> Screen | N
         k = round((y - first) / pitch)
         if 0 <= k < TEAM and abs((y - first) / pitch - k) <= ROW_TOL and text:
             out.rows.setdefault((side, k), []).append((text, score))
-    # a segunda leitura: cada linha recortada do começo ao fim do nick, só com o reconhecedor (sem o desenho da esquerda)
+    # as outras leituras: cada linha recortada do começo ao fim do nick, só com o reconhecedor (sem o desenho da esquerda)
     for side, x in starts.items():
         for k in range(TEAM):
             known = (side, k) in out.rows
@@ -280,17 +294,21 @@ def read(reader, tile: np.ndarray, t: float = 0.0, index: int = 0) -> Screen | N
             yc = first + k * pitch
             ys = [y for s, y, _, _ in found if s == side and abs(y - yc) <= ROW_TOL * pitch]
             yc = float(np.mean(ys)) if ys else yc
-            a, b = int(max(0, yc - 0.36 * pitch)), int(yc + 0.36 * pitch) + 1
             c0, c1 = int(max(0, x - 0.004 * d)), int(x + NICK_W * d)
-            row = band[a:b, c0:c1]
-            if row.shape[0] < 8 or row.shape[1] < 20:
-                continue
-            end = _ink_end(cv2.cvtColor(row, cv2.COLOR_BGR2GRAY), pitch)
-            if end is None:
-                continue
-            text, score = reader.recognize(row[:, :min(row.shape[1], end + max(4, int(0.15 * pitch)))])
-            if clean(text) and (known or score >= ALONE and NICK.match(clean(text))):
-                out.rows.setdefault((side, k), []).append((clean(text), float(score)))
+            for half, wide in LOOKS:
+                row = band[int(max(0, round(yc - half * pitch))):int(round(yc + half * pitch)) + 1, c0:c1]
+                if row.shape[0] < 8 or row.shape[1] < 20:
+                    continue
+                end = _ink_end(cv2.cvtColor(row, cv2.COLOR_BGR2GRAY), pitch)
+                if end is None:
+                    continue
+                row = row[:, :min(row.shape[1], end + max(4, int(0.15 * pitch)))]
+                if wide:                    # alargado, a letra dobrada não some ("Handyy")
+                    row = cv2.resize(row, None, fx=float(np.clip(wide * pitch / d, 1.1, 1.6)), fy=1.0, interpolation=cv2.INTER_CUBIC)
+                text, score = reader.recognize(row)
+                text = clean(text)
+                if text and (known or score >= ALONE and NICK.match(text)):
+                    out.rows.setdefault((side, k), []).append((text, float(score)))
     top, low = title - 0.6 * pitch, first + (TEAM - 0.4) * pitch
     out.grid = (starts["left"] / scale, starts["right"] / scale, first / scale + y0, pitch / scale, d / scale)
     out.box = (max(0, int((left.left - 0.06 * d) / scale)), max(0, int(top / scale) + y0),
@@ -305,7 +323,7 @@ class Player:
     """Um jogador que não é nosso, com tudo o que foi lido dele."""
     votes: Counter = field(default_factory=Counter)     # grafia -> quantas leituras
     weight: Counter = field(default_factory=Counter)    # ... e a soma das notas
-    images: dict = field(default_factory=dict)          # ... e as imagens, {(t, tela): largura da tela se as duas leituras são ela}
+    images: dict = field(default_factory=dict)          # ... e as imagens, {(t, tela): (largura da tela, as duas leituras são ela?)}
     seen: list = field(default_factory=list)            # (t, tela, está na coluna dos nossos?) de cada tela em que está
 
     def add(self, screen: Screen, texts: list[tuple[str, float]]) -> None:
@@ -313,28 +331,51 @@ class Player:
             self.votes[text] += 1
             self.weight[text] += score
             twice = [a for a, _ in texts].count(text) > 1
-            images = self.images.setdefault(text, {})
-            if screen.w >= SURE_W:
-                images[screen.t, screen.tile] = screen.w if twice else 0
+            self.images.setdefault(text, {})[screen.t, screen.tile] = (screen.w, twice)
 
     def spelling(self) -> str:
         return max(self.votes, key=lambda s: (self.votes[s], self.weight[s], s))
 
-    def _undot(self) -> None:
-        """A leitura que perdeu o ponto ("GitySSG") conta para a que tem ("Gity.SSG")."""
+    def move(self, text: str, to: str) -> None:
+        """As leituras ``text`` contam para ``to``, sem confirmar (a imagem não disse ``to``)."""
+        self.votes[to] += self.votes.pop(text)
+        self.weight[to] += self.weight.pop(text)
+        self.images.pop(text)
+        self.images.setdefault(to, {})
+
+    def tidy(self) -> None:
+        """Os tropeços certos do OCR: o ponto que ele não vê ("GitySSG" conta para "Gity.SSG"), a sigla com uma letra trocada
+        numa leitura ("Rival.SG") e a letra dobrada que ele
+        junta ("Handy.FaZe" conta para "Handyy.FaZe", se a dobrada foi lida mais de uma vez: ele come letra, não inventa)."""
         for text in [s for s in self.votes if "." not in s]:
             full = [s for s in self.votes if "." in s and s.replace(".", "") == text and self.votes[s] * 2 >= self.votes[text]]
             if len(full) == 1:
-                self.votes[full[0]] += self.votes.pop(text)
-                self.weight[full[0]] += self.weight.pop(text)
-                self.images.pop(text)
+                self.move(text, full[0])
+        tags = Counter()
+        for text, n in self.votes.items():
+            tags[_tag(text)] += n
+        tag = max(tags, key=lambda s: (tags[s], s))
+        for text in [s for s in self.votes if _tag(s) and _tag(s) != tag and len(tag) >= 2]:
+            if _lev(key(_tag(text)), key(tag)) <= 1:
+                self.move(text, f"{stem(text)}.{tag}")
+        total = sum(self.votes.values())
+        for text in sorted(self.votes, key=len):
+            full = [s for s in self.votes if len(s) > len(text) and _single(s) == _single(text)
+                    and self.votes[s] >= max(2, DOUBLED * total)]
+            if full:
+                self.move(text, max(full, key=lambda s: (self.votes[s], len(s), s)))
+
+    @staticmethod
+    def _agree(images: dict) -> bool:
+        """Estas imagens bastam para confirmar o que se leu nelas? Duas telas diferentes, ou duas imagens de uma tela larga."""
+        return (len({tile for (_, tile), (w, _) in images.items() if w >= SURE_W}) >= AGREE
+                or sum(w >= WIDE_W for w, _ in images.values()) >= AGREE)
 
     def nick(self) -> tuple[str, bool]:
         """(a grafia, se está confirmada): a mais lida; sem maioria, letra por letra entre as leituras do mesmo tamanho."""
-        self._undot()
         text, total = self.spelling(), sum(self.votes.values())
         images = self.images[text]
-        if self.votes[text] >= SHARE * total and (len(images) >= AGREE or max(images.values(), default=0) >= SOLO_W):
+        if self.votes[text] >= SHARE * total and (self._agree(images) or any(w >= SOLO_W and twice for w, twice in images.values())):
             return text, True
         size = Counter()
         for s, n in self.votes.items():
@@ -347,39 +388,53 @@ class Player:
             for s in group:
                 count[s[i]] += self.votes[s]
                 weight[s[i]] += self.weight[s]
-                where.setdefault(s[i], set()).update(self.images[s])
+                where.setdefault(s[i], {}).update(self.images[s])
             letter = max(count, key=lambda c: (count[c], weight[c], c))
             letters.append(letter)
-            sure &= len(where[letter]) >= AGREE and count[letter] >= SHARE * size[long]
+            sure &= self._agree(where[letter]) and count[letter] >= SHARE * size[long]
         voted = "".join(letters)
         return (voted, sure) if NICK.match(voted) else (text, False)
 
 
-def team_tag(nicks: list[tuple[str, bool]], votes: list[Counter] | None = None) -> list[tuple[str, bool]]:
-    """A sigla é a mesma no time: escrita como a maioria das leituras de todos a escreve ("Spiker.wc" -> "Spiker.WC") e, em quem
-    não foi confirmado, também quando saiu com uma letra trocada ("Rival.SG"). Uma sigla diferente mesmo (um jogador
-    emprestado) fica como está."""
-    def tag_of(nick: str) -> str:
-        return nick[len(stem(nick)) + 1:]
+def _tag(nick: str) -> str:
+    return nick[len(stem(nick)) + 1:]
 
-    groups = Counter(key(tag_of(n)) for n, _ in nicks if tag_of(n))
-    if not groups:
-        return nicks
-    common, count = groups.most_common(1)[0]
-    if count < 3:
-        return nicks
+
+def _tail(text: str, common: str, near: bool = False) -> int:
+    """Quantas letras do fim de ``text`` (sem ponto) são a sigla ``common``; 0 se não são. ``near``: com uma letra errada."""
+    best = min(((_lev(key(text[-n:]), common), abs(n - len(common)), n)
+                for n in range(max(2, len(common) - 1), len(common) + 2) if len(text) - n >= 2), default=(9, 9, 0))
+    return best[2] if best[0] <= (1 if near and len(common) >= 3 else 0) else 0
+
+
+def team_tag(screens: list[list[str]]) -> tuple[str, str]:
+    """A sigla do time e a chave dela, pelos nicks de cada tela ("" se não há 3 na mesma tela com o mesmo final). O OCR perde o
+    ponto nas telas pequenas ("cyberFaZe"): basta uma leitura com ele para saber onde a sigla começa. Escrita como a maioria."""
+    tags = {key(_tag(n)) for names in screens for n in names if len(key(_tag(n))) >= 2}
+    count = {t: (max(sum(key(_tag(n)) == t or not _tag(n) and _tail(n, t) > 0 for n in names) for names in screens),
+                 sum(key(_tag(n)) == t for names in screens for n in names)) for t in tags}
+    common = max(count, key=lambda t: (count[t], t), default="")
+    if not common or count[common][0] < 3:
+        return "", ""
     spelled = Counter()
-    for reading, n in (pair for v in (votes or [Counter({n: 1}) for n, _ in nicks]) for pair in v.items()):
-        if key(tag_of(reading)) == common:
-            spelled[tag_of(reading)] += n
-    tag = max(spelled, key=lambda s: (spelled[s], s))
-    out = []
-    for nick, ok in nicks:
-        mine = tag_of(nick)
-        if mine and mine != tag and (key(mine) == common or not ok and _lev(key(mine), common) <= 1):
-            nick = f"{stem(nick)}.{tag}"
-        out.append((nick, ok))
-    return out
+    for n in (n for names in screens for n in names):
+        if key(_tag(n)) == common:
+            spelled[_tag(n)] += 1
+        elif not _tag(n) and _tail(n, common) == len(common):
+            spelled[n[-len(common):]] += 1
+    return max(spelled, key=lambda s: (spelled[s], s)), common
+
+
+def retag(text: str, tag: str, common: str) -> str:
+    """A leitura com a sigla do time escrita como a dos outros e com o ponto que o OCR não viu. A sigla diferente mesmo (um
+    jogador emprestado) fica como está."""
+    if not tag:
+        return text
+    if _tag(text):
+        return f"{stem(text)}.{tag}" if key(_tag(text)) == common else text
+    n = _tail(text, common, near=True)
+    base = text[:-n].rstrip("._-") if n else ""
+    return f"{base}.{tag}" if len(base) >= 2 else text
 
 
 @dataclass
@@ -407,13 +462,13 @@ def players(screens: list[Screen]) -> list[Player]:
     """Os jogadores que não são nossos nessas telas. Dois nicks da mesma tela são dois jogadores, por mais parecidos que
     sejam; entre telas, o mesmo nick é o que se parece (``same_nick``)."""
     out: list[Player] = []
+    spots = {id(s): [spot for spot in sorted(s.rows) if s.name(spot) and not ours(s.name(spot))] for s in screens}
+    tag, common = team_tag([[s.name(spot) for spot in spots[id(s)]] for s in screens])
     for screen in sorted(screens, key=lambda s: (-s.w, -s.t)):
         mine = _our_side(screen)
         used: set[int] = set()
-        for spot in sorted(screen.rows):
-            name = screen.name(spot)
-            if not name or ours(name):
-                continue
+        for spot in spots[id(screen)]:
+            name = retag(screen.name(spot), tag, common)
             rank = sorted((0 if key(p.spelling()) == key(name) else 1 + reading_cost(p.spelling(), name), i)
                           for i, p in enumerate(out) if i not in used and same_nick(p.spelling(), name))
             if rank:
@@ -422,8 +477,11 @@ def players(screens: list[Screen]) -> list[Player]:
                 i = len(out)
                 out.append(Player())
             used.add(i)
-            out[i].add(screen, [(text, score) for text, score in screen.rows[spot] if NICK.match(text) and same_nick(text, name)])
+            texts = [(retag(text, tag, common), score) for text, score in screen.rows[spot] if NICK.match(text)]
+            out[i].add(screen, [(text, score) for text, score in texts if same_nick(text, name)])
             out[i].seen.append((screen.t, screen.tile, mine is not None and spot[0] == mine))
+    for p in out:
+        p.tidy()
     return out
 
 
@@ -440,7 +498,8 @@ def decide(screens: list[Screen]) -> MapNames:
     sided = [s for s in now if _our_side(s) is not None]
     everyone = players(screens)
     names, others, sure = [], [], []
-    for p, (text, ok) in zip(everyone, team_tag([p.nick() for p in everyone], [p.votes for p in everyone])):
+    for p in everyone:
+        text, ok = p.nick()
         at_end = {(t, tile): mine for t, tile, mine in p.seen}
         there = [at_end[s.t, s.tile] for s in now if (s.t, s.tile) in at_end]
         if there and not (sided and sum(there) * 2 > len(there)):
