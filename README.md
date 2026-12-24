@@ -425,6 +425,13 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    relógio em "2:xx" ou "1:xx", `r6rounds/na_acao.py`), somando as telas. Sai com a sigla que o
    analista usa nos bans ("mir", "aza"; o Sens é "sen" e a Sentry, "sent") e vai também para a
    planilha oficial, em "Atom OP" a "Kas OP".
+   **De quem é cada ícone, também sem os nicks (desde a 0.17.56, `r6rounds/donos_barra.py`):** o 5º
+   ícone de cada tela é o do dono dela, e o dono o kill feed já deu. Então o personagem de cada
+   jogador está na tela dele, e os outros quatro lugares saem comparando as telas entre si, com as
+   mortes do round (o ícone que apaga é o de quem morreu). Completa o que os nicks não deram e
+   confere o resto: se as duas contas dizem personagens diferentes, sai "?". É também o que lê os
+   personagens das lives já rodadas, pela caixa-preta (`r6rounds/personagens_lives.py`). Fica "?" o
+   round em que a grade mudou de lugar e o kill feed não disse de quem são as telas novas.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -1023,7 +1030,9 @@ Obj, ficaram com a bola laranja (●). Parar o mouse no título da coluna mostra
 ficaram sem gabarito.
 
 Embaixo dele, **Relógio das kills** (desde a 0.17.53) faz a planilha com a hora de cada kill e de cada morte nossa de um
-conjunto já rodado (ver "O relógio de cada kill").
+conjunto já rodado (ver "O relógio de cada kill"). Desde a 0.17.56, ele lê também os personagens do nosso time nas lives de
+antes da 0.17.53 com a caixa-preta (as rodadas desde a 0.17.49, com várias telas): eles não entram nessa planilha, e vão para
+a oficial no **Enviar para a oficial**.
 
 O mapa na planilha pode estar em inglês, abreviado ou em português: "Club",
 "Clube" e "Casa de Campo" = Clubhouse; "Labs" = Nighthaven Labs; "Covil" = Lair;
@@ -1405,7 +1414,9 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   jogadores que mudam: dois jogadores nunca têm o mesmo personagem, e trocar um sem o outro deixaria o round errado. Maiúscula
   não faz diferença. Se dois jogadores do round ficam com a mesma sigla (uma que você escreveu e uma do programa, ou uma de
   cada vídeo da partida), uma está errada, e a janela manda conferir esse round no vídeo. Com dois vídeos da mesma partida,
-  o que um soube serve para o outro. Pasta de uma versão antiga, que não lia os personagens, não põe nada nessas colunas. **Para os
+  o que um soube serve para o outro. Pasta de uma versão antiga, que não lia os personagens: clique em **Relógio das kills**
+  para ela antes (desde a 0.17.56), e eles são lidos da caixa-preta; se faltar, a janela avisa. Sem a caixa-preta, ou na live de
+  uma tela só, nada vai para essas colunas. **Para os
   personagens irem, o código que está no Google tem que ser o da 0.17.53** (veja "Atualizar o código que está no
   Google", mais embaixo). Com o antigo eles não vão, e a janela avisa.
 - **"?" no que o programa não soube** (desde a 0.17.52), para você achar e conferir no vídeo:
@@ -1472,7 +1483,7 @@ As duas da hora ficam separadas para a média não misturar uma com a outra. Se 
 - **Durante o envio, não ordene a aba nem ponha ou tire linhas dela.** O programa confere tudo antes e depois de gravar, mas não tem
   como trancar a planilha: se alguém ordenar bem no instante da gravação, a janela avisa e diz como voltar.
 - **Live já rodada, de antes da 0.17.53:** clique primeiro em **Relógio das kills** para a pasta do conjunto, e depois em **Enviar
-  uma pasta para a oficial**. Só entram os horários, o resto fica como está. Sem isso, a janela avisa, e a aba não ganha "?".
+  uma pasta para a oficial**. Só entram os horários e, onde estiver vazio, os personagens; o resto fica como está. Sem isso, a janela avisa, e a aba não ganha "?".
 
 Um problema nesta aba nunca atrapalha a "Dados das Taticas", que já foi gravada: vira um aviso, e **Tentar de novo** manda só o
 que faltou. As linhas gravadas ficam no `enviado_relogio.csv` da pasta do vídeo.
@@ -1613,6 +1624,7 @@ código-fonte: `resultados/`; pela linha de comando, `resultados\<nome do vídeo
 | `planilha_geral.xlsx` (na pasta `resultados` e na do conjunto) | Todos os vídeos já analisados juntos, nas mesmas colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito, Gabarito placar, Gabarito bans, Gabarito kills, Gabarito OP e Gabarito objetivo são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** (o botão Copiar planilha geral saiu na 0.17.23) |
 | `relogio_das_kills.xlsx` (na pasta escolhida) | Só com o botão **Relógio das kills**: o que o relógio do round marcava em cada kill e em cada morte nossa das lives já rodadas (ver "O relógio de cada kill") |
 | `relogio.json` | Só depois do botão **Relógio das kills**: o relógio de cada tela, lido da caixa-preta da live, e a hora de cada kill, para não ler de novo (o envio para a oficial usa este arquivo) |
+| `personagens.json` | Só depois do botão **Relógio das kills**, nas lives de antes da 0.17.53: os ícones da barra de cima lidos da caixa-preta e o personagem de cada jogador em cada round (o envio para a oficial usa este arquivo) |
 | `enviado_oficial.csv` | Só depois de um envio com **Enviar para a oficial**: cada célula que o programa gravou na planilha oficial (quando, linha, mapa, round, coluna, antes, depois e situação). Aberto no Excel na hora do envio, o resto vai para `enviado_oficial_2.csv` |
 | `enviado_relogio.csv` | O mesmo, das linhas que o programa gravou na aba "Kill Timings": quando, mapa, round, jogador, evento, relógio, pós-plant, link e situação |
 | `enviado_homepage.csv` | O mesmo, para o **Enviar para a Homepage** |

@@ -12,7 +12,10 @@ só diz QUEM está em cada lugar (os nicks); QUAL personagem sai só destes íco
    segundos, ou só no "1:xx", saem os mesmos personagens. (Na dronagem a barra do ataque mostra a ARMA de cada um no lugar do
    personagem; ela volta ao personagem quando trava.)
 2. Os ícones (``notes``): cada um dos cinco vira um recorte de tamanho padrão, comparado com os moldes
-   (``assets/barra.npz``: o ícone oficial e a média dos recortes das lives de treino), na cor e com uma folga de posição.
+   (``assets/barra.npz``: o ícone oficial, desenhado como o jogo o põe na barra, e a média dos recortes das lives de treino), na cor
+   e com uma folga de posição. O oficial é o que reconhece o personagem que ainda não apareceu no treino: o ícone puro, sobre um
+   fundo liso, parecia-se só .78 com o da barra, e a Kali (KAL) saía Twitch ou Montagne nas lives de agosto; com o fundo em degradê, a
+   cor borrada e o tamanho ajustados aos personagens que já têm recorte (um molde na barra escura e outro na clara), .95.
    ``ActionWatcher`` lê os primeiros ``READS`` quadros de cada tela em que a barra aparece, no começo da ação ou mais tarde (a
    tela tampada pelo TAB, que caiu e voltou...), e guarda a média da metade de maior nota.
 3. Quem está em cada lugar: os ícones não têm nome. A ordem deles é a mesma dos cards da escolha naquela tela (o dono é o
@@ -187,7 +190,7 @@ class ActionWatcher:
             if len(now["notes"]) >= READS:
                 return
             now["t1"] = float(t)
-            now["notes"].append(icons or _icons(top, geo))
+            now["notes"].append(icons or read_icons(top, geo))
             if len(now["notes"]) >= MIN_READS:
                 self._good[index] = geo
             self.reads += 1
@@ -209,16 +212,20 @@ class ActionWatcher:
         read = [(got, g) for g in tries for got in [minute(top, g)] if got]
         if len(read) < 2:
             return (*read[0], None) if read else ("", geo, None)
-        both = [(got, g, _icons(top, g)) for got, g in read]
+        both = [(got, g, read_icons(top, g)) for got, g in read]
         return max(both, key=lambda one: sum(max(float(by[side].max()) for side in SIDES) for by in one[2]))
 
     def to_list(self) -> list[list]:
-        return [[w["tile"], round(w["t0"], 2), round(w["t1"], 2), len(w["notes"]), w["minute"],
-                 {side: [_top_ops(side, np.stack([frame[k][side] for frame in w["notes"]])) for k in range(5)] for side in SIDES}]
-                for w in self.windows if w["notes"]]
+        return [window_row(w["tile"], w["t0"], w["t1"], w["minute"], w["notes"]) for w in self.windows if w["notes"]]
 
 
-def _icons(top: np.ndarray, geo) -> list[dict[str, np.ndarray]]:
+def window_row(tile: int, t0: float, t1: float, minute0: int, frames: list) -> list:
+    """Uma linha de ``ActionWatcher.to_list``; ``frames``: ``read_icons`` de cada quadro."""
+    return [tile, round(t0, 2), round(t1, 2), len(frames), minute0,
+            {side: [_top_ops(side, np.stack([frame[k][side] for frame in frames])) for k in range(5)] for side in SIDES}]
+
+
+def read_icons(top: np.ndarray, geo) -> list[dict[str, np.ndarray]]:
     """``notes`` de cada um dos nossos cinco ícones."""
     return [notes(icon_crop(top, box)) for box in boxes(geo)]
 

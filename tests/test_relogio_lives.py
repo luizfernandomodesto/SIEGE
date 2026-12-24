@@ -97,8 +97,9 @@ def test_a_set_already_run_gets_the_clocks_from_the_black_boxes(tmp_path):
     assert result.text().splitlines()[0] == '2 lives: 12 de 17 kills e mortes com a hora do round (71%); as outras saem com "?".'
     after = prints(root)
     assert {k: after[k] for k in before} == before
-    assert sorted(k for k in after if k not in before) == [f"dezembro_parte_1/{GRID}/relogio.json", f"dezembro_parte_2/{ONE}/relogio.json",
-                                                          "relogio_das_kills.xlsx"]
+    # (o personagens.json: ``test_personagens_lives``; a de uma tela só já tem os personagens nas leituras)
+    assert sorted(k for k in after if k not in before) == [f"dezembro_parte_1/{GRID}/personagens.json", f"dezembro_parte_1/{GRID}/relogio.json",
+                                                          f"dezembro_parte_2/{ONE}/relogio.json", "relogio_das_kills.xlsx"]
     done = [d for _, d in said]
     assert done == sorted(done) and done[-1] == 1.0 and len(done) > 20
     assert any(re.fullmatch(rf"Live 2 de 2, {GRID}: lendo o relógio na caixa-preta, \d+%", text) for text, _ in said)

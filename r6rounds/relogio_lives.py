@@ -13,6 +13,7 @@ baixado, e nada do que está na pasta da live muda.
 - O que foi lido da caixa-preta (ou das fotos) fica em ``relogio.json``, na pasta da live: na próxima vez ela não é lida de novo,
   e ele vale também se ela já foi apagada. A hora de cada kill também fica lá: é com ela que o "Enviar para a oficial"
   preenche a aba "Relógio das kills" (``kept``).
+- Os personagens de cada round saem da mesma caixa-preta e da mesma conta, para o envio à oficial (``personagens_lives``).
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import momentos, readings, relogio, report
+from . import momentos, personagens_lives, readings, relogio, report
 from .caixapreta import FILE as BOX_FILE, box_path
 from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
 from .momentos import Moment
@@ -38,7 +39,8 @@ READER = 1                    # muda quando a leitura do relógio muda: o relogi
 # kills no próximo envio, uns 10 s cada. Não é a versão do programa: seria toda pasta de novo a cada atualização.
 COUNT = 2
 NAMED = (momentos.KILL, momentos.DEATH)     # os momentos que têm um adversário
-BOX_SHARE = 0.7               # quanto do tempo de uma live é a leitura da caixa-preta (o resto refaz as kills)
+# quanto do tempo de uma live é a leitura do relógio na caixa-preta, e a dos personagens (o resto refaz as kills)
+BOX_SHARE, PICKS_SHARE = 0.4, 0.3
 
 READY, BOX, PHOTOS, NO_BOX, NO_KILLS = "pronta", "caixa-preta", "fotos", "sem caixa-preta", "sem kills"
 NO_READINGS = "sem leituras"
@@ -66,6 +68,7 @@ class Live:
     timed: int = 0            # ... com a hora
     detail: str = ""          # o erro do programa por trás do ``problem``, só para o registro
     unread: int = 0           # rounds em que as kills são "?"
+    picks: tuple = (0, 0)     # personagens lidos da caixa-preta, de quantos (5 por round)
 
 
 @dataclass
@@ -105,6 +108,10 @@ class Result:
             events, timed = sum(live.events for live in shown), sum(live.timed for live in shown)
             out.append(f"{_count(len(shown), 'live', 'lives')}: {timed} de {events} kills e mortes com a hora do round"
                        + (f" ({100 * timed / events:.0f}%); as outras saem com \"?\"." if timed < events else "."))
+        picks, places = (sum(live.picks[i] for live in self.lives) for i in (0, 1))
+        if picks:
+            out.append(f"Personagens do nosso time: {picks} de {places} lidos. Eles não entram nesta planilha: vão para a oficial "
+                       "(Atom OP a Kas OP) no \"Enviar para a oficial\".")
         unread = sum(live.unread for live in self.lives)
         if unread:
             out.append(f"{_count(unread, 'round', 'rounds')} com as kills \"?\" (quase nada do feed foi lido): na planilha só "
@@ -251,10 +258,13 @@ def _timed(rows: list, folder: Path, live: Live, tell) -> list:
         spans, live.how = kills["relogio"], READY
     else:
         spans = _spans(folder, kills, live, tell)
-    tell("vendo a hora de cada kill", BOX_SHARE)
+        data = personagens_lives.with_icons(folder, data, spans, lambda text, done: tell(text, BOX_SHARE + PICKS_SHARE * done))
+    tell("vendo a hora de cada kill", BOX_SHARE + PICKS_SHARE)
     rows = _replayed(rows, folder, data, spans)
     if live.how in (BOX, PHOTOS):
         _keep(folder, rows, spans, live.how)
+    personagens_lives.keep(folder, _matches(rows))
+    live.picks = personagens_lives.count(rows, folder)
     return rows
 
 
@@ -331,6 +341,20 @@ def kept(rows: list, folder: Path) -> list | None:
         return rows
     except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
         return None
+
+
+def with_picks(rows: list, folder: Path) -> list:
+    """As linhas da planilha de uma live antiga com os personagens que o botão "Relógio das kills" já leu (``personagens_lives``)."""
+    def again() -> list:
+        spans = _saved(folder).get("trechos", [])
+        found = _replayed(rows, folder, personagens_lives.with_icons(folder, readings.load(folder / readings.FILE), spans), spans)
+        personagens_lives.keep(folder, _matches(found))
+        return found
+
+    try:
+        return personagens_lives.kept(_matches(rows), folder, again)
+    except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
+        return rows
 
 
 def named(rows: list, folder: Path, data: dict | None = None) -> list:
@@ -471,7 +495,7 @@ def _joined(rows: list, maps: list, source: VideoSource, csv_rows: list[dict]) -
             at = banners.get((row.map, row.round))
             if (ev is not None and ev.kills is not None and row.kills and ev.result == row.result
                     and (not at or ev.placeholder or min(abs(t - ev.t_start) for t in at) <= SAME_BANNER_S)):
-                row = row._replace(moments=tuple(
+                row = row._replace(picks=row.picks or report.pick_values(ev), moments=tuple(
                     m._replace(link=(source.link_at(m.t - momentos.LINK_BEFORE_S) or "") if m.t is not None else "")
                     for m in ev.kills.moments or ()))
             out.append(row)

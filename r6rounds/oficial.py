@@ -95,6 +95,9 @@ CLOCK_NOT_YET = ('a live foi rodada antes de o programa ler o relógio: clique e
                  'embaixo de "Abrir planilha geral") e envie de novo')
 CLOCK_NEVER = ("a live foi rodada antes de o programa ler o relógio, e não tem a caixa-preta (só as rodadas desde a 0.17.49 têm): "
                "só rodando o vídeo de novo")
+# ... e por que não tem os personagens, com a hora das kills já lida (``MapOut.no_picks``)
+PICKS_NOT_YET = ('os personagens (Atom OP a Kas OP) ainda não foram lidos da caixa-preta: clique em "Relógio das kills" para a pasta '
+                 "deste vídeo e envie de novo")
 _KEY_FIELDS = ("team", "map", "date")                 # os que valem para o bloco todo
 _ROUND_FIELDS = ("map", "date", "side", "result", "op_kind", "op_name")
 
@@ -141,6 +144,7 @@ class MapOut:
     bans: tuple[str, ...] = ()               # os 12, na ordem de ``bans.SHEET_TITLES``; () = não lidos
     problem: str = ""                        # por que o mapa não pôde ser lido (planilha.xlsx corrompida...)
     no_clock: str = ""                       # por que nenhuma kill do vídeo tem a hora do round ("" = tem, ou não há kills)
+    no_picks: str = ""                       # o que falta para o vídeo ter os personagens ("" = tem, ou não há de onde tirar)
 
 
 def maps_from_result(result) -> list[MapOut]:
@@ -183,6 +187,7 @@ def maps_from_folder(folder, clock: bool = True) -> list[MapOut]:
             out.append((("", n_video), MapOut("", None, "", (), video, problem=why)))
             continue
         rows, no_clock = _with_clock(rows, sheet.parent) if clock else (rows, "")
+        no_picks = _picks_waiting(rows, sheet.parent) if clock and no_clock != CLOCK_NOT_YET else ""
         groups: list[list] = []
         for row in rows:
             if groups and groups[-1][-1].map == row.map and row.round > groups[-1][-1].round:
@@ -191,7 +196,7 @@ def maps_from_folder(folder, clock: bool = True) -> list[MapOut]:
                 groups.append([row])
         links = {} if any(getattr(row, "link", "") for row in rows) else _folder_links(sheet.parent)
         for group in groups:
-            out.append(((group[0].date or "9999", n_video), _map_out(group, links, video, no_clock)))
+            out.append(((group[0].date or "9999", n_video), _map_out(group, links, video, no_clock, no_picks)))
     return [m for _, m in sorted(out, key=lambda x: x[0])]
 
 
@@ -225,11 +230,13 @@ def _timed(rows) -> bool:
 def _with_clock(rows: list, folder: Path) -> tuple[list, str]:
     """As linhas de um vídeo com a hora de cada kill, e por que não há nenhuma. A live rodada antes de o programa ler o relógio
     (0.17.53) tem a que o botão "Relógio das kills" já leu; a caixa-preta não é aberta aqui. A de antes da coluna "Opponent"
-    ganha o nick dos adversários pelas leituras (``relogio_lives.named``)."""
+    ganha o nick dos adversários pelas leituras (``relogio_lives.named``), e a de antes de os personagens serem lidos ganha os que o
+    mesmo botão leu (``relogio_lives.with_picks``)."""
     if not any(row.kills for row in rows):
         return rows, ""
     from . import relogio_lives
 
+    rows = relogio_lives.with_picks(rows, folder)
     if _timed(rows):
         return relogio_lives.named(rows, folder), ""
     found = relogio_lives.kept(rows, folder)
@@ -238,14 +245,21 @@ def _with_clock(rows: list, folder: Path) -> tuple[list, str]:
     return rows, CLOCK_NOT_YET if relogio_lives.can_read(folder) else CLOCK_NEVER
 
 
-def _map_out(rows, links: dict, video: str, no_clock: str = "") -> MapOut:
+def _picks_waiting(rows: list, folder: Path) -> str:
+    from .personagens_lives import waiting
+
+    return PICKS_NOT_YET if any(row.kills for row in rows) and not any(row.picks for row in rows) and waiting(folder) else ""
+
+
+def _map_out(rows, links: dict, video: str, no_clock: str = "", no_picks: str = "") -> MapOut:
     """As linhas da planilha do programa (``report.SheetRow``) de um mapa -> ``MapOut``. ``links``: os de uma
     pasta antiga, que não tem a coluna."""
     first = rows[0]
     rounds = tuple(_round_out(row, getattr(row, "link", "") or links.get((canonical_map(row.map), row.round), ""), i)
                    for i, row in enumerate(rows, start=1))
     bans = next((tuple(row.bans) for row in reversed(rows) if any(getattr(row, "bans", ()) or ())), ())
-    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans, no_clock=no_clock)
+    return MapOut((first.opponent or "").strip(), first.date, (first.map or "").strip(), rounds, video, bans, no_clock=no_clock,
+                  no_picks=no_picks)
 
 
 def _round_out(row, url: str, position: int) -> RoundOut:
@@ -1299,6 +1313,8 @@ class _Writer:
                 self._round(row, r)
         self._other_video()
         self._note_unread()
+        if self.p.out.no_picks:
+            self.p.notes.append(self.p.out.no_picks)
         missing = [n for n in range(1, BLOCK + 1) if n not in rounds]
         if missing:
             self.p.notes.append(f"o programa não tem {'o round' if len(missing) == 1 else 'os rounds'} "
