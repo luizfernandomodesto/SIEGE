@@ -29,6 +29,7 @@ STEPS = 26                    # os passos de uma leitura comum, para o andamento
 CROPS = ("recortes", "linha", "tela", "pos")
 TAB_GAP = .10                 # a grafia que o TAB prefere por isto ganha da outra
 TAB_BLIND = set("ilI")        # ... e as letras que ele não separa
+MAX_SPENT_S = 100.            # o lobby, o TAB achado e o kill feed já levaram isto: o TAB não é lido (a soma fica em uns 2 minutos)
 FIRST_ROUND_S = 240.          # o TAB do 1º round é até isto antes do banner do fim dele
 
 
@@ -68,7 +69,10 @@ def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict |
                for n in got.names}
     good = {n: got.ok[n] or n in lobby_has for n in got.names}
     absent: set[tuple[int, str]] = set()
-    if tabs and kills.get("tab_grade"):
+    spent = time.time() - t0 + sum(float((d or {}).get(k) or 0) for d, k in ((lobby, "segundos"), (kills.get("tab_grade"), "tempo")))
+    if tabs and kills.get("tab_grade") and spent > MAX_SPENT_S:
+        kills[tabnomes.KEY] = {**tabnomes.live_names(kills["tab_grade"], None), "erro": f"sem tempo: já tinham ido {spent:.0f} s"}
+    elif tabs and kills.get("tab_grade"):
         tries = [t for text, doubts in spelled.values() for t in (text, *(d.other(text, x) for d in doubts for x in d.others))]
         seen = kills[tabnomes.KEY] = tabnomes.live_names(kills["tab_grade"], tabs, tries, [text for text, _ in spelled.values()])
         spelled = {n: _by_tab(seen, *x) for n, x in spelled.items()}

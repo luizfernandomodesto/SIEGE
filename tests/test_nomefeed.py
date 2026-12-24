@@ -186,6 +186,20 @@ def test_a_real_tab_of_the_same_team_confirms_the_five_names(read, monkeypatch):
     assert out and not nomefeed._absent(seen, grid, live()[0][0], "Kyno.DZ")
 
 
+def test_the_tab_is_not_read_when_the_live_already_took_too_long(read, monkeypatch):
+    """Os nomes não somam mais de uns 2 minutos por live: num computador devagar, a segunda prova é o que fica de fora."""
+    kept = {}
+
+    def slow(feed, kills):
+        kept["kills"] = kills
+        kills["tab_grade"] = {"aberturas": [], "tempo": 50.0}
+
+    monkeypatch.setattr(tabnomes, "read_names", lambda *a: pytest.fail("o TAB foi lido"))
+    got = again(read, monkeypatch, {"segundos": 55.0, "mapas": []}, {"x": 1}, change=slow)
+    assert got["lances"] == read.got["lances"]
+    assert kept["kills"][tabnomes.KEY]["erro"].startswith("sem tempo") and "sem tempo" in tabnomes.summary(kept["kills"][tabnomes.KEY])
+
+
 def test_crops_of_another_reading_give_no_name():
     maps, kills, crops, _ = live()
     got = nomefeed.read(maps, kills, {**crops, "tela": crops["tela"] + 7})
