@@ -318,10 +318,12 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
     if not (fe.spliced or fe.lines or fe.order) and fe.tiles:
         # quem saiu do jogo (``killfeed.apply_left``): a mensagem dá a hora, sem dizer a tela
         return [[(tile, fe.t, False) for tile in sorted({s[relogio.TILE] for s in clocks.spans})]]
-    if fe.late and fe.old_lines and not fe.extra:
+    if fe.late and fe.old_lines and not fe.extra and not any(WHOLE_LIFE[0] <= ln.seen <= WHOLE_LIFE[1] for ln in fe.lines):
         # a linha velha achada de novo depois do banner: as telas a mostram de novo juntas, e a hora em que elas concordam é
-        # a de quando ela voltou, não a da kill (SSG 6/16 Lair round 7: 4 s depois do banner, em duas telas). A morte que só
-        # os nicks aprendidos deram (``extra``) também é ``late``, mas é uma linha de dentro do round, com a hora dela
+        # a de quando ela voltou, não a da kill (C9 12/6 Clubhouse round 8). A morte que só os nicks aprendidos deram (``extra``)
+        # também é ``late``, mas é uma linha de dentro do round, com a hora dela. E a que foi vista a vida inteira daí em diante
+        # não é velha: entrou ali, já em cima de outra que entrou junto (5F 7/7 Labs round 10, o Kason; SSG 6/16 Lair round 7, o
+        # Hotancold numa tela 4 s atrasada: os dois vistos nos recortes)
         return [[] for _ in range(max(1, fe.count))]
     if fe.spliced:
         # a segunda metade de uma linha longa: entrou uma vida antes de a linha sumir (estimado)
@@ -374,8 +376,13 @@ def entered_before(tiles: int) -> float:
 
 
 def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Moment]:
-    action = [s for s in clocks.spans if s[relogio.T1] >= lo and s[relogio.T0] <= hi
-              and relogio.is_action(clocks.spans, s) is not False]
+    from .cause import KILLS, TIME, for_decision
+    from .objective import PLANT_MIN_SUPPORT
+
+    phases = [(relogio.is_action(clocks.spans, s), s) for s in clocks.spans if s[relogio.T1] >= lo and s[relogio.T0] <= hi]
+    # com a ação do round na tela, o relógio que não se sabe de que fase é não é dela: no 1º round, o dos bans, onde um vermelho
+    # solto virava o plant (M80 23/6 Border round 1: o de 2:12 saía 0:02, e as kills de depois dele, com um relógio que já não havia)
+    action = [s for is_, s in phases if is_] or [s for is_, s in phases if is_ is None]
     plant = _plant(clocks, ev, rk, action, lo, hi)
     left_at_plant, plant_t = plant[2:] if plant is not None else (None, None)
     # o último relógio lido no round: bem depois dele, sem a hora do plant, a tela já podia estar sem relógio
@@ -387,9 +394,17 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Mo
     alone = len({s[relogio.TILE] for s in clocks.spans}) == 1
     over = (rk.redone if rk.redone is not None else ev.t_start) if alone else None
 
+    # o ícone do placar diz que ninguém plantou, e nenhuma tela mostrou o retângulo vermelho: o relógio andou até o fim do round,
+    # mesmo sem ser lido nos últimos segundos (em vermelho, com os centésimos). E quem morre ou mata depois de 0:00 está em volta de
+    # alguém que ainda planta: ele fica em 0:00
+    began = min((s[relogio.T0] for s in action), default=lo)
+    nobody = (plant is None and rk.redone is None and for_decision(ev)[0] in (KILLS, TIME)
+              and not any(began <= p["t"] < ev.t_start and p["apoio"] >= PLANT_MIN_SUPPORT for p in clocks.plants))
+
     def clock_of(left: float) -> str:
         if left_at_plant is None or left >= left_at_plant:
-            return relogio.text(max(0.0, left)) if left >= max(last_read, -AGREE_S) else DOUBT
+            sure = nobody or left_at_plant is not None and left <= 0
+            return relogio.text(max(0.0, left)) if left >= (-PLANTING_S if sure else max(last_read, -AGREE_S)) else DOUBT
         gone = left_at_plant - left
         return after_plant(gone) if gone <= PLANT_MAX_S else DOUBT
 
@@ -480,7 +495,9 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
         t = rec["t"]
         if not lo <= t < hi or not (known or ours(rec) or rec["apoio"] >= PLANT_MIN_SUPPORT):
             continue
-        near = [s for s in action if s[relogio.T0] <= t + LAG_MAX_S]
+        # (o relógio que já tinha acabado bem antes não é o deste plant: a dronagem de uma partida que não começou, por exemplo)
+        still = [s for s in action if s[relogio.END] >= t - PLANTING_S]
+        near = [s for s in still if s[relogio.T0] <= t + LAG_MAX_S]
         shown = [s for s in near if str(s[relogio.TILE]) in rec["telas"]] or near
         if not shown:
             if action:                       # o relógio deste round só começou depois: é o plant de um round anterior
@@ -489,7 +506,7 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
         # a tela mais adiantada foi a 1ª com o retângulo, até meio segundo depois do plant, e o relógio lido por último foi
         # antes dele: o meio dos dois
         left = min(s[relogio.END] for s in shown) - t
-        if left < -PLANTING_S or any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in action):
+        if left < -PLANTING_S or any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in still):
             continue
         left = (left + max(left, min([left + 1 / FPS] + [s[relogio.END] - s[relogio.T1] for s in shown]))) / 2
         return who, relogio.text(max(0.0, left)) if left <= relogio.ACTION_S else DOUBT, left, t

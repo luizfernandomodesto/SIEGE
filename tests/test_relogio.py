@@ -44,6 +44,17 @@ def test_the_action_phase():
     assert R.is_action(SPANS[3:], SPANS[3]) is None            # sozinho não dá para saber
 
 
+def test_the_prep_after_a_round_that_ended_early():
+    """C9 29/6 Chalet round 12: o round 11 acabou com 0:58 no relógio, e a reta dele chegaria a 0:00 a 2 s de onde a dronagem do
+    round 12 acaba. A dronagem virava a ação dele: o relógio "lido" depois do plant, que ficava sem hora."""
+    before, prep, action = [0, 1001.0, 1121.0, 60, 1179.0, 178.0], [0, 1136.0, 1179.0, 20, 1181.0, 44.0], [0, 1182.0, 1340.0, 80, 1361.0, 178.0]
+    spans = [before, prep, action]
+    assert [R.is_action(spans, s) for s in spans] == [True, False, True]
+    # a tela que voltou no fim da ação, lida junto com as outras: é ação, com o mesmo fim
+    back = [1, 1118.0, 1124.0, 3, 1179.5, 61.0 - 4]
+    assert R.is_action([before, back, prep, action], back) is True
+
+
 def test_a_tile_without_a_clock_uses_the_others():
     """O atraso da tela 1 para a 0 foi medido (2 s); sem medida, vale a hora como está."""
     spans = [*SPANS[:3], [1, 1303.0, 1400.0, 40, 1482.0, 178.0]]

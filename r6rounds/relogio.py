@@ -105,12 +105,14 @@ def is_action(spans: list[list], span: list) -> bool | None:
         return True
     near = [s for s in spans if s[TOP] > PREP_MAX_S]
     # a mesma fase noutra tela (ou nesta, antes de um pulo da transmissão): o mesmo fim, a menos do atraso, e uma emendando na outra
-    if any(abs(s[END] - span[END]) <= LAG_MAX_S and s[T0] - LAG_MAX_S <= span[T0] <= s[T1] + ACTION_S / 3 for s in near):
+    same = [s for s in near if abs(s[END] - span[END]) <= LAG_MAX_S and s[T0] - LAG_MAX_S <= span[T0] <= s[T1] + ACTION_S / 3]
+    if any(span[T0] <= s[T1] + LAG_MAX_S for s in same):
         return True
-    # a dronagem: acaba onde a ação começa
+    # a dronagem: acaba onde a ação começa. No round que acabou cedo, a reta do relógio dele pode chegar a 0:00 bem quando a dronagem
+    # do seguinte acaba (C9 29/6 Chalet round 12: a dronagem virava a ação dele, e o plant ficava sem hora)
     if any(abs(s[END] - ACTION_S - span[END]) <= LAG_MAX_S for s in near):
         return False
-    return None
+    return True if same else None
 
 
 def action_at(spans: list[list], tile: int, t: float, slack: float = SLACK_S) -> bool | None:

@@ -226,7 +226,7 @@ def test_the_text_and_the_report(tmp_path):
     write_outputs(SOURCE, [_match()], tmp_path)
     text = (tmp_path / "resultado.txt").read_text(encoding="utf-8")
     block = text[text.index("Relógio das kills"):].splitlines()
-    assert block[1:4] == ["  round 1:", "    Spiritz kill 2:20", "    Spiritz morreu 1:30"]
+    assert [line[:23].rstrip() for line in block[1:4]] == ["  round 1:", "    Spiritz kill 2:20", "    Spiritz morreu 1:30"]
     page = (tmp_path / "relatorio.html").read_text(encoding="utf-8")
     assert "<a href='https://www.youtube.com/watch?v=abcdefghijk&amp;t=1035s'>Spiritz kill 2:20</a><br>" in page
     # (as colunas para copiar não mudam)
@@ -397,7 +397,7 @@ def test_the_given_planter_gets_the_name_in_the_plant():
 def test_the_old_line_found_again_after_the_banner_has_no_clock():
     """A linha velha que as telas mostram de novo depois do banner (``FeedEvent.late`` com ``old_lines``): as duas concordam na
     hora em que ela voltou, que não é a da morte."""
-    rows = {0: [(1163.0, 1, 11)], 2: [(1163.0, 1, 9)]}
+    rows = {0: [(1163.0, 1, 5)], 2: [(1163.0, 1, 6)]}
     seen = _event("morte", "Hotancold", rows)
     assert _decided(_rk([seen], died={"Hotancold"})) == ["Hotancold morreu 0:17"]
     again = _event("morte", "Hotancold", rows, late=True, old_lines=True)
@@ -521,3 +521,92 @@ def test_the_kill_in_the_same_frame_as_the_plant():
     assert _decided(atom(1139.5), spans, plant, side="defesa", cause="objetivo") == ["Atom kill 0:44", "Adversário plant 0:44"]
     assert _decided(atom(1140.5), spans, plant, side="defesa", cause="objetivo") == [
         "Adversário plant 0:44", "Atom kill plant +0:00"]
+
+
+def test_the_clock_that_is_not_of_this_round_does_not_give_the_plant():
+    """O 1º round, em que o vídeo mostra relógios de antes dele. 5F 26/8 Kafe round 1: a dronagem de uma partida que não começou
+    deixava o plant sem hora. M80 23/6 Border round 1: na fase de bans, um vermelho solto em cima de um relógio de que não se sabe
+    a fase virava o plant (0:02), e as kills de depois do plant de verdade saíam com um relógio que já não havia."""
+    rk = lambda: _rk([_event("kill", "Atom", {0: [(1100.0, 0, 11)]}), _event("morte", "Atom", {0: [(1152.0, 0, 11)]})],
+                     died={"Atom"}, objective=())
+    ends = [[0, 1001.0, 1138.0, 70, 1180.0, 179.0]]
+    shown = ["Atom kill 1:20", "Adversário plant 0:40", "Atom morreu plant +0:12"]
+    plant = _plant(1140.0, (0,), support=31)
+    assert _decided(rk(), ends, [plant], cause="objetivo", side="DEF") == shown
+    never = [[0, 851.0, 882.0, 9, 895.0, 44.0], [0, 896.0, 899.0, 3, 1075.0, 179.0]]      # começou e foi abandonada
+    assert _decided(rk(), never + ends, [plant], cause="objetivo", side="DEF") == shown
+    bans = [0, 880.0, 890.0, 4, 895.0, 15.0]
+    assert _decided(rk(), [bans] + ends, [_plant(893.0, (0,), support=9), plant], cause="objetivo", side="DEF") == shown
+
+
+def test_the_kill_while_someone_still_plants_after_zero():
+    """C9 29/5 Chalet round 9 (conferido na imagem): o relógio ficou em "0.00" enquanto eles acabavam de plantar, e a kill do Kason
+    6 s depois de zerar saía "?"."""
+    spans = [[0, 1001.0, 1178.5, 90, 1180.0, 179.0]]
+    kill = lambda t: _rk([_event("kill", "Kason", {0: [(t, 0, 11)]})], objective=())
+    assert _decided(kill(1186.0), spans, [_plant(1187.0, (0,), support=34)], t=1200.0, cause="objetivo", side="DEF") == [
+        "Kason kill 0:00", "Adversário plant 0:00"]
+
+
+def test_the_last_seconds_of_a_round_without_a_plant():
+    """O relógio dos últimos 10 s é vermelho, com os centésimos, e muitas vezes não é lido. Com o ícone do placar dizendo que ninguém
+    plantou, ele andou até o fim: C9 29/6 Lair round 6 e DZ Acad 13/7 Bank round 11 (as mortes do fim saíam "?")."""
+    spans = [[0, 1001.0, 1166.0, 80, 1180.0, 179.0]]
+    rk = lambda: _rk([_event("morte", "Atom", {0: [(1175.5, 0, 11)]})], died={"Atom"}, objective=())
+    assert _decided(rk(), spans, t=1176.0, cause="kills") == ["Atom morreu 0:04"]
+    assert _decided(rk(), spans, t=1176.0, cause="tempo") == ["Atom morreu 0:04"]
+    assert _decided(rk(), spans, t=1176.0) == ["Atom morreu ?"]                              # sem o ícone não se sabe
+    # o ícone e o retângulo vermelho dizem coisas diferentes: na dúvida, "?"
+    assert _decided(rk(), spans, [_plant(1168.0, (0,), support=34)], t=1176.0, cause="kills") == ["Atom morreu ?"]
+    # e a partida seguinte do vídeo não tem nada com isso: bem depois do 0:00 não há mais relógio
+    late = _rk([_event("morte", "Atom", {0: [(1195.0, 0, 11)]})], died={"Atom"}, objective=())
+    assert _decided(late, spans, t=1196.0, cause="kills") == ["Atom morreu ?"]
+
+
+def test_the_line_that_entered_on_top_of_an_old_one_after_the_banner():
+    """5F 7/7 Labs round 10 (e SSG 6/16 Lair round 7): a morte do Kason entrou depois do banner junto com outra, já na 2ª fileira
+    (``late`` com ``old_lines``), e as telas a viram a vida inteira daí em diante: não é uma linha velha, e a hora é essa."""
+    rows = {0: [(1163.0, 1, 11)], 2: [(1163.0, 1, 9)]}
+    entered = _event("morte", "Kason", rows, late=True, old_lines=True)
+    assert _decided(_rk([entered], died={"Kason"})) == ["Kason morreu 0:17"]
+
+
+# --- O link do momento em cada lugar em que ele aparece -----------------------------------------------------------------------
+
+def _without_time():
+    """Uma partida em que a kill tem hora e a morte não (o round começou uns 20 s antes da ação)."""
+    rk = _rk([_event("kill", "Spiritz", {0: [(1040.0, 0, 11)]})], died={"Spiritz"}, objective=())
+    match = MatchMap(1, [_round(rk)], name="Chalet")
+    M.decide([match], {"linhas": [], "relogio": SPANS})
+    return match
+
+
+def test_every_line_has_the_link_of_its_moment(tmp_path):
+    """Pedido do analista (24/12): "trecho do YouTube com link direto para o duelo que aconteceu". No resultado.txt, no relatório e na
+    aba "Relógio das kills"; a linha sem hora leva ao começo do round."""
+    match = _without_time()
+    row = sheet_rows([match], SOURCE)[0]
+    write_outputs(SOURCE, [match], tmp_path)
+    duel = "https://www.youtube.com/watch?v=abcdefghijk&t=1035s"
+    assert row.link and row.link != duel
+    text = (tmp_path / "resultado.txt").read_text(encoding="utf-8")
+    assert f"    Spiritz kill 2:20           {duel}\n    Spiritz morreu ?            {row.link}\n" in text
+    page = (tmp_path / "relatorio.html").read_text(encoding="utf-8")
+    assert f"<a href='{duel.replace('&', '&amp;')}'>Spiritz kill 2:20</a><br>" in page
+    assert f"<a href='{row.link.replace('&', '&amp;')}'>Spiritz morreu ?</a>" in page
+    assert [r.link for r in clock_rows([row])] == [duel, row.link]
+    # sem o vídeo do YouTube não há link nenhum
+    assert "    Spiritz kill 2:20\n" in summary_text(VideoSource(Path("v.mp4"), "vs DZ 7/13"), [match]) + "\n"
+
+
+def test_the_links_of_the_sheet_open_with_a_click(tmp_path):
+    """No Excel, o texto de um link não abre com um clique: a célula tem o link de verdade."""
+    openpyxl = pytest.importorskip("openpyxl")
+    write_sheet([_match(), _match(number=2)], tmp_path / "a.xlsx", SOURCE)
+    tab = openpyxl.load_workbook(tmp_path / "a.xlsx")[CLOCK_TAB]
+    cells = [tab.cell(i, len(CLOCK_COLUMNS)) for i in range(2, tab.max_row + 1)]
+    assert len(cells) == 4 and all(c.value.startswith("https://") and c.hyperlink.target == c.value for c in cells)
+    # sem link não há o arquivo deles, e a planilha abre igual
+    write_sheet([_match()], tmp_path / "b.xlsx", VideoSource(Path("v.mp4"), "vs DZ 7/13"))
+    assert not [n for n in zipfile.ZipFile(tmp_path / "b.xlsx").namelist() if "worksheets/_rels" in n]
+    assert openpyxl.load_workbook(tmp_path / "b.xlsx")[CLOCK_TAB].cell(2, 7).value == "Spiritz"
