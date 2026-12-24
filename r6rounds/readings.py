@@ -138,14 +138,14 @@ def save(out_dir: Path, data: dict) -> Path:
     if lobby:
         import numpy as np
 
-        np.savez(lobby_path, **lobby)      # os recortes já são jpg
+        _extra(np.savez, lobby_path, lobby)      # os recortes já são jpg
     elif lobby_path.exists():
         lobby_path.unlink()
     tabs_path = Path(out_dir) / TAB_GRID_FILE
     if tabs and len(tabs["tamanhos"]):
         import numpy as np
 
-        np.savez_compressed(tabs_path, **{key: tabs[key] for key in TAB_GRID_FIELDS})
+        _extra(np.savez_compressed, tabs_path, {key: tabs[key] for key in TAB_GRID_FIELDS})
     elif tabs_path.exists():
         tabs_path.unlink()
     if box is not None:
@@ -156,6 +156,17 @@ def save(out_dir: Path, data: dict) -> Path:
         except OSError:
             pass
     return path
+
+
+def _extra(save_as, path: Path, arrays: dict) -> None:
+    """Um arquivo a mais, só para ler de novo depois: sem espaço no disco para ele, a live não pode ficar sem a planilha."""
+    try:
+        save_as(path, **arrays)
+    except OSError:
+        try:
+            path.unlink(missing_ok=True)         # (o pedaço que coube não abre)
+        except OSError:
+            pass
 
 
 def load_black_box(path: Path):

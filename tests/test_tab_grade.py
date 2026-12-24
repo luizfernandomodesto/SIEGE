@@ -110,6 +110,19 @@ def test_the_crops_go_to_the_readings_and_come_back(tmp_path):
     assert G.GridTabWatcher().arrays() is None
 
 
+@pytest.mark.parametrize("key, name, writer", [(readings.TAB_GRID_KEY, readings.TAB_GRID_FILE, "savez_compressed"),
+                                               (readings.LOBBY_SHOTS_KEY, readings.LOBBY_SHOTS_FILE, "savez")])
+def test_no_room_for_the_extra_file_does_not_stop_the_live(tmp_path, monkeypatch, key, name, writer):
+    """O disco enche ao guardar o TAB ou o lobby, que só servem para ler os nomes de novo: a live segue até a planilha."""
+    def full(path, **arrays):
+        Path(path).write_bytes(b"PK meio arquivo")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(np, writer, full)
+    assert readings.save(tmp_path, {"formato": 1, key: {k: np.zeros(1) for k in readings.TAB_GRID_FIELDS}}).exists()
+    assert not (tmp_path / name).exists()
+
+
 def test_the_tab_goes_to_the_readings_only_in_a_grid():
     tab, frame = _in_grid(), np.zeros((1080, 1920, 3), np.uint8)
     h, w = tab.shape[:2]

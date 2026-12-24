@@ -84,6 +84,11 @@ def with_icons(folder: Path, data: dict, spans: list[list], tell=lambda text, do
     personagens são só mais uma coluna, e a hora das kills não pode depender deles."""
     kills = data.get("kills") or {}
     if kills.get("personagens") or not kills.get("linhas"):
+        path = _box(folder)
+        found = any((kills.get("personagens") or {}).get(key) for key in ("corridas", "lugares", "acao"))
+        if path is not None and not found and "acao" not in _saved(folder):
+            # (a análise procurou e não achou nenhum: não há mais o que ler, e o envio não pede o botão de novo)
+            _write(Path(folder) / FILE, {"leitor": READER, "caixa_preta": path.stat().st_size, "acao": []})
         return data
     rows = _saved(folder).get("acao")
     if rows is None:

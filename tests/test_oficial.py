@@ -510,6 +510,21 @@ def test_the_question_mark_never_enters_a_round_he_filled():
     assert kills_of(p, 3) == dict.fromkeys(O.PLAYERS, "?")                     # (só com 0 ainda é um round vazio)
 
 
+def test_the_doubt_the_sheet_refused_does_not_become_a_zero():
+    """A planilha não aceitou o "?" das kills: as mortes foram, e as kills ficaram em branco (C9 29/5 Fortress r11). O envio seguinte
+    punha 0 nas cinco, junto com a pergunta."""
+    out = map_out(changes={1: MISSING, 2: {**MISSING, "kills": dict.fromkeys(O.PLAYERS, 0)}})
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {1: {"Kason Died": True}, 2: {"Kason Died": True}}))
+    p = the_plan(sheet, out)
+    assert not kills_of(p, 1) and not kills_of(p, 2)
+    [x] = p.clashes
+    assert (x.round, x.what, x.sheet, x.program) == (1, "Kills", "nenhuma", "Atom 2, GMZ 1")
+    # a resposta dele grava as cinco; sem ela, o envio repetido continua sem o 0
+    assert {t.split()[0]: v for (_, t), v in written([*x.cells, *x.same]).items()} == {
+        "Atom": 2, "GMZ": 1, "Hotancold": 0, "Spiritz": 0, "Kason": 0}
+    assert not kills_of(O.plan(sheet.apply(p.fills), [out])[0], 1)
+
+
 def test_a_sure_reading_solves_the_question_mark():
     """O "?" não é um valor: a leitura certa entra sozinha onde nada mais foi preenchido, e vira pergunta (sem perder o
     que ele pôs) no round que já tem alguma coisa."""

@@ -503,6 +503,15 @@ def by_owner(maps, data: dict | None) -> None:
     (ou "?") ganha o dos ícones; quando os dois dizem coisas diferentes, um deles está errado, e sai "?"."""
     if not _valid(data) or not data.get("acao"):
         return
+    before = [(ev, ev.picks) for match in maps for ev in match.rounds]
+    try:
+        _by_owner(maps, data)
+    except Exception:  # noqa: BLE001 - é só mais uma coluna: um erro aqui não para a live, e ficam os da escolha
+        for ev, picks in before:
+            ev.picks = picks
+
+
+def _by_owner(maps, data: dict) -> None:
     from .killfeed import END_PAD_S, _redone_rounds, _windows, redone_start
 
     spans = {id(ev): (lo, hi) for ev, lo, hi, _ in _windows(maps)}

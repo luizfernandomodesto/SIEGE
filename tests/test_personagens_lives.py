@@ -153,6 +153,16 @@ def test_a_live_of_one_screen_has_nothing_to_compare(tmp_path, monkeypatch):
     assert "Personagens" not in result.text() and not L.waiting(folder)
 
 
+def test_a_live_whose_picks_the_analysis_did_not_find_is_not_asked_again(tmp_path):
+    """Live da 0.17.53 em diante em que a análise procurou os personagens e não achou nenhum: o botão não tem o que ler, e o envio
+    pedia para clicar nele para sempre."""
+    folder = put(tmp_path, GRID)
+    rewrite(folder, lambda kills: kills.update(personagens={"jogadores": list(personagens.PLAYERS), "corridas": [], "lugares": [], "acao": []}))
+    assert L.waiting(folder)
+    relogio_lives.make(tmp_path)
+    assert not L.waiting(folder) and notes(tmp_path) == [""]
+
+
 def test_without_knowing_whose_each_screen_is_nothing_is_said(tmp_path):
     """Com o trecho como está (sem os donos), os ícones são lidos e ninguém ganha personagem: vai "?", nunca um palpite."""
     put(tmp_path, GRID)

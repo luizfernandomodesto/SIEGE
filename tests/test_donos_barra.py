@@ -186,6 +186,22 @@ def test_a_place_that_is_not_the_bar_gives_nothing():
     assert _played(bad) == [DOUBTS]
 
 
+def test_an_error_in_the_bar_keeps_the_picks_of_the_nicks(monkeypatch):
+    """O personagem é só mais uma coluna: um erro na conta dos donos não para a live, e fica o da escolha em todos os rounds."""
+    good = [_place(tile, t0, order) for t0 in (20, 270) for tile, order in ORDERS.items()]
+    action = _rows(90, ATTACK) + _rows(340, ATTACK)
+    before = _played(action, good, sides=("ATK", "ATK"))
+    real, calls = P._by_owner, []
+
+    def broken(maps, data):
+        calls.append([ev.picks for ev in maps[0].rounds])
+        maps[0].rounds[0].picks = {"Atom": "BUCK"}
+        raise ValueError("defeito novo")
+
+    monkeypatch.setattr(P, "_by_owner", broken)
+    assert before == [ATTACK, ATTACK] and _played(action, good, sides=("ATK", "ATK")) == calls[0] and real is not broken
+
+
 def test_readings_without_the_owners_stay_as_they_were():
     ev = RoundEvent(250.0, 253.0, 1, "W", "banner", 0.95)
     ev.side, ev.kills, ev.picks = "ATK", None, {"Atom": "ACE"}

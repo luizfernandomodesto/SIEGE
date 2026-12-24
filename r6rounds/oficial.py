@@ -1519,10 +1519,11 @@ class _Writer:
         kills ficam com "?", para ele conferir."""
         if self._kills_locked(row, r):
             return False
-        zeros = self._zeros(row) if with_kills else []
+        zeros, unsure = self._zeros(row) if with_kills else [], "kills" in r.unsure
+        if unsure and len(zeros) == len(PLAYERS):
+            zeros = []       # (só há mortes, e o programa tem dúvida nas kills: a planilha não aceitou o "?", e 0 diria que ninguém matou)
         self.p.fills += zeros
         blank = {c.col: 0 for c in zeros}
-        unsure = "kills" in r.unsure
         marks = self._free([self._cell(row, f"kills:{who}", UNSURE) for who in PLAYERS]) if unsure and not with_kills else []
         self.p.fills += marks
         if not _kills_read(r):
