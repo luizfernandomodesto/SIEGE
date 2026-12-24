@@ -264,6 +264,7 @@ class Sending:
         self._unsaved: dict[tuple[int, int], object] = {}     # o que o plano já conta e não foi gravado -> o que há lá
         self._fresh = False                  # a "Dados das Taticas" foi lida nesta operação?
         self._clock_mine: dict[tuple[int, int], list] = {}    # (mapa, round) -> as linhas dele na aba dos horários, certas
+        self._clock_named: set[tuple[int, int]] = set()        # ... em que só os nomes mudaram: a troca de depois não conta de novo
         self._clock_follow: set[tuple[int, int]] = set()      # (linha do bloco, round) em que ele mandou trocar algo agora
         self._clock_doubtful: list[_ClockBatch] = []          # gravações dos horários de que não veio resposta
         self._clock_refused: set = set()                      # os vídeos cujos horários a planilha não aceitou agora
@@ -1014,17 +1015,19 @@ class Sending:
             self._warn(f'a aba "{oficial_relogio.TAB}" guardou o link de outro jeito nas linhas {lines}: confira')
         for want, rows, before, asked in batch.rounds:
             s = self.maps[want.at]
+            if want.key in batch.names:                          # (o resto do round é dele: não vai atrás de uma troca)
+                s.clock_changed += want.key not in self._clock_named
+                self._clock_named.add(want.key)
+                continue
             at = 1 + oficial_relogio.HEADER.index("Clock")       # (na frente vem o número da linha)
             was = [values[at:at + 2] for values in before]
             put = sum(row.time is not None for row in rows) - sum(any(v not in ("", oficial.UNSURE) for v in x) for x in was)
             unknown = sum(row.time is None for row in rows) - sum(oficial.UNSURE in x for x in was)
             if asked or put <= 0 and unknown <= 0:
-                s.clock_changed += 1
+                s.clock_changed += want.key not in self._clock_named            # (um round só conta uma vez)
             else:
                 s.clock_new += max(put, 0)
                 s.clock_unknown += max(unknown, 0)
-            if want.key in batch.names:                          # (o resto do round é dele: não vai atrás de uma troca)
-                continue
             self._clock_mine[want.key] = rows
             self._clock_todo = [t for t in self._clock_todo if (t[0], t[1].round) != want.key]
         self._save_clock(batch, "")

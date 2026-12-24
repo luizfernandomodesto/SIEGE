@@ -93,8 +93,9 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
     analista, 24/12: "não quero que tenha DOMan e DDMan na mesma partida").
 
     ``there``: os nomes que já estão escritos, e quantas vezes; ``now``: os que o programa dá, um por jogador; ``pairs``: {(o de lá,
-    o do programa): em quantos lances os dois são o mesmo}. Fica o mais escrito (no empate, o do programa), com a sigla ou a letra
-    que o outro tem a mais (``better``). O nome que não se parece com nenhum fica como está."""
+    o do programa): em quantos lances os dois são o mesmo}. Fica o de lá que não é o do programa, mesmo que numa linha só (é ele
+    corrigindo, e vale na partida toda), com a sigla que o outro tem a mais (``better``). O nome que não se parece com nenhum fica
+    como está."""
     players = [n for n in dict.fromkeys(now) if known(n)]
     forms: dict[str, list[str]] = {n: [] for n in players}
     alone = []                                            # os de lá que o programa não tem
@@ -102,7 +103,7 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
         same = [n for n in forms if same_nick(name, n)]
         if len(same) > 1:
             continue
-        found = same[0] if same else _respelled(name, list(forms), pairs)
+        found = same[0] if same else _respelled(name, forms, pairs)
         if found is None:
             alone.append(name)
         forms.setdefault(found or name, []).append(name)
@@ -122,7 +123,7 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
             most[None if same_nick(other, name) else other] += there[other]
         if not most:
             continue
-        final = max(most, key=lambda x: (most[x], x is None))
+        final = max(most, key=lambda x: (x is not None, most[x]))
         if final is None:
             final = next(x for x in others if same_nick(x, name))
             for other in (*(x for x in others if same_nick(x, name)), name):
@@ -145,22 +146,23 @@ def _half_alike(a: str, b: str) -> bool:
     return 2 * far <= size
 
 
-def _respelled(name: str, now: list[str], pairs: Counter) -> str | None:
-    """O jogador do programa que ``name`` é, escrito com outras letras; None se não dá para dizer. Uma letra de diferença (duas, num
-    nome comprido) chega, se os lances não dizem outra coisa; mais que isso, só com vários lances em que os dois são o mesmo."""
+def _respelled(name: str, forms: dict[str, list[str]], pairs: Counter) -> str | None:
+    """O jogador (``forms``: {ele: os jeitos de lá já achados}) que ``name`` é, escrito com outras letras; None se não dá para dizer.
+    Uma letra de diferença (duas, num nome comprido) chega, se vários lances não dizem que é outro; mais que isso, só com vários lances
+    em que os dois são o mesmo, e nenhum em que o de lá já é aquele jogador ("Eddy" e "Ewzy" são dois)."""
     mine = key(shown(name))
 
     def like(other: str) -> bool:                         # ("JJ" e "NJ" também têm uma letra de diferença)
         return min(len(mine), len(key(shown(other)))) > feedocr.NICK_LETTERS and _near(mine, key(shown(other)))
 
-    votes = {n: pairs[name, n] for n in now if pairs[name, n]}
-    if votes:
-        best = max(votes, key=votes.get)
-        if votes[best] < SAME_SHARE * sum(votes.values()):
-            return None
-        return best if like(best) or votes[best] >= SAME_PLAYS and _half_alike(name, best) else None
-    near = [n for n in now if like(n)]
-    return near[0] if len(near) == 1 else None
+    votes = Counter({n: pairs[name, n] for n in forms if pairs[name, n]})
+    near = sorted((n for n in forms if like(n)), key=lambda n: -votes[n])
+    if near and (len(near) == 1 or votes[near[0]] > votes[near[1]]):
+        others = votes.total() - votes[near[0]]
+        return near[0] if others <= votes[near[0]] or others < SAME_PLAYS else None
+    best = max(votes, key=votes.get, default=None)
+    far = best is not None and votes[best] >= max(SAME_PLAYS, SAME_SHARE * votes.total()) and _half_alike(name, best)
+    return best if far and not any(same_nick(x, best) for x in forms[best]) else None
 
 
 def _ours(k: str) -> bool:

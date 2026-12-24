@@ -211,10 +211,13 @@ FIVE = ("DDMan.CAG", "Nina.SCARZ", "REC.SCARZ", "ShuReap.CAG", "chibisiuuu")
 
 
 @pytest.mark.parametrize("there, pairs, expected", [
-    # a letra trocada: vale o que está escrito mais vezes; no empate, o do programa
+    # a letra trocada: vale o que já está escrito, mesmo numa linha só (é ele corrigindo)
     ({"DOMan": 7}, {("DOMan", "DDMan.CAG"): 5}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
-    ({"DOMan": 2, "DDMan.CAG": 5}, {}, {"DOMan": "DDMan.CAG", "DDMan.CAG": "DDMan.CAG"}),
-    ({"DOMan": 2, "DDMan": 2}, {}, {"DOMan": "DDMan.CAG", "DDMan": "DDMan.CAG", "DDMan.CAG": "DDMan.CAG"}),
+    ({"DOMan": 1, "DDMan.CAG": 5}, {}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
+    ({"DOMan": 1, "DDMann": 2, "DDMan": 9}, {}, {n: "DDMann.CAG" for n in ("DOMan", "DDMan", "DDMann", "DDMan.CAG")}),
+    # um lance em que ele trocou o jogador não separa os dois; vários, sim
+    ({"DOMan": 3}, {("DOMan", "Nina.SCARZ"): 1}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
+    ({"DOMan": 4}, {("DOMan", "Nina.SCARZ"): 1, ("DOMan", "DDMan.CAG"): 3}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
     ({"DDMan": 3}, {("DDMan", "DDMan.CAG"): 3}, {"DDMan": "DDMan.CAG", "DDMan.CAG": "DDMan.CAG"}),
     # muito diferente: só com vários lances em que os dois são o mesmo
     ({"chibislin": 4}, {("chibislin", "chibisiuuu"): 4}, {"chibislin": "chibislin", "chibisiuuu": "chibislin"}),
@@ -239,6 +242,8 @@ def test_two_players_with_names_alike_are_never_one():
     assert OP.one_name(there, five, Counter({("JJ.5F", "NJ.5F"): 5})) == {
         "JJ.5F": "JJ.5F", "NJ": "NJ.5F", "NJ.5F": "NJ.5F", "Eddy": "Eddy.C9", "Eddy.C9": "Eddy.C9", "Ewzy.C9": "Ewzy.C9"}
     assert OP.one_name(there, five[1:], Counter({("JJ.5F", "NJ.5F"): 1}))["JJ.5F"] == "JJ.5F"
+    # ele escreveu "Ewzy" onde o programa diz "Eddy": são dois, porque o "Eddy" também está lá
+    assert OP.one_name(there, five[:4], Counter({("Ewzy.C9", "Eddy.C9"): 3}))["Ewzy.C9"] == "Ewzy.C9"
     # nome curto parecido com outro não é ele, se os dois cabem no time
     assert OP.one_name(Counter({"RED": 1}), FIVE[1:], Counter({("RED", "REC.SCARZ"): 1})) == {"RED": "RED"}
 

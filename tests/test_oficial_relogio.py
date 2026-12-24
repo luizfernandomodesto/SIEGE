@@ -949,6 +949,50 @@ def test_one_player_has_one_name_in_the_match(sheet):
     assert not [x for _, x in sent(sheet, with_opponents(respelled)).clashes if x.what == C.WHAT] and sheet.clock == tab
 
 
+def test_the_rounds_out_of_this_send_follow_the_name(sheet):
+    """A 0.17.55 encheu os rounds 1 a 6 ("Kyno"); depois vai só a parte 2 da live, com os outros, e outra grafia."""
+    def part(name, rounds):
+        out = with_opponents(name)
+        return replace(out, rounds=tuple(replace(r, moments=r.moments if r.round in rounds else (), in_video=r.round in rounds)
+                                         for r in out.rounds))
+
+    sent(sheet, part(lambda n: n.partition(".")[0], range(1, 7)))
+    old = [list(r) for r in sheet.clock]
+    s = sent(sheet, part(respelled, range(7, 13)))
+    assert not s.error and not s.clashes and names_in(sheet) == set(FIVE) - {"?"}
+    now = [r for r in sheet.clock if r[3] < 7]
+    assert [r[:9] + r[10:] for r in now] == [r[:9] + r[10:] for r in old]              # (neles, só o nome)
+    log = len(sheet.log)
+    assert not sent(sheet, part(respelled, range(7, 13))).clashes and sheet.log[log:] == ["ler", "ler_relogio"]
+
+
+def test_his_correction_in_one_line_goes_to_the_whole_match(sheet):
+    sent(sheet, with_opponents(respelled))
+    lines = [r for r in sheet.clock if r[9] == "Kymo.DZ"]
+    lines[2][9] = "Kyno"
+    s = sent(sheet, with_opponents(respelled))
+    assert not s.error and not s.clashes and {"Kyno.DZ"} == names_in(sheet) & {"Kyno.DZ", "Kymo.DZ", "Kyno"}
+    assert s.maps[0].clock_changed == len({r[3] for r in lines}) and not s.maps[0].clock_unknown
+
+
+def test_a_question_keeps_the_reserved_lines_and_the_clip(sheet):
+    """O round com uma pergunta ganha os nomes mesmo com uma linha só reservada, ou com um link que o script não aceita."""
+    sent(sheet, with_opponents(lambda n: n.partition(".")[0]))
+    rounds = [r[3] for r in sheet.clock if r[9] == "Kyno"]
+    first, second = ([r for r in sheet.clock if r[3] == no] for no in (rounds[0], rounds[1]))
+    for lines in (first, second):
+        next(r for r in lines if r[9] == "Kyno")[10:12] = ["2:59", ""]
+    empty = next(r for r in first if r[9] not in ("Kyno", ""))
+    empty[9:12] = ["", "", ""]
+    second[0][12] = "https://exemplo.com/clipe"
+    s = sent(sheet, with_opponents(respelled))
+    assert not s.error and not s.maps[0].clock_problem and {x.round for _, x in s.clashes} == set(rounds[:2])
+    assert {"Kyno.DZ"} == names_in(sheet) & {"Kyno.DZ", "Kymo.DZ", "Kyno"} and not s.maps[0].clock_unknown
+    changed = s.maps[0].clock_changed
+    s.replace(s.clashes)
+    assert not s.clashes and s.maps[0].clock_changed + s.maps[0].clock_new >= changed and s.maps[0].clock_changed <= 12
+
+
 def test_two_names_already_in_the_tab_become_one(sheet):
     sent(sheet, with_opponents(str))
     kyno = [r for r in sheet.clock if r[9] == "Kyno.DZ"]

@@ -7,7 +7,7 @@
 - **Nas lives já rodadas, nada é baixado:** clique em "Relógio das kills" na pasta do conjunto e depois em "Enviar uma pasta para a oficial". Aqui levou de 2 a 5 minutos por live, só na primeira vez.
 - **Um nome só por adversário em cada partida (pedido seu):** uma letra pode sair errada, mas "DOMan" e "DDMan" nunca ficam juntos na mesma partida. Vale na live nova, nas já rodadas e na "Kill Timings": o programa usa o nome que já está lá.
 - **Na dúvida sobre quem foi, "?":** nas lives em grade, 9 de cada 10 linhas saem com o nome. A live borrada sai quase toda com "?" (Shopify 4/6, Outlast 4/6, Packer 5/6).
-- **Na "Kill Timings",** o "Kyno" da versão passada vira "Kyno.DZ" sozinho. A hora que já está lá só muda se você marcar, e o nome de outro jogador que você escreveu também. Se você escreveu o mesmo jogador de outro jeito, fica o jeito que aparece mais vezes na partida.
+- **Na "Kill Timings",** o "Kyno" da versão passada vira "Kyno.DZ" sozinho. A hora que já está lá só muda se você marcar, e o nome de outro jogador que você escreveu também. Se você corrigir a letra de um adversário numa linha só, o próximo envio dessa partida põe o seu jeito em todas as linhas dele.
 - **Não precisa colar o código no Google de novo,** se você já colou o da 0.17.55.
 - W/L, placar, bans, kills, mortes, 1º duelo e objetivo são os mesmos: refiz 166 leituras de lives, e nenhuma mudou.
 

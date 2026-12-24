@@ -1699,7 +1699,8 @@ jogador que troca de nick sai com o nick daquele dia. Você não aponta nem conf
   com "?" em tudo, ou nos nomes que não leu bem.
 - **Um nome só por jogador em cada partida** (`oponente.one_name`): uma letra pode sair errada, mas "DOMan" e "DDMan" nunca ficam na
   mesma partida. Vale na live nova, na já rodada, nos dois vídeos da mesma partida (grade e tela única) e na aba "Kill Timings",
-  onde fica o jeito que já aparece mais vezes. Os dois são o mesmo jogador se mudam uma letra (duas, num nome comprido), se
+  onde vale o jeito que já está lá, também nos rounds que não estão naquele envio: a letra que você corrigir numa linha passa para a
+  partida toda. Os dois são o mesmo jogador se mudam uma letra (duas, num nome comprido), se
   aparecem trocados nos mesmos lances, ou se a partida ficaria com 6 adversários. O nome de outro jogador nunca é trocado assim.
 - **"TK"** quando foi entre dois jogadores nossos.
 - Na aba "Kill Timings", o nome de outro jogador que você escrever fica: o programa só preenche a célula vazia ou "?" e, quando o
