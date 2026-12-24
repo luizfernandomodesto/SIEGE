@@ -1689,7 +1689,9 @@ jogador que troca de nick sai com o nick daquele dia. Você não aponta nem conf
 - **Na grade** (desde a 0.17.56, `r6rounds/nomegrade.py`) a letra tem poucos pixels, então nenhuma linha é lida sozinha: o programa junta todas as linhas
   do vídeo, descobre quais são os 5 jogadores que mais se repetem do outro lado, lê o nome de cada um na soma das linhas dele, e
   só então diz de quem é cada linha. Cada jogador sai escrito de um jeito só no vídeo inteiro.
-- **Na live de uma tela só** a letra é grande, e o nick lido é conferido contra os 5 adversários que o TAB mostrou naquele mapa.
+- **Na live de uma tela só** a letra é grande, e o nick lido é conferido contra os 5 adversários que o TAB mostrou naquele mapa. A
+  grafia do TAB também é conferida, letra por letra, com o que o kill feed diz e com a imagem (`r6rounds/nomeunica.py`; "DOMan" no TAB
+  era "DDMan.CAG"): se os dois não concordam e a imagem não decide, a letra vira "?".
 - **O lobby e o TAB ajudam na grade** quando o vídeo mostra (`r6rounds/lobbynomes.py` e `r6rounds/tabnomes.py`): o lobby com os 5 nicks confirmados dá a grafia; o TAB aberto em
   alguma tela derruba o nome de quem não estava naquele mapa. Nenhum dos dois é preciso.
 - **Na dúvida, "?"**: linha mal lida, dois nomes disputando, kill que veio só da conta do TAB, morte sem autor no feed, ou o
@@ -1698,12 +1700,12 @@ jogador que troca de nick sai com o nick daquele dia. Você não aponta nem conf
 - **"?" no meio do nome** ("Sha?iko.G2"): o jogador é aquele, e só essa letra não deu para ver.
 - **"TK"** quando foi entre dois jogadores nossos.
 - Na aba "Kill Timings", o nome que você escrever fica: o programa só preenche a célula vazia ou "?" e, quando o dele é outro,
-  pergunta antes.
+  pergunta antes. O round com uma pergunta fica como está, sem os nomes novos, até você responder.
 - **Lives já rodadas** ganham o nome sem rodar o vídeo de novo, pelo botão abaixo ou no envio de uma pasta. Ele sai das fotos do
   kill feed que ficaram no `kills_linhas.npz` da live, e leva de 1 a 2 minutos por live em grade, só na primeira vez (o que foi
   lido fica no `nomes.json`). A live em grade de antes de essas fotos existirem fica com "?".
-- **Medido na 0.17.56:** em 17 lives em grade conferidas linha a linha (contra a mesma partida em tela única, ou a olho), 2.521 nomes
-  certos, 74 "?" e nenhum errado. Nas 54 lives em grade de treino, 90% das kills e das mortes têm nome; nas 18 da prova cega, 89%.
+- **Medido na 0.17.56:** em 31 lives em grade com linhas conferidas uma a uma (contra a mesma partida em tela única, ou a olho), 2.636
+  nomes certos, 74 "?" e nenhum errado. Nas 54 lives em grade de treino, 90% das kills e das mortes têm nome; nas 18 da prova cega, 89%.
   A live borrada fica quase toda com "?", e nela uma letra de um nick ainda pode sair trocada (o jogador é o certo).
 - O nome não muda nada do resto: W/L, placar, kills, mortes, primeiro duelo, objetivo e bans são os mesmos.
 
