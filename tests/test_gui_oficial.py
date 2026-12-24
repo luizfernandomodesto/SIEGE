@@ -15,6 +15,7 @@ from test_oficial_relogio import live, timed
 from r6rounds import gui, gui_oficial, oficial_rede
 from r6rounds.oficial import CLOCK_NOT_YET
 from r6rounds.oficial_envio import Item
+from r6rounds.oficial_relogio import HEADER as CLOCK_TITLES
 
 SHEET = "https://docs.google.com/spreadsheets/d/planilha_de_mentira_0123456789_abcdefghijklm/edit#gid=1"
 OTHER = "https://docs.google.com/spreadsheets/d/outra_planilha_de_mentira_9876543210_zyxwvut/edit"
@@ -113,6 +114,7 @@ def known_team():
 
 HOME = ["DAY", "TEAM", "Tier", "MAP", "ATK", "DEF", "RESULT", "VOD LINK", "OPK & OPD",
         *(f"{side} {group} {n}" for side in ("ATK", "DEF") for group in ("100T BANS", "ENEMY BANS") for n in (1, 2, 3))]
+CLOCK = CLOCK_TITLES.index("Clock")     # (na aba dos horários; a "Post-plant" vem logo depois)
 HIS = ["2027-01-05", "Shopify", 1, "Kafe", "3x3", "4x2", "7x5", link(1, "outrovideo1"), True, *["iq"] * 12]
 
 
@@ -189,7 +191,7 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     said = w.message.cget("text")
     assert "A Homepage tem 1 mapa, e o próximo entra na linha 8" in said and "personagens" not in said
     assert 'A aba "Kill Timings" é criada no primeiro envio que tiver a hora das kills' in said
-    script.clock = [["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", "", who, "Kill", clock, "", ""]
+    script.clock = [["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", "", who, "Kill", "", clock, "", ""]
                     for who, clock in (("Atom", ""), ("GMZ", ""), ("Kason", "2:20"))]
     w.test()
     pump(app)
@@ -352,7 +354,7 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
     assert "55 horário(s) de kill" in app.log_box.get("1.0", "end")
     window.close()
 
-    script.clock[0][9] = "2:55"
+    script.clock[0][CLOCK] = "2:55"
     window = open_send(app, items(tmp_path, live(changes={2: doubt})), key="de novo")
     [group] = window.tree.get_children()
     [line] = window.tree.get_children(group)
@@ -361,7 +363,7 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
     window.mark_all.invoke()
     window.replace_button.invoke()
     pump(app)
-    assert script.clock[0][9] == "2:20" and '1 round acertado na aba "Kill Timings".' in window.head.cget("text")
+    assert script.clock[0][CLOCK] == "2:20" and '1 round acertado na aba "Kill Timings".' in window.head.cget("text")
     assert not window.tree.get_children()
     window.close()
     # a versão nova leu as kills que estavam "?": com a troca, os horários do round vão atrás
@@ -411,7 +413,7 @@ def test_mark_all_does_not_answer_two_opposite_questions(app, monkeypatch, tmp_p
     open_send(app, items(tmp_path, live())).close()
     script.put(14, "GMZ Kills", 0)
     script.put(14, "Spiritz Kills", 1)
-    script.clock[-1][10] = "0:55"
+    script.clock[-1][CLOCK + 1] = "0:55"
     window = open_send(app, items(tmp_path, live()), key="de novo")
     assert [(name, len(lines)) for name, lines in window.groups.values()] == [("Kills", 1), ("Relógio das kills", 2)]
     assert "resolva as kills primeiro" in window.detail.cget("text")
@@ -419,7 +421,7 @@ def test_mark_all_does_not_answer_two_opposite_questions(app, monkeypatch, tmp_p
     assert sorted(key[1:3] for key in window.marked) == [(1, "Kills"), (12, "Relógio das kills")]
     window.replace_button.invoke()
     pump(app)
-    assert not window.items and script.get(14, "GMZ Kills") == 1 and script.clock[0][7:10] == ["GMZ", "Kill", "2:20"]
+    assert not window.items and script.get(14, "GMZ Kills") == 1 and [script.clock[0][i] for i in (7, 8, CLOCK)] == ["GMZ", "Kill", "2:20"]
     assert "primeiro" not in window.detail.cget("text")
 
 
