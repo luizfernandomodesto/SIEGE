@@ -1,5 +1,11 @@
 ## Novidades nesta versão
 
+- **Bans: quando os ícones mostram os mesmos 2 operadores da tela de revelação em ordem trocada, vale a ordem da revelação.** Acontece quando a sala é refeita sem o lobby aparecer no vídeo (Five Fears 26/8, Kafe, nosso ATK: agora sai GRIM, SNA, ACE). O relatório avisa quando isso acontece.
+- Nas lives conferidas, só essas 2 vagas mudam, e passam a bater com a planilha. W/L, placar, kills, 1º duelo, objetivo, bomb e personagens não mudam.
+- O código que está no Google é o mesmo da 0.17.53: não precisa colar de novo.
+
+### Versão 0.17.53
+
 - **Relógio das kills:** cada kill nossa e cada morte nossa agora sai com o que o relógio do round marcava ("Spiritz kill 2:20", "Spiritz morreu 1:30"; depois do plant, "plant +0:12"), no resultado.txt, no relatório e numa segunda aba da planilha; a primeira aba não muda.
 - **Nas lives já rodadas, o botão novo "Relógio das kills"**, embaixo de "Abrir planilha geral": escolha a pasta do conjunto, e ele faz a `relogio_das_kills.xlsx` sem baixar nada, lendo o relógio na caixa-preta de cada live (as rodadas desde a 0.17.49). As kills são as que já estão na planilha; sem a caixa-preta, a hora sai "?".
 - **O "Enviar para a oficial" preenche também a aba "Kill Timings"**, uma linha por kill, morte e plant, na ordem da "Dados das Taticas". Nas lives já rodadas, clique primeiro em "Relógio das kills" para a pasta do conjunto e depois em "Enviar uma pasta para a oficial".
