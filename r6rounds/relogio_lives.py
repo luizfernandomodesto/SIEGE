@@ -395,7 +395,7 @@ def named(rows: list, folder: Path, data: dict | None = None, tell=None) -> list
             out += [(row, rounds.get((row.round, row.result), ())) for row in group]
         joined = [_with_names(row.moments, new, spelled) for row, new in out]
         pairs = Counter(pair for (row, new), moments in zip(out, joined) for pair in _same_plays(moments, new))
-        there = Counter(m.opponent for moments in joined for m in moments if m.kind in NAMED)
+        there = Counter(spelled.get(m.opponent, m.opponent) for row, _ in out for m in row.moments if m.kind in NAMED)
         names = oponente.one_name(there, now, pairs)
         return [row._replace(moments=tuple(m._replace(opponent=names.get(m.opponent, m.opponent)) if m.kind in NAMED else m
                                            for m in moments)) for (row, _), moments in zip(out, joined)]

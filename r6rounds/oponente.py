@@ -40,7 +40,7 @@ TAB_AFTER_S = 45.0         # o TAB aberto até tanto tempo depois do último rou
 TEAM = 5
 SUB_SHARE = 1 / 3          # um 6º nick visto ao menos isto do 5º: não se sabe qual é o quinto
 NAME_MAX = 40
-SAME_SHARE, SAME_PLAYS = .8, 3   # dois jeitos de escrever são o mesmo jogador: em tantos dos lances dele, e em quantos se mudam muito
+SAME_SHARE, SAME_PLAYS = .8, 2   # dois jeitos de escrever são o mesmo jogador: em tantos dos lances dele, e em quantos se mudam muito
 _TAG = re.compile(r"\s*\.\s*[A-Za-z0-9?]{1,6}$")
 _OURS = tuple(feedocr._key(feedocr.canon(n)) for n in NAMES)
 
@@ -103,7 +103,7 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
         same = [n for n in forms if same_nick(name, n)]
         if len(same) > 1:
             continue
-        found = same[0] if same else _respelled(name, forms, pairs)
+        found = same[0] if same else _respelled(name, there, list(forms), pairs)
         if found is None:
             alone.append(name)
         forms.setdefault(found or name, []).append(name)
@@ -146,8 +146,8 @@ def _half_alike(a: str, b: str) -> bool:
     return 2 * far <= size
 
 
-def _respelled(name: str, forms: dict[str, list[str]], pairs: Counter) -> str | None:
-    """O jogador (``forms``: {ele: os jeitos de lá já achados}) que ``name`` é, escrito com outras letras; None se não dá para dizer.
+def _respelled(name: str, there, players: list[str], pairs: Counter) -> str | None:
+    """Qual dos ``players`` é ``name``, escrito com outras letras (``there``: tudo o que está escrito lá); None se não dá para dizer.
     Uma letra de diferença (duas, num nome comprido) chega, se vários lances não dizem que é outro; mais que isso, só com vários lances
     em que os dois são o mesmo, e nenhum em que o de lá já é aquele jogador ("Eddy" e "Ewzy" são dois)."""
     mine = key(shown(name))
@@ -155,14 +155,14 @@ def _respelled(name: str, forms: dict[str, list[str]], pairs: Counter) -> str | 
     def like(other: str) -> bool:                         # ("JJ" e "NJ" também têm uma letra de diferença)
         return min(len(mine), len(key(shown(other)))) > feedocr.NICK_LETTERS and _near(mine, key(shown(other)))
 
-    votes = Counter({n: pairs[name, n] for n in forms if pairs[name, n]})
-    near = sorted((n for n in forms if like(n)), key=lambda n: -votes[n])
+    votes = Counter({n: pairs[name, n] for n in players if pairs[name, n]})
+    near = sorted((n for n in players if like(n)), key=lambda n: -votes[n])
     if near and (len(near) == 1 or votes[near[0]] > votes[near[1]]):
         others = votes.total() - votes[near[0]]
-        return near[0] if others <= votes[near[0]] or others < SAME_PLAYS else None
+        return near[0] if others <= max(1, votes[near[0]]) else None
     best = max(votes, key=votes.get, default=None)
     far = best is not None and votes[best] >= max(SAME_PLAYS, SAME_SHARE * votes.total()) and _half_alike(name, best)
-    return best if far and not any(same_nick(x, best) for x in forms[best]) else None
+    return best if far and not any(same_nick(x, best) for x in there) else None
 
 
 def _ours(k: str) -> bool:

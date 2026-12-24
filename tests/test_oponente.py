@@ -244,6 +244,8 @@ def test_two_players_with_names_alike_are_never_one():
     assert OP.one_name(there, five[1:], Counter({("JJ.5F", "NJ.5F"): 1}))["JJ.5F"] == "JJ.5F"
     # ele escreveu "Ewzy" onde o programa diz "Eddy": são dois, porque o "Eddy" também está lá
     assert OP.one_name(there, five[:4], Counter({("Ewzy.C9", "Eddy.C9"): 3}))["Ewzy.C9"] == "Ewzy.C9"
+    # ... mesmo que ele tenha escrito mais vezes que o outro
+    assert OP.one_name(Counter({"JJ": 4, "NJ.5F": 2}), five[1:], Counter({("JJ", "NJ.5F"): 4, ("NJ.5F", "NJ.5F"): 2}))["JJ"] == "JJ"
     # nome curto parecido com outro não é ele, se os dois cabem no time
     assert OP.one_name(Counter({"RED": 1}), FIVE[1:], Counter({("RED", "REC.SCARZ"): 1})) == {"RED": "RED"}
 

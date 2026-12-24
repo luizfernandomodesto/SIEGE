@@ -650,6 +650,26 @@ def test_what_he_wrote_as_opponent_stays(tmp_path, monkeypatch):
     assert [m.opponent for m in relogio_lives._with_names(old, new[1:], spelled)][0] == "DDMan.CAG"
 
 
+def test_an_old_folder_gets_one_name_per_opponent(tmp_path, monkeypatch):
+    """"Não quero que tenha DOMan e DDMan na mesma partida" (24/12): na live inteira, com o que falta, o que a conta de agora não acha e o
+    que ele escreveu."""
+    from r6rounds.momentos import Moment
+
+    def out(was, now, spelled=()):
+        """O que sai de cada kill: ``was`` = o que está na planilha; ``now`` = o que o programa lê hoje (None: a kill não casa)."""
+        rows = [report.SheetRow(i + 1, "Villa", "W", "CAG", None, moments=(Moment("Kason", "kill", "1:17", None, f"l{i}", n),))
+                for i, n in enumerate(was)]
+        found = [[(i + 1, "W", [("Kason", "kill", f"l{i}" if n else "outra", n or "?")]) for i, n in enumerate(now)]]
+        monkeypatch.setattr(relogio_lives, "_names", lambda *a: (found, dict(spelled)))
+        return [m.opponent for row in relogio_lives.named(rows, tmp_path) for m in row.moments]
+
+    assert out(["DOMan", "DOMan", "?", "DOMan"], ["DDMan.CAG"] * 3 + [None], {"DOMan": "DDMan.CAG"}) == ["DDMan.CAG"] * 4
+    assert out(["OMan", "OMan", "?", ""], ["DDMan.CAG"] * 4) == ["OMan.CAG"] * 4
+    assert out(["DDMan.CAG", "DOMan", "?"], ["DDMan.CAG"] * 3) == ["DOMan.CAG"] * 3                 # (ele corrigiu uma)
+    assert out(["JJ.5F"] * 4 + ["NJ.5F", "?"], ["NJ.5F"] * 6) == ["JJ.5F"] * 4 + ["NJ.5F"] * 2     # (são dois)
+    assert out(["Eddy.C9", "Ewzy.C9", "?", "TK"], ["Eddy.C9", "Ewzy.C9", "Eddy.C9", "Eddy.C9"]) == ["Eddy.C9", "Ewzy.C9", "Eddy.C9", "TK"]
+
+
 def test_an_error_in_the_names_leaves_the_clocks(tmp_path, monkeypatch):
     put(tmp_path, GRID)
     _feed(monkeypatch)
