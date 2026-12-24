@@ -100,7 +100,7 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
     forms: dict[str, list[str]] = {n: [] for n in players}
     alone = []                                            # os de lá que o programa não tem
     for name in sorted((n for n in there if known(n)), key=lambda n: (-there[n], n)):
-        same = [n for n in forms if same_nick(name, n)]
+        same = [n for n in forms if any(same_nick(name, x) for x in (n, *forms[n]))]
         if len(same) > 1:
             continue
         found = same[0] if same else _respelled(name, there, list(forms), pairs)
@@ -109,11 +109,13 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
         forms.setdefault(found or name, []).append(name)
     while len(forms) > TEAM:                              # (o time só tem 5: dois destes são o mesmo)
         free = [n for n in players if n in forms and not forms[n]]
-        far = sorted((_distance(a, b)[0], a, b) for a in alone for b in free
+        far = sorted(((not pairs[a, b], _apart(a, b)), a, b) for a in alone for b in free
                      if _half_alike(a, b) and not any(pairs[a, n] for n in players if n != b))
-        if not far or len(far) > 1 and far[0][0] == far[1][0]:
+        # (na dúvida, nada: um deles também parece com um terceiro, ou há mais pares iguais do que nomes sobrando)
+        sure = [x for x in far if not any(y != x and y[0] <= x[0] and (y[1] == x[1] or y[2] == x[2]) for y in far)]
+        if not sure or sum(x[0] == sure[0][0] for x in sure) > len(forms) - TEAM:
             break
-        _, name, found = far[0]
+        _, name, found = sure[0]
         forms[found] = forms.pop(name)
         alone.remove(name)
     out = {}
@@ -135,15 +137,15 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
     return out
 
 
-def _distance(a: str, b: str) -> tuple[int, int]:
-    """Quantas letras mudam entre dois nicks, sem a sigla, e o tamanho do maior."""
+def _apart(a: str, b: str) -> float:
+    """Quantas letras mudam entre dois nicks, sem a sigla, em proporção ao tamanho do maior ("Revps" e "ueaps" se parecem mais que "Ewzy"
+    e "Eddy")."""
     x, y = key(shown(a)), key(shown(b))
-    return feedocr._lev(x, y), max(len(x), len(y))
+    return feedocr._lev(x, y) / max(len(x), len(y), 1)
 
 
 def _half_alike(a: str, b: str) -> bool:
-    far, size = _distance(a, b)
-    return 2 * far <= size
+    return _apart(a, b) <= .5
 
 
 def _respelled(name: str, there, players: list[str], pairs: Counter) -> str | None:

@@ -993,6 +993,23 @@ def test_a_question_keeps_the_reserved_lines_and_the_clip(sheet):
     assert not s.clashes and s.maps[0].clock_changed + s.maps[0].clock_new >= changed and s.maps[0].clock_changed <= 12
 
 
+def test_a_missing_time_does_not_take_the_one_of_another_opponent(sheet):
+    """Ele acertou a hora da kill do njr; a do Fultz, que o programa não sabe, não recebe a hora antiga dela."""
+    def unknown(m):
+        first = [r for r in m.rounds if r.round == 1][0]
+        kills = [x for x in first.moments if (x.who, x.kind) == ("Atom", "kill")]
+        gone = tuple(x._replace(clock="?", link="") if x is kills[-1] else x for x in first.moments)
+        return replace(m, rounds=tuple(replace(r, moments=gone) if r is first else r for r in m.rounds))
+
+    sent(sheet, unknown(with_opponents(str)))
+    lines = [r for r in sheet.clock if r[3] == 1 and r[7:9] == ["Atom", "Kill"]]
+    one, other = next(r for r in lines if r[10] != "?"), next(r for r in lines if r[10] == "?")
+    was, one[10] = one[10], "1:10"
+    s = sent(sheet, unknown(with_opponents(str)))
+    now = {r[9]: r[10] for r in sheet.clock if r[3] == 1 and r[7:9] == ["Atom", "Kill"]}
+    assert now == {one[9]: "1:10", other[9]: "?"} and [x.round for _, x in s.clashes] == [1] and was in s.clashes[0][1].program
+
+
 def test_two_names_already_in_the_tab_become_one(sheet):
     sent(sheet, with_opponents(str))
     kyno = [r for r in sheet.clock if r[9] == "Kyno.DZ"]

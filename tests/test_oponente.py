@@ -246,6 +246,16 @@ def test_two_players_with_names_alike_are_never_one():
     assert OP.one_name(there, five[:4], Counter({("Ewzy.C9", "Eddy.C9"): 3}))["Ewzy.C9"] == "Ewzy.C9"
     # ... mesmo que ele tenha escrito mais vezes que o outro
     assert OP.one_name(Counter({"JJ": 4, "NJ.5F": 2}), five[1:], Counter({("JJ", "NJ.5F"): 4, ("NJ.5F", "NJ.5F"): 2}))["JJ"] == "JJ"
+    # duas metades da partida lidas em vídeos diferentes: somam mais de 5, e os pares mais parecidos viram um
+    got = OP.one_name(Counter({"njr.DZ": 4, "J90.DZ": 5, "Fultz.DZ": 3, "Nuers.DZ": 2}),
+                      ["nqr.DZ", "J80.DZ", "Fuiiz.DZ", "Naars.DZ", "Kyno.DZ"], Counter())
+    assert {got.get(n, n) for n in ("nqr.DZ", "J80.DZ", "Fuiiz.DZ", "Naars.DZ")} == {"njr.DZ", "J90.DZ", "Fultz.DZ", "Nuers.DZ"}
+    # ... só os que sobram: o "Ewzy" de um vídeo e o "Eddy" do outro continuam dois
+    got = OP.one_name(Counter({"Ewzy.C9": 3, "Revps.C9": 2, "Spoit.C9": 2, "Rina.C9": 1}), ["Eddy.C9", "ueaps.C9", "Spoit.C9", "Rina.C9"], Counter())
+    assert got["ueaps.C9"] == "Revps.C9" and got["Ewzy.C9"] == "Ewzy.C9" and got.get("Eddy.C9", "Eddy.C9") == "Eddy.C9"
+    # ... e com dois pares iguais para um lugar só, nenhum
+    got = OP.one_name(Counter({"Ewzy.C9": 3, "Kyno.C9": 2, "Spoit.C9": 2, "Rina.C9": 1}), ["Eddy.C9", "Kyta.C9", "Spoit.C9", "Rina.C9"], Counter())
+    assert all(got.get(n, n) == n for n in ("Eddy.C9", "Ewzy.C9", "Kyno.C9", "Kyta.C9"))
     # nome curto parecido com outro não é ele, se os dois cabem no time
     assert OP.one_name(Counter({"RED": 1}), FIVE[1:], Counter({("RED", "REC.SCARZ"): 1})) == {"RED": "RED"}
 

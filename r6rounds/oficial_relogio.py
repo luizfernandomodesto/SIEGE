@@ -415,10 +415,15 @@ def _loose(link: str, moment: str, starts) -> bool:
 
 
 # Que linha é qual, entre as do mesmo jogador e do mesmo evento: a da mesma hora; a sem hora que agora se sabe; a hora que ele
-# pôs onde o programa não sabe; as duas sem; e, por fim, a que tem outra hora
+# pôs onde o programa não sabe (nas duas, só se o adversário não é outro); as duas sem; e, por fim, a que tem outra hora
 _RULES = (lambda a, b: a.time is not None and a.time == b.time, _near,
-          lambda a, b: a.time is None and b.time is not None, lambda a, b: a.time is not None and b.time is None,
+          lambda a, b: a.time is None and b.time is not None and not _other_enemy(a, b),
+          lambda a, b: a.time is not None and b.time is None and not _other_enemy(a, b),
           lambda a, b: a.time is None, lambda a, b: True)
+
+
+def _other_enemy(a: Row, b: Row) -> bool:
+    return not (_unknown(a.opponent) or _unknown(b.opponent) or _same_enemy(a.opponent, b.opponent))
 
 
 def _pairs(there: list[Row], now: list[Row]) -> tuple[dict[int, int], list[int]]:
