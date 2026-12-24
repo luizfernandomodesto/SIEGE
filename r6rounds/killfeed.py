@@ -3865,6 +3865,9 @@ class RoundKills:
     # grade: a morte de cada um dos nossos nos ícones (também a que o feed deu), só a que é dele mesmo (``_whose_deaths``):
     # jogador -> {tela: a hora em que o ícone apagou nela} (``momentos``)
     icon_times: dict = field(default_factory=dict)
+    # grade: de quem é cada tela, e as mortes nossas nos ícones [(hora, {tela: lugar que apagou}, os nomes das mortes do feed perto
+    # dela)]: é o que diz de quem é cada ícone da barra (``personagens.by_owner``); None sem os ícones
+    bar: tuple | None = None
     # as kills lidas a mais que as 5 possíveis no round, que saíram no fim (``cap_kills``): (jogador, hora ou None)
     over: list = field(default_factory=list)
     # as kills são as do round refeito no jogo recriado (``_from_redone``): a hora do banner dele; None = do próprio round
@@ -6370,6 +6373,9 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             # Objetivo: ele continua o de antes)
             icon_order = _icon_rules(windows, icons, tile_owners or whose,
                                      maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows])
+            for ev, *_ in windows:
+                ours = icon_order[id(ev)][2] if id(ev) in icon_order else []
+                ev.kills.bar = dict(tile_owners or whose), [(d.t, dict(d.slots), sorted(near)) for d, near in ours]
         if not single:
             bars = {id(p.ev): _bar_order(*icon_order[id(p.ev)],
                                          segments_now(presence, p.rec["t"] - LOOK_S, p.rec["t"] + LOOK_S), tile_owners)

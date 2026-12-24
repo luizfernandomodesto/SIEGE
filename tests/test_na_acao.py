@@ -506,3 +506,19 @@ def test_no_cards_are_looked_for_during_the_action(monkeypatch):
 def test_sens_is_not_sentry():
     picks = {**ATTACK, "Atom": P.SENS}
     assert _decide([_place(0, 20, "HSAKG")], [_row(0, 90, "HSAKG", picks)]) == [picks]
+
+
+ICONS = Path(__file__).parent / "data" / "barra_icones.npz"
+
+
+@pytest.mark.parametrize("op", ["KAL", "IQ", "MAV", "NOK", "ZER", "VIG", "DOC", "ROO"])
+def test_the_operators_never_seen_in_training(op):
+    """Recortes da barra (lives de treino, conferidos a olho) dos personagens que nenhuma live usada nos moldes tinha: só o ícone
+    oficial os reconhece, e ele tem de se parecer com o da barra. Com o ícone puro, a Kali (KAL) saía Twitch ou Montagne, o
+    Vigil (VIG) saía Jäger, e o Doc e o Rook, Aruni."""
+    with np.load(ICONS) as z:
+        side = {code: side for side, code, _ in z["meta"]}[op]
+        strip = cv2.imdecode(z[op], cv2.IMREAD_COLOR)
+    crops = np.split(strip, len(strip) // (A.ICON[1] + 2 * A.SHIFT[1]))
+    first, second, *_ = A._top_ops(side, np.stack([A.notes(crop)[side] for crop in crops]))
+    assert len(crops) == 4 and first[0] == op and first[1] >= 60 and first[1] - second[1] >= 3
