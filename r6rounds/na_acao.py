@@ -187,7 +187,7 @@ class ActionWatcher:
             if len(now["notes"]) >= READS:
                 return
             now["t1"] = float(t)
-            now["notes"].append(icons or _icons(top, geo))
+            now["notes"].append(icons or read_icons(top, geo))
             if len(now["notes"]) >= MIN_READS:
                 self._good[index] = geo
             self.reads += 1
@@ -209,16 +209,20 @@ class ActionWatcher:
         read = [(got, g) for g in tries for got in [minute(top, g)] if got]
         if len(read) < 2:
             return (*read[0], None) if read else ("", geo, None)
-        both = [(got, g, _icons(top, g)) for got, g in read]
+        both = [(got, g, read_icons(top, g)) for got, g in read]
         return max(both, key=lambda one: sum(max(float(by[side].max()) for side in SIDES) for by in one[2]))
 
     def to_list(self) -> list[list]:
-        return [[w["tile"], round(w["t0"], 2), round(w["t1"], 2), len(w["notes"]), w["minute"],
-                 {side: [_top_ops(side, np.stack([frame[k][side] for frame in w["notes"]])) for k in range(5)] for side in SIDES}]
-                for w in self.windows if w["notes"]]
+        return [window_row(w["tile"], w["t0"], w["t1"], w["minute"], w["notes"]) for w in self.windows if w["notes"]]
 
 
-def _icons(top: np.ndarray, geo) -> list[dict[str, np.ndarray]]:
+def window_row(tile: int, t0: float, t1: float, minute0: int, frames: list) -> list:
+    """Uma linha de ``ActionWatcher.to_list``; ``frames``: ``read_icons`` de cada quadro."""
+    return [tile, round(t0, 2), round(t1, 2), len(frames), minute0,
+            {side: [_top_ops(side, np.stack([frame[k][side] for frame in frames])) for k in range(5)] for side in SIDES}]
+
+
+def read_icons(top: np.ndarray, geo) -> list[dict[str, np.ndarray]]:
     """``notes`` de cada um dos nossos cinco ícones."""
     return [notes(icon_crop(top, box)) for box in boxes(geo)]
 
