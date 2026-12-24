@@ -984,17 +984,17 @@ def live_names(data: dict, arrays: dict | None, candidates=(), names=()) -> dict
     t0 = time.time()
     try:
         crops = G.load(data, arrays) if arrays else []
-        names, used = read_names(crops) if crops else ([], {"order": {}})
+        read, used = read_names(crops) if crops else ([], {"order": {}})
         out = {"formato": 1, "jogadores": [{"nick": n.name, "letras": n.text, "melhor": n.raw, "folga": n.gap,
                                             "semelhanca": n.like, "aberturas": n.openings, "jogador": n.player,
-                                            "rivais": [[t, g] for t, g in n.rivals]} for n in names],
+                                            "rivais": [[t, g] for t, g in n.rivals]} for n in read],
                "ordem": {str(i): list(o) for i, o in sorted(used["order"].items())}}
-        if names and candidates:
+        if read and candidates:
             near = compare(used, list(candidates))
             for p in out["jogadores"]:
                 p["candidatos"] = [[t, g] for t, g in near.get(p["jogador"], ())][:max(RIVALS, len(candidates))]
-        if crops and names:
-            out["provas"] = confirm(used, list(names)) if used.get("players") else {}
+        if read and names:
+            out["provas"] = confirm(used, list(names))
     except Exception as exc:        # noqa: BLE001 (é só o nome do adversário: o resto da live vale)
         out = {"formato": 1, "jogadores": [], "ordem": {}, "erro": f"{type(exc).__name__}: {exc}"}
     out["tempo"] = round(time.time() - t0, 1)

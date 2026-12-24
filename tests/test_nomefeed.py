@@ -161,6 +161,31 @@ def test_the_tab_without_the_player_takes_his_name_off_that_map(read, monkeypatc
     assert "J90.DZ" in {n for *_, n in again(read, monkeypatch, None, {"x": 1}, change=grid)["lances"]}
 
 
+def test_a_real_tab_of_the_same_team_confirms_the_five_names(read, monkeypatch):
+    """O TAB de verdade (``tab_grade_dz_12_10_kafe.npz``, outro mapa da mesma live) junto com o kill feed de verdade: os 5 nomes ganham
+    a segunda prova, ele decide a letra que o kill feed não separou, e o nome que não está nele não sai."""
+    with np.load(DATA / "tab_grade_dz_12_10_kafe.npz") as z:
+        tabs, grid = {k: z[k] for k in readings.TAB_GRID_FIELDS}, json.loads(str(z["leituras"]))
+    for row in grid["aberturas"]:
+        row[0], row[1] = 300.0, 302.0                                     # (dentro do mapa do teste)
+    kept = {}
+
+    def with_tab(feed, kills):
+        kept["kills"] = kills
+        kills["tab_grade"] = grid
+
+    monkeypatch.setattr(nomegrade, "unsure", lambda n, spelled: [Doubt(1, 1, ["w"])] if n == "Kyno.DZ" else [])
+    got = again(read, monkeypatch, None, tabs, change=with_tab)
+    seen = kept["kills"][tabnomes.KEY]
+    assert "erro" not in seen and {n: p["prova"] for n, p in seen["provas"].items()} == dict.fromkeys(THEIRS, True)
+    assert len({p["jogador"] for p in seen["provas"].values()}) == 5
+    assert got["lances"] == read.got["lances"]                            # ("Kyno.DZ" inteiro: o TAB decidiu a letra)
+    assert json.loads(json.dumps(seen)) == seen
+
+    out = nomefeed._absent({**seen, "provas": {"Spoit.SR": {"prova": False}}}, grid, live()[0][0], "Spoit.SR")
+    assert out and not nomefeed._absent(seen, grid, live()[0][0], "Kyno.DZ")
+
+
 def test_crops_of_another_reading_give_no_name():
     maps, kills, crops, _ = live()
     got = nomefeed.read(maps, kills, {**crops, "tela": crops["tela"] + 7})
