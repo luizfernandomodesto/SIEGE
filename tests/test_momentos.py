@@ -476,6 +476,24 @@ def test_the_line_found_again_above_the_new_one():
         "GMZ kill 0:12", "Atom morreu 0:10"]
 
 
+def test_the_line_lost_when_another_pushed_it_up():
+    """5F 21/8 Bank round 3 (conferido nos recortes): a kill do Atom entra, o rastreio a perde quando a do Spiritz a empurra para a
+    2ª fileira e só ali o nome dele é lido: saía na hora da do Spiritz, 1,5 s depois."""
+    tracks = {"a do Atom": (1100.0, 2, [0]), "a do Atom, em cima": (1101.5, 8, [1]), "a do Spiritz": (1101.5, 11, [0])}
+    events = [("kill", "Atom", "a do Atom, em cima", 0.0), ("kill", "Spiritz", "a do Spiritz", 0.0)]
+    assert _single(events, tracks) == ["Atom kill 1:20", "Spiritz kill 1:18"]
+    # a de cima dura a vida inteira daí em diante: é outra, que entrou junto
+    tracks["a do Atom, em cima"] = (1101.5, 11, [1])
+    assert _single(events, tracks) == ["Atom kill 1:18", "Spiritz kill 1:18"]
+
+
+def test_two_kills_in_a_row_with_the_first_one_lost_when_the_second_came():
+    """CAG 4/11 Bank round 3: duas kills do Atom, a 1ª lida embaixo e achada de novo em cima quando a 2ª entrou. A de cima não é a
+    2ª kill, e a 2ª não ganha a hora da 1ª."""
+    two = _event("kill", "Atom", {0: [(1100.0, 0, 2), (1101.5, 1, 8), (1101.5, 0, 11)]}, count=2)
+    assert _decided(_rk([two]), SPANS[:1]) == ["Atom kill 1:20", "Atom kill 1:18"]
+
+
 def test_the_name_read_only_in_the_second_half_of_a_long_line():
     """CAG 4/12 Villa round 5: "Nina has found the bombs" e, no lugar dela, a kill do Kason, numa trilha só de 17 quadros: a hora
     é a de quando a mensagem subiu, e não a da mensagem."""

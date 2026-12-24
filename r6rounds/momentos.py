@@ -212,9 +212,11 @@ class _Clocks:
         found = self.tracks.get(tile, [])
         return found[bisect_left(found, lo, key=lambda x: x.birth):bisect_right(found, hi, key=lambda x: x.birth)]
 
-    def entered(self, tile: int, t: float, row: int, seen: int = 0, read: float | None = None) -> tuple[float, bool]:
+    def entered(self, tile: int, t: float, row: int, seen: int = 0, read: float | None = None,
+                known: frozenset = frozenset()) -> tuple[float, bool]:
         """(a hora em que entrou no feed a linha achada em ``t`` na fileira ``row`` (0 = a de baixo) e vista ``seen`` vezes, se
-        essa hora é certa). ``read``: na live de uma tela só, quando o nome foi lido nela pela 1ª vez.
+        essa hora é certa). ``read``: na live de uma tela só, quando o nome foi lido nela pela 1ª vez. ``known``: quando nasceram
+        as linhas desta tela em que o nome já foi lido.
 
         A hora é a de ``t`` se a linha durou a vida inteira; ou se entrou embaixo (mais acima, só com as fileiras de baixo
         entrando junto: duas kills no mesmo quadro) numa tela que já mostrava o feed. Menos quando ela já estava lá, seguida
@@ -239,6 +241,10 @@ class _Clocks:
             at = self._pushed_at(tile, host, mine, t - DOUBLE_GAP_S)
             if at is not None or host.seen > WHOLE_LIFE[1]:            # (duas linhas numa trilha só: não se sabe quando a 2ª entrou)
                 return (t, False) if at is None else (at, True)
+            if row and host.row == host.last_row == 0 and host.birth not in known and LIFE_S[0] <= mine.last - host.birth <= LIFE_S[1]:
+                # a própria linha, que entrou embaixo: o rastreio a perdeu quando outra a empurrou para cima, e a achou de novo
+                # na fileira de cima (5F 21/8 Bank round 3: a kill do Atom saía 1,5 s depois, e atrás da do Spiritz)
+                return host.birth, True
         rows = {x.row for x in self.near(tile, t - DOUBLE_GAP_S, t + DOUBLE_GAP_S)}
         return t, (all(p in rows for p in range(row))
                    and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ())))
@@ -336,9 +342,9 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
         tiles.setdefault(tile, [(t, -minus, 0, None)])
     out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
     for tile, found in tiles.items():
-        got = []
+        got, known = [], frozenset(x[0] for x in found)
         for line in sorted(found, key=lambda x: (x[0], -x[1])):
-            t, ok = clocks.entered(tile, *line)
+            t, ok = clocks.entered(tile, *line, known)
             if over is not None:
                 end = clocks.glimpse(tile, line[0], line[2])
                 ok = ok and t <= over + HIDDEN_S and (end is None or end >= over - ENDING_S)
