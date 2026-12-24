@@ -28,6 +28,22 @@ def _version(cmd: list[str]) -> str:
     return (out.stdout.strip() or out.stderr.strip()).splitlines()[0]
 
 
+def enemy_names() -> str:
+    """Os desenhos com que o nome do adversário e os personagens são lidos têm que vir no pacote: sem um deles a análise segue, e tudo
+    sairia "?" sem aviso nenhum."""
+    from . import feedgrafia, feedletras, lobbynomes, na_acao, tabgrade, tabnomes
+    from . import nomefeed  # noqa: F401 - só para saber que ele, e tudo que ele importa, abre
+
+    chars = feedletras.letters()["gl"]
+    assert set(chars) == set(feedletras.ALPHABET), f"letras do kill feed: {len(chars)}"
+    assert feedgrafia.english("the") > feedgrafia.english("xqz"), "letras seguidas do inglês"
+    in_tab, lobby = len(tabnomes.Letters.load().chars), len(lobbynomes._molds())
+    assert in_tab == len(feedletras.ALPHABET) and lobby and tabgrade.template()[0].size, (in_tab, lobby)
+    icons = {side: len(set(na_acao.molds()[1][side][0])) for side in na_acao.SIDES}
+    assert min(icons.values()) >= 39, icons
+    return f"{len(chars)} letras do feed e {in_tab} do TAB; personagens: {icons['atk']} de ataque e {icons['def']} de defesa"
+
+
 def run(report_path: str | None = None, *, gui: bool = True) -> int:
     lines = [f"R6 Rounds {__version__} (empacotado: {FROZEN})"]
     ok = True
@@ -183,6 +199,7 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
     check("bans", bans)
     check("kill feed", kill_feed)
     check("kill feed de uma tela só (OCR)", full_screen_feed)
+    check("nome do adversário e personagens", enemy_names)
     check("caixa-preta do vídeo", black_box)
     check("script da planilha oficial", sheet_script)
     check("vídeo de ponta a ponta", end_to_end)

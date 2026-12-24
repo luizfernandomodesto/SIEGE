@@ -1,14 +1,31 @@
 ## Novidades nesta versão
 
-- **O nome do adversário agora sai do kill feed também na grade, em cada kill e em cada morte, com a sigla:** "Spiritz matou Kyno.DZ 2:20" e "Spiritz morreu para Kyno.DZ 1:30", no resultado.txt, no relatório, na coluna "Opponent" do "Relógio das kills" e na da "Kill Timings".
-- **Você não aponta nem confirma nada, e não há lista de nomes no programa:** cada vídeo descobre os 5 nomes dele. Quem troca de nick sai com o nick daquele dia.
-- **Na dúvida, "?".** Com "?" no meio ("Sha?iko.G2"), o jogador é aquele e só essa letra não deu para ver. A live em que ele não separa bem os 5 fica com "?".
-- **Lives já rodadas ganham o nome sem baixar nada**, no botão "Relógio das kills" ou em "Enviar uma pasta para a oficial": 1 a 2 minutos por live em grade, só na primeira vez.
-- Na "Kill Timings", o "Kyno" da versão passada vira "Kyno.DZ" sozinho. O que você escreveu não muda sem perguntar.
-- **Personagens nas lives já rodadas** (desde a 0.17.49, com várias telas): saem no botão "Relógio das kills" e vão no envio. O Kali saía Twitch no ataque: consertado.
-- **Cada kill e cada morte do resultado.txt tem o link do vídeo naquela hora**, e o link da aba "Relógio das kills" abre com um clique.
-- **Hora de algumas kills consertada**, 1 a 4 segundos: kill que empurra a de cima no feed, dronagem depois de round curto, round 1 e fim de round.
-- Não precisa colar o código no Google de novo, se já colou o da 0.17.55. W/L, placar, kills, mortes, 1º duelo, objetivo e bans são os mesmos.
+- **O nome do adversário em cada kill e em cada morte, com a sigla, agora também na grade:** "Spiritz matou Kyno.DZ 2:20", "Spiritz morreu para Kyno.DZ 1:30". Sai do kill feed do próprio vídeo. Você não aponta nada e não há lista de nomes: quem troca de nick sai com o nick daquele dia.
+- **O relógio do round em cada uma:** 99,5% das kills, mortes e plants de 16 lives saem com a hora. 11 horas que saíam erradas nelas foram consertadas.
+- **O link direto no duelo:** cada linha do resultado.txt e do relatório abre o vídeo 5 segundos antes de a kill entrar no feed, e o da aba "Relógio das kills" abre com um clique. Conferi 322 no próprio vídeo, e todos abrem no duelo certo.
+- **Os personagens do nosso time (Atom OP a Kas OP), agora também nas lives já rodadas** com várias telas, desde a 0.17.49. Conferidos a olho em 28 lives: 4.842 certos, 0 errados, 83 "?". A Kali saía Twitch no ataque: consertado.
+- **Nas lives já rodadas, nada é baixado:** clique em "Relógio das kills" na pasta do conjunto e depois em "Enviar uma pasta para a oficial". Aqui levou de 2 a 5 minutos por live, só na primeira vez.
+- **Na dúvida, "?":** nas lives em grade, 9 de cada 10 linhas saem com o nome. "Sha?iko.G2" é aquele jogador, com uma letra que não deu para ver. A live borrada sai quase toda com "?" (Shopify 4/6, Outlast 4/6, Packer 5/6).
+- **Na "Kill Timings",** o "Kyno" da versão passada vira "Kyno.DZ" sozinho. O nome que você escreveu e a hora que já está lá só mudam se você marcar.
+- **Não precisa colar o código no Google de novo,** se você já colou o da 0.17.55.
+- W/L, placar, bans, kills, mortes, 1º duelo e objetivo são os mesmos: refiz 166 leituras de lives, e nenhuma mudou.
+
+#### O que foi medido na 0.17.56
+
+- **Nome certo ou errado:** 2.595 linhas conferidas em 17 lives em grade, contra a mesma partida em tela única ou a olho: 2.521 com o nome certo, 74 "?", 0 erradas.
+- **Quantas linhas têm nome:** nas 54 lives em grade que tenho aqui, 6.009 de 6.625 kills e 5.708 de 6.346 mortes. Sem as 3 borradas, 95 de cada 100.
+- **Prova cega dos nomes** (18 lives em grade, medidas com tudo pronto): 2.138 de 2.403 kills e 1.762 de 1.988 mortes com o nome. Em 2 delas dá para conferir pela tela única: 409 certas, 0 erradas. Uma, borrada (o 5F de junho), sai toda com "?".
+- **Letra trocada:** numa live borrada, o nick do jogador certo ainda pode sair com uma letra errada. No Packer 19/5, "syic-" deve ser "sylo-". Se achar um, me diga o round.
+- **Relógio:** em 4.022 campos de 16 lives, os "?" caíram de 29 para 21; na prova cega (12 lives, 3.146 campos), de 34 para 18. Das 11 horas consertadas, 5 são do M80 23/6 Border round 1 (o plant de 2:13 saía 0:02); as outras, quase todas, mudam até 2 segundos. No sorteio de 385 vistos a olho, 382 estão certos no meio segundo e 3 têm até 1 segundo e meio de diferença.
+- **Personagens:** treino, 2.700 certos e 65 "?" em 16 lives; prova cega, 2.142 certos e 18 "?" em 12 lives. Nenhum errado nas duas.
+
+#### O que ainda sai "?" (ou vazio)
+
+- **Nome:** linha tapada ou borrada, morte que nenhuma tela mostrou no feed, dois nomes parecidos demais, e a live em que ele não separa os 5 jogadores. Live em grade de antes da 0.17.18 não tem as fotos do feed: fica toda com "?". Na live de uma tela só, sem o TAB aberto naquele mapa, muita linha fica com "?".
+- **Hora:** a kill que nenhuma tela mostrou entrando (o link dela abre no começo do round), e a live em grade rodada antes da 0.17.49, que não tem a caixa-preta.
+- **Personagem:** round em que a grade do Discord mudou de lugar, round sem a fase de ação na caixa-preta e personagem novo, que o programa ainda não conhece. A live de uma tela só que já foi rodada não ganha personagem.
+
+O vídeo novo em grade leva de 1 a 2 minutos a mais, no fim da análise.
 
 ### Versão 0.17.55
 
@@ -600,99 +617,6 @@
     conta todos os rounds (nas notas da 0.17.14 contei só os que a 0.17.13 já conferia). Com a
     0.17.14 medida na planilha de hoje, a nota é a mesma, menos os kills das outras lives (189).
 
-### Versão 0.17.14
-
-- **A tabelinha da janela tem sempre as 6 colunas** (W/L, Placar, Bans, Kills, OP e Obj), em
-  todas as lives, como você pediu (o 5F 12/3 mostrava só 3). ✔ = de acordo com o gabarito,
-  ✘ = diferente, — = sem gabarito daquilo para o mapa.
-- **Coluna Obj com as suas regras: só ✔, ✘ ou ● laranja, nunca —.**
-  - ✔: o programa e o gabarito batem no round (ninguém plantou nem desativou nos dois, ou o
-    mesmo jogador). **Plant ou desativação que o programa viu sem saber de quem foi, num round
-    em que o gabarito tem alguém, agora conta como certo** (antes ficava "?").
-  - ● laranja: o programa marca um plant ou uma desativação num round que o gabarito não tem.
-    A bola agora é laranja (antes era amarelo escuro), na janela e na planilha (CONFERIR).
-  - ✘: o gabarito tem alguém e o programa diz outro jogador, ninguém, ou não leu o round.
-  - Round sem nada no gabarito, ou mapa que não está na planilha de kills, conta como
-    "ninguém plantou nem desativou".
-- **Rounds fora do vídeo (NOT IN THE VOD) não são conferidos** nos kills, no primeiro duelo
-  nem no objetivo. No CAG 12/4 (2º vídeo) Kafe, os rounds 1 a 4 saíam como erro ("kill feed
-  não lido").
-- **3 rounds de kills que a 0.17.12 passou a errar estão consertados** (achei refazendo os
-  lotes de dezembro). São regras gerais, que valem para qualquer live, não exceções desses
-  vídeos:
-  - **DZ 12/10 Kafe round 12:** a mensagem "GMZ.100T has left the game", apagando, foi lida
-    "GMztooThaseteame" e virou kill do GMZ. Agora, se algum recorte da linha lê uma mensagem
-    que não é kill com o nick de um jogador nosso, a linha não dá kill nem morte dele.
-  - **JJ 12/9 Villa round 12:** a mesma mensagem com o aviso "UBISOFT CONNECT" do fim da
-    partida por cima ("GMZ.1OOThRISOFTCONNECT") virava kill do GMZ. Esse aviso entrou na lista
-    das mensagens que não são kill.
-  - **M80 12/10 Villa round 3:** a leitura de 3,5 s depois pegou a linha seguinte entrando no
-    lugar, com "Atom.100T" na ponta, e dava uma morte ao Atom (ele fez as 5 kills do round).
-    As leituras de 2,5 s, 3,5 s e 4,5 s existem porque o placar tampa a ponta esquerda da
-    linha, que é quem matou. Agora elas só valem para kill de um jogador nosso.
-  - Para usar os consertos, analise de novo as lives de uma tela só.
-- **Prova cega**, que você aprovou: 33 das lives com gabarito ficam separadas só para medir
-  (1 de cada 4, sorteadas pelo id do vídeo dentro de cada mês; a lista está no `CLAUDE.md` do
-  projeto). Nenhuma regra é ajustada olhando os rounds delas. A nota desta versão, separada:
-  - **Prova cega (33 lives):** W/L 78 de 79 mapas; bans 48 de 49 mapas (587 de 588
-    escolhas); kills 48 de 56 rounds (dezembro); primeiro duelo 247 de 278 rounds; objetivo
-    245 de 275 rounds (os que a 0.17.13 já conferia).
-  - **Outras lives (86):** W/L 208 de 210 mapas; bans 123 de 135 mapas (1.602 de 1.620
-    escolhas); kills 172 de 192 rounds (dezembro); primeiro duelo 682 de 762 rounds; objetivo
-    670 de 749 rounds.
-  - Na 0.17.13 (contando também sem os rounds fora do vídeo) a nota era a mesma, menos os kills
-    das outras lives (169 de 192) e o objetivo (240 de 275 e 662 de 749): a diferença são os 3
-    consertos acima e os 13 "?" que agora contam como certos.
-- **Nenhum round piorou.** Refiz com esta versão todas as lives com gabarito e os lotes de
-  dezembro (0.17.11 e 0.17.12) e comparei com a 0.17.13 round a round, célula por célula: nos
-  números da planilha só mudaram os 3 rounds acima, os três para o certo, e nenhuma
-  conferência saiu de certa para errada (W/L, placar, bans, kills, primeiro duelo e
-  objetivo). Os rounds de objetivo que antes ficavam sem conferência agora são conferidos:
-  2.878 ✔, 31 ● laranja e 1 ✘ (SSG 8/30 Border round 1: o gabarito tem um plant e o programa
-  não leu o objetivo no round).
-
-### Versão 0.17.13
-
-- **O programa agora lê os números do placar (TAB)** nas lives de uma tela só. Toda vez que
-  o jogador abre o TAB, o programa lê as eliminações e as mortes de cada um dos 5 jogadores e
-  dos 5 adversários. Uma leitura só vale se os 20 números saem com nota boa. Os kills e mortes
-  de cada round saem da diferença entre o TAB do fim do round e o do fim do round anterior.
-  - **Só os rounds em que a conta do kill feed não fecha mudam** (os "desconfiômetros": mais
-    de 5 kills, round ganho por eliminação com menos de 5, perdido por eliminação com 5). E só
-    quando a conta do TAB fecha e o TAB só completa ou só tira kills do feed.
-  - **No resto vale o kill feed**, como você pediu: o TAB dá a kill a quem derrubou e o feed a
-    quem finalizou, então os dois podem divergir. As mortes ficam sempre as do feed.
-  - **Limite conhecido:** se a kill que faltou no feed foi uma finalização, o TAB a põe em
-    quem derrubou. É o caso que você disse para abstrair. Quando você analisar de novo, eu
-    comparo com o gabarito, round a round, o resultado com e sem o TAB. Se algum round piorar,
-    eu restrinjo o conserto.
-  - **Exemplo:** no CAG 12/4 Villa round 1 o feed leu 6 kills (o Spiritz com 2), e o TAB
-    mostra 1 do Spiritz: o round fica com 5 kills, igual ao gabarito.
-  - **Onde aparece:** a coluna **Conferir kills** traz "kills pelo TAB: Spiritz 1 (o feed
-    leu 2)". O `resultado.txt` ganha, em cada mapa, a "Conferência pelo TAB", round a round:
-    "igual ao kill feed", "TAB diferente: ..." ou o que ele consertou.
-  - **Quando dá para conferir:** só quando o jogador abriu o TAB depois do round e depois do
-    round anterior. No trecho da DZ 12/10 Fortress que você mandou, os 4 rounds foram
-    conferidos e deram iguais ao feed.
-  - **TAB fora do lugar de sempre** (HUD de outro tamanho ou a tela deslocada): o programa
-    acha o TAB pelos rótulos YOUR TEAM / ENEMY TEAM e passa a ler os números no lugar novo.
-    Leitura de lugar errado (a coluna ao lado, os nicks cortados) não entra na conta.
-  - **Tempo:** a análise fica em torno de 1 s mais longa por minuto de vídeo, uns 3 minutos
-    numa live de 3 horas.
-- **Para usar o TAB, analise de novo** as lives de uma tela só (as de dezembro com gabarito
-  primeiro). As pastas analisadas antes não têm as leituras do TAB e continuam como estavam.
-- **CAG 12/4, 2º vídeo, Kafe:** os rounds 1 a 4 voltam a sair "NOT IN THE VOD" (a gravação
-  começa no round 5, como você confirmou). A 0.17.12 errava por causa do TAB 0-0 do Clubhouse,
-  35 minutos depois, que entrava como se fosse do começo do Kafe.
-  - O round 5 agora é lido. Como a gravação começa no meio dele, a coluna Conferir kills avisa:
-    "o começo do round não está no vídeo: kills e primeiro duelo só do que aparece".
-  - Em todos os lotes que você rodou, só esse round recebe o aviso. No SSG 6/3 Chalet a
-    gravação também começa no meio do mapa, mas o placar aparece antes do round, e ele fica
-    sem aviso.
-- **Nenhum round piorou.** Refiz com esta versão todos os lotes que você rodou (dezembro na
-  0.17.10, 0.17.11 e 0.17.12, junho na 0.17.10 e 0.17.11) e comparei round a round, célula
-  por célula: nas leituras antigas (sem TAB), a única mudança é o Kafe acima.
-
 ### Versões anteriores
 
-As notas das versões até a 0.17.12 estão na página de cada versão (Releases do GitHub).
+As notas das versões até a 0.17.14 estão na página de cada versão (Releases do GitHub).
