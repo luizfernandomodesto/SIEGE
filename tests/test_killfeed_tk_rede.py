@@ -69,6 +69,14 @@ def _notes(killers: dict, victims: dict) -> tuple:
     return tuple(killers.get(n, 0.02) for n in KF.NAMES) + tuple(victims.get(n, 0.02) for n in KF.NAMES)
 
 
+def _others(clear=8, dull=0, tiles=range(5)):
+    """As outras linhas da live, depois do round: em cada tela, ``clear`` kills nossas que a rede lê bem e ``dull`` borradas."""
+    out = [_line(k, 600.0 + 10 * i) for i in range(clear + dull) for k in tiles]
+    for n, ln in enumerate(out):
+        ln.net_all = _notes({"Atom": 0.95 if n < clear * len(tiles) else 0.45}, {})
+    return out
+
+
 def _ours(tiles=(0, 1, 2), victims=(0.55, 0.60, 0.75), killers=(0.60, 0.55, 0.30), t=240.0, **kw):
     """"Kason -> Hotancold": os moldes leem quem matou nas 2 primeiras telas, e a rede a vítima em cada uma."""
     return [_row(k, t, kill="Kason", named=n < 2, net=_notes({"Kason": q}, {"Hotancold": v}), **kw)
@@ -168,7 +176,7 @@ def test_the_teamkill_after_the_banner_is_not_the_last_kill(t):
     split = [{"Kason": 0.27, "Hotancold": 0.34}, {"Kason": 0.29, "Atom": 0.28}, {"Kason": 0.25, "Atom": 0.47}]
     theirs = [_row(k, t, kill="Kason", named=k < 2, net=_notes(q, {})) for k, q in enumerate(split)]
     for lines_ in (theirs, _ours(t=t), _same_color(t)):
-        assert _decided(four + lines_).kills == {"Atom": 4}
+        assert _decided(four + lines_ + _others()).kills == {"Atom": 4}
     assert _decided(four + [_row(k, t, kill="Kason") for k in (0, 1, 2)]).kills == {"Atom": 4, "Kason": 1}
 
 
@@ -185,7 +193,7 @@ def test_the_teamkill_at_the_banner_is_not_the_last_kill_of_somebody_else():
             out.append(ln)
         return out
     empty = [_line(k, 100.0 + 3 * i) for i in range(12) for k in range(5)]
-    four = _kills("Atom", n=4) + empty
+    four = _kills("Atom", n=4) + empty + _others()
     assert _decided(four + banner([_notes(q, {}) for q in split])).kills == {"Atom": 4}
     # sem a rede, a linha vale pelos moldes, como antes
     assert sum(_decided(four + banner([None] * 3)).kills.values()) == 5
@@ -241,9 +249,10 @@ def test_two_lines_joined_on_a_tile_are_not_a_teamkill():
 
 # --- o deles
 
-def _theirs(killers, sides=()):
+def _theirs(killers, sides=(), others=None):
     """A linha que os moldes leem "Kason" em 2 telas; ``killers``: as notas da rede de cada tela para quem matou."""
-    return _colored([_row(k, 240.0, kill="Kason", named=k < 2, net=_notes(q, {})) for k, q in enumerate(killers)], *sides)
+    rows = [_row(k, 240.0, kill="Kason", named=k < 2, net=_notes(q, {})) for k, q in enumerate(killers)]
+    return _colored(rows, *sides) + (_others() if others is None else others)
 
 
 @pytest.mark.parametrize("killers, counts", [
@@ -257,12 +266,22 @@ def test_the_net_split_between_two_of_ours_reads_nobody(killers, counts):
     assert rk.kills == ({"Kason": 1} if counts else {}) and rk.died == set()
 
 
+@pytest.mark.parametrize("clear, dull, counts", [(8, 0, False), (5, 3, False), (4, 4, True), (0, 8, True), (3, 0, True)])
+def test_a_blurred_tile_does_not_say_whose_the_nick_is(clear, dull, counts):
+    """Com a imagem borrada, a nota de uma kill nossa também se divide entre dois dos nossos: a kill só sai se a rede lê bem as
+    outras linhas das telas (``_reads_well``), e com poucas linhas não dá para saber. As telas que não mostram a linha não
+    contam."""
+    split = [{"Kason": 0.27, "Hotancold": 0.30}] * 3
+    lines_ = _theirs(split, others=_others(clear, dull, range(3)) + _others(0 if clear else 8, 0 if dull else 8, (3, 4)))
+    assert _lost(lines_).kills == ({"Kason": 1} if counts else {})
+
+
 def test_their_teamkill_before_our_first_line_is_flagged():
     """O primeiro duelo é a 1ª linha com um dos nossos, e o aviso diz onde olhar (a regra do analista para o fogo amigo deles)."""
     split = [{"Kason": 0.27, "Hotancold": 0.34}, {"Kason": 0.29, "Atom": 0.28}, {"Kason": 0.25, "Atom": 0.47}]
     first = [_row(k, 240.0, kill="GMZ") for k in (0, 1, 2)]
     before = _theirs(split)
-    for ln in before:
+    for ln in before[:3]:
         ln.birth, ln.obs = 230.0, [KF.Obs(o.t - 10.0, o.pos, o.names, o.you) for o in ln.obs]
     rk = _lost(before + first)
     assert rk.kills == {"GMZ": 1} and rk.opening == ("Gomez", "OPK") and rk.their_teamkill == 230.0

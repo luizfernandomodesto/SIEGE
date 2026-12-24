@@ -333,8 +333,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    como vítima (média de 0,45, 0,50 em 2 telas e 0,70 numa, e uma tela lendo os dois nomes
    na mesma linha), que não morre em outra linha nem mata depois, é a morte dele, e não
    kill; com a nota dividida entre dois dos nossos em quem matou (nenhuma tela com 0,50, e
-   o 2º nome com metade ou mais da nota do 1º), é o adversário matando o adversário, e não
-   é de ninguém (antes da nossa 1ª linha do round, sai o aviso para conferir). Vale também
+   o 2º nome com metade ou mais da nota do 1º) e as telas lendo bem as outras linhas (0,80
+   em 3 de cada 4 das 20 mais perto: com a imagem borrada a nota também se divide), é o
+   adversário matando o adversário, e não é de ninguém (antes da nossa 1ª linha do round, sai
+   o aviso para conferir). Vale também
    para a linha que nasce no banner ou logo depois dele. O evento que junta duas linhas, a do
    fogo amigo e uma kill do mesmo jogador logo depois, conta uma kill. **Pausa longa
    (desde a 0.17.47):** quando a tela de abertura do round vem bem depois do fim da pausa

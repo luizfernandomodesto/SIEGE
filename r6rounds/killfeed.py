@@ -5172,6 +5172,9 @@ TK_CLEAR = 0.70         # ... e isto numa delas
 TK_BOTH = 1.05          # ... e uma tela da kill com quem matou e a vítima somando isto: a mesma linha tem os dois nomes
 TK_RIVAL = 0.50         # o deles: a média do 2º nome dos nossos é pelo menos esta parte da média do que ganhou a kill
 TK_TRACE = 0.10         # ... e pelo menos isto: a linha em que a rede não vê nada é mensagem (``_net_silent``)
+TK_NEAR = 20            # ... e as telas leem bem nessa hora (``_reads_well``): das linhas mais perto em que a rede vê um nosso
+TK_SEES = 0.30          # matando (isto ou mais),
+TK_CLEAN = 0.75         # esta parte é lida com TK_SURE
 
 
 def _net_index(feed: list[Line]) -> tuple[list[float], list[Line]]:
@@ -5179,6 +5182,18 @@ def _net_index(feed: list[Line]) -> tuple[list[float], list[Line]]:
     seen = sorted((ln for ln in feed if getattr(ln, "net_all", None) is not None and ln.obs and ln.seen >= MIN_OBS),
                   key=lambda ln: (ln.birth, ln.tile))
     return [ln.birth for ln in seen], seen
+
+
+def _reads_well(t: float, tiles, skip: set[int], seen: list[Line]) -> bool:
+    """A rede lê bem os nomes nas telas ``tiles`` perto de ``t``? Com a imagem borrada, a nota de um nome nosso também se divide
+    entre dois dos nossos, e isso não diz que o nick é de outro. Medido em 24/12 nas lives de treino: a parte das TK_NEAR
+    linhas mais perto lida com certeza tem mediana de 0,85 a 0,95 em cada live. Com o recorte borrado de propósito
+    (sigma 1,8 em 19 px de altura) ela cai para 0,2, e a regra tirava 7 kills de verdade de 236 em 2 lives. Com menos de
+    metade das linhas não dá para saber."""
+    size = len(NAMES)
+    near = sorted((abs(ln.birth - t), top) for ln in seen if ln.tile in tiles and id(ln) not in skip
+                  and (top := max(ln.net_all[:size])) >= TK_SEES)[:TK_NEAR]
+    return 2 * len(near) >= TK_NEAR and sum(top >= TK_SURE for _, top in near) >= TK_CLEAN * len(near)
 
 
 def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[float], list[Line]],
@@ -5196,7 +5211,7 @@ def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[floa
       morrendo em 3 das 4 telas (0,56, 0,58 e 0,77), mas o rótulo da vítima não passava nas telas 1 e 2, e virava kill do
       Kason;
     - o deles: nenhuma tela lê um nosso como quem matou com TK_HALF, e a nota se divide entre dois dos nossos (TK_RIVAL e
-      TK_TRACE): o nick não é de nenhum dos dois. SSG 8/30 Villa round 11: "Dream.SSG -> Gity.SSG" em 3366,0, lida "Kason"
+      TK_TRACE), com as telas lendo bem as outras linhas (``_reads_well``): o nick não é de nenhum dos dois. SSG 8/30 Villa round 11: "Dream.SSG -> Gity.SSG" em 3366,0, lida "Kason"
       pelos moldes em 2 telas (0,61 e 0,71), com a rede dando de 0,20 a 0,29 para o Kason, até 0,34 para o Hotancold e até
       0,47 para o Atom.
 
@@ -5241,7 +5256,8 @@ def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[floa
                             ln is x or _same_row(ln, x) for ln in lines_ for x in e.lines)) for e in inside)):
         return NAMES[v], hit
     rival = max(mean[i] for i in range(size) if i != w)
-    if max(max(ln.net_all[:size]) for ln in lines_) < TK_HALF and rival >= max(TK_TRACE, TK_RIVAL * mean[w]):
+    if (max(max(ln.net_all[:size]) for ln in lines_) < TK_HALF and rival >= max(TK_TRACE, TK_RIVAL * mean[w])
+            and _reads_well(fe.t, rows, {id(ln) for ln in lines_}, seen)):
         return None, []
     return None
 
