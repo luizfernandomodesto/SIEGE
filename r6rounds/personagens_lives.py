@@ -87,7 +87,8 @@ def with_icons(folder: Path, data: dict, spans: list[list], tell=lambda text, do
         return data
     rows = _saved(folder).get("acao")
     if rows is None:
-        rows = _from_box(folder, (kills.get("icones") or {}).get("geometria") or [], spans, tell)
+        geometry = [] if "ocr" in kills else (kills.get("icones") or {}).get("geometria") or []        # (o "ocr" é da tela única)
+        rows = _from_box(folder, geometry, spans, tell)
     return {**data, "kills": {**kills, "personagens": {"jogadores": list(PLAYERS), "acao": rows}}} if rows else data
 
 
