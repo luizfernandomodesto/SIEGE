@@ -91,15 +91,26 @@ def folder_sheets(folder) -> list[Path]:
     return sorted(Path(folder).glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
 
 
-def folder_items(folder, say=None, clock: bool = True) -> list[Item]:
+def folder_items(folder, say=None, clock: bool = True, stop=lambda: False) -> list[Item]:
     """Os mapas de todos os vídeos da pasta, na ordem de ``maps_from_folder`` (o dia mais antigo primeiro), cada
     um com a pasta dele (o mesmo vídeo pode estar em dois conjuntos, com o mesmo nome de pasta). ``say``: recebe o andamento;
-    ``clock=False``: sem os horários das kills, que a Homepage não usa."""
+    ``clock=False``: sem os horários das kills, que a Homepage não usa; ``stop()``: verdadeiro se o programa foi fechado no meio
+    da leitura dos nomes dos adversários (``relogio_lives.Stopped``)."""
+    from .relogio_lives import Stopped
+
     found, sheets = [], folder_sheets(folder)
     for n, sheet in enumerate(sheets):
+        where = f"live {n + 1} de {len(sheets)}"
+
+        def tell(done: float) -> None:
+            if stop():
+                raise Stopped
+            if say:
+                say(f"Lendo os nomes dos adversários no kill feed (só na primeira vez): {where}, {100 * done:.0f}%...")
+
         if say:
-            say(f"Lendo os resultados do programa: live {n + 1} de {len(sheets)}...")
-        for m in maps_from_folder(sheet.parent, clock):
+            say(f"Lendo os resultados do programa: {where}...")
+        for m in maps_from_folder(sheet.parent, clock, tell):
             if m.video == sheet.parent.name:             # (e não um vídeo de uma subpasta desta)
                 found.append((("" if m.problem else m.date or "9999", n), Item(m, sheet.parent)))
     return [item for _, item in sorted(found, key=lambda x: x[0])]

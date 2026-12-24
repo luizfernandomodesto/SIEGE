@@ -17,7 +17,9 @@ Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada k
 - Entra sem perguntar: a hora na linha reservada ou com "?", a linha que falta (o plant deles), a ordem do relógio dentro do
   round, e o Side, o W/L, a Bomb e o Link, que são cópia da "Dados das Taticas" e do vídeo.
 - "Opponent" (0.17.55): o nick do adversário da kill ou da morte (``oponente``; "?" sem certeza, vazio no plant). Entra sem
-  perguntar na célula vazia ou com "?"; um nome que já está lá fica, e outro diferente vira a pergunta do round.
+  perguntar na célula vazia ou com "?"; um nome que já está lá fica, e outro diferente vira a pergunta do round. O mesmo
+  jogador escrito pela metade é completado, também sem perguntar: "Kyno" (a 0.17.55 tirava a sigla) vira "Kyno.DZ", e
+  "Sha?iko.G2" vira "Shaiiko.G2"; nunca o contrário.
 - A hora que já está lá (dele ou do programa) fica, se é a mesma (até ``SLACK_S`` de diferença) ou se o programa não sabe. Se é
   outra, ou se a kill dela não está mais na "Dados das Taticas", é uma pergunta por round (``ClockClash``).
 - A ordem da aba é a da "Dados das Taticas" (``_Order``): o round novo entra embaixo do que vem antes dele. Se ele ordenou a aba
@@ -322,16 +324,19 @@ def _unknown(value: str) -> bool:
 
 
 def _same_enemy(a: str, b: str) -> bool:
-    """O mesmo adversário, escrito de outro jeito? (com a sigla do time, maiúsculas, o "i" lido como "l")"""
-    x, y = (oponente.key(oponente.shown(n)) for n in (a, b))
-    return x == y if x or y else a.strip() == b.strip()
+    """O mesmo adversário, escrito de outro jeito?"""
+    return oponente.same_nick(a, b)
 
 
 def _enemy_of(was: str, now: str, sure: bool) -> tuple[str, bool]:
-    """(o "Opponent" que fica, o programa diz outro nome que o da aba?). O que está lá fica; a célula vazia ou com "?" recebe o
-    do programa. ``sure``: as duas linhas são mesmo da mesma kill (``_sure``); sem isso, o nome do programa não entra."""
+    """(o "Opponent" que fica, o programa diz outro nome que o da aba?). O que está lá fica, a não ser que o do programa seja o
+    mesmo nome mais completo (``oponente.better``); a célula vazia ou com "?" recebe o do programa. ``sure``: as duas linhas são
+    mesmo da mesma kill (``_sure``); sem isso, o nome do programa não entra."""
     if not _unknown(was):
-        return was, sure and not _unknown(now) and not _same_enemy(was, now)
+        if not sure or _unknown(now):
+            return was, False
+        same = _same_enemy(was, now)
+        return oponente.better(was, now) if same else was, not same
     if sure and now:
         return now, False
     return was or (DOUBT if now else ""), False

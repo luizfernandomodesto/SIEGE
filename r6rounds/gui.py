@@ -1086,7 +1086,8 @@ class App:
                 elif kind == "progress":
                     row_id, pct, label = data
                     row = self._row(row_id)
-                    word = {"varredura": "Analisando", "lobby": "Procurando lobby"}.get(label, "Reanalisando")
+                    word = {"varredura": "Analisando", "lobby": "Procurando lobby",
+                            "nomes dos adversários": "Lendo os nomes"}.get(label, "Reanalisando")
                     if row is not None:
                         row.status.set(f"{word} {pct:.0f}%")
                         self.analyzing[row_id] = (pct, word)

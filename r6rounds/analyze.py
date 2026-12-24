@@ -915,19 +915,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         log(f"  Relógio das kills: {momentos.summary(maps)}")
     except Exception as exc:      # noqa: BLE001 (é só mais um campo: o que já foi lido vale, e ele sai "?")
         log(f"  Relógio das kills: parou no meio ({type(exc).__name__}: {exc})")
-    tabs = None
-    if "tab_grade" in data:
-        # os nicks do adversário no TAB das telas da grade: nada acima depende deles
-        try:
-            from . import tabnomes
-
-            t0 = time.time()
-            tabs = search.grid_tab.arrays()
-            data[tabnomes.KEY] = tabnomes.live_names(data["tab_grade"], tabs)
-            stats.t_kills += time.time() - t0
-            log(f"  TAB na grade: {tabnomes.summary(data[tabnomes.KEY])}")
-        except Exception as exc:      # noqa: BLE001 (é só mais um campo: a live fica sem estes nicks)
-            log(f"  TAB na grade: parou no meio ({type(exc).__name__}: {exc})")
+    tabs = read_enemies(maps, data, crops, search, stats, on_progress=on_progress, log=log)
     if stats.readings is not None:
         stats.readings["kills"] = data
         if tabs is not None:
@@ -949,6 +937,39 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             from .readings import REPLAY_CROPS_KEY
 
             stats.readings[REPLAY_CROPS_KEY] = {**(cards or {}), **(grid_cards or {})}
+
+
+def read_enemies(maps: list[MatchMap], data: dict, crops: dict | None, search, stats: ScanStats, *, log=print,
+                 on_progress=None) -> dict | None:
+    """O nome do adversário em cada kill e em cada morte (``nomefeed``), e os nicks deles no TAB das telas da grade. Nada do que já
+    foi decidido muda, e um erro aqui só deixa os nomes em "?". Devolve os recortes do TAB, para as leituras."""
+    from . import nomefeed, oponente, tabnomes
+
+    tabs, t0 = None, time.time()
+    if "tab_grade" in data:
+        try:
+            tabs = search.grid_tab.arrays()
+        except Exception as exc:      # noqa: BLE001 (é só mais um campo)
+            log(f"  TAB na grade: parou no meio ({type(exc).__name__}: {exc})")
+    try:
+        if crops is not None and (oponente.asked(maps) or "ocr" in data and data.get("tab")):
+            tell = (lambda done: on_progress(100.0 * done, "nomes dos adversários")) if on_progress else None
+            lobby = (stats.readings or {}).get("lobby_nomes")
+            data[oponente.KEY] = nomefeed.read(maps, data, crops, lobby, tabs, tell)
+            log(f"  Nomes dos adversários no kill feed: {nomefeed.summary(data[oponente.KEY])}")
+    except Exception as exc:          # noqa: BLE001 (o resto da live vale)
+        data[oponente.KEY] = nomefeed.nothing(f"erro: {type(exc).__name__}: {exc}")
+        log(f"  Nomes dos adversários no kill feed: parou no meio ({type(exc).__name__}: {exc})")
+    try:
+        if tabs is not None and tabnomes.KEY not in data:
+            data[tabnomes.KEY] = tabnomes.live_names(data["tab_grade"], tabs)
+        if tabs is not None:
+            log(f"  TAB na grade: {tabnomes.summary(data[tabnomes.KEY])}")
+        oponente.fill(maps, data)
+    except Exception as exc:          # noqa: BLE001
+        log(f"  Nomes dos adversários: parou no meio ({type(exc).__name__}: {exc})")
+    stats.t_kills += time.time() - t0
+    return tabs
 
 
 def bombs_with_message(source: VideoSource, opts: Options, maps: list[MatchMap], data: dict, stats: ScanStats,

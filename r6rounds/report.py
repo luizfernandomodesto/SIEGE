@@ -1378,13 +1378,17 @@ def cause_lines(match: MatchMap) -> list[str]:
 
 def clock_lines(match: MatchMap, source: VideoSource | None = None, starts: dict | None = None) -> list[str]:
     """O bloco "Relógio das kills" do mapa no resultado.txt: em cada round, uma linha por kill, por morte e pelo plant, no
-    formato do analista ("Spiritz kill 2:20"), com o link do vídeo nessa hora; ``starts``: os do começo de cada round
+    formato do analista ("Spiritz matou Kyno.DZ 2:20"), com o link do vídeo nessa hora; ``starts``: os do começo de cada round
     (``inicio_round.map_links``), para a linha sem hora."""
     lines = ["Relógio das kills (o que o relógio do round marcava; \"plant +0:12\" = 12 s depois do plant; ? = não deu para saber):"]
+    try:
+        wide = max([26, *(len(m.text()) for ev in match.rounds for m in round_fields(ev) if m.kind != UNREAD)])
+    except Exception:                # noqa: BLE001 - o round com erro diz isso na linha dele, aqui embaixo
+        wide = 26
     for i, ev in enumerate(match.rounds):
         start = (starts or {}).get((match.number, i + 1)) or ""
         try:
-            found = [f"    {m.text():<26}  {moment_link(source, m, start)}".rstrip() for m in round_fields(ev)]
+            found = [f"    {m.text():<{wide}}  {moment_link(source, m, start)}".rstrip() for m in round_fields(ev)]
         except Exception as exc:      # noqa: BLE001 - é só mais um campo: o resto do arquivo é gravado, e o erro fica dito nele
             found = [f"    erro do programa ({type(exc).__name__}: {exc})"]
         if found:

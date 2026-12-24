@@ -870,3 +870,22 @@ def _kill_row(clock, opponent):
 def test_two_kills_close_together_never_swap_their_opponents(there, now, expected):
     level, rows, theirs, _ = C.compare([_kill_row(clock, "?") for clock in there], [_kill_row(*x) for x in now])
     assert level != C.ASK and not theirs and [r.opponent for r in rows] == expected
+
+
+@pytest.mark.parametrize("there, now, stays, writes", [
+    ("Kyno", "Kyno.DZ", "Kyno.DZ", True),                # (a 0.17.55 escrevia sem a sigla: é o mesmo jogador, e sai completo)
+    ("", "Kyno.DZ", "Kyno.DZ", True),
+    ("?", "Sha?iko.G2", "Sha?iko.G2", True),
+    ("Sha?iko.G2", "Shaiiko.G2", "Shaiiko.G2", True),    # (a letra que faltava)
+    ("Shaiiko.G2", "Sha?iko.G2", "Shaiiko.G2", False),   # (e nunca o contrário)
+    ("Kyno.DZ", "Kyno", "Kyno.DZ", False),
+    ("Kyno.DZ", "?", "Kyno.DZ", False),
+])
+def test_the_same_player_written_in_full_is_no_question(there, now, stays, writes):
+    level, rows, theirs, _ = C.compare([_kill_row("1:20", there)], [_kill_row("1:20", now)])
+    assert level != C.ASK and not theirs and [r.opponent for r in rows] == [stays] and (level != C.SAME) == writes
+
+
+def test_another_player_is_always_a_question():
+    level, *_ = C.compare([_kill_row("1:20", "Kyno.DZ")], [_kill_row("1:20", "Nuers.DZ")])
+    assert level == C.ASK

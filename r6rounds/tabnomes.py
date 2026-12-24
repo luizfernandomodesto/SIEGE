@@ -976,10 +976,11 @@ def confirm(used: dict, names: list[str], order: tuple[dict, float, int] | None 
 KEY = "nomes_tab"
 
 
-def live_names(data: dict, arrays: dict | None, candidates=()) -> dict:
+def live_names(data: dict, arrays: dict | None, candidates=(), names=()) -> dict:
     """Os nicks do adversário pelos TABs gravados de uma live (``tabgrade``): {"jogadores": [...], "ordem": {abertura:
     jogador de cada uma das 5 linhas}}, para as leituras. ``candidates``: grafias lidas noutro lugar da mesma partida;
-    cada jogador ganha "candidatos" ([grafia, folga], ``compare``). Nunca levanta: um erro só deixa a live sem isto."""
+    cada jogador ganha "candidatos" ([grafia, folga], ``compare``); ``names``: os nomes já lidos lá, um por jogador, que
+    ganham a segunda prova ("provas", ``confirm``). Nunca levanta: um erro só deixa a live sem isto."""
     t0 = time.time()
     try:
         crops = G.load(data, arrays) if arrays else []
@@ -991,7 +992,9 @@ def live_names(data: dict, arrays: dict | None, candidates=()) -> dict:
         if names and candidates:
             near = compare(used, list(candidates))
             for p in out["jogadores"]:
-                p["candidatos"] = [[t, g] for t, g in near.get(p["jogador"], ())][:RIVALS]
+                p["candidatos"] = [[t, g] for t, g in near.get(p["jogador"], ())][:max(RIVALS, len(candidates))]
+        if crops and names:
+            out["provas"] = confirm(used, list(names)) if used.get("players") else {}
     except Exception as exc:        # noqa: BLE001 (é só o nome do adversário: o resto da live vale)
         out = {"formato": 1, "jogadores": [], "ordem": {}, "erro": f"{type(exc).__name__}: {exc}"}
     out["tempo"] = round(time.time() - t0, 1)

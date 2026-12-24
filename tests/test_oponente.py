@@ -170,7 +170,8 @@ def test_the_opponent_is_in_the_moment_and_in_the_clock_tab(tmp_path):
     _, grid = _decided(events, died={"Kason"})
     assert [(m.who, m.kind, m.clock, m.opponent) for m in grid] == [
         ("GMZ", "kill", "2:20", ""), ("Atom", "kill", "2:00", ""), ("Kason", "morreu", "1:30", "")]
-    assert [m.text() for m in grid] == [m.text() for m in got]           # (o nome não muda nada do resto)
+    assert [m.text() for m in got] == ["GMZ matou Ashn 2:20", "Atom kill 2:00", "Kason morreu para Savage 1:30"]
+    assert [m.text() for m in grid] == ["GMZ kill 2:20", "Atom kill 2:00", "Kason morreu 1:30"]
 
     source = VideoSource(Path("v.mp4"), "vs M80 7/13 STATS", video_id="abcdefghijk", date="2026-07-13")
     rows = sheet_rows([match_], source)

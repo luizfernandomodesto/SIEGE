@@ -1,18 +1,24 @@
-"""O nick do adversário em cada kill e em cada morte nossa (a coluna "Opponent", pedido do analista, 24/12).
+"""O nick do adversário em cada kill e em cada morte nossa (a coluna "Opponent", pedido do analista, 24/12), com a sigla do
+time, como o kill feed mostra: "Spiritz matou Kyno.DZ".
 
 Na kill é quem o nosso jogador matou; na morte, quem matou o nosso. É só um campo de saída (``momentos.Moment.opponent``),
 posto depois de tudo decidido: não muda kill, morte, primeiro duelo, objetivo, resultado nem ban. **Na dúvida sai "?".**
+Nenhum nome vem pronto: cada vídeo descobre os adversários dele (o mesmo jogador pode trocar de nick de um para outro).
 
-Só na live de uma tela só, onde cada linha do feed é lida por OCR (``feedocr``):
+Na live de uma tela só, onde cada linha do feed é lida por OCR (``feedocr``):
 
 - Os 5 adversários de cada mapa são os do TAB (``kills.tab``) que não são dos nossos. O texto de cada linha tem que dar um
-  deles (``feedocr.roster_nick``): o nome que sai é o do elenco, sem a sigla do time, e nunca o texto cru do OCR. Sem os 5
-  no TAB (ou com um 6º quase tão visto quanto o 5º), só vale o nick lido inteiro.
+  deles (``feedocr.roster_nick``): o nome que sai é o do elenco, e nunca o texto cru do OCR. Sem os 5 no TAB (ou com um 6º quase
+  tão visto quanto o 5º), só vale o nick lido inteiro.
+- A sigla do time vem depois, da imagem (``nomeunica``): o OCR não separa "DZ" de "Dz".
 - Os recortes de uma linha votam: o nome só sai se é o único, ou tem ``CLEAR`` vezes os votos do segundo.
 - O mesmo adversário não morre duas vezes no round: duas kills com o mesmo nome ficam as duas "?".
 - Fogo amigo nosso (matando ou morrendo): "TK".
 
-Na grade o programa não lê o nick deles (a linha do feed tem poucos pixels de altura, e o OCR não serve): sai "?".
+Na grade a linha do feed tem poucos pixels de altura, e o OCR não serve: quem lê os nomes é o ``nomegrade``, que precisa de todas
+as kills já decididas. Então ``momentos.decide`` deixa em cada kill e em cada morte um pedido (``Ask``) com as linhas do feed
+dela. O ``nomefeed`` lê o vídeo inteiro de uma vez e guarda o que leu nas leituras (``KEY``), e ``fill`` põe os nomes. A refação
+pelas leituras (``readings.replay``) só faz o ``fill``: dá sempre os mesmos nomes da análise.
 """
 
 from __future__ import annotations
@@ -25,13 +31,16 @@ from .killfeed import NAMES
 
 TK = "TK"
 DOUBT = "?"
+KEY = "nomes_grade"        # em ``leituras["kills"]``: o que o ``nomefeed`` leu
+KINDS = {"kill": "kill", "morreu": "morte"}                          # o momento -> como o lance é guardado
+BIRTH_S = 0.6              # a linha de um evento é a das leituras que nasceu até tão perto dela, na mesma tela
 CLEAR = 3                  # o nome mais lido vale com tantas vezes os votos do segundo
 SAME_LINE_S = 1.0          # kill dupla: linhas nascidas a menos disso em telas diferentes são a mesma
 TAB_AFTER_S = 45.0         # o TAB aberto até tanto tempo depois do último round ainda é o do mapa
 TEAM = 5
 SUB_SHARE = 1 / 3          # um 6º nick visto ao menos isto do 5º: não se sabe qual é o quinto
 NAME_MAX = 40
-_TAG = re.compile(r"\s*\.\s*[A-Za-z0-9]{1,6}$")
+_TAG = re.compile(r"\s*\.\s*[A-Za-z0-9?]{1,6}$")
 _OURS = tuple(feedocr._key(feedocr.canon(n)) for n in NAMES)
 
 
@@ -41,11 +50,36 @@ def key(nick: str) -> str:
 
 
 def shown(nick: str) -> str:
-    """O nick como vai para a planilha: sem a sigla do time, e sem nada que o Google leria como fórmula."""
+    """O nick sem a sigla do time, e sem nada que o Google leria como fórmula ("Kyno.DZ" -> "Kyno")."""
     text = re.sub(r"[\s.]+$", "", nick.strip())
     cut = _TAG.sub("", text).rstrip(" .")
     text = cut if len(cut) >= 2 else text
     return re.sub(r"^[=+\-@'\s]+", "", text)[:NAME_MAX].strip()
+
+
+def whole(nick: str) -> str:
+    """O nick como vai para a planilha: com a sigla do time, como o kill feed mostra."""
+    return re.sub(r"^[=+\-@'\s]+", "", nick)[:NAME_MAX].strip()
+
+
+def same_nick(a: str, b: str) -> bool:
+    """O mesmo jogador, escrito de outro jeito? Com ou sem a sigla, maiúsculas, o "i" lido como "l"; o "?" no meio de um nome é
+    uma letra que o programa não teve certeza (uma ou duas: "Sha?iko.G2" é o "Shaiiko.G2")."""
+    x, y = shown(a), shown(b)
+    if not (key(x) or key(y)):
+        return a.strip() == b.strip()
+    if key(x) == key(y) and DOUBT not in x + y:
+        return True
+    return any(DOUBT in p and re.fullmatch("".join(".{1,2}" if c == DOUBT else re.escape(key(c)) for c in p), t) is not None
+               for p, t in ((x, re.sub(r"[^a-z0-9?]", "", feedocr.canon(y))), (y, re.sub(r"[^a-z0-9?]", "", feedocr.canon(x)))))
+
+
+def better(was: str, now: str) -> str:
+    """Dos dois jeitos de escrever o mesmo jogador (``same_nick``), o que fica: o de antes, a não ser que o de agora tenha a sigla
+    que falta nele, ou a letra que era "?"."""
+    if DOUBT in now and DOUBT not in was:
+        return was
+    return now if DOUBT in was and DOUBT not in now or shown(was) == whole(was) and shown(now) != whole(now) else was
 
 
 def _ours(k: str) -> bool:
@@ -169,6 +203,28 @@ def _vote(lines: list, who: str, kill: bool, roster: Roster) -> str:
     return best[0][0]
 
 
+class Ask(str):
+    """O adversário de um lance da grade que ainda não foi lido: vale "", como o campo vazio, até ``fill``. ``lines``: as linhas do
+    feed do lance."""
+
+    lines: tuple
+
+    def __new__(cls, lines=()):
+        self = super().__new__(cls, "")
+        self.lines = tuple(lines)
+        return self
+
+
+class Grid:
+    """Uma partida da grade: cada lance fica com um pedido (``Ask``)."""
+
+    def kill(self, event, k: int) -> str:
+        return Ask(_lines(event, k))
+
+    def death(self, who: str, events: list) -> str:
+        return Ask(ln for e in events for ln in e.lines)
+
+
 class Match:
     """Os adversários de uma partida: o nome de cada kill e de cada morte dos rounds dela."""
 
@@ -195,11 +251,12 @@ class Video:
 
     def __init__(self, kills: dict | None):
         self.tab = Tab((kills or {}).get("tab")) if kills and "ocr" in kills else None
+        self.grid = Grid() if kills and "ocr" not in kills and kills.get("linhas") else None
 
-    def matches(self, maps) -> list[Match | None]:
-        """Um para cada partida de ``maps``, na ordem delas; None na live em grade, que não tem o texto do feed."""
+    def matches(self, maps) -> list[Match | Grid | None]:
+        """Um para cada partida de ``maps``, na ordem delas; None no vídeo sem linha nenhuma do kill feed."""
         if self.tab is None:
-            return [None] * len(maps)
+            return [self.grid] * len(maps)
         out, before = [], float("-inf")
         for match in maps:
             times = [ev.t_start for ev in match.rounds if not ev.placeholder]
@@ -207,3 +264,63 @@ class Video:
             out.append(Match(self.tab.roster(before, after)))
             before = max(before, after)
         return out
+
+
+# ------------------------------------------------------------------------------------------------ a grade
+
+def asked(maps) -> list[tuple[int, object, int]]:
+    """Os lances da grade que esperam o nome: [(a partida, o round, o índice do momento)], na ordem do vídeo."""
+    return [(n, ev, i) for n, match in enumerate(maps) for ev in match.rounds if getattr(ev, "kills", None) is not None
+            for i, m in enumerate(ev.kills.moments or ()) if isinstance(m.opponent, Ask)]
+
+
+class Lines:
+    """Acha nas leituras (``kills["linhas"]``) cada linha de um evento."""
+
+    def __init__(self, kills: dict):
+        self.raw = kills.get("linhas") or []
+        self.at: dict[tuple, list[int]] = {}
+        self.tiles: dict[int, list[int]] = {}
+        for i, d in enumerate(self.raw):
+            self.at.setdefault((d["tela"], round(d["t"], 2)), []).append(i)
+            self.tiles.setdefault(d["tela"], []).append(i)
+
+    def find(self, line) -> int | None:
+        """O índice da linha; None se ela não está nas leituras."""
+        found = self.at.get((line.tile, round(line.birth, 2)), [])
+        pos = line.obs[0].pos if line.obs else -1
+        found = [i for i in found if self.raw[i]["obs"] and self.raw[i]["obs"][0][1] == pos] or found
+        if not found:                                    # (a linha cujo começo foi acertado depois)
+            near = sorted((abs(self.raw[i]["t"] - line.birth), i) for i in self.tiles.get(line.tile, ())
+                          if abs(self.raw[i]["t"] - line.birth) <= BIRTH_S)
+            found = [i for _, i in near]
+        return found[0] if found else None
+
+    def of(self, ask: Ask) -> list[tuple[int, int]]:
+        """[(tela, índice)] das linhas de um pedido."""
+        return [(ln.tile, i) for ln in ask.lines for i in [self.find(ln)] if i is not None]
+
+
+def fill(maps, kills: dict) -> None:
+    """Põe em cada lance o nome lido (``kills[KEY]``): na grade, "?" no que não tem; na tela única, o mesmo nome com a sigla. Sem
+    ``KEY``, tudo fica como está."""
+    read = kills.get(KEY)
+    if read is None:
+        return
+    if "grafias" in read:
+        for ev in (ev for match in maps for ev in match.rounds if ev.kills is not None and ev.kills.moments):
+            ev.kills.moments = [m._replace(opponent=whole(read["grafias"].get(m.opponent, m.opponent))) for m in ev.kills.moments]
+        return
+    lines, by_line, by_round = Lines(kills), {}, {}
+    for game, round_no, kind, who, at, name in read.get("lances") or ():
+        by_round.setdefault((game, round_no, kind, who), []).append((at, name))
+        for i in at:
+            by_line.setdefault((kind, who, i), set()).add(name)
+    for game, ev, i in asked(maps):
+        m = ev.kills.moments[i]
+        at = [n for _, n in lines.of(m.opponent)]
+        found = set().union(*(by_line.get((KINDS[m.kind], m.who, n), ()) for n in at)) if at else set()
+        if not found:                                    # (a morte sem linha: a única dele no round)
+            same = by_round.get((game, ev.round_no, KINDS[m.kind], m.who), [])
+            found = {name for was, name in same if not was or not at} if len(same) == 1 else set()
+        ev.kills.moments[i] = m._replace(opponent=whole(found.pop()) if len(found) == 1 else DOUBT)

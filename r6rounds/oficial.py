@@ -165,7 +165,7 @@ def maps_from_result(result) -> list[MapOut]:
     return out
 
 
-def maps_from_folder(folder, clock: bool = True) -> list[MapOut]:
+def maps_from_folder(folder, clock: bool = True, tell=None) -> list[MapOut]:
     """Os mapas das planilhas de vídeo da pasta e das subpastas, do dia mais antigo para o mais novo
     (o mesmo dia: um vídeo depois do outro), com as correções da planilha geral (``report.combined_rows``:
     data e adversário das listas do analista, round de resultado fixado).
@@ -186,7 +186,7 @@ def maps_from_folder(folder, clock: bool = True) -> list[MapOut]:
             why = f"a {SHEET_FILE} da pasta {video} não abriu ({type(exc).__name__})"
             out.append((("", n_video), MapOut("", None, "", (), video, problem=why)))
             continue
-        rows, no_clock = _with_clock(rows, sheet.parent) if clock else (rows, "")
+        rows, no_clock = _with_clock(rows, sheet.parent, tell) if clock else (rows, "")
         no_picks = _picks_waiting(rows, sheet.parent) if clock and no_clock != CLOCK_NOT_YET else ""
         groups: list[list] = []
         for row in rows:
@@ -227,19 +227,19 @@ def _timed(rows) -> bool:
     return any(m.clock != UNSURE for row in rows for m in row.moments)
 
 
-def _with_clock(rows: list, folder: Path) -> tuple[list, str]:
+def _with_clock(rows: list, folder: Path, tell=None) -> tuple[list, str]:
     """As linhas de um vídeo com a hora de cada kill, e por que não há nenhuma. A live rodada antes de o programa ler o relógio
     (0.17.53) tem a que o botão "Relógio das kills" já leu; a caixa-preta não é aberta aqui. A de antes da coluna "Opponent"
-    ganha o nick dos adversários pelas leituras (``relogio_lives.named``), e a de antes de os personagens serem lidos ganha os que o
-    mesmo botão leu (``relogio_lives.with_picks``)."""
+    ganha o nome dos adversários (``relogio_lives.named``: na grade, 1 a 2 minutos na primeira vez; ``tell``: o andamento), e a de
+    antes de os personagens serem lidos ganha os que o mesmo botão leu (``relogio_lives.with_picks``)."""
     if not any(row.kills for row in rows):
         return rows, ""
     from . import relogio_lives
 
     rows = relogio_lives.with_picks(rows, folder)
     if _timed(rows):
-        return relogio_lives.named(rows, folder), ""
-    found = relogio_lives.kept(rows, folder)
+        return relogio_lives.named(rows, folder, tell=tell), ""
+    found = relogio_lives.kept(rows, folder, tell)
     if found is not None:
         return found, "" if _timed(found) else CLOCK_NOT_READ
     return rows, CLOCK_NOT_YET if relogio_lives.can_read(folder) else CLOCK_NEVER

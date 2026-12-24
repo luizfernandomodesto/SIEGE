@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **O nome do adversário agora sai do kill feed também na grade, em cada kill e em cada morte, com a sigla:** "Spiritz matou Kyno.DZ 2:20" e "Spiritz morreu para Kyno.DZ 1:30", no resultado.txt, no relatório, na coluna "Opponent" do "Relógio das kills" e na da "Kill Timings".
+- **Você não aponta nem confirma nada, e não há lista de nomes no programa:** cada vídeo descobre os 5 nomes dele. Quem troca de nick sai com o nick daquele dia.
+- **Na dúvida, "?".** Com "?" no meio ("Sha?iko.G2"), o jogador é aquele e só essa letra não deu para ver. A live em que ele não separa bem os 5 fica com "?".
+- **Lives já rodadas ganham o nome sem baixar nada**, no botão "Relógio das kills" ou em "Enviar uma pasta para a oficial": 1 a 2 minutos por live em grade, só na primeira vez.
+- Na "Kill Timings", o "Kyno" da versão passada vira "Kyno.DZ" sozinho. O que você escreveu não muda sem perguntar.
+- **Personagens nas lives já rodadas** (desde a 0.17.49, com várias telas): saem no botão "Relógio das kills" e vão no envio. O Kali saía Twitch no ataque: consertado.
+- **Cada kill e cada morte do resultado.txt tem o link do vídeo naquela hora**, e o link da aba "Relógio das kills" abre com um clique.
+- **Hora de algumas kills consertada**, 1 a 4 segundos: kill que empurra a de cima no feed, dronagem depois de round curto, round 1 e fim de round.
+- Não precisa colar o código no Google de novo, se já colou o da 0.17.55. W/L, placar, kills, mortes, 1º duelo, objetivo e bans são os mesmos.
+
+### Versão 0.17.55
+
 - **Coluna nova "Opponent", à direita de "Event", na aba "Kill Timings" e no "Relógio das kills":** quem o nosso jogador matou, ou quem o matou. Sai sem a sigla do time; "?" na dúvida; "TK" entre nossos.
 - O nome só sai na live de uma tela só (com o TAB do jogador). Na grade fica "?". As lives de tela única já rodadas ganham o nome sem rodar de novo.
 - **Cole o código no Google de novo, uma vez** (⚙, Copiar o código; no Apps Script, apague tudo, cole, salve e faça Implantar > Gerenciar implantações > lápis > Nova versão). Sem isso, os horários das kills não vão.

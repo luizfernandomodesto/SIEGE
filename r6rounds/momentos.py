@@ -39,6 +39,7 @@ from .killfeed import (
 )
 
 KILL, DEATH, PLANT = "kill", "morreu", "plant"
+VERBS = {KILL: "matou", DEATH: "morreu para"}                # ... com o nome do adversário
 UNREAD = "kills do round"    # o round de kills "?": um aviso só, antes das que apareceram
 UNREAD_WHY = "quase nada do feed foi lido"
 DOUBT = "?"
@@ -70,12 +71,15 @@ class Moment(NamedTuple):
     clock: str = DOUBT       # "2:34", "plant +0:12" ou "?"
     t: float | None = None
     link: str = ""
-    opponent: str = ""       # o nick do adversário (``oponente``): "?" sem certeza, "" não procurado (grade, plant)
+    opponent: str = ""       # o nick do adversário (``oponente``): "?" sem certeza, "" não procurado (e no plant)
 
     def text(self) -> str:
-        """No formato do analista: "Spiritz kill 2:20", "Spiritz morreu 1:30", "Atom plant 0:41"; e "kills do round: ? (...)"."""
+        """No formato do analista: "Spiritz matou Kyno.DZ 2:20", "Spiritz morreu para Kyno.DZ 1:30"; sem o nome, "Spiritz kill
+        2:20" e "Spiritz morreu 1:30"; "Atom plant 0:41"; e "kills do round: ? (...)"."""
         if self.kind == UNREAD:
             return f"{UNREAD}: {DOUBT} ({UNREAD_WHY})"
+        if self.kind in VERBS and self.opponent not in ("", DOUBT, oponente.TK):
+            return f"{self.who} {VERBS[self.kind]} {self.opponent} {self.clock}"
         return f"{self.who} {self.kind} {self.clock}"
 
 
@@ -125,7 +129,8 @@ def round_fields(ev) -> list[Moment]:
 def decide(maps, kills: dict | None) -> None:
     """Põe em cada round com os kills lidos os momentos dele (``RoundKills.moments``), na ordem em que aconteceram. ``kills``:
     as leituras do kill feed (``"kills"`` do leituras.json.gz); sem ``"relogio"`` (leitura antiga), tudo sai "?", só com a
-    hora do vídeo."""
+    hora do vídeo. Na grade os nomes dos adversários vêm das leituras (``oponente.fill``); na análise eles ainda não foram lidos,
+    e o ``nomefeed`` os põe depois."""
     kills = kills or {}
     windows = {id(ev): (lo + quiet, hi) for ev, lo, hi, quiet in _windows(maps)}
     clocks = _Clocks(kills)
@@ -146,6 +151,10 @@ def decide(maps, kills: dict | None) -> None:
                 rk.moments = _round(clocks, ev, rk, *window, names)
             if not ev.placeholder:
                 before = max(before, ev.t_end)
+    try:
+        oponente.fill(maps, kills)
+    except Exception:  # noqa: BLE001 - é só mais um campo: sem ele o resto dos momentos vale
+        pass
 
 
 def _opponents(maps, kills: dict) -> list:
