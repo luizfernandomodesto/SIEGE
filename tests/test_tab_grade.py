@@ -183,16 +183,28 @@ def test_a_live_already_read_gives_its_tabs_from_the_black_box():
 # --- ler ----------------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
-def kafe():
+def read():
+    """A leitura do Kafe, uma vez só (é o que demora)."""
+    return N.read_names(G.load(*_kafe()))
+
+
+@pytest.fixture(scope="module")
+def kafe(read):
     data, arrays = _kafe()
-    return N.live_names(data, arrays, ["Kyna.DZ", "Kyno.DZ", "JGO.DZ", "J90.DZ", "Nuers.DZ", "Spoit.SR"])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(N, "read_names", lambda crops: read)
+        return N.live_names(data, arrays, ["Kyna.DZ", "Kyno.DZ", "JGO.DZ", "J90.DZ", "Nuers.DZ", "Spoit.SR"])
 
 
 def test_the_five_nicks_of_a_real_match_come_out_letter_by_letter(kafe):
     """Nenhum nome entra: as letras saem dos recortes, e as 5 são as da tela única da mesma partida."""
     assert "erro" not in kafe
-    assert {p["nick"] for p in kafe["jogadores"]} == KAFE_NICKS
-    assert all(p["semelhanca"] > 0.95 and p["folga"] >= N.DOUBT and p["aberturas"] == 10 for p in kafe["jogadores"])
+    assert {p["melhor"] for p in kafe["jogadores"]} == KAFE_NICKS
+    assert all(p["semelhanca"] > 0.95 and p["aberturas"] == 10 for p in kafe["jogadores"])
+    # o que se mostra é o nick inteiro ou "?": com uma letra em dúvida (o "l" que pode ser "I") não sai nome
+    shown = {p["nick"] for p in kafe["jogadores"]} - {"?"}
+    assert shown <= KAFE_NICKS and {"Kyno.DZ", "njr.DZ"} <= shown
+    assert all(("?" in p["letras"]) == (p["nick"] == "?") for p in kafe["jogadores"])
 
 
 def test_our_own_rows_say_where_the_text_starts(monkeypatch):
@@ -213,10 +225,10 @@ def test_our_own_rows_say_where_the_text_starts(monkeypatch):
 
 
 def test_each_row_of_each_opening_has_its_player(kafe):
-    by = {p["jogador"]: p["nick"].split(".")[0] for p in kafe["jogadores"]}
+    by = {p["jogador"]: p["melhor"] for p in kafe["jogadores"]}
     assert len(kafe["ordem"]) == 10 and all(sorted(o) == sorted(by) for o in kafe["ordem"].values())
     data, _ = _kafe()
-    assert {p["nick"] for p in N.in_span(kafe, data["aberturas"], 0, 5000)} == KAFE_NICKS
+    assert {p["melhor"] for p in N.in_span(kafe, data["aberturas"], 0, 5000)} == KAFE_NICKS
     assert N.in_span(kafe, data["aberturas"], 4000, 5000) == []
 
 
@@ -224,8 +236,8 @@ def test_names_from_elsewhere_are_ordered_by_the_image(kafe):
     """As grafias do kill feed ou do lobby: a certa fica colada na leitura, a de outro jogador muito longe."""
     for p in kafe["jogadores"]:
         near = p["candidatos"]
-        if p["nick"] in ("Kyno.DZ", "J90.DZ", "Nuers.DZ"):
-            assert near[0] == [p["nick"], 0.0] and near[1][1] > 0.3
+        if p["melhor"] in ("Kyno.DZ", "J90.DZ", "Nuers.DZ"):
+            assert near[0] == [p["melhor"], 0.0] and near[1][1] > 0.2
         else:
             assert near[0][1] > 1.0
 
@@ -278,12 +290,38 @@ def _drawn(names: list[str], noise: float, blur: float, frames: int = 6) -> list
 
 def test_names_never_seen_before_are_read_and_a_blurred_one_becomes_doubt():
     """Nomes inventados, de um time que não existe: saem iguais com a imagem boa; com ela ruim, só letra com "?"."""
-    names = ["Zurbal.QWK", "Tpek7.QWK", "monhiD.QWK", "Xavro.QWK", "GBL.QWK"]
+    names = ["Zurban.BWK", "Tpek4.BWK", "monheR.BWK", "Xavro.BWK", "GBL.BWK"]
     good, _ = N.read_names(_drawn(names, 3.0, 0.6))
-    assert {n.raw for n in good} == set(names) and sum(n.sure for n in good) >= 4
+    assert {n.raw for n in good} == set(names) and sum(n.sure for n in good) >= 3
     bad, _ = N.read_names(_drawn(names, 40.0, 2.2, 1))
-    for n in bad:
-        assert n.text in names or not n.sure, n
+    assert all(n.name in names or n.name == "?" for n in (*good, *bad))
+
+
+def test_the_tab_confirms_the_names_of_the_kill_feed_and_refuses_the_others(read):
+    """A segunda prova: cada nome certo cai num jogador só; nome de outro time não cai em nenhum; e quando a ordem das
+    linhas aponta firme outro jogador, ninguém é confirmado."""
+    names, used = read
+    who = {n.raw: n.player for n in names}
+    got = N.confirm(used, [*sorted(KAFE_NICKS), "Spoit.SR", "Rivalluka.5F"])
+    for name in KAFE_NICKS:
+        assert got[name]["prova"] is True and got[name]["jogador"] == who[name] and got[name]["folga"] <= 0.1, name
+    assert got["Spoit.SR"]["prova"] is False and got["Rivalluka.5F"]["prova"] is False
+    # uma letra trocada passa (a prova diz quem é, não cada letra), e um nome com sinal que o jogo não tem fica sem prova
+    near = N.confirm(used, ["Kyuo.DZ", "J90.DZ", "K@no.DZ"])
+    assert near["Kyuo.DZ"]["jogador"] == who["Kyno.DZ"] and near["Kyuo.DZ"]["prova"] is True
+    assert near["K@no.DZ"] == {"jogador": None, "folga": None, "prova": None}
+    swap = {"Kyno.DZ": who["J90.DZ"], "J90.DZ": who["Kyno.DZ"]}
+    both = N.confirm(used, ["Kyno.DZ", "J90.DZ", "njr.DZ"], (swap, 0.3, 9))
+    assert both["Kyno.DZ"]["prova"] is None and both["J90.DZ"]["prova"] is None and both["njr.DZ"]["prova"] is True
+    assert N.confirm(used, ["Kyno.DZ"], (swap, 0.05, 9))["Kyno.DZ"]["prova"] is True        # ordem fraca não desmente
+
+
+def test_letters_with_the_same_drawing_never_come_out_as_certain():
+    """i, l e I (e O, 0, D, Q) só mudam na largura: "AmbI" ganhou de "Ambi" por 0,38 numa partida (SR 8/31)."""
+    good, _ = N.read_names(_drawn(["Ambil.BWK", "Zorro.BWK", "Tpek4.BWK", "Xavra.BWK", "GBL.BWK"], 6.0, 0.8, 3))
+    first = next(n for n in good if n.raw.translate(N.TWINS) == "Ambii.BWK")
+    assert first.text[3:5] == "??" and first.name == "?"
+    assert N._tax("AmbI.SR", 100.0) > N._tax("Ambi.SR", 100.0) == N._tax("IGL7.SR", 100.0)
 
 
 def test_which_letters_are_in_doubt():

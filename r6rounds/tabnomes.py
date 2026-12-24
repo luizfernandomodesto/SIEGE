@@ -39,6 +39,7 @@ MAX_CHARS = 15
 SIGNS = ".-_"
 PRICE = 0.006                               # preço de cada letra, em fração da tinta da linha
 SECOND_DOT = 0.04
+ODD_I = 0.04                                # "I" no meio de minúscula: quase sempre é o "i" ou o "l" borrado ("AmbI")
 BRANCH = 22                                 # letras tentadas depois de cada começo
 WORK = 5000                                 # grafias abertas numa busca até apertar o corte
 # O começo do nosso nick (com a sigla do dia o resto muda), como o TAB escreve: a régua de cada tela.
@@ -328,8 +329,9 @@ def _splat(lines: list[Line], place: dict[int, Place]) -> dict:
 
 
 def _tax(text: str, ink: float) -> float:
-    """O preço de uma grafia: cada letra e cada ponto além do primeiro."""
-    return ink * (PRICE * len(text) + SECOND_DOT * max(0, text.count(".") - 1))
+    """O preço de uma grafia: cada letra, cada ponto além do primeiro e cada "I" junto de letra minúscula."""
+    odd = sum(c == "I" and (text[max(0, i - 1):i].islower() or text[i + 1:i + 2].islower()) for i, c in enumerate(text))
+    return ink * (PRICE * len(text) + SECOND_DOT * max(0, text.count(".") - 1) + ODD_I * odd)
 
 
 def beam(A: Letters, lines: list[Line], place: dict[int, Place], keep: int = 10, top: int = 40, cut: float = 0.05
@@ -632,8 +634,17 @@ class Nick:
     def sure(self) -> bool:
         return bool(self.text) and UNKNOWN not in self.text
 
+    @property
+    def name(self) -> str:
+        """O que se pode mostrar: o nick inteiro ou "?". ``text`` (só algumas letras certas) é pista, não nome."""
+        return self.text if self.sure else UNKNOWN
+
 
 DOUBT = 0.10                                # folga mínima (fração do erro que sobra) para uma letra ser certa
+# Letras que neste tamanho são o mesmo desenho, só a largura muda (0,4 a 0,9 un.): "AmbI" ganhou de "Ambi" por 0,38
+TWINS, TWIN_DOUBT = str.maketrans("lIOQD", "ii000"), 0.6
+SKETCHED, SKETCH_DOUBT = frozenset("367QYq_-"), 0.3      # letras ainda desenhadas só com a fonte livre (sem amostra do jogo)
+TAG_DOUBT = 0.3                             # a sigla: folga somada de todas as linhas do time (medido: a certa nunca perdeu)
 OWN_TAG = 0.15                              # quem usa outra sigla (ou "c9" no lugar de "C9") precisa provar mais
 LIKE_MIN = 0.88                             # a imagem parece menos que isso com a melhor grafia: nada é certo, o nick é "?"
 RIVALS = 12
@@ -644,6 +655,13 @@ def split(text: str) -> tuple[str, str]:
     """("Kyno", "DZ") de "Kyno.DZ"; a sigla vem depois do último ponto."""
     body, dot, tag = text.rpartition(".")
     return (body, tag) if dot and body and 1 <= len(tag) <= 6 else (text, "")
+
+
+def _least(best: str, other: str, usual: float) -> float:
+    """A folga que ``best`` precisa ter sobre ``other`` para valer."""
+    if best.translate(TWINS) == other.translate(TWINS):
+        return TWIN_DOUBT
+    return max(usual, SKETCH_DOUBT) if (set(best) ^ set(other)) & SKETCHED else usual
 
 
 def doubtful(best: str, other: str) -> set[int]:
@@ -723,7 +741,7 @@ def decide(A: Letters, players: dict[int, list[Line]], place: dict[int, Place], 
     unit = float(np.mean([base[p] for p in users])) if users else 1.0
     bad_tag: set[int] = set()
     for other, extra in rest.items():
-        if extra < DOUBT * unit:
+        if extra < _least(tag, other, TAG_DOUBT) * unit:
             bad_tag |= doubtful(tag, other)
     out = []
     for p in sorted(base):
@@ -745,7 +763,7 @@ def decide(A: Letters, players: dict[int, list[Line]], place: dict[int, Place], 
         rivals = sorted((round((v - left) / left, 3), t) for t, v in pool.items() if t != raw)
         doubt = {len(raw) - len(tag) + i for i in bad_tag} if own else set()
         for gap, t in rivals:
-            if gap < DOUBT:
+            if gap < _least(raw, t, DOUBT):
                 doubt |= doubtful(raw, t)
         e = measure(A, players[p], place, [raw], A.length(raw) + 8, True)[0]
         w = [min(o.n, 10) ** 0.5 for o in players[p]]
@@ -922,6 +940,37 @@ def order_link(order: dict, times: dict, kills: list[tuple[float, object]], span
     return {w: players[p] for w, p in zip(who, got[0][1])}, round(float((got[0][0] - second) / most), 3), used
 
 
+# Folga de um nome vindo de fora na linha do TAB. Medido em 28 trechos: 138 de 140 nomes certos até 0,42; dos 2.212 nomes
+# de outros times nenhum abaixo de 0,88 (e só 1 abaixo de 1,2)
+SAME, OTHER = 0.5, 1.2
+ORDER_SURE, ORDER_USED = 0.15, 6            # quando a ordem das linhas pode desmentir um nome
+
+
+def confirm(used: dict, names: list[str], order: tuple[dict, float, int] | None = None, letters: Letters | None = None
+            ) -> dict[str, dict]:
+    """Segunda prova dos nomes lidos no kill feed (ou no lobby) da mesma partida: {nome: {"jogador", "folga", "prova"}}.
+
+    ``prova`` é True se há um jogador do TAB que a imagem diz ser ele (``SAME``) e só ele (nenhum outro dos ``names``
+    chega perto daquela linha, nem ele de outra: ``OTHER``); False se nenhuma linha do TAB parece com ele; None sem
+    certeza. ``order`` é o que ``order_link`` devolve com os grupos chamados pelos ``names``: se ela aponta firme outro
+    jogador, a prova também vira None. A prova diz QUEM é, não cada letra: uma letra parecida (l por I) passa por ela."""
+    near = compare(used, names, letters)
+    gaps = {p: dict(got) for p, got in near.items()}
+    out = {}
+    for name in dict.fromkeys(names):
+        got = sorted((g[name], p) for p, g in gaps.items() if name in g)
+        if not got:                                     # (nenhuma linha lida, ou sinal que o jogo não aceita)
+            out[name] = {"jogador": None, "folga": None, "prova": None}
+            continue
+        gap, player = got[0]
+        rival = min([g for g, _ in got[1:]] + [g for n, g in gaps[player].items() if n != name], default=OTHER)
+        proof = True if gap <= SAME and rival >= OTHER else False if gap >= OTHER else None
+        if proof and order and order[1] >= ORDER_SURE and order[2] >= ORDER_USED and order[0].get(name, player) != player:
+            proof = None
+        out[name] = {"jogador": player, "folga": gap, "prova": proof}
+    return out
+
+
 # --- Nas leituras de uma live -------------------------------------------------------------------
 
 KEY = "nomes_tab"
@@ -935,8 +984,8 @@ def live_names(data: dict, arrays: dict | None, candidates=()) -> dict:
     try:
         crops = G.load(data, arrays) if arrays else []
         names, used = read_names(crops) if crops else ([], {"order": {}})
-        out = {"formato": 1, "jogadores": [{"nick": n.text, "melhor": n.raw, "folga": n.gap, "semelhanca": n.like,
-                                            "aberturas": n.openings, "jogador": n.player,
+        out = {"formato": 1, "jogadores": [{"nick": n.name, "letras": n.text, "melhor": n.raw, "folga": n.gap,
+                                            "semelhanca": n.like, "aberturas": n.openings, "jogador": n.player,
                                             "rivais": [[t, g] for t, g in n.rivals]} for n in names],
                "ordem": {str(i): list(o) for i, o in sorted(used["order"].items())}}
         if names and candidates:
@@ -954,7 +1003,7 @@ def summary(names: dict | None) -> str:
         return "não lido"
     if names.get("erro"):
         return f"parou no meio ({names['erro']})"
-    who = ", ".join(p["nick"] for p in names["jogadores"]) or "nenhum nick"
+    who = ", ".join(p["letras"] for p in names["jogadores"]) or "nenhum nick"
     return f"{who} ({len(names['ordem'])} aberturas, {names['tempo']:.0f} s)"
 
 
