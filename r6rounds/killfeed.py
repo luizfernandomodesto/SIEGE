@@ -4773,7 +4773,8 @@ def _short_last(ev, rk: RoundKills, banner: "_BannerLines") -> int:
                 or for_decision(ev)[0] is not None):
             return 0
     good = [c for c in _short_votes(rk, tb, banner)
-            if (len(c["lines"]) >= 2 or c["alone"]) and _alive_at(rk, c["who"], c["t"])]
+            if (len(c["lines"]) >= 2 or c["alone"]) and _alive_at(rk, c["who"], c["t"])
+            and not banner.teamkill(c, rk.events)]
     if not good or total + len(good) > ROUND_KILLS or (not over and total + len(good) != ROUND_KILLS):
         return 0
     for c in good:
@@ -5213,6 +5214,8 @@ def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[floa
 
     if not mine or any(sure(ln) for ln in mine):
         return None
+    if any(ln.tile != mine[0].tile and not _same_row(mine[0], ln) for ln in mine):
+        return None         # (o grupo de GROUP_GAP_S pode juntar a linha do fogo amigo e uma kill dele logo depois)
     rows: dict[int, Line] = {}
     for ln in mine:
         if ln.tile not in rows or ln.seen > rows[ln.tile].seen:
@@ -5241,6 +5244,20 @@ def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[floa
     if max(max(ln.net_all[:size]) for ln in lines_) < TK_HALF and rival >= max(TK_TRACE, TK_RIVAL * mean[w]):
         return None, []
     return None
+
+
+def _of_teamkill(fe: FeedEvent, friendly: list[FeedEvent], feed: list[Line]) -> bool:
+    """A kill ``fe``, que outra regra poria no round, é a linha de um fogo amigo já visto nele (``friendly``)? É, com qualquer
+    nome, se é a mesma linha física, e com o nome de quem atirou até REBORN_S depois: a linha achada de novo. Menos a linha
+    nova: a que nasce na fileira de baixo junto com a da mesma fileira de FILL_NEAR outras telas é outra kill dele."""
+    keys = {_line_key(ln) for e in friendly for ln in e.lines}
+    if any(_line_key(x) in keys or any(_same_row(ln, x) for e in friendly for ln in e.lines) for x in fe.lines):
+        return True
+    if not any(e.who == fe.who and -LINE_GAP_S <= fe.t - e.t <= REBORN_S for e in friendly):
+        return False
+    return not any(x.obs and x.obs[0].pos == 0 and FILL_NEAR <= len({
+        m.tile for m in feed if m.tile != x.tile and m.seen >= FILL_SEEN and m.obs and m.obs[0].pos == 0
+        and abs(m.birth - x.birth) <= LINE_GAP_S}) for x in fe.lines)
 
 
 # a troca de nome pela leitura com os nicks aprendidos (``_rename``)
@@ -5990,6 +6007,15 @@ class _BannerLines:
         self.said = sorted(m.birth for m in said)
         self._scores: dict[int, tuple] = {}
         self._base: dict[int, np.ndarray] = {}
+        self._teams: tuple | None = None
+
+    def teamkill(self, c: dict, inside: list[FeedEvent]) -> bool:
+        """(0.17.57) A linha física ``c`` é fogo amigo pela cor (``_same_team``) ou pela rede (``_net_teamkill``)?"""
+        if self._teams is None:
+            self._teams = _net_index(self.lines), _apart_index(self.lines)
+        net, apart = self._teams
+        fe = FeedEvent(c["t"], "kill", c["who"], 1, len({ln.tile for ln in c["lines"]}), {}, lines=tuple(c["lines"]))
+        return _same_team(fe, apart) or _net_teamkill(fe, inside, net, apart) is not None
 
     def scores(self, ln: Line) -> tuple:
         # as notas com 3 casas, como ficam gravadas na leitura (``Line.to_dict``): a análise e a refação votam
@@ -6066,6 +6092,8 @@ def _banner_candidates(ev, rk: RoundKills, start: float, banner: _BannerLines, e
             why.append("já morto")
         if any(e.kind == "kill" and e.who == who and abs(e.t - c["t"]) <= ULTIMA_OWN_KILL_S for e in evs):
             why.append("kill perto")
+        if not why and banner.teamkill({**c, "who": who}, [e for e in evs if start <= e.t <= tb + ULTIMA_LINE_S]):
+            why.append("fogo amigo")
         out.append({"t": c["t"], "tiles": len(c["tiles"]), "seen": max(ln.seen for ln in c["lines"]), "who": who,
                     "margin": margin, "leads": leads, "guards": not why,
                     "why": "folga" if margin < ULTIMA_MARGIN else (why[0] if why else None), "lines": c["lines"]})
@@ -6353,6 +6381,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             start <= rec["t"] <= ev.t_start + LAST_DEATH_S for rec in objective or ())
         inside = [fe for fe in evs if start <= fe.t < hi]
         friendly: list[FeedEvent] = []
+        foes: list[tuple[float, int]] = []          # (0.17.57) o fogo amigo deles que a rede vê
         if single:
             inside = [fe for fe in inside if not _marker(fe, inside)]
         weak: list[FeedEvent] = []
@@ -6393,6 +6422,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                     if shot is not None:
                         friendly.append(fe)
                         victim, hit = shot
+                        if victim is None:
+                            foes.append(_order_key(fe))
                         if victim is not None and victim not in rk.died and not any(
                                 e.kind == "morte" and e.who == victim and not (e.order_only or e.wiped_only) for e in inside):
                             rk.events.append(FeedEvent(min(ln.birth for ln in hit), "morte", victim, 1, len(hit),
@@ -6405,14 +6436,24 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.kills[fe.who] = rk.kills.get(fe.who, 0) + fe.count
             else:
                 rk.died.add(fe.who)
+        after = [fe for fe in (*late.get(id(ev), []), *fresh.get(id(ev), [])) if fe.kind == "kill" and fe.lines]
+        if after and not single:
+            # (0.17.57) nem a que nasce logo depois do banner: o fogo amigo deles que acaba o round
+            if apart_index is None:
+                apart_index = _apart_index(feed)
+            if net_index is None:
+                net_index = _net_index(feed)
+            friendly += [fe for fe in after if _same_team(fe, apart_index)
+                         or _net_teamkill(fe, inside + after, net_index, apart_index) is not None]
         if friendly:
             # (0.17.57) a linha do fogo amigo achada de novo numa tela não completa a conta do round ganho (CONTA-F, as cópias)
-            need, reborn = ([fe for fe in group if not any(
-                e.who == fe.who and -LINE_GAP_S <= fe.t - e.t <= REBORN_S for e in friendly)] for group in (need, reborn))
+            need, reborn = ([fe for fe in group if not _of_teamkill(fe, friendly, feed)] for group in (need, reborn))
         if id(ev) in late:
             # a linha achada de novo depois do banner (LATE_S): conta aqui, se não é a mesma de um evento
             # do round (o mesmo rótulo nos REBORN_S antes)
             for fe in late[id(ev)]:
+                if any(fe is e for e in friendly):
+                    continue
                 if any(e.kind == fe.kind and e.who == fe.who and 0 <= fe.t - e.t <= REBORN_S for e in rk.events):
                     continue
                 rk.events.append(replace(fe, late=True))
@@ -6486,7 +6527,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             reborn = [fe for fe in reborn if not any(fe is x for x in real)]
         before = list(rk.events)
-        edge = [fe for fe in fresh.get(id(ev), []) if fe.t <= ev.t_start + EDGE_S and fe.tiles >= EDGE_TILES]
+        new = [fe for fe in fresh.get(id(ev), []) if not any(fe is e for e in friendly)]
+        edge = [fe for fe in new if fe.t <= ev.t_start + EDGE_S and fe.tiles >= EDGE_TILES]
         if edge and _fresh_kills(rk, edge):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         opener = first if first is not None and first.order_only else None
@@ -6508,7 +6550,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         if banner is not None and _needs_last_kill(ev, rk):
             # a última kill do round ganho por eliminação: a linha nova logo depois do banner (R4, LATE_NEW_S) ou,
             # sem ela, a linha do banner pelo voto com fundo (ÚLTIMA-F); nenhuma das duas é o primeiro duelo
-            if _fresh_kills(rk, fresh.get(id(ev), [])) or _last_kills(ev, rk, start, banner, evs):
+            if _fresh_kills(rk, new) or _last_kills(ev, rk, start, banner, evs):
                 rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             elif sum(rk.kills.values()) == ROUND_KILLS - 1:
                 rk.last_hint = _last_hint(ev, rk, start, banner, evs)
@@ -6525,7 +6567,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.last_hint = None
         if renames and _rename(rk, [x for x in renames if start <= x[0].t < hi]):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
-        if labeled and _add_extra(rk, [fe for fe in labeled if start <= fe.t < hi], by_birth, opener):
+        if labeled and _add_extra(rk, [fe for fe in labeled if start <= fe.t < hi and not (
+                fe.kind == "kill" and friendly and _of_teamkill(fe, friendly, feed))], by_birth, opener):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if halves and _joined_kills(rk, [h for h in halves if start <= h[0] < hi], feed, opener, friendly):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
@@ -6553,7 +6596,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
-        theirs = sorted((round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi)
+        theirs = sorted([(round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi]
+                        + [(round(b, 2), above, b) for b, above in foes])
         if theirs and (first is None or theirs[0][:2] < _rounded_key(_order_key(first))):
             rk.their_teamkill = theirs[0][2]
         if loss is not None:

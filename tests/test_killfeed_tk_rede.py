@@ -11,7 +11,7 @@ import pytest
 
 from r6rounds import killfeed as KF
 from r6rounds.rounds import MatchMap, RoundEvent
-from tests.test_killfeed_conta import BANNER, _decided, _kills
+from tests.test_killfeed_conta import BANNER, _decided, _kills, _line
 from tests.test_killfeed_troca_e_resto import _row
 
 
@@ -132,6 +132,80 @@ def test_two_kills_together_are_left_alone():
     assert _lost(_ours() + twice).kills == {"Kason": 2}
 
 
+@pytest.mark.parametrize("dt", [0.5, 1.0, 1.5])
+def test_the_kill_of_the_shooter_right_after_the_teamkill_is_not_lost(dt):
+    """O Kason mata o Hotancold e, até 1,5 s depois, um deles. O evento junta a linha do fogo amigo, com o rótulo na tela 0, e
+    a da kill, com o rótulo na tela 3: são duas linhas, e não dá para tirar o evento inteiro."""
+    shot = [_row(k, 240.0, kill="Kason", named=k == 0, rows=(0, 0, 1), net=_notes({"Kason": 0.5}, {"Hotancold": 0.75}))
+            for k in (0, 1, 2)]
+    kill = [_row(k, 240.0 + dt, kill="Kason", named=k == 3, net=_notes({"Kason": 0.70}, {})) for k in (0, 1, 2, 3)]
+    assert _lost(shot + kill).kills == {"Kason": 1}
+
+
+def _same_color(t=240.0):
+    """O fogo amigo do Kason que a cor já tirava (``_same_team``)."""
+    return _colored([_row(k, t, kill="Kason", p=0.90) for k in (0, 1, 2)], 0.05, 0.02, -0.03)
+
+
+def test_the_next_line_of_the_shooter_completes_the_won_round():
+    """6 s depois do fogo amigo, uma linha nova dele, lida numa tela só: nasce na fileira de baixo em 3 telas, e é a 5ª kill do
+    round ganho, como na 0.17.55. A mesma leitura na fileira de cima é a linha velha achada de novo."""
+    def read(pos):
+        return [_line(3, 246.0, pos=pos, kill={"Kason": 0.74})] + [_line(k, 246.0) for k in (4, 5)]
+    rk = _decided(_kills("Atom", n=4) + _same_color() + read(0))
+    assert rk.kills == {"Atom": 4, "Kason": 1} and [e.t for e in rk.events if e.filled] == [246.0]
+    assert _decided(_kills("Atom", n=4) + _same_color() + read(1)).kills == {"Atom": 4}
+    # uma só das outras telas mostra a linha nascer: não há prova de que ela é nova
+    old = [_line(3, 246.0, kill={"Kason": 0.74}), _line(4, 246.0), _line(5, 246.0, n=KF.FILL_SEEN - 1)]
+    assert _decided(_kills("Atom", n=4) + _same_color() + old).kills == {"Atom": 4}
+
+
+@pytest.mark.parametrize("t", [300.5, 301.0, 302.5, 303.5])
+def test_the_teamkill_after_the_banner_is_not_the_last_kill(t):
+    """O fogo amigo que nasce depois do banner (300,0), no round ganho com 4 kills: nem a rede nem a cor deixam a R4
+    (``_fresh_kills``) contar a linha."""
+    four = _kills("Atom", n=4)
+    split = [{"Kason": 0.27, "Hotancold": 0.34}, {"Kason": 0.29, "Atom": 0.28}, {"Kason": 0.25, "Atom": 0.47}]
+    theirs = [_row(k, t, kill="Kason", named=k < 2, net=_notes(q, {})) for k, q in enumerate(split)]
+    for lines_ in (theirs, _ours(t=t), _same_color(t)):
+        assert _decided(four + lines_).kills == {"Atom": 4}
+    assert _decided(four + [_row(k, t, kill="Kason") for k in (0, 1, 2)]).kills == {"Atom": 4, "Kason": 1}
+
+
+def test_the_teamkill_at_the_banner_is_not_the_last_kill_of_somebody_else():
+    """A linha do adversário matando o adversário junto com o banner: os moldes leem "Kason" em 2 telas e "GMZ" em 3. Sem o
+    evento dela, a ÚLTIMA-F (``_last_kills``) votava na linha e dava a kill, com outro nome."""
+    split = [{"Kason": 0.27, "Hotancold": 0.34}, {"Kason": 0.29, "Hotancold": 0.28}, {"Kason": 0.25, "Hotancold": 0.47}]
+
+    def banner(nets):
+        out = [_row(k, 300.0, kill="Kason", net=nets[k]) for k in (0, 1)]
+        for k in (2, 3, 4):
+            ln = _line(k, 300.0, kill={"GMZ": 0.60, "Kason": 0.30})
+            ln.net_all = nets[k % 3]
+            out.append(ln)
+        return out
+    empty = [_line(k, 100.0 + 3 * i) for i in range(12) for k in range(5)]
+    four = _kills("Atom", n=4) + empty
+    assert _decided(four + banner([_notes(q, {}) for q in split])).kills == {"Atom": 4}
+    # sem a rede, a linha vale pelos moldes, como antes
+    assert sum(_decided(four + banner([None] * 3)).kills.values()) == 5
+
+
+def test_the_reading_with_the_learned_nicks_does_not_bring_the_teamkill_back():
+    """O evento da mesma linha na leitura com os nicks aprendidos (``labeled``): nem com o nome de quem atirou nem com outro."""
+    ev = RoundEvent(t_start=BANNER, t_end=BANNER + 3, round_no=1, result="L", how="", confidence=1.0, cause="objetivo")
+
+    def played(*extra):
+        KF.decide([MatchMap(1, [ev], name="Mapa")], _ours(), labeled=list(extra))
+        return ev.kills.kills
+
+    def again(who, t):
+        lines_ = [_line(k, t, kill={who: 0.90}) for k in (0, 1)]
+        return KF.FeedEvent(t, "kill", who, 1, 2, {k: (t, 0) for k in (0, 1)}, lines=tuple(lines_))
+    assert played(again("Kason", 240.0)) == played(again("GMZ", 240.0)) == played(again("Kason", 243.0)) == {}
+    assert played(again("GMZ", 243.0)) == {"GMZ": 1}            # outra linha, de outro
+
+
 def test_the_victim_that_dies_in_another_line_or_kills_later_is_a_misread():
     """Quem morre em outra linha, ou mata depois, não morreu nesta: a kill fica."""
     for t in (230.0, 247.0):
@@ -181,6 +255,18 @@ def _theirs(killers, sides=()):
 def test_the_net_split_between_two_of_ours_reads_nobody(killers, counts):
     rk = _lost(_theirs(killers))
     assert rk.kills == ({"Kason": 1} if counts else {}) and rk.died == set()
+
+
+def test_their_teamkill_before_our_first_line_is_flagged():
+    """O primeiro duelo é a 1ª linha com um dos nossos, e o aviso diz onde olhar (a regra do analista para o fogo amigo deles)."""
+    split = [{"Kason": 0.27, "Hotancold": 0.34}, {"Kason": 0.29, "Atom": 0.28}, {"Kason": 0.25, "Atom": 0.47}]
+    first = [_row(k, 240.0, kill="GMZ") for k in (0, 1, 2)]
+    before = _theirs(split)
+    for ln in before:
+        ln.birth, ln.obs = 230.0, [KF.Obs(o.t - 10.0, o.pos, o.names, o.you) for o in ln.obs]
+    rk = _lost(before + first)
+    assert rk.kills == {"GMZ": 1} and rk.opening == ("Gomez", "OPK") and rk.their_teamkill == 230.0
+    assert _lost(_theirs(split) + [_row(k, 230.0, kill="GMZ") for k in (0, 1, 2)]).their_teamkill is None
 
 
 def test_the_color_keeps_the_weak_kill():
