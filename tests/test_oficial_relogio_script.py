@@ -1108,6 +1108,30 @@ def test_the_opponent_goes_with_its_kill():
     assert {v(r[13]): v(r[9]) for r in tab(google)["linhas"][1:] if v(r[13])} == {"no Ashn": "Ashn", "no Kyno": "Kyno"}
 
 
+@pytest.mark.parametrize("typed", ["-", "+1", "@ashn", "x" * 61, "Ashn\nou Kyno"])
+def test_what_he_typed_as_opponent_goes_back_as_it_was(typed):
+    # uma anotação dele na "Opponent" de um round que ainda ganha alguma coisa não pode barrar os horários do envio
+    rows = [[*row] for row in FULL]
+    rows[4][9] = typed                                  # a 1ª linha do round 2 (linha 6 da aba)
+    google = Google(clock_tab(rows))
+    before = at(rows[4:8], 6)
+    after = [[*row] for row in rows[4:8]]
+    after[1][9] = "Kyno"
+    assert save(google, swaps=[(before, after)])["ok"]
+    assert written(google)[4][9] == typed and written(google)[5][9] == "Kyno"
+    # o mesmo valor em outra linha do round (ele copiou) também passa; um que não está na aba, não
+    again = [[*row] for row in after]
+    again[3][9] = "-"
+    reply = save(google, swaps=[(at(after, 6), again)])
+    assert reply["ok"] if typed == "-" else reply["erro"] == "valor"
+    # e o que começa como fórmula o script não grava de volta
+    formula = [[*row] for row in FULL]
+    formula[4][9] = "=1+1"
+    google = Google(clock_tab(formula))
+    before = at(formula[4:8], 6)
+    assert save(google, swaps=[(before, [[*row] for row in formula[4:8]])])["erro"] == "valor" and not google.touched
+
+
 def test_the_opponent_has_the_rule_of_a_short_text():
     google = Google(clock_tab())
     for name in ("Spiff", "?", "TK", "", "a.b"):

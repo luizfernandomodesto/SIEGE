@@ -36,7 +36,7 @@ from .oficial_relogio import NONE_IN_MAP, UNSURE_MAP
 from .oficial_relogio import SCRIPT as CLOCK_SCRIPT
 from .oficial_relogio import TAB as CLOCK_TAB
 from .oficial_relogio import WHAT as CLOCK_WHAT
-from .oficial_relogio import SCRIPT as CLOCK_SCRIPT, Tab as ClockTab
+from .oficial_relogio import Tab as ClockTab
 
 SEND_TEXT = "Enviar para a oficial"
 FOLDER_TEXT = "Enviar uma pasta para a oficial"

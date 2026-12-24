@@ -649,9 +649,12 @@ function gravarRelogio_(pedido) {
   const lista = (valor) => (Array.isArray(valor) ? valor : []);
   if ((pedido.novas && !Array.isArray(pedido.novas)) || (pedido.trocas && !Array.isArray(pedido.trocas))) throw torto_();
   const blocos = lista(pedido.novas).map(blocoDoPedido_);
-  const trocas = lista(pedido.trocas).map((t) => ({
-    antes: linhasDoPedido_(t && t.antes, true), depois: linhasDoPedido_(t && t.depois, false),
-  }));
+  const trocas = lista(pedido.trocas).map((t) => {
+    const antes = linhasDoPedido_(t && t.antes, true);
+    // (o que ele escreveu na "Opponent" deste round fica como está, mesmo que o script não gravasse um valor assim)
+    const dele = new Set(antes.map((l) => String(l[1 + COL_OPONENTE]).trim()));
+    return { antes: antes, depois: linhasDoPedido_(t && t.depois, false, dele) };
+  });
   const antes = [].concat(...trocas.map((t) => t.antes));
   const quantas = antes.length + trocas.concat(blocos).reduce((n, x) => n + (x.depois || x.linhas).length, 0);
   if (!quantas) return { ok: true, gravadas: 0, primeiras: [], aviso: '' };
@@ -740,8 +743,11 @@ function blocoDoPedido_(bloco) {
   return { depoisDe: de, vistas: vistas, linhas: linhas };
 }
 
-/** As linhas do pedido, com cada valor conferido pela regra da coluna dele (nas que o programa viu, só o tipo). */
-function linhasDoPedido_(linhas, comNumero) {
+/**
+ * As linhas do pedido, com cada valor conferido pela regra da coluna dele (nas que o programa viu, só o tipo). "dele": os
+ * "Opponent" que já estão nas linhas que saem, e que por isso podem voltar (menos o que começa como fórmula).
+ */
+function linhasDoPedido_(linhas, comNumero, dele) {
   if (linhas === undefined || linhas === null) return [];
   const tamanho = LARGURA_DO_RELOGIO + (comNumero ? 1 : 0);
   if (!Array.isArray(linhas) || linhas.some((l) => !Array.isArray(l) || l.length !== tamanho
@@ -750,7 +756,8 @@ function linhasDoPedido_(linhas, comNumero) {
   }
   if (comNumero) return linhas;
   for (const linha of linhas) {
-    const ruim = linha.findIndex((v, j) => !COLUNAS_DO_RELOGIO[j].vale(v));
+    const ruim = linha.findIndex((v, j) => !COLUNAS_DO_RELOGIO[j].vale(v)
+      && !(j === COL_OPONENTE && dele && dele.has(v) && !/^=/.test(v)));
     if (ruim >= 0) {
       throw recusa_('valor', 'valor que o script não grava na coluna "' + COLUNAS_DO_RELOGIO[ruim].titulo + '" da aba "'
         + ABA_RELOGIO + '"');
