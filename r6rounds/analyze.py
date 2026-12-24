@@ -885,18 +885,22 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         log(f"  Relógio das kills: {momentos.summary(maps)}")
     except Exception as exc:      # noqa: BLE001 (é só mais um campo: o que já foi lido vale, e ele sai "?")
         log(f"  Relógio das kills: parou no meio ({type(exc).__name__}: {exc})")
+    tabs = None
     if "tab_grade" in data:
-        from . import tabnomes
-
         # os nicks do adversário no TAB das telas da grade: nada acima depende deles
-        t0 = time.time()
-        tabs = search.grid_tab.arrays()
-        data[tabnomes.KEY] = tabnomes.live_names(data["tab_grade"], tabs)
-        stats.t_kills += time.time() - t0
-        log(f"  TAB na grade: {tabnomes.summary(data[tabnomes.KEY])}")
+        try:
+            from . import tabnomes
+
+            t0 = time.time()
+            tabs = search.grid_tab.arrays()
+            data[tabnomes.KEY] = tabnomes.live_names(data["tab_grade"], tabs)
+            stats.t_kills += time.time() - t0
+            log(f"  TAB na grade: {tabnomes.summary(data[tabnomes.KEY])}")
+        except Exception as exc:      # noqa: BLE001 (é só mais um campo: a live fica sem estes nicks)
+            log(f"  TAB na grade: parou no meio ({type(exc).__name__}: {exc})")
     if stats.readings is not None:
         stats.readings["kills"] = data
-        if "tab_grade" in data:
+        if tabs is not None:
             from .readings import TAB_GRID_KEY
 
             stats.readings[TAB_GRID_KEY] = tabs

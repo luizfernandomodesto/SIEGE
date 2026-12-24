@@ -41,6 +41,10 @@ PRICE = 0.006                               # preço de cada letra, em fração 
 SECOND_DOT = 0.04
 BRANCH = 22                                 # letras tentadas depois de cada começo
 WORK = 5000                                 # grafias abertas numa busca até apertar o corte
+# O começo do nosso nick (com a sigla do dia o resto muda), como o TAB escreve: a régua de cada tela.
+OURS = ("Atom.", "GMZ.", "Hotancold.", "Kason.", "SpiriTz.")
+NEAR = 0.3
+RULER_LIKE, RULER_GAP = 0.80, 0.10
 
 
 class Letters:
@@ -118,6 +122,10 @@ class Place:
     dy: float = 0.0
     slope: float = 0.0
     blur: tuple[float, float] = (0.6, 0.6)
+    near: float | None = None           # o começo que as NOSSAS linhas dão (``ruler``): o deles não sai de perto
+
+    def far(self, dx: float) -> bool:
+        return abs(dx) > 2.5 or (self.near is not None and abs(dx - self.near) > NEAR)
 
 
 @dataclass
@@ -207,10 +215,11 @@ SAME_PLAYER = 0.86                          # linha x média do jogador na mesma
 NOBODY = -1
 
 
-def order_rows(crops: list, ids: list[int]) -> dict[int, tuple[int, ...]]:
+def order_rows(crops: list, ids: list[int], top: int = G.ROWS) -> dict[int, tuple[int, ...]]:
     """{abertura: jogador de cada linha} dentro de uma tela, pela imagem das linhas. Linha que não parece com ninguém
-    (quem entrou no lugar de outro noutro mapa) é um jogador novo se aparece 2 vezes; senão ``NOBODY``."""
-    rows = {i: [canon(crops[i], r) for r in range(G.ROWS, 2 * G.ROWS)] for i in ids}
+    (quem entrou no lugar de outro noutro mapa) é um jogador novo se aparece 2 vezes; senão ``NOBODY``. ``top``: a 1ª
+    das 5 linhas (0 = as nossas)."""
+    rows = {i: [canon(crops[i], r) for r in range(top, top + G.ROWS)] for i in ids}
     ref = list(rows[ids[0]])
     order: dict[int, tuple[int, ...]] = {}
     for turn in range(5):
@@ -238,7 +247,7 @@ def order_rows(crops: list, ids: list[int]) -> dict[int, tuple[int, ...]]:
     return order
 
 
-def lines_of(crops: list, ids: list[int], order: dict, group: int) -> dict[int, list[Line]]:
+def lines_of(crops: list, ids: list[int], order: dict, group: int, top: int = G.ROWS) -> dict[int, list[Line]]:
     """{jogador: linhas} de uma tela: média das aberturas em que ele estava na mesma linha."""
     src = [crops[i].source for i in ids]
     w = [crops[i].n for i in ids]
@@ -255,9 +264,9 @@ def lines_of(crops: list, ids: list[int], order: dict, group: int) -> dict[int, 
         for r, p in enumerate(order[i]):
             if p == NOBODY:
                 continue
-            yc = cy + G.ROWS_Y[G.ROWS + r] * s
-            top, h = int(np.floor(yc - 15 * s)), int(np.ceil(30 * s)) + 1
-            a = max(0, top - y0)
+            yc = cy + G.ROWS_Y[top + r] * s
+            high, h = int(np.floor(yc - 15 * s)), int(np.ceil(30 * s)) + 1
+            a = max(0, high - y0)
             part = im[a:a + h]
             if part.shape[0] < 0.7 * h:
                 continue
@@ -265,10 +274,10 @@ def lines_of(crops: list, ids: list[int], order: dict, group: int) -> dict[int, 
             old = got.get(key)
             got[key] = (part * c.n, c.n, yc) if old is None else (old[0] + part * c.n, old[1] + c.n, yc)
     out = defaultdict(list)
-    for (p, r, x0, top, shape), (im, n, yc) in got.items():
+    for (p, r, x0, high, shape), (im, n, yc) in got.items():
         u = (np.arange(shape[1]) + x0 + 0.5 - cx) / s
         keep = (u > -326) & (u < -92)
-        line = Line((im / n)[:, keep], u[keep], (np.arange(shape[0]) + top + 0.5 - yc) / s, group, r, float(n))
+        line = Line((im / n)[:, keep], u[keep], (np.arange(shape[0]) + high + 0.5 - yc) / s, group, r, float(n))
         line.first()
         out[p].append(line)
     return dict(out)
@@ -490,14 +499,15 @@ def _level(A, lines, place, text) -> None:
         o.w = 1.0 / (err + 0.004)
 
 
-def tune(A: Letters, players: dict[int, list[Line]], group: int, texts: dict[int, str], old: Place, rounds: int = 6
-         ) -> tuple[Place, float]:
-    """A posição e o borrão de uma tela que melhor explicam os textos já lidos nela."""
+def tune(A: Letters, players: dict[int, list[Line]], group: int, texts: dict[int, str], old: Place, rounds: int = 6,
+         tail: float = 8.0) -> tuple[Place, float]:
+    """A posição e o borrão de uma tela que melhor explicam os textos já lidos nela. ``tail``: até onde olhar depois do
+    fim do texto."""
     data = []
     for p, lines in players.items():
         if texts.get(p):
             im, x = A.draw(texts[p])
-            data += [(o, im, _span(o, x + 8)) for o in lines if o.group == group]
+            data += [(o, im, _span(o, x + tail)) for o in lines if o.group == group]
     if not data:
         return old, 0.0
     data.sort(key=lambda d: -d[0].n)
@@ -526,8 +536,8 @@ def tune(A: Letters, players: dict[int, list[Line]], group: int, texts: dict[int
                 v = sign * step * (0.5 if d == "slope" else 1.0)
                 blur = (max(0.05, g.blur[0] + (v if d == "bx" else 0)), max(0.05, g.blur[1] + (v if d == "by" else 0)))
                 h = Place(g.dx + (v if d == "dx" else 0), g.dy + (v if d == "dy" else 0),
-                          g.slope + (v if d == "slope" else 0), blur)
-                if abs(h.dx) > 2.5 or abs(h.dy) > 3 or abs(h.slope) > 0.6 or max(blur) > 2.6:
+                          g.slope + (v if d == "slope" else 0), blur, g.near)
+                if g.far(h.dx) or abs(h.dy) > 3 or abs(h.slope) > 0.6 or max(blur) > 2.6:
                     continue
                 s = note(h)
                 if s > best:
@@ -543,11 +553,46 @@ def tune(A: Letters, players: dict[int, list[Line]], group: int, texts: dict[int
     return g, best
 
 
-def fit_group(A: Letters, lines: dict[int, list[Line]], group: int, texts: dict[int, str]
+def ruler(A: Letters, crops: list, ids: list[int]) -> tuple[float, tuple[float, float], float] | None:
+    """(começo do texto, borrão, semelhança) de uma tela, medidos nas NOSSAS 5 linhas, que se sabe o que dizem
+    (``OURS``, sem a sigla). Sem isto, um começo 0,3 px ao lado no TAB do adversário vira outra letra com folga (M80
+    8/27: "rifuzr" por "dfuzr"). None se elas não parecem com os nossos nicks."""
+    lines = lines_of(crops, ids, order_rows(crops, ids, 0), 0, 0)
+    if len(lines) < 3:
+        return None
+    drawn = [A.draw(t) for t in OURS]
+    spot, mine, best = start(A, [o for ls in lines.values() for o in ls]), sorted(lines), None
+    for dx in (0.0, -1.0, 1.0):
+        g, link = Place(dx, spot.dy, spot.slope), {}
+        for _ in range(2):
+            m = np.zeros((len(OURS), max(len(OURS), len(mine))))
+            for b, i in enumerate(mine):
+                for a, (im, x) in enumerate(drawn):
+                    m[a, b] = np.mean([G._ncc(o.y[:, _span(o, x - 1)], predict(o, g, im)[:, _span(o, x - 1)])
+                                       for o in lines[i]])
+            who, gap = _best_order(m)
+            link = {mine[b]: a for a, b in enumerate(who) if b < len(mine)}
+            g, note = tune(A, lines, 0, {i: OURS[a] for i, a in link.items()}, g, 5, -1.0)
+        if best is None or note > best[0]:
+            best = (note, gap, g)
+    note, gap, g = best
+    return (g.dx, g.blur, note) if note >= RULER_LIKE and gap >= RULER_GAP else None
+
+
+def begin(A: Letters, lines: list[Line], known: tuple | None) -> Place:
+    """De onde a busca parte numa tela: a altura pelo perfil (``start``) e, se há régua, o começo e o borrão dela."""
+    g = start(A, lines)
+    if known is not None:
+        g.dx, g.blur, _ = known
+        g.near = g.dx
+    return g
+
+
+def fit_group(A: Letters, lines: dict[int, list[Line]], group: int, texts: dict[int, str], known: tuple | None = None
               ) -> tuple[Place, dict[int, int], float]:
     """(posição, {jogador da tela: jogador do texto}, folga) de uma tela nova, com os textos lidos noutra."""
     every = [o for ls in lines.values() for o in ls]
-    g = start(A, every)
+    g = begin(A, every, known)
     mine, names = sorted(lines), sorted(texts)
     drawn = {j: A.draw(texts[j]) for j in names}
     link, gap = {}, 0.0
@@ -646,11 +691,16 @@ def decide(A: Letters, players: dict[int, list[Line]], place: dict[int, Place], 
             tag = split(t)[1]
             if tag:
                 tags[tag] = max(tags[tag], 1) + (v - got[0][0] < 0.1 * abs(got[0][0]) + 1)
-    names = {p: list(dict.fromkeys(split(t)[0] for _, t in got))[:6] for p, (got, _) in found.items()}
     table: dict[int, dict[str, float]] = {}
     for p, (got, ink) in found.items():
-        texts = [t for _, t in got] + [f"{b}.{tag}" for b in names[p] for tag, _ in tags.most_common(14)
-                                       if len(b) + len(tag) < MAX_CHARS]
+        texts = [t for _, t in got]
+        bodies = list(dict.fromkeys(split(t)[0] for t in texts))[:6]
+        for tag, _ in tags.most_common(12):
+            texts += [f"{b}.{tag}" for b in bodies]
+            for _, t in got[:4]:                            # (".CAG" lido como "JtAG": o começo do texto + a sigla)
+                texts += [f"{t[:i]}.{tag}" for i in range(2, len(t))
+                          if t[i - 1] not in SIGNS and abs(A.length(f"{t[:i]}.{tag}") - A.length(t)) < 9]
+        texts = [t for t in texts if len(t) <= MAX_CHARS]
         table[p] = costs(A, players[p], place, list(dict.fromkeys(texts)), ink)
         first = sorted(table[p], key=table[p].get)          # as de cima, cada uma com a altura fina dela
         first = first[:15] + [t for tag, _ in tags.most_common(3) for t in first if split(t)[1] == tag][:12]
@@ -712,6 +762,8 @@ def _slide(A: Letters, players: dict[int, list[Line]], place: dict[int, Place], 
     old = {g: q.dx for g, q in place.items()}
     best = None
     for shift in (0.0, -0.2, 0.2, -0.4, 0.4):
+        if any(q.far(old[g] + shift) for g, q in place.items()):
+            continue
         for g, q in place.items():
             q.dx = old[g] + shift
         total = 0.0
@@ -747,11 +799,13 @@ def read_names(crops: list, letters: Letters | None = None, log=None) -> tuple[l
     rows = {}
     for g, ids in enumerate(sets[:MAX_SETS]):
         rows[g] = order_rows(crops, ids)
+        known = ruler(A, crops, ids)
         lines = lines_of(crops, ids, rows[g], g)
         if len(lines) < G.ROWS:
             continue
         if not players:
-            place[g] = start(A, [o for ls in lines.values() for o in ls])
+            place[g] = begin(A, [o for ls in lines.values() for o in ls], known)
+            say("régua", known)
             for turn in range(2):
                 for p in lines:
                     found[p] = read(A, lines[p], place, 1 + turn)
@@ -760,7 +814,8 @@ def read_names(crops: list, letters: Letters | None = None, log=None) -> tuple[l
             players, link = {p: list(ls) for p, ls in lines.items()}, {p: p for p in lines}
             say("tela 0", texts, place[g])
         else:
-            spot, link, gap = fit_group(A, lines, g, texts)
+            spot, link, gap = fit_group(A, lines, g, texts, known)
+            say("régua", known)
             say("tela", g, crops[ids[0]].tile, link, round(gap, 3), spot)
             if gap < LINK_MIN:
                 continue

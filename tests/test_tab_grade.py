@@ -195,6 +195,23 @@ def test_the_five_nicks_of_a_real_match_come_out_letter_by_letter(kafe):
     assert all(p["semelhanca"] > 0.95 and p["folga"] >= N.DOUBT and p["aberturas"] == 10 for p in kafe["jogadores"])
 
 
+def test_our_own_rows_say_where_the_text_starts(monkeypatch):
+    """M80 8/27: com o TAB medido 0,3 px ao lado, "dfuzr" saía "rifuzr" com folga. As nossas 5 linhas dão o começo."""
+    letters, crops = N.Letters.load(), G.load(*_kafe())
+    ids = max(N.groups(crops), key=len)
+    dx, _, like = N.ruler(letters, crops, ids)
+    assert like > 0.85 and abs(dx) < 1
+    for c in crops:
+        for spot in {id(c.spot): c.spot, id(c.source): c.source}.values():
+            spot.cx -= 1.2 * spot.s
+    moved = N.ruler(letters, crops, ids)
+    assert abs(moved[0] - dx - 1.2) < 0.25
+    g = N.begin(letters, [o for ls in N.lines_of(crops, ids, N.order_rows(crops, ids), 0).values() for o in ls], moved)
+    assert g.dx == g.near == moved[0] and g.far(g.dx + 0.5) and not g.far(g.dx + 0.2)
+    monkeypatch.setattr(N, "OURS", ("Aiden.", "Dream.", "Gity.", "Raid.", "Zorrex."))      # não são os nossos: sem régua
+    assert N.ruler(letters, crops, ids) is None
+
+
 def test_each_row_of_each_opening_has_its_player(kafe):
     by = {p["jogador"]: p["nick"].split(".")[0] for p in kafe["jogadores"]}
     assert len(kafe["ordem"]) == 10 and all(sorted(o) == sorted(by) for o in kafe["ordem"].values())
