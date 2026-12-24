@@ -337,11 +337,19 @@ def _enemy_of(was: str, now: str, sure: bool) -> tuple[str, bool]:
     return was or (DOUBT if now else ""), False
 
 
-def _sure(a: Row, b: Row, now: list[Row]) -> bool:
-    """A linha ``a`` da aba e a ``b`` do programa são da mesma kill? Pela hora; ou porque o jogador só tem uma dessas no round;
-    ou porque a linha da aba só estava reservada, sem hora e sem nome, e recebe tudo de ``b``."""
-    return (_near(a, b) or a.time is None and _unknown(a.opponent)
-            or sum((x.who, x.event) == (b.who, b.event) for x in now) == 1)
+def _sure(a: Row, b: Row, there: list[Row], now: list[Row]) -> bool:
+    """A linha ``a`` da aba (``there``) e a ``b`` do programa (``now``) são da mesma kill? Porque o jogador só tem uma dessas no
+    round; porque a linha da aba só estava reservada, sem hora e sem nome, e recebe tudo de ``b``; ou pela hora. Com duas dele
+    quase na mesma hora e nomes diferentes, a hora só diz qual é qual se as da aba são exatamente as do programa."""
+    def mine(rows):
+        return [x for x in rows if (x.who, x.event) == (b.who, b.event)]
+
+    if a.time is None and _unknown(a.opponent) or len(mine(now)) == 1:
+        return True
+    if not _near(a, b):
+        return False
+    rivals = any(x is not b and _near(a, x) and not _same_enemy(x.opponent, b.opponent) for x in mine(now))
+    return not rivals or sorted(x.time for x in mine(there) if x.time) == sorted(x.time for x in mine(now) if x.time)
 
 
 def _alike(name: str, a: str, b: str) -> bool:
@@ -443,7 +451,7 @@ def compare(there: list[Row], now: list[Row], starts=frozenset()) -> tuple[str, 
             changed = True
             continue
         a = there[pairs[i]]
-        row, other = _joined(a, b, starts, _sure(a, b, now))
+        row, other = _joined(a, b, starts, _sure(a, b, there, now))
         changed |= row != a
         (late if b.time is None and row.time is not None else rows).append(row)
         if {"who", "time", "opponent"} & set(other):
@@ -477,14 +485,14 @@ def _completed(rows: list[Row], other: list[Row]) -> list[Row]:
         if a is None:
             late += [b] if b.event == EVENTS[PLANT] else []
             continue
-        if not _unknown(b.opponent) and _sure(a, b, other):
+        if not _unknown(b.opponent) and _sure(a, b, rows, other):
             if _unknown(a.opponent):
                 a = out[pairs[i]] = a._replace(opponent=b.opponent)
             elif not _same_enemy(a.opponent, b.opponent):       # (os dois vídeos dizem nomes diferentes: nenhum)
                 a = out[pairs[i]] = a._replace(opponent=DOUBT)
                 b = b._replace(opponent=DOUBT)
         if a.time is None and b.time is not None:
-            late.append(_joined(out.pop(pairs[i]), b, sure=_sure(a, b, other))[0])
+            late.append(_joined(out.pop(pairs[i]), b, sure=_sure(a, b, rows, other))[0])
         elif a.who == DOUBT:
             out[pairs[i]] = a._replace(who=b.who)
     return _place([out[i] for i in sorted(out)], late)

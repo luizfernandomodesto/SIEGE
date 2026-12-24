@@ -851,3 +851,22 @@ def test_with_the_real_script_the_questions_and_the_lost_reply(ready):
                                                            ("Spiritz", "Kill", "?", "")]
     assert [r[10] for r in lines if r[3] == 2 and r[7:9] == ["GMZ", "Kill"]] == ["1:58"] and len(lines) == 60
     assert lost and s.error == "" and [c.round for _, c in s.clashes if c.what == C.WHAT] == [2]
+
+
+# ------------------------------------------------------------------ o nick do adversário
+
+def _kill_row(clock, opponent):
+    return C.Row("2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", BOMB, "Kason", "Kill", opponent, clock, "", link(1))
+
+
+@pytest.mark.parametrize("there, now, expected", [
+    # as horas da aba são as do programa: cada nome na sua linha
+    (("1:21", "1:20"), (("1:21", "Ashn"), ("1:20", "Kyno")), ["Ashn", "Kyno"]),
+    (("1:40", "1:20"), (("1:41", "Ashn"), ("1:20", "Kyno")), ["Ashn", "Kyno"]),
+    # duas do mesmo jogador quase na mesma hora, e a aba (de outro vídeo, ou dele) 1 s diferente: não se sabe qual é qual
+    (("1:22", "1:21"), (("1:21", "Ashn"), ("1:21", "Kyno")), ["?", "?"]),
+    (("1:21", "1:21"), (("1:22", "Ashn"), ("1:21", "Kyno")), ["?", "?"]),
+])
+def test_two_kills_close_together_never_swap_their_opponents(there, now, expected):
+    level, rows, theirs, _ = C.compare([_kill_row(clock, "?") for clock in there], [_kill_row(*x) for x in now])
+    assert level != C.ASK and not theirs and [r.opponent for r in rows] == expected
