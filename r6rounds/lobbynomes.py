@@ -65,7 +65,7 @@ LOOKS = ((0.30, 0.0), (0.26, 0.0), (0.30, 26.0))     # as leituras de cada linha
 GAP = 0.55                                   # vão sem tinta que acaba o nick (em passos): o que vem depois é marca d'água
 
 # ---- o teste barato, só pela imagem (as bordas horizontais das 10 linhas), antes do OCR
-LOOK_SIZE, LOOK_EDGE, LOOK_MIN = (160, 90), 60, 0.50
+LOOK_SIZE, LOOK_EDGE, LOOK_MIN, LOOK_SURE = (160, 90), 60, 0.50, 0.55
 SAME = 1.6                          # diferença média de cinza até onde duas imagens da mesma tela são a mesma
 
 # ---- os nomes
@@ -171,7 +171,8 @@ def _molds() -> np.ndarray:
 
 def looks_like(tile: np.ndarray) -> float:
     """Quanto a imagem parece o lobby (0 a 1), só pelas bordas horizontais das linhas dos dois times. Nas telas de treino o
-    lobby dá 0,55 a 0,85 e o resto menos de 0,48."""
+    lobby dá 0,55 a 0,85; o resto quase sempre menos de 0,48, e às vezes (escadas, corrimões) até 0,65: quem decide é o OCR dos
+    títulos (``read``)."""
     gray = cv2.cvtColor(tile, cv2.COLOR_BGR2GRAY) if tile.ndim == 3 else tile
     small = cv2.resize(gray, LOOK_SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)
     edge = cv2.GaussianBlur(np.abs(cv2.Sobel(small, cv2.CV_32F, 0, 1, ksize=3)), (0, 0), 0.8)
@@ -628,8 +629,9 @@ class LobbyNames:
                         continue
                     self.looked += 1
                     img = tile.crop(frame)
-                    if looks_like(img) >= LOOK_MIN:
-                        tiles.append((t, tile.id, img.copy()))
+                    look = looks_like(img)
+                    if look >= LOOK_MIN:
+                        tiles.append((t, tile.id, img.copy(), look >= LOOK_SURE))
             before = len(screens)
             self._read(tiles, screens, kept, t0, reads0)
             if len(screens) > before:
@@ -646,9 +648,10 @@ class LobbyNames:
         return names
 
     def _read(self, tiles, screens: list[Screen], kept: dict, t0: float, reads0: int) -> None:
-        """Lê as telas do pedaço, da última para a primeira; a imagem igual à já lida da mesma tela só conta mais uma vez."""
+        """Lê as telas do pedaço, da última para a primeira (e só depois as que mal parecem o lobby); a imagem igual à já lida da
+        mesma tela só conta mais uma vez."""
         seen: dict[int, list[tuple[np.ndarray, Screen | None]]] = {}
-        for t, index, img in sorted(tiles, key=lambda x: (-x[0], x[1])):
+        for t, index, img, _ in sorted(tiles, key=lambda x: (not x[3], -x[0], x[1])):
             small = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (240, 135), interpolation=cv2.INTER_AREA).astype(np.float32)
             twin = next((s for sig, s in seen.get(index, ()) if float(np.abs(sig - small).mean()) <= SAME), False)
             if twin is not False:

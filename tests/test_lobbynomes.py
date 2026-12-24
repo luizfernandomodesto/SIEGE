@@ -32,7 +32,7 @@ def reader():
 @pytest.fixture(scope="module")
 def wc(reader):
     """As duas telas da WC 7/1 no mesmo segundo."""
-    return [L.read(reader, _load(f"lobby_wc_7_1_tela{i}.jpg"), 116.0, i) for i in (0, 3)]
+    return [L.read(reader, _load(f"lobby/wc_7_1_tela{i}.jpg"), 116.0, i) for i in (0, 3)]
 
 
 # ---------------------------------------------------------------- telas reais
@@ -50,7 +50,7 @@ def test_one_grid_screen_alone_does_not_confirm(wc):
 
 
 def test_real_maximized_screen(reader):
-    screen = L.read(reader, _load("lobby_ssg_8_30.jpg"), 14.0, 0)
+    screen = L.read(reader, _load("lobby/ssg_8_30.jpg"), 14.0, 0)
     assert screen.enemy == "right"
     found = L.decide([screen, L.Screen(4.0, 0, screen.w, "right", screen.rows)])
     assert found.names == SSG and found.complete
@@ -59,7 +59,7 @@ def test_real_maximized_screen(reader):
 
 def test_real_grid_with_the_enemy_on_the_left(reader):
     """FaZe de maio: o inimigo na coluna da esquerda, uma linha vermelha (o mouse em cima) e dois dos nossos com outra sigla."""
-    screens = [L.read(reader, _load(f"lobby_faze_maio_tela{i}.jpg"), 765.0, i) for i in (0, 2)]
+    screens = [L.read(reader, _load(f"lobby/faze_maio_tela{i}.jpg"), 765.0, i) for i in (0, 2)]
     assert [s.enemy for s in screens] == ["left", "left"]
     assert [screens[0].name(("right", k)) for k in range(5)] == ["Atom.100T", "GMZ.100T", "SpiriTz.100T", "Hotancold.M80", "Kason.SSG"]
     found = L.decide(screens)
@@ -75,7 +75,7 @@ def test_small_screen_never_confirms(reader):
 
 
 def test_looks_like_separates_the_lobby_from_the_game():
-    for name in ("lobby_wc_7_1_tela0.jpg", "lobby_wc_7_1_tela3.jpg", "lobby_ssg_8_30.jpg", "lobby_custom_game.png"):
+    for name in ("lobby/wc_7_1_tela0.jpg", "lobby/wc_7_1_tela3.jpg", "lobby/ssg_8_30.jpg", "lobby/faze_maio_tela0.jpg", "lobby_custom_game.png"):
         assert L.looks_like(_load(name)) >= L.LOOK_MIN
     for name in ("scoreboard_pov0.jpg", "arial_7_10_49m15_antes.jpg", "c9_6_29_bank_round11_tela_1080p.png", "tab_lair_0-3.png",
                  "m80_10_12_tab_na_fase_de_bans_3-3.jpg", "revelacao_round10_clubhouse.png"):
@@ -232,7 +232,7 @@ def _search(reader, shows):
 
 
 def test_search_goes_back_from_the_map_and_stops_when_the_five_are_confirmed(reader):
-    lobby = [_load(f"lobby_wc_7_1_tela{i}.jpg")[:442] for i in (0, 3)]
+    lobby = [_load(f"lobby/wc_7_1_tela{i}.jpg")[:442] for i in (0, 3)]
     search, calls = _search(reader, [(900.0, 1500.0, lobby)])
     found = search.run(_maps((700.0, 800.0), (1700.0, 2500.0)))
     assert found[2].names == WC and found[2].complete
