@@ -1442,9 +1442,12 @@ do caminho, ele lê a planilha de novo. O que foi gravado fica no `enviado_ofici
 
 Depois da "Dados das Taticas", o mesmo botão preenche a aba **Kill Timings** da planilha oficial: uma linha por kill nossa, por
 morte nossa e por plant, na ordem da "Dados das Taticas" (por data e adversário). As colunas são Date, Team, Map, Round, Side,
-W/L, Bomb, Player, Event ("Kill", "Died" ou "Plant"), **Clock** (o que o relógio do round marcava), **Post-plant** (o tempo desde
-o plant, porque depois dele o relógio some da tela) e Link (o vídeo uns 5 segundos antes). As duas da hora ficam separadas para a
-média não misturar uma com a outra. Se a aba não existir, o programa a cria.
+W/L, Bomb, Player, Event ("Kill", "Died" ou "Plant"), **Opponent** (o adversário do duelo), **Clock** (o que o relógio do round
+marcava), **Post-plant** (o tempo desde o plant, porque depois dele o relógio some da tela) e Link (o vídeo uns 5 segundos antes).
+As duas da hora ficam separadas para a média não misturar uma com a outra. Se a aba não existir, o programa a cria.
+
+- **Opponent:** na linha "Kill", quem o nosso jogador matou; na "Died", quem o matou; na "Plant", vazio. O nick sai sem a sigla
+  do time ("Spiff", "Kyno", "Raid"). Ver "O adversário de cada kill".
 
 - **As kills e as mortes são as da "Dados das Taticas"**, com o que você corrigiu lá. O programa só dá a hora. A que ele não viu
   fica "?" no Clock, e, quando as kills de lá não são as que ele leu, a janela diz em qual round e o que é diferente.
@@ -1457,6 +1460,12 @@ média não misturar uma com a outra. Se a aba não existir, o programa a cria.
   confirmação. A janela diz quais são e por quê. Resolva e envie de novo.
 - **O plant deles** tem Player "Enemy". O nosso leva quem está no Objetivo da "Dados das Taticas"; sem ninguém marcado lá, "?", e o
   nome entra no envio de depois de você marcar.
+- **A aba que já existia** ganha a coluna "Opponent" logo depois de "Event" no primeiro envio: ela entra vazia na coluna J, e o
+  que estava dali para a direita (Clock, Post-plant, Link e as suas colunas) anda uma coluna. Nada é apagado, e a janela avisa.
+  As fórmulas da própria planilha acompanham sozinhas; um lugar de fora que leia a aba por letra de coluna (um IMPORTRANGE, por
+  exemplo) não acompanha e precisa ser ajustado. Se a planilha não deixar criar a coluna (aba protegida) ou já houver uma
+  "Opponent" em outro lugar, os horários não são gravados e a janela diz o motivo. Se você mesmo já criou a coluna no lugar
+  certo, com o título "Opponent" ou "Oponente", ela é usada.
 - **Você pode** ordenar e filtrar a aba e escrever nas colunas à direita do Link: o programa acha o round em qualquer lugar e nunca
   apaga uma linha com algo seu do lado. Com a aba ordenada de outro jeito, os rounds novos vão para o fim dela. Comentário do Google
   o programa não vê: o que você quer guardar ao lado de uma kill vai numa coluna à direita do Link ou numa nota (Inserir > Nota).
@@ -1499,12 +1508,12 @@ O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo.
 
 ### Atualizar o código que está no Google
 
-**Quem ligou o programa à planilha antes da 0.17.53 precisa colar o código de novo, uma vez**: no ⚙, clique em **Copiar o
+**Quem ligou o programa à planilha antes da coluna "Opponent" precisa colar o código de novo, uma vez**: no ⚙, clique em **Copiar o
 código** e em **Abrir o Google Apps Script**; abra o projeto que você já criou (e não um novo), apague tudo, cole e salve;
 depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, com os
-títulos da planilha em inglês (Player, Objective), o "Enviar para a oficial" não grava: o código antigo não conhece essas colunas.
-Com os títulos antigos, ele funciona como sempre, só sem os personagens e sem a hora das kills (a janela avisa). Com o código de
-antes da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
+títulos da planilha em inglês (Player, Objective), o código de antes da 0.17.53 não grava, porque não conhece essas colunas.
+Com os títulos antigos, ele funciona como sempre, só sem os personagens; e nenhum código antigo grava a hora das kills (a janela
+avisa). Com o código de antes da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
 o resto fica como está.
 
 ### Ligar o programa à planilha
@@ -1541,11 +1550,11 @@ novo com outro projeto no Apps Script (o código de lá tem outra chave: colado 
 | O Google não abriu a planilha | A conta do script tem que poder editar a planilha, com a permissão das planilhas marcada |
 | A primeira linha livre da Homepage tem alguma coisa | Apague o que está na célula que a janela mostra (ou desmarque a caixinha) e envie de novo |
 | Não achei a aba | As abas têm que se chamar "Dados das Taticas" (ou "Round Data", com o código da 0.17.53), com os títulos na linha 1, e "(Scrim) Homepage", com os títulos (DAY, TEAM, MAP...) na linha de cima do primeiro mapa |
-| A aba "Kill Timings" tem outros títulos nas 12 primeiras colunas | Deixe os títulos como estavam (Date, Team, Map, Round, Side, W/L, Bomb, Player, Event, Clock, Post-plant, Link), na linha 1. As suas colunas ficam à direita deles |
+| Os títulos da aba "Kill Timings" não são os do programa | Deixe os títulos como estavam (Date, Team, Map, Round, Side, W/L, Bomb, Player, Event, Opponent, Clock, Post-plant, Link), na linha 1. Sem a "Opponent", o programa a cria. As suas colunas ficam à direita deles |
 | Uma aba parece ser a dos horários com outro nome | Escreva exatamente "Kill Timings" no nome dela. O programa não cria outra: os horários ficariam divididos em duas |
 | Alguém ordenou a aba "Kill Timings" enquanto o programa gravava | No Google, Arquivo > Histórico de versões: volte para a versão de antes do envio (a planilha inteira volta, também o que alguém escreveu depois) e envie de novo, sem mexer na aba até o fim |
 | O Google parou no meio e deixou linhas em branco na "Kill Timings" | Os horários foram. Pode apagar as linhas que a janela diz |
-| O código que está no Google é de uma versão antiga, ou de antes dos personagens e da hora das kills | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
+| O código que está no Google é de uma versão antiga, ou de antes dos personagens, da hora das kills ou da coluna "Opponent" | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
 
 ## Rodar pelo código-fonte (avançado)
 
@@ -1636,7 +1645,7 @@ Spiritz morreu 1:30
 - **Onde aparece:** no `resultado.txt` (uma linha por kill e por morte, em cada round), no `relatorio.html` (na linha do
   round, com o link do vídeo) e na segunda aba da `planilha.xlsx` e da `planilha_geral.xlsx`, **Relógio das kills**: uma
   linha para cada kill, morte e plant, com Data, Adversário, Mapa, Round, Lado, Resultado, Jogador, Evento (Kill, Morreu,
-  Plant ou Kills do round), Relógio e Link (o vídeo uns 5 segundos antes). A primeira aba e os botões de copiar não mudam.
+  Plant ou Kills do round), Opponent (o adversário daquele duelo), Relógio e Link (o vídeo uns 5 segundos antes). A primeira aba e os botões de copiar não mudam.
 - **O número de linhas é sempre o das colunas Kills e Died.** Quem matou 2 e morreu tem 3 linhas. A kill ou a morte sem hora
   sai com "?": a que veio da conta do TAB, a morte que só o fim do round mostrou, a que as telas mostram em horas diferentes, a linha que só
   apareceu depois do banner do round, e, na live de uma tela só, a linha que já podia estar no feed quando ele apareceu na tela.
@@ -1655,6 +1664,19 @@ Spiritz morreu 1:30
   abaixo.
 - A hora que você escrever no lugar de um "?" na aba da `planilha.xlsx` da live ("1:05") vale na `planilha_geral.xlsx` e no botão
   abaixo.
+
+**O adversário de cada kill (coluna "Opponent").** Sai do kill feed: o nick do outro lado da linha, conferido contra os 5
+adversários que o TAB mostrou naquele mapa, sem a sigla do time.
+
+- **Só na live de uma tela só**, com o TAB aberto pelo jogador em algum momento do mapa. Na grade, e na live em que o TAB não
+  foi lido, sai "?".
+- **Na dúvida, "?"**: linha mal lida, dois nomes disputando, kill que veio só da conta do TAB, morte sem autor no feed, ou o
+  mesmo adversário "morrendo" duas vezes no round. O programa não chuta.
+- **"TK"** quando foi entre dois jogadores nossos.
+- Na aba "Kill Timings", o nome que você escrever fica: o programa só preenche a célula vazia ou "?" e, quando o dele é outro,
+  pergunta antes.
+- **Lives já rodadas** de tela única ganham o nome sem rodar o vídeo de novo, pelo botão abaixo ou no envio de uma pasta.
+- O nome não muda nada do resto: W/L, placar, kills, mortes, primeiro duelo, objetivo e bans são os mesmos.
 
 **As lives já rodadas: o botão "Relógio das kills"** (embaixo de "Abrir planilha geral"). Escolha a pasta de um conjunto (ou uma
 subpasta dele, ou a de uma live). O programa grava nela a `relogio_das_kills.xlsx`, com as mesmas colunas da aba, e abre a

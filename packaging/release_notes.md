@@ -2,7 +2,10 @@
 
 - **Bans: quando os ícones mostram os mesmos 2 operadores da tela de revelação em ordem trocada, vale a ordem da revelação.** Acontece quando a sala é refeita sem o lobby aparecer no vídeo (Five Fears 26/8, Kafe, nosso ATK: agora sai GRIM, SNA, ACE). O relatório avisa quando isso acontece.
 - Nas lives conferidas, só essas 2 vagas mudam, e passam a bater com a planilha. W/L, placar, kills, 1º duelo, objetivo, bomb e personagens não mudam.
-- O código que está no Google é o mesmo da 0.17.53: não precisa colar de novo.
+- **Coluna nova "Opponent", à direita de "Event", na aba "Kill Timings" e no "Relógio das kills":** quem o nosso jogador matou, ou quem o matou. Sai sem a sigla do time; "?" na dúvida; "TK" entre nossos.
+- O nome só sai na live de uma tela só (com o TAB do jogador). Na grade fica "?". As lives de tela única já rodadas ganham o nome sem rodar de novo.
+- **Cole o código no Google de novo, uma vez** (⚙, Copiar o código; no Apps Script, apague tudo, cole, salve e faça Implantar > Gerenciar implantações > lápis > Nova versão). Sem isso, os horários das kills não vão.
+- No primeiro envio, a aba "Kill Timings" ganha a coluna J vazia e o que estava dali para a direita anda uma coluna. Se algo de fora lê essa aba por letra de coluna, ajuste.
 
 ### Versão 0.17.53
 
