@@ -543,6 +543,22 @@ def test_the_line_entered_before_the_frame_that_saw_it():
         "Atom kill 1:19"]
 
 
+def test_the_tile_alone_one_second_before_all_the_others():
+    """A linha nova seguida, numa tela só, no lugar da de antes ("X has found the bombs"): vale a hora das outras (DZ 12/10 Kafe
+    round 6: a kill do Kason saía 0:20, antes da morte do Atom em 0:19, que está em cima dela no feed)."""
+    spans = SPANS[:1] + [[k, 1001.0, 1170.0, 80, 1180.0, 179.0] for k in (2, 3, 4)]
+    kason = _event("kill", "Kason", {2: [(1164.0, 0, 12)], 0: [(1165.0, 0, 11)], 3: [(1165.0, 0, 11)], 4: [(1165.0, 0, 11)]})
+    atom = _event("morte", "Atom", {0: [(1164.5, 1, 11)], 4: [(1164.5, 1, 11)], 2: [(1165.0, 1, 10)], 3: [(1165.0, 1, 10)]})
+    assert _decided(_rk([kason, atom], died={"Atom"}), spans) == ["Atom morreu 0:15", "Kason kill 0:15"]
+    # meio segundo antes é só o ponto em que cada tela foi lida: vale a que a viu antes
+    near = _event("kill", "Kason", {2: [(1164.5, 0, 11)], 0: [(1165.0, 0, 11)], 3: [(1165.0, 0, 11)]})
+    assert _decided(_rk([near]), spans) == ["Kason kill 0:15"]
+    assert M._agreed([(15.5, 1164.5, True), (15.0, 1165.0, True), (15.0, 1165.0, True)])[1] == 1164.5
+    # com duas telas não há maioria, e as outras têm que concordar entre si
+    assert M._agreed([(16.0, 1164.0, True), (15.0, 1165.0, True)])[1] == 1164.0
+    assert M._agreed([(16.0, 1164.0, True), (15.0, 1165.0, True), (13.5, 1166.5, True)])[1] == 1164.0
+
+
 def test_the_kill_in_the_same_frame_as_the_plant():
     """CAG 6/28 Lair round 5 (conferido no vídeo): a kill do Atom entrou 0,25 s antes do vermelho, com o relógio parado em 0:44;
     saía "0:43", uma hora que nunca apareceu, e depois do plant. Um quadro depois do plant já é "plant +0:00"."""

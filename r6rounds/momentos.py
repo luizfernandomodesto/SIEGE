@@ -44,6 +44,7 @@ UNREAD_WHY = "quase nada do feed foi lido"
 DOUBT = "?"
 THEIRS = "Adversário"        # quem plantou, quando foi o outro time
 AGREE_S = 1.0                # as telas que concordam na hora (a passada do feed lê um quadro a cada meio segundo)
+ALONE_S = 0.95               # a tela sozinha tanto tempo antes de todas as outras: seguia a linha de antes no lugar da nova
 LINK_BEFORE_S = 5.0          # o link abre o vídeo um pouco antes
 CLOCK_BACK_S = 3.0           # o relógio lido tanto tempo depois do "plant": não era o plant
 PLANT_MAX_S = 50.0           # o desativador leva 45 s: depois disso o round já acabou
@@ -369,8 +370,15 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
 def _agreed(found: list[tuple[float, float, bool]]) -> tuple[float, float] | None:
     """[(o que o relógio marcava, hora do vídeo, se a hora é certa)], um de cada tela -> (relógio, hora) em que as telas
     concordam. A linha nunca é vista antes de entrar, só depois: das que concordam, vale a que a viu antes. Uma tela só vale se
-    a hora dela é certa; duas ou mais que discordam sem maioria não valem."""
+    a hora dela é certa; duas ou mais que discordam sem maioria não valem.
+
+    A tela que diz 1 s antes de todas as outras, e as outras juntas, também não vale: quase sempre a trilha dela começou na
+    linha de antes ("X has found the bombs" ou outra kill), que a nova empurrou para cima (DZ 12/10 Kafe round 6: a kill do
+    Kason saía antes da morte do Atom). Medido nas 16 lives de treino e em 2 vídeos inteiros (24/12): muda 19 de umas 4.200
+    linhas; nos vídeos, olhados quadro a quadro, só as 2 erradas das 170."""
     found = sorted(found, reverse=True)
+    if len(found) > 2 and found[0][0] - found[1][0] >= ALONE_S and found[1][0] - found[-1][0] <= AGREE_S:
+        found = found[1:]
     groups = [[x for x in found if 0 <= top[0] - x[0] <= AGREE_S] for top in found]
     groups = [g for g in groups if len(g) > 1 or g[0][2]]
     if not groups:
