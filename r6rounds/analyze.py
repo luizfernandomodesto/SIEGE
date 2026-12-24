@@ -605,6 +605,7 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
     if opts.bans and maps:
         read_bans(source, opts, keyframes_only, maps, stats, log=log, on_progress=on_progress)
     if opts.kills and maps:
+        read_lobby_names(source, opts, maps, stats, reader, start=start, end=end, log=log, on_progress=on_progress)
         read_kills(source, opts, maps, stats, start=start, end=end, log=log, on_progress=on_progress,
                    reader=reader, box=box)
     if box is not None:
@@ -657,6 +658,32 @@ def read_bans(source: VideoSource, opts: Options, keyframes_only: bool, maps: li
 
 
 KILLS_MIN_HEIGHT = 1000       # os kills precisam da live em 1080p
+
+
+def read_lobby_names(source: VideoSource, opts: Options, maps: list[MatchMap], stats: ScanStats, reader: BannerReader | None,
+                     *, start: float = 0.0, end: float | None = None, log=print, on_progress=None) -> None:
+    """Os nicks do outro time pela tela do lobby antes de cada mapa (``lobbynomes``), para o nome do adversário em cada kill.
+    Leitura à parte, depois de tudo montado: só grava ``stats.readings["lobby_nomes"]`` e os recortes. Nenhuma decisão usa, e
+    um erro aqui vira um aviso no registro."""
+    if reader is None or stats.readings is None:
+        return
+    try:
+        from .lobbynomes import KEY, SHOTS_KEY, LobbyNames
+
+        if probe(source.path)[1] < KILLS_MIN_HEIGHT:
+            return
+        search = LobbyNames(source.path, reader, max_height=max(opts.max_height, 1080), log=log, on_progress=on_progress,
+                            make_tracker=lambda frame: _make_tracker(source, opts, frame))
+        mark = stage_mark()
+        search.run(maps, start=start, end=end)
+        add_stage(stats.stages, "nomes no lobby", mark)
+        stats.readings[KEY] = search.to_dict()
+        shots = search.shot_arrays()
+        if shots is not None:
+            stats.readings[SHOTS_KEY] = shots
+        log(f"  Nomes do outro time no lobby: {search.summary()}")
+    except Exception as exc:      # noqa: BLE001 (é só mais um campo: a análise segue sem ele)
+        log(f"  Nomes do outro time no lobby: não lidos ({type(exc).__name__}: {exc})")
 
 
 def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: ScanStats, *, start: float = 0.0,

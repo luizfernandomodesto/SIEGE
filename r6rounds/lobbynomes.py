@@ -59,6 +59,7 @@ NICK_W = 0.325                               # até o microfone
 PITCH = (0.040, 0.064)                       # de uma linha à outra (a imagem esticada muda a altura)
 FIRST = 1.15                                 # do título à 1ª linha, em passos
 ROW_TOL = 0.28                               # a linha do OCR fica a até tanto da linha do lobby (em passos)
+ALONE = 0.70                        # a linha que só o reconhecedor achou (o detector do OCR passou por cima dela) vale com esta nota
 GAP = 0.55                                   # vão sem tinta que acaba o nick (em passos): o que vem depois é marca d'água
 
 # ---- o teste barato, só pela imagem (as bordas horizontais das 10 linhas), antes do OCR
@@ -71,7 +72,19 @@ YOU = "you"                         # o próprio jogador, com o nome escondido (
 FINAL_S = 14.0                      # o fim do lobby: as leituras dos últimos segundos dele
 AGREE = 2                           # imagens diferentes (telas ou quadros) com a mesma leitura que confirmam a grafia
 SHARE = 0.6                         # ... e que fração das leituras do nick ela tem que ser
+SURE_W = 560                        # tela mais estreita que isto não confirma nada: o OCR repete o mesmo erro nas letras pequenas
 SOLO_W = 1000                       # numa imagem só, vale a leitura igual nas duas vezes se a tela tem esta largura ou mais
+
+# ---- a ligação com o kill feed (``match``): custo de 0 (a leitura é o nick) a 1 (nada a ver)
+LOOKALIKE = ("a e o c s", "u v n r", "n h m w", "f t l r i", "b 8 6 3 h r", "5 s 8 6 3", "g 9 q y", "z 2 s 7", "d a o q", "k x h", "j i l", "p f r")
+SOFT, GAP_COST, THIN_COST, THIN = 0.4, 0.75, 0.45, "li.j-_"     # letra parecida; letra a mais ou a menos; e das finas
+JOINED = {("rr", "m"), ("rn", "m"), ("nn", "m"), ("ln", "m"), ("nl", "m"), ("rl", "n"), ("lr", "n"), ("ll", "u"), ("ll", "n"),
+          ("jj", "u"), ("lj", "u"), ("vv", "w"), ("cl", "d"), ("fl", "h"), ("lc", "k"), ("lt", "u")}      # duas letras lidas como uma
+SAME_COST = 0.2                     # duas leituras do mesmo nick no lobby
+TAG_W = 0.25                        # a sigla é a mesma nos cinco: não diz qual deles é
+EXTRA = 0.3                         # cada letra lida fora do nick (o ícone da arma, o vizinho)
+WORST = 0.8                         # uma leitura embaralhada pesa no máximo isto
+MATCH_MAX, MATCH_GAP = 0.28, 0.18   # o melhor até aqui, e o segundo a esta distância ou mais
 
 # ---- a busca
 BEFORE_BANNER_S = 90.0              # do fim do lobby ao banner do 1º round passam pelo menos ban, preparação e ação
@@ -82,7 +95,8 @@ AFTER_PREVIOUS_S = 5.0              # depois do último banner do mapa anterior
 MAX_KEYFRAME_S = 6.0                # quadros-chave mais espaçados que isso: lê o vídeo normalmente
 STEP_S = 2.0
 MAX_READS = 24                      # leituras (OCR) por mapa
-MAX_SECONDS = 25.0                  # e tempo por mapa: a busca para e fica com o que leu
+MAX_SECONDS = 30.0                  # tempo por mapa: a busca para e fica com o que leu
+LIVE_SECONDS = 55.0                 # ... e pela live toda (o que um mapa não gastou fica para os outros)
 SHOTS = 2                           # recortes guardados por mapa
 SHOT_W = 640
 
@@ -130,7 +144,7 @@ def same_nick(a: str, b: str) -> bool:
     if x == y or key(a) == key(b):
         return True
     n = min(len(x), len(y))
-    return n >= 4 and _lev(x, y) <= (1 if n < 8 else 2)
+    return n >= 4 and (_lev(x, y) <= (1 if n < 8 else 2) or max(reading_cost(a, b), reading_cost(b, a)) <= SAME_COST)
 
 
 # ---------------------------------------------------------------- uma tela
@@ -160,6 +174,7 @@ class Screen:
     enemy: str                                      # a coluna do título "ENEMY TEAM": "left" ou "right"
     rows: dict = field(default_factory=dict)        # (coluna, linha 0 a 4) -> [(texto, nota), ...]
     box: tuple = ()                                 # o pedaço da tela com os nomes (x0, y0, x1, y1), para o recorte
+    grid: tuple = ()                                # (x do nick à esquerda, à direita, altura da 1ª linha, passo, D), em pontos da tela
     times: int = 1                                  # quadros com esta mesma imagem
 
     def name(self, spot) -> str:
@@ -259,8 +274,9 @@ def read(reader, tile: np.ndarray, t: float = 0.0, index: int = 0) -> Screen | N
     # a segunda leitura: cada linha recortada do começo ao fim do nick, só com o reconhecedor (sem o desenho da esquerda)
     for side, x in starts.items():
         for k in range(TEAM):
-            if (side, k) not in out.rows:
-                continue
+            known = (side, k) in out.rows
+            if not known and len(found) < TEAM - 1:
+                continue                                   # poucas linhas para saber onde está esta
             yc = first + k * pitch
             ys = [y for s, y, _, _ in found if s == side and abs(y - yc) <= ROW_TOL * pitch]
             yc = float(np.mean(ys)) if ys else yc
@@ -273,9 +289,10 @@ def read(reader, tile: np.ndarray, t: float = 0.0, index: int = 0) -> Screen | N
             if end is None:
                 continue
             text, score = reader.recognize(row[:, :min(row.shape[1], end + max(4, int(0.15 * pitch)))])
-            if clean(text):
-                out.rows[side, k].append((clean(text), float(score)))
+            if clean(text) and (known or score >= ALONE and NICK.match(clean(text))):
+                out.rows.setdefault((side, k), []).append((clean(text), float(score)))
     top, low = title - 0.6 * pitch, first + (TEAM - 0.4) * pitch
+    out.grid = (starts["left"] / scale, starts["right"] / scale, first / scale + y0, pitch / scale, d / scale)
     out.box = (max(0, int((left.left - 0.06 * d) / scale)), max(0, int(top / scale) + y0),
                min(w, int((right.right + 0.06 * d) / scale)), min(h, int(low / scale) + y0))
     return out
@@ -296,7 +313,9 @@ class Player:
             self.votes[text] += 1
             self.weight[text] += score
             twice = [a for a, _ in texts].count(text) > 1
-            self.images.setdefault(text, {})[screen.t, screen.tile] = screen.w if twice else 0
+            images = self.images.setdefault(text, {})
+            if screen.w >= SURE_W:
+                images[screen.t, screen.tile] = screen.w if twice else 0
 
     def spelling(self) -> str:
         return max(self.votes, key=lambda s: (self.votes[s], self.weight[s], s))
@@ -315,7 +334,7 @@ class Player:
         self._undot()
         text, total = self.spelling(), sum(self.votes.values())
         images = self.images[text]
-        if self.votes[text] >= SHARE * total and (len(images) >= AGREE or max(images.values()) >= SOLO_W):
+        if self.votes[text] >= SHARE * total and (len(images) >= AGREE or max(images.values(), default=0) >= SOLO_W):
             return text, True
         size = Counter()
         for s, n in self.votes.items():
@@ -336,19 +355,28 @@ class Player:
         return (voted, sure) if NICK.match(voted) else (text, False)
 
 
-def team_tag(nicks: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
-    """A sigla é a mesma no time: a de quem não foi confirmado, lida a uma letra da sigla confirmada em 3 jogadores ou mais
-    ("Rival.SG", "Spiker.Wc"), é ela. A sigla diferente mesmo (um jogador emprestado) fica como está."""
-    tags = Counter(n[len(stem(n)) + 1:] for n, ok in nicks if ok and stem(n) != n)
-    if not tags:
+def team_tag(nicks: list[tuple[str, bool]], votes: list[Counter] | None = None) -> list[tuple[str, bool]]:
+    """A sigla é a mesma no time: escrita como a maioria das leituras de todos a escreve ("Spiker.wc" -> "Spiker.WC") e, em quem
+    não foi confirmado, também quando saiu com uma letra trocada ("Rival.SG"). Uma sigla diferente mesmo (um jogador
+    emprestado) fica como está."""
+    def tag_of(nick: str) -> str:
+        return nick[len(stem(nick)) + 1:]
+
+    groups = Counter(key(tag_of(n)) for n, _ in nicks if tag_of(n))
+    if not groups:
         return nicks
-    tag, count = tags.most_common(1)[0]
+    common, count = groups.most_common(1)[0]
     if count < 3:
         return nicks
+    spelled = Counter()
+    for reading, n in (pair for v in (votes or [Counter({n: 1}) for n, _ in nicks]) for pair in v.items()):
+        if key(tag_of(reading)) == common:
+            spelled[tag_of(reading)] += n
+    tag = max(spelled, key=lambda s: (spelled[s], s))
     out = []
     for nick, ok in nicks:
-        mine = nick[len(stem(nick)) + 1:]
-        if not ok and mine and mine != tag and _lev(key(mine), key(tag)) <= 1:
+        mine = tag_of(nick)
+        if mine and mine != tag and (key(mine) == common or not ok and _lev(key(mine), common) <= 1):
             nick = f"{stem(nick)}.{tag}"
         out.append((nick, ok))
     return out
@@ -358,6 +386,7 @@ def team_tag(nicks: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
 class MapNames:
     """Os adversários de um mapa pelo lobby antes dele."""
     names: list = field(default_factory=list)       # os nicks, com a sigla
+    sure: list = field(default_factory=list)        # de cada nick: a grafia está confirmada?
     complete: bool = False                          # os 5, confirmados
     t: float | None = None                          # a hora da última leitura do lobby
     others: list = field(default_factory=list)      # quem passou pelo lobby e não estava mais no fim (nem é nosso)
@@ -385,7 +414,7 @@ def players(screens: list[Screen]) -> list[Player]:
             name = screen.name(spot)
             if not name or ours(name):
                 continue
-            rank = sorted((0 if key(p.spelling()) == key(name) else _lev(key(p.spelling()), key(name)), i)
+            rank = sorted((0 if key(p.spelling()) == key(name) else 1 + reading_cost(p.spelling(), name), i)
                           for i, p in enumerate(out) if i not in used and same_nick(p.spelling(), name))
             if rank:
                 i = rank[0][1]
@@ -410,17 +439,82 @@ def decide(screens: list[Screen]) -> MapNames:
     now = [s for s in final if s.t == newest[s.tile]]
     sided = [s for s in now if _our_side(s) is not None]
     everyone = players(screens)
-    names, others, sure = [], [], True
-    for p, (text, ok) in zip(everyone, team_tag([p.nick() for p in everyone])):
+    names, others, sure = [], [], []
+    for p, (text, ok) in zip(everyone, team_tag([p.nick() for p in everyone], [p.votes for p in everyone])):
         at_end = {(t, tile): mine for t, tile, mine in p.seen}
         there = [at_end[s.t, s.tile] for s in now if (s.t, s.tile) in at_end]
         if there and not (sided and sum(there) * 2 > len(there)):
             names.append(text)
-            sure &= ok
+            sure.append(ok)
         elif sum(p.votes.values()) >= AGREE:
             others.append(text)
-    complete = sure and len(names) == TEAM and bool(sided)
-    return MapNames(names, complete, last, others, screens)
+    complete = all(sure) and len(names) == TEAM and bool(sided)
+    return MapNames(names, sure, complete, last, others, screens)
+
+
+# ---------------------------------------------------------------- a ligação com o kill feed
+
+def _soft() -> dict[tuple[str, str], float]:
+    pairs = {}
+    for group in LOOKALIKE:
+        letters = group.split()
+        pairs.update({(a, b): SOFT for a in letters for b in letters if a != b})
+    return pairs
+
+
+_SOFT = _soft()
+
+
+def _fold(text: str) -> str:
+    return re.sub(r"[^a-z0-9._-]", "", text.lower().translate(str.maketrans("01|!", "olll"))).replace("i", "l")
+
+
+@lru_cache(maxsize=65536)
+def reading_cost(nick: str, text: str) -> float:
+    """Quanto a leitura ``text`` do kill feed se afasta do nick: 0 é igual, 1 não tem nada dele. O nick pode estar no meio do
+    texto (o recorte da linha pega o ícone da arma), e a sigla pesa pouco: ela é a mesma no time todo."""
+    base = _fold(stem(nick))
+    name, text = base + _fold(nick[len(stem(nick)):]), _fold(text)
+    if not base:
+        return 1.0
+    before, row = None, [EXTRA * j for j in range(len(text) + 1)]
+    for i, a in enumerate(name):
+        weight = 1.0 if i < len(base) else TAG_W
+        gap = weight * (THIN_COST if a in THIN else GAP_COST)
+        new = [row[0] + gap]
+        for j, b in enumerate(text):
+            swap = 0.0 if a == b else _SOFT.get((a, b), 1.0)
+            extra = weight * (THIN_COST if b in THIN else GAP_COST)
+            best = min(row[j] + weight * swap, row[j + 1] + gap, new[j] + extra)
+            if before is not None and (name[i - 1] + a, b) in JOINED:
+                best = min(best, before[j] + weight * SOFT)
+            if j and (text[j - 1] + b, a) in JOINED:
+                best = min(best, row[j - 1] + weight * SOFT)
+            new.append(best)
+        before, row = row, new
+    return min(1.0, min(c + EXTRA * (len(text) - j) for j, c in enumerate(row)) / len(base))
+
+
+def pick(costs: dict[str, float], top: float = MATCH_MAX, gap: float = MATCH_GAP) -> tuple[str, float]:
+    """(o nome de menor custo, a folga para o segundo); "?" se nenhum chega perto ou se dois brigam. Serve para qualquer
+    custo na mesma escala (``reading_cost``, ou a distância da imagem do grupo ao nome desenhado)."""
+    rank = sorted((cost, name) for name, cost in costs.items())
+    if not rank:
+        return "?", 0.0
+    room = rank[1][0] - rank[0][0] if len(rank) > 1 else 1.0 - rank[0][0]
+    return (rank[0][1] if rank[0][0] <= top and room >= gap else "?"), round(room, 3)
+
+
+def match(readings, names) -> tuple[str, float]:
+    """Qual dos nomes do lobby é este grupo de linhas do kill feed: (nome, folga), ou ("?", folga) na dúvida. ``readings``: os
+    textos lidos do nick em cada recorte do grupo, ou pares (texto, nota). Quem não estava no lobby (entrou depois) fica longe
+    dos cinco e sai "?": nunca vira outro por falta de opção."""
+    texts = [(r, 1.0) if isinstance(r, str) else (r[0], float(r[1])) for r in readings]
+    texts = [(t, max(0.05, w)) for t, w in texts if len(_fold(t)) >= 2]
+    if not texts or not names:
+        return "?", 0.0
+    total = sum(w for _, w in texts)
+    return pick({n: sum(w * min(WORST, reading_cost(n, t)) for t, w in texts) / total for n in names})
 
 
 # ---------------------------------------------------------------- a busca no vídeo
@@ -438,18 +532,21 @@ class LobbyNames:
         self.maps: dict[int, MapNames] = {}
         self.shots: list[tuple[int, float, int, np.ndarray]] = []       # (mapa, hora, tela, recorte)
         self.seconds, self.reads, self.looked = 0.0, 0, 0
+        self.limit = MAX_SECONDS                # do mapa da vez
         self.error = ""
 
     def run(self, maps, *, start: float = 0.0, end: float | None = None) -> dict[int, MapNames]:
         t0 = time.time()
         todo = windows(maps, start, end)
         for i, (number, lo, hi) in enumerate(todo):
+            self.limit = min(MAX_SECONDS, (LIVE_SECONDS - (time.time() - t0)) / (len(todo) - i))
             if self.on_progress is not None:
                 self.on_progress(100.0 * i / len(todo), "nomes no lobby")
             try:
                 self.maps[number] = self._map(number, lo, hi)
             except Exception as exc:        # noqa: BLE001 (os nomes do lobby são só um campo a mais: a análise segue)
                 self.error = f"{type(exc).__name__}: {exc}"
+        unify(self.maps)
         self.seconds += time.time() - t0
         return self.maps
 
@@ -460,7 +557,7 @@ class LobbyNames:
         screens: list[Screen] = []
         kept: dict[tuple[float, int], np.ndarray] = {}
         found, b = False, hi
-        while b > lo + 1 and time.time() - t0 < MAX_SECONDS and self.reads - reads0 < MAX_READS:
+        while b > lo + 1 and time.time() - t0 < self.limit and self.reads - reads0 < MAX_READS:
             a = max(lo, b - CHUNK_S)
             tiles, tracker = [], None
             for t, frame in self.frames(self.path, 1.0 / STEP_S, start=a, end=b, max_height=self.max_height,
@@ -499,7 +596,7 @@ class LobbyNames:
                 if twin is not None:
                     twin.times += 1
                 continue
-            if self.reads - reads0 >= MAX_READS or time.time() - t0 >= MAX_SECONDS:
+            if self.reads - reads0 >= MAX_READS or time.time() - t0 >= self.limit:
                 return
             self.reads += 1
             screen = read(self.reader, img, t, index)
@@ -525,7 +622,7 @@ class LobbyNames:
 
     def to_dict(self) -> dict:
         out = {"formato": FORMAT, "segundos": round(self.seconds, 1), "leituras": self.reads, "mapas": [
-            {"mapa": int(n), "nomes": m.names, "completo": m.complete, "t": None if m.t is None else round(m.t, 2),
+            {"mapa": int(n), "nomes": m.names, "certos": m.sure, "completo": m.complete, "t": None if m.t is None else round(m.t, 2),
              "outros": m.others, "telas": [s.to_dict() for s in m.screens]} for n, m in sorted(self.maps.items())]}
         if self.error:
             out["erro"] = self.error[:200]
@@ -571,7 +668,7 @@ def from_readings(data: dict | None) -> dict[int, MapNames]:
     out = {}
     for m in (data or {}).get("mapas", []):
         out[int(m["mapa"])] = decide([Screen.from_dict(s) for s in m.get("telas", [])])
-    return out
+    return unify(out)
 
 
 def load_shots(path) -> list[tuple[int, float, int, np.ndarray]]:
@@ -581,6 +678,23 @@ def load_shots(path) -> list[tuple[int, float, int, np.ndarray]]:
         jpg = data["jpg"]
         return [(int(m), float(t), int(i), cv2.imdecode(jpg[b - n:b], cv2.IMREAD_COLOR))
                 for m, t, i, n, b in zip(data["mapa"], data["t"], data["tela"], data["tamanho"], ends)]
+
+
+def unify(found: dict[int, MapNames]) -> dict[int, MapNames]:
+    """O mesmo jogador escrito de um jeito só na live toda: entre os nicks que só mudam no que o OCR troca (maiúscula, 0 e O, l e
+    I), vale a grafia mais lida, somando os lobbies de todos os mapas."""
+    votes: dict[str, Counter] = {}
+    for m in found.values():
+        for p in players(m.screens):
+            for text, n in p.votes.items():
+                votes.setdefault(key(text), Counter())[text] += n
+        for name in m.names:
+            votes.setdefault(key(name), Counter())[name] += 1
+    best = {k: max(v, key=lambda s: (v[s], s)) for k, v in votes.items()}
+    kinds = {k: len({n for m in found.values() for n in m.names if key(n) == k}) for k in best}
+    for m in found.values():
+        m.names = [best[key(n)] if kinds[key(n)] > 1 else n for n in m.names]
+    return found
 
 
 def roster(found: dict[int, MapNames], number: int) -> tuple[list[str], bool]:
