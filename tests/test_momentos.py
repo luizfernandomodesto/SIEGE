@@ -501,6 +501,30 @@ def test_the_line_whose_track_went_on_with_the_one_that_pushed_it():
     assert _decided(late, spans) == ["Atom kill 1:20", "Kason morreu 1:18"]
 
 
+def test_the_line_pushed_by_the_second_kill_is_not_the_second_kill():
+    """Um Consulate, round 11 (2ª kill do Spiritz 3,5 s depois da 1ª, conferida nos recortes): duas telas acham a 1ª de novo em
+    cima quando a 2ª a empurra, e outra vê a 2ª entrar embaixo. As duas saíam na hora da 1ª."""
+    spans = [[k, 1001.0, 1170.0, 90, 1180.0, 179.0] for k in range(4)]
+    first = _event("kill", "Spiritz", {0: [(1100.0, 0, 18)], 1: [(1100.0, 0, 18)], 2: [(1100.5, 0, 11)], 3: [(1100.5, 0, 16)]})
+    second = _event("kill", "Spiritz", {1: [(1103.5, 1, 4)], 3: [(1103.5, 1, 5)], 2: [(1104.0, 0, 11)]})
+    assert _decided(_rk([first, second]), spans) == ["Spiritz kill 1:20", "Spiritz kill 1:16"]
+
+
+def test_the_line_that_was_born_at_the_bottom_is_new():
+    """DZ 10/12 em tela única, Border round 8: a kill do Kason nasce embaixo, sobe meio segundo depois e o rastreio a perde ali. O
+    nome só foi lido na fileira de cima, e ela saía na hora da kill do Atom, 5 s antes."""
+    tracks = {"a do Atom": (1100.0, 10, [0]), "a do Kason": (1105.0, 2, [0, 1]), "a do Kason, de novo": (1106.0, 9, [1])}
+    assert _single([("kill", "Atom", "a do Atom", 0.5), ("kill", "Kason", "a do Kason", 0.5)], tracks) == [
+        "Atom kill 1:20", "Kason kill 1:15"]
+
+
+def test_the_track_at_the_bottom_that_had_already_changed_hands():
+    """SR 16/12 em tela única, Border round 5: a trilha de baixo começou na mensagem "has found the bombs", a kill do Atom a empurrou e
+    outra empurrou a do Atom. A hora dela é a de quando a mensagem subiu (saía 3,5 s antes, na da mensagem)."""
+    tracks = {"a mensagem": (1100.0, 17, [0]), "a mensagem, em cima": (1103.5, 4, [1, 1, 2]), "a do Atom, em cima": (1104.0, 4, [1])}
+    assert _single([("kill", "Atom", "a do Atom, em cima", 0.0)], tracks) == ["Atom kill 1:16"]
+
+
 def test_two_kills_in_a_row_with_the_first_one_lost_when_the_second_came():
     """CAG 4/11 Bank round 3: duas kills do Atom, a 1ª lida embaixo e achada de novo em cima quando a 2ª entrou. A de cima não é a
     2ª kill, e a 2ª não ganha a hora da 1ª."""

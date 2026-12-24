@@ -52,6 +52,7 @@ PLANT_MAX_S = 50.0           # o desativador leva 45 s: depois disso o round já
 PLANTING_S = 8.0             # quem começou a plantar antes de 0:00 ainda pode acabar uns 7 s depois, com o relógio parado em 0:00
 FAR_S = 60.0                 # o relógio da tela lido até tanto tempo antes ou depois, no mesmo round
 WHOLE_LIFE = (10, 12)        # uma linha fica 5,5 s no feed (11 quadros da passada): vista isso tudo, foi vista desde o começo
+CAME_SEEN = 7                # vista tantos quadros (2/3 da vida dela) desde a fileira de baixo: a tela viu a linha entrar
 LIFE_S = (4.5, 5.5)          # ... e da 1ª à última vez que ela é vista passa isto
 UNREAD_S = 0.6               # o nome lido mais tarde que isso não foi lido no 1º recorte da linha (meio segundo depois de ela nascer)
 FOUND_S = 1.0                # a linha perdida é achada de novo até tanto tempo depois
@@ -223,10 +224,12 @@ class _Clocks:
         return found[bisect_left(found, lo, key=lambda x: x.birth):bisect_right(found, hi, key=lambda x: x.birth)]
 
     def entered(self, tile: int, t: float, row: int, seen: int = 0, read: float | None = None,
-                known: frozenset = frozenset()) -> tuple[float, bool]:
+                known: frozenset = frozenset(), came: tuple = ()) -> tuple[float, bool]:
         """(a hora em que entrou no feed a linha achada em ``t`` na fileira ``row`` (0 = a de baixo) e vista ``seen`` vezes, se
         essa hora é certa). ``read``: na live de uma tela só, quando o nome foi lido nela pela 1ª vez. ``known``: quando nasceram
-        as linhas desta tela em que o nome já foi lido.
+        as linhas desta tela em que o nome já foi lido. ``came``: quando as telas viram a linha deste evento entrar embaixo: a
+        achada de novo na fileira de cima junto com uma delas é a de antes, que a nova empurrou (um Consulate, round 11: a 2ª kill do
+        Spiritz saía na hora da 1ª, 3,5 s antes).
 
         A hora é a de ``t`` se a linha durou a vida inteira; ou se entrou embaixo (mais acima, só com as fileiras de baixo
         entrando junto: duas kills no mesmo quadro) numa tela que já mostrava o feed. Menos quando ela já estava lá, seguida
@@ -236,6 +239,7 @@ class _Clocks:
         Medido nas 8 lives de treino gravadas também em grade (23/12, 1.427 campos contra as telas da grade): as 13 linhas que
         essa regra muda ficam a até 0,5 s da hora certa; estavam a de 1 a 4,5 s dela."""
         whole = WHOLE_LIFE[0] <= seen <= WHOLE_LIFE[1]
+        again = not any(abs(x - t) <= DOUBLE_GAP_S for x in came)
         mine = next((x for x in self.near(tile, t - 0.01, t + 0.01) if x.seen == seen), None)
         if mine is not None and seen >= WHOLE_LIFE[0] and read is not None and read - t > UNREAD_S:
             # o nome só apareceu depois de a linha de antes subir: a trilha é a de antes, e a nova entrou no lugar dela
@@ -251,19 +255,24 @@ class _Clocks:
             at = self._pushed_at(tile, host, mine, t - DOUBLE_GAP_S)
             if at is not None or host.seen > WHOLE_LIFE[1]:            # (duas linhas numa trilha só: não se sabe quando a 2ª entrou)
                 return (t, False) if at is None else (at, True)
-            if row and host.row == host.last_row == 0 and host.birth not in known and LIFE_S[0] <= mine.last - host.birth <= LIFE_S[1]:
+            if (again and row and mine.row and host.row == host.last_row == 0 and host.birth not in known
+                    and LIFE_S[0] <= mine.last - host.birth <= LIFE_S[1]):
                 # a própria linha, que entrou embaixo: o rastreio a perdeu quando outra a empurrou para cima, e a achou de novo
                 # na fileira de cima (5F 21/8 Bank round 3: a kill do Atom saía 1,5 s depois, e atrás da do Spiritz)
                 return host.birth, True
         rows = {x.row for x in self.near(tile, t - DOUBLE_GAP_S, t + DOUBLE_GAP_S)}
-        if row == 1 and 0 not in rows and mine is not None and seen < WHOLE_LIFE[0]:
+        if again and row == 1 and 0 not in rows and mine is not None and seen < WHOLE_LIFE[0]:
             # nada nasceu embaixo dela: a trilha de baixo era a dela até outra a empurrar, e seguiu na que entrou (M80 23/6 Bank
             # round 10: a morte do Kason saía 2 s depois, na hora da kill do Atom)
             under = [x.birth for x in self.near(tile, t - LIFE_S[1], t - DOUBLE_GAP_S - 0.01)
                      if x.row == x.last_row == 0 and x.last > t and x.birth not in known
                      and LIFE_S[0] <= mine.last - x.birth <= LIFE_S[1]]
             if under:
-                return under[-1], True
+                # (outra já achada em cima antes desta: a trilha de baixo trocou de dona ali, e foi quando esta entrou)
+                swaps = [x.birth for x in self.near(tile, under[-1] + 0.01, t - 0.01)
+                         if x.row >= 1 and x.birth not in known
+                         and not any(y.row < x.row for y in self.near(tile, x.birth - DOUBLE_GAP_S, x.birth + DOUBLE_GAP_S))]
+                return (swaps or under)[-1], True
         return t, (all(p in rows for p in range(row))
                    and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ())))
 
@@ -359,10 +368,11 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
     for tile, (t, minus) in fe.order.items():
         tiles.setdefault(tile, [(t, -minus, 0, None)])
     out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
+    came = tuple(x[0] for found in tiles.values() for x in found if x[1] == 0 and x[2] >= CAME_SEEN)
     for tile, found in tiles.items():
         got, known = [], frozenset(x[0] for x in found)
         for line in sorted(found, key=lambda x: (x[0], -x[1])):
-            t, ok = clocks.entered(tile, *line, known)
+            t, ok = clocks.entered(tile, *line, known, came)
             if over is not None:
                 end = clocks.glimpse(tile, line[0], line[2])
                 ok = ok and t <= over + HIDDEN_S and (end is None or end >= over - ENDING_S)
