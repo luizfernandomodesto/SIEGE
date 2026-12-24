@@ -540,6 +540,12 @@ function abrirRelogio_() {
   }
   p.titulos = titulos(aba);
   if (!saoOsDela(p.titulos)) {
+    // (a coluna nova sem o título: o Google falhou no meio de criarColuna_)
+    if (saoOs(p.titulos.map((t, j) => (j === COL_OPONENTE && !t.trim() ? COLUNAS_DO_RELOGIO[j].titulo : t)),
+      COLUNAS_DO_RELOGIO)) {
+      throw recusa_('cabecalho', 'a coluna ' + letra_(COL_OPONENTE + 1) + ' da aba "' + ABA_RELOGIO + '" está sem título: '
+        + 'escreva "Opponent" no alto dela e envie de novo');
+    }
     throw recusa_('cabecalho', 'os títulos da aba "' + ABA_RELOGIO + '" não são os do programa: as primeiras colunas têm '
       + 'que ser ' + COLUNAS_DO_RELOGIO.map((c) => c.titulo).join(', ') + ', nesta ordem (sem a "Opponent", o programa a '
       + 'cria). Volte os títulos, ou mude o nome dessa aba para o programa criar outra');

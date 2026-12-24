@@ -1132,6 +1132,13 @@ def test_what_he_typed_as_opponent_goes_back_as_it_was(typed):
     assert save(google, swaps=[(before, [[*row] for row in formula[4:8]])])["erro"] == "valor" and not google.touched
 
 
+def test_a_new_column_left_without_its_title_says_what_to_write():
+    google = Google(clock_tab(head=[*HEAD[:9], "", *HEAD[10:]]))
+    for reply in (google.ask(acao="ler_relogio"), save(google, [line(6)])):
+        assert reply["erro"] == "cabecalho" and 'escreva "Opponent"' in reply["mensagem"] and "coluna J" in reply["mensagem"]
+    assert not google.touched
+
+
 def test_the_opponent_has_the_rule_of_a_short_text():
     google = Google(clock_tab())
     for name in ("Spiff", "?", "TK", "", "a.b"):
