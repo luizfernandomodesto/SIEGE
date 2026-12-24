@@ -59,7 +59,8 @@ def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict |
     lines, events = oponente.Lines(kills), []
     for game, ev, i in oponente.asked(maps):
         m = ev.kills.moments[i]
-        events.append(nomegrade.Event(oponente.KINDS[m.kind], m.who, game, ev.round_no, m.t, lines.of(m.opponent)))
+        born = min((line.birth for line in m.opponent.lines), default=m.t)      # (a hora do momento já vem com consertos do relógio)
+        events.append(nomegrade.Event(oponente.KINDS[m.kind], m.who, game, ev.round_no, born, lines.of(m.opponent)))
     events = [e for e in events if e.who in nomegrade.OURS]
     feed = nomegrade.Feed(*(np.asarray(crops[k]) for k in CROPS), np.array([d["t"] for d in kills["linhas"]], float))
     got = nomegrade.read(feed, events, tell=count)

@@ -200,6 +200,19 @@ def test_the_tab_is_not_read_when_the_live_already_took_too_long(read, monkeypat
     assert kept["kills"][tabnomes.KEY]["erro"].startswith("sem tempo") and "sem tempo" in tabnomes.summary(kept["kills"][tabnomes.KEY])
 
 
+def test_the_time_of_a_play_is_the_birth_of_its_line(monkeypatch):
+    """DZ Acad 6/11 Border round 8: a hora da 2ª kill do Atom vem consertada pelo relógio para a da 1ª, e a regra da linha contada duas vezes
+    deixava as duas "?"."""
+    maps, kills, crops, _ = live()
+    ev = maps[0].rounds[0]
+    ev.kills.moments = [m._replace(t=m.t - 5) for m in ev.kills.moments]
+    seen = []
+    monkeypatch.setattr(nomegrade, "read", lambda feed, events, **kw: seen.extend(events) or nomegrade.Reading(events, "teste"))
+    assert nomefeed.read(maps, kills, crops)["motivo"] == "teste"
+    births = [line["t"] for line in kills["linhas"]]
+    assert seen and all(e.t == min(births[i] for _, i in e.lines) for e in seen)
+
+
 def test_crops_of_another_reading_give_no_name():
     maps, kills, crops, _ = live()
     got = nomefeed.read(maps, kills, {**crops, "tela": crops["tela"] + 7})
