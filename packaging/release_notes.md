@@ -1,5 +1,13 @@
 ## Novidades nesta versão
 
+- **A mesma kill não conta mais duas vezes no round.** A linha do kill feed que sai da tela e volta (ou que uma tela mostra atrasada) podia
+  entrar de novo e dar uma kill a mais a um jogador e tirar de outro. Só acontecia nas lives rodadas até a 0.17.45.
+- **Fogo amigo nas lives em grade antigas:** o TK que o programa contava como kill nossa deixa de contar (dos nossos e dos deles).
+- Nas 166 leituras de lives que refiz, 13 rounds mudam, e todos ficam certos; nas da prova cega, nenhum muda. W/L, placar e bans são os mesmos.
+- **Não precisa colar o código no Google de novo** nem rodar nada de novo por causa desta versão.
+
+### Versão 0.17.56
+
 - **O nome do adversário em cada kill e em cada morte, com a sigla, agora também na grade:** "Spiritz matou Kyno.DZ 2:20", "Spiritz morreu para Kyno.DZ 1:30". Sai do kill feed do próprio vídeo. Você não aponta nada e não há lista de nomes: quem troca de nick sai com o nick daquele dia.
 - **O relógio do round em cada uma:** 99,5% das kills, mortes e plants de 16 lives saem com a hora. 11 horas que saíam erradas nelas foram consertadas.
 - **O link direto no duelo:** cada linha do resultado.txt e do relatório abre o vídeo 5 segundos antes de a kill entrar no feed, e o da aba "Relógio das kills" abre com um clique. Conferi 322 no próprio vídeo, e todos abrem no duelo certo.
