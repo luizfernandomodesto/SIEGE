@@ -3,7 +3,7 @@
 - **A mesma kill não conta mais duas vezes no round.** A linha do kill feed que sai da tela e volta (ou que uma tela mostra atrasada) podia
   entrar de novo e dar uma kill a mais a um jogador e tirar de outro. Só acontecia nas lives rodadas até a 0.17.45.
 - **Fogo amigo nas lives em grade antigas:** o TK que o programa contava como kill nossa deixa de contar (dos nossos e dos deles).
-- Nas 166 leituras de lives que refiz, 13 rounds mudam, e todos ficam certos; nas da prova cega, nenhum muda. W/L, placar e bans são os mesmos.
+- Nas 166 leituras de lives que refiz, 11 rounds mudam; nas da prova cega, nenhum. Em 8, a imagem do feed confirma a conta nova. Nos outros 3 (Shopify 14/7 Consulate round 5, Five Fears 1/7 Border round 2 e Cloud9 16/6 Bank round 10), a repetida está provada, mas a kill que passa para o Kason é só muito provável: vale abrir. W/L, placar e bans são os mesmos.
 - **Não precisa colar o código no Google de novo** nem rodar nada de novo por causa desta versão.
 
 ### Versão 0.17.56
