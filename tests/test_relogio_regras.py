@@ -211,7 +211,8 @@ def test_the_button_says_how_many_rounds_have_unknown_kills(tmp_path):
     [live] = result.lives
     assert (live.events, live.timed, live.unread) == (2, 2, 2)
     said = result.text().splitlines()
-    assert said[0] == "1 live: 2 de 2 kills e mortes com a hora do round." and said[1].startswith('2 rounds com as kills "?" (quase')
+    assert said[0] == "1 live: 2 de 2 kills e mortes com a hora do round."
+    assert said[1] == 'Nome do adversário: em 0 de 2; as outras saem com "?".' and said[2].startswith('2 rounds com as kills "?" (quase')
     assert [r[7] for r in read_tables(result.path)[0][1:]] == ["Kills do round", "Kill", "Morreu", "Kills do round"]
 
 
