@@ -12,7 +12,9 @@
 //    2 h 20. A célula de hora ou de duração volta do getValues como um Date de 30/12/1899 no fuso da planilha;
 //  - a linha inserida embaixo de outra (insertRowsAfter) herda o formato dela, e a inserida em cima (insertRowsBefore), o da
 //    que desceu; inserir ou apagar no meio do filtro ou da formatação condicional muda o tamanho deles, e inserir na beirada,
-//    não. A aba nova tem 1000 linhas e 26 colunas (ou "nova": {linhas, colunas} da planilha).
+//    não. A aba nova tem 1000 linhas e 26 colunas (ou "nova": {linhas, colunas} da planilha);
+//  - a fórmula com COUNTIFS (a da Bomb) é calculada de verdade a cada leitura, com o separador do "idioma" da planilha, e o
+//    número das linhas dela anda quando entram, saem ou são ordenadas linhas. As outras mostram o valor que o teste deu.
 'use strict';
 const vm = require('vm');
 
@@ -37,14 +39,22 @@ const contar = (nome) => {
     throw new Error('Service error: Spreadsheets');
   }
   const e = falhas.edicao;             // {antes_da, l, c, v, aba}: outra pessoa digita antes da n-ésima chamada
-  if (e && e.antes_da === ordem.length) planilha.abas[e.aba || 1].linhas[e.l - 1][e.c - 1].v = e.v;
+  if (e && e.antes_da === ordem.length) {
+    const alvo = planilha.abas[e.aba || 1].linhas[e.l - 1][e.c - 1];
+    delete alvo.f;
+    alvo.v = e.v;
+  }
   const x = falhas.mexe;               // {antes_da, aba, ordena: coluna} ou {..., insere: linha}: outra pessoa muda as linhas de lugar
   if (x && x.antes_da === ordem.length) {
     const linhas = planilha.abas[x.aba].linhas;
-    if (x.insere) linhas.splice(x.insere - 1, 0, linhas[x.insere - 1].map((c) => ({ n: c.n, v: '' })));
-    else {
+    if (x.insere) {
+      linhas.splice(x.insere - 1, 0, linhas[x.insere - 1].map((c) => ({ n: c.n, v: '' })));
+      for (const linha of linhas) mudarLinhas(linha, (l) => (l >= x.insere ? l + 1 : l));
+    } else {
       const chave = (l) => (l[x.ordena - 1].v === '' ? '~' : String(l[x.ordena - 1].v));      // (a em branco vai para o fim)
+      const antes = new Map(linhas.map((linha, i) => [linha, i]));
       linhas.push(...linhas.splice(1).sort((a, b) => (chave(a) < chave(b) ? -1 : chave(a) > chave(b) ? 1 : 0)));
+      linhas.forEach((linha, i) => mudarLinhas(linha, (l) => l + i - antes.get(linha)));
     }
   }
 };
@@ -112,6 +122,117 @@ function mostrar(c) {
   return pronto();
 }
 
+// ---- a fórmula da Bomb: IF, COUNTIFS, INDEX, MATCH, "=", "*" e "&", com colunas inteiras de outra aba
+
+const CALCULADA = /COUNTIFS\(/i;
+const erroDeFormula = (qual) => Object.assign(new Error(qual), { qual });
+const ehLista = (x) => Array.isArray(x);
+const emIngles = () => /^en/.test(planilha.idioma || 'en_US');
+
+/** Os números de linha da fórmula de cada célula passam por "novo" (0: a linha saiu). */
+function mudarLinhas(celulas, novo) {
+  for (const c of celulas) {
+    if (!c.f || !CALCULADA.test(c.f)) continue;
+    c.f = c.f.replace(/(\$[A-Z]{1,3})(\d+)\b/g, (_, col, l) => (novo(Number(l)) ? col + novo(Number(l)) : '#REF!'));
+  }
+}
+
+function avaliar(aba, formula) {
+  const pedacos = formula.slice(1).match(
+    /"(?:[^"]|"")*"|'(?:[^']|'')*'|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}\b|\$?[A-Z]{1,3}\d+\b|[A-Za-z]\w*|\d+|\s+|./g).filter((x) => x.trim());
+  const separador = emIngles() ? ',' : ';';
+  let i = 0;
+  const pegar = (esperado) => {
+    if (esperado !== undefined && pedacos[i] !== esperado) throw erroDeFormula('#ERROR!');
+    return pedacos[i++];
+  };
+  const operador = (sinal, dentro, fazer) => () => {        // (uma lista só entra na conta dentro de um INDEX)
+    let a = dentro();
+    while (pedacos[i] === sinal) {
+      pegar();
+      const [x, y] = [a, dentro()];
+      a = (lista) => {
+        const [p, q] = [x(lista), y(lista)];
+        if (!ehLista(p) && !ehLista(q)) return fazer(p, q);
+        if (!lista) throw erroDeFormula('#VALUE!');
+        return (ehLista(p) ? p : q).map((_, n) => fazer(ehLista(p) ? p[n] : p, ehLista(q) ? q[n] : q));
+      };
+    }
+    return a;
+  };
+  const simples = (v) => (typeof v === 'string' ? v.toLowerCase() : v);
+  const produto = operador('*', () => atomo(), (a, b) => Number(a) * Number(b));
+  const junto = operador('&', produto, (a, b) => String(a) + String(b));
+  const conta = operador('=', junto, (a, b) => simples(a) === simples(b));      // ("1907" e 1907 são diferentes)
+  function atomo() {
+    const t = pegar();
+    if (t === undefined) throw erroDeFormula('#ERROR!');
+    if (t === '(') {
+      const dentro = conta();
+      pegar(')');
+      return dentro;
+    }
+    if (t[0] === '"') return () => t.slice(1, -1).replace(/""/g, '"');
+    if (/^\d+$/.test(t)) return () => Number(t);
+    if (pedacos[i] === '(' && /^[A-Z]+$/i.test(t)) return funcao(t.toUpperCase());
+    let onde = aba;
+    let nome = t;
+    if (pedacos[i] === '!') {
+      const dela = t[0] === "'" ? t.slice(1, -1).replace(/''/g, "'") : t;
+      onde = planilha.abas.find((a) => a.nome === dela);
+      pegar();
+      nome = pegar();
+      if (!onde) throw erroDeFormula('#REF!');
+    }
+    const m = /^\$?([A-Z]{1,3})(?::\$?([A-Z]{1,3})|(\d+))$/.exec(nome || '');
+    if (!m || (m[2] && m[2] !== m[1])) throw erroDeFormula('#ERROR!');
+    const c = [...m[1]].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0) - 1;
+    if (m[3]) return () => ((onde.linhas[m[3] - 1] || [])[c] || { v: '' }).v;
+    return () => onde.linhas.map((linha) => (linha[c] || { v: '' }).v);
+  }
+  function funcao(nome) {
+    pegar('(');
+    const partes = [conta()];
+    while (pedacos[i] === separador) { pegar(); partes.push(conta()); }
+    pegar(')');
+    if (nome === 'IF') return () => (partes[0]() ? partes[1]() : partes[2]());
+    if (nome === 'COUNTIFS') {
+      // (o critério é um texto: "1907" acha o texto e o número. Vazio não acha nada)
+      const bate = (v, criterio) => criterio !== '' && String(simples(v)) === String(simples(criterio));
+      return () => partes[0]().filter((_, n) => partes.every((x, k) => k % 2 || bate(x()[n], partes[k + 1]()))).length;
+    }
+    if (nome === 'MATCH') {
+      return (lista) => {
+        const achada = partes[1](lista).indexOf(partes[0]());
+        if (partes[2]() !== 0) throw new Error('MATCH não imitado');
+        if (achada < 0) throw erroDeFormula('#N/A');
+        return achada + 1;
+      };
+    }
+    if (nome === 'INDEX') return () => { const n = partes[1](); return n ? partes[0](true)[n - 1] : partes[0](true); };
+    throw erroDeFormula('#NAME?');
+  }
+  const tudo = conta();
+  if (i !== pedacos.length) throw erroDeFormula('#ERROR!');
+  return tudo();
+}
+
+function calcular() {
+  for (const aba of planilha.abas) {
+    for (const linha of aba.linhas) {
+      for (const c of linha) {
+        if (!c.f || !CALCULADA.test(c.f)) continue;
+        try {
+          c.v = avaliar(aba, c.f);
+        } catch (erro) {
+          if (!erro.qual) throw erro;
+          c.v = erro.qual;
+        }
+      }
+    }
+  }
+}
+
 const fila = [];
 let gravacoes = 0;
 
@@ -126,7 +247,12 @@ function digitar(alvo, valor) {
   delete alvo.link;
   delete alvo.estilo;
   if (typeof valor !== 'string' || alvo.n === '@') { alvo.v = valor; return; }
-  if (valor.startsWith('=')) { alvo.f = valor; alvo.v = '#FORMULA'; return; }
+  if (valor.startsWith('=')) {
+    // (em inglês, o ponto e vírgula digitado vira vírgula)
+    alvo.f = CALCULADA.test(valor) && emIngles() ? valor.replace(/("[^"]*"|'[^']*')|;/g, (_, texto) => texto || ',') : valor;
+    alvo.v = '#FORMULA';
+    return;
+  }
   if (valor.startsWith("'")) { alvo.v = valor.slice(1); return; }
   if (/^(true|false)$/i.test(valor)) { alvo.v = /^true$/i.test(valor); return; }
   if (/^-?\d+(\.\d+)?$/.test(valor)) { alvo.v = Number(valor); return; }
@@ -177,6 +303,7 @@ function esvaziar() {
     if (passo.fazer) passo.fazer(alvo);
     else if (passo.formato !== undefined) alvo.n = passo.formato; else digitar(alvo, passo.valor);
   }
+  calcular();
 }
 
 class Rico {
@@ -384,6 +511,7 @@ const escondida = (aba, l) => !!aba.filtro && (aba.escondidas || []).includes(l)
 /** Depois da linha dada entram (n > 0) ou saem (n < 0, a partir da seguinte) linhas: o que é preso ao número da linha anda. */
 function andar(aba, depois, n) {
   const novo = (l) => (l <= depois ? l : n < 0 && l <= depois - n ? 0 : l + n);
+  for (const linha of aba.linhas) mudarLinhas(linha, novo);
   if (aba.escondidas) aba.escondidas = aba.escondidas.map(novo).filter((l) => l);
   if (aba.alturas) {
     aba.alturas = Object.fromEntries(Object.entries(aba.alturas).map(([l, a]) => [novo(Number(l)), a]).filter(([l]) => l));
@@ -512,6 +640,7 @@ const contexto = vm.createContext({
           planilha.abas.splice(i, 1);
         },
         getSpreadsheetTimeZone: () => planilha.fuso,
+        getSpreadsheetLocale: () => planilha.idioma || 'en_US',
       };
     },
     flush: flush,

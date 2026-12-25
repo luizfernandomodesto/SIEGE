@@ -8,7 +8,8 @@
  *   "ler_homepage" e "gravar_homepage" fazem o mesmo na tabela da aba "(Scrim) Homepage", uma linha por mapa. A
  *   linha nova ganha o formato, as caixinhas e as fórmulas dos ícones da linha de cima;
  *   "ler_relogio" e "gravar_relogio" cuidam só da aba "Kill Timings" (uma linha por kill, morte ou plant), que o
- *   script cria se ela não existe. Não olham nem mexem nas outras.
+ *   script cria se ela não existe. Não mexem nas outras: da "Dados das Taticas", só olham os títulos, para a fórmula que
+ *   mostra a Bomb dela enquanto a daqui é "?".
  * Nenhuma regra de jogo mora aqui: tudo isso fica no programa, que se atualiza sozinho.
  *
  * A chave abaixo é uma senha: não mostre este código para ninguém.
@@ -16,7 +17,8 @@
 const PLANILHA = '__PLANILHA__';
 const CHAVE = '__CHAVE__';
 
-const VERSAO = 4;                      // (3: os personagens e a aba "Kill Timings"; 4: a coluna "Opponent" dela)
+const VERSAO = 5;                      // (3: os personagens e a aba "Kill Timings"; 4: a coluna "Opponent" dela; 5: a Bomb
+                                       // com "?" nela acompanha a da "Dados das Taticas")
 const ABAS_DOS_ROUNDS = ['Dados das Taticas', 'Round Data'];       // a mesma aba, com o nome velho ou com o novo
 const ABA_HOMEPAGE = '(Scrim) Homepage';
 const ABA_RELOGIO = 'Kill Timings';
@@ -70,9 +72,13 @@ const COLUNAS_DO_RELOGIO = [
 ];
 const LARGURA_DO_RELOGIO = COLUNAS_DO_RELOGIO.length;
 const LINHA_VAZIA = COLUNAS_DO_RELOGIO.map(() => '');
-const [COL_DATA, COL_ROUND, COL_JOGADOR, COL_EVENTO, COL_OPONENTE, COL_RELOGIO, COL_POS, COL_LINK] = [0, 3, 7, 8, 9, 10, 11,
-  12];
+const [COL_DATA, COL_ROUND, COL_BOMB, COL_JOGADOR, COL_EVENTO, COL_OPONENTE, COL_RELOGIO, COL_POS, COL_LINK] = [0, 3, 6, 7, 8,
+  9, 10, 11, 12];
 const COLUNAS_DE_ANTES = COLUNAS_DO_RELOGIO.filter((c, j) => j !== COL_OPONENTE);
+// Da aba dos rounds, o que a fórmula da Bomb usa (formulaDaBomb_). Na dos horários, Date, Team, Map e Round são A, B, C e D
+const COLUNAS_DA_BOMB = ['date', 'teamname', 'map', 'roundnumber', 'bomb'];
+const LIGADA = '=Bomb';                // no lugar do valor dela, ao comparar duas leituras: ele muda sozinho
+const DEU_ERRO = /^#[A-Z]/;            // o que a célula mostra quando a fórmula dá erro (#N/A, #REF!, #ERROR!...)
 // Quantas colunas do programa a aba tem agora (p.semColuna: ainda sem a "Opponent").
 const largura_ = (p) => LARGURA_DO_RELOGIO - (p.semColuna ? 1 : 0);
 // A linha em que Date, Team ou Map não são os da de cima (sem ";" nem ",": o separador muda com o idioma da planilha)
@@ -152,8 +158,8 @@ function limpo_(erro) {
 // ---------------------------------------------------------------- leitura
 
 /** A aba dos rounds, "Dados das Taticas" ou "Round Data": os títulos na linha 1. */
-function abrir_() {
-  const p = abrirAba_(ABAS_DOS_ROUNDS);
+function abrir_(planilha) {
+  const p = abrirAba_(ABAS_DOS_ROUNDS, planilha || abrirPlanilha_());
   const colunas = p.aba.getLastColumn();
   p.titulos = colunas ? p.aba.getRange(1, 1, 1, colunas).getValues()[0].map((v) => String(lido_(p, v))) : [];
   return Object.assign(p, {
@@ -171,8 +177,7 @@ function abrirPlanilha_() {
 }
 
 /** A aba, por um dos nomes dela. Com duas (o nome velho e o novo), não dá para saber em qual gravar. */
-function abrirAba_(nomes) {
-  const planilha = abrirPlanilha_();
+function abrirAba_(nomes, planilha) {
   const achadas = [].concat(...nomes.map((nome) => {
     const exata = planilha.getSheetByName(nome);
     const parecidas = exata ? [] : planilha.getSheets().filter((s) => titulo_(s.getName()) === titulo_(nome));
@@ -250,7 +255,7 @@ function titulo_(texto) {
  * "ícone ..." é a coluna da fórmula do ícone, ao lado dele.
  */
 function abrirHomepage_() {
-  const p = abrirAba_([ABA_HOMEPAGE]);
+  const p = abrirAba_([ABA_HOMEPAGE], abrirPlanilha_());
   const colunas = p.aba.getLastColumn();
   const topo = colunas ? p.aba.getRange(1, 1, Math.min(LINHAS_ATE_A_TABELA, p.aba.getMaxRows()), colunas).getValues()
     .map((linha) => linha.map((v) => String(lido_(p, v)))) : [];
@@ -560,7 +565,69 @@ function abrirRelogio_() {
   return p;
 }
 
-/** São mais de 10 mil linhas, quase iguais às de cima (o mesmo round): o valor que se repete vai como null. */
+/**
+ * O que a fórmula da Bomb usa da aba dos rounds, já escrito para ela: as colunas, achadas pelos títulos. null se falta a aba ou
+ * uma das colunas, ou se há duas iguais: aí o "?" vai como texto. (Se o Google falha aqui, é um erro como outro qualquer: nada
+ * foi gravado ainda.)
+ */
+function ligacao_(p) {
+  if (p.ligacao === undefined) {
+    let dados = null;
+    try {
+      dados = abrir_(p.planilha);
+    } catch (erro) {
+      if (!erro || !erro.recusa) throw erro;
+    }
+    const titulos = dados ? dados.titulos.map(titulo_) : [];
+    const achadas = COLUNAS_DA_BOMB.map((t) => titulos.map((x, j) => (x === t ? letra_(j + 1) : '')).filter((x) => x));
+    p.ligacao = achadas.some((a) => a.length !== 1) ? null : {
+      colunas: achadas.map(([c]) => "'" + dados.aba.getName().replace(/'/g, "''") + "'!$" + c + ':$' + c),
+      // (o separador muda com o idioma da planilha: a vírgula em inglês, o ponto e vírgula nos outros)
+      separador: /^en/i.test(String(p.planilha.getSpreadsheetLocale())) ? ',' : ';',
+    };
+    p.ligada = p.ligacao && semLinha_(formulaDaBomb_(p, 2)).texto;
+  }
+  return p.ligacao;
+}
+
+/**
+ * A Bomb da linha dada, da aba dos horários: a do mesmo Date, Team, Map e Round na aba dos rounds, e "?" se não há um round
+ * assim (ou há dois: o mesmo mapa duas vezes no dia). Preenchida lá, ela aparece aqui.
+ */
+function formulaDaBomb_(p, linha) {
+  const { colunas, separador: s } = p.ligacao;
+  const pares = ['$A', '$B', '$C', '$D'].map((c, i) => [colunas[i], c + linha]);
+  return '=IF(COUNTIFS(' + pares.map((x) => x.join(s)).join(s) + ')=1' + s + 'INDEX(' + colunas[4] + s + 'MATCH(1' + s + 'INDEX('
+    + pares.map((x) => '(' + x.join('=') + ')').join('*') + s + '0)' + s + '0))&""' + s + '"?")';
+}
+
+/** A fórmula sem o que o Google pode escrever de outro jeito (espaço, aspa da aba, separador), e à parte as linhas que ela usa. */
+function semLinha_(formula) {
+  const linhas = new Set();
+  const texto = formula.replace(/"[^"]*"|[\s';]/g, (t) => (t[0] === '"' ? t : t === ';' ? ',' : '')).toUpperCase()
+    .replace(/(\$[A-Z]+)(\d+)/g, (_, coluna, linha) => {
+      linhas.add(linha);
+      return coluna + '#';
+    });
+  return { texto: texto, linhas: [...linhas] };
+}
+
+/** Da fórmula que o script põe na Bomb, a linha que ela usa; 0 se não é ela, inteira. A de outra pessoa continua sendo dela. */
+function nossa_(p, formula) {
+  if (!/^=\s*IF\s*\(\s*COUNTIFS\s*\(/i.test(formula) || !ligacao_(p)) return 0;
+  const { texto, linhas } = semLinha_(formula);
+  return linhas.length === 1 && texto === p.ligada ? Number(linhas[0]) : 0;
+}
+
+/** A linha com a marca no lugar da Bomb. */
+function marcada_(linha) {
+  return linha.map((v, j) => (j === COL_BOMB ? LIGADA : v));
+}
+
+/**
+ * São mais de 10 mil linhas, quase iguais às de cima (o mesmo round): o valor que se repete vai como null. "sem_formula": as
+ * linhas em que a Bomb é um "?" de texto e podia ser a fórmula (as do código de antes dela): o programa manda regravar.
+ */
 function lerRelogio_() {
   const p = abrirRelogio_();
   if (!p.aba) return { ok: true, versao: VERSAO, existe: false };
@@ -572,9 +639,10 @@ function lerRelogio_() {
     linhas.push([i + 2].concat(linha.map((v, j) => (v !== '' && v === acima[j] ? null : v))));
     acima = linha;
   });
+  const soltas = foto.linhas.map((linha, i) => (linha[COL_BOMB] === '?' && !foto.ligadas[i] ? i + 2 : 0)).filter((n) => n);
   return {
     ok: true, versao: VERSAO, existe: true, cabecalho: COLUNAS_DO_RELOGIO.map((c) => c.titulo), linhas: linhas,
-    livre: livre_(foto), sem_coluna: p.semColuna,
+    livre: livre_(foto), sem_coluna: p.semColuna, sem_formula: soltas.length && ligacao_(p) ? soltas : [],
   };
 }
 
@@ -590,17 +658,21 @@ function livre_(foto) {
 }
 
 /**
- * As 13 colunas de um pedaço da aba (na aba sem a "Opponent", ela vem vazia no lugar dela). "linhas" é como o programa vê (a data "AAAA-MM-DD", o relógio "2:20", o link o endereço
- * dele, e uma fórmula o texto dela); "crus" e "ricos" servem para pôr tudo de volta. O texto que a célula mostra e o link
- * escondido nela são lentos de ler: só são pedidos nas colunas em que alguma célula precisa.
+ * As 13 colunas de um pedaço da aba (na aba sem a "Opponent", ela vem vazia no lugar dela). "linhas" é como o programa vê (a
+ * data "AAAA-MM-DD", o relógio "2:20", o link o endereço dele, e uma fórmula o texto dela); "crus" e "ricos" servem para pôr
+ * tudo de volta. O texto que a célula mostra e o link escondido nela são lentos de ler: só são pedidos nas colunas em que alguma
+ * célula precisa. "ligadas": onde a Bomb é a nossa fórmula (nossa_). Ela não conta como fórmula: em "linhas" vai o que ela
+ * mostra, e em "marcadas", para comparar com outra leitura, a marca.
  */
 function fotografar_(p, primeira, quantas) {
-  if (quantas < 1) return { crus: [], formulas: [], ricos: [], linhas: [] };
+  if (quantas < 1) return { crus: [], formulas: [], ricos: [], linhas: [], ligadas: [], marcadas: [] };
   const area = p.aba.getRange(primeira, 1, quantas, largura_(p));
   const abrir = (matriz) => (p.semColuna
     ? matriz.map((l) => l.slice(0, COL_OPONENTE).concat([''], l.slice(COL_OPONENTE))) : matriz);
   const crus = abrir(area.getValues());
   const formulas = abrir(area.getFormulas());
+  const ligadas = formulas.map((linha) => nossa_(p, linha[COL_BOMB]));
+  ligadas.forEach((ligada, i) => { if (ligada) formulas[i][COL_BOMB] = ''; });
   const coluna = (j) => p.aba.getRange(primeira, j + 1 - (p.semColuna && j > COL_OPONENTE ? 1 : 0), quantas, 1);
   const mostrados = {};
   const mostrado = (i, j) => {
@@ -611,6 +683,8 @@ function fotografar_(p, primeira, quantas) {
   const linhas = crus.map((linha, i) => linha.map((v, j) => {
     if (formulas[i][j]) return formulas[i][j];
     if (v === '') return '';
+    // (levada para outra linha com recortar e colar, a fórmula ainda mostra a de antes: não vale)
+    if (j === COL_BOMB && ligadas[i]) return ligadas[i] !== primeira + i || DEU_ERRO.test(v) ? '?' : String(v);
     if (j === COL_RELOGIO || j === COL_POS) return horaLida_(v, typeof v === 'string' ? v : mostrado(i, j));
     if (j === COL_DATA && ehData_(v)) return p.data(v, 'yyyy-MM-dd');
     if (j === COL_ROUND && (typeof v === 'number' || /^\d\d?$/.test(v))) return Number(v);
@@ -618,7 +692,8 @@ function fotografar_(p, primeira, quantas) {
     if (!ricos.length) ricos = coluna(j).getRichTextValues();
     return String(enderecoDoLink_(ricos[i][0], mostrado(i, j)));
   }));
-  return { crus: crus, formulas: formulas, ricos: ricos, linhas: linhas };
+  const marcadas = linhas.map((linha, i) => (ligadas[i] ? marcada_(linha) : linha));
+  return { crus: crus, formulas: formulas, ricos: ricos, linhas: linhas, ligadas: ligadas, marcadas: marcadas };
 }
 
 function ehEndereco_(valor) {
@@ -657,8 +732,9 @@ function gravarRelogio_(pedido) {
   const blocos = lista(pedido.novas).map(blocoDoPedido_);
   const trocas = lista(pedido.trocas).map((t) => {
     const antes = linhasDoPedido_(t && t.antes, true);
-    // (o que ele escreveu na "Opponent" deste round fica como está, mesmo que o script não gravasse um valor assim)
-    const dele = new Set(antes.map((l) => String(l[1 + COL_OPONENTE]).trim()));
+    // (o que ele escreveu na "Opponent" deste round fica como está, mesmo que o script não gravasse um valor assim. A Bomb
+    // também: com a fórmula, ela é o que ele escreveu na outra aba)
+    const dele = new Map([COL_OPONENTE, COL_BOMB].map((j) => [j, antes.map((l) => String(l[1 + j]).trim())]));
     return { antes: antes, depois: linhasDoPedido_(t && t.depois, false, dele) };
   });
   const antes = [].concat(...trocas.map((t) => t.antes));
@@ -751,7 +827,7 @@ function blocoDoPedido_(bloco) {
 
 /**
  * As linhas do pedido, com cada valor conferido pela regra da coluna dele (nas que o programa viu, só o tipo). "dele": os
- * "Opponent" que já estão nas linhas que saem, e que por isso podem voltar (menos o que começa como fórmula).
+ * "Opponent" e as Bomb que já estão nas linhas que saem, e que por isso podem voltar (menos o que começa como fórmula).
  */
 function linhasDoPedido_(linhas, comNumero, dele) {
   if (linhas === undefined || linhas === null) return [];
@@ -763,7 +839,7 @@ function linhasDoPedido_(linhas, comNumero, dele) {
   if (comNumero) return linhas;
   for (const linha of linhas) {
     const ruim = linha.findIndex((v, j) => !COLUNAS_DO_RELOGIO[j].vale(v)
-      && !(j === COL_OPONENTE && dele && dele.has(v) && !/^=/.test(v)));
+      && !(dele && dele.has(j) && dele.get(j).includes(v) && !/^=/.test(v)));
     if (ruim >= 0) {
       throw recusa_('valor', 'valor que o script não grava na coluna "' + COLUNAS_DO_RELOGIO[ruim].titulo + '" da aba "'
         + ABA_RELOGIO + '"');
@@ -884,7 +960,10 @@ function escreverRelogio_(p, livre, blocos, trocas) {
   };
 }
 
-/** As linhas das trocas e as vizinhas das novas têm que estar como o programa viu, e a primeira livre tem que ser a mesma. */
+/**
+ * As linhas das trocas e as vizinhas das novas têm que estar como o programa viu, e a primeira livre tem que ser a mesma. (A
+ * Bomb da nossa fórmula, não: se ela mudou, foi porque ele preencheu a outra aba, e nesta ninguém mexeu.)
+ */
 function conferirRelogio_(p, foto, livre, blocos, trocas) {
   const topo = p.aba.getRange(1, 1, 1, largura_(p)).getFormulas()[0];
   if (topo.some((f) => f) || (foto.formulas[0] || []).some((f) => ENCHE_A_COLUNA.test(f))) {
@@ -892,7 +971,8 @@ function conferirRelogio_(p, foto, livre, blocos, trocas) {
   }
   const antes = [].concat(...trocas.map((t) => t.antes));
   const mudaram = [].concat(...antes.concat(...blocos.map((b) => b.vistas)).map((linha) => (foto.linhas[linha[0] - 2]
-    || LINHA_VAZIA).map((v, j) => [linha[0], j + 1, v]).filter((d, j) => d[2] !== linha[j + 1])));
+    || LINHA_VAZIA).map((v, j) => [linha[0], j + 1, v])
+    .filter((d, j) => d[2] !== linha[j + 1] && !(j === COL_BOMB && foto.ligadas[linha[0] - 2]))));
   if (mudaram.length) {
     const onde = endereco_({ linha: mudaram[0][0], coluna: mudaram[0][1] });
     throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" mudou depois da leitura (célula ' + onde + ')', mudaram);
@@ -909,10 +989,10 @@ function conferirRelogio_(p, foto, livre, blocos, trocas) {
 }
 
 /**
- * O que gravar em cada linha, com os números já contando as que entram: "escritas" ({linha, valores, formatos, antes: o que
- * estava nela}), "entram" ([linha, quantas entram embaixo dela], de baixo para cima), "sobras" (as que ficam em branco e
- * saem), "primeiras" (a primeira escrita de cada bloco novo) e "presos" (uma linha de cada round que não pôde ser posto na
- * ordem do relógio).
+ * O que gravar em cada linha, com os números já contando as que entram: "escritas" ({linha, valores, formatos, ligada: a Bomb
+ * vai como fórmula, soBomb: só a célula dela muda, antes: o que estava na linha}), "entram" ([linha, quantas entram embaixo
+ * dela], de baixo para cima), "sobras" (as que ficam em branco e saem), "primeiras" (a primeira escrita de cada bloco novo) e
+ * "presos" (uma linha de cada round que não pôde ser posto na ordem do relógio).
  */
 function planejar_(p, foto, livre, blocos, trocas) {
   const maximo = p.aba.getMaxRows();
@@ -920,20 +1000,28 @@ function planejar_(p, foto, livre, blocos, trocas) {
   const entram = new Map();
   const escritas = [];
   const presos = [];
-  const entrar = (linha, valores) => {
+  const entrar = (linha, valores, continua) => {
     entram.set(linha, (entram.get(linha) || 0) + 1);
-    escritas.push({ de: linha, embaixo: entram.get(linha), valores: valores });
+    escritas.push({ de: linha, embaixo: entram.get(linha), valores: valores, continua: continua });
   };
   for (const troca of trocas) {
     const antes = troca.antes.slice().sort((a, b) => a[0] - b[0]);
     const { pares, emOrdem, preso } = casar_(antes, troca.depois, anotadas);
     if (preso) presos.push(antes[0]);
+    // A Bomb que as fórmulas deste round mostram, ou mostravam na leitura: se o programa só a repete, a linha gravada fica com a
+    // fórmula, também a que entra agora (com um texto numa só, o round teria dois nomes quando ele trocasse a da outra aba)
+    const mostram = [].concat(...antes.filter((l) => foto.ligadas[l[0] - 2])
+      .map((l) => [l[1 + COL_BOMB], foto.linhas[l[0] - 2][COL_BOMB]].map((v) => String(v).trim())));
+    const continua = (valores) => iguais_(valores.slice(0, 4), antes[0].slice(1, 5)) && mostram.includes(valores[COL_BOMB]);
     let embaixo = antes[antes.length - 1][0];
     troca.depois.forEach((valores, j) => {
       const velha = antes[pares[j]];
-      if (!velha) return entrar(embaixo, valores);
+      if (!velha) return entrar(embaixo, valores, continua(valores));
       if (emOrdem) embaixo = velha[0];
-      if (!iguais_(velha.slice(1), valores)) escritas.push({ de: velha[0], valores: valores });
+      // (o "?" de texto, de um código de antes, passa a ser a fórmula mesmo que nada mais mude na linha)
+      const soBomb = iguais_(velha.slice(1), valores);
+      if (soBomb && (valores[COL_BOMB] !== '?' || foto.ligadas[velha[0] - 2] || !ligacao_(p))) return;
+      escritas.push({ de: velha[0], valores: valores, continua: continua(valores), soBomb: soBomb });
     });
     antes.filter((_, i) => !pares.includes(i))
       .forEach((l) => escritas.push({ de: l[0], valores: LINHA_VAZIA, sobra: true }));
@@ -960,8 +1048,10 @@ function planejar_(p, foto, livre, blocos, trocas) {
     e.formatos = COLUNAS_DO_RELOGIO.map((c, j) => (c.serve && c.serve.test(tinha[j]) ? tinha[j] : c.formato));
     if (!e.embaixo) {
       const rico = foto.ricos.length ? foto.ricos[i][0] : null;
-      e.antes = { crus: foto.crus[i], formatos: tinha, linha: foto.linhas[i], rico: rico };
+      e.antes = { crus: foto.crus[i], formatos: tinha, linha: foto.marcadas[i], ligada: foto.ligadas[i] > 0, rico: rico };
     }
+    e.ligada = !e.sobra && (e.valores[COL_BOMB] === '?' || !!e.continua) && !!ligacao_(p);     // (as outras, texto)
+    if (e.ligada) e.formatos[COL_BOMB] = 'General';         // (no formato de texto, a fórmula vira texto)
   }
   return {
     escritas: escritas, entram: mais.sort((a, b) => b[0] - a[0]), maximo: maximo, primeiras: primeiras,
@@ -1102,10 +1192,14 @@ function fecharLinhas_(p, plano) {
 /** A última leitura antes de gravar: a aba inteira tem que ser a da foto, com as linhas que entraram em branco. */
 function mesmaAba_(p, foto, plano) {
   const vazia = LINHA_VAZIA.map(cru_);
-  const esperados = comAsQueEntraram_(foto.crus.map((linha) => linha.map(cru_)), plano, vazia);
+  const cruas = (linhas, ligada) => linhas.map((linha, i) => (ligada(i) ? marcada_(linha.map(cru_)) : linha.map(cru_)));
+  const esperados = comAsQueEntraram_(cruas(foto.crus, (i) => foto.ligadas[i]), plano, vazia);
   SpreadsheetApp.flush();              // (a leitura de baixo não pode vir da memória do script)
-  const agora = p.aba.getRange(2, 1, p.aba.getMaxRows() - 1, LARGURA_DO_RELOGIO).getValues();
-  const mudou = agora.findIndex((linha, i) => !iguais_(linha.map(cru_), esperados[i] || vazia));
+  const linhas = p.aba.getMaxRows() - 1;
+  const formulas = foto.ligadas.some((l) => l) ? p.aba.getRange(2, COL_BOMB + 1, linhas, 1).getFormulas() : [];
+  const agora = cruas(p.aba.getRange(2, 1, linhas, LARGURA_DO_RELOGIO).getValues(),
+    (i) => formulas.length > 0 && nossa_(p, formulas[i][0]));
+  const mudou = agora.findIndex((linha, i) => !iguais_(linha, esperados[i] || vazia));
   if (mudou >= 0 || agora.length < esperados.length) {
     throw recusa_('mudou', 'alguém mexeu na aba "' + ABA_RELOGIO + '" depois da leitura'
       + (mudou < 0 ? '' : ' (perto da linha ' + (mudou + 2) + ')'));
@@ -1126,13 +1220,13 @@ function comAsQueEntraram_(linhas, plano, vazia) {
  * estão em lugar nenhum dela; "ruim": a primeira célula gravada que ficou com outro valor.
  */
 function comoFicou_(p, foto, plano) {
-  const certas = comAsQueEntraram_(foto.linhas, plano, LINHA_VAZIA);
+  const certas = comAsQueEntraram_(foto.marcadas, plano, LINHA_VAZIA);
   const gravadas = new Set(plano.escritas.map((e) => e.linha - 2));
-  plano.escritas.forEach((e) => { certas[e.linha - 2] = e.valores; });
-  const agora = fotografar_(p, 2, p.aba.getMaxRows() - 1).linhas;
+  plano.escritas.forEach((e) => { certas[e.linha - 2] = e.ligada ? marcada_(e.valores) : e.valores; });
+  const agora = fotografar_(p, 2, p.aba.getMaxRows() - 1).marcadas;
   const mexeram = certas.some((linha, i) => !gravadas.has(i) && !vazia_(linha) && deQuem_(linha) !== deQuem_(agora[i]));
   const ruim = plano.escritas.map((e) => ({
-    linha: e.linha, coluna: 1 + e.valores.findIndex((v, j) => v !== (agora[e.linha - 2] || LINHA_VAZIA)[j]),
+    linha: e.linha, coluna: 1 + certas[e.linha - 2].findIndex((v, j) => v !== (agora[e.linha - 2] || LINHA_VAZIA)[j]),
   })).find((c) => c.coluna);
   return { certas: certas, mexeram: mexeram, faltam: mexeram ? faltam_(certas, agora, String) : 0, ruim: ruim };
 }
@@ -1165,16 +1259,44 @@ function paraACelula_(valor, j) {
   return (m * 60 + s) / 1440;          // (2:20 é guardado como duas horas e vinte, igual ao que ele digita)
 }
 
-/** Grava as 13 colunas das linhas, em pedaços de linhas seguidas. O formato vai antes: é ele que segura o texto. */
+/**
+ * Grava as 13 colunas das linhas ("soBomb": só a da Bomb), em pedaços de linhas seguidas. O formato vai antes: é ele que segura o texto. A fórmula da
+ * Bomb leva o número da linha em que ela está: se alguém ordenar a aba ou puser linhas no meio, o Google muda o número junto.
+ */
 function escreverLinhas_(p, escritas) {
-  for (const grupo of linhasSeguidas_(escritas)) {
+  for (const grupo of linhasSeguidas_(escritas.filter((e) => e.soBomb))) {
+    p.aba.getRange(grupo[0].linha, COL_BOMB + 1, grupo.length, 1).setNumberFormats(grupo.map((e) => [e.formatos[COL_BOMB]]))
+      .setValues(grupo.map((e) => [formulaDaBomb_(p, e.linha)]));
+  }
+  for (const grupo of linhasSeguidas_(escritas.filter((e) => !e.soBomb))) {
     const area = p.aba.getRange(grupo[0].linha, 1, grupo.length, LARGURA_DO_RELOGIO);
     if (grupo.some((e) => !e.antes || !iguais_(e.formatos, e.antes.formatos))) {
       area.setNumberFormats(grupo.map((e) => e.formatos));
     }
-    area.setValues(grupo.map((e) => e.valores.map(paraACelula_)));
+    area.setValues(grupo.map((e) => e.valores.map((v, j) => (j === COL_BOMB && e.ligada ? formulaDaBomb_(p, e.linha)
+      : paraACelula_(v, j)))));
   }
   SpreadsheetApp.flush();
+  soltarBombas_(p, escritas.filter((e) => e.ligada));
+}
+
+/** A fórmula que o Google não aceitou, ou que deu erro, vira o "?" de sempre: ela não pode barrar os horários. */
+function soltarBombas_(p, ligadas) {
+  if (!ligadas.length) return;
+  const [primeira, quantas] = pedaco_(ligadas.map((e) => e.linha));
+  const area = p.aba.getRange(primeira, COL_BOMB + 1, quantas, 1);
+  const [formulas, valores] = [area.getFormulas(), area.getValues()];
+  const ruins = ligadas.filter((e) => {
+    const [formula, valor] = [formulas, valores].map((coluna) => coluna[e.linha - primeira][0]);
+    // (qualquer outra coisa nela é sinal de que alguém trocou as linhas de lugar: quem olha isso é comoFicou_)
+    return nossa_(p, formula) ? DEU_ERRO.test(valor) : !formula && nossa_(p, String(valor));
+  });
+  for (const e of ruins) {
+    e.ligada = false;
+    e.formatos[COL_BOMB] = COLUNAS_DO_RELOGIO[COL_BOMB].formato;
+    p.aba.getRange(e.linha, COL_BOMB + 1).setNumberFormat(e.formatos[COL_BOMB]).setValues([[e.valores[COL_BOMB]]]);
+  }
+  if (ruins.length) SpreadsheetApp.flush();
 }
 
 /** As células das linhas que agora não têm o valor esperado: [[linha, coluna, valor], ...]. Lê tudo de uma vez. */
@@ -1183,7 +1305,7 @@ function outrosValores_(p, escritas, esperado) {
   const [primeira, quantas] = pedaco_(escritas.map((e) => e.linha));
   const foto = fotografar_(p, primeira, quantas);
   return [].concat(...escritas.map((e) => foto.linhas[e.linha - primeira].map((v, j) => [e.linha, j + 1, v])
-    .filter((d, j) => d[2] !== esperado(e)[j])));
+    .filter((d, j) => foto.marcadas[e.linha - primeira][j] !== esperado(e)[j])));
 }
 
 /**
@@ -1225,8 +1347,10 @@ function desfazerRelogio_(p, foto, plano, motivo) {
 
 function voltarLinhas_(p, grupo) {
   const area = p.aba.getRange(grupo[0].linha, 1, grupo.length, LARGURA_DO_RELOGIO);
-  area.setNumberFormats(grupo.map((e) => (e.antes ? e.antes.formatos : e.formatos)));
-  area.setValues(grupo.map((e) => LINHA_VAZIA.map((_, j) => (e.antes ? comoEstava_(p, e.antes, j) : ''))));
+  const ligada = (e, j) => j === COL_BOMB && !!e.antes && e.antes.ligada;        // (a fórmula volta como fórmula)
+  area.setNumberFormats(grupo.map((e) => (e.antes || e).formatos.map((f, j) => (ligada(e, j) ? 'General' : f))));
+  area.setValues(grupo.map((e) => LINHA_VAZIA.map((_, j) => (ligada(e, j) ? formulaDaBomb_(p, e.linha)
+    : e.antes ? comoEstava_(p, e.antes, j) : ''))));
   for (const e of grupo) {             // (o "Link" clicável que ele tenha posto no lugar do endereço)
     const rico = e.antes && !ehEndereco_(e.antes.crus[COL_LINK]) && e.antes.rico;
     if (rico && rico.getText()) p.aba.getRange(e.linha, COL_LINK + 1).setRichTextValue(rico);

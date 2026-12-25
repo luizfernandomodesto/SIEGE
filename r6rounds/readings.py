@@ -398,10 +398,10 @@ def replay(data: dict) -> list[MatchMap]:
 
             decide_redone(maps, kills["bomba"], message_times(kills))
         if kills.get("personagens"):
-            from .personagens import by_owner, decide_redone as redone_picks
+            from .personagens import by_owner, decide_redone as redone_picks, with_colors
 
             redone_picks(maps, kills["personagens"])
-            by_owner(maps, kills["personagens"])
+            by_owner(maps, with_colors(kills))
         # "relogio" (o relógio do round em cada tela, relogio), a partir da 0.17.53: o que ele marcava em cada kill e em cada
         # morte nossa. Por último: só olha o que as decisões acima deixaram
         from .momentos import decide as decide_moments

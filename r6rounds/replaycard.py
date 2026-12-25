@@ -780,12 +780,17 @@ def grid_defuser(reads: list[dict], lo: float, hi: float, died=()) -> tuple[str 
     return best, f"pelo card WATCHING do replay na grade ({n} de {total} leituras, {len(tiles[best])} telas)"
 
 
+DISAGREES = "conferir: o replay dá o "       # na nota do round em que o nome já posto e o do replay não são o mesmo
+
+
 def apply_grid(maps, replay: dict | None) -> None:
     """Põe o nome de quem desativou no round ganho com a desativação nossa sem dono (``(None,
     "defuse")``) e o lado DEF firme (``cause.for_decision``; a tela única aceita o lado não lido, mas
     na grade o replay de um round de ataque mostra outro jogador): o jogador do card lido no replay
     da grade (``grid_defuser``), com ``RoundKills.objective_note`` dizendo de onde veio o nome, ou por
-    que ficou "?". Nunca troca um nome: onde já há nome, só anota quando o replay dá o mesmo jogador.
+    que ficou "?". Nunca troca um nome: onde já há nome, só anota se o replay dá o mesmo jogador ou outro
+    (``DISAGREES``, para conferir): a troca pelo nome do replay foi medida e errou um round nas lives separadas
+    para medir. O nome que as próprias provas da tela desmentem já chega aqui "?" (``objective._icon_doubt``).
     Sem leituras gravadas (análise antiga, sem a chave ``kills.replay_grade``), nada muda."""
     from .cause import DEF, for_decision
     from .objective import DEFUSE
@@ -809,8 +814,8 @@ def apply_grid(maps, replay: dict | None) -> None:
                     rk.objective, rk.objective_note = (who, DEFUSE), note
                 else:
                     rk.objective_note = f"{rk.objective_note}; {note}" if rk.objective_note else note
-            elif who == named:
-                note = f"confirmado {note}"
+            elif who is not None:
+                note = f"confirmado {note}" if who == named else f"{DISAGREES}{who}, {note}"
                 rk.objective_note = f"{rk.objective_note}; {note}" if rk.objective_note else note
 
 
@@ -823,12 +828,14 @@ def grid_summary(maps, replay: dict | None) -> str:
               or "replay (grade)" in getattr(getattr(ev, "kills", None), "objective_note", "")]
     named = [ev for ev in rounds if ev.kills.objective_note.startswith("pelo card WATCHING do replay na grade")]
     agreed = [ev for ev in rounds if "confirmado pelo card WATCHING do replay na grade" in ev.kills.objective_note]
+    against = [ev for ev in rounds if DISAGREES in ev.kills.objective_note]
     text = (f"{len(replay.get('candidatos', []))} rounds candidatos, {len(replay.get('marcas', []))} telas com a "
             f"marca em {replay.get('janela', 0)} olhadas, {replay.get('lidos', 0)} cards lidos "
             f"({replay.get('detector', 0)} buscas do card, {replay.get('cauda', 0.0):.0f} s de vídeo a mais, "
             f"{replay.get('segundos', 0.0):.0f} s); nome de quem desativou em {len(named)} de "
-            f"{len(rounds) - len(agreed)} rounds de desativação sem nome"
-            + (f"; o replay confirma o nome em {len(agreed)}" if agreed else ""))
+            f"{len(rounds) - len(agreed) - len(against)} rounds de desativação sem nome"
+            + (f"; o replay confirma o nome em {len(agreed)}" if agreed else "")
+            + (f"; o replay dá outro nome em {len(against)}" if against else ""))
     if replay.get("erros"):
         text += f"; {replay['erros']} erro(s) na leitura do replay ({replay.get('erro', '')})"
     return text

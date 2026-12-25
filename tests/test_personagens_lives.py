@@ -16,7 +16,7 @@ from test_oficial import OPS, block
 from test_oficial_envio import FakeScript, sending
 from test_relogio_lives import GRID, ONE, SEEN, clocks, near, prints, put, rewrite
 
-from r6rounds import oficial, personagens, personagens_lives as L, relogio, relogio_lives, report
+from r6rounds import na_acao, oficial, personagens, personagens_lives as L, relogio, relogio_lives, report
 
 OWNERS = {0: "Atom", 1: "GMZ", 2: "Hotancold", 3: "Spiritz", 4: "Kason"}
 PICKS = {"Atom": "ACE", "GMZ": "RAM", "Hotancold": "STR", "Spiritz": "GRID", "Kason": "SNA"}       # o 5º ícone de cada tela
@@ -107,6 +107,25 @@ def test_the_box_is_opened_only_once(tmp_path, owners, monkeypatch):
     # a caixa-preta apagada depois de lida: vale o que ficou guardado
     (folder / "caixa_preta.zip").unlink()
     assert sent(tmp_path) == first and relogio_lives.make(tmp_path).lives[0].picks == (5, 10)
+
+
+def test_the_lowest_note_is_the_one_of_the_molds_the_icons_were_read_with(tmp_path, owners, monkeypatch):
+    """O personagens.json diz com quais moldes os ícones foram lidos: o de antes da 0.17.58 (sem o "moldes") segue com a nota mínima de
+    antes, em vez de perder um personagem que já saía (SR 16/12 Border round 7)."""
+    folder, lows, real = put(tmp_path, GRID), [], personagens.from_bar
+    monkeypatch.setattr(personagens, "from_bar", lambda seats, **k: (lows.append(k.get("low")), real(seats, **k))[1])
+    first = relogio_lives.make(tmp_path) and sent(tmp_path)
+    saved = json.loads((folder / L.FILE).read_text(encoding="utf-8"))
+    assert saved["moldes"] == na_acao.MOLDS_NOW and na_acao.LOW_NOTE in lows and na_acao.LOW_NOTE_THEN not in lows
+    # refeito no envio, com o que já foi lido: a nota é a do arquivo
+    monkeypatch.setattr(L, "COUNT", L.COUNT + 1)
+    for molds, low, other in (({"moldes": na_acao.MOLDS_NOW}, na_acao.LOW_NOTE, na_acao.LOW_NOTE_THEN),
+                              ({}, na_acao.LOW_NOTE_THEN, na_acao.LOW_NOTE)):
+        rest = {k: v for k, v in saved.items() if k != "moldes"}
+        (folder / L.FILE).write_text(json.dumps({**rest, **molds}), encoding="utf-8")
+        lows.clear()
+        assert sent(tmp_path) == first and low in lows and other not in lows
+        assert json.loads((folder / L.FILE).read_text(encoding="utf-8")).get("moldes") == molds.get("moldes")
 
 
 @pytest.mark.parametrize("text", ["{", "[]", '{"leitor": 1}', '{"leitor": 0, "caixa_preta": 1, "acao": []}'])

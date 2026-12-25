@@ -16,6 +16,12 @@ Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada k
 - Quem plantou é o do Objetivo de lá: sem ninguém marcado, o plant sai com "?" no jogador, e ganha o nome no envio de depois.
 - Entra sem perguntar: a hora na linha reservada ou com "?", a linha que falta (o plant deles), a ordem do relógio dentro do
   round, e o Side, o W/L, a Bomb e o Link, que são cópia da "Dados das Taticas" e do vídeo.
+- A Bomb com "?" (0.17.58): o código do Google põe nela uma fórmula que mostra a do mesmo round na "Dados das Taticas". Ele preenche
+  lá, e a daqui aparece sozinha; o programa a lê pelo valor, como as outras. O código de antes (``LINK_SCRIPT``) a manda como texto
+  e não escreve na linha dela: esse round só é mexido depois que ele trocar o código (``Plan.held``). O "?" que ficou como texto
+  vira a fórmula quando a live vai de novo (``Tab.loose``, ``Swap.link``).
+- Com o mesmo time e mapa duas vezes no dia, a fórmula não sabe de qual partida é o round e mostra "?" nas duas, também onde já
+  mostrava o nome. O envio de uma delas põe os nomes da "Dados das Taticas", como texto, nos rounds das duas (``_with_bomb``).
 - "Opponent" (0.17.55): o nick do adversário da kill ou da morte (``oponente``; "?" sem certeza, vazio no plant). Entra sem
   perguntar na célula vazia ou com "?"; um nome que já está lá fica, e outro diferente vira a pergunta do round. O mesmo
   jogador escrito pela metade é completado, também sem perguntar: "Kyno" (a 0.17.55 tirava a sigla) vira "Kyno.DZ"; nunca o
@@ -48,6 +54,7 @@ from .oficial import PLAYERS, Clash, MapOut, RoundOut, Sheet, SheetProblem
 TAB = "Kill Timings"                     # (o nome e os títulos em inglês foram pedido dele; a janela fala português)
 WHAT = "Relógio das kills"               # o grupo da tabela das sobreposições
 SCRIPT = 4                               # a versão do código do Google que conhece a aba (4: a coluna "Opponent")
+LINK_SCRIPT = 5                          # ... e a que faz a Bomb com "?" dela acompanhar a da "Dados das Taticas"
 HEADER = ("Date", "Team", "Map", "Round", "Side", "W/L", "Bomb", "Player", "Event", "Opponent", "Clock", "Post-plant", "Link")
 EVENTS = {KILL: "Kill", DEATH: "Died", PLANT: "Plant"}
 ENEMY = "Enemy"                          # quem plantou, quando foi o outro time
@@ -59,6 +66,10 @@ MOST = 5                                 # ninguém mata mais que isso num round
 _CLOCK_RE = re.compile(r"0*([0-3]):([0-5]\d)")
 # os links que o script aceita na aba (LINK_DO_YOUTUBE)
 _LINK_RE = re.compile(r'https://((www\.|m\.)?youtube\.com/(watch\?|live/|shorts/|clip/)|youtu\.be/)[^\s"<>]{1,200}')
+# a fórmula da Bomb, sem espaço nem aspa simples, como o código de antes do ``LINK_SCRIPT`` a manda (``nossa_``, no script)
+_LINKED_RE = re.compile(
+    r'=IF\(COUNTIFS\(([^(),]+),\$A(\d+),([^(),]+),\$B\2,([^(),]+),\$C\2,([^(),]+),\$D\2\)=1,INDEX\([^(),]+,MATCH\(1,'
+    r'INDEX\(\(\1=\$A\2\)\*\(\3=\$B\2\)\*\(\4=\$C\2\)\*\(\5=\$D\2\),0\),0\)\)&"","\?"\)', re.I)
 _KEY = ("date", "team", "map")           # o que diz de que round é a linha
 _COPIED = ("side", "result", "bomb")     # cópia da "Dados das Taticas": muda junto com ela, sem perguntar
 _EVENTS = {_plain(name): name for name in EVENTS.values()}
@@ -73,6 +84,10 @@ BLANK = "de mapa que ainda não está na planilha"
 MOVED = "de mapa que mudou de linha na planilha agora: envie de novo"
 NONE = "os horários das kills não foram: "      # o começo do aviso do vídeo sem hora nenhuma
 NONE_IN_MAP = "nenhuma kill do mapa ficou com a hora do round"
+LINKED = ('não mexi no round {}: a Bomb dele vem de uma fórmula, e o código que está no Google é de antes dela. Troque o código '
+          'e envie de novo')
+TWICE = ('a Bomb com "?" {} não acompanha a da "{}", porque este mapa foi jogado duas vezes no dia contra o mesmo time: depois de '
+         'preencher lá, envie de novo')
 CORRECTED = 'as kills são as da "{}", que não são as do programa: marcar acerta esta aba com ela'
 
 
@@ -121,6 +136,11 @@ def _row(values: list) -> Row | None:
     return row if good and None not in times and not all(times) else None
 
 
+def _linked(bomb: str) -> bool:
+    """A Bomb é o texto da nossa fórmula? (só com o código de antes: o novo manda o que ela mostra)"""
+    return bomb.startswith("=") and _LINKED_RE.fullmatch(re.sub(r"[\s']", "", bomb).replace(";", ",")) is not None
+
+
 def _minutes(text: str) -> str | None:
     """"02:20" -> "2:20"; None se não é uma hora de round."""
     found = _CLOCK_RE.fullmatch(text)
@@ -133,10 +153,11 @@ def _minutes(text: str) -> str | None:
 
 class Tab:
     """A aba como o script a leu (``oficial_rede.Oficial.read_clock``). ``old``: ela ainda não tem a coluna "Opponent" (o
-    script manda as linhas já com ela, vazia, e a cria na primeira gravação)."""
+    script manda as linhas já com ela, vazia, e a cria na primeira gravação). ``loose``: as linhas em que a Bomb é um "?" de
+    texto, e o script pode pôr a fórmula (o de antes do ``LINK_SCRIPT`` não diz)."""
 
-    def __init__(self, exists: bool = False, lines=(), free: int = 2, old: bool = False):
-        self.exists, self.free, self.old = exists, free, old
+    def __init__(self, exists: bool = False, lines=(), free: int = 2, old: bool = False, loose=()):
+        self.exists, self.free, self.old, self.loose = exists, free, old, frozenset(loose)
         self.raw = {int(line[0]): line for line in lines}          # (a linha volta para o script exatamente como veio)
         self.rows: dict[int, Row] = {}
         self._at: dict[tuple, list[int]] = {}                      # (data, mapa, round) -> as linhas da aba
@@ -160,7 +181,8 @@ class Tab:
             return cls()
         if [_plain(str(t)) for t in reply.get("cabecalho") or ()][:len(HEADER)] != [_plain(t) for t in HEADER]:
             raise SheetProblem(f'a aba "{TAB}" da planilha tem outros títulos nas {len(HEADER)} primeiras colunas: não mexi nela')
-        return cls(True, reply.get("linhas") or (), int(reply.get("livre") or 2), bool(reply.get("sem_coluna")))
+        return cls(True, reply.get("linhas") or (), int(reply.get("livre") or 2), bool(reply.get("sem_coluna")),
+                   reply.get("sem_formula") or ())
 
     @property
     def blank(self) -> list[int]:
@@ -224,10 +246,11 @@ class Want:
     url: str = ""
     differs: str = ""                    # o que as kills e as mortes da planilha têm de diferente das do programa
     starts: frozenset = frozenset()      # o começo do round, pelos links: (vídeo, segundo)
+    twin: bool = False                   # é da outra partida igual do dia, que não está neste envio
 
     @property
-    def key(self) -> tuple[int, int]:
-        return self.at, self.round
+    def key(self) -> tuple[int, ...]:
+        return (self.at, self.round, self.start) if self.twin else (self.at, self.round)
 
 
 def _text(value) -> str:
@@ -515,12 +538,18 @@ def _renamed(rows: list[Row], names: dict[str, str]) -> list[Row]:
     return [x._replace(opponent=names.get(x.opponent, x.opponent)) for x in rows]
 
 
+def _with_bomb(rows: list[Row], bomb: str) -> list[Row]:
+    """As linhas da aba com a Bomb da "Dados das Taticas" (``bomb``) onde ela é "?"."""
+    return rows if _unknown(bomb) else [r._replace(bomb=bomb) if r.bomb == DOUBT else r for r in rows]
+
+
 def _filled(there: list[Row], now: list[Row]) -> list[Row]:
-    """As linhas da aba com o nome que falta nelas e o programa sabe: entra também no round com uma pergunta, que é só do resto."""
-    out = list(there)
+    """As linhas da aba com o nome e a Bomb que faltam nelas e o programa sabe: entram também no round com uma pergunta, que é só
+    do resto."""
+    out = _with_bomb(list(there), now[0].bomb)
     for i, n in _pairs(there, now)[0].items():
         if _unknown(there[n].opponent) and oponente.known(now[i].opponent) and there[n].time and _sure(there[n], now[i], there, now):
-            out[n] = there[n]._replace(opponent=now[i].opponent)
+            out[n] = out[n]._replace(opponent=now[i].opponent)
     return out
 
 
@@ -550,6 +579,11 @@ def _completed(rows: list[Row], other: list[Row]) -> list[Row]:
 # O plano
 # --------------------------------------------------------------------------
 
+def _no_bomb(rows) -> list[Row]:
+    """As linhas em ordem, sem a Bomb: ela é cópia da "Dados das Taticas", e muda sozinha quando ele a preenche lá."""
+    return sorted(r._replace(bomb="") for r in rows)
+
+
 @dataclass(frozen=True)
 class ClockClash(Clash):
     """Um round da aba diferente do que o programa tem: ele decide. ``before``: as linhas de lá, como vieram do script."""
@@ -560,20 +594,22 @@ class ClockClash(Clash):
 
     @property
     def seen(self) -> tuple:
-        """As linhas de lá sem o número, que muda quando ele ordena a aba."""
-        return tuple(sorted(self.there))
+        """As linhas de lá sem o número, que muda quando ele ordena a aba, e sem a Bomb, que muda quando ele preenche a outra."""
+        return tuple(_no_bomb(self.there))
 
 
 @dataclass
 class Swap:
     """As linhas de um round que mudam: ``before`` como vieram do script, ``after`` como ficam. ``asked``: ele mandou trocar;
-    ``names``: só os nomes que faltavam, num round em que ainda há uma pergunta."""
+    ``names``: só os nomes (e a Bomb) que faltavam, num round em que ainda há uma pergunta ou que não está neste envio; ``link``:
+    nem isso, só a Bomb com "?" de texto que passa a ser a fórmula."""
 
     want: Want
     before: tuple
     after: list[Row]
     asked: bool = False
     names: bool = False
+    link: bool = False
 
 
 @dataclass
@@ -585,6 +621,7 @@ class Plan:
     notes: dict[int, list[str]] = field(default_factory=dict)                # mapa -> os avisos dele
     same: dict[tuple[int, int], list[Row]] = field(default_factory=dict)     # (mapa, round) -> as linhas que já estão certas
     wants: list[Want] = field(default_factory=list)
+    held: bool = False                   # algum round esperou o código novo do Google, por causa da fórmula da Bomb
     unsorted: bool = False               # há round novo, e a aba não está na ordem da "Dados das Taticas": ele vai no fim
 
 
@@ -653,12 +690,17 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
         if not doubtful:
             matches.setdefault(want.start, []).append(([tab.rows[n] for n in lines], want.rows))
     for start in matches:
-        others[start] = _others(tab, [w for w in out.wants if w.start == start and w.rows], blocks, taken)
+        here = [w for w in out.wants if w.start == start and w.rows]
+        others[start] = _others(tab, here[0].rows[0], start, {w.round for w in here}, blocks, taken)
         matches[start] += [([tab.rows[n] for n in lines], []) for lines in others[start].values()]
     names = {start: _one_name(rounds) for start, rounds in matches.items()}
     for want, lines, doubtful in found:
         want.rows = _renamed(want.rows, names.get(want.start, {}))
         now = [tab.rows[n] for n in lines]
+        linked = any(_linked(r.bomb) for r in now)
+        # (a fórmula mostra a Bomb da "Dados das Taticas", que é a do programa; com duas partidas iguais no dia, "?")
+        shows = DOUBT if len(blocks.of(*want.rows[0][:3])) > 1 else want.rows[0].bomb
+        now = [r._replace(bomb=shows) if _linked(r.bomb) else r for r in now]
         there = _filled(_renamed(now, names.get(want.start, {})), want.rows)
         if odd := tab.odd(want.rows[0]):
             _note(out, want, f"{{}} tem na aba uma linha escrita de outro jeito (a {odd[0]}): não mexi")
@@ -668,14 +710,22 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
         if doubtful and level != SAME:
             _note(out, want, "{} já está na aba, e não sei de qual das duas partidas do dia: não mexi")
             continue
+        if linked and level != SAME:
+            out.held = True
+            out.notes.setdefault(want.at, []).append("horários das kills: " + LINKED.format(want.round))
+            continue
+        before = tuple(tuple(tab.raw[n]) for n in lines)
+        # (o "?" de texto que pode ser a fórmula: só se ainda não se sabe a bomb)
+        loose = not doubtful and _unknown(want.rows[0].bomb) and not tab.loose.isdisjoint(lines) and _fits(now)
         if not lines:
             if want.key not in mine:
                 new.append(want)
         elif level == SAME:
             out.same[want.key] = now
+            if loose:
+                out.swaps.append(Swap(want, before, now, names=True, link=True))
         else:
-            before = tuple(tuple(tab.raw[n]) for n in lines)
-            follows = (want.start, want.round) in follow and sorted(mine.get(want.key, ())) == sorted(now)
+            follows = (want.start, want.round) in follow and _no_bomb(mine.get(want.key, ())) == _no_bomb(now)
             if level == FILL or follows:
                 out.swaps.append(Swap(want, before, rows, follows))
             else:
@@ -687,34 +737,48 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
                 out.clashes.append((want.at, ClockClash(want.label, want.round, WHAT, "; ".join(theirs),
                                                         "; ".join(ours) or "não tem", (), want.url, size, before=before,
                                                         after=tuple(rows), there=tuple(there))))
-                if [r.opponent for r in there] != [r.opponent for r in now] and _fits(there):
+                if [(r.opponent, r.bomb) for r in there] != [(r.opponent, r.bomb) for r in now] and _fits(there):
                     out.swaps.append(Swap(want, before, there, names=True))      # (o nome que faltava não espera a resposta dele)
-    for start, rounds in others.items():
-        first = next(w for w in out.wants if w.start == start)
-        for no, lines in rounds.items():
-            now = [tab.rows[n] for n in lines]
-            rows = _renamed(now, names[start])
-            if rows != now and _fits(rows):
-                out.swaps.append(Swap(Want(first.at, first.label, start, no, rows), tuple(tuple(tab.raw[n]) for n in lines), rows, names=True))
+                elif loose:
+                    out.swaps.append(Swap(want, before, now, names=True, link=True))
+    for start, first in {start: next(w for w in out.wants if w.start == start and w.rows) for start in others}.items():
+        twins = blocks.of(*first.rows[0][:3])
+        for whose in (start, *(b for b in twins if b not in others)):      # (e a outra partida igual do dia, fora deste envio)
+            if whose not in others:
+                others[whose] = _others(tab, first.rows[0], whose, (), blocks, taken)
+            for no, lines in others[whose].items():
+                now = [tab.rows[n] for n in lines]
+                bomb = blocks.bomb(whose, no, twins, [r.link for r in now])
+                rows = _with_bomb(_renamed(now, names.get(whose, {})), bomb)
+                out.held |= bool(bomb) and len(twins) > 1 and any(_linked(r.bomb) for r in now)
+                if rows != now and _fits(rows):
+                    out.swaps.append(Swap(Want(first.at, first.label, whose, no, rows, twin=whose != start),
+                                          tuple(tuple(tab.raw[n]) for n in lines), rows, names=True))
     if new:
         order = _Order(tab, blocks)
         out.new = sorted(((order.below(w), w) for w in new), key=lambda x: (x[0], blocks.place(x[1].start, x[1].round)))
         out.unsorted = not order.sorted
+    asked: dict[int, list[int]] = {}
+    for want, *_ in found:
+        if want.rows[0].bomb == DOUBT and len(blocks.of(*want.rows[0][:3])) > 1:
+            asked.setdefault(want.at, []).append(want.round)
+    for at, rounds in asked.items():
+        which = ("do round " if len(rounds) == 1 else "dos rounds ") + O._rounds_text(rounds)
+        out.notes.setdefault(at, []).append("horários das kills: " + TWICE.format(which, sheet.tab))
     touched = {w.key for w in (*new, *(s.want for s in out.swaps))} | {(i, x.round) for i, x in out.clashes}
     _say_differences(out, [w for w in out.wants if w.differs and w.key in touched])
     return out
 
 
-def _others(tab: Tab, wants: list[Want], blocks: _Blocks, taken: set[int]) -> dict[int, list[int]]:
-    """{round: as linhas da aba} dos rounds desta partida que não estão neste envio (de outro vídeo dela, ou que esperam): neles só o
-    nome do adversário acompanha."""
-    row, here, out = wants[0].rows[0], {w.round for w in wants}, {}
-    twins = blocks.of(*row[:3])
+def _others(tab: Tab, row: Row, start: int, here, blocks: _Blocks, taken: set[int]) -> dict[int, list[int]]:
+    """{round: as linhas da aba} dos rounds da partida ``start`` que não estão neste envio (de outro vídeo dela, ou que esperam; os
+    que estão: ``here``): neles só entram o nome do adversário e a Bomb que falta. ``row``: uma linha com a data, o time e o mapa."""
+    out, twins = {}, blocks.of(*row[:3])
     for no in range(1, O.BLOCK + 1):
         lines = [n for n in tab.of(row._replace(round=no)) if n not in taken] if no not in here else []
-        if lines and not tab.odd(row._replace(round=no)) and (
-                len(twins) < 2 or all(blocks.owner(tab.rows[n].link, no, twins) == wants[0].start for n in lines)):
-            out[no] = lines
+        whose = {n: blocks.owner(tab.rows[n].link, no, twins) if len(twins) > 1 else start for n in lines}
+        if start in whose.values() and None not in whose.values() and not tab.odd(row._replace(round=no)):
+            out[no] = [n for n in lines if whose[n] == start]
     return out
 
 
@@ -760,9 +824,26 @@ class _Blocks:
         """De qual dos blocos é a linha com este link: o do último round que começou antes dele, no mesmo vídeo; None = não se
         sabe."""
         at = O._link(link)
-        found = [(s[1], b) for b in twins for s in {*self._starts.get((b, no), ()), O._link(self.sheet.get(b + no - 1, "url"))}
-                 if at and s and s[0] == at[0] and s[1] - O.URL_SLACK_S <= at[1]]
+        found = [(s[1], b) for b in twins for s in self._began(b, no) if at and s[0] == at[0] and s[1] - O.URL_SLACK_S <= at[1]]
         return max(found)[1] if found else None
+
+    def _began(self, start: int, no: int) -> set[tuple[str, int]]:
+        return {*self._starts.get((start, no), ()), O._link(self.sheet.get(start + no - 1, "url"))} - {None}
+
+    def bomb(self, start: int, no: int, twins: list[int], links: list[str]) -> str:
+        """A Bomb da "Dados das Taticas" de um round fora deste envio; "" se lá ela não tem um nome. ``links``: os das linhas dele na
+        aba. Com duas partidas iguais no dia, "" também se a linha podia ser de outra que não tem o começo deste round: uma que não
+        tem nenhum, ou que começou, no mesmo vídeo, entre ele e a linha."""
+        line = start + no - 1
+        bomb = _text(self.sheet.get(line, "bomb"))
+        if _unknown(bomb) or any(O._placeholder(self.sheet.get(line, f)) for f in (*O._ROUND_FIELDS, "bomb")):
+            return ""
+        for other in (b for b in twins if b != start and not self._began(b, no)):
+            began = [s for n in range(1, O.BLOCK + 1) for s in self._began(other, n)]
+            if not began or any(o[0] == s[0] == at[0] and o[1] <= s[1] <= at[1] for s in began for o in self._began(start, no)
+                                for at in map(O._link, links)):
+                return ""
+        return bomb
 
     def place(self, start: int, no: int) -> tuple[str, int, int]:
         """A ordem da "Dados das Taticas": o dia e, nele, a ordem dos blocos."""

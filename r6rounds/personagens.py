@@ -46,7 +46,7 @@ from .bombsite import MIN_BOTTOM, MIN_TILE_W, RANDOM, last_shown
 from .cause import ATK, DEF, for_decision
 from .donocard import NAMES as PLAYERS
 from .donocard import _plate_top, plate_row
-from .na_acao import MIN_READS, MINUTE_S, SIDES, ActionWatcher, by_action, moved
+from .na_acao import MIN_READS, MINUTE_S, MOLDS_NOW, SIDES, ActionWatcher, by_action, low_note, moved
 from .na_acao import choices as from_bar
 from .reveal import ATK as ATK_OPS
 from .reveal import DEF as DEF_OPS
@@ -340,7 +340,7 @@ class PickWatcher:
 
     def to_dict(self) -> dict:
         """As corridas com as notas em centésimos, as do nick na média dos quadros."""
-        return {"jogadores": list(PLAYERS),
+        return {"jogadores": list(PLAYERS), "moldes": MOLDS_NOW,
                 "corridas": [[*run[:7], int(round(100 * run[7])), [int(round(100 * v / run[4])) for v in run[8]]]
                              for run in self.runs],
                 # [tela, 1ª hora, última hora, quadros, as notas do nick de cada um dos 5 lugares], na escolha do ataque
@@ -476,11 +476,29 @@ def decide(maps, data: dict | None) -> None:
     from .killfeed import _windows
 
     windows = [(ev, lo, hi) for ev, lo, hi, _ in _windows(maps)]
+    windows += _unread_banners(maps, data, {id(ev) for ev, *_ in windows})
     for match in maps:
         mine = [w for w in windows if any(w[0] is ev for ev in match.rounds)]
         known = _known_orders(data, [w[1:] for w in mine])
         for ev, lo, hi in mine:
             ev.picks = _between(data, lo, hi, ev, known)
+
+
+def _unread_banners(maps, data: dict, known: set[int]) -> list[tuple]:
+    """(round, começo, fim) dos rounds que ficaram sem janela (``known``: os que têm) porque o banner de um deles não foi lido
+    (``killfeed._holes``): o programa não sabe onde o primeiro acaba, mas as telas mostram a ação de cada um (CAG 11/4 Bank rounds 7
+    e 8). Escondendo o banner de cada round das lives de treino: 622 pares certos, 10 sem as duas fases, nenhum errado."""
+    from .killfeed import _holes
+
+    out = []
+    for ev, after, lo, hi in _holes(maps):
+        two = _two_actions(data, lo, hi)
+        if two is None or any({for_decision(one)[1], _side_of(rows)} == {ATK, DEF} for one, rows in zip((ev, after), two)):
+            continue
+        first, second = two
+        spans = (ev, lo, min(first[0][1] + ACTION_MAX_S, second[0][1])), (after, max(row[2] for row in first), hi)
+        out += [span for span in spans if id(span[0]) not in known]
+    return out
 
 
 def decide_redone(maps, data: dict | None) -> None:
@@ -495,6 +513,12 @@ def decide_redone(maps, data: dict | None) -> None:
             span = redone_start(maps[n], ev, new), new.t_start + END_PAD_S
             mine = [(lo, hi) for old, lo, hi, _ in _windows(maps) if any(old is r for r in maps[n].rounds)]
             ev.picks = _between(data, *span, ev, _known_orders(data, [*mine, span]))
+
+
+def with_colors(kills: dict) -> dict:
+    """O que ``by_owner`` olha nas leituras das kills: as dos personagens, com as miniaturas dos ícones da barra
+    (``icones.IconWatcher``), que têm a cor de cada tela."""
+    return {**kills["personagens"], "miniaturas": (kills.get("icones") or {}).get("miniaturas") or []}
 
 
 def by_owner(maps, data: dict | None) -> None:
@@ -515,13 +539,14 @@ def _by_owner(maps, data: dict) -> None:
     from .killfeed import END_PAD_S, _redone_rounds, _windows, redone_start
 
     spans = {id(ev): (lo, hi) for ev, lo, hi, _ in _windows(maps)}
+    spans |= {id(ev): (lo, hi) for ev, lo, hi in _unread_banners(maps, data, set(spans))}
     for n, i, k in _redone_rounds(maps):
         ev, new = maps[n].rounds[i], maps[n].discarded[k]
         if getattr(ev.kills, "redone", None) == new.t_start:
             spans[id(ev)] = redone_start(maps[n], ev, new), new.t_start + END_PAD_S
     for match in maps:
         rounds = [(ev, spans[id(ev)]) for ev in match.rounds
-                  if not ev.placeholder and id(ev) in spans and getattr(ev.kills, "bar", None) is not None]
+                  if id(ev) in spans and getattr(ev.kills, "bar", None) is not None]
         tiles = []
         for ev, span in rounds:
             action, *_ = _the_action(data, *span)
@@ -530,8 +555,15 @@ def _by_owner(maps, data: dict) -> None:
         deaths = [donos_barra.alone(ev.kills.bar[1]) for ev, _ in rounds]
         owners = donos_barra.owners_here({t: w for ev, _ in rounds for t, w in ev.kills.bar[0].items()}, deaths)
         playing = {e.who for ev, _ in rounds for e in ev.kills.events}
-        for (ev, _), seats in zip(rounds, donos_barra.seated(tiles, owners, deaths, playing)):
-            ev.picks = _agreed(ev.picks, from_bar(seats) if seats else {})
+        colors: list[dict] = []
+        for i, seats in enumerate(donos_barra.seated(tiles, owners, deaths, playing)):
+            ev, _ = rounds[i]
+            ev.picks = _agreed(ev.picks, from_bar(seats, low=low_note(data)) if seats else {})
+            if tiles[i] and any(ev.picks.get(who, DOUBT) == DOUBT for who in PLAYERS):
+                colors = colors or [donos_barra.tints(data.get("miniaturas") or [], *span) for _, span in rounds]
+                ev.picks = _completed(ev.picks, from_bar(donos_barra.newcomers(tiles, owners, deaths, playing, i, colors)))
+                ev.picks = _completed(ev.picks, donos_barra.by_color(tiles[i], owners, colors, i))
+                ev.picks = _completed(ev.picks, donos_barra.fallen(tiles[i], ev.kills.bar[1]))
 
 
 FIRM_ICONS = 4                  # ícones parecidos com algum personagem (``CLEAR``) para as leituras de uma tela serem da barra
@@ -557,6 +589,15 @@ def _agreed(cards: dict[str, str] | None, bar: dict[str, str]) -> dict[str, str]
             out[who] = said.pop() if len(said) == 1 else DOUBT
     twice = [code for code in out.values() if code != DOUBT and list(out.values()).count(code) > 1]
     return {who: DOUBT if code in twice else code for who, code in out.items()}
+
+
+def _completed(picks: dict[str, str], more: dict[str, str]) -> dict[str, str]:
+    """Quem ficou sem personagem, ou em dúvida, sai com o de ``more`` (o das telas novas, ou o do ícone que apagou na morte dele)."""
+    new = {who: code for who, code in more.items()
+           if picks.get(who, DOUBT) == DOUBT and code != DOUBT and code not in picks.values()}
+    if len(set(new.values())) < len(new):
+        return picks
+    return {who: new.get(who) or picks.get(who, DOUBT) for who in PLAYERS if who in picks or new}
 
 
 def _valid(data: dict | None) -> bool:
@@ -620,6 +661,14 @@ def _the_action(data: dict, lo: float, hi: float) -> tuple[list[list], list[list
     return phases[i] if recent else [], before, phases[i + 1:]
 
 
+def _two_actions(data: dict, lo: float, hi: float) -> tuple[list[list], list[list]] | None:
+    """As fases de ação dos dois rounds jogados de ``lo`` a ``hi`` quando o banner do primeiro não foi lido (``killfeed._holes``), se as
+    telas mostram exatamente duas de verdade: a primeira é dele, a segunda é do seguinte."""
+    phases = by_action([row for row in data.get("acao") or [] if lo <= row[1] < hi and row[3] >= MIN_READS])
+    real = [rows for rows in phases if sum(row[3] >= FIRM_READS and _clear(row) for row in rows) >= 2]
+    return (real[0], real[1]) if len(real) == 2 else None
+
+
 def _clear(row: list) -> bool:
     return max(np.mean([icon[0][1] for icon in row[5][side]]) for side in SIDES) >= CLEAR
 
@@ -655,10 +704,10 @@ def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[t
     notes: dict[str, list[float | None]] = {}
     for who, value in ((who, value) for row in own + lent for who, value in row[2].items()):
         notes.setdefault(who, []).append(value)
-    got = from_bar([row[:2] for row in own + lent], strict)
+    got = from_bar([row[:2] for row in own + lent], strict, low_note(data))
     # As ordens lidas no round e as emprestadas do mapa se desmentem: alguma tela trocou de transmissão (entre a escolha e a ação,
     # ou desde o outro round), e só vale o que as duas contas dizem.
-    alone = from_bar([row[:2] for row in own])
+    alone = from_bar([row[:2] for row in own], low=low_note(data))
     sure = {who: code for who, code in alone.items() if code != DOUBT}
     if own and any(moved(*row[:2], sure) for row in lent):
         got = {who: code if alone.get(who) == code else DOUBT for who, code in got.items()}

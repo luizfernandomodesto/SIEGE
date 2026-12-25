@@ -60,6 +60,9 @@ UPDATE_CLOCK = ("os horários das kills não foram: o código que está no Googl
                 "\"Opponent\". Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
 UPDATE_PICKS_AND_CLOCK = ("os personagens (Atom OP a Kas OP) e os horários das kills não foram: o código que está no Google é "
                           "antigo. Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
+# (com o código de antes, os horários vão inteiros: só a Bomb com "?" é que não acompanha a outra aba)
+UPDATE_LINK = ("a Bomb com \"?\" da aba \"Kill Timings\" ainda não acompanha a da \"Dados das Taticas\": o código que está no Google é "
+               "de antes disso. Troque o código em \"Ligação com a planilha...\" (os passos estão lá) e envie de novo")
 # (o código de antes não grava nas colunas que mudaram de nome quando a aba foi traduzida, em 23/12)
 UPDATE_TITLES = ("o código que está no Google é de antes dos títulos em inglês (Player, Objective). Troque o código em \"Ligação com "
                  "a planilha...\" (os passos estão lá) e envie de novo")
@@ -281,8 +284,9 @@ class Oficial:
 
     def read_clock(self) -> dict:
         """A aba "Kill Timings": {"existe": False}, ou "existe", "cabecalho", "linhas" ([o número da linha, os 13
-        valores]), "livre" (a primeira linha embaixo delas) e "sem_coluna" (a aba ainda não tem a coluna "Opponent": as
-        linhas já vêm com ela, vazia). ``code`` "versao": o script colado é de antes dela."""
+        valores]), "livre" (a primeira linha embaixo delas), "sem_coluna" (a aba ainda não tem a coluna "Opponent": as
+        linhas já vêm com ela, vazia) e "sem_formula" (as linhas em que a Bomb é um "?" de texto e pode ser a fórmula).
+        ``code`` "versao": o script colado é de antes dela."""
         reply = self._call({"acao": "ler_relogio"}, writing=False, old=UPDATE_CLOCK)
         rows, free = reply.get("linhas"), reply.get("livre")
         if reply.get("existe") is False:

@@ -114,8 +114,8 @@ class FakeScript:
             return {"ok": False, "erro": "interno",
                     "mensagem": "este script é de uma versão antiga e não conhece o pedido do programa"}
         if ask["acao"] == "ler_relogio":
-            return {"ok": True, "versao": 4, "existe": False} if self.clock is None else {
-                "ok": True, "versao": 4, "existe": True, "cabecalho": list(CLOCK_TITLES), "livre": len(self.clock) + 2,
+            return {"ok": True, "versao": 5, "existe": False} if self.clock is None else {
+                "ok": True, "versao": 5, "existe": True, "cabecalho": list(CLOCK_TITLES), "livre": len(self.clock) + 2,
                 "linhas": [[n, *row] for n, row in enumerate(self.clock, start=2)]}
         play = self.clock_plays.pop(0) if self.clock_plays else ""
         if callable(play):

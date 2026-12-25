@@ -1,5 +1,19 @@
 ## Novidades nesta versão
 
+- **Jogador que troca de lugar na grade no meio da live não atrapalha mais as kills.** O programa media a posição do kill feed só no começo. No Packer 17/12, três jogadores trocaram de lugar entre o 2º e o 3º mapa, e o Lair round 11 saiu GMZ 2 e Hotancold 1 (o certo é 1 e 2). Agora a tela que some e volta é medida de novo.
+- **Primeira kill do round que se perdia:** três linhas entrando quase juntas no feed (JJ 11/12 Labs round 3, a do Hotancold) e a linha pequena, fraca em cada uma das 5 telas (FearX 3/11 Chalet round 5, a do Kason). As duas agora contam, e o 1º duelo sai certo.
+- **Desativação com o nome errado:** no DZ 1/12 Kafe round 1, o ícone do GMZ apagou sem ele ter morrido, e o nome saiu Spiritz. Agora o programa confere em qual tela está o aparelho e usa o nome do replay; se as provas não combinam, sai "?".
+- **Menos "?" nos personagens.** O jogo põe um fundo claro no ícone do dono da tela, e a marca amarela do defuser tampa um canto. O Nomad do GMZ (Packer 17/12 Border round 12) e o Capitão do Hotancold (Chalet round 3) agora saem.
+- **Sala recriada sem a tela do lobby aparecer:** os rounds da sala nova não somem mais. A Villa do Shopify 18/12 parava no round 7; agora sai com os 12.
+- **A bomb que ninguém achou sai do cadeado dos rounds seguintes (ideia sua).** A bomb de um round que perdemos no ataque fica trancada nos 2 rounds seguintes. Só é escrita quando sobra uma única possível; senão, continua "?".
+- **O "?" da Bomb na "Kill Timings" acompanha a "Dados das Taticas":** você preenche numa aba e a outra se preenche sozinha. Vale também para o "?" que já está lá, no próximo envio daquela live.
+- **Cole o código no Google de novo, uma vez,** para a Bomb acompanhar: no ⚙, Copiar o código; no Apps Script, no projeto do programa (não o do site), apague tudo, cole, salve e faça Implantar > Gerenciar implantações > lápis > Nova versão > Implantar. Sem isso, o envio funciona como antes, e a janela avisa.
+- **Live já rodada não muda sozinha:** para sair com estes acertos, ela precisa ser rodada de novo. As que valem a pena vão na lista que te mando: Shopify 18/12, Packer 17/12 e JJ 11/12. Só o "?" da Bomb na "Kill Timings" se resolve num envio, sem rodar.
+- **Nada piorou:** refiz 166 leituras de lives antigas e as 14 lives mais novas, e comparei round a round com a 0.17.57. Só muda o que estava errado ou com "?": 10 bombs, 11 personagens, as kills de 2 rounds, 1 desativação e as horas acima. Na prova cega, só 1 bomb, que era "?" e saiu certa.
+- **Hora que faltava:** a da última kill, quando o round acaba logo depois dela, e a de um plant (FearX 3/11 Club round 3). Nas lives em que o "Relógio das kills" já passou, ela é refeita sozinha no próximo envio.
+
+### Versão 0.17.57
+
 - **A mesma kill não conta mais duas vezes no round.** A linha do kill feed que sai da tela e volta (ou que uma tela mostra atrasada) podia
   entrar de novo e dar uma kill a mais a um jogador e tirar de outro. Só acontecia nas lives rodadas até a 0.17.45.
 - **Fogo amigo nas lives em grade antigas:** o TK que o programa contava como kill nossa deixa de contar (dos nossos e dos deles).
@@ -540,96 +554,6 @@ O vídeo novo em grade leva uns 2 minutos a mais, no fim da análise (num comput
 - A planilha geral do conjunto continua na pasta do conjunto, com os vídeos de todas as subpastas, na mesma ordem de antes.
 - **Plant junto com a última kill (grade):** quando o round acaba no mesmo instante do plant, o nome sai do aviso "(F) DEFUSE" que ficou na tela de quem plantou até o fim do round (WC 6/14 Consulate round 9: Spiritz, antes "?"). O resto da análise é igual ao da 0.17.15.
 
-### Versão 0.17.15
-
-- **Quem desativou sai pelo replay (live de uma tela só):** na defesa ganha pela desativação, o programa lê o card "WATCHING Atom.100T" do replay que passa logo depois do banner e põe o nome na coluna Objetivo (antes ficava "?").
-- **Quem plantou ou desativou na grade de 5 telas:** regras novas (o quadradinho mais perto quando duas telas apontam para o dono, eliminação entre os vivos, o aparelho de desativar fraco, o kill feed com 1 só vivo e o aviso "(F) DEFUSE" na tela de quem planta). Nas lives de treino, 12 rounds que saíam "?" agora saem com o nome certo.
-- **Dono de cada tela pelo card da escolha de operador** (o card mais à direita do nosso time é o do dono da tela). Quando a grade se rearruma (alguém cai e 5 telas viram 4, e voltam), o dono é conferido de novo; na dúvida a tela fica sem dono, nunca com outro nome.
-- **Kill feed (live de uma tela só):** 2 kills seguidas do mesmo jogador em que a 1ª linha desce no feed agora contam as duas (C9 5/12 Clubhouse round 11 e CAG 4/12 STATS 2 Clubhouse round 5, Spiritz).
-- **Fogo amigo (TK):** TK nosso na 1ª linha do round dá OPD para quem morreu. Na live de uma tela só, TK deles na 1ª linha vira aviso para conferir, e "ganho por eliminação com 4 kills" com o TAB mostrando 1 morte deles sem kill nossa diz "(fogo amigo, suicídio ou kill não lida?)".
-- **Nenhum round piorou** contra a 0.17.14 em todas as lives com gabarito: só mudaram rounds de errado ou "?" para o certo.
-- **Prova cega (32 lives):** a nota não mudou; 1 round saiu do "?" para o nome certo (SESH 6/16 Fortress round 8, o plant do Hotancold).
-- **Outras lives (88):** kills 189 → 191 de 212 rounds de dezembro e 12 objetivos com o nome certo no lugar do "?".
-- O replay, o aviso "(F) DEFUSE" e o dono pelo card só valem nas lives analisadas nesta versão.
-
-#### Detalhes da 0.17.15
-
-- **Replay da desativação (live de uma tela só).** Na defesa ganha com o losango ou "DEFUSER
-  DISABLED", o jogo passa o replay de quem desativou (a marca "REPLAY" em cima à direita e o card
-  "WATCHING Atom.100T" embaixo à esquerda). O nome só vale com 3 leituras ou mais do mesmo jogador
-  nosso (80% das leituras do card), vivo no kill feed; senão continua "?". No ataque o replay não
-  mostra quem plantou, então ali nada muda. Na grade, o nome continua vindo da barra de cima.
-- **Grade: quem plantou ou desativou.** Regras novas, que só preenchem o "?" (nunca trocam um nome):
-  - duas telas de jogadores vivos apontando para o ícone do dono (uma delas mostra o do vizinho):
-    vale a do quadradinho mais perto, se a diferença passa de 0,175 (M80 6/21 Labs round 2, o
-    Spiritz; CAG 6/28 Border round 1, o Hotancold);
-  - eliminação entre os vivos: se a tela de cada vivo menos um mostra o quadradinho no ícone de
-    outro jogador, plantou o que sobra (CAG 6/28 Lair round 7, o Kason). Quem o kill feed leu
-    morrendo 2 vezes no round conta como vivo (só se morre uma vez);
-  - desativação com o aparelho fraco na tela de quem desativa: vale quando as telas dos mortos
-    também mostram o aparelho fraco nos mesmos segundos e só um vivo tem o aparelho (M80 6/21 Labs
-    round 10, o Atom; SSG 6/16 pt 2 Border round 9, o Spiritz);
-  - desativação com ninguém vivo pelas telas (contradição: alguém desativou): vale o kill feed, só
-    se ele deixa exatamente 1 dos nossos vivo (C9 6/29 Bank round 4, o Atom);
-  - o aviso "(F) DEFUSE" com o ícone do desativador, que aparece na tela de quem está plantando
-    uns 6 a 7 s antes do plant (5F 6/3 Lair round 12, DZ 6/8 Border round 10 e CAG 6/28 Lair
-    round 9: o Hotancold). Com o aviso em duas telas, ou numa tela sem dono, não sai nome. Esse só
-    vale nas lives analisadas nesta versão.
-- **Grade: dono de cada tela.** Na escolha de operador, o card mais à direita da fileira do
-  nosso time é sempre o do dono da tela. O programa lê só o nome-base do nick (Kason.SSG é o
-  Kason: a tag do time não conta, porque muda na janela de transferências). Toda vez que a grade
-  se rearruma (5 telas viram 4 e voltam, a tela cheia no meio, mesmo que por 2 s), cada tela que
-  volta começa um trecho novo e o dono é conferido de novo nele; a tela que só pisca, sem outra
-  grade no meio, continua no mesmo trecho. A tela sem dono ganha o do card com 2 leituras do
-  mesmo jogador (3 na grade de 5), se as mortes do trecho não apontam outro e nenhuma outra tela
-  já é dele. Se o card ou as mortes contradizem o dono, ou se o dono muda bem na hora do plant ou
-  da desativação, a tela fica sem dono naquele round, nunca com outro nome. O resultado.txt diz
-  por quê ("tela 3: dono Spiritz pelo card da escolha de operador"). Para dizer de quem é a tela
-  pelas mortes, quem o kill feed leu morrendo 2 vezes no round (nome trocado) não conta, e nessa
-  tela o dono precisa de 2 votos de folga (Outlast 6/4 Consulate round 1: a tela do Hotancold).
-  Custa cerca de 1 minuto numa live em grade de 3 horas; nada na tela única.
-- **Kill feed: duas kills seguidas do mesmo jogador (live de uma tela só).** Quando a linha da 1ª
-  kill desce uma posição no feed e a 2ª entra no lugar dela, o programa achava que era a mesma
-  linha repetida. Agora conta as duas. Consertou o C9 5/12 Clubhouse round 11 e o CAG 4/12 STATS 2
-  Clubhouse round 5 (as duas do Spiritz; no CAG, o TAB deixa de dar a kill ao Kason, e o resumo do
-  round mostra "TAB diferente: Spiritz 2 kills (feed 3); Kason 1 kill (feed 0)"). É uma regra
-  geral do feed, não exceção.
-- **Fogo amigo (TK).** TK nosso: a vítima morre, e ninguém nosso ganha kill. Se é a 1ª linha do
-  round, o primeiro duelo é OPD de quem morreu (como você faz). Na live de uma tela só, TK deles na
-  1ª linha: o primeiro duelo continua sendo a 1ª linha com um dos nossos e o round ganha o aviso
-  "a 1ª linha do feed do round é fogo amigo deles (um adversário matou outro em 1:02:15): o
-  primeiro duelo é a 1ª linha com um dos nossos; conferir". Os adversários são reconhecidos pelos
-  nicks vistos na live, não pela tag.
-- **"Ganho por eliminação com 4 kills"** na tela única, quando o TAB mostra que os 5 adversários
-  morreram e só 4 por kill nossa, agora diz "o TAB mostra 1 morte deles sem kill nossa (fogo
-  amigo, suicídio ou kill não lida?)". Não muda nenhum número.
-- **Prova cega.** O CAG 4/12 STATS 2 saiu da prova cega e virou treino (você deixou a decisão
-  comigo); a prova cega de dezembro fica com o 5F 3/12 e o DZ 7/12. Na prova cega mudou só 1
-  round: SESH 6/16 Fortress round 8, plant que saía "?" e agora sai Hotancold, como no gabarito
-  (a nota fica igual, porque o "?" já contava como certo). Com o CAG ainda na prova cega, mudaria
-  também o Clubhouse round 5 dele (kills, errado → certo).
-- **Nenhum round piorou.** Refiz com a 0.17.14 e com esta versão todos os lotes que você rodou
-  (as lives com gabarito, dezembro na 0.17.12 e na 0.17.14) e mais 237 leituras de outras pastas,
-  e comparei round a round, célula por célula, com a planilha de hoje: nenhuma célula saiu de certa
-  para errada (W/L, placar, bans, kills, primeiro duelo e objetivo). Mudaram só os 2 rounds de
-  kills acima, o round da prova cega acima e 12 objetivos de treino que saíam "?" e agora saem com
-  o nome certo (5F 6/3 Bank r8 e r10; C9 6/16 Border r11; M80 6/21 Labs r2 e r10; Outlast 6/4
-  Consulate r1; SSG 6/16 pt2 Border r9; WC 6/14 Kafe r2; C9 6/29 Bank r4; CAG 6/28 Lair r7, Lair r9
-  e Border r1). Nas outras pastas, mudaram também alguns rounds de cópias antigas das mesmas lives,
-  todos de "?" para o nome certo. Analisei também 27 vídeos reais (24 recortes curtos e 3 trechos
-  longos, de 15 a 52 minutos) com as duas versões: o resultado não mudou em nenhum. A nota, separada (planilha de hoje):
-  - **Prova cega (32 lives):** W/L 88 de 89 mapas; bans 46 de 47 mapas (563 de 564 escolhas);
-    kills 31 de 36 rounds (dezembro); primeiro duelo 228 de 258 rounds; objetivo 1.046 de 1.051
-    rounds. Igual à 0.17.14.
-  - **Outras lives (88):** W/L 234 de 236 mapas; bans 128 de 140 mapas (1.662 de 1.680
-    escolhas); kills 191 de 212 rounds (dezembro; 189 na 0.17.14); primeiro duelo 712 de 818
-    rounds; objetivo 2.882 de 2.883 rounds.
-  - Estes números não dá para comparar direto com os das notas da 0.17.14: a planilha de hoje tem
-    mais gabaritos, o CAG 4/12 STATS 2 passou da prova cega para as outras lives (por isso, na
-    prova cega, bans, kills e primeiro duelo contam menos mapas e rounds que lá) e o objetivo agora
-    conta todos os rounds (nas notas da 0.17.14 contei só os que a 0.17.13 já conferia). Com a
-    0.17.14 medida na planilha de hoje, a nota é a mesma, menos os kills das outras lives (189).
-
 ### Versões anteriores
 
-As notas das versões até a 0.17.14 estão na página de cada versão (Releases do GitHub).
+As notas das versões até a 0.17.15 estão na página de cada versão (Releases do GitHub).

@@ -148,7 +148,7 @@ def swapped(n: int, rows: list[list]) -> list[list]:
 def test_the_tab_is_created_at_the_end_with_everything_in_place(sheet_zone, script_zone):
     google = Google(sheet(zone=sheet_zone), script_zone)
     others = copy.deepcopy(values(google.sheet))
-    assert google.ask(acao="ler_relogio") == {"ok": True, "versao": 4, "existe": False} and not google.touched
+    assert google.ask(acao="ler_relogio") == {"ok": True, "versao": 5, "existe": False} and not google.touched
     rows = [*FULL, line(6, "?", "Plant", "?", bomb="", wl="?", side="", t=None), line(6, "Enemy", "Plant", "0:00"),
             line(7, clock="3:59", map_="Nighthaven Labs")]
     assert save(google, rows, create=True) == good(23, 2)
@@ -177,7 +177,8 @@ def test_the_tab_is_created_at_the_end_with_everything_in_place(sheet_zone, scri
     assert new["linhas"][4][11]["v"] == 12 / 1440 and new["linhas"][21][10]["v"] == "?"
     reply = google.ask(acao="ler_relogio")
     assert reply["linhas"][:2] == [[2, *rows[0]], [3, *[None] * 7, "Atom", "Died", None, "1:05", "", rows[1][12]]]
-    assert read(google) == {"ok": True, "versao": 4, "existe": True, "cabecalho": HEAD, "linhas": at(rows, 2), "livre": 25, "sem_coluna": False}
+    assert read(google) == {"ok": True, "versao": 5, "existe": True, "cabecalho": HEAD, "linhas": at(rows, 2), "livre": 25, "sem_coluna": False,
+                            "sem_formula": []}
     assert not google.touched and google.sheet["abas"][2] == new
 
 

@@ -78,6 +78,18 @@ def test_the_case_holds_what_the_analyst_said_and_nothing_from_the_answer_sheet(
     assert [(m.name, len(m.rounds)) for m in maps] == [("Border", 12), ("Nighthaven Labs", 12), ("Lair", 12)]
 
 
+def test_the_defuser_whose_icon_went_dim_comes_from_the_replay_or_is_a_doubt():
+    """DZ 12/1 Kafe round 1: a 0.17.57 dizia que o Spiritz desativou (foi o GMZ). O nome vem do replay do fim do round; na leitura
+    sem ele, "?"."""
+    data = readings.load(CASES / "dz_12_1.json.gz")
+    first = readings.replay(data)[0].rounds[0]
+    assert first.kills.objective == ("GMZ", "defuse")
+    assert first.kills.objective_note == "pelo card WATCHING do replay na grade (7 de 7 leituras, 3 telas)"
+    data = readings.load(CASES / "dz_12_1.json.gz")
+    del data["kills"]["replay_grade"]
+    assert readings.replay(data)[0].rounds[0].kills.objective == (None, "defuse")
+
+
 def test_os_rounds_que_o_analista_conferiu_no_ssg_6_16_e_no_m80_6_15():
     """Os 8 rounds com Objetivo dessas duas lives, conferidos pelo analista um a um (com print das
     duas desativações): todos com o nome. O Labs round 6 do SSG 6/16 saía "desativação sem nome"

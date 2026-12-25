@@ -715,7 +715,8 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12,
             elif lobbies is not None:
                 gap = ev.t_start - current[-1].t_end
                 if (lobby_between(lobbies, current[-1].t_end, ev.t_start) or expected > max_rounds
-                        or (n <= 2 and gap >= NEW_MAP_GAP_S)):
+                        or (n <= 2 and (gap >= NEW_MAP_GAP_S
+                                        or _new_count_overflows(events[i:], expected, max_rounds, lobbies)))):
                     maps.append(current)     # partida nova (ou remake: decidido depois)
                     current = []
                 elif following == expected:
@@ -773,6 +774,20 @@ def split_maps(events: list[RoundEvent], max_rounds: int = 12,
     return filled
 
 
+def _new_count_overflows(events: list[RoundEvent], expected: int, max_rounds: int, lobbies: list[float]) -> bool:
+    """A contagem que recomeçou no 1º destes banners (3 ou mais seguidos, todos numa metade) não cabe depois dos rounds já
+    jogados: "ROUND 1" a "ROUND 6" depois do round 7 daria 13. Então ela não é a sequência lida errada: é outra partida, ou a
+    sala recriada que refez rounds da 2ª metade (o "ROUND 1" dela é o round 7 de novo), e quem decide é ``_merge_maps``."""
+    run = [events[0]]
+    for ev in events[1:]:
+        if ev.round_no is not None:
+            if not 0 < ev.round_no - run[-1].round_no <= 3 or lobby_between(lobbies, run[-1].t_end, ev.t_start):
+                break
+            run.append(ev)
+    first, last = run[0].round_no, run[-1].round_no
+    return len(run) >= 3 and last <= max_rounds // 2 and expected + last - first > max_rounds
+
+
 def missing_round(map_no: int, round_no: int, before: float) -> RoundEvent:
     return RoundEvent(
         t_start=before, t_end=before, round_no=round_no, result=UNKNOWN, how="",
@@ -791,20 +806,24 @@ def _assign_scores(maps: list[list[RoundEvent]], scores: list[ScoreObs],
 
     Depois de um lobby, o que aparece já é da partida seguinte (mapa novo ou
     jogo recriado), mesmo antes do primeiro banner dela: a tela "ROUND 3 / 1 | 1"
-    de um jogo recriado não pode corrigir os rounds da partida antiga.
+    de um jogo recriado não pode corrigir os rounds da partida antiga. Sem o lobby
+    no vídeo, quem diz onde a partida seguinte começou é o próprio placar
+    (``_counts_again_from``).
     """
     starts = []
-    prev_end = None
+    prev_end, played = None, 0
     for rounds in maps:
         real = [e for e in rounds if not e.placeholder]
         start = min(e.t_start for e in real) if real else (rounds[0].t_start if rounds else 0.0)
-        if lobbies and prev_end is not None:
+        if lobbies is not None and prev_end is not None:
             after = [t for t in lobbies if prev_end < t < start]
             if after:
                 start = min(after)
+            elif real:
+                start = _counts_again_from(played, real[0].round_no, prev_end, start, scores)
         starts.append(start)
         if real:
-            prev_end = max(e.t_end for e in real)
+            prev_end, played = max(e.t_end for e in real), len(rounds)
     out: list[list[ScoreObs]] = [[] for _ in maps]
     for obs in scores:
         idx = 0
@@ -814,6 +833,16 @@ def _assign_scores(maps: list[list[RoundEvent]], scores: list[ScoreObs],
         if out:
             out[idx].append(obs)
     return out
+
+
+def _counts_again_from(played: int, first_no: int, prev_end: float, start: float, scores: list[ScoreObs]) -> float:
+    """O segundo em que o placar da partida seguinte apareceu, sem lobby lido entre ela e a de antes; ``start`` (o primeiro
+    banner dela) se não apareceu. O placar de uma partida nunca volta para menos rounds que os já jogados (``played``): a
+    leitura com menos, depois da última do jogo de antes, já é da sala nova, que entrou no round ``first_no`` (Shopify 18/12
+    Villa: 3-4 até 5492 s, e a sala recriada abriu em 1-0 aos 5640 s, 330 s antes do "WON ROUND 2" dela)."""
+    between = [(o.t, o.us + o.them) for o in scores if prev_end + SCORE_WITH_BANNER_S < o.t < start]
+    old = max((t for t, n in between if n >= played), default=prev_end)
+    return min((t for t, n in between if t > old and 1 <= n < min(first_no, played)), default=start)
 
 
 def _fmt(score: tuple[int, int]) -> str:
@@ -1897,6 +1926,33 @@ def _half_remake(a: MatchMap, b: MatchMap, max_rounds: int, a_end: float) -> boo
     return disagree <= agree
 
 
+def _half_remake_unseen(a: MatchMap, b: MatchMap, max_rounds: int, a_end: float) -> bool:
+    """Remake da 2ª metade (``_half_remake``) sem o lobby lido no vídeo. Aí quem prova que a sala foi recriada é o placar:
+    a partida parou no meio, o mesmo mapa seguiu com a numeração de trás para a frente, em 2 rounds lidos ou mais (uma
+    leitura solta não é uma partida), e o placar com que ele abriu, lido 2 vezes ou mais, é o dos rounds já jogados da 2ª
+    metade. Shopify 18/12 Villa: 3-4 depois do round 7 (ganho), e a sala nova abriu em 1-0, já na defesa, e seguiu com os
+    "ROUND 2" a "ROUND 6" dela, que são os rounds 8 a 12.
+
+    Se o "ROUND 1" dela também foi lido, ela pode ter recomeçado do zero e jogado só os rounds que faltavam: aí só quando os
+    rounds dela não cabem depois dos já jogados (7 + 6 = 13)."""
+    numbers = [e.round_no for e in b.rounds if not e.placeholder]
+    if len(a.rounds) >= max_rounds or len(numbers) < 2:
+        return False
+    if numbers[0] == 1 and len(a.rounds) + len(b.rounds) <= max_rounds:
+        return False
+    agree, disagree, _ = _reenacted(a.rounds[max_rounds // 2:], _new_game_scores(a, b, a_end))
+    return agree >= 2 and agree > disagree and _half_remake(a, b, max_rounds, a_end)
+
+
+def _warn_left_out(rounds: list[RoundEvent], out: list[RoundEvent], max_rounds: int) -> None:
+    """Rounds lidos de novo (``out``) que ficaram fora da conta num mapa que não chegou ao fim: podem ser os que faltam,
+    jogados numa sala recriada que não deu para provar. O último round do mapa diz isso ("Conferir manualmente")."""
+    if out and len(rounds) < max_rounds:
+        seen = ", ".join(f"{e.round_no} ({e.result}) em {_clock(e.t_start)}" for e in out)
+        rounds[-1].notes.append(f"o mapa pode estar incompleto: a contagem dos rounds voltou para trás sem o lobby no vídeo, "
+                                f"e estes ficaram fora da conta: {seen}; conferir se a partida foi recriada")
+
+
 def _resumes_with_any_score(a: MatchMap, b: MatchMap, max_rounds: int) -> bool:
     """Jogo recriado com um placar qualquer: a partida segue do round seguinte.
 
@@ -1999,8 +2055,10 @@ def _merge_half_remake(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[
         if first_new is None and (pos > played or replaces_fake):
             first_new = eb
     if first_new is not None:
+        unseen = "" if lobby_between(lobbies, a_end, b_start) else " (o lobby não foi encontrado no vídeo: pelo placar)"
         first_new.notes.insert(0, f"REMAKE: a partida foi recriada só com a 2ª metade (o jogo novo refez os "
-                                  f"rounds {half + 1}-{played} e seguiu daqui)" + _lobby_note(lobbies, a_end, b_start))
+                                  f"rounds {half + 1}-{played} e seguiu daqui)"
+                                  + (_lobby_note(lobbies, a_end, b_start) or unseen))
         mismatch = _recreated_mismatch(a.rounds[half:], _new_game_scores(a, b, a_end))
         if mismatch:
             first_new.notes.insert(1, mismatch)
@@ -2025,7 +2083,7 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
                            "de sair, não é remake")
         return MatchMap(a.number, a.rounds, a.name, a.remake, a.discarded + b.discarded + [ev],
                         a.intro_rounds, a.intro_times, scores=a.scores)
-    if lobbies is not None and left and _half_remake(a, b, max_rounds, a_end):
+    if lobbies is not None and (_half_remake if left else _half_remake_unseen)(a, b, max_rounds, a_end):
         return _merge_half_remake(a, b, max_rounds, lobbies, a_end, b_start)
     if first_b > 1 and not (lobbies is not None and left):
         # Mesma partida separada por engano: fica com o round lido de verdade em cada posição.
@@ -2035,6 +2093,7 @@ def _merge_maps(a: MatchMap, b: MatchMap, max_rounds: int, lobbies: list[float] 
             eb = b.rounds[n - 1] if n <= len(b.rounds) else None
             merged.append(ea if ea is not None and (not ea.placeholder or eb is None or eb.placeholder) else eb)
         real_b[0].notes.append("partida tinha sido separada por engano; juntada (mesmo mapa)")
+        _warn_left_out(merged, [e for e in real_b if e is not merged[e.round_no - 1]], max_rounds)
         return MatchMap(a.number, merged, a.name, a.remake or b.remake, a.discarded + b.discarded,
                         a.intro_rounds | b.intro_rounds, {**a.intro_times, **b.intro_times},
                         scores=a.scores + b.scores)

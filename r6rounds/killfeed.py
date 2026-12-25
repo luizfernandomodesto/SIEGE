@@ -242,9 +242,18 @@ MAX_GAP_S = 1.0               # a linha sumiu por mais que isso: acabou
 # pouco, a da fileira 2 pode ser ela achada de novo. O fundo da tela e as grades do placar também enchem as três fileiras de
 # uma vez (no Kafe do LIQUID 11/3, 10 em 12 rounds, 9 delas vistas menos de 3 s): a linha nascida ali só conta vista
 # BURST_MIN_OBS vezes (a do feed fica ~11).
+# (0.17.58) Mesmo assim o JJ 12/11 Labs round 3 seguia sem a linha em 4 das 5 telas, por dois motivos (vistos nos quadros
+# guardados). A linha entra deslizando da direita: no 1º quadro ela está 20 a 30 px fora do lugar, vira uma trilha à parte, de um
+# quadro só, e essa trilha contava como outra linha do feed (em 380 linhas de verdade do LIQUID 11/3 Kafe, 258 têm uma trilha solta
+# dessas na tela nos 6 s de antes). Agora só conta a trilha que vira linha. E, com o fundo mexendo atrás do texto, a semelhança da
+# linha de cima caía abaixo de SAME_LINE e ela era largada antes de BURST_MIN_OBS: agora ela segue também pelo lugar. O feed anda
+# em bloco (a linha nova empurra todas): se as outras linhas da tela foram seguidas e subiram todas o mesmo tanto, ela subiu esse
+# tanto também, e com PILE_SIM de semelhança é ela. No mesmo vídeo, das trilhas largadas com o texto no lugar esperado: com 0,30 ou
+# mais, 30 com o mesmo nome antes e depois e nenhuma com outro; abaixo disso, 4 e 2.
 BURST_S = 1.0
 BURST_EMPTY_S = 6.0
 BURST_MIN_OBS = 6
+PILE_SIM = 0.30
 KEEP_OBS = 6                  # observações guardadas por linha (a regra usa as 6 primeiras)
 MIN_OBS = 2                   # linha vista uma vez só não conta
 
@@ -254,6 +263,17 @@ CAL_LINES = 150
 CAL_MIN_LINES = 30
 CAL_MAX_FRAMES = 1200
 MEASURE_CAP = 12              # quadros que uma linha do feed fica no mesmo lugar (6 s)
+# (0.17.58) Os jogadores podem voltar em outra ordem depois que a grade some (``donocard.segments``), e cada um tem o feed num
+# lugar e numa escala: a régua medida no começo da live é a do jogador, não a do lugar na grade. Na Packer 12/17, entre o 2º e
+# o 3º mapa três telas trocaram de jogador, e o Lair inteiro foi lido com a régua errada nelas (4 a 11 px fora): a mesma linha
+# cortada em duas fileiras (uma kill a mais) ou sem nome (uma kill a menos). A tela que volta mede a régua de novo à parte
+# (``_Recheck``): a cada CAL_MIN_LINES linhas ela compara com a que tem, e a mesma (a até SWAP_X px na borda e SWAP_Y na linha
+# de baixo, ou com a maior parte das linhas nela) fica como está, sem mudar nada; a outra, com SWAP_LEAD vezes mais linhas nela,
+# confirmada com CAL_LINES e igual à de outra tela da live (os jogadores trocam de lugar entre si), faz da tela uma tela nova,
+# desde a volta. Nas caixas-pretas de 4 lives de treino, 56 medidas (tela x mapa inteiro) sem troca: até 2 px na borda e 1 na
+# linha de baixo; as 3 telas trocadas: 14 px e 4 px ou mais. No vídeo inteiro, o mesmo jogador mediu 5 px de diferença na borda.
+SWAP_X, SWAP_Y, SWAP_LEAD = 6, 2.0, 2
+STILL_GAP = 2                 # quadros em que o texto parado (``_Recheck._moving``) pode falhar
 FIT_FRAMES = 300              # quadros (no máximo) usados para escolher o perfil da tela
 FIT_MIN_ROWS = 20             # com menos linhas que isso, vale o perfil mais perto
 # A posição do feed vem da escala do HUD: borda medida a até isso do perfil mais perto =
@@ -793,6 +813,8 @@ class Line:
     # a tela da linha herdou a régua no fim da passada (``KillFeedSearch._inherit``): a tela do mesmo jogador que deu a
     # régua (-1: a régua é a de dois jogadores, e não se sabe qual). None nas telas que se mediram (``you_owners``)
     lent: int | None = field(default=None, repr=False, compare=False)
+    # (0.17.58) a tela da linha é a que mediu a régua de novo (``_Recheck``): (a tela que ela era, desde quando). None nas outras
+    swap: tuple[int, float] | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         def flat(o: Obs) -> list:
@@ -833,7 +855,7 @@ class _TileFeed:
         self.fit: list[float] | None = None     # nota de cada perfil na escolha
         self.top = 0
         self.active: list[dict] = []
-        self.births: list[float] = []       # as horas em que nasceram as linhas da última vida (``_burst``)
+        self.births: list[dict] = []        # as trilhas que nasceram na última vida (``_burst``)
         self.frames = 0
         # (caixa nova, quadros seguidos nela, vale a regra solta?)
         self.moving: tuple[tuple, int, bool] | None = None
@@ -865,6 +887,12 @@ class _TileFeed:
         self.read_spans: list[tuple[float, float]] = []     # ... os trechos da live em que ela vale (só eles são lidos) ...
         self.repeats: list[list] = []           # ... e as linhas dela que saíram ([hora, quadros], ``regua.repeated``)
         self.loose_lines: list[list] = []       # [t, y, x] das linhas achadas enquanto não havia régua (``LOOSE_*``)
+        # a tela que voltou (``_Recheck``): o trecho em que ela é lida [começo, último quadro], a medida de novo em andamento,
+        # a tela que tomou o lugar desta (a régua era de outro jogador) e, na nova, [a tela que ela era, desde quando]
+        self.span: list[float] | None = None
+        self.again: _Recheck | None = None
+        self.gone = False
+        self.swap: list | None = None
 
     def follow(self, rect, t: float = 0.0) -> None:
         """A caixa achada para esta tela neste quadro: se a tela mudou de lugar (``MOVE_*``),
@@ -998,7 +1026,7 @@ class _TileFeed:
                       *_pack_color(*(native[3:5] if len(native) >= 5 else (None, None)), f))
         self.buffer.append((t, roi, x0, y0, native))
         rows = _text_rows(roi, 1.0, x0, y0)             # (uma conta só para as duas listas: ``lines`` e ``LOOSE_*``)
-        found = [r[:3] for r in rows if r[3]]
+        found = self._moving([r[:3] for r in rows if r[3]])
         self.found += found
         self.right_lines += sum(x1 >= 0.8 * width for _, _, x1 in found)
         if len(self.loose_lines) < LOOSE_KEEP:
@@ -1010,6 +1038,10 @@ class _TileFeed:
             # só descarta os mais antigos se quase não houve feed neles
             if not (self.right_lines >= CAL_MIN_LINES and self.calibrate()):
                 self.buffer = self.buffer[-CAL_MAX_FRAMES:]
+
+    def _moving(self, found: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+        """As linhas de texto ``found`` de um quadro que contam para a medida da régua: aqui, todas."""
+        return found
 
     def end_segment(self) -> None:
         if self.prof is None:
@@ -1164,13 +1196,15 @@ class _TileFeed:
                     pairs.append((v, a, i))
         pairs.sort(reverse=True)
         used_r, used_e = set(), set()
-        for v, a, i in pairs:
-            if a in used_r or i in used_e:
-                continue
+        climbed: dict[float, set[int]] = {}     # quadro de antes -> quanto subiu quem foi seguido dele até este (PILE_SIM)
+
+        def follow(a: int, i: int) -> None:
+            """A linha da fileira ``rows[a]`` é a trilha ``self.active[i]``."""
             used_r.add(a)
             used_e.add(i)
             j, r, core, big = rows[a]
             e = self.active[i]
+            climbed.setdefault(e["last"], set()).add(j - e["pos"])
             e.update(core=core, big=big, pos=j, last=t)
             n = e["seen"]                # a linha já foi vista n vezes: esta é a de índice n
             e["seen"] += 1
@@ -1186,17 +1220,29 @@ class _TileFeed:
                 e.setdefault("again", []).append((n, t, j, self._crop(native, j, x0, y0)))
             if len(e["obs"]) < KEEP_OBS:
                 e["obs"].append((t, j, r.copy()))
+
+        for v, a, i in pairs:
+            if a not in used_r and i not in used_e:
+                follow(a, i)
+        for i, e in enumerate(self.active):
+            up = climbed.get(e["last"], ())
+            if e.get("burst") and i not in used_e and len(up) == 1 and t - e["birth"] <= FEED_LIFE_S:
+                for a, (j, r, core, big) in enumerate(rows):
+                    if j == e["pos"] + min(up) and a not in used_r and max(
+                            self._sim(core, e["big"]), self._sim(e["core"], big)) >= PILE_SIM:
+                        follow(a, i)
+                        break
         for a, (j, r, core, big) in enumerate(rows):
             if a not in used_r and j <= 1:
-                self.births.append(t)
                 self.active.append({"birth": t, "pos": j, "core": core, "big": big, "last": t, "seen": 1,
                                     "obs": [(t, j, r.copy())], "crops": [], "at": [], "colors": []})
-        self.births = [b for b in self.births if t - b <= BURST_EMPTY_S]
+                self.births.append(self.active[-1])
+        self.births = [e for e in self.births if t - e["birth"] <= BURST_EMPTY_S]
         for a, (j, r, core, big) in enumerate(rows):
             if a not in used_r and j == 2 and (birth := self._burst(t)) is not None:
-                self.births.append(t)
                 self.active.append({"birth": birth, "burst": True, "pos": j, "core": core, "big": big, "last": t, "seen": 1,
                                     "obs": [(t, j, r.copy())], "crops": [], "at": [], "colors": []})
+                self.births.append(self.active[-1])
         keep = []
         for e in self.active:
             if t - e["last"] <= MAX_GAP_S:
@@ -1207,9 +1253,12 @@ class _TileFeed:
 
     def _burst(self, t: float) -> float | None:
         """A hora em que nasceram as três linhas que entraram juntas no feed vazio (a da mais velha das duas de baixo), com
-        uma linha na fileira 2 que ninguém segue; None se não é isso (BURST_S)."""
+        uma linha na fileira 2 que ninguém segue; None se não é isso (BURST_S). A trilha que não vira linha (``_done``) não é
+        outra linha do feed (0.17.58)."""
         low = [e for e in self.active if e["last"] == t and e["pos"] < 2]
-        if {e["pos"] for e in low} != {0, 1} or len(self.births) != len(low) or any(t - e["birth"] > BURST_S for e in low):
+        if {e["pos"] for e in low} != {0, 1} or any(t - e["birth"] > BURST_S for e in low):
+            return None
+        if any(self._is_line(e) and all(e is not x for x in low) for e in self.births):
             return None
         return min(e["birth"] for e in low)
 
@@ -1218,8 +1267,13 @@ class _TileFeed:
             self._done(e)
         self.active = []
 
+    @staticmethod
+    def _is_line(e: dict) -> bool:
+        """A trilha foi vista vezes bastantes para ser uma linha do feed (MIN_OBS; a do estouro, BURST_MIN_OBS)."""
+        return e["seen"] >= (BURST_MIN_OBS if e.get("burst") else MIN_OBS)
+
     def _done(self, e: dict) -> None:
-        if e["seen"] < (BURST_MIN_OBS if e.get("burst") else MIN_OBS):
+        if not self._is_line(e):
             return
         obs = []
         for t, j, r in e["obs"]:
@@ -1241,11 +1295,86 @@ class _TileFeed:
             out["ancora_recusada"] = self.refused
         if self.borrowed is not None:
             out["regua_de"] = self.borrowed
+        if self.swap is not None:
+            out["regua_de_novo"] = self.swap
         if self.inherited is not None:
             out["regua_herdada"] = self.inherited
             out["regua_trechos"] = [[round(float(a), 2), round(float(b), 2)] for a, b in self.read_spans]
             if self.repeats:
                 out["linhas_repetidas"] = self.repeats
+        return out
+
+
+class _Recheck(_TileFeed):
+    """(0.17.58) A tela ``feed``, já medida, que voltou na hora ``back``: mede a régua de novo com os quadros desde a volta,
+    sem mexer na leitura dela. ``same`` quando a régua é a mesma: nada muda. Com CAL_LINES linhas (ou CAL_MIN_LINES, se o trecho
+    acabou) de outra régua, ela fica pronta (``prof``), com as linhas desde a volta (``out``) lidas nela. ``before``: a volta
+    anterior, que acabou com poucas linhas para dizer (a tela que some e volta entre dois rounds)."""
+
+    def __init__(self, feed: _TileFeed, back: float, before: _Recheck | None = None):
+        super().__init__(-1, feed.rect, [])
+        self.old, self.back, self.before, self.asked = feed.geo, back, before, 0
+        self.same = self.other = False
+        self.still: list[list] = []         # as linhas de texto de agora: [onde, quantos quadros, há quantos não é vista, as contadas]
+
+    def _moving(self, found: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+        """Só as linhas que podem ser do feed: a parada no mesmo lugar por mais de MEASURE_CAP quadros é texto do menu, do lobby ou da
+        live congelada, e sai também dos quadros de antes. A tela volta entre dois mapas com o jogador no menu, e em 40 s o texto
+        dele já dava CAL_LINES linhas de uma régua que não existe (visto no vídeo do Liquid 11/3, no começo do Kafe)."""
+        out, now = [], []
+        for row in found:
+            was = next((e for e in self.still if all(abs(a - b) <= 1 for a, b in zip(e[0], row))), None)
+            if was is not None:
+                self.still.remove(was)
+            n, counted = (was[1] + 1, was[3]) if was is not None else (1, [])
+            if n <= MEASURE_CAP:
+                out.append(row)
+                counted.append(row)
+            for r in counted if n > MEASURE_CAP else ():
+                self.found.remove(r)
+                self.right_lines -= r[2] >= 0.8 * self.width
+            now.append([row, n, 0, counted if n <= MEASURE_CAP else []])
+        self.still = now + [[row, n, lost + 1, counted] for row, n, lost, counted in self.still if lost < STILL_GAP]
+        return out
+
+    def fits(self, geo) -> int:
+        """Quantas das linhas achadas caem na régua ``geo``: a borda na dela, ou antes do ícone de operador (``regua.LINE_ICON``),
+        que nem sempre é achado, e a altura numa das 4 fileiras."""
+        from .regua import LINE_ICON
+
+        xr, yb, p = geo
+        # (o centro da linha de baixo fica entre yb - 1,75 e yb - 0,75: ``measure``)
+        gaps = [yb - 1.25 - cy for cy, _, x1 in self.found if x1 >= 0.8 * self.width
+                and min(abs(x1 - 2 - xr), abs(x1 - 2 - xr + LINE_ICON * p)) <= SWAP_X]
+        return sum(-p / 2 <= g < 3.5 * p and abs((g + p / 2) % p - p / 2) <= FEED_OK for g in gaps)
+
+    def compare(self) -> None:
+        """A régua medida agora é a que a tela tem (``same``)? Também se a maior parte das linhas cai nela: com poucas linhas a
+        medida sai até 13 px para dentro, na borda de antes do ícone de operador (Packer 5/24: 555 em vez de 568, com 30 linhas). É
+        outra (``other``) com pelo menos o dobro das linhas na nova. Sem saber com CAL_LINES, fica a que ela tem."""
+        self.asked, geo = self.right_lines, measure(self.found, self.width)
+        now = self.fits(self.old)
+        self.same = (geo is None or 2 * now > self.right_lines
+                     or (abs(geo[0] - self.old[0]) <= SWAP_X and abs(geo[1] - self.old[1]) <= SWAP_Y))
+        self.other = not self.same and max(self.fits((*geo, q.pitch)) for q in profiles()) >= SWAP_LEAD * max(now, 1)
+        self.same = self.same or (not self.other and self.right_lines >= CAL_LINES)
+
+    def calibrate(self, final: bool = False) -> bool:
+        if self.prof is None and self.right_lines >= CAL_MIN_LINES:
+            self.compare()
+        return self.other and super().calibrate(final)
+
+    def earlier(self) -> list[_Recheck]:
+        """As voltas anteriores (``before``) que esta régua lê melhor que a de antes, já lidas nela: a troca foi antes delas."""
+        out, b = [], self.before
+        while b is not None:
+            if b.right_lines:
+                if b.fits(self.geo) <= b.fits(b.old):
+                    break
+                b.start(self.geo[0], self.geo[1], self.profile)
+                b._flush()
+                out.append(b)
+            b = b.before
         return out
 
 
@@ -1543,7 +1672,7 @@ class KillFeedSearch:
         tela inteira muda de lugar (``_TileFeed.follow``) o recorte vai junto. Caixa fora
         de 16:9 com letras da live na borda: vale a tela sem as letras (``_trim_overlay``,
         no quadro ``frame``); a caixa que já era 16:9 não muda."""
-        best = max(self.feeds, key=lambda f: _iou(f.rect, rect), default=None)
+        best = max((f for f in self.feeds if not f.gone), key=lambda f: _iou(f.rect, rect), default=None)
         if best is not None and _iou(best.rect, rect) >= 0.8:
             best.follow(rect, t)
             return best
@@ -1552,7 +1681,7 @@ class KillFeedSearch:
             rect = _trim_overlay(rect, frame)
             if rect is None:
                 return None
-            best = max(self.feeds, key=lambda f: _iou(f.rect, rect), default=None)
+            best = max((f for f in self.feeds if not f.gone), key=lambda f: _iou(f.rect, rect), default=None)
             if best is not None and _iou(best.rect, rect) >= 0.8:
                 return best
         feed = _TileFeed(len(self.feeds), rect, self.lines)
@@ -1680,6 +1809,10 @@ class KillFeedSearch:
         color = roi_color(tile)
         native = (full, f, bar_crop(tile), color, f) if f < NATIVE_MAX_F else (roi, 1.0, None, color, f)
         measured = feed.prof is not None
+        if measured and not self.fixed and feed.inherited is None and not self._full(feed.rect):
+            self._recheck(feed, t, roi, x0, y0, int(round(w * f)), native)
+            if feed.gone:                           # (a tela nova já leu este quadro)
+                return
         feed.frame(t, roi, x0, y0, int(round(w * f)), native)
         # uma linha nova no feed (vista pela segunda vez): o relógio desta tela é lido já
         if bar is not None and any(e["seen"] == 2 and e["last"] == t for e in feed.active):
@@ -1692,13 +1825,83 @@ class KillFeedSearch:
             if crop is not None:
                 feed.anchor, feed.anchor_rect, feed.since_check = crop, feed.rect, 0
 
+    def _recheck(self, feed: _TileFeed, t: float, roi: np.ndarray, x0: int, y0: int, width: int, native: tuple) -> None:
+        """(0.17.58) A tela medida que voltou depois de sumir por mais de ``donocard.SEGMENT_GAP_S``, ou de qualquer sumiço em
+        que a grade foi rearrumada (``donocard._rearranged``): o jogador pode ser outro. Mede a régua de novo à parte
+        (``_Recheck``), até saber se é a mesma. A que já trocou segue medida sempre: quem voltou assistindo ao jogo de outro põe o
+        dele na tela sem ela sumir."""
+        from .donocard import FRAME_GAP_S, SEGMENT_GAP_S, _rearranged
+
+        span, new = feed.span, feed.again
+        if span is None:
+            feed.span = [t, t]
+        elif t - span[1] > SEGMENT_GAP_S or (t - span[1] > FRAME_GAP_S and self.presence is not None and _rearranged(
+                self.presence.to_list(), span[0], span[1], t)):
+            self._settle_swap(feed)                 # (o trecho de antes acabou: decide com o que ele tem)
+            if feed.gone:
+                return
+            feed.span, new = [t, t], _Recheck(feed, t, feed.again)
+        else:
+            span[1] = t
+        if new is None:
+            return
+        if new.rect != feed.rect:                   # (o recorte andou: as linhas de antes estão noutro lugar dele)
+            new = _Recheck(feed, t, new)
+        feed.again = new
+        new.frame(t, roi, x0, y0, width, native)
+        if new.prof is None and new.right_lines >= new.asked + CAL_MIN_LINES:
+            new.compare()
+        if new.same:
+            feed.again = _Recheck(feed, t) if feed.swap is not None else None
+        elif new.prof is not None:
+            if not self._swap(feed):
+                feed.again = _Recheck(feed, t)
+        else:
+            # (no máximo CAL_MAX_FRAMES quadros guardados, os das voltas anteriores saem primeiro)
+            kept = len(new.buffer)
+            while new.before is not None and kept + len(new.before.buffer) <= CAL_MAX_FRAMES:
+                new = new.before
+                kept += len(new.buffer)
+            new.before = None
+
+    def _settle_swap(self, feed: _TileFeed) -> None:
+        """O trecho da medida de novo acabou: vale com CAL_MIN_LINES linhas, como a medida do fim da passada."""
+        if feed.again is not None and feed.again.calibrate(final=True):
+            self._swap(feed)
+        elif feed.again is not None and feed.again.same:
+            feed.again = None
+
+    def _swap(self, feed: _TileFeed) -> bool:
+        """A régua de ``feed`` era de outro jogador desde a volta: a tela medida de novo (``feed.again``) entra no lugar dela, com
+        um número novo, e as linhas dela desde a volta saem (são as mesmas, na régua errada). Os jogadores trocam de lugar entre
+        si: a régua nova tem de ser a de outra tela já medida na live, senão nada muda (False)."""
+        new, feed.again = feed.again, None
+        if not any(f is not feed and f.prof is not None and abs(f.rect[2] - feed.rect[2]) <= SAME_SIZE
+                   and abs(f.geo[0] - new.geo[0]) <= SWAP_X and abs(f.geo[1] - new.geo[1]) <= SWAP_Y for f in self.feeds):
+            return False
+        early = new.earlier()
+        since = min(b.back for b in (new, *early))
+        new.before, new.index, new.first, new.span = None, len(self.feeds), feed.rect, feed.span
+        new.swap = [feed.index, round(float(since), 2)]
+        new.box, new.ignore, new.last_t = feed.box, feed.ignore, feed.last_t
+        new.anchor, new.anchor_rect = feed.anchor, feed.anchor_rect
+        feed.gone, feed.active = True, [e for e in feed.active if e["birth"] < since]
+        self.lines[:] = [ln for ln in self.lines if ln.tile != feed.index or ln.birth < since]
+        for ln in (read := [ln for b in (*early, new) for ln in b.out]):
+            ln.tile = new.index
+        self.lines += read
+        new.out = self.lines
+        new.again = _Recheck(new, new.last_t)
+        self.feeds.append(new)
+        return True
+
     def _borrow(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
         """Tela sem régua: a régua de uma tela já medida de outro tamanho com a mesma transmissão,
         pela âncora dela (``BORROW_*``)."""
         if feed.borrow_tries >= BORROW_TRIES:
             return
         w = feed.rect[2]
-        cands = [c for c in self.feeds if c is not feed and c.prof is not None and c.anchor is not None
+        cands = [c for c in self.feeds if c is not feed and not c.gone and c.prof is not None and c.anchor is not None
                  and not self._full(c.rect) and abs(c.anchor_rect[2] - w) > SAME_SIZE
                  and BORROW_SCALE[0] <= c.anchor_rect[2] / w <= BORROW_SCALE[1]]
         if not cands:
@@ -1823,7 +2026,7 @@ class KillFeedSearch:
         lugar, a vista por último."""
         found = [tile.rect for tile in tiles]
         lost = [f for f in self.feeds
-                if f.index not in seen and f.last_t is not None and t - f.last_t <= BLINK_LOST_S
+                if f.index not in seen and not f.gone and f.last_t is not None and t - f.last_t <= BLINK_LOST_S
                 and not self._full(f.rect) and not any(_cover(f.rect, r) > 0.05 for r in found)]
         lost.sort(key=lambda f: -f.last_t)
         out: list[_TileFeed] = []
@@ -1953,7 +2156,9 @@ class KillFeedSearch:
                     feed.end_segment()
                 self.objective.end_segment()
                 done += hi - lo
-            for feed in self.feeds:
+            for feed in list(self.feeds):
+                if not feed.gone:
+                    self._settle_swap(feed)
                 feed.calibrate(final=True)
             self._inherit()
             for feed in self.feeds:
@@ -1978,32 +2183,79 @@ def you_owners(lines_: list[Line]) -> dict[int, str]:
     """Tela -> jogador que aparece como 'YOU' nela: o nome que quase não aparece
     nessa tela, mas aparece bastante nas outras (por eliminação). A tela que herdou a régua (``Line.lent``) não entra
     na conta, porque tem poucas linhas e os nomes que faltam nela não dizem nada: no TL 11/3 as telas de uma grade de
-    16 s tiravam o dono da tela do Kason, e as kills dele sumiam da live toda. O dono dela é o da tela que deu a régua."""
+    16 s tiravam o dono da tela do Kason, e as kills dele sumiam da live toda. O dono dela é o da tela que deu a régua.
+    (0.17.58) A que mediu a régua de novo (``Line.swap``) e a que ela era são o mesmo lugar da grade, com um jogador em cada
+    trecho: cada uma só é comparada com o que as outras mostram no trecho dela (``_swap_counts``), com mais prova."""
     count: dict[int, dict[str, int]] = {}
     lent: dict[int, int] = {}
+    swap: dict[int, tuple[int, float]] = {}
+    full: list[tuple[int, float, list[str]]] = []       # (tela, hora, os nomes inteiros) de cada linha, se alguma tela trocou
     for ln in lines_:
         if ln.lent is not None:
             lent[ln.tile] = ln.lent
             continue
+        if ln.swap is not None:
+            swap[ln.tile] = ln.swap
         c = count.setdefault(ln.tile, dict.fromkeys(NAMES, 0))
+        got = []
         for i, w in enumerate(NAMES):
             if any((o.names[i][0] >= FULL_MIN and o.names[i][1]) or (o.names[i][2] >= FULL_MIN and o.names[i][3])
                    for o in ln.obs[:3]):
                 c[w] += 1
+                got.append(w)
+        full.append((ln.tile, ln.birth, got))
     owners = {}
     for tile, c in count.items():
-        others = [cc for t2, cc in count.items() if t2 != tile]
+        others = _swap_counts(tile, full, swap) if swap else [cc for t2, cc in count.items() if t2 != tile]
         if not others:
             continue
-        missing = [w for w in NAMES if c[w] < YOU_MAX_SELF and np.median([cc[w] for cc in others]) >= YOU_MIN_OTHERS]
+        if swap:
+            # (menos linhas em cada trecho, e a tela que lê mal um nome só passaria por dona dele: a tela tem que ler bem os
+            # outros quatro, e o dela nenhuma vez, como nas 11 telas do Hotancold das lives de treino)
+            missing = [w for w in NAMES if c[w] == 0 and np.median([cc[w] for cc in others]) >= YOU_MAX_SELF
+                       and all(c[x] >= YOU_MAX_SELF for x in NAMES if x != w)]
+        else:
+            missing = [w for w in NAMES if c[w] < YOU_MAX_SELF and np.median([cc[w] for cc in others]) >= YOU_MIN_OTHERS]
         if len(missing) == 1:
             owners[tile] = missing[0]
     taken = {}
     for tile, w in owners.items():
         taken.setdefault(w, []).append(tile)
-    out = {tile: w for tile, w in owners.items() if len(taken[w]) == 1}
+    # (o mesmo dono em duas telas é dúvida; em trechos separados, não: ele trocou de lugar)
+    out = {tile: w for tile, w in owners.items()
+           if all(t == tile or not _same_stretch(tile, t, swap) for t in taken[w])}
     out.update({tile: out[source] for tile, source in lent.items() if source in out})
     return out
+
+
+def _stretch(tile: int, swap: dict[int, tuple[int, float]]) -> tuple[float, float]:
+    """De quando a quando a tela foi lida, com as trocas de jogador (``swap``: tela -> (a que ela era, desde quando))."""
+    return (swap[tile][1] if tile in swap else float("-inf"),
+            min((since for old, since in swap.values() if old == tile), default=float("inf")))
+
+
+def _same_stretch(a: int, b: int, swap: dict[int, tuple[int, float]]) -> bool:
+    (x0, x1), (y0, y1) = _stretch(a, swap), _stretch(b, swap)
+    return x0 < y1 and y0 < x1
+
+
+def _swap_counts(tile: int, full: list[tuple[int, float, list[str]]], swap: dict[int, tuple[int, float]]) -> list[dict[str, int]]:
+    """Quantas linhas com cada nome inteiro cada outro lugar da grade mostra no trecho em que ``tile`` foi lida: a tela nova e a
+    que ela era (``swap``: tela -> (a que ela era, desde quando)) são um lugar só."""
+    def place(t: int) -> int:
+        while t in swap:
+            t = swap[t][0]
+        return t
+
+    lo, hi = _stretch(tile, swap)
+    out: dict[int, dict[str, int]] = {}
+    for t, birth, names in full:
+        if place(t) != place(tile):
+            c = out.setdefault(place(t), dict.fromkeys(NAMES, 0))
+            if lo <= birth < hi:
+                for w in names:
+                    c[w] += 1
+    return list(out.values())
 
 
 def _scores(ln: Line, you: str | None) -> list[list[tuple]]:
@@ -5665,6 +5917,12 @@ def _same_line(ln: Line, e: FeedEvent) -> bool:
 # de quem matou: TRADE_TILES telas ou mais, a rede com SOLO_NET em quem matou numa delas e OTHER_NET nas outras, e a vítima
 # do adversário (SOLO_OTHER)
 TRADE_TILES = 2
+# (0.17.58) o "YOU" na tela do próprio jogador (``_own_line``): a nota de quem morreu, a de quem matou, a folga dela para
+# o melhor nome nosso e o mínimo da rede para o jogador
+YOU_DIED = 0.85
+YOU_KILLED = 0.40
+YOU_AHEAD = 0.10
+YOU_TRACE = 0.05
 
 
 def _above(ln: Line, o: Line) -> int | None:
@@ -5676,6 +5934,41 @@ def _above(ln: Line, o: Line) -> int | None:
     rows = {x.t: x.pos for x in o.obs}
     gaps = {x.pos - rows[x.t] for x in ln.obs if x.t in rows}
     return gaps.pop() if len(gaps) == 1 else None
+
+
+def _own_line(o: Line, w: int, victim: bool) -> bool:
+    """O "YOU" está na linha ``o`` no papel de quem morreu (``victim``) ou de quem matou, e é o jogador ``w`` para a rede
+    (``Line.net_all``): a linha é da tela dele mesmo, sem precisar do dono da tela na live toda (``you_owners``), que erra quando
+    os jogadores trocam de lugar na grade. A morte é a linha nova, embaixo, e tem de ser nítida (YOU_DIED); a kill já
+    apaga, às vezes sobre uma parede clara, e a rede quase não a vê: vale o "YOU" à frente de todo nome nosso (YOU_KILLED,
+    YOU_AHEAD), com um resto da rede (YOU_TRACE).
+
+    Nas telas do YOU das lives de treino, a kill dele passa em 80% de 92 linhas e a de outro em 0,3% de 1752."""
+    seen, size, k = o.obs[:KEEP_OBS], len(NAMES), 0 if victim else 2
+    p = getattr(o, "net_all", None)
+    if p is None or not seen or np.mean([x.you[k + 1] for x in seen]) < 0.5:
+        return False
+    you = float(np.median([x.you[k] for x in seen]))
+    if victim:
+        return you >= YOU_DIED and p[size + w] >= SOLO_NET
+    best = max(float(np.median([x.names[i][2] for x in seen])) for i in range(size))
+    return (you >= YOU_KILLED and round(you - best, 6) >= YOU_AHEAD and p[w] >= YOU_TRACE
+            and not any(x >= OTHER_NET for i, x in enumerate(p[:2 * size]) if i != w))
+
+
+def _own_trade(d: FeedEvent, kill: Line, k: int, feed: list[Line]) -> Line | None:
+    """A linha da kill ``kill`` (de quem morreu em ``d``, ``k`` fileiras acima da linha da morte) na tela do próprio jogador, que
+    escreve "YOU" no lugar do nick dele: a morte dele nítida (``_own_line``) e, à mesma distância acima, a kill. None sem ela."""
+    w, near = NAMES.index(d.who), [o.birth for o in d.lines]
+    for o in feed:
+        if (o.tile == kill.tile or o.seen < SOLO_SEEN or not any(abs(o.birth - t) <= LINE_GAP_S for t in near)
+                or not _own_line(o, w, True)):
+            continue
+        for ln in feed:
+            if (ln.tile == o.tile and ln.seen >= SOLO_SEEN and abs(ln.birth - kill.birth) <= LINE_GAP_S and _above(ln, o) == k
+                    and _own_line(ln, w, False)):
+                return ln
+    return None
 
 
 def _trade_kills(rk: RoundKills, feed: list[Line], start: float, apart: tuple[list[float], list[Line]],
@@ -5693,8 +5986,12 @@ def _trade_kills(rk: RoundKills, feed: list[Line], start: float, apart: tuple[li
     tela, ou ``_same_line`` na tela que não mostra a morte), no fogo amigo (``_friendly``, ``_same_team``) nem passando das 5
     do round.
 
+    (0.17.58) A tela do próprio jogador pode escrever "YOU" no lugar do nick, e a rede não vê o nome dele na linha que já
+    apaga: ela é a tela que falta quando a morte dele está nela como "YOU" (``_own_trade``).
+
     Outlast 6/4 Kafe round 5: a kill do Hotancold em cima da linha da morte dele nas 4 telas; no round perdido só a morte
-    contava."""
+    contava. Packer 12/17 Lair round 11: "Hotancold -> Packer" só na tela 3 (as outras com a régua fora do lugar ou sem o
+    nome) e, na dele, "YOU -> Packer" em cima de "Packer -> YOU"."""
     put, size = False, len(NAMES)
     deaths = [e for e in rk.events if e.kind == "morte" and e.lines]
     for d in deaths:
@@ -5717,7 +6014,14 @@ def _trade_kills(rk: RoundKills, feed: list[Line], start: float, apart: tuple[li
         if not rows:
             continue
         k, found = max(rows.items(), key=lambda x: (len(x[1]), -x[0]))
-        if len(found) < TRADE_TILES or max(ln.net_all[w] for ln in found.values()) < SOLO_NET:
+        if max(ln.net_all[w] for ln in found.values()) < SOLO_NET:
+            continue
+        if len(found) == TRADE_TILES - 1:
+            # (0.17.58) a tela dele mesmo é a que falta: ela escreve "YOU", e não o nick
+            own = _own_trade(d, max(found.values(), key=lambda ln: ln.net_all[w]), k, feed)
+            if own is not None:
+                found[own.tile] = own
+        if len(found) < TRADE_TILES:
             continue
         lines_ = sorted(found.values(), key=lambda ln: ln.birth)
         fe = FeedEvent(lines_[0].birth, "kill", d.who, 1, len(lines_),
@@ -5743,12 +6047,26 @@ def _trade_kills(rk: RoundKills, feed: list[Line], start: float, apart: tuple[li
 # o nome certo, 1 errada (duas mortes emendadas numa tela) e o resto sem nome; das 5.146 deles, nenhuma virou nossa. Os nicks
 # deles parecidos com um nosso ("RXXEXXC.SCARZ" e a linha sem matador lidos "Hotancold" 0,3 a 0,7) têm "outro" de 0,12 para
 # cima, e as linhas nossas de verdade ficam abaixo de 0,04.
+# (0.17.58) Com mais de JOINT_TILES telas a prova de cada uma se soma: JOINT_NET e JOINT_SECOND valem por JOINT_TILES telas (em 5
+# telas, 2,3 vezes o 2º nome na média já são as mesmas 4 vezes de 3 telas), e a nota do nome nunca abaixo de JOINT_LOW. A folga
+# para "outro" não soma: a linha sem matador ("[caveira] Beeno.4FUN", Packer 12/17 Border round 8) é lida "Hotancold" de 0,36 a
+# 0,59 em 5 telas, com "outro" a 4 vezes. FearX 11/3 Chalet round 5 (grade de 504 px): "Kason.100T -> EunSang.BFX", a 1ª linha
+# do round, inteira nas 5 telas, com o Kason a 0,61, 0,15, 0,74, 0,18 e 0,53 (média 0,37, 3,2 vezes o 2º), não contava, e o 1º
+# duelo saía 40 s depois. Em 69 leituras de treino (25/12, 16.219 linhas físicas de 3 telas ou mais, com JOINT_LOW em todas), 52
+# a mais ganham nome: 50 já eram evento do round por outra regra, a outra é esta, e nenhuma com nome errado (a 52ª são duas
+# mortes que entraram juntas, as duas já contadas).
 JOINT_TILES = 3
 JOINT_NET = 0.45
+JOINT_LOW = 0.30
 JOINT_OTHER = 10.0
 JOINT_SECOND = 4.0
 JOINT_THEIRS = 0.80
 JOINT_FULL = 2                # telas com a linha inteira (ANOTHER_LIFE quadros): não é a velha achada de novo
+# (0.17.58) Na grade de duas telas, as duas bastam, com o nome a JOINT_PAIR ou mais em cada uma. SECRET 5/28 Border round 1: "Spiritz.100T ->
+# nos.SECRET" (0,99 e 0,96 na rede; os moldes não a liam em nenhuma das duas) não contava. No mesmo censo, com duas telas de cada
+# linha (nas grades maiores também: de duas telas só há esta live): das 10.863 lidas assim, 10.862 já eram evento do round com o
+# mesmo nome, e a outra é esta. Na grade maior a linha que só duas telas mostram segue sem contar (``_all_tiles``).
+JOINT_PAIR = 0.90
 
 
 def _same_rows(a: Line, b: Line) -> bool:
@@ -5770,39 +6088,54 @@ def _joint_name(lines_: list[Line]) -> tuple[str, str] | None:
             out.append(float(np.exp(np.mean(np.log(np.maximum(ps, 1e-3))))))
         return out
 
+    share = max(1.0, len(lines_) / JOINT_TILES)
+    least = max(JOINT_LOW, JOINT_NET ** share)
+    each = 0.0 if len(lines_) >= JOINT_TILES else JOINT_PAIR
     hit, by = head(size), head(0)
-    for kind, mine, other in (("morte", hit, by), ("kill", by, hit)):
+    for kind, at, mine, other in (("morte", size, hit, by), ("kill", 0, by, hit)):
         w = max(range(size), key=lambda i: mine[i])
         second = max(mine[i] for i in range(size) if i != w)
-        if (mine[w] >= JOINT_NET and mine[w] >= JOINT_OTHER * mine[size] and mine[w] >= JOINT_SECOND * second
-                and other[size] >= JOINT_THEIRS):
+        if (mine[w] >= least and mine[w] >= JOINT_OTHER * mine[size] and other[size] >= JOINT_THEIRS
+                and (mine[w] / second) ** share >= JOINT_SECOND and all(ln.net_all[at + w] >= each for ln in lines_)):
             return kind, NAMES[w]
     return None
 
 
 def _joint_reads(feed: list[Line]) -> list[tuple[str, str, tuple[Line, ...]]]:
-    """As linhas do feed nascidas na fileira de baixo em JOINT_TILES telas ou mais, na mesma hora (LINE_GAP_S) e nas mesmas
-    fileiras (``_same_rows``), com o rótulo que a rede das telas dá junta (``_joint_name``), por nascimento."""
+    """As linhas do feed nascidas na fileira de baixo em duas telas ou mais, na mesma hora (LINE_GAP_S) e nas mesmas fileiras
+    (``_same_rows``), com o rótulo que a rede das telas dá junta (``_joint_name``), por nascimento. Os pares saem só das linhas
+    que os grupos de JOINT_TILES telas ou mais deixam: quando as telas mostram a linha uma depois da outra, as duas primeiras
+    não tiram uma tela do grupo das outras."""
     lines_ = sorted((ln for ln in feed if getattr(ln, "net_all", None) is not None and ln.obs and ln.obs[0].pos == 0
                      and SOLO_SEEN <= ln.seen <= REBORN_LIFE), key=lambda ln: (ln.birth, ln.tile))
     births = [ln.birth for ln in lines_]
     used: set[int] = set()
     out = []
-    for n, ln in enumerate(lines_):
-        if n in used:
-            continue
-        group = {ln.tile: n}
-        for m in range(n + 1, bisect_right(births, ln.birth + LINE_GAP_S)):
-            if m not in used and lines_[m].tile not in group and _same_rows(ln, lines_[m]):
-                group[lines_[m].tile] = m
-        mine = tuple(lines_[m] for m in group.values())
-        if len(mine) < JOINT_TILES or sum(m.seen >= ANOTHER_LIFE for m in mine) < JOINT_FULL:
-            continue
-        used.update(group.values())
-        key = _joint_name(list(mine))
-        if key is not None:
-            out.append((*key, mine))
-    return out
+    for pairs in (False, True):
+        for n, ln in enumerate(lines_):
+            if n in used:
+                continue
+            group = {ln.tile: n}
+            for m in range(n + 1, bisect_right(births, ln.birth + LINE_GAP_S)):
+                if m not in used and lines_[m].tile not in group and _same_rows(ln, lines_[m]):
+                    group[lines_[m].tile] = m
+            mine = tuple(lines_[m] for m in group.values())
+            if (len(mine) < JOINT_TILES) is not pairs or sum(m.seen >= ANOTHER_LIFE for m in mine) < JOINT_FULL:
+                continue
+            used.update(group.values())
+            key = _joint_name(list(mine))
+            if key is not None:
+                out.append((*key, mine))
+    return sorted(out, key=lambda x: (x[2][0].birth, x[2][0].tile))
+
+
+def _all_tiles(reads: list[tuple[str, str, tuple[Line, ...]]], feed: list[Line], lo: float, hi: float) -> list[tuple]:
+    """As linhas de ``reads`` (``_joint_reads``) vistas em JOINT_TILES telas ou, na grade menor que isso, em todas as que têm
+    linha no feed no round (de ``lo`` a ``hi``)."""
+    if all(len(x[2]) >= JOINT_TILES for x in reads):
+        return reads
+    grid = len({ln.tile for ln in feed if lo <= ln.birth <= hi})
+    return [x for x in reads if len(x[2]) >= min(JOINT_TILES, grid)]
 
 
 def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]], feed: list[Line],
@@ -5848,8 +6181,11 @@ def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]
             if any(e.kind == "morte" and e.who == who and m.tile == ln.tile and m.birth < ln.birth
                    for e in rk.events for m in e.lines for ln in lines_):
                 continue                            # a mesma tela mostra a morte dele antes: quem já morreu não mata
+            # (0.17.58: a vítima destas telas é do adversário para a rede delas, JOINT_THEIRS: o nome nosso que os moldes de uma
+            # delas põem ali não é fogo amigo; em SECRET 5/28 Border round 1, "nos.SECRET" lido "Atom", 0,78 com 0,02 de folga)
+            others = [m for m in feed if all(m is not ln for ln in lines_)]
             if not _alive_at(rk, who, t) or _same_team(fe, apart) or any(
-                    _friendly(ln, who, rk, [m for m in feed if m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S],
+                    _friendly(ln, who, rk, [m for m in others if m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S],
                               owners or {}) for ln in lines_):
                 continue
             rk.kills[who] = rk.kills.get(who, 0) + 1
@@ -5865,6 +6201,7 @@ def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]
 # (0.17.54) ``_stacked_kills``: duas kills seguidas do mesmo jogador, uma em cima da outra na mesma tela, por STACK_FRAMES
 # quadros ou mais
 STACK_FRAMES = 2
+CUT_TILES = 2                 # (0.17.58) telas que mostram sozinha a linha que outra corta em duas fileiras (``_cut_lines``)
 
 
 def _same_row(a: Line, b: Line, gap: float = LINE_GAP_S) -> bool:
@@ -5899,6 +6236,54 @@ def _stacks(feed: list[Line], start: float, end: float) -> dict[str, list[tuple[
                 above = [rows[o.t] > o.pos for o in low.obs if o.t in rows]
                 if low is not up and up.birth <= low.birth and len(above) >= STACK_FRAMES and all(above):
                     out.setdefault(NAMES[w], []).append((up, low))
+    return out
+
+
+def _cut_lines(feed: list[Line]) -> set[int]:
+    """(0.17.58) Os índices em ``feed`` das trilhas que são a outra metade de uma linha cortada em duas: com a régua da tela fora
+    do lugar (medida com outro jogador nela, ou meio passo errada), a mesma linha enche duas fileiras vizinhas e é seguida nas
+    duas. As duas nascem a até um quadro e ficam sempre em fileiras vizinhas, com o mesmo dos nossos na frente como quem matou para
+    a rede (NET_CONFIRM), e CUT_TILES outras telas ou mais mostram a linha sozinha: nascida na mesma hora (LINE_GAP_S), com o mesmo
+    nome na frente, vista SOLO_SEEN vezes ou mais e sem outra linha encostada nela enquanto as duas metades duram. Numa kill dupla
+    de verdade, as outras telas mostram a 2ª linha também. A hora em que cada tela perde a linha não conta: a mesma linha some no
+    mesmo quadro só em 58% dos pares de telas. Fica a metade em que a rede lê melhor o nome.
+
+    Sai antes de qualquer conta (``_decide``): com duas telas cortando a mesma linha, ``events`` já daria 2 kills.
+
+    Packer 12/17 Lair round 11: os jogadores trocaram de lugar na grade entre dois mapas, e a tela 0 ficou com a régua do
+    jogador de antes, 4 px fora; "GMZ -> Kixa" aparecia nas fileiras 0 e 1 dela por 11 quadros, sozinha nas outras 3. Nas outras
+    62 leituras de treino com a rede há 514 pares de linhas assim, e num só 2 telas ou mais mostram a linha sozinha: o rastro de 2
+    quadros da mesma linha."""
+    size = len(NAMES)
+    kills: dict[int, dict[int, list[int]]] = {}             # quem matou -> tela -> as linhas dele, por nascimento
+    for j in sorted(range(len(feed)), key=lambda j: feed[j].birth):
+        p = getattr(feed[j], "net_all", None)
+        if p is None or not feed[j].obs:
+            continue
+        w = max(range(2 * size), key=lambda i: p[i])
+        if w < size and p[w] >= NET_CONFIRM:
+            kills.setdefault(w, {}).setdefault(feed[j].tile, []).append(j)
+
+    def alone(j: int, start: float, end: float) -> bool:
+        m = feed[j]
+        return m.seen >= SOLO_SEEN and not any(
+            x is not m and x.tile == m.tile and x.birth <= end and _last_seen(x) >= start and _above(x, m) in (1, -1, None)
+            for x in feed)
+
+    out: set[int] = set()
+    for w, tiles in kills.items():
+        for tile, js in tiles.items():
+            for n, a in enumerate(js):
+                for b in js[n + 1:]:
+                    if feed[b].birth - feed[a].birth > LINE_GAP_S:
+                        break
+                    if a in out or b in out or _above(feed[a], feed[b]) not in (1, -1):
+                        continue
+                    end = max(_last_seen(feed[a]), _last_seen(feed[b]))
+                    shown = sum(any(min(abs(feed[m].birth - feed[x].birth) for x in (a, b)) <= LINE_GAP_S
+                                    and alone(m, feed[a].birth, end) for m in ms) for t, ms in tiles.items() if t != tile)
+                    if shown >= CUT_TILES:
+                        out.add(min(a, b, key=lambda x: (feed[x].net_all[w], feed[x].seen)))
     return out
 
 
@@ -6370,6 +6755,11 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         keep = [j for j in range(len(lines_)) if j not in drop]
         feed = [lines_[j] for j in keep]
         calibrated = None if calibrated is None else [calibrated[j] for j in keep]
+    # (0.17.58) a linha que uma tela fora da régua segue em duas fileiras é uma só, em qualquer conta
+    if not single and (cut := _cut_lines(feed)):
+        keep = [j for j in range(len(feed)) if j not in cut]
+        feed = [feed[j] for j in keep]
+        calibrated = None if calibrated is None else [calibrated[j] for j in keep]
     # (um índice de mensagem fora das linhas não vale, como no ``drop`` acima: os casos de
     # tests/objetivo_reais cortam as linhas e guardam as "mensagens" da leitura inteira)
     said = [lines_[j] for j in sorted(set(messages or ())) if 0 <= j < len(lines_)]
@@ -6573,6 +6963,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             if _trade_kills(rk, feed, start, apart_index, owners, opener, friendly):
                 rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         mine = [x for x in joint if start <= min(ln.birth for ln in x[2]) <= ev.t_start + EDGE_S]
+        mine = _all_tiles(mine, feed, start, ev.t_start + EDGE_S)
         if mine:
             if apart_index is None:
                 apart_index = _apart_index(feed)
@@ -7725,8 +8116,10 @@ def line_crops(search: KillFeedSearch) -> dict | None:
 def from_readings(data: dict) -> list[Line]:
     out = [Line.from_dict(d) for d in data.get("linhas", [])]
     lent = {int(t["tela"]): int(h[0]) if h[6:7] == [1] else -1 for t in data.get("telas") or () if (h := t.get("regua_herdada"))}
+    swap = {int(t["tela"]): (int(w[0]), float(w[1])) for t in data.get("telas") or () if (w := t.get("regua_de_novo"))}
     for ln in out:
         ln.lent = lent.get(ln.tile)
+        ln.swap = swap.get(ln.tile)
     return out
 
 

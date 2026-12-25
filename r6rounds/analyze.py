@@ -887,7 +887,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         bombsite.decide_redone(maps, data.get("bomba"), bombsite.message_times(data))
         personagens.decide_redone(maps, data.get("personagens"))
         if data.get("personagens"):
-            personagens.by_owner(maps, data["personagens"])
+            personagens.by_owner(maps, personagens.with_colors(data))
             log(f"  Personagens, com o dono de cada tela: {personagens.summary(maps)}")
         for match in maps:
             read = sum(ev.kills is not None and not ev.kills.not_read for ev in match.rounds)

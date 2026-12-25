@@ -367,3 +367,322 @@ def test_defense_and_old_folders_stay_the_same():
     maps = _maps("ATK", "DEF", name="Lair")
     B.decide(maps, {"nomes": NAMES, "corridas": [_run("A", t, 100, 104, "(Lair) Bunks") for t in (1, 2)]})
     assert [ev.bomb for ev in maps[0].rounds] == ["(Lair) Bunks", "?"]
+
+
+# ------------------------------------------------------------------ o cadeado dos rounds seguintes
+
+
+def _match(results: str, sides="ATK", name="Kafe", first=1):
+    """Um mapa com um round para cada letra de ``results`` (W, L ou ?), a partir do round ``first``."""
+    (match,) = _maps(*([sides] * len(results) if isinstance(sides, str) or sides is None else sides), name=name)
+    for ev, letter in zip(match.rounds, results):
+        ev.result, ev.round_no = letter, ev.round_no + first - 1
+    return match
+
+
+def _locks(match, locked: dict[int, str], seen: dict[int, str] | None = None, frames=3) -> dict:
+    """As leituras do mapa: em cada round de ``locked``, a lista com os cadeados dela ("Mining Reading"; "" = nenhum), e no de
+    ``seen``, o aviso com a bomb em duas telas."""
+    times = {ev.round_no: ev.t_start for ev in match.rounds}
+    names = [label.split(") ")[1] for label in L.order_of(match.name)]
+    reads = [(1, times[n] - 90.0, frames, match.name, -1, "".join("01"[bomb in text.split()] for bomb in names))
+             for n, text in locked.items()]
+    short = B.SITES[match.name][0]
+    runs = [_run("A", tile, times[n] - 60, times[n] - 56, f"({short}) {bomb}") for n, bomb in (seen or {}).items()
+            for tile in (1, 2)]
+    return {"nomes": NAMES, "corridas": runs, "listas": _seen(*reads)}
+
+
+def _bombs(match, data) -> str:
+    B.decide([match], data)
+    B.decide([match], data)             # (a refação decide de novo: nada pode mudar nem repetir)
+    return " ".join(ev.bomb.split(") ")[-1] or "-" for ev in match.rounds)
+
+
+def test_the_lock_of_the_next_round_gives_the_bomb_nobody_found():
+    """O caso do analista (25/12): ninguém achou a bomb no round 1 do Kafe, que perdemos, e no round 2 o Mining estava com o
+    cadeado: "no round 1 certamente o bomb era mining"."""
+    match = _match("LL")
+    assert _bombs(match, _locks(match, {2: "Mining"})) == "Mining ?"
+    first, second = match.rounds
+    assert first.bomb == "(Kafe) Mining" and not second.notes
+    (note,) = first.notes
+    assert note.startswith(B.LOCK_NOTE) and note.endswith("do round 2") and not needs_review(first)
+    assert B.summary([match]) == 'bomb lida em 1 de 2 rounds, 1 pelo cadeado de um round seguinte, 1 com "?"'
+    # sem a lista lida na outra decisão, a observação sai junto com a bomb
+    B.decide([match], {"nomes": NAMES, "corridas": []})
+    assert first.bomb == "?" and not first.notes
+
+
+def test_the_lock_lasts_two_rounds():
+    """Sem a lista do round seguinte, a do outro também serve; e ela está nas duas metades do mapa."""
+    for first in (1, 7):
+        match = _match("LWW", first=first)
+        assert _bombs(match, _locks(match, {first + 2: "Bar"})) == "Bar ? ?"
+        assert match.rounds[0].notes[0].endswith(f"do round {first + 2}")
+    # SSG 8/17 Lair: o round 8 (lido) foi no Bunks, e no round 10 estavam trancados o Basement e o Bunks
+    match = _match("LLLW", name="Lair", first=7)
+    assert _bombs(match, _locks(match, {10: "Basement Bunks"}, {8: "Bunks"})) == "? Bunks Basement ?"
+    # três rounds depois, a bomb já está livre: o round 1 não aparece mais em lista nenhuma
+    match = _match("LLLW")
+    assert _bombs(match, _locks(match, {4: "Mining Bar"}, {2: "Mining"})) == "? Mining Bar ?"
+
+
+def test_one_round_helps_the_other():
+    """Duas listas que sozinhas não dizem nada: juntas, só há um jeito de as três bombs serem o que elas trancam."""
+    match = _match("WLLLLW")
+    assert _bombs(match, _locks(match, {4: "Bar Reading", 5: "Reading Kitchen"})) == "? Bar Reading Kitchen ? ?"
+    # a bomb do round 1 já podia voltar no 4: ela, e não a do 3, é a que está trancada no 5
+    match = _match("LLLLWW")
+    assert _bombs(match, _locks(match, {2: "Bar", 3: "Bar Mining", 5: "Bar Kitchen"})) == "Bar Mining Kitchen Bar ? ?"
+    # uma só: ou um ou outro
+    match = _match("WLLLLW")
+    assert _bombs(match, _locks(match, {4: "Bar Reading"})) == "? ? ? ? ? ?"
+    # a bomb lida num round (até no que ganhamos) decide os dois de antes: ela não podia estar trancada nele
+    match = _match("LLWWWW")
+    assert _bombs(match, _locks(match, {3: "Bar Reading"})) == "? ? ? ? ? ?"
+    assert _bombs(match, _locks(match, {3: "Bar Reading"}, {1: "Reading"})) == "Reading Bar ? ? ? ?"
+    match = _match("WLLWWW")
+    assert _bombs(match, _locks(match, {4: "Bar Reading"}, {5: "Bar"})) == "? Bar Reading ? Bar ?"
+    # a do round 3 só pode ser a Kitchen (as outras três não cabem), mas nenhuma lista a mostra trancada: não é escrita
+    match = _match("LLLW")
+    data = _locks(match, {3: "Bar Mining"}, {1: "Bar", 2: "Mining", 4: "Reading"})
+    assert _bombs(match, data) == "Bar Mining ? Reading" and not match.rounds[2].notes
+
+
+def test_the_bomb_that_was_read_never_changes():
+    """O que não cabe (a leitura diz outra bomb, ou a lida já estava trancada) não muda nada naquela metade do mapa, e a outra
+    metade segue."""
+    match = _match("LLLLWWLW")
+    seen, right = {1: "Bar"}, {2: "Bar", 3: "Bar Mining"}
+    assert _bombs(match, _locks(match, {**right, 8: "Reading"}, seen)) == "Bar Mining ? ? ? ? Reading ?"
+    for wrong in ({2: "Mining", 3: "Bar Mining"},                # a lista do round 2 não tem a do round 1
+                  {2: "Bar", 3: "Kitchen Mining"},               # a do round 3 não tem a do 1
+                  {2: "Bar", 3: "Bar"},                          # um cadeado, e perdemos dois
+                  {2: "Bar", 3: "Bar Mining", 1: "Kitchen"},     # o round 1 com cadeado
+                  {2: "", 3: "Bar Mining"},                      # as trancas desligadas numa lista só
+                  {2: "Bar", 3: "Bar Mining", 4: "Mining Reading", 5: "Mining Bar"}):         # o Reading saiu um round antes
+        got = _bombs(match, _locks(match, {**wrong, 8: "Reading"}, seen))
+        assert got == "Bar ? ? ? ? ? Reading ?", wrong
+        assert not any(ev.notes for ev in match.rounds[:6])
+    # três cadeados: o próprio round sai deles (a que sobrou), e os de antes, não
+    match = _match("LLLW")
+    assert _bombs(match, _locks(match, {2: "Bar", 4: "Mining Bar Kitchen"})) == "? ? ? Reading"
+    # a bomb lida num round em que ela devia estar trancada: pela lista dos outros...
+    match = _match("LLLW")
+    assert _bombs(match, _locks(match, {2: "Bar", 4: "Bar Mining"}, {3: "Bar"})) == "? ? Bar ?"
+    # ... ou pela dele: o round que já estava em dúvida por isso continua, com a mesma observação, e a lista dele não vale
+    assert _bombs(match, _locks(match, {2: "Bar", 3: "Bar Mining"}, {1: "Bar", 3: "Mining"})) == "Bar ? ? ?"
+    data = _locks(match, {2: "Bar"}, {1: "Mining"})
+    data["listas"]["corridas"].append([1, 120.0, 121.0, 3, 626, L.molds()[0].index("Kafe"), 65, 0, 0])      # losango no Bar
+    assert _bombs(match, data) == "? ? ? ?"
+    (note,) = match.rounds[0].notes
+    assert note.startswith(B.UNSURE_NOTE) and "o aviso diz (Kafe) Mining" in note
+
+
+def test_only_the_round_we_lost_is_written():
+    """O round ganho não tranca bomb nenhuma. O de resultado "?" pode ser um ou outro: fica como está, e a lista que o tranca
+    não diz a bomb de ninguém."""
+    for results, locked, want in (("WL", {2: "Mining"}, "? ?"),              # ganhamos o round 1: o cadeado não cabe
+                                  ("LWW", {3: "Mining"}, "Mining ? ?"),
+                                  ("?LW", {3: "Mining"}, "? ? ?"),           # o Mining pode ser de um ou do outro
+                                  ("?LW", {3: "Mining Bar"}, "? ? ?"),
+                                  ("?LW", {2: "Bar", 3: "Mining Bar"}, "? ? ?"),
+                                  ("?LLWW", {4: "Mining Bar", 5: "Bar"}, "? Mining Bar ? ?"),       # o round 1 já saiu das trancas
+                                  ("?WLW", {4: "Mining"}, "? ? Mining ?"),
+                                  ("?W", {2: "Mining"}, "? ?"),
+                                  ("L?", {2: "Mining"}, "Mining ?")):        # o "?" do próprio round não atrapalha a lista dele
+        match = _match(results)
+        assert _bombs(match, _locks(match, locked)) == want, (results, locked)
+    # a bomb do round "?" pode estar trancada ou não: só decide a dos seguintes se ele foi perdido
+    for results, want in (("LWLLW", "Mining ? Bar Mining ?"), ("?WLLW", "Mining ? ? ? ?")):
+        match = _match(results)
+        assert _bombs(match, _locks(match, {5: "Bar Mining"}, {1: "Mining"})) == want, results
+
+
+def test_the_lock_may_last_another_number_of_rounds():
+    """A opção muda de uma partida para outra (5F 8/2 Chalet, 25/12: Bar no round 9, perdido, e de novo no 11). Com a tranca
+    de 1 ou de 3 rounds, a lista não pode dar a bomb de um round para o outro: com o W/L lido a conta não fecha, e com um "?"
+    entre os rounds que ela tranca não dá para saber."""
+    # de 1 round: Kitchen no round 1 e Bar no 2, e no 3 só o Bar está trancado
+    for results in ("LLW", "L?W", "?LW"):
+        match = _match(results)
+        assert _bombs(match, _locks(match, {3: "Bar"})) == "? ? ?", results
+    match = _match("L?WWWL")
+    assert _bombs(match, _locks(match, {3: "Bar", 4: ""})) == "? ? ? ? ? ?"
+    match = _match("WLW")               # a lista diz o mesmo com qualquer uma das trancas
+    assert _bombs(match, _locks(match, {3: "Bar"})) == "? Bar ?"
+    # de 3: Kitchen no 1 e Bar no 2, trancados os dois no round 4, e só o Bar no 5
+    for results in ("LLWWW", "LL?WW"):
+        match = _match(results)
+        assert _bombs(match, _locks(match, {4: "Kitchen Bar", 5: "Bar"})) == "? ? ? ? ?", results
+    match = _match("LLW?W")             # a lista do 5 tranca o "?": não serve para dizer quem é quem na do 3
+    assert _bombs(match, _locks(match, {3: "Kitchen Bar", 5: "Bar"})) == "? ? ? ? ?"
+
+
+def test_the_list_that_may_lock_an_unknown_round_still_contradicts():
+    """Ela não diz bomb nenhuma, mas se não cabe nem perdendo nem ganhando o round "?", alguma leitura daquela metade está
+    errada."""
+    match = _match("LWW?WW")
+    assert _bombs(match, _locks(match, {2: "Bar", 5: "Kitchen"})) == "Bar ? ? ? ? ?"
+    assert _bombs(match, _locks(match, {2: "Bar", 5: "Kitchen Mining"})) == "? ? ? ? ? ?"
+    # nem quando a bomb do round é a única que sobra
+    match = _match("LLL?W")
+    data = _locks(match, {3: "Bar Mining", 5: "Kitchen"}, {1: "Bar", 2: "Mining", 4: "Reading"})
+    assert _bombs(match, data) == "Bar Mining ? Reading ?"
+
+
+def test_the_lists_of_the_other_half_and_of_the_extra_rounds_say_nothing():
+    """O lado troca no round 7 e as trancas começam do zero; do 13 em diante não há metade."""
+    match = _match("L" * 13, sides=["DEF"] * 6 + ["ATK"] * 7)
+    assert _bombs(match, _locks(match, {7: "", 8: "Bar", 13: "Mining Bar"})) == "? ? ? ? ? ? Bar ? ? ? ? ? ?"
+    match = _match("LLL", first=5)
+    assert _bombs(match, _locks(match, {7: "Bar Mining"})) == "? ? ?"
+    match = _match("LLL", first=12)
+    assert _bombs(match, _locks(match, {13: "Bar", 14: "Bar Mining"})) == "? ? ?"
+
+
+def test_without_any_lock_the_option_may_be_off():
+    match = _match("LLLLLL")
+    assert _bombs(match, _locks(match, {n: "" for n in range(1, 7)}, {1: "Bar", 3: "Bar"})) == "Bar ? Bar ? ? ?"
+
+
+def test_the_screens_have_to_agree_on_the_locks():
+    """Um quadro só não basta (a mesma leitura em dois basta, até na live de uma tela); telas que discordam não valem, nem a
+    lista de outro mapa ou de outro round."""
+    match = _match("LL")
+    kafe = L.molds()[0].index("Kafe")
+
+    def bombs(*reads) -> str:
+        """``reads``: (tela, hora, quadros, mapa, trancados)."""
+        data = _locks(match, {})
+        data["listas"]["corridas"] = [[tile, t, t, n, 626, place, 65, -1, bits] for tile, t, n, place, bits in reads]
+        return _bombs(match, data)
+
+    bar, mining = 0b0001, 0b0010
+    assert bombs((1, 300.0, 1, kafe, mining)) == "? ?"
+    assert bombs((1, 300.0, 1, kafe, mining), (2, 301.0, 1, kafe, mining)) == bombs((1, 300.0, 2, kafe, mining)) == "Mining ?"
+    assert bombs((1, 300.0, 5, kafe, mining), (2, 301.0, 5, kafe, bar)) == "? ?"
+    assert bombs((1, 300.0, 5, kafe, mining), (2, 301.0, 2, kafe, 0)) == "? ?"
+    assert bombs((1, 300.0, 5, kafe, mining), (2, 301.0, 2, kafe, mining | bar)) == "? ?"
+    assert bombs((1, 300.0, 40, kafe, mining), (2, 301.0, 1, kafe, 0)) == "Mining ?"
+    assert bombs((1, 300.0, 5, kafe + 1, mining)) == "? ?"
+    # o fim do round 1 não é a lista do 2, e a do 1 com cadeado não cabe
+    assert bombs((1, 190.0, 5, kafe, mining)) == "? ?"
+
+
+def test_the_locks_of_a_new_room_are_not_those_of_the_old_one():
+    """Na sala recriada, os cadeados são os dos rounds jogados (ou refeitos às pressas) nela: a lista só fala dos rounds da
+    mesma sala. Dois rounds depois do remake ela já vale de novo."""
+    def bombs(change, locked=None) -> str:
+        match = _match("LLLLL")
+        change(match)
+        return _bombs(match, _locks(match, locked or {2: "Bar", 3: "Bar Mining", 4: "Reading Mining", 5: "Reading Bar"}))
+
+    assert bombs(lambda match: None) == "Bar Mining Reading Bar ?"
+    # no jogo novo, o round 3 tranca as bombs dos rounds refeitos nele: não são as dos rounds 1 e 2
+    remade = {2: "Bar", 3: "Kitchen Reading", 4: "Kitchen Reading", 5: "Mining Reading"}
+
+    def lobby(match):
+        match.lobbies = [100.0, 450.0, 1200.0]
+
+    def redone(match):
+        match.discarded = [RoundEvent(430.0, 433.0, 1, "L", "banner", 0.95)]
+
+    def note(match):
+        match.rounds[2].notes.append("REMAKE: a partida foi recriada aqui")
+
+    for change in (lobby, redone, note):
+        # a do round 2 é da sala velha (o round 1); a do 5, dos rounds 3 e 4 da nova; as do 3 e do 4 misturam as duas
+        assert bombs(change, remade) == "Bar ? ? ? ?", change
+    # o mapa teve remake e nada diz onde
+    def somewhere(match):
+        match.remake = True
+
+    assert bombs(somewhere) == "? ? ? ? ?"
+
+    def known(match):
+        match.remake, match.lobbies = True, [450.0]
+
+    assert bombs(known, remade) == "Bar ? ? ? ?"
+    # o round 4 lido depois do remake: a lista do 5 dá o 3
+    match = _match("LLLLL")
+    lobby(match)
+    assert _bombs(match, _locks(match, remade, {4: "Mining"})) == "Bar ? Reading Mining ?"
+
+
+def test_the_redone_round_in_the_place_of_one_without_banner_is_out_of_order():
+    """O round 8 ficou sem banner na sala velha, e no lugar dele entrou o refeito na sala nova, que vem no vídeo depois do 9 e
+    do 10 (``rounds._merge_half_remake``): a lista do 10, da sala velha, não tranca a bomb desse 8."""
+    def redone():
+        match = _match("LLLLL", first=7)
+        for ev, t in zip(match.rounds, (1400.0, 3000.0, 1800.0, 2000.0, 3300.0)):
+            ev.t_start, ev.t_end = t, t + 3
+        match.lobbies, match.remake, match.intro_times = [2300.0], True, {11: 3100.0}
+        match.discarded = [RoundEvent(2700.0, 2703.0, 7, "L", "banner", 0.95)]
+        return match
+
+    match = redone()
+    assert _bombs(match, _locks(match, {10: "Mining Bar"}, {8: "Mining"})) == "? Mining ? ? ?"
+    assert [n for n in range(7, 12) if B._same_room(match, max(7, n - 2), n)] == [7]
+    # em ordem, sem remake, a mesma lista diz a do 9
+    match = _match("LLLLL", first=7)
+    assert _bombs(match, _locks(match, {10: "Mining Bar"}, {8: "Mining"})) == "? Mining Bar ? ?"
+
+
+def test_the_round_without_its_banner_and_the_one_before_the_recording():
+    """O round sem banner no meio do mapa (perdido, pelo placar) também sai do cadeado. O de antes da gravação fica vazio."""
+    match = _match("LLLW")
+    match.rounds[1].placeholder, match.intro_times = True, {3: 450.0}
+    assert _bombs(match, _locks(match, {4: "Mining Bar"}, {3: "Bar"})) == "? Mining Bar ?"
+    match = _match("LLW")
+    match.rounds[0].placeholder = match.rounds[0].before_recording = True
+    assert _bombs(match, _locks(match, {2: "Mining", 3: "Mining Bar"})) == "- Bar ?"
+    assert not match.rounds[0].notes
+    # um round que nem está na lista do mapa: não se sabe se foi perdido, como o de resultado "?"
+    match = _match("LLW")
+    del match.rounds[0]
+    assert _bombs(match, _locks(match, {3: "Mining Bar"})) == "? ?"
+    assert _bombs(match, _locks(match, {3: "Mining"})) == "? ?"
+
+
+def test_the_side_of_the_half_has_to_be_the_attack():
+    """Um placar com o nosso ataque basta (a lista é só do ataque); com um lado de defesa na metade, ou sem nenhum lido, nada."""
+    for sides, want in ((["ATK", "ATK"], "Mining ?"), ([None, "ATK"], "Mining ?"), (["ATK", None], "Mining ?"),
+                        ([None, None], "? ?"), (["DEF", "ATK"], "? ?"), (["ATK", "DEF"], "? ?")):
+        match = _match("LL", sides=sides)
+        assert _bombs(match, _locks(match, {2: "Mining"})) == want, sides
+        for ev in match.rounds:
+            ev.side_weak = True
+        assert _bombs(match, _locks(match, {2: "Mining"})) == want, sides
+
+
+def test_the_map_without_a_name_has_no_locks():
+    match = _match("LL")
+    data = _locks(match, {2: "Mining"})
+    match.name = None
+    assert _bombs(match, data) == "? ?"
+
+
+def test_the_second_look_still_searches_the_round_that_came_from_a_lock():
+    """A tela vem primeiro: o trecho da mensagem do feed é lido de novo como antes, e a bomb do aviso achada ali fica."""
+    match, told = _match("LL"), [[150.0, 150.5]]
+    data = _locks(match, {2: "Mining"})
+    B.decide([match], data, told)
+    assert match.rounds[0].bomb == "(Kafe) Mining" and B.close_spans([match], data, told) == [(149.0, 151.5)]
+    for bomb in ("Mining", "Bar"):
+        close = [_run("A", tile, 150.0, 151.0, f"(Kafe) {bomb}", n=20) for tile in (1, 2)]
+        B.decide([match], dict(data, perto={"trechos": [[149.0, 151.5]], "corridas": close}), told)
+        assert match.rounds[0].bomb == f"(Kafe) {bomb}" and not match.rounds[0].notes
+
+
+def test_the_original_round_and_the_redone_one_are_in_different_rooms():
+    """O round 2 refeito no remake: a bomb dele passa a ser a do refeito, e a lista do 3, da sala nova, não fala do original."""
+    match = _match("LLLW")
+    again = RoundEvent(500.0, 503.0, 1, "L", "banner", 0.95)
+    again.redone, match.discarded = 2, [again]
+    match.rounds[1].kills = RoundKills(redone=500.0)
+    data = _locks(match, {2: "Bar", 3: "Mining Kitchen"})
+    B.decide([match], data)
+    B.decide_redone([match], data)
+    assert [ev.bomb for ev in match.rounds] == ["(Kafe) Bar", "?", "?", "?"]

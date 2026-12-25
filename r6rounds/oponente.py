@@ -274,7 +274,24 @@ def _lines(event, k: int) -> list:
                 break
         else:
             groups.append([ln])
-    return groups[k] if len(groups) == event.count else []
+    if len(groups) != event.count:
+        return []
+    for older, newer in zip(groups, groups[1:]):
+        # a achada em cima de uma linha de antes, na mesma tela e na mesma hora, é a mais velha das duas: a nova entra embaixo, e o
+        # rastreio seguiu com ela. Se a kill só tem dessas, nenhuma tela mostrou a linha dela sozinha: o nome é o da kill de antes
+        # (C9 6/12 Clubhouse round 6: a última kill saía com quem morreu na penúltima)
+        if all(any(x.tile == ln.tile and _under(x, ln) for x in older) for ln in newer):
+            older += newer
+            newer.clear()
+    return groups[k]
+
+
+def _under(before, line) -> bool:
+    """A linha ``before``, que nasceu antes, está embaixo de ``line`` quando esta foi achada?"""
+    if not line.obs:
+        return False
+    at = [o.pos for o in before.obs if abs(o.t - line.obs[0].t) < .1]
+    return bool(at) and at[0] < line.obs[0].pos
 
 
 def _vote(lines: list, who: str, kill: bool, roster: Roster) -> str:
@@ -413,6 +430,8 @@ def fill(maps, kills: dict) -> None:
         m = ev.kills.moments[i]
         at = [n for _, n in lines.of(m.opponent)]
         found = set().union(*(by_line.get((KINDS[m.kind], m.who, n), ()) for n in at)) if at else set()
+        if len(found) > 1:                               # (0.17.58: dois lances gravados que hoje são um só: vale o que foi lido)
+            found.discard(DOUBT)
         if not found:                                    # (a morte sem linha: a única dele no round)
             same = by_round.get((game, ev.round_no, KINDS[m.kind], m.who), [])
             found = {name for was, name in same if not was or not at} if len(same) == 1 else set()

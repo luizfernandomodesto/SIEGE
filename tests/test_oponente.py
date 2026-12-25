@@ -125,6 +125,21 @@ def test_two_kills_in_one_event_have_each_its_own_line():
     assert found.kill(event("GMZ", first, count=2), 0) == "?"     # (só uma linha para duas kills: não se sabe qual é qual)
 
 
+def test_the_line_found_above_the_one_followed_is_the_older_kill():
+    """C9 6/12 Clubhouse round 6: a 2ª kill entrou embaixo, o rastreio seguiu com ela, e a linha achada em cima 1,5 s depois é a da
+    1ª. A última kill do round saía com o nome de quem morreu na penúltima."""
+    found, followed, above = match(), line(t=100.0), line("GMz.100TAshn.M80", t=101.5, pos=1)
+    followed.obs += [KF.Obs(100.0 + k / 2, 0, [], (0.0, False, 0.0, False)) for k in range(1, 6)]
+    both = event("GMZ", followed, above, count=2)
+    assert [found.kill(both, k) for k in range(2)] == ["Ashn", "?"]
+    # outra tela mostrou a linha da 2ª: nada muda (os recortes votam, e aqui empatam)
+    seen = event("GMZ", followed, above, line("GMz.100TKyno.M80", t=101.5, tile=1), line("GMz.100TAshn.M80", t=100.0, tile=1), count=2)
+    assert [found.kill(seen, k) for k in range(2)] == ["Ashn", "?"]
+    # a de antes subiu: a que nasceu em cima com outra embaixo é mesmo a nova
+    followed.obs[3:] = [KF.Obs(o.t, 2, [], (0.0, False, 0.0, False)) for o in followed.obs[3:]]
+    assert [found.kill(both, k) for k in range(2)] == ["?", "Ashn"]
+
+
 def test_names_that_google_would_read_as_a_formula_never_leave():
     assert OP.shown("=Ashn.M80") == "Ashn" and OP.shown("-x.BD") == "x" and OP.shown("Spiff.BD.") == "Spiff"
     assert OP.shown("a.b") == "a.b"                              # (tirada a sigla, sobraria uma letra)

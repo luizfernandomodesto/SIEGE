@@ -12,19 +12,28 @@ caixa-preta tem a barra de cima, ``personagens_lives``), e para completar e conf
    dele em todas as telas de uma vez (5F 8/26 Villa, do round 11 em diante; C9 5/29 Fortress round 12).
 3. As mortes do round (o ícone que apaga na hora da morte de um só dos nossos no feed) também dizem de quem é o lugar: é o que
    separa os companheiros sem tela na grade.
+4. As telas novas (``newcomers``): a grade mudou de lugar por um ou dois rounds, e o kill feed não chegou a dar o dono delas. A ordem
+   que cada jogador vê é a mesma nos rounds de antes e de depois: só uma distribuição dos donos pelas telas faz todas dizerem os
+   mesmos cinco personagens (CAG 11/4 Villa rounds 9 e 10).
+5. Sem isso (o primeiro round de um mapa), só o que é prova de um jogador: a faixa embaixo dos ícones tem a cor que ele pôs na conta
+   (``tints``), igual na live inteira, e diz qual tela é a dele (``by_color``); e o ícone que apaga na morte sozinha dele é o dele, com
+   o mesmo personagem em ``FALLEN_TILES`` telas, se o feed tem o nome de todas as mortes do round (``fallen``).
 
 Medido nas lives de treino da rodada49_1, com a ordem feita sem as mortes e conferida com elas: ver ``tests/test_donos_barra.py``.
 """
 
 from __future__ import annotations
 
+import base64
 import itertools
 from collections import Counter
 
+import cv2
 import numpy as np
 
 from .donocard import NAMES as PLAYERS
-from .icones import OWNER_SLOT
+from .icones import OWNER_SLOT, THUMB
+from .na_acao import GAPS
 
 ALONE_S = 3.0             # a morte sozinha: nenhuma outra nossa a até isso dela (duas quase juntas trocam de nome)
 OWNER_VOTES = 2           # mortes no 5º ícone para as do mapa darem o dono da tela, contra as da live toda...
@@ -35,6 +44,18 @@ DEATH = 0.25              # quanto vale uma morte sozinha no lugar dela
 SURE = 0.10               # folga da ordem para os quatro lugares valerem; sem ela, só o do dono
 MIN_TILES = 2             # telas do round para ele valer: uma só não tem com o que ser conferida (OL 8/28 Chalet round 12, com o
                           # placar achado no lugar errado)
+# As telas novas: escondendo os donos de todos os grupos de 2 a 4 telas de cada round de treino (15.800), a ordem igual antes e depois dele
+# não deu nenhum personagem errado. Só de um lado, em 2% das vezes ela já era outra, e as telas concordavam entre si com os nomes de dois
+# trocados: não vale.
+NEW_GAP = 0.015           # quanto a distribuição tem que ser melhor que a melhor com outros personagens (a nota média dos cinco;
+                          # com duas telas, uma errada chega a .008; nas de verdade, .026 e .034)
+TINT = 20.0               # a mesma cor (a e b do Lab): de um round para o outro a de cada um muda até 21, quase sempre até 8; as que não
+                          # são a do jogo ficam a 40 ou mais das outras
+COLOR_NOTE = 75           # a nota (centésimos) do ícone do dono na tela da cor dele (``by_color``: 1.331 certos, nenhum errado)
+FALLEN_TILES = 3          # telas em que o ícone que apagou na morte de um jogador tem de ser do mesmo personagem (com 3, as 944 mortes de
+                          # 20 lives de treino deram o personagem certo, com qualquer grupo das telas; com 2, uma em 1.001 deu o de outro)
+FALLEN_NOTE, FALLEN_GAP = 60, 3       # a nota do ícone (centésimos) e a folga para o 2º personagem, para a tela contar...
+FALLEN_SUM = 95           # ... e a média da nota mais ``GAPS`` folgas: segura o personagem novo no jogo, sem molde (de 10% para 3%)
 
 
 def alone(deaths: list[tuple]) -> list[tuple[str, dict[int, int]]]:
@@ -133,5 +154,133 @@ def seated(rounds: list[dict[int, list]], owners: dict[int, str],
     return out
 
 
+def tints(thumbs: list, lo: float, hi: float) -> dict[int, np.ndarray]:
+    """Tela -> a cor da faixa embaixo dos nossos ícones (a e b do Lab) nas miniaturas (``icones.IconWatcher.thumbs``) de [lo, hi)."""
+    seen: dict[int, list] = {}
+    for t, tile, data in thumbs:
+        if lo <= t < hi:
+            strip = np.frombuffer(base64.b64decode(data), np.uint8).reshape(-1, THUMB, THUMB, 3)[:, -2:].reshape(1, -1, 3)
+            lab = cv2.cvtColor(strip.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+            seen.setdefault(int(tile), []).append(np.median(lab[0, :, 1:], axis=0))
+    return {tile: np.median(some, axis=0) for tile, some in seen.items()}
+
+
+def newcomers(rounds: list[dict[int, list]], owners: dict[int, str], deaths: list[list[tuple[str, dict[int, int]]]],
+              playing: set[str], i: int, colors: list[dict[int, np.ndarray]] = ()) -> list[tuple[dict[int, str], list[list]]]:
+    """O mesmo que ``seated`` dá para o round ``i``, com as telas dele que não têm dono conhecido; [] se não dá para saber.
+    ``colors``: ``tints`` de cada round."""
+    tiles = rounds[i]
+    if len(tiles) < MIN_TILES or all(tile in owners for tile in tiles):
+        return []
+    views = _views(orders([one if k != i else {} for k, one in enumerate(rounds)], owners, deaths), i)
+    if len(views) < len(PLAYERS):
+        return []
+    known = {tile: owners[tile] for tile in tiles if tile in owners}
+    found = _spread(tiles, known, views, _same_dark(tiles, deaths[i]), colors[i] if colors else {}, _colors_of(owners, colors, i)[0])
+    if found is None:
+        return []
+    return [({slot: who for slot, who in views[owner].items() if who in playing}, tiles[tile]) for tile, owner in found.items()]
+
+
+def by_color(tiles: dict[int, list], owners: dict[int, str], colors: list[dict[int, np.ndarray]], i: int) -> dict[str, str]:
+    """Jogador -> sigla, no round ``i``, de quem tem uma cor só dele no mapa: o ícone do dono na tela dessa cor que não tem dono
+    conhecido, com o mesmo personagem nas outras telas."""
+    if len(tiles) < MIN_TILES or not colors:
+        return {}
+    whose, own = _colors_of(owners, colors, i)
+    out = {}
+    for who in own:
+        his = [tile for tile in tiles if tile not in owners and tile in colors[i] and not _far(colors[i][tile], whose[who])]
+        if len(his) == 1:
+            (code, note), (_, second), *_ = tiles[his[0]][OWNER_SLOT]
+            others = [icons for tile, icons in tiles.items() if tile != his[0]]
+            if note >= COLOR_NOTE and note - second >= FALLEN_GAP and all(any(icon[0][0] == code for icon in icons) for icons in others):
+                out[who] = code
+    return out
+
+
+def _colors_of(owners: dict[int, str], colors: list[dict[int, np.ndarray]], i: int) -> tuple[dict[str, np.ndarray], list[str]]:
+    """(jogador -> a cor das telas dele nos outros rounds; os que têm uma cor diferente da de todos os outros quatro)."""
+    whose = {}
+    for who in PLAYERS:
+        some = [one[tile] for k, one in enumerate(colors) if k != i for tile in one if owners.get(tile) == who]
+        if some:
+            whose[who] = np.median(some, axis=0)
+    if len(whose) < len(PLAYERS):
+        return whose, []
+    return whose, [who for who in PLAYERS if all(_far(whose[who], whose[other]) for other in PLAYERS if other != who)]
+
+
+def _far(a: np.ndarray, b: np.ndarray) -> bool:
+    return float(np.linalg.norm(a - b)) > TINT
+
+
+def _same_dark(tiles: dict[int, list], deaths: list[tuple[str, dict[int, int]]]) -> list[tuple[str, dict[int, int]]]:
+    """As mortes (``alone``) com o mesmo personagem no ícone que apagou em cada tela, sem a tela que não concorda, se ela é uma em
+    quatro ou menos (o placar dela achado no lugar errado). Com mais, a barra juntou duas mortes numa (M80 6/23 Border round 9)."""
+    out = []
+    for who, slots in deaths:
+        ops = {tile: tiles[tile][slot][0][0] for tile, slot in slots.items() if tile in tiles}
+        for op, n in Counter(ops.values()).most_common(1):
+            if 4 * (len(ops) - n) <= len(ops):
+                out.append((who, {tile: slots[tile] for tile in ops if ops[tile] == op}))
+    return out
+
+
+def _views(placed: list[dict[int, tuple[dict[int, str], float]]], i: int) -> dict[str, dict[int, str]]:
+    """Jogador -> (lugar -> jogador na tela dele), se é a mesma ordem nos rounds mais perto antes e depois do ``i``."""
+    out = {}
+    for who in PLAYERS:
+        before, after = (next((people for one in side for people, gap in one.values() if people[OWNER_SLOT] == who and gap >= SURE), None)
+                         for side in (reversed(placed[:i]), placed[i + 1:]))
+        if before is not None and before == after:
+            out[who] = before
+    return out
+
+
+def _spread(tiles: dict[int, list], known: dict[int, str], views: dict[str, dict[int, str]], deaths: list[tuple[str, dict[int, int]]],
+            tint: dict[int, np.ndarray], whose: dict[str, np.ndarray]) -> dict[int, str] | None:
+    """Tela -> dono: a distribuição em que as telas mais concordam sobre o personagem de cada jogador, só pelos ícones; None se outra,
+    com outros personagens, chega perto dela, ou se ela é desmentida: a morte de um jogador (``deaths``, sozinhas) apaga o ícone de
+    outro, ou a cor da tela (``tint``) não é a do dono (``whose``). A morte e a cor nunca escolhem a segunda: uma morte com o nome ou o
+    lugar errado numa tela só riscava a certa, e duas telas concordavam com dois nomes trocados (M80 8/27 Labs round 8)."""
+    codes = sorted({code for icons in tiles.values() for icon in icons for code, _ in icon})
+    notes = {}
+    for tile, icons in tiles.items():
+        rows = [dict(icon) for icon in icons]
+        notes[tile] = np.array([[row.get(code, min(row.values())) for code in codes] for row in rows]) / 100
+    slots = {owner: [next(k for k, who in people.items() if who == one) for one in PLAYERS] for owner, people in views.items()}
+    new = [tile for tile in tiles if tile not in known]
+    ranked = []
+    for way in itertools.permutations([who for who in PLAYERS if who not in known.values()], len(new)):
+        owner = {**known, **dict(zip(new, way))}
+        mean = np.mean([notes[tile][slots[who]] for tile, who in owner.items()], axis=0)
+        ranked.append((float(mean.max(axis=1).mean()), tuple(mean.argmax(axis=1)), owner))
+    if not ranked:                                          # (mais telas que jogadores: alguém está em duas)
+        return None
+    ranked.sort(key=lambda one: -one[0])
+    note, picks, owner = ranked[0]
+    second = next((other for other, others, _ in ranked if others != picks), 0.0)
+    denied = (any(views[owner[tile]][slot] != who for who, dark in deaths for tile, slot in dark.items())
+              or any(tile in tint and owner[tile] in whose and _far(tint[tile], whose[owner[tile]]) for tile in new))
+    return owner if note - second >= NEW_GAP and not denied else None
+
+
 def _same_icon(a: list, b: list) -> bool:
     return a[OWNER_SLOT][0][0] == b[OWNER_SLOT][0][0]
+
+
+def fallen(tiles: dict[int, list], bar: list[tuple]) -> dict[str, str]:
+    """Jogador -> sigla, pelo ícone que apagou na morte sozinha dele, sem precisar do dono de nenhuma tela. ``tiles``: os cinco ícones
+    de cada tela no round, lidos no começo da ação, com todos vivos; ``bar``: as mortes do round que a barra mostra (``alone``). O round
+    em que um ícone apagou sem nenhuma morte no feed perto fica de fora: o feed perdeu ou trocou o nome de alguém, e as telas concordam
+    com o nome errado (Packer 5/24 Bank round 8: na hora da morte dada ao GMZ quem apagou foi a Ela do Kason)."""
+    out = {}
+    for who, slots in alone(bar) if all(near for *_, near in bar) else ():
+        icons = [tiles[tile][slot] for tile, slot in slots.items() if tile in tiles]
+        good = [(code, note, note - second) for (code, note), (_, second), *_ in icons
+                if note >= FALLEN_NOTE and note - second >= FALLEN_GAP]
+        if who in PLAYERS and len(good) >= FALLEN_TILES and len({code for code, *_ in good}) == 1:
+            if np.mean([note + GAPS * gap for _, note, gap in good]) >= FALLEN_SUM:
+                out[who] = good[0][0]
+    return out

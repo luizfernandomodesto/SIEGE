@@ -1417,12 +1417,49 @@ def _defuse_by(ev, rk, lo: float, hi: float, series: dict, owners: dict[int, str
             alive = feed_alive
             dead_tiles -= {t for t, w in owners.items() if w in alive}
     who = defuser(alive, devices, owners, lo, hi, dead_tiles, prompts)
+    if len(alive) == 1 and _icon_doubt(who, devices, owners, hi, [w for w in names if w in dead - rk.died], prompts):
+        who = None
     if who is None:
         who = prompted_defuser(hi, prompts, owners, set(rk.died), names, devices)
     return who
 
 
+def _icon_doubt(only: str, devices: list | None, owners: dict[int, str], hi: float, dark: list[str],
+                prompts: list | None = None) -> bool:
+    """O nome de ``only``, "o único vivo" só porque o ícone da barra apagou nos outros (``dark``: a morte deles não está no
+    kill feed), é desmentido pelo aparelho? Sim quando, nos ``WATCHED_LOOK_S`` antes do fim do round, a tela de um deles
+    mostra o aparelho forte (``DEVICE_MIN``, em ``WATCHED_MIN_FRAMES`` quadros) e a de ``only`` não mostra nem o fraco, nem,
+    só ela, o aviso amarelo de quem está no desativador (``_defuse_prompts``: em 5 das 8 desativações de treino com o aparelho
+    sumido da tela de quem desativou, o aviso estava nela). Ou o ícone apagou à toa e foi o outro, ou o feed perdeu a morte
+    dele e ele só assistia: não dá para saber, o round fica "?", e o nome vem do aviso ou do replay do fim do round
+    (``replaycard.apply_grid``). No DZ 12/1 Kafe round 1 o ícone do GMZ caiu para 0,75 do mais claro (``DEATH_DROP``) nos
+    últimos segundos e sobrava o Spiritz, sem o aparelho em nenhum quadro; a tela do GMZ, que desativou, o mostrava em 13
+    (0,68 a 0,74). É o único em todas as desativações das lives de treino em grade."""
+    strong: dict[str | None, set] = {}
+    weak: dict[str | None, set] = {}
+    for t, tile, score in devices or []:
+        if hi - WATCHED_LOOK_S <= t <= hi and score >= DEVICE_KEEP:
+            who = owners.get(int(tile))
+            weak.setdefault(who, set()).add(t)
+            if score >= DEVICE_MIN:
+                strong.setdefault(who, set()).add(t)
+    warned = _defuse_prompts(prompts, hi)
+    if {owners.get(tile) for tile in warned} == {only} and max(map(len, warned.values())) >= PROMPT_MIN_FRAMES:
+        return False
+    return (len(weak.get(only, ())) < DEVICE_MIN_FRAMES
+            and any(len(strong.get(w, ())) >= WATCHED_MIN_FRAMES for w in dark))
+
+
 DEFUSE_PROMPT_CORNERS = 2              # o aviso de desativar: azul em 2 cantos (o de plantar, 3 ou 4)
+
+
+def _defuse_prompts(prompts: list | None, hi: float) -> dict[int, set]:
+    """{tela: os quadros com o aviso amarelo de desativar} nos ``WATCHED_LOOK_S`` antes do fim do round."""
+    frames: dict[int, set] = {}
+    for tf, tile, nota, corners, *_ in prompts or []:
+        if hi - WATCHED_LOOK_S <= tf <= hi and nota >= plantprompt.KEEP and corners >= DEFUSE_PROMPT_CORNERS:
+            frames.setdefault(int(tile), set()).add(tf)
+    return frames
 
 
 def prompted_defuser(hi: float, prompts: list | None, owners: dict[int, str], died: set[str],
@@ -1448,10 +1485,7 @@ def prompted_defuser(hi: float, prompts: list | None, owners: dict[int, str], di
     ``DEVICE_KEEP`` para cima) em ``DEVICE_MIN_FRAMES`` quadros na tela de outro vivo ou numa tela
     sem dono nesses segundos."""
     start = hi - WATCHED_LOOK_S
-    frames: dict[int, set] = {}
-    for tf, tile, nota, corners, *_ in prompts or []:
-        if start <= tf <= hi and nota >= plantprompt.KEEP and corners >= DEFUSE_PROMPT_CORNERS:
-            frames.setdefault(int(tile), set()).add(tf)
+    frames = _defuse_prompts(prompts, hi)
     if len(frames) != 1:
         return None
     (tile, seen), = frames.items()

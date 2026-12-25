@@ -276,6 +276,29 @@ class _Clocks:
         return t, (all(p in rows for p in range(row))
                    and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ())))
 
+    def second_kill(self, tile: int, t: float, row: int, mine: dict[int, list[float]]) -> bool:
+        """Num evento de duas kills do mesmo jogador, a linha dele achada em ``t`` na fileira ``row`` é a da 1ª, que a 2ª acabou de
+        empurrar para cima? Aí ``t`` é a hora em que a 2ª entrou: a trilha de baixo, já lida com o nome dele, durou mais que uma vida
+        (o rastreio seguiu a 2ª no lugar da 1ª), e de ``t`` até ela sumir dá uma vida (C9 6/12 Clubhouse round 6: a última kill do
+        Kason, a que acabou o round, saía "?"). ``mine``: quando nasceram as linhas deste evento, por tela.
+
+        Não vale se quem entrou aí pode ser outro jogador: uma linha deste evento nasceu depois disso, ou, nessa hora, noutra tela,
+        entrou embaixo uma linha que não é deste evento. Quase sempre é isso: nas lives de treino, 19 das 23 trilhas assim são a
+        morte de um dos nossos empurrada pela linha de outro."""
+        under = self.near(tile, t - LIFE_S[1], t - DOUBLE_GAP_S - 0.01)
+        if row != 1 or any(x.row == 0 for x in self.near(tile, t - DOUBLE_GAP_S, t + DOUBLE_GAP_S)) or not any(
+                x.birth in mine.get(tile, ()) and x.row == x.last_row == 0 and x.seen > WHOLE_LIFE[1]
+                and LIFE_S[0] <= x.last - t <= LIFE_S[1] for x in under):
+            return False
+        if any(b > t + DOUBLE_GAP_S for b in mine[tile]):
+            return False
+        for other in self.tracks.keys() - {tile}:
+            at, ours = t + (relogio.lag(self.spans, other, tile, t) or 0.0), mine.get(other, ())
+            if any(b > at + AGREE_S for b in ours) or any(
+                    x.row == 0 and x.birth not in ours for x in self.near(other, at - AGREE_S, at + AGREE_S)):
+                return False
+        return True
+
     def _followed(self, tile: int, line: _Track) -> _Track | None:
         """A linha de antes que o rastreio seguia no lugar de ``line`` até ela ser achada; None se ``line`` é nova. A linha nova
         entra embaixo com um desenho parecido com o da velha, que sobe: às vezes o rastreio segue a nova como se fosse a
@@ -369,10 +392,12 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
         tiles.setdefault(tile, [(t, -minus, 0, None)])
     out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
     came = tuple(x[0] for found in tiles.values() for x in found if x[1] == 0 and x[2] >= CAME_SEEN)
+    births = {tile: [x[0] for x in found] for tile, found in tiles.items()}
     for tile, found in tiles.items():
         got, known = [], frozenset(x[0] for x in found)
         for line in sorted(found, key=lambda x: (x[0], -x[1])):
             t, ok = clocks.entered(tile, *line, known, came)
+            ok = ok or fe.kind == "kill" and fe.count > 1 and t == line[0] and clocks.second_kill(tile, t, line[1], births)
             if over is not None:
                 end = clocks.glimpse(tile, line[0], line[2])
                 ok = ok and t <= over + HIDDEN_S and (end is None or end >= over - ENDING_S)
@@ -556,8 +581,13 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
         # a tela mais adiantada foi a 1ª com o retângulo, até meio segundo depois do plant, e o relógio lido por último foi
         # antes dele: o meio dos dois
         left = min(s[relogio.END] for s in shown) - t
-        if left < -PLANTING_S or any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in still):
+        # (a última leitura de bem depois do fim do round não é dele: é a contagem da escolha de operador do seguinte, que por
+        # acaso caiu na mesma reta. FearX 3/11 Clubhouse round 3: 0:08 lido 21 s depois do banner, e o plant de 0:33 saía "?")
+        last = {id(s): s[relogio.END] - s[relogio.T1] for s in still if s[relogio.T1] <= hi + LAG_MAX_S}
+        if left < -PLANTING_S or any(last.get(id(s), left) < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in still):
             continue
-        left = (left + max(left, min([left + 1 / FPS] + [s[relogio.END] - s[relogio.T1] for s in shown]))) / 2
+        if len(last) < len(still) and not any(id(s) in last and s[relogio.N] > 1 and s[relogio.T1] >= t - LAG_MAX_S for s in still):
+            continue                         # essa tela não diz se o relógio parou no vermelho: outra tem que ter parado nele
+        left = (left + max(left, min([left + 1 / FPS] + [last[id(s)] for s in shown if id(s) in last]))) / 2
         return who, relogio.text(max(0.0, left)) if left <= relogio.ACTION_S else DOUBT, left, t
     return (who, DOUBT, None, None) if known else None

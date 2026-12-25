@@ -30,9 +30,12 @@ from .donocard import NAMES as PLAYERS
 from .icones import region
 
 FILE = "personagens.json"
-READER = 1                # muda quando a leitura dos ícones muda (``na_acao``): o personagens.json de antes não vale mais
-COUNT = 1                 # muda quando a decisão muda (``donos_barra``, ``personagens``): os personagens são refeitos no envio
+# Muda quando o personagens.json de antes não vale mais: a caixa-preta seria aberta de novo. Moldes novos não o mudam: o que foi lido com
+# os de antes segue valendo, com a nota mínima deles ("moldes", ``na_acao.low_note``).
+READER = 1
+COUNT = 2                 # muda quando a decisão muda (``donos_barra``, ``personagens``): os personagens são refeitos no envio
 READS = 20                # quadros lidos por tela em cada fase de ação: os primeiros, com quase todos vivos
+GOOD_ICONS = 0.75          # a nota média dos cinco ícones no lugar certo (de .80 a .95 nas lives de treino; no errado, até .68)
 SAME_PHASE_S = 8.0        # o relógio da mesma fase acaba na mesma hora do vídeo, com a folga de um pulo da transmissão
 
 
@@ -47,6 +50,7 @@ def from_box(box, geometry: list, spans: list[list], tell=None) -> list[list]:
     kept = box.index["regiao"]
     windows: list[dict] = []
     open_: dict[int, dict] = {}
+    good: dict[int, tuple] = {}
     frames, total = box.frames("feed"), len(box.videos.get("feed", {}).get("t", ()))
     try:
         for i, t, image in frames:
@@ -72,10 +76,28 @@ def from_box(box, geometry: list, spans: list[list], tell=None) -> list[list]:
                 top = region(tile)
                 if top is not None:
                     now["t1"] = t
-                    now["notes"].append(na_acao.read_icons(top, known[index][1][k]))
+                    now["notes"].append(_icons(top, known[index][1][k], good, index))
     finally:
         frames.close()                               # (parada no meio: o ffmpeg e a pasta temporária dele saem já)
     return [na_acao.window_row(w["tile"], w["t0"], w["t1"], min(2, int((w["end"] - w["t0"]) // 60)), w["notes"]) for w in windows if w["notes"]]
+
+
+def _icons(top: np.ndarray, geo: tuple, good: dict[int, tuple], tile: int) -> list[dict[str, np.ndarray]]:
+    """``na_acao.read_icons`` de uma tela. O placar às vezes é achado no lugar errado (com o "10", de dois algarismos, a barra do round
+    12 saía deslocada em todas as telas: M80 6/23 Bank, OL 8/28 Chalet), mas a barra não sai do lugar: vale também o último em que os
+    ícones desta tela se pareceram com personagens (``good``), e fica o que dá os ícones mais parecidos."""
+    def alike(icons) -> float:
+        return float(np.mean([max(by[side].max() for side in na_acao.SIDES) for by in icons]))
+
+    before = good.get(tile, geo)
+    icons = na_acao.read_icons(top, geo)
+    if max(abs(a - b) for a, b in zip(before, geo)) > na_acao.GEO_FAR:
+        there = na_acao.read_icons(top, before)
+        if alike(there) > alike(icons):
+            return there
+    if alike(icons) >= GOOD_ICONS:
+        good[tile] = geo
+    return icons
 
 
 def with_icons(folder: Path, data: dict, spans: list[list], tell=lambda text, done: None) -> dict:
@@ -90,11 +112,13 @@ def with_icons(folder: Path, data: dict, spans: list[list], tell=lambda text, do
             # (a análise procurou e não achou nenhum: não há mais o que ler, e o envio não pede o botão de novo)
             _write(Path(folder) / FILE, {"leitor": READER, "caixa_preta": path.stat().st_size, "acao": []})
         return data
-    rows = _saved(folder).get("acao")
+    saved = _saved(folder)
+    rows, molds = saved.get("acao"), saved.get("moldes", 1)
     if rows is None:
+        molds = na_acao.MOLDS_NOW
         geometry = [] if "ocr" in kills else (kills.get("icones") or {}).get("geometria") or []        # (o "ocr" é da tela única)
         rows = _from_box(folder, geometry, spans, tell)
-    return {**data, "kills": {**kills, "personagens": {"jogadores": list(PLAYERS), "acao": rows}}} if rows else data
+    return {**data, "kills": {**kills, "personagens": {"jogadores": list(PLAYERS), "moldes": molds, "acao": rows}}} if rows else data
 
 
 def _from_box(folder: Path, geometry: list, spans: list[list], tell) -> list[list]:
@@ -113,7 +137,7 @@ def _from_box(folder: Path, geometry: list, spans: list[list], tell) -> list[lis
     try:
         rows = from_box(readings.load_black_box(path), geometry, spans, watch) if geometry else []
         if not left or not geometry:
-            _write(folder / FILE, {"leitor": READER, "caixa_preta": path.stat().st_size, "acao": rows})
+            _write(folder / FILE, {"leitor": READER, "moldes": na_acao.MOLDS_NOW, "caixa_preta": path.stat().st_size, "acao": rows})
         return rows
     except BROKEN:
         return []

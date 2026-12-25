@@ -2023,3 +2023,93 @@ def test_which_score_proves_that_the_round_ended_in_the_reading():
     assert with_score(396.0, 2, 1) == goes and with_score(399.0, 2, 1) == goes      # é o do próprio banner
     assert with_score(150.0, 2, 1) == goes and with_score(410.0, 2, 1) == goes      # fora do intervalo
     assert with_score(300.0, 1, 1) == goes and with_score(300.0, 3, 1) == goes      # o de antes, e um lido errado
+
+
+# --------------------------------------------------------------------------
+# Sala recriada na virada de lado, sem o lobby lido no vídeo
+# --------------------------------------------------------------------------
+
+def _shopify_12_18_villa(first_half="WLLLWL", opening=(1, 0), new_results="WWWWW", tiles=(0, 1, 2), lobbies=(3338.0, 7127.5),
+                         given_banner=False):
+    """Shopify 18/12, Villa: ``first_half`` (rounds 1 a 6), o round 7 ganho aos 5388 s e a sala recriada, sem o lobby lido no
+    vídeo (o 1º é o do começo do mapa, e o último o do mapa seguinte). O TAB do jogo velho ainda aparece aos 5492 s; a sala
+    nova abre já na defesa com ``opening`` (o round dado no lugar do 7; ``given_banner``: com o banner dele lido) aos 5640 s,
+    e segue do "ROUND 2" em diante."""
+    dets, scores = [], []
+    us = them = 0
+    for n, (t, res) in enumerate(zip((3898.0, 4169.0, 4405.0, 4666.5, 4905.5, 5169.5, 5388.5), first_half + "W"), start=1):
+        us, them = us + (res == WIN), them + (res == LOSS)
+        dets += sum((_banner(t, n, res, tile=k) for k in tiles), [])
+        scores.append(ScoreObs(t + 1, us, them, "Villa", tile=tiles[0], side="ATK"))
+        scores += [ScoreObs(t + 11, us, them, kind="intro", tile=k) for k in tiles]
+    scores.append(ScoreObs(5492.0, us, them, "Villa", tile=tiles[0], side="ATK"))
+    us, them = opening
+    if given_banner:
+        dets += sum((_banner(5638.0, 1, WIN if us else LOSS, tile=k) for k in tiles), [])
+    scores += [ScoreObs(t, us, them, "Villa", tile=tiles[0], side="DEF") for t in (5640.0, 5671.0, 5759.0)]
+    scores += [ScoreObs(5646.0 + i, us, them, kind="intro", tile=k) for i in range(3) for k in tiles]
+    for n, (t, res) in enumerate(zip((5970.0, 6213.0, 6495.5, 6772.5, 7032.5), new_results), start=2):
+        us, them = us + (res == WIN), them + (res == LOSS)
+        dets += sum((_banner(t, n, res, tile=k) for k in tiles), [])
+        scores.append(ScoreObs(t + 1.5, us, them, "Villa", tile=tiles[0], side="DEF"))
+        scores += [ScoreObs(t + 11, us, them, kind="intro", tile=k) for k in tiles]
+    return build_rounds(dets, scores, max_rounds=12, lobbies=None if lobbies is None else list(lobbies))
+
+
+@pytest.mark.parametrize("tiles", [(0, 1, 2), (0,)])
+@pytest.mark.parametrize("first_half", ["WLLLWL", "LWLLWL"])
+def test_room_recreated_at_the_side_swap_without_the_lobby_in_the_video(first_half, tiles):
+    """Os rounds 2 a 6 da sala nova são os rounds 8 a 12 da partida (até a 0.17.57 eles sumiam calados, e o mapa ficava com 7
+    rounds): 3-4 com o round 7 ganho, e a sala abriu em 1-0. O 1-0 dela não diz nada do round 1 da partida, ganho ou não."""
+    from r6rounds.inicio_round import round_starts
+
+    (villa,) = _shopify_12_18_villa(first_half, tiles=tiles)
+    assert villa.letters == first_half + "W" + "WWWWW" and villa.remake and not villa.discarded
+    assert [ev.round_no for ev in villa.rounds] == list(range(1, 13)) and villa.rounds[-1].score_after == (8, 4)
+    assert [ev.t_start for ev in villa.rounds[7:]] == [5970.0, 6213.0, 6495.5, 6772.5, 7032.5]
+    assert [ev.side for ev in villa.rounds] == ["ATK"] * 6 + ["DEF"] * 6
+    note = villa.rounds[7].notes[0]
+    assert note.startswith("REMAKE") and "lobby não foi encontrado" in note
+    # o começo de cada round: a tela de abertura dele, no jogo velho e na sala nova
+    starts = round_starts(villa, 3338.0)
+    assert [round(starts[n]) for n in range(2, 13)] == [3908, 4179, 4415, 4676, 4916, 5180, 5645, 5980, 6223, 6506, 6782]
+
+
+def test_room_recreated_with_the_banner_of_the_given_round():
+    """O "WON ROUND 1" da sala nova também foi lido (o round dado no lugar do 7): não é o round 8, e o mapa não vai a 13."""
+    (villa,) = _shopify_12_18_villa(given_banner=True)
+    assert villa.letters == "WLLLWLW" + "WWWWW" and villa.remake
+    assert [ev.t_start for ev in villa.rounds[6:8]] == [5388.5, 5970.0]
+    (given,) = villa.discarded
+    assert given.t_start == 5638.0 and "round 7 refeito no remake" in given.notes[0]
+    # recomeçou do zero e jogou só os 5 que faltavam: rounds 8 a 12, o 1º no lugar do 8
+    (villa,) = _shopify_12_18_villa(given_banner=True, new_results="WWWW")
+    assert villa.letters == "WLLLWLW" + "W" + "WWWW" and villa.rounds[7].t_start == 5638.0
+
+
+def test_room_recreated_without_the_lobby_nor_the_right_score_warns_that_the_map_is_incomplete():
+    """A sala abriu em 0-1 e o round 7 foi ganho: sem o lobby e sem o placar que fecha com a primeira parte, não dá para dizer
+    que os rounds dela são os seguintes. O mapa fica com 7 rounds, como antes, e diz isso."""
+    from r6rounds.report import needs_review
+
+    (villa,) = _shopify_12_18_villa(opening=(0, 1))
+    assert villa.letters == "WLLLWLW" and not villa.remake
+    last = villa.rounds[-1]
+    assert needs_review(last) and "o mapa pode estar incompleto" in last.notes[-1]
+    assert "2 (W) em 1:39:30" in last.notes[-1] and "6 (W) em 1:57:12" in last.notes[-1]
+
+
+def test_a_loose_banner_of_an_old_round_after_a_long_break_only_warns():
+    """Um "WON ROUND 2" só, muito depois do round 7, não é uma partida recriada: nada entra na conta, e o mapa avisa."""
+    (villa,) = _shopify_12_18_villa(new_results="W")
+    assert villa.letters == "WLLLWLW" and not villa.remake
+    assert "o mapa pode estar incompleto" in villa.rounds[-1].notes[-1]
+
+
+def test_the_lobby_seen_makes_the_same_half_remake():
+    """O mesmo jogo com o lobby lido entre os dois (o caminho de sempre) dá a mesma partida."""
+    (seen,) = _shopify_12_18_villa(lobbies=(3338.0, 5560.0, 7127.5))
+    (unseen,) = _shopify_12_18_villa()
+    assert [(ev.round_no, ev.result, ev.t_start) for ev in seen.rounds] == [
+        (ev.round_no, ev.result, ev.t_start) for ev in unseen.rounds]
+    assert seen.intro_times == unseen.intro_times and "lobby no vídeo em" in seen.rounds[7].notes[0]

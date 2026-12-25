@@ -8,7 +8,8 @@ can be found in one of these locations." e as 4 bombs do mapa, cada uma com as d
   forte, porque o cadeado é branco). Só aparece depois de o time achar a bomb, na fase de drones;
 - o cadeado branco, com as duas salas apagadas, é a bomb que NÃO pode ser a do round. "Quando a equipe adversária
   defensora ganha um round em um bomb, em tese ele não pode ser repetido, aí aparece esse cadeado, mas nem sempre essa
-  configuração está ativada": a falta do cadeado não diz nada.
+  configuração está ativada": para a bomb do próprio round, a falta do cadeado não diz nada. Para a dos rounds de antes ela
+  conta, quando a metade do mapa tem pelo menos um cadeado (``bombsite._from_locks``).
 
 É o que resolve a live em que o jogo mostrou só "BOMBS FOUND", sem dizer a bomb (SSG 17/8, no Test Server). Na defesa
 a mesma aba tem outra lista ("OBJECTIVE LOCATION", com os votos), que não é lida: o cabeçalho é outro.

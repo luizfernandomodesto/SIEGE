@@ -1054,6 +1054,38 @@ def test_defuse_with_nobody_alive_goes_to_the_one_alive_in_the_kill_feed():
     assert ev.kills.objective == (None, "defuse")
 
 
+def test_the_one_left_by_a_dim_icon_without_the_device_is_a_doubt():
+    """DZ 12/1 Kafe round 1 (conferido no vídeo: o GMZ desativou, com o Spiritz vivo): o ícone do GMZ caiu para 0,75 do mais claro
+    nos últimos segundos, sobrava o Spiritz, e saía o nome dele, com o aparelho na tela do GMZ. Se o aparelho aponta quem só o
+    ícone deu por morto, e a tela do que sobrou não o mostra, não se sabe: "?"."""
+    owners = {0: "GMZ", 1: "Spiritz", 2: "Hotancold", 3: "Atom", 4: "Kason"}
+    t0, end = 540.0, 600.0
+    slots = [[t0 + 0.5 * i, k, 95.0 if k == 0 and i >= 112 else 40.0 if k > 1 and i >= 60 else 126.0, 1]
+             for i in range(121) for k in range(5)]
+
+    def defused(devices, died=("Hotancold", "Atom", "Kason"), prompts=None):
+        ev = _round(1, end, "W", "DEFUSER DISABLED")
+        ev.kills = KF.RoundKills(died=set(died))
+        OBJ.decide([MatchMap(1, [ev])], [], owners, KF.NAMES, devices, slots, prompts=prompts)
+        return ev.kills.objective
+
+    gmz = [[593.0 + 0.5 * i, 0, 0.71] for i in range(13)]
+    watching = [[596.0 + 0.5 * i, 2, 0.70] for i in range(7)]                  # o Hotancold, morto, assistindo
+    assert defused(gmz + watching) == (None, "defuse")
+    # a morte do GMZ lida no feed, ou o aparelho também na tela do Spiritz: é ele, e o GMZ só assistia
+    assert defused(gmz + watching, died=("Hotancold", "Atom", "Kason", "GMZ")) == ("Spiritz", "defuse")
+    assert defused(gmz + watching + [[594.0 + 0.5 * i, 1, 0.55] for i in range(10)]) == ("Spiritz", "defuse")
+    # nada aponta o GMZ: sem o aparelho na tela dele, com ele fraco, ou só bem antes do fim
+    for devices in ([], watching, [[t, k, 0.60] for t, k, _ in gmz], [[t - 20.0, k, s] for t, k, s in gmz]):
+        assert defused(devices) == ("Spiritz", "defuse")
+    # o aviso amarelo só aparece a quem está no desativador: na tela do Spiritz é ele, na do GMZ é o GMZ, nas duas não se sabe
+    warned = lambda tile: [[592.0 + 0.5 * i, tile, 40, 2, 0.5, 0.68] for i in range(12)]
+    assert defused(gmz + watching, prompts=warned(1)) == ("Spiritz", "defuse")
+    assert defused(gmz, prompts=warned(0)) == ("GMZ", "defuse")
+    assert defused(gmz + watching, prompts=warned(0) + warned(1)) == (None, "defuse")
+    assert defused(gmz + watching, prompts=warned(1)[:1]) == (None, "defuse")          # (um quadro só não basta)
+
+
 def _icons(rounds: list[dict[int, float]], gap: float = 100.0, length: float = 60.0) -> list:
     """Brilho do ícone do dono de cada tela (``ObjectiveTracker.slots``), a cada 0,5 s, em rounds de
     ``length`` s a cada ``gap`` s: claro (100) e escuro (40) a partir da morte do dono no round

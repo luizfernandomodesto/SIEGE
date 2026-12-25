@@ -419,10 +419,16 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    só "BOMBS FOUND", sem dizer qual (SSG 17/8), a bomb sai da aba LOCATIONS, a tela que abre quando
    alguém vai trocar o ponto de entrada ou o personagem: o losango fica na frente da bomb achada. A
    bomb com o cadeado não pode ser a do round, e o programa nunca a escolhe; se três das quatro
-   estão trancadas, é a que sobrou. A falta do cadeado não quer dizer nada. O aviso com o nome da
-   bomb continua mandando; se ele e a lista não combinam, sai "?" com o motivo nas observações do
-   round (no `relatorio.html`). Só vale para vídeo rodado de novo: as pastas antigas não têm essa
-   leitura.
+   estão trancadas, é a que sobrou. Para a bomb do próprio round, a falta do cadeado não quer dizer
+   nada. O aviso com o nome da bomb continua mandando; se ele e a lista não combinam, sai "?" com o
+   motivo nas observações do round (no `relatorio.html`). Só vale para vídeo rodado de novo: as
+   pastas antigas não têm essa leitura.
+   **O cadeado dos rounds seguintes (desde a 0.17.58):** a bomb de um round que perdemos no ataque
+   fica com o cadeado nos 2 rounds seguintes da mesma metade do mapa. Quando ninguém achou a bomb e
+   o round sairia "?", ela sai desses cadeados, e a observação do round diz de qual lista veio. Só
+   é escrita quando sobra uma bomb possível e todas as listas lidas daquela metade combinam (aqui a
+   falta de um cadeado também conta, se a metade tem pelo menos um). A lista que tranca um round com
+   W/L "?", ou jogado em outra sala (remake), não diz bomb nenhuma, e a bomb lida na tela nunca muda.
    **Bomb em dúvida (desde a 0.17.50):** sai "?" quando a faixa da defesa foi vista e não dá para
    saber qual bomb ficou: uma tela só da grade no fim da escolha, telas que discordam, ou "RANDOM"
    até o fim. Desde a 0.17.52 o "?" vai para a oficial, para você achar e conferir. O round com as
@@ -444,6 +450,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    confere o resto: se as duas contas dizem personagens diferentes, sai "?". É também o que lê os
    personagens das lives já rodadas, pela caixa-preta (`r6rounds/personagens_lives.py`). Fica "?" o
    round em que a grade mudou de lugar e o kill feed não disse de quem são as telas novas.
+   **O ícone do dono da tela e a marca do desativador (desde a 0.17.58):** o jogo põe um fundo claro no
+   ícone do dono da tela, e a marca amarela de quem carrega o desativador tampa um canto do ícone. As
+   duas coisas derrubavam a nota do personagem certo, e ele saía "?" (Packer 17/12: o Nomad do GMZ no
+   Border round 12 e o Capitão do Hotancold no Chalet round 3). Agora há moldes para o ícone com o fundo
+   claro, o canto da marca sai da conta, e quem ainda ficou em dúvida é olhado de novo sem as telas em que
+   o ícone não se parece com ninguém. Nas telas novas sem dono conhecido, a cor da conta do jogador e o
+   ícone que apaga na morte dele também servem de prova; se as provas não combinam, sai "?". Live que já
+   tem algum personagem na planilha não é refeita no envio, para não passar por cima do que está escrito.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -451,6 +465,13 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    recorte vai junto. No SSG 6/16 parte 1, a grade subiu 24 px depois do round 1
    e o feed deixou de ser lido até o fim. No M80 6/15, a primeira posição durou
    pouco, e quase tudo saiu "Gomez".
+   **Jogadores que trocam de lugar entre si (desde a 0.17.58):** a medida do feed é a de cada jogador, não
+   a do lugar na grade. Quando uma tela some por mais de 30 s, ou a grade é rearrumada, e ela volta, ela é medida de
+   novo, e só troca de medida se a nova for a de outra tela da live. No Packer 17/12, três jogadores voltaram em outra ordem
+   entre o 2º e o 3º mapa, e no Lair round 11 uma linha cortada ao meio contou duas vezes. A mesma linha em
+   duas fileiras vizinhas conta uma vez só quando outras duas telas a mostram sozinha, e o "YOU" na tela do
+   próprio jogador vale como a segunda tela da kill dele. A troca entre dois jogadores com a medida quase
+   igual não é vista.
    **A grade de outro tamanho (desde a 0.17.53, `r6rounds/regua.py`):** quando alguém cai ou fecha a
    tela, o Discord rearruma a grade por um ou dois minutos, e as telas novas não juntam as 30 linhas
    que a medida do feed pede: nada do que passava nelas era lido (SR 8/31 Bank round 4, sem o primeiro
@@ -845,7 +866,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    Atom.100T" embaixo à esquerda): só com 3 leituras ou mais do mesmo jogador
    nosso (e 80% das leituras do card), vivo no kill feed; senão continua "?"
    (no ataque o replay não mostra quem plantou; as leituras vão para o
-   `leituras.json.gz` e o recorte do card para o `replay_cartoes.npz`). **Na grade**, desde a
+   `leituras.json.gz` e o recorte do card para o `replay_cartoes.npz`). Na grade o mesmo card
+   preenche o "?" quando aparece em 2 telas ou mais, e nunca troca um nome: se der outro, o
+   resultado.txt avisa ("conferir: o replay dá o ..."). Desde a 0.17.58, se sobra um só vivo
+   porque o ícone de outro apagou sem a morte dele no kill feed, e o aparelho está na tela desse
+   outro, não na do que sobrou (que também não mostra o aviso amarelo de desativar), o nome não
+   sai da barra de cima: é o do replay, ou "?" (DZ 12/1 Kafe round 1). **Na grade**, desde a
    0.17.15, o dono de cada tela é verificado de novo em cada trecho dela: a grade de 4 telas
    nunca é planejada, é alguém que caiu ou fechou a tela, e as telas novas quase não têm
    mortes para dizer de quem são. Toda rearrumação da grade (5 telas viram 4 e voltam, a tela
@@ -892,6 +918,12 @@ mostra um número que cabe no que faltava (o jogo novo voltou no round 4 e,
 somado ao que já foi jogado, não passa de 12), os rounds dela continuam a
 partida: o primeiro round jogado depois do remake é o seguinte ao último antes
 dele (SSG 8/30, Border: 11 rounds, remake 3x0, o round jogado depois virou o 12).
+
+Sem a tela do lobby no vídeo, quem prova que a sala foi recriada é o placar (desde a
+0.17.58): a partida parou no meio da 2ª metade, a contagem voltou para trás no mesmo mapa
+e o placar com que a sala nova abriu é o dos rounds já jogados dessa metade. No Shopify
+18/12, a Villa parava no round 7, e os rounds 8 a 12 sumiam. Quando não dá para provar, o
+relatório avisa que o mapa pode estar incompleto e diz quais rounds ficaram de fora.
 
 Depois de sair da partida, às vezes os jogadores assistem ao vídeo da própria
 partida. Um único banner depois do lobby, sem nenhuma tela "ROUND N" do jogo
@@ -1473,6 +1505,15 @@ As duas da hora ficam separadas para a média não misturar uma com a outra. Se 
   kill feed, com a sigla do time ("Kyno.DZ", "Spiker.SR"). O "Kyno" que uma versão anterior escreveu é completado sozinho para
   "Kyno.DZ"; o contrário nunca acontece. Em cada partida um adversário tem um nome só. Ver "O adversário de cada kill".
 
+- **Bomb com "?":** quando o nome do bombsite não foi visto, preencha só a Bomb da "Dados das Taticas": a de todas as linhas
+  desse round na "Kill Timings" aparece sozinha (desde a 0.17.58, com o código novo no Google). O que está nessa célula é uma
+  fórmula. Se você escrever por cima dela, o que você escreveu fica enquanto a Bomb da "Dados das Taticas" for "?". Quando ela
+  tiver um nome, o próximo envio daquela live põe o de lá. O "?" que um código antigo deixou como texto não acompanha: envie
+  aquela live de novo com o código novo, e ele passa a acompanhar.
+- **O mesmo mapa contra o mesmo time duas vezes no dia:** a fórmula não sabe de qual das duas partidas é o round, e mostra "?" nas
+  duas, até onde já mostrava o nome. O próximo envio de uma delas põe nas duas os nomes que estão na "Dados das Taticas". A Bomb
+  que você preencher depois disso entra no envio seguinte (a janela avisa).
+
 - **As kills e as mortes são as da "Dados das Taticas"**, com o que você corrigiu lá. O programa só dá a hora. A que ele não viu
   fica "?" no Clock, e, quando as kills de lá não são as que ele leu, a janela diz em qual round e o que é diferente.
 - **Sozinho, ele preenche** a linha que está sem a hora ou com "?", põe a linha que falta e deixa o round na ordem do relógio. O
@@ -1578,7 +1619,7 @@ novo com outro projeto no Apps Script (o código de lá tem outra chave: colado 
 | Uma aba parece ser a dos horários com outro nome | Escreva exatamente "Kill Timings" no nome dela. O programa não cria outra: os horários ficariam divididos em duas |
 | Alguém ordenou a aba "Kill Timings" enquanto o programa gravava | No Google, Arquivo > Histórico de versões: volte para a versão de antes do envio (a planilha inteira volta, também o que alguém escreveu depois) e envie de novo, sem mexer na aba até o fim |
 | O Google parou no meio e deixou linhas em branco na "Kill Timings" | Os horários foram. Pode apagar as linhas que a janela diz |
-| O código que está no Google é de uma versão antiga, ou de antes dos personagens, da hora das kills ou da coluna "Opponent" | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
+| O código que está no Google é de uma versão antiga, ou de antes dos personagens, da hora das kills, da coluna "Opponent" ou da Bomb que acompanha a "Dados das Taticas" | No ⚙, copie o código de novo, abra o projeto que você já criou (e não um novo), cole por cima do antigo, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
 
 ## Rodar pelo código-fonte (avançado)
 

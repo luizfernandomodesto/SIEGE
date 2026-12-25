@@ -633,6 +633,32 @@ def test_the_kill_while_someone_still_plants_after_zero():
         "Kason kill 0:00", "Adversário plant 0:00"]
 
 
+def test_the_countdown_of_the_next_round_is_not_the_clock_after_the_plant():
+    """FearX 3/11 Clubhouse round 3 (conferido no vídeo): o plant foi em 0:33 e o round acabou 5,5 s depois. A contagem da escolha
+    de operador do round 4 passou por 0:08 na mesma reta, 21 s depois do banner, e o plant e a kill de depois dele saíam "?"."""
+    spans = [[29, 6871.5, 7039.0, 38, 7046.75, 175.0], [30, 6867.0, 7040.0, 37, 7046.75, 179.0],
+             [28, 6867.5, 7012.5, 40, 7046.25, 179.0], [30, 7049.0, 7060.5, 6, 7063.25, 14.0]]
+    rk = lambda: _rk([_event("kill", "Kason", {28: [(7012.0, 0, 11)]}), _event("kill", "Hotancold", {28: [(7019.0, 0, 11)]})],
+                     objective=("Hotancold", "plant"))
+    plant = [_plant(7013.0, (28, 29, 30), support=34)]
+    assert _decided(rk(), spans, plant, t=7018.5, cause="objetivo", side="ATK") == [
+        "Kason kill 0:34", "Hotancold plant 0:33", "Hotancold kill plant +0:06"]
+    # o relógio lido depois do vermelho e ainda dentro do round: ele andava, e o vermelho era solto
+    spans[0][2] = 7017.0
+    assert _decided(rk(), spans, plant, t=7018.5, cause="objetivo", side="ATK")[1:] == ["Hotancold kill 0:27", "Hotancold plant ?"]
+
+
+def test_a_clock_joined_to_the_next_countdown_says_nothing_about_the_plant():
+    """A tela com a reta emendada na contagem do round seguinte não diz se o relógio parou no vermelho: o vermelho só é o plant se
+    outra tela parou nele. Sem isso (todas emendadas, ou a única que não está já não mostrava o relógio bem antes), o vermelho solto
+    virava plant com hora."""
+    joined = [[k, 871.5, 1039.0, 38, 1046.75, 175.0] for k in range(3)]
+    kill = lambda: _rk([_event("kill", "Kason", {0: [(1012.0, 0, 11)]})], objective=("Kason", "plant"))
+    for alone, plant in (([], "?"), ([[3, 871.5, 960.0, 30, 1046.75, 175.0]], "?"), ([[3, 871.5, 989.5, 38, 1046.75, 175.0]], "0:57")):
+        got = _decided(kill(), joined + alone, [_plant(990.0, (0, 1, 2), support=34)], t=1018.5, cause="objetivo", side="ATK")
+        assert sorted(got) == sorted(["Kason kill 0:35" if plant == "?" else "Kason kill plant +0:22", f"Kason plant {plant}"])
+
+
 def test_the_last_seconds_of_a_round_without_a_plant():
     """O relógio dos últimos 10 s é vermelho, com os centésimos, e muitas vezes não é lido. Com o ícone do placar dizendo que ninguém
     plantou, ele andou até o fim: C9 29/6 Lair round 6 e DZ Acad 13/7 Bank round 11 (as mortes do fim saíam "?")."""
@@ -654,6 +680,47 @@ def test_the_line_that_entered_on_top_of_an_old_one_after_the_banner():
     rows = {0: [(1163.0, 1, 11)], 2: [(1163.0, 1, 9)]}
     entered = _event("morte", "Kason", rows, late=True, old_lines=True)
     assert _decided(_rk([entered], died={"Kason"})) == ["Kason morreu 0:17"]
+
+
+def test_the_second_of_two_kills_followed_as_the_first_one():
+    """C9 6/12 Clubhouse round 6 (conferido no vídeo): duas kills do Kason, em 0:38 e 0:37, e a última acaba o round. O rastreio
+    segue a 2ª como se fosse a 1ª (14 quadros), e só uma tela lê o nome na 1ª, achada de novo em cima: a hora da 2ª saía "?"."""
+    two = lambda long: _rk([_event("kill", "Kason", {0: [(1142.0, 0, long)], 2: [(1142.0, 0, long)], 1: [
+        (1142.0, 0, long), (1143.5, 1, 8)]}, count=2)])
+    spans = [[k, 1001.0, 1170.0, 90, 1180.0, 179.0] for k in range(3)]
+    assert _decided(two(14), spans, t=1143.5) == ["Kason kill 0:38", "Kason kill 0:36"]
+    # a trilha de baixo com uma vida só: nada diz que outra kill entrou ali
+    assert _decided(two(11), spans, t=1143.5) == ["Kason kill 0:38", "Kason kill ?"]
+
+
+SPANS5 = [[k, 1001.0, 1170.0, 90, 1180.0, 179.0] for k in range(5)]
+
+
+def test_the_line_of_another_player_is_not_a_second_kill():
+    """A mesma figura (a trilha de baixo maior que uma vida, e a linha velha achada em cima) quase sempre é a linha de OUTRO jogador
+    que empurrou a velha: 19 dos 23 casos das lives de treino são a morte de um dos nossos e, 1,5 a 2,5 s depois, outra linha. A
+    hora em que a velha foi achada em cima não é a dela."""
+    for kind, died, text in (("morte", {"Atom"}, "Atom morreu ?"), ("kill", set(), "Atom kill ?")):
+        rk = _rk([_event(kind, "Atom", {0: [(1100.0, 0, 16), (1102.5, 1, 6)]}), _event("kill", "Kason", {1: [(1102.5, 0, 11)]})],
+                 died=died)
+        match = MatchMap(1, [_round(rk, t=1160.0)], name="Lair")
+        lines = [{"tela": ln.tile, "t": ln.birth, "n": ln.seen, "obs": [[o.t, o.pos] for o in ln.obs]} for e in rk.events for ln in e.lines]
+        # (a tela do Atom só passou a mostrar o feed na hora da linha: ela já podia estar lá, e a hora dela é "?")
+        M.decide([match], {"linhas": lines, "relogio": SPANS5, "objetivo": [], "presenca": [[0, 1099.9, 1200.0], [1, 1000.0, 1200.0]]})
+        got = [m.text() for m in M.round_fields(match.rounds[0])]
+        assert text in got and "Kason kill 1:17" in got
+
+
+def test_the_line_of_another_player_between_the_two_kills():
+    """Duas kills do Kason (1:20 e 1:16) com a do Atom (1:18) no meio, que uma tela seguiu no lugar da 1ª: a 2ª entrou quando alguma
+    tela a viu entrar e, se nenhuma viu, não se sabe ("?"). Também com a tela que viu a do Atom 2 s atrasada."""
+    joined = {1: [(1100.0, 0, 15), (1102.0, 1, 7)]}
+    late = SPANS5[:2] + [[2, 1003.0, 1172.0, 90, 1182.0, 179.0]] + SPANS5[3:]
+    for rows, atom, spans, second in (({1: joined[1] + [(1104.0, 0, 11)]}, 1102.0, SPANS5, "1:16"),
+                                      ({**joined, 0: [(1100.0, 0, 11), (1104.0, 0, 11)]}, 1102.0, SPANS5, "1:16"),
+                                      (joined, 1102.0, SPANS5, "?"), (joined, 1104.0, late, "?")):
+        rk = _rk([_event("kill", "Kason", rows, count=2), _event("kill", "Atom", {2: [(atom, 0, 11)]})])
+        assert sorted(_decided(rk, spans, t=1160.0)) == sorted(["Kason kill 1:20", "Atom kill 1:18", f"Kason kill {second}"])
 
 
 # --- O link do momento em cada lugar em que ele aparece -----------------------------------------------------------------------

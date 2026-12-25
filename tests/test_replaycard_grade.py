@@ -241,8 +241,10 @@ def test_only_our_unnamed_defuse_on_firm_defense_gets_the_name():
     weak.side_weak = True
     for ev in (_round(2, 600.0, side=None), weak, _round(2, 600.0, result="L")):
         assert _decided(ev, atom) == ((None, "defuse"), "")
-    # nunca troca um nome; com o mesmo nome, só a nota
-    assert _decided(_round(2, 600.0, objective=("Kason", "defuse")), atom) == (("Kason", "defuse"), "")
+    # nunca troca um nome: com o mesmo nome ou com outro, só a nota
+    assert _decided(_round(2, 600.0, objective=("Kason", "defuse")), atom) == (
+        ("Kason", "defuse"), "conferir: o replay dá o Atom, pelo card WATCHING do replay na grade (6 de 6 leituras, 3 telas)")
+    assert _decided(_round(2, 600.0, objective=("Kason", "defuse")), _reads("Atom.100T", (0,), n=3)) == (("Kason", "defuse"), "")
     assert _decided(_round(2, 600.0, objective=("Atom", "defuse")), atom) == (
         ("Atom", "defuse"), "confirmado pelo card WATCHING do replay na grade (6 de 6 leituras, 3 telas)")
     # a nota de antes (o dono da tela verificado) continua, com a do replay depois
@@ -267,6 +269,10 @@ def test_without_the_readings_nothing_changes():
                                  "leituras": atom})
     assert line == ("1 rounds candidatos, 6 telas com a marca em 50 olhadas, 6 cards lidos (3 buscas do card, "
                     "13 s de vídeo a mais, 9 s); nome de quem desativou em 1 de 1 rounds de desativação sem nome")
+    m = MatchMap(1, [_round(2, 600.0, objective=("Kason", "defuse"))], name="Lair")
+    RC.apply_grid([m], {"versao": 1, "leituras": atom})
+    assert RC.grid_summary([m], {"versao": 1, "leituras": atom}).endswith(
+        "nome de quem desativou em 0 de 0 rounds de desativação sem nome; o replay dá outro nome em 1")
 
 
 # --- Na passada do kill feed da grade -----------------------------------------------------------------

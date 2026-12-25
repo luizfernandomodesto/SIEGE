@@ -33,6 +33,7 @@ from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_i
 from .oficial_rede import OficialError
 from .oficial_relogio import NONE as NO_CLOCK
 from .oficial_relogio import NONE_IN_MAP, UNSURE_MAP
+from .oficial_relogio import LINK_SCRIPT
 from .oficial_relogio import SCRIPT as CLOCK_SCRIPT
 from .oficial_relogio import TAB as CLOCK_TAB
 from .oficial_relogio import WHAT as CLOCK_WHAT
@@ -636,6 +637,10 @@ class SetupWindow(_Window):
                       f"de antes da coluna \"Opponent\". Aqui mesmo, {oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
         elif isinstance(clock, Exception):
             self._say(f"{text}Os botões já funcionam, mas os horários das kills ainda não vão: {clock}.", "Err.TLabel")
+        elif sheet.script < LINK_SCRIPT:
+            self._say(f"{text}Os botões já funcionam, mas a Bomb com \"?\" da aba \"{CLOCK_TAB}\" ainda não acompanha a que você "
+                      f"preenche na \"{sheet.tab}\": o código que está no Google é de antes disso. Aqui mesmo, "
+                      f"{oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
         else:
             times = (f'A aba "{CLOCK_TAB}" tem {count(len(clock.raw), "linha", "linhas")}, '
                      f'{clock.reserved or "nenhuma"} à espera da hora' if clock.exists else
