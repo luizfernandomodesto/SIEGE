@@ -1,10 +1,11 @@
-"""Desenha os moldes do nome das bombs (``r6rounds/assets/bombas.npz``, ``r6rounds/bombsite.py``) e os da lista da tela de
-escolha do ataque (``r6rounds/assets/lista_bombas.npz``, ``r6rounds/bomblist.py``).
+"""Desenha os moldes do nome das bombs (``r6rounds/assets/bombas.npz``, ``r6rounds/bombsite.py``) e os das listas da tela de
+escolha, a do ataque e a da defesa (``r6rounds/assets/lista_bombas.npz``, ``r6rounds/bomblist.py``).
 
 As duas linhas de cada bomb (``bombsite.SITES``) com a fonte livre Inter (https://rsms.me/inter, OFL), no
 tamanho e no lugar em que o jogo as escreve no recorte normalizado: a faixa "OBJECTIVE LOCATION" da defesa e
 o aviso "BOMBS FOUND" do ataque. Nenhum recorte de live entra nos moldes. Medidas acertadas pela semelhança
-com o texto das lives de treino (22/12; as da lista, 23/12). Só precisa rodar de novo se o jogo mudar um nome ou a fonte:
+com o texto das lives de treino (22/12; as da lista do ataque, 23/12; as da defesa, 25/12). Só precisa rodar de novo se
+o jogo mudar um nome ou a fonte:
 
     python tests/make_bomb_molds.py <pasta com Inter-SemiBold.otf, InterDisplay-Medium.otf, Inter-Bold.otf e Inter-Regular.otf>
 """
@@ -31,6 +32,13 @@ RANDOM_BASE = 27.0
 HEADER = "Objective can be found in one of these locations."
 HEADER_STYLE, HEADER_SHAPE, HEADER_BASE = ("Inter-Bold.otf", 5.2, 1.00, 2.3, None, 0.8), (13, 178), 5.9
 LIST_STYLE, LIST_SHAPE, LIST_BASES = ("Inter-Regular.otf", 5.2, 1.09, 2.0, None, 0.8), (79, 104), (7.0, 15.3)
+# a da defesa: o cabeçalho, o bloco (``VOTES_PITCH``) e os ícones, com as medidas em px
+VOTES_HEADER = "OBJECTIVE LOCATION"
+VOTES_HEADER_STYLE, VOTES_HEADER_SHAPE = ("Inter-Bold.otf", 5.36, 1.00, 2.3, None, 0.8), (13, 96)
+VOTES_STYLE, VOTES_SHAPE, VOTES_BASES = ("Inter-Regular.otf", 5.4, 1.04, 2.0, None, 0.8), (92, 104), (7.0, 14.7)
+ICON_PX, ICON_BLUR = 13, 0.8
+RING = ((4.6, 3.7), 1.3)                    # a bolinha: os dois raios e a espessura
+LOCK = ((6.2, 4.2), (2.2, 2.3), 1.05)       # o cadeado: o corpo, os raios do arco e a espessura dele
 
 
 def render(lines, bases, folder: Path, style, shape=(B.CROP[0], B.CROP[1] - B.TEXT_X)) -> np.ndarray:
@@ -49,6 +57,32 @@ def render(lines, bases, folder: Path, style, shape=(B.CROP[0], B.CROP[1] - B.TE
     return np.clip(np.rint(out), 0, 255).astype(np.uint8)
 
 
+def icons() -> list[np.ndarray]:
+    """A bolinha vazada (o par livre) e o cadeado com o risco do número dentro (os rounds que faltam para ele abrir)."""
+    n, out = 16, []                         # (desenhados 16 vezes maiores)
+    c = ICON_PX * n / 2
+
+    def oval(plane, y, rx, ry, value):
+        cv2.ellipse(plane, ((c, y), (2 * rx * n, 2 * ry * n), 0), value, -1)
+
+    (rx, ry), thick = RING
+    ring = np.zeros((ICON_PX * n, ICON_PX * n), np.float32)
+    oval(ring, c, rx, ry, 255)
+    oval(ring, c, rx - thick, ry - thick, 0)
+    (w, h), (rx, ry), thick = LOCK
+    lock = np.zeros_like(ring)
+    y1 = c + 4 * n
+    y0 = y1 - h * n
+    oval(lock, y0, rx, ry, 255)
+    oval(lock, y0, rx - thick, ry - thick, 0)
+    lock[round(y0):round(y1), round(c - w * n / 2):round(c + w * n / 2)] = 255
+    lock[round(y0 + n):round(y1 - n), round(c - 0.45 * n):round(c + 0.45 * n)] = 0
+    for plane in (ring, lock):
+        small = cv2.resize(cv2.GaussianBlur(plane, (0, 0), ICON_BLUR * n), (ICON_PX, ICON_PX), interpolation=cv2.INTER_AREA)
+        out.append(np.clip(np.rint(small), 0, 255).astype(np.uint8))
+    return out
+
+
 def build(folder: Path) -> dict:
     out = {}
     for place, style in STYLE.items():
@@ -62,14 +96,19 @@ def build(folder: Path) -> dict:
 
 
 def build_list(folder: Path) -> dict:
-    blocks = []
-    for name, (_, sites) in B.SITES.items():
-        pairs = [sites[site] for site in L.ORDER.get(name, tuple(sites))]
-        lines = [line for pair in pairs for line in pair]
-        bases = [base + L.PITCH * i for i in range(len(pairs)) for base in LIST_BASES]
-        blocks.append(render(lines, bases, folder, LIST_STYLE, LIST_SHAPE))
-    return {"mapas": np.array(list(B.SITES)), "blocos": np.stack(blocks),
-            "cabecalho": render((HEADER,), (HEADER_BASE,), folder, HEADER_STYLE, HEADER_SHAPE)}
+    def blocks(pitch, line_bases, style, shape):
+        out = []
+        for name, (_, sites) in B.SITES.items():
+            pairs = [sites[site] for site in L.ORDER.get(name, tuple(sites))]
+            lines = [line for pair in pairs for line in pair]
+            out.append(render(lines, [base + pitch * i for i in range(len(pairs)) for base in line_bases], folder, style, shape))
+        return np.stack(out)
+
+    return {"mapas": np.array(list(B.SITES)), "blocos": blocks(L.PITCH, LIST_BASES, LIST_STYLE, LIST_SHAPE),
+            "cabecalho": render((HEADER,), (HEADER_BASE,), folder, HEADER_STYLE, HEADER_SHAPE),
+            "blocos_defesa": blocks(L.VOTES_PITCH, VOTES_BASES, VOTES_STYLE, VOTES_SHAPE),
+            "cabecalho_defesa": render((VOTES_HEADER,), (HEADER_BASE,), folder, VOTES_HEADER_STYLE, VOTES_HEADER_SHAPE),
+            "icones_defesa": np.stack(icons())}
 
 
 if __name__ == "__main__":

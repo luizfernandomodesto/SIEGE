@@ -908,8 +908,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             data["aviso"] = stats.kills_note
             log(f"Kill feed: aviso: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")
     # o que o relógio do round marcava em cada kill e em cada morte nossa, por último: só olha o que já foi decidido
-    from . import momentos
+    from . import inicio_round, momentos
 
+    inicio_round.set_seen(maps, {**(stats.readings or {}), "kills": data})
     try:
         momentos.decide(maps, data)
         log(f"  Relógio das kills: {momentos.summary(maps)}")

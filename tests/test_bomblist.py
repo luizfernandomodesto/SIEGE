@@ -380,13 +380,13 @@ def _match(results: str, sides="ATK", name="Kafe", first=1):
     return match
 
 
-def _locks(match, locked: dict[int, str], seen: dict[int, str] | None = None, frames=3) -> dict:
-    """As leituras do mapa: em cada round de ``locked``, a lista com os cadeados dela ("Mining Reading"; "" = nenhum), e no de
-    ``seen``, o aviso com a bomb em duas telas."""
+def _locks(match, locked: dict[int, str], seen: dict[int, str] | None = None, frames=3, tiles=(1, 2)) -> dict:
+    """As leituras do mapa: em cada round de ``locked``, a lista com os cadeados dela ("Mining Reading"; "" = nenhum) em cada
+    tela de ``tiles``, e no de ``seen``, o aviso com a bomb em duas telas."""
     times = {ev.round_no: ev.t_start for ev in match.rounds}
     names = [label.split(") ")[1] for label in L.order_of(match.name)]
-    reads = [(1, times[n] - 90.0, frames, match.name, -1, "".join("01"[bomb in text.split()] for bomb in names))
-             for n, text in locked.items()]
+    reads = [(tile, times[n] - 90.0, frames, match.name, -1, "".join("01"[bomb in text.split()] for bomb in names))
+             for n, text in locked.items() for tile in tiles]
     short = B.SITES[match.name][0]
     runs = [_run("A", tile, times[n] - 60, times[n] - 56, f"({short}) {bomb}") for n, bomb in (seen or {}).items()
             for tile in (1, 2)]
@@ -548,8 +548,8 @@ def test_without_any_lock_the_option_may_be_off():
 
 
 def test_the_screens_have_to_agree_on_the_locks():
-    """Um quadro só não basta (a mesma leitura em dois basta, até na live de uma tela); telas que discordam não valem, nem a
-    lista de outro mapa ou de outro round."""
+    """Um quadro só não basta, nem uma tela só (``test_one_lock_on_one_screen_...``); telas que discordam não valem, nem a lista
+    de outro mapa ou de outro round."""
     match = _match("LL")
     kafe = L.molds()[0].index("Kafe")
 
@@ -561,14 +561,37 @@ def test_the_screens_have_to_agree_on_the_locks():
 
     bar, mining = 0b0001, 0b0010
     assert bombs((1, 300.0, 1, kafe, mining)) == "? ?"
-    assert bombs((1, 300.0, 1, kafe, mining), (2, 301.0, 1, kafe, mining)) == bombs((1, 300.0, 2, kafe, mining)) == "Mining ?"
+    assert bombs((1, 300.0, 1, kafe, mining), (2, 300.0, 1, kafe, mining)) == "Mining ?"
+    assert bombs((1, 300.0, 2, kafe, mining)) == "? ?"
     assert bombs((1, 300.0, 5, kafe, mining), (2, 301.0, 5, kafe, bar)) == "? ?"
     assert bombs((1, 300.0, 5, kafe, mining), (2, 301.0, 2, kafe, 0)) == "? ?"
     assert bombs((1, 300.0, 5, kafe, mining), (2, 301.0, 2, kafe, mining | bar)) == "? ?"
-    assert bombs((1, 300.0, 40, kafe, mining), (2, 301.0, 1, kafe, 0)) == "Mining ?"
-    assert bombs((1, 300.0, 5, kafe + 1, mining)) == "? ?"
+    assert bombs((1, 300.0, 20, kafe, mining), (3, 300.0, 20, kafe, mining), (2, 301.0, 1, kafe, 0)) == "Mining ?"
+    assert bombs(*((tile, 300.0, 5, kafe + 1, mining) for tile in (1, 2))) == "? ?"
     # o fim do round 1 não é a lista do 2, e a do 1 com cadeado não cabe
-    assert bombs((1, 190.0, 5, kafe, mining)) == "? ?"
+    assert bombs(*((tile, 190.0, 5, kafe, mining) for tile in (1, 2))) == "? ?"
+
+
+def test_one_lock_on_one_screen_does_not_say_that_the_match_locks_the_bombs():
+    """Com a opção de trancar desligada, um cadeado mal lido numa tela só, na única lista depois de um round perdido, não era
+    desmentido por nenhuma outra: o round 5 saía Kitchen, e a bomb era outra."""
+    match = _match("WWWWLW")
+    lists = {**{n: "" for n in range(1, 6)}, 6: "Kitchen"}
+    assert _bombs(match, _locks(match, lists, tiles=(1,))) == "? ? ? ? ? ?" and not match.rounds[4].notes
+    assert _bombs(match, _locks(match, lists)) == "? ? ? ? Kitchen ?"                # (em duas telas é cadeado mesmo)
+    # na live de tela única, o cadeado na lista de dois rounds confirma
+    match = _match("LWW")
+    for locked, want in (({2: "Bar"}, "? ? ?"), ({3: "Bar"}, "? ? ?"), ({2: "Bar", 3: "Bar"}, "Bar ? ?")):
+        assert _bombs(match, _locks(match, locked, tiles=(1,))) == want, locked
+
+
+def test_the_screen_that_changes_size_is_still_one_screen():
+    """Na grade ela ganha outro número: as duas, uma depois da outra, são o mesmo jogador, e não confirmam o cadeado."""
+    match = _match("LWW")
+    data, kafe = _locks(match, {}), L.molds()[0].index("Kafe")
+    for start, want in ((302.0, "? ? ?"), (301.0, "Bar ? ?")):
+        data["listas"]["corridas"] = [[1, 300.0, 301.0, 3, 626, kafe, 65, -1, 1], [2, start, 303.0, 3, 700, kafe, 65, -1, 1]]
+        assert _bombs(match, data) == want
 
 
 def test_the_locks_of_a_new_room_are_not_those_of_the_old_one():

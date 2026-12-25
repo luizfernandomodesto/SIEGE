@@ -28,7 +28,9 @@ O analista ensinou onde ela aparece (22/12):
   round). O aviso com o nome continua mandando; quando os dois não combinam, sai "?" com o motivo nas observações do round.
 - O cadeado dos rounds seguintes diz a bomb do round de ataque que ficou com "?" (o analista, 25/12, Kafe: ninguém achou a
   bomb no round 1, que perdemos, e no round 2 o Mining estava com o cadeado: "no round 1 certamente o bomb era mining"):
-  ``_from_locks``.
+  ``_from_locks``. "A regra do cadeado vale pra gente também na defesa, veja que ganhamos CCTV e ele ficou com cadeado"
+  (FearX 3/11 Club: nenhuma tela mostrou a bomb do round 11, e no 12 o CCTV estava trancado): lá é a do round que ganhamos,
+  na lista da defesa.
 - Round refeito no remake: vale a bomb do refeito, "nada dele conta" (o de antes).
 
 Leitura sem OCR. O texto tem uns 5 px de altura na tela da grade (626 px de largura) e o OCR quase
@@ -47,8 +49,8 @@ qual é:
 
 ``BombWatcher`` olha todas as telas na passada do kill feed (que já lê o round inteiro, 2 quadros por
 segundo) e grava em ``kills.bomba`` do leituras.json.gz as notas de todas as bombs, com as da segunda olhada
-(``look_closer``) em "perto" e as da lista do ataque em "listas"; ``decide`` dá a bomb de cada round a partir delas
-(``ev.bomb``; ``DOUBT`` = não achada), e a refação sem o vídeo chama a mesma função.
+(``look_closer``) em "perto" e as das listas do ataque e da defesa em "listas"; ``decide`` dá a bomb de cada round a partir
+delas (``ev.bomb``; ``DOUBT`` = não achada), e a refação sem o vídeo chama a mesma função.
 """
 
 from __future__ import annotations
@@ -163,17 +165,27 @@ NOTE = "bomb "                  # o começo das duas observações da bomb no ro
 UNSURE_NOTE = NOTE + "em dúvida"            # ... o aviso e a lista do ataque não combinam
 LOCK_NOTE = NOTE + "pelo cadeado"           # ... ela saiu do cadeado de um round seguinte (``_from_locks``)
 
-# --- O cadeado dos rounds seguintes (ataque) ------------------------------------------------------------
-# A bomb do round que perdemos no ataque fica com o cadeado na lista dos 2 rounds seguintes da mesma metade do mapa. Nas
-# fotos e nos vídeos de treino, os cadeados eram sempre as bombs dos rounds perdidos entre os 2 anteriores, todas e só elas;
-# na planilha do analista a bomb de um round de ataque perdido volta no seguinte em 0 de 122 vezes, 2 depois em 1 de 99 e 3
-# depois em 59 de 76. Aquele 1 é de verdade: a opção muda de uma partida para outra (5F 8/2 Chalet: Bar em 5 telas no round
-# 9, perdido, e de novo no 11). Por isso a lista só vale com o W/L lido de cada round que ela tranca: aí a conta só fecha se a
-# tranca é de 2 rounds, ou se com 1 ou 3 ela diria o mesmo
+# --- O cadeado dos rounds seguintes ---------------------------------------------------------------------
+# A bomb do round que a defesa ganhou (no ataque, o que perdemos; na defesa, o que ganhamos) fica com o cadeado na lista dos
+# 2 rounds seguintes da mesma metade do mapa. Nas fotos e nos vídeos de treino, os cadeados eram sempre as bombs desses
+# rounds entre os 2 anteriores, todas e só elas (na defesa, em 36 metades de mapa). Na planilha do analista, a bomb de um
+# round de ataque perdido volta no seguinte em 0 de 122 vezes, 2 depois em 1 de 99 e 3 depois em 59 de 76; a de um de defesa
+# ganho, em 0 de 581, 0 de 467 e 305 de 360 (a do perdido na defesa volta logo no seguinte em 10 de 376). Aquele 1 é de
+# verdade: a opção muda de uma partida para outra (5F 8/2 Chalet: Bar em 5 telas no round 9, perdido, e de novo no 11). Por
+# isso a lista só vale com o W/L lido de cada round que ela tranca: aí a conta só fecha se a tranca é de 2 rounds, ou se com
+# 1 ou 3 ela diria o mesmo
+ATK_LISTS, DEF_LISTS = "corridas", "defesa"             # onde ``BombWatcher.to_dict`` guarda as listas de cada lado
+# lado do round -> (as listas dele, o resultado que tranca a bomb, e as palavras da observação)
+SIDE_LISTS = {ATK: (ATK_LISTS, LOSS, "perdemos", "do ataque"), DEF: (DEF_LISTS, WIN, "ganhamos", "da defesa")}
 HALF = 6                        # os rounds de uma metade: o lado troca, e os cadeados do outro time começam do zero
 LOCK_ROUNDS = 2                 # por quantos rounds a bomb fica trancada
 LOCK_FRAMES = 2                 # quadros da lista do round para os cadeados dela dizerem a bomb de outro round...
 LOCK_SURE = 0.9                 # ... e a parte deles com o mesmo cadeado (nos 90 rounds com lista dos vídeos de treino, todos)
+# Com a opção de trancar desligada, nada desmentiria um cadeado mal lido na lista de um round só, quando nenhuma outra lista da
+# metade vem depois de um round que tranca. Por isso a metade só vale com o cadeado em tantas telas ao mesmo tempo, ou na lista
+# de tantos rounds. Nas passadas inteiras de treino ele estava em 3 telas juntas ou mais em 107 dos 109 rounds com cadeado, e
+# em 2 nos outros; com uma tela só, como na live de tela única, 2 das 295 bombs escondidas para medir deixam de voltar
+LOCK_SEEN = 2
 
 # --- A mensagem do feed e a segunda olhada (ataque) ------------------------------------------------------
 # "X has found the bombs" (``feedmsg``) conta quando está em tantas telas da grade, nascida em todas elas em até isso
@@ -319,14 +331,17 @@ class BombWatcher:
     ``runs``: as leituras seguidas da mesma tela com a mesma melhor bomb, [lugar, tela, 1ª hora, última hora,
     quadros, largura da tela, notas do quadro de maior nota (centésimos, na ordem de ``names``)]. ``lists``: as da lista
     das bombs do ataque (``bomblist.read``) seguidas e iguais na mesma tela, [tela, 1ª hora, última hora, quadros, largura
-    da tela, mapa, maior nota (centésimos), o par com o losango (-1: nenhum), os trancados (um bit por par)]."""
+    da tela, mapa, maior nota (centésimos), o par com o losango (-1: nenhum), os trancados (um bit por par)]. ``votes``: as
+    da lista da defesa (``bomblist.read_votes``), que não tem losango, do mesmo jeito."""
 
     def __init__(self, places: tuple[str, ...] = (BOTTOM, CENTER)):
         self.places = places
         self.runs: list[list] = []
         self.lists: list[list] = []
+        self.votes: list[list] = []
         self._huds: dict[int, float] = {}
         self._list_huds: dict[int, float] = {}
+        self._votes_huds: dict[int, tuple[float, float]] = {}
         self._open: dict[tuple[str, int], list] = {}       # (lugar, tela) -> a corrida de agora
         self.frames = 0
         self.reads = 0
@@ -351,7 +366,10 @@ class BombWatcher:
             if BOTTOM in self.places and not shown:
                 listed = bomblist.read(tile, self._list_huds, index)
                 if listed is not None:
-                    self._add_list(int(index), round(float(t), 2), tile.shape[1], listed)
+                    self._add_list(self.lists, int(index), round(float(t), 2), tile.shape[1], listed)
+                elif (voted := bomblist.read_votes(tile, self._votes_huds, index)) is not None:
+                    place, note, locked = voted
+                    self._add_list(self.votes, int(index), round(float(t), 2), tile.shape[1], (place, note, -1, locked))
         except Exception as exc:      # noqa: BLE001 (a bomb é só mais uma coluna: o kill feed segue)
             self.errors += 1
             self.error = f"{type(exc).__name__}: {exc}"
@@ -375,18 +393,18 @@ class BombWatcher:
         self._open[(place, index)] = run
         self.runs.append(run)
 
-    def _add_list(self, index: int, t: float, w: int, got: tuple[int, float, int, int]) -> None:
+    def _add_list(self, runs: list[list], index: int, t: float, w: int, got: tuple[int, float, int, int]) -> None:
         place, note, mark, locked = got
-        run = next((r for r in reversed(self.lists) if r[0] == index), None)
+        run = next((r for r in reversed(runs) if r[0] == index), None)
         if run is not None and t - run[2] <= GAP_S and (run[5], *run[7:]) == (place, mark, locked):
             run[2], run[3], run[6] = t, run[3] + 1, max(run[6], int(round(100 * note)))
             return
-        self.lists.append([index, t, t, 1, int(w), place, int(round(100 * note)), mark, locked])
+        runs.append([index, t, t, 1, int(w), place, int(round(100 * note)), mark, locked])
 
     def to_dict(self) -> dict:
         out = {"nomes": {place: molds()[place][0] for place in (BOTTOM, CENTER)}, "corridas": self.runs}
         if BOTTOM in self.places:
-            out["listas"] = {"mapas": bomblist.molds()[0], "corridas": self.lists}
+            out["listas"] = {"mapas": bomblist.molds()[0], "corridas": self.lists, DEF_LISTS: self.votes}
         return out
 
 
@@ -515,17 +533,24 @@ def _closer(seen: list[tuple], told: list[list[float]] = ()) -> str:
     return found.pop() if len(found) == 1 else ""
 
 
-def _count_list(data: dict, wanted: list[str], lo: float, hi: float) -> tuple[int, dict[str, int], dict[str, int]]:
-    """Ataque: a lista das 4 bombs na tela de escolha (``bomblist``), no round jogado de ``lo`` a ``hi``: (quadros dela, {bomb
-    com o losango: quadros}, {bomb com o cadeado: quadros}). Só vale a lista do mapa do round."""
+def _lists_of(data: dict, wanted: list[str], lo: float, hi: float, which: str):
+    """(corrida da lista, as bombs na ordem dela) de cada tela do round jogado de ``lo`` a ``hi`` com a lista do mapa dele."""
     lists = data.get("listas") or {}
+    for run in lists.get(which) or []:
+        names = bomblist.order_of(lists["mapas"][run[5]])
+        if lo <= run[1] < hi and set(names) == set(wanted):
+            yield run, names
+
+
+def _count_list(data: dict, wanted: list[str], lo: float, hi: float,
+                which: str = ATK_LISTS) -> tuple[int, dict[str, int], dict[str, int]]:
+    """A lista das 4 bombs na tela de escolha (``bomblist``), a do ataque ou a da defesa (``which``), no round jogado de
+    ``lo`` a ``hi``: (quadros dela, {bomb com o losango: quadros}, {bomb com o cadeado: quadros}). Só vale a lista do mapa
+    do round."""
     marked: dict[str, int] = {}
     locks: dict[str, int] = {}
     frames = 0
-    for _, start, _, n, _, place, _, mark, locked in lists.get("corridas") or []:
-        names = bomblist.order_of(lists["mapas"][place])
-        if not lo <= start < hi or set(names) != set(wanted):
-            continue
+    for (*_, n, _, _, _, mark, locked), names in _lists_of(data, wanted, lo, hi, which):
         frames += n
         if mark >= 0:
             marked[names[mark]] = marked.get(names[mark], 0) + n
@@ -541,13 +566,27 @@ def _in_list(data: dict, wanted: list[str], lo: float, hi: float) -> tuple[dict[
     return marked, {name for name, n in locks.items() if 2 * n > frames}
 
 
-def _sure_locks(data: dict, wanted: list[str], lo: float, hi: float) -> set[str] | None:
+def _sure_locks(data: dict, wanted: list[str], lo: float, hi: float, which: str = ATK_LISTS) -> set[str] | None:
     """As bombs trancadas na lista do round, quando ela pode dizer a bomb de outro: ``LOCK_FRAMES`` quadros ou mais, e todos
     (``LOCK_SURE``) com os mesmos cadeados. None sem a lista, ou com telas que discordam."""
-    frames, _, locks = _count_list(data, wanted, lo, hi)
+    frames, _, locks = _count_list(data, wanted, lo, hi, which)
     if frames < LOCK_FRAMES or any(1 - LOCK_SURE < n / frames < LOCK_SURE for n in locks.values()):
         return None
     return {name for name, n in locks.items() if n >= LOCK_SURE * frames}
+
+
+def _locks_on(data: dict, wanted: list[str], spans: list[tuple[float, float]], which: str) -> bool:
+    """A partida tranca mesmo as bombs? O cadeado apareceu em ``LOCK_SEEN`` telas na mesma hora, ou na lista de tantos rounds.
+    ``spans``: a janela de cada round com cadeado na lista."""
+    for lo, hi in spans:
+        shown: dict[int, tuple[float, float]] = {}              # tela -> de quando a quando ela mostrou um cadeado
+        for run, _ in _lists_of(data, wanted, lo, hi, which):
+            if run[8]:
+                start, end = shown.get(run[0], run[1:3])
+                shown[run[0]] = min(start, run[1]), max(end, run[2])
+        if shown and _together(list(shown.values())) >= LOCK_SEEN:
+            return True
+    return len(spans) >= LOCK_SEEN
 
 
 def _attack(notice: str, marked: dict[str, int], locked: set[str], wanted: list[str]) -> tuple[str, str]:
@@ -619,18 +658,20 @@ def _by_lock(ev) -> bool:
 
 
 def _from_locks(maps, data: dict) -> None:
-    """A bomb do round de ataque perdido que ficou com "?", pelos cadeados da lista dos 2 rounds seguintes. O que foi lido na
-    tela nunca muda, e a observação do round diz de qual lista a bomb veio.
+    """A bomb do round que ficou com "?", pelos cadeados da lista dos 2 rounds seguintes: no ataque, a do round que perdemos;
+    na defesa, a do que ganhamos (a tranca é da bomb que o time da defesa acabou de segurar, e cada lado tem a sua lista:
+    ``SIDE_LISTS``). O que foi lido na tela nunca muda, e a observação do round diz de qual lista a bomb veio.
 
-    A lista de um round tranca a bomb de cada round perdido entre os ``LOCK_ROUNDS`` anteriores da mesma metade, e nenhuma
-    outra; a do próprio round nunca está trancada. Em cada metade ficam as combinações de bombs (``_explained``) em que isso
-    vale em TODAS as listas lidas, e só é escrita a bomb que é a mesma em todas as combinações. Assim um round resolvido
-    ajuda o vizinho, e o que não cabe (um cadeado a mais ou a menos, uma bomb lida quando devia estar trancada) não deixa
-    combinação nenhuma: aquela metade fica como estava, como a que tem um round em dúvida (``UNSURE_NOTE``). Sem nenhum
-    cadeado na metade não há o que dizer: a opção de trancar pode estar desligada na partida. A lista que tranca um round de
-    resultado "?" ainda pode contradizer as outras, mas não diz bomb nenhuma (``LOCK_ROUNDS``). Na sala recriada os cadeados
-    são os dos rounds jogados nela: a lista só vale quando os rounds que ela tranca são da mesma sala (``_same_room``)."""
-    if not (data.get("listas") or {}).get("corridas"):
+    A lista de um round tranca a bomb de cada round que a defesa ganhou entre os ``LOCK_ROUNDS`` anteriores da mesma metade, e
+    nenhuma outra; a do próprio round nunca está trancada. Em cada metade ficam as combinações de bombs (``_explained``) em
+    que isso vale em TODAS as listas lidas, e só é escrita a bomb que é a mesma em todas as combinações. Assim um round
+    resolvido ajuda o vizinho, e o que não cabe (um cadeado a mais ou a menos, uma bomb lida quando devia estar trancada) não
+    deixa combinação nenhuma: aquela metade fica como estava, como a que tem um round em dúvida (``UNSURE_NOTE``). Sem nenhum
+    cadeado na metade, ou com ele numa tela só de um round só (``_locks_on``), não há o que dizer: a opção de trancar pode estar
+    desligada na partida. A lista que tranca um round de resultado "?" ainda pode contradizer as outras, mas não diz bomb
+    nenhuma (``LOCK_ROUNDS``). Na sala recriada os cadeados são os dos rounds jogados nela: a lista só vale quando os rounds
+    que ela tranca são da mesma sala (``_same_room``)."""
+    if not any((data.get("listas") or {}).get(which) for which, *_ in SIDE_LISTS.values()):
         return
     spans = {id(ev): (lo, hi) for ev, _, lo, hi in _spans(maps)}
     for match in maps:
@@ -639,43 +680,49 @@ def _from_locks(maps, data: dict) -> None:
             continue
         for first in (1, HALF + 1):
             half = {ev.round_no: ev for ev in match.rounds if ev.round_no in range(first, first + HALF)}
-            if {ev.side for ev in half.values()} - {None} != {ATK}:         # (a lista já é do ataque: basta um placar)
+            sides = {ev.side for ev in half.values()} - {None}
+            if len(sides) != 1:                 # (a lista já é de um lado só: basta um placar)
                 continue
+            which, locker, won, whose = SIDE_LISTS[sides.pop()]
             if any(note.startswith(UNSURE_NOTE) for ev in half.values() for note in ev.notes):
                 continue                # (a tela disse duas coisas num round: uma das leituras daqui está errada)
             rooms = {n for n in half if _same_room(match, max(first, n - LOCK_ROUNDS), n)}
-            lists = {n: _sure_locks(data, wanted, *spans[id(half[n])]) for n in rooms if id(half[n]) in spans}
+            lists = {n: _sure_locks(data, wanted, *spans[id(half[n])], which) for n in rooms if id(half[n]) in spans}
             lists = {n: locks for n, locks in lists.items() if locks is not None}
             known = {n: locks for n, locks in lists.items()
                      if all(k in half and half[k].result in (WIN, LOSS) for k in range(max(first, n - LOCK_ROUNDS), n))}
-            if not any(known.values()) or not _explained(first, half, lists, rooms, wanted):
+            locked = [spans[id(half[n])] for n, locks in lists.items() if locks]
+            if (not any(known.values()) or not _locks_on(data, wanted, locked, which)
+                    or not _explained(first, half, lists, rooms, wanted, locker)):
                 continue
-            ways = _explained(first, half, known, rooms, wanted)
+            ways = _explained(first, half, known, rooms, wanted, locker)
             for n, ev in half.items():
                 names = {way[n - first][0] for way in ways}
-                if len(names) != 1 or ev.bomb != DOUBT or ev.result != LOSS:
+                if len(names) != 1 or ev.bomb != DOUBT or ev.result != locker:
                     continue
                 where = [m for m in range(n + 1, n + 1 + LOCK_ROUNDS) if names <= known.get(m, set())]
                 if where:
                     (ev.bomb,) = names
-                    ev.notes.append(f"{LOCK_NOTE}: não apareceu neste round, que perdemos, e está trancada na lista do ataque "
+                    ev.notes.append(f"{LOCK_NOTE}: não apareceu neste round, que {won}, e está trancada na lista {whose} "
                                     f"do round {where[0]}")
 
 
-def _explained(first: int, half: dict, lists: dict[int, set[str]], rooms: set[int], wanted: list[str]) -> list[tuple]:
-    """As combinações ((bomb, perdido?) de cada round da metade, desde ``first``) que explicam as listas. O round sem bomb
-    lida pode ter qualquer uma do mapa; o de resultado "?", ou que falta, pode ter sido perdido ou não. ``rooms``: os rounds
-    com os ``LOCK_ROUNDS`` anteriores na mesma sala (nos outros não se sabe o que estava trancado)."""
+def _explained(first: int, half: dict, lists: dict[int, set[str]], rooms: set[int], wanted: list[str],
+               locker: str) -> list[tuple]:
+    """As combinações ((bomb, trancada?) de cada round da metade, desde ``first``) que explicam as listas. O round sem bomb
+    lida pode ter qualquer uma do mapa; ``locker``: o resultado que tranca a bomb do round, e o "?", ou o round que falta, pode
+    ter trancado ou não. ``rooms``: os rounds com os ``LOCK_ROUNDS`` anteriores na mesma sala (nos outros não se sabe o que
+    estava trancado)."""
     ways: list[tuple] = [()]
     for n in range(first, max(half) + 1):
         ev = half.get(n)
         bombs = wanted if ev is None or ev.bomb in ("", DOUBT) else [ev.bomb]
-        results = {LOSS: (True,), WIN: (False,)}.get(ev.result if ev else "", (True, False))
+        locks = (ev.result == locker,) if ev is not None and ev.result in (WIN, LOSS) else (True, False)
         longer = []
         for way in ways:
-            locked = [bomb for bomb, lost in way[-LOCK_ROUNDS:] if lost] if n in rooms else []
+            locked = [bomb for bomb, lock in way[-LOCK_ROUNDS:] if lock] if n in rooms else []
             if n not in lists or sorted(locked) == sorted(lists[n]):
-                longer += [(*way, (bomb, lost)) for bomb in bombs if bomb not in locked for lost in results]
+                longer += [(*way, (bomb, lock)) for bomb in bombs if bomb not in locked for lock in locks]
         ways = longer
     return ways
 
@@ -774,7 +821,7 @@ def summary(maps, watcher: BombWatcher | None = None) -> str:
     text += f', {doubts} com "?"' if doubts else ""
     if watcher is not None:
         text += f" ({watcher.reads} telas com a bomb, {sum(r[3] for r in watcher.lists)} com a lista do ataque, "
-        text += f"{watcher.seconds:.0f} s"
+        text += f"{sum(r[3] for r in watcher.votes)} com a da defesa, {watcher.seconds:.0f} s"
         text += f"; {watcher.errors} erros: {watcher.error})" if watcher.errors else ")"
     return text
 

@@ -11,8 +11,13 @@ Para cada round, na ordem:
 2. A fase de ban: no round 1 (e no primeiro round de um jogo recriado) o jogo não mostra essa tela,
    mas mostra os bans. A primeira revelação vem uns 25 a 30 s depois de o round começar.
 3. O fim do round anterior: a tela "ROUND N" vem 8 a 14 s depois do banner dele.
-4. Sem nada disso: o fim do round menos o que um round dura no máximo, nunca antes do fim do mapa
+4. Sem nada disso, a última vez que as telas mostraram o lobby com os dois times antes do round 1 (``lobby_nomes``, nas leituras
+   desde a 0.17.56).
+5. Sem ela também: o fim do round menos o que um round dura no máximo, nunca antes do fim do mapa
    anterior nem do lobby do jogo novo.
+
+A partida que foi abandonada e refeita não conta: do que veio antes do último lobby, ou da ação que começou e não chegou ao
+banner (o relógio do round, desde a 0.17.53: ``_abandoned``), nada vale: nem a tela "ROUND N", nem os bans, nem o começo do vídeo.
 
 Medido nas lives de treino (os números de cada constante estão do lado dela).
 """
@@ -24,6 +29,8 @@ import csv
 import math
 import re
 from pathlib import Path
+
+from .relogio import ACTION_S, END, LAG_MAX_S, PREP_MAX_S, T0, T1, TILE, TOP
 
 # A mesma tela é lida em várias telas da grade e em quadros seguidos: leituras a menos disso são a
 # mesma. (Um jogo recriado mostra a tela de novo, mas nunca antes de 90 s.)
@@ -56,6 +63,27 @@ RUNNING_AT_START_S = 600.0
 AFTER_BANNER_START_S = 10.0
 # O mesmo round no rounds.csv e nas leituras refeitas: banners a no máximo isso um do outro
 SAME_BANNER_S = 15.0
+
+# A última vez que as telas mostraram o lobby com os dois times -> começo do round 1: em 21 rounds 1 de treino, de 12 s antes a
+# 3 s depois dele em 19, e 21 e 92 s antes nos outros 2 (as telas saíram do vídeo com o lobby ainda aberto)
+LOBBY_S = 4.0
+
+# --- O relógio do round, medido em 949 rounds de 27 lives de treino -------------------------------------------------------
+# O ban e a escolha de operador contam 10, 15 ou 20 s; o relógio visto só de 6 s para baixo é o da volta de uma pausa
+PICK_TOP_S = (7.0, 20.0)
+# Do começo da ação ao banner, no máximo 214 s (os 3:00 e mais 0:45 do desativador)
+ACTION_MAX_S = 240.0
+# O relógio que voltou para cima pelo menos isto é o de outra partida; o que continuou de onde estava foi só uma pausa
+CLOCK_BACK_S = 10.0
+
+
+def set_seen(maps, data: dict) -> None:
+    """Põe em cada mapa o que só o link usa das leituras (``readings``): os trechos do relógio do round e quando cada tela
+    mostrou o lobby com os dois times."""
+    rooms = (data.get("lobby_nomes") or {}).get("mapas") or []
+    seen = sorted({(s["t"], s["tela"]) for room in rooms for s in room.get("telas") or []})
+    for match in maps:
+        match.clocks, match.rooms = (data.get("kills") or {}).get("relogio") or [], seen
 
 
 def _real(rounds) -> list:
@@ -103,6 +131,50 @@ def _ban_phase(match, n: int, lo: float, hi: float, new_game: bool) -> float | N
     if (new_game or n == 7) and max(first.values()) - start < SECOND_REVEAL_S / 2:
         before += SECOND_REVEAL_S
     return start - before
+
+
+def _abandoned(match, lo: float, hi: float) -> float | None:
+    """A última leitura do relógio da partida abandonada entre ``lo`` e o banner ``hi``, pelos trechos do relógio (na ação, ele
+    chega a 0:00 ``ACTION_S`` depois de ela começar); None se nenhuma foi abandonada, ou se não dá para saber.
+
+    A partida foi refeita, mesmo sem o lobby no vídeo, se a ação começou de novo, com o relógio lá em cima (C9 2/12 Labs: uma
+    ação em 0:37, outra em 4:11 e o banner do round 1 em 6:21), ou se depois da dronagem veio a escolha outra vez. O relógio
+    que só parou (uma pausa) continua de onde estava. Em 949 rounds de 27 lives de treino, só saem assim os refeitos de
+    verdade e o par de rounds sem o banner no meio (``_start``)."""
+    need = min(2, len({s[TILE] for s in match.clocks}))      # (na grade, uma tela sozinha pode ser um vídeo de outra partida)
+    found: list[list] = []                                   # [começo da ação, 1ª leitura, última leitura, telas]
+    for start, t0, t1, tile in sorted((s[END] - ACTION_S, s[T0], s[T1], s[TILE]) for s in match.clocks if s[TOP] > PREP_MAX_S):
+        if not lo < start < hi:
+            continue
+        if found and start - found[-1][0] <= LAG_MAX_S:
+            found[-1][1:] = min(found[-1][1], t0), max(found[-1][2], t1), found[-1][3] | {tile}
+        else:
+            found.append([start, t0, t1, {tile}])
+    found = [x for x in found if len(x[3]) >= need]
+    if not found or hi - found[-1][0] > ACTION_MAX_S:        # (acabou muito antes do banner: a que valeu não foi lida)
+        return None
+    action, over = found[0][0], None
+    for old, new in zip(found, found[1:]):
+        if old[2] > new[1]:                                  # as duas ao mesmo tempo: uma é de outra partida, e não se sabe qual
+            return None
+        if (old[2] - old[0]) - (new[1] - new[0]) >= CLOCK_BACK_S:
+            action, over = new[0], old[2]
+    lo = lo if over is None else over
+    before = [s for s in match.clocks if lo < s[T0] and s[END] < action - LAG_MAX_S]
+    drone = [s for s in before if PICK_TOP_S[1] < s[TOP] <= PREP_MAX_S]
+    if len({s[TILE] for s in drone}) >= need:
+        end = max(s[T1] for s in drone)
+        if any(s[T0] > end and PICK_TOP_S[0] <= s[TOP] <= PICK_TOP_S[1] for s in before):
+            over = end
+    return over
+
+
+def _last_lobby(match, lo: float, hi: float) -> list[float]:
+    """[a última vez que o lobby com os dois times foi visto entre ``lo`` e ``hi``, com a folga], ou []. Na grade, em duas telas
+    pelo menos: numa só pode ser alguém que ficou nele, ou que caiu e voltou, com o round andando nas outras."""
+    last = {tile: t for t, tile in match.rooms if lo < t < hi}
+    need = min(2, max(len({s[TILE] for s in match.clocks}), len({tile for _, tile in match.rooms})))
+    return [sorted(last.values())[-need] - LOBBY_S] if last and len(last) >= need else []
 
 
 def _next_seen(match, n: int, after: float) -> tuple[float | None, int]:
@@ -162,20 +234,25 @@ def _start(match, n: int, ev, end: float, previous: str | None) -> float:
         return end + AFTER_BANNER_S if previous else end
     first = previous is None
     lobbies = [t for t in match.lobbies if end < t < hi] if first or match.remake and not ev.placeholder else []
-    new_game = first or bool(lobbies)
-    lo = max(lobbies, default=end)
+    if first:
+        lobbies += _last_lobby(match, end, hi)
+    # (com um round sem banner no meio, não dá para saber de qual deles é cada ação)
+    over = _abandoned(match, end, hi) if count == 1 else None
+    again = bool(lobbies) or over is not None and previous != "sem banner"      # a partida foi refeita antes deste round
+    new_game = first or again
+    lo = max([end, *lobbies, *([over] if over is not None else [])])
 
     bans = _ban_phase(match, n, lo, hi, new_game) if count == 1 or first else None
-    screen = _screen(match, n, lo, hi, bool(lobbies) and not first)
+    screen = _screen(match, n, lo, hi, again and not first)
     if screen is not None:
         # (no jogo recriado, a tela pode ser de quem ainda estava no jogo velho: aí os bans vêm depois)
-        return max(screen - BEFORE_SCREEN_S, bans if bans is not None and lobbies else 0.0)
-    after_previous = min(end + AFTER_BANNER_S, hi) if previous == "banner" and not lobbies else None
+        return max(screen - BEFORE_SCREEN_S, bans if bans is not None and again else 0.0)
+    after_previous = min(end + AFTER_BANNER_S, hi) if previous == "banner" and not again else None
     if bans is not None or after_previous is not None:
         return max(t for t in (bans, after_previous, end) if t is not None)
-    if previous == "antes da gravação":
+    if previous == "antes da gravação" and over is None:
         return 0.0              # o vídeo começou com este round andando (sem a tela dele)
-    if first and not lobbies and end <= 0 and hi <= RUNNING_AT_START_S:
+    if first and not lobbies and over is None and end <= 0 and hi <= RUNNING_AT_START_S:
         return 0.0
     guess = hi - LONGEST_ROUND_S * count - (LONGEST_FIRST_S - LONGEST_ROUND_S if new_game else 0.0)
     # o placar ainda 0 a 0 (TAB) só aparece com o round 1 já começado
@@ -275,8 +352,10 @@ def _readings_starts(folder: Path) -> tuple[dict[tuple[str, int, int], tuple[flo
     if not path.exists():
         return {}, set()
     try:
-        # sem os kills: não mudam os rounds e são a parte demorada
-        maps = readings.replay({**readings.load(path), "kills": None})
+        # sem os kills: não mudam os rounds e são a parte demorada. Do que se leu com eles, só o relógio do round
+        data = readings.load(path)
+        maps = readings.replay({**data, "kills": None})
+        set_seen(maps, data)
     except Exception:  # noqa: BLE001 - leituras de outra versão ou estragadas: fica o rounds.csv
         return {}, set()
     not_there = {(_map_key(match.name, match.number), match.number, n) for match in maps

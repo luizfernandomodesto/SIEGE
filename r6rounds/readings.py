@@ -407,4 +407,8 @@ def replay(data: dict) -> list[MatchMap]:
         from .momentos import decide as decide_moments
 
         decide_moments(maps, kills)
+    # ... e também o link do começo do round (inicio_round)
+    from .inicio_round import set_seen
+
+    set_seen(maps, data)
     return maps

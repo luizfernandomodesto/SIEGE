@@ -234,6 +234,12 @@ class Icons:
     desse tamanho e só vale nele: fora dele puxava ícones de outros operadores (o de
     BB lia o GRIM do Falcons como BB; o de GLA, o MON da LOS como GLA).
 
+    Emblema que o jogo trocou: o antigo fica, para os vídeos de antes, e o novo entra ao lado dele, como mais um
+    molde do operador, só no tamanho de bloco das lives em que ele existe. O do Doc mudou nas lives de dezembro
+    (``def_DOC.png`` é o antigo e ``hud_def_DOC_novembro.png`` o oficial novo): só com o antigo, o Doc banido sem
+    a tela de revelação sairia ELA, LES, ECH... Ele só ganha a vaga quando é o que bate melhor (``settle``). No bloco
+    "junho", em que nenhuma live com o ícone novo apareceu, o Doc novo só sai pela tela de revelação.
+
     Os moldes reais (``real_atk_MON_1.png``, ``_2``...; ``sem``: o "sem ban") são médias das vagas de
     cada operador nos recortes gravados (bans_icones.npz) das lives de treino: em cada tamanho do
     bloco, até 3 por operador, juntando as lives em que ele sai parecido. Nos ~8 px do HUD o emblema
@@ -287,12 +293,32 @@ class Icons:
     @cached_property
     def without_real(self) -> dict[str, tuple[dict[str, list[int]], set[str]]]:
         """Lado -> (sigla -> os moldes dela sem os reais, siglas sem nenhum molde real); num banco sem
-        moldes reais, nenhuma."""
+        moldes reais, nenhuma. O emblema novo (``new_badges``) não entra."""
         out = {}
         for side, group in self.groups.items():
-            drawn = {name: kept for name, idx in group.items() if (kept := [i for i in idx if not self.real[i]])}
             lacking = {name for name, idx in group.items() if not any(self.real[i] for i in idx)}
-            out[side] = drawn, lacking if len(lacking) < len(group) else set()
+            lacking = lacking if len(lacking) < len(group) else set()
+            drawn = {name: kept for name, idx in group.items() if (kept := [
+                i for i in idx if not self.real[i] and not (name in lacking and self.layouts[i])])}
+            out[side] = drawn, lacking
+        return out
+
+    @cached_property
+    def new_badges(self) -> dict[str, list[int]]:
+        """Lado -> moldes do emblema novo (o do Doc), se tem um: o molde de um tamanho de bloco só, de operador sem
+        molde real."""
+        return {side: new for side, group in self.groups.items()
+                if (new := [i for name in self.without_real[side][1] for i in group[name] if self.layouts[i]])}
+
+    def settle(self, scores: np.ndarray) -> np.ndarray:
+        """As notas (os moldes na última dimensão) com o emblema novo só nas vagas em que ele é a maior nota de todas,
+        com os moldes reais e os do outro lado na conta; nas outras ele fica com -1, e tudo sai como sem ele."""
+        new = [i for idx in self.new_badges.values() for i in idx]
+        if not new:
+            return scores
+        rest = np.delete(scores, new, axis=-1).max(axis=-1, keepdims=True)
+        out = scores.copy()
+        out[..., new] = np.where(scores[..., new] > rest, scores[..., new], -1.0)
         return out
 
     def __len__(self) -> int:
@@ -304,11 +330,16 @@ class Icons:
 
     def ranked(self, scores: np.ndarray, side: str, top: int = TOP) -> list[tuple[str, float]]:
         """As ``top`` melhores siglas do lado (cada sigla com o melhor dos seus moldes). A que ganharia
-        sem os moldes reais e não tem um só perde para outra que passe dela por mais de ``NO_REAL_BONUS``."""
+        sem os moldes reais e não tem um só perde para outra que passe dela por mais de ``NO_REAL_BONUS``.
+
+        O emblema novo do Doc não leva essa vantagem: com ela, tirava votos de vagas de MAE, GOY, ELA e ECH em lives
+        de treino. Ele ganha quando a nota dele é a maior de todas (97% das vagas com o Doc novo posto nos recortes
+        gravados); fora disso, tudo sai como sem ele (``settle``)."""
+        scores = self.settle(scores)
         best = [(name, float(scores[idx].max())) for name, idx in self.groups[side].items()]
         best.sort(key=lambda x: (-x[1], x[0]))
         drawn, lacking = self.without_real[side]
-        if lacking:
+        if lacking and not any(scores[i] > -1.0 for i in self.new_badges.get(side, ())):
             first = min(drawn, key=lambda name: (-float(scores[drawn[name]].max()), name))
             if first in lacking:
                 best.sort(key=lambda x: (-x[1] - (NO_REAL_BONUS if x[0] == first else 0.0), x[0]))
@@ -572,12 +603,14 @@ def read_tile(t: float, tile_id: int, gray: np.ndarray, hud: Hud, bank: Icons | 
     HUD em que a tela foi lida (``tile_gray``); na reduzida, no tamanho que valeu, cada vaga
     também é comparada com o ícone mais alto (``ICON_TALLER``). A nota do bloco (é a escolha de
     operador? em que tamanho?) é a dos moldes sem os reais: com mais moldes qualquer borrão
-    acha um parecido, e ``QUALITY_MIN`` foi medida sem eles."""
+    acha um parecido, e ``QUALITY_MIN`` foi medida sem eles. O emblema novo do Doc só conta nela nas
+    vagas que ele ganha (``Icons.settle``): contando em todas, a nota de telas dos vídeos de antes dele
+    subia, e as que são recusadas por pouco passavam a ser lidas."""
     bank = bank or icons()
     best_q, best_layout, best_cells = -1.0, None, None
     for layout in LAYOUTS:
         cells = read_cells(gray, hud, bank, layout=layout)
-        obs = BanObs.from_cells(t, tile_id, np.where(bank.real, -1.0, cells), bank)
+        obs = BanObs.from_cells(t, tile_id, np.where(bank.real, -1.0, bank.settle(cells)), bank)
         q = max(obs.quality(True), obs.quality(False))
         if q > best_q:
             best_q, best_layout, best_cells = q, layout, cells

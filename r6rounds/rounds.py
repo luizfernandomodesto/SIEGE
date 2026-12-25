@@ -493,6 +493,11 @@ class MatchMap:
     # também diz aos bans que a sala foi recriada ali (``bans._new_games``).
     lobbies: list = field(default_factory=list)
     reveals: list = field(default_factory=list)
+    # Também do vídeo inteiro e só para o link (``inicio_round.set_seen``): os trechos do relógio do round em cada tela
+    # (``relogio``; [] nas leituras de antes da 0.17.53) e (segundo, tela) de cada leitura do lobby com os dois times
+    # (``lobbynomes``; [] nas de antes da 0.17.56).
+    clocks: list = field(default_factory=list, repr=False)
+    rooms: list = field(default_factory=list, repr=False)
     # Operadores banidos (bans.MapBans), lidos depois da montagem dos rounds; None se não foram procurados.
     bans: object = None
     # Escolhas de operador examinadas atrás dos bans: uma linha por escolha (bans/leitura.txt)

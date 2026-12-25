@@ -19,6 +19,8 @@ só diz QUEM está em cada lugar (os nicks); QUAL personagem sai só destes íco
    O último ícone é o do dono da tela, e o jogo o destaca com um fundo claro (bem mais claro desde dezembro de 2025): o desenho
    branco e fino do Nomad (NOM) sumia nele, e a tela do próprio jogador dava outro personagem. Ele tem também os moldes com esse
    fundo. No ícone com a marca do defuser vale só a parte que ela não tampa (``marked``).
+   O Doc (DOC) tem os dois desenhos, o antigo e o que o jogo passou a usar nas lives de dezembro: só com o antigo, o novo saía
+   Caveira (CAV), Ela (ELA) ou, no lugar do dono da tela, Fenrir (FEN).
    ``ActionWatcher`` lê os primeiros ``READS`` quadros de cada tela em que a barra aparece, no começo da ação ou mais tarde (a
    tela tampada pelo TAB, que caiu e voltou...), e guarda a média da metade de maior nota.
 3. Quem está em cada lugar: os ícones não têm nome. A ordem deles é a mesma dos cards da escolha naquela tela (o dono é o

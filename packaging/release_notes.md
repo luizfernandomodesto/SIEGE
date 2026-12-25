@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **O cadeado agora vale na defesa também (ensinado por você).** A bomb de um round de defesa que ganhamos fica trancada nos 2 rounds seguintes, na lista dos votos. O FearX 3/11 Club round 11, que saía "?", agora sai CCTV. Só é escrita quando sobra uma única possível; senão, continua "?".
+- **O link do round 1 abre no lugar certo quando a partida é refeita.** No C9 2/12, o Labs abria na partida que foi abandonada; agora abre poucos segundos antes do round de verdade. O mesmo na Villa do DZ 14/12, que abria 2 minutos antes.
+- **Ícone novo do Doc (dezembro).** O programa conhece os dois, o antigo e o novo. Os bans já saíam certos; nos personagens de cada round, o Doc novo podia sair "?" ou com o nome de outro operador.
+- **Mais cuidado com o cadeado no ataque:** ele tem que aparecer em 2 telas ao mesmo tempo, ou na lista de 2 rounds, antes de o programa escrever a bomb.
+- **Live já rodada não muda sozinha:** para sair com estes acertos, ela precisa ser rodada de novo.
+- **Não precisa colar o código no Google de novo** por causa desta versão.
+- **Nada piorou:** refiz 166 leituras de lives antigas e as 14 lives mais novas, e comparei round a round com a 0.17.58. Nenhum resultado, placar, ban, kill, primeiro duelo, objetivo ou personagem mudou. Nas 14 novas mudaram só 4 links de round 1, e os 4 agora abrem mais perto do começo do round.
+
+### Versão 0.17.58
+
 - **Jogador que troca de lugar na grade no meio da live não atrapalha mais as kills.** O programa media a posição do kill feed só no começo. No Packer 17/12, três jogadores trocaram de lugar entre o 2º e o 3º mapa, e o Lair round 11 saiu GMZ 2 e Hotancold 1 (o certo é 1 e 2). Agora a tela que some e volta é medida de novo.
 - **Primeira kill do round que se perdia:** três linhas entrando quase juntas no feed (JJ 11/12 Labs round 3, a do Hotancold) e a linha pequena, fraca em cada uma das 5 telas (FearX 3/11 Chalet round 5, a do Kason). As duas agora contam, e o 1º duelo sai certo.
 - **Desativação com o nome errado:** no DZ 1/12 Kafe round 1, o ícone do GMZ apagou sem ele ter morrido, e o nome saiu Spiritz. Agora o programa confere em qual tela está o aparelho e usa o nome do replay; se as provas não combinam, sai "?".

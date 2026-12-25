@@ -10,7 +10,7 @@ import pytest
 
 from r6rounds import inicio_round, readings
 from r6rounds.inicio_round import (
-    AFTER_BANNER_S, AFTER_BANNER_START_S, BEFORE_SCREEN_S, LONGEST_FIRST_S, LONGEST_ROUND_S, REVEAL_NEW_GAME_S,
+    AFTER_BANNER_S, AFTER_BANNER_START_S, BEFORE_SCREEN_S, LOBBY_S, LONGEST_FIRST_S, LONGEST_ROUND_S, REVEAL_NEW_GAME_S,
     REVEAL_S, SECOND_REVEAL_S, folder_links, map_links, round_starts,
 )
 from r6rounds.report import (
@@ -245,6 +245,172 @@ def test_no_link_without_youtube_or_before_the_recording():
 
 
 # --------------------------------------------------------------------------
+# O lobby de antes do round 1 e a partida abandonada
+# --------------------------------------------------------------------------
+
+def _clock(end, top, read, tiles=(0, 1, 2)):
+    """Os trechos (``relogio``) do relógio que chega a 0:00 em ``end``, lido de ``read[0]`` a ``read[1]`` em ``tiles``."""
+    return [[tile, read[0], read[1], 9, end, float(top)] for tile in tiles]
+
+
+def _action(start, until):
+    """O relógio da ação que começou em ``start``, lido até ``until``."""
+    return _clock(start + 180.0, 179, (start + 1.0, until))
+
+
+def _labs(clocks=True, rooms=True):
+    """C9 2/12 Labs: a partida foi abandonada na ação e refeita, e o lobby do meio só a leitura dos nomes viu."""
+    match = _match([381.5, 558.0], screens=[(2, 393.0)], zeros=[23.0, 42.0, 208.0, 210.5, 250.5])
+    if clocks:
+        match.clocks = (_clock(36.75, 34, (2.0, 36.5)) + _action(36.75, 92.5) + _clock(202.25, 8, (193.5, 202.0))
+                        + _clock(251.25, 43, (207.5, 251.0)) + _action(251.25, 381.5) + _clock(410.25, 10, (400.0, 407.5)))
+    if rooms:
+        match.rooms = [(159.5, 4), (169.5, 1), (169.5, 2), (169.5, 3), (173.5, 0), (173.5, 1), (173.5, 2), (173.5, 3)]
+    return match
+
+
+def test_round_1_played_again_starts_after_the_abandoned_one():
+    """O analista: "o round não começa no trecho que voce me mandou, teve remake, ele começa em t=179"."""
+    assert round_starts(_labs(clocks=False, rooms=False), 0.0)[1] == 0.0
+    starts = round_starts(_labs(), 0.0)
+    assert starts == {1: 173.5 - LOBBY_S, 2: 393.0 - BEFORE_SCREEN_S} and 179 - 10 < starts[1] <= 179
+    # só o lobby já basta; só com o relógio, ao menos não cai na partida abandonada (a última leitura dela é em 1:32)
+    assert round_starts(_labs(clocks=False), 0.0) == starts
+    assert round_starts(_labs(rooms=False), 0.0)[1] == 92.5
+
+
+def test_round_1_starts_when_the_lobby_was_last_seen():
+    """DZ 14/12 Villa: a partida refeita, sem fase de ban. O analista: o certo é 4049 (saía 3913). A busca do lobby da varredura só
+    diz a primeira vez que ele apareceu."""
+    match = _match([4273.0], lobbies=[3254.0, 3758.5])
+    assert round_starts(match, 3174.0)[1] == 4273.0 - LONGEST_FIRST_S
+    match.clocks = _action(3049.0, 3173.0) + _clock(4063.75, 9, (4054.5, 4062.0), tiles=(2, 3, 4)) + _action(4112.75, 4271.0)
+    match.rooms = [(2990.0, 0), (2990.0, 1), (4019.0, 2), (4033.0, 2), (4037.0, 0), (4037.0, 1), (4037.0, 4)]
+    assert round_starts(match, 3174.0)[1] == 4037.0 - LOBBY_S and 4049 - 20 < 4037.0 - LOBBY_S <= 4049
+
+
+def test_screens_out_of_the_video_when_round_1_started():
+    """DZ 1/12 Kafe: a grade sai do vídeo com o lobby ainda aberto e só volta no fim da escolha de operador, depois de uma pausa: o
+    round 1 (com ban) começou em algum ponto do meio. O link é o do lobby, e nunca uma conta para trás a partir da ação."""
+    match = _match([7356.5], lobbies=[6558.5], zeros=[7233.0])
+    match.clocks = (_action(6300.0, 6495.0) + _clock(7225.75, 3, (7222.5, 7225.5), tiles=(1, 3))
+                    + _clock(7274.75, 44, (7230.5, 7269.5)) + _action(7274.75, 7311.0))
+    assert round_starts(match, 6496.5)[1] == 7356.5 - LONGEST_FIRST_S       # (sem o lobby, como sempre foi)
+    match.rooms = [(7030.5, 3), (7040.5, 0), (7040.5, 3), (7048.5, 0), (7048.5, 3)]
+    assert round_starts(match, 6496.5)[1] == 7048.5 - LOBBY_S
+    # o lobby visto muito antes (FearX 11/3 Chalet: as telas saíram logo depois do mapa anterior): vale a estimativa de sempre
+    match.rooms = [(6900.0, 0), (6900.0, 1)]
+    assert round_starts(match, 6496.5)[1] == 7356.5 - LONGEST_FIRST_S
+
+
+@pytest.mark.parametrize("back", range(5, 160, 5))
+def test_screens_that_come_back_late_never_push_the_link_after_the_start(back):
+    """Um round 1 com ban que começou em 3000 (relógios dos bans até 3027 e 3049, da escolha de 3054 a 3069, ação em 3118), com as
+    telas de volta ao vídeo ``back`` s depois. Com 9 s de escolha na tela, parecia um round sem ban, que começa 26 s antes do
+    fim dela."""
+    match = _match([3290.0])
+    spans = _clock(3027.5, 19, (3009.0, 3027.0)) + _clock(3049.5, 19, (3031.0, 3049.0)) + _clock(3069.0, 14, (3055.0, 3068.5))
+    spans += _clock(3118.0, 44, (3074.0, 3117.5)) + _action(3118.0, 3289.0)
+    match.clocks = _action(2500.0, 2650.0)                                  # (as telas estavam no vídeo no mapa de antes)
+    for tile, t0, t1, n, end, top in spans:
+        if t1 - 3000 >= back + 3:
+            t0 = max(t0, 3000.0 + back)
+            match.clocks.append([tile, t0, t1, n, end, min(top, float(int(end - t0)))])
+    assert round_starts(match, 2700.0)[1] <= 3000.0
+    match.rooms = [(2990.0, 1), (2996.0, 0), (2996.0, 1)]
+    assert 2996.0 - LOBBY_S <= round_starts(match, 2700.0)[1] <= 3000.0
+
+
+def test_one_screen_alone_in_the_lobby_does_not_count_in_the_grid():
+    """Quem caiu e voltou vê o lobby com o round andando nas outras telas. Na live de uma tela só, a única que há já basta."""
+    match = _match([500.0], reveals=[(130.0, "MIR", "ACE"), (152.0, "KAI", "THE")])
+    match.rooms = [(90.0, 0), (95.0, 1), (96.0, 2), (240.0, 1)]
+    assert round_starts(match, 0.0)[1] == 100.0
+    match.reveals = []
+    assert round_starts(match, 0.0)[1] == 500.0 - LONGEST_FIRST_S
+    match.rounds[0].t_start = 420.0
+    assert round_starts(match, 0.0)[1] == 96.0 - LOBBY_S
+    match.rooms = [(240.0, 1)]
+    assert round_starts(match, 0.0)[1] == 240.0 - LOBBY_S
+    match.clocks = _clock(470.0, 179, (291.0, 419.0), tiles=(7,))           # (a mesma tela com outro número)
+    assert round_starts(match, 0.0)[1] == 240.0 - LOBBY_S
+    match.clocks = _action(290.0, 419.0)                                    # (a grade, com o lobby lido numa tela só)
+    assert round_starts(match, 0.0)[1] == 0.0
+
+
+def test_the_bans_of_the_abandoned_game_do_not_count():
+    """As revelações lidas são as da partida que acabou abandonada na ação: vale o que veio depois dela."""
+    old = [(40.0, "MIR", "ACE"), (60.0, "KAI", "THE")]
+    match = _match([600.0], reveals=old)
+    assert round_starts(match, 0.0)[1] == 10.0
+    clocks = _action(127.0, 170.0) + _clock(421.0, 9, (412.0, 420.0)) + _clock(470.0, 44, (426.0, 469.0)) + _action(470.0, 599.0)
+    match.clocks = clocks
+    assert round_starts(match, 0.0)[1] == 600.0 - LONGEST_FIRST_S > 170.0
+    match.rooms = [(390.0, 0), (390.0, 1)]
+    assert round_starts(match, 0.0)[1] == 390.0 - LOBBY_S
+    # só o lobby visto de novo, sem o relógio
+    match.clocks = []
+    assert round_starts(match, 0.0)[1] == 390.0 - LOBBY_S
+    # ... e, com os bans da refeita também lidos, valem eles
+    match.reveals += _match([600.0], reveals=[(425.0, "MIR", "IQ"), (447.0, "KAI", "ZOF")]).reveals
+    for match.clocks, match.rooms in ((clocks, []), ([], [(390.0, 0), (390.0, 1)])):
+        assert round_starts(match, 0.0)[1] == 425.0 - REVEAL_NEW_GAME_S
+
+
+def test_a_game_abandoned_before_the_action_does_not_count_either():
+    """Depois da dronagem, a escolha de operador outra vez: a partida foi refeita, sem nenhuma ação na primeira."""
+    match = _match([470.0], reveals=[(40.0, "MIR", "ACE"), (60.0, "KAI", "THE")])
+    match.clocks = (_clock(78.0, 14, (64.0, 77.0)) + _clock(127.0, 44, (83.0, 115.0))
+                    + _clock(291.0, 9, (282.0, 290.0)) + _clock(340.0, 44, (296.0, 339.0)) + _action(340.0, 469.0))
+    assert round_starts(match, 0.0)[1] == 115.0
+    # sem a escolha depois dela, a dronagem que parou pode ser só uma pausa
+    match.clocks = [s for s in match.clocks if s[4] != 291.0]
+    assert round_starts(match, 0.0)[1] == 40.0 - REVEAL_NEW_GAME_S
+
+
+def test_the_round_of_the_middle_played_again_without_the_lobby():
+    """A tela "ROUND 3" e a ação dela são da partida abandonada: a tela que vale é a do jogo refeito."""
+    match = _match([300.0, 520.0, 1100.0], screens=[(2, 313.0), (3, 533.0)])
+    match.clocks = _action(605.0, 650.0) + _action(980.0, 1099.0)
+    assert round_starts(match, 0.0)[3] == 1100.0 - LONGEST_FIRST_S > 650.0
+    match.scores += [ScoreObs(900.0 + d, 0, 0, kind="intro") for d in (0.0, 0.5)]
+    assert round_starts(match, 0.0) == {1: 0.0, 2: 312.0, 3: 900.0 - BEFORE_SCREEN_S}
+
+
+@pytest.mark.parametrize("extra", [
+    _action(280.0, 340.0) + [[tile, 400.0, 499.0, 9, 520.0, 118.0] for tile in (0, 1, 2)],     # uma pausa de 60 s na ação
+    _action(367.0, 499.0) + _clock(330.0, 175, (155.0, 260.0), tiles=(5,)),                    # uma tela com outra partida
+    _action(367.0, 499.0) + _clock(380.0, 175, (205.0, 372.0), tiles=(5, 6)),                  # ... e duas, ao mesmo tempo
+    _action(150.0, 200.0),                                                                    # a ação que valeu não foi lida
+    [],
+])
+def test_the_clock_and_the_lobby_never_change_a_start_that_was_seen(extra):
+    """A tela "ROUND N" e a fase de ban continuam valendo: só a partida abandonada de verdade tira uma delas."""
+    bans = [(260.0, "MIR", "ACE"), (283.0, "KAI", "THE")]
+    match = _match([500.0, 720.0], reveals=bans, screens=[(2, 513.0)])
+    before = round_starts(match, 100.0)
+    match.clocks = _action(30.0, 98.0) + extra + _clock(530.0, 10, (520.0, 529.0)) + _action(580.0, 719.0)
+    match.rooms = [(215.0, 0), (233.0, 1), (233.0, 2)]                      # (o lobby some até 3 s depois do começo)
+    assert round_starts(match, 100.0) == before == {1: 260.0 - REVEAL_NEW_GAME_S, 2: 513.0 - BEFORE_SCREEN_S}
+
+
+def test_recording_that_started_with_round_1_running_with_the_clock():
+    """Sem partida abandonada nem lobby, o link continua no começo do vídeo."""
+    match = _match([399.0])
+    match.clocks = _clock(169.0, 9, (160.0, 168.0)) + _action(218.0, 398.0)
+    assert round_starts(match, 0.0)[1] == 0.0
+
+
+def test_the_round_after_one_without_the_banner_starts_after_its_action():
+    """O banner do round 7 não foi achado, e o começo do 8 era estimado dentro dele: vale depois da ação do 7, que continua com o
+    começo dele."""
+    match = _match([300.0, None, 877.0], screens=[(2, 313.0)])
+    assert round_starts(match, 0.0) == {1: 0.0, 2: 312.0, 3: 877.0 - LONGEST_ROUND_S}
+    match.clocks = _action(421.0, 599.0) + _action(746.0, 875.0)
+    assert round_starts(match, 0.0) == {1: 0.0, 2: 312.0, 3: 599.0}
+
+
+# --------------------------------------------------------------------------
 # A coluna da planilha
 # --------------------------------------------------------------------------
 
@@ -386,6 +552,33 @@ def test_real_readings_give_every_round_a_start_in_order(case, tmp_path):
     names = {m.number: sheet_map_name(m.name) for m in maps}
     assert folder_links(folder) == {(names[number], n): link
                                     for (number, n), link in map_links(maps, _source()).items() if link}
+
+
+def test_the_old_folder_uses_the_clock_and_the_lobby_without_the_kills(tmp_path, monkeypatch):
+    """``folder_links`` refaz as leituras sem os kills, que são demorados, mas com o relógio e o lobby: o mesmo link da análise."""
+    import gzip
+    import json
+
+    data = json.loads(gzip.decompress((LIVES / "faze_11_4.json.gz").read_bytes()))
+    data["kills"] = None
+    plain = {(m.number, n): s for m, starts in inicio_round._all_starts(readings.replay(data)) for n, s in starts.items()}
+    second, third = readings.replay(data)[1:3]
+    banner, other = second.rounds[0].t_start, third.rounds[0].t_start
+    spans = _action(banner - 330.0, banner - 260.0) + _action(banner - 100.0, banner - 1.0)
+    data["kills"] = {"relogio": spans, "linhas": [], "bomba": None}
+    data["lobby_nomes"] = {"formato": 1, "mapas": [{"mapa": 2, "telas": []}, {"mapa": 3, "telas": [
+        {"t": other - 170.0, "tela": tile, "w": 626, "deles": "left", "linhas": []} for tile in (0, 1)]}]}
+    maps = readings.replay(data)
+    assert all(m.clocks == spans and m.rooms == [(other - 170.0, 0), (other - 170.0, 1)] for m in maps)
+    starts = {(m.number, n): s for m, found in inicio_round._all_starts(maps) for n, s in found.items()}
+    assert starts == {**plain, (second.number, 1): banner - 260.0, (third.number, 1): other - 170.0 - LOBBY_S} != plain
+    folder = tmp_path / f"live_{VIDEO}"
+    write_outputs(_source(), maps, folder)
+    (folder / readings.FILE).write_bytes(gzip.compress(json.dumps(data).encode()))
+    links = {k: v for k, v in map_links(maps, _source()).items() if v}
+    whole, seen = readings.replay, []
+    monkeypatch.setattr(readings, "replay", lambda d: seen.append(d["kills"]) or whole(d))
+    assert sorted(folder_links(folder).values()) == sorted(links.values()) and seen == [None]
 
 
 def test_the_links_change_no_result():

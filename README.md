@@ -429,6 +429,14 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    é escrita quando sobra uma bomb possível e todas as listas lidas daquela metade combinam (aqui a
    falta de um cadeado também conta, se a metade tem pelo menos um). A lista que tranca um round com
    W/L "?", ou jogado em outra sala (remake), não diz bomb nenhuma, e a bomb lida na tela nunca muda.
+   **O cadeado na defesa (desde a 0.17.59):** a mesma regra do nosso lado. Na defesa quem tranca é o
+   round que ganhamos: a bomb dele fica com o cadeado nos 2 rounds seguintes, na lista "OBJECTIVE
+   LOCATION" (a dos votos) da aba LOCATIONS. O round de defesa ganho que sairia "?" ganha a bomb desses
+   cadeados, com as mesmas garantias. Os votos da lista não são lidos: a bomb do próprio round continua
+   saindo da faixa embaixo dos cards. Só vale para vídeo rodado de novo.
+   Nos dois lados, desde a 0.17.59, o cadeado tem que aparecer em 2 telas ao mesmo tempo, ou na lista de
+   2 rounds da metade: a opção de trancar pode estar desligada na partida, e um ícone mal lido numa tela
+   só daria a bomb errada.
    **Bomb em dúvida (desde a 0.17.50):** sai "?" quando a faixa da defesa foi vista e não dá para
    saber qual bomb ficou: uma tela só da grade no fim da escolha, telas que discordam, ou "RANDOM"
    até o fim. Desde a 0.17.52 o "?" vai para a oficial, para você achar e conferir. O round com as
@@ -450,6 +458,9 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    confere o resto: se as duas contas dizem personagens diferentes, sai "?". É também o que lê os
    personagens das lives já rodadas, pela caixa-preta (`r6rounds/personagens_lives.py`). Fica "?" o
    round em que a grade mudou de lugar e o kill feed não disse de quem são as telas novas.
+   **O ícone novo do Doc (desde a 0.17.59):** o jogo trocou o desenho do Doc em dezembro. O programa
+   conhece os dois, nos bans e na barra de cima, e o novo só ganha um lugar quando é o que bate melhor de
+   todos: nos vídeos de antes, tudo sai como saía.
    **O ícone do dono da tela e a marca do desativador (desde a 0.17.58):** o jogo põe um fundo claro no
    ícone do dono da tela, e a marca amarela de quem carrega o desativador tampa um canto do ícone. As
    duas coisas derrubavam a nota do personagem certo, e ele saía "?" (Packer 17/12: o Nomad do GMZ no
@@ -1177,6 +1188,13 @@ remake ganha a observação "o jogo novo voltou com o placar 1-2, mas os rounds
 banner falso aparece, a prova do remake é a tela "ROUND N" aparecendo de novo,
 com o lobby no meio: o round N recomeçou (mesmo que o placar recriado esteja
 diferente; aí vale o dos rounds analisados).
+
+**O link do round 1 depois de uma partida abandonada (desde a 0.17.59).** Se a partida começou, foi
+abandonada e refeita, o link do round 1 abre na que valeu: nada do que veio antes do último lobby, nem da
+ação que começou e não chegou ao banner, conta para achar o começo (nem os bans, nem a tela "ROUND N", nem
+o começo do vídeo). Sem ban nem "ROUND N" lidos depois do lobby, o começo é a última vez que as telas
+mostraram o lobby com os dois times (C9 2/12, Labs: abria na partida abandonada, 3 minutos antes). Só vale
+para vídeo rodado de novo.
 
 **Replay / highlight na tela.** Se um jogador assiste a um replay ou highlight
 (até do mesmo jogo), os banners dele aparecem no vídeo. Ao vivo, dois banners de
