@@ -500,7 +500,8 @@ def _one_name(rounds) -> dict[str, str]:
         for i, n in _pairs(old, new)[0].items():
             if all(map(oponente.known, (old[n].opponent, new[i].opponent))) and _sure(old[n], new[i], old, new):
                 pairs[old[n].opponent, new[i].opponent] += 1
-    return oponente.one_name(there, now, pairs)
+    apart = oponente.died_together({x.opponent for x in rows if x.event == "Kill"} for both in rounds for rows in both)
+    return oponente.one_name(there, now, pairs, apart)
 
 
 def _fits(rows: list[Row]) -> bool:

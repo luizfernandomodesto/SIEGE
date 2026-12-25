@@ -88,14 +88,20 @@ def known(name: str) -> bool:
     return name not in ("", DOUBT, TK)
 
 
-def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
+def died_together(rounds) -> set[frozenset]:
+    """Os pares de nomes que nós matamos no mesmo round (``rounds``: os mortos de cada um): são dois jogadores, por mais parecidos que
+    sejam ("Edzy", que é o "Eddy" com uma letra errada, e "Ewzy")."""
+    return {frozenset((a, b)) for dead in rounds for a in dead for b in dead if known(a) and known(b) and not same_nick(a, b)}
+
+
+def one_name(there: Counter, now, pairs: Counter, apart=frozenset()) -> dict[str, str]:
     """{cada jeito de escrever um jogador: o que fica}: numa partida ele tem um nome só, mesmo que com uma letra errada (pedido do
     analista, 24/12: "não quero que tenha DOMan e DDMan na mesma partida").
 
     ``there``: os nomes que já estão escritos, e quantas vezes; ``now``: os que o programa dá, um por jogador; ``pairs``: {(o de lá,
     o do programa): em quantos lances os dois são o mesmo}. Fica o de lá que não é o do programa, mesmo que numa linha só (é ele
     corrigindo, e vale na partida toda), com a sigla que o outro tem a mais (``better``). O nome que não se parece com nenhum fica
-    como está."""
+    como está. ``apart``: os pares que são dois jogadores (``died_together``)."""
     players = [n for n in dict.fromkeys(now) if known(n)]
     forms: dict[str, list[str]] = {n: [] for n in players}
     alone = []                                            # os de lá que o programa não tem
@@ -103,14 +109,16 @@ def one_name(there: Counter, now, pairs: Counter) -> dict[str, str]:
         same = [n for n in forms if any(same_nick(name, x) for x in (n, *forms[n]))]
         if len(same) > 1:
             continue
-        found = same[0] if same else _respelled(name, there, list(forms), pairs)
+        # (quem morreu num round em que o jogador também morreu, com qualquer nome dele, é outro)
+        others = [n for n in forms if not any(frozenset((name, x)) in apart for x in (*forms[n], *(x for x in there if same_nick(x, n))))]
+        found = same[0] if same else _respelled(name, there, others, pairs)
         if found is None:
             alone.append(name)
         forms.setdefault(found or name, []).append(name)
     while len(forms) > TEAM:                              # (o time só tem 5: dois destes são o mesmo)
         free = [n for n in players if n in forms and not forms[n]]
         far = sorted(((not pairs[a, b], _apart(a, b)), a, b) for a in alone for b in free
-                     if _half_alike(a, b) and not any(pairs[a, n] for n in players if n != b))
+                     if frozenset((a, b)) not in apart and _half_alike(a, b) and not any(pairs[a, n] for n in players if n != b))
         # (na dúvida, nada: um deles também parece com um terceiro, ou há mais pares iguais do que nomes sobrando)
         sure = [x for x in far if not any(y != x and y[0] <= x[0] and (y[1] == x[1] or y[2] == x[2]) for y in far)]
         if not sure or sum(x[0] == sure[0][0] for x in sure) > len(forms) - TEAM:

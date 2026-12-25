@@ -1045,6 +1045,17 @@ def test_a_name_that_is_not_like_any_other_is_still_a_question(sheet):
     assert [x.round for _, x in s.clashes] == [row[3]] and "Canadian.SR" in names_in(sheet)
 
 
+def test_two_dead_in_the_same_round_are_two_players(sheet):
+    """Ele tem na aba "Edzy" (o "Eddy" com uma letra errada) e "Ewzy"; a leitura nova não sabe quem é o primeiro."""
+    def other(first):
+        return lambda n: {"Kyno.DZ": first, "Nuers.DZ": "Ewzy.C9"}.get(n, n)
+
+    sent(sheet, with_opponents(other("Edzy.C9")))
+    before = [(r[3], r[9]) for r in sheet.clock]
+    s = sent(sheet, with_opponents(other("?")))
+    assert not s.clashes and [(r[3], r[9]) for r in sheet.clock] == before and {"Edzy.C9", "Ewzy.C9"} <= names_in(sheet)
+
+
 def test_two_videos_of_the_match_give_one_name(sheet):
     """A grade e a tela única da mesma partida, cada uma com metade dos rounds e a sua grafia."""
     def part(name, rounds, vod):

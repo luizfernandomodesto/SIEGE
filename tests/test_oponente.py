@@ -256,6 +256,12 @@ def test_two_players_with_names_alike_are_never_one():
     # ... e com dois pares iguais para um lugar só, nenhum
     got = OP.one_name(Counter({"Ewzy.C9": 3, "Kyno.C9": 2, "Spoit.C9": 2, "Rina.C9": 1}), ["Eddy.C9", "Kyta.C9", "Spoit.C9", "Rina.C9"], Counter())
     assert all(got.get(n, n) == n for n in ("Eddy.C9", "Ewzy.C9", "Kyno.C9", "Kyta.C9"))
+    # "Edzy" é o "Eddy" com uma letra errada, e o programa de agora não leu o "Eddy": morreu num round em que o "Ewzy" também morreu
+    there, now = Counter({"Edzy.C9": 8, "Ewzy.C9": 8}), ["Ewzy.C9", "Spoit.C9", "Rina.C9", "Reaps.C9"]
+    apart = OP.died_together([{"Edzy.C9", "Ewzy.C9", "?"}, {"Ewzy.C9", "Ewzy", "TK"}, set()])
+    assert apart == {frozenset(("Edzy.C9", "Ewzy.C9"))}
+    assert OP.one_name(there, now, Counter(), apart)["Ewzy.C9"] == "Ewzy.C9" != OP.one_name(there, now, Counter(), apart)["Edzy.C9"]
+    assert len(set(OP.one_name(there, now, Counter()).values())) == 1
     # nome curto parecido com outro não é ele, se os dois cabem no time
     assert OP.one_name(Counter({"RED": 1}), FIVE[1:], Counter({("RED", "REC.SCARZ"): 1})) == {"RED": "RED"}
 

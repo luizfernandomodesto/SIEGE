@@ -396,7 +396,8 @@ def named(rows: list, folder: Path, data: dict | None = None, tell=None) -> list
         joined = [_with_names(row.moments, new, spelled) for row, new in out]
         pairs = Counter(pair for (row, new), moments in zip(out, joined) for pair in _same_plays(moments, new))
         there = Counter(spelled.get(m.opponent, m.opponent) for row, _ in out for m in row.moments if m.kind in NAMED)
-        names = oponente.one_name(there, now, pairs)
+        dead = [{spelled.get(m.opponent, m.opponent) for m in row.moments if m.kind == "Kill"} for row, _ in out]
+        names = oponente.one_name(there, now, pairs, oponente.died_together(dead))
         return [row._replace(moments=tuple(m._replace(opponent=names.get(m.opponent, m.opponent)) if m.kind in NAMED else m
                                            for m in moments)) for (row, _), moments in zip(out, joined)]
     except Stopped:
