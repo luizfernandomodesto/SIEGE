@@ -437,6 +437,13 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    relógio em "2:xx" ou "1:xx", `r6rounds/na_acao.py`), somando as telas. Sai com a sigla que o
    analista usa nos bans ("mir", "aza"; o Sens é "sen" e a Sentry, "sent") e vai também para a
    planilha oficial, em "Atom OP" a "Kas OP".
+   **De quem é cada ícone, também sem os nicks (desde a 0.17.56, `r6rounds/donos_barra.py`):** o 5º
+   ícone de cada tela é o do dono dela, e o dono o kill feed já deu. Então o personagem de cada
+   jogador está na tela dele, e os outros quatro lugares saem comparando as telas entre si, com as
+   mortes do round (o ícone que apaga é o de quem morreu). Completa o que os nicks não deram e
+   confere o resto: se as duas contas dizem personagens diferentes, sai "?". É também o que lê os
+   personagens das lives já rodadas, pela caixa-preta (`r6rounds/personagens_lives.py`). Fica "?" o
+   round em que a grade mudou de lugar e o kill feed não disse de quem são as telas novas.
    **Grade que muda de lugar:** a posição de cada tela é a da primeira caixa
    achada (a caixa varia uns pixels de quadro a quadro, e o feed precisa ficar
    sempre no mesmo lugar dentro do recorte). Quando a tela inteira muda de lugar
@@ -1034,8 +1041,10 @@ coluna (W/L, Placar, Bans, Kills, OP, Obj), quantos mapas acertaram (✔), errar
 Obj, ficaram com a bola laranja (●). Parar o mouse no título da coluna mostra também quantos
 ficaram sem gabarito.
 
-Embaixo dele, **Relógio das kills** (desde a 0.17.53) faz a planilha com a hora de cada kill e de cada morte nossa de um
-conjunto já rodado (ver "O relógio de cada kill").
+Embaixo dele, **Relógio das kills** (desde a 0.17.53) faz a planilha com a hora e o adversário de cada kill e de cada morte
+nossa de um conjunto já rodado (ver "O relógio de cada kill"). Desde a 0.17.56, ele lê também os personagens do nosso time nas lives de
+antes da 0.17.53 com a caixa-preta (as rodadas desde a 0.17.49, com várias telas): eles não entram nessa planilha, e vão para
+a oficial no **Enviar para a oficial**.
 
 O mapa na planilha pode estar em inglês, abreviado ou em português: "Club",
 "Clube" e "Casa de Campo" = Clubhouse; "Labs" = Nighthaven Labs; "Covil" = Lair;
@@ -1417,7 +1426,9 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   jogadores que mudam: dois jogadores nunca têm o mesmo personagem, e trocar um sem o outro deixaria o round errado. Maiúscula
   não faz diferença. Se dois jogadores do round ficam com a mesma sigla (uma que você escreveu e uma do programa, ou uma de
   cada vídeo da partida), uma está errada, e a janela manda conferir esse round no vídeo. Com dois vídeos da mesma partida,
-  o que um soube serve para o outro. Pasta de uma versão antiga, que não lia os personagens, não põe nada nessas colunas. **Para os
+  o que um soube serve para o outro. Pasta de uma versão antiga, que não lia os personagens: clique em **Relógio das kills**
+  para ela antes (desde a 0.17.56), e eles são lidos da caixa-preta; se faltar, a janela avisa. Sem a caixa-preta, ou na live de
+  uma tela só, nada vai para essas colunas. **Para os
   personagens irem, o código que está no Google tem que ser o da 0.17.53** (veja "Atualizar o código que está no
   Google", mais embaixo). Com o antigo eles não vão, e a janela avisa.
 - **"?" no que o programa não soube** (desde a 0.17.52), para você achar e conferir no vídeo:
@@ -1458,8 +1469,9 @@ W/L, Bomb, Player, Event ("Kill", "Died" ou "Plant"), **Opponent** (o adversári
 marcava), **Post-plant** (o tempo desde o plant, porque depois dele o relógio some da tela) e Link (o vídeo uns 5 segundos antes).
 As duas da hora ficam separadas para a média não misturar uma com a outra. Se a aba não existir, o programa a cria.
 
-- **Opponent:** na linha "Kill", quem o nosso jogador matou; na "Died", quem o matou; na "Plant", vazio. O nick sai sem a sigla
-  do time ("Spiff", "Kyno", "Raid"). Ver "O adversário de cada kill".
+- **Opponent:** na linha "Kill", quem o nosso jogador matou; na "Died", quem o matou; na "Plant", vazio. O nick sai como está no
+  kill feed, com a sigla do time ("Kyno.DZ", "Spiker.SR"). O "Kyno" que uma versão anterior escreveu é completado sozinho para
+  "Kyno.DZ"; o contrário nunca acontece. Em cada partida um adversário tem um nome só. Ver "O adversário de cada kill".
 
 - **As kills e as mortes são as da "Dados das Taticas"**, com o que você corrigiu lá. O programa só dá a hora. A que ele não viu
   fica "?" no Clock, e, quando as kills de lá não são as que ele leu, a janela diz em qual round e o que é diferente.
@@ -1484,7 +1496,7 @@ As duas da hora ficam separadas para a média não misturar uma com a outra. Se 
 - **Durante o envio, não ordene a aba nem ponha ou tire linhas dela.** O programa confere tudo antes e depois de gravar, mas não tem
   como trancar a planilha: se alguém ordenar bem no instante da gravação, a janela avisa e diz como voltar.
 - **Live já rodada, de antes da 0.17.53:** clique primeiro em **Relógio das kills** para a pasta do conjunto, e depois em **Enviar
-  uma pasta para a oficial**. Só entram os horários, o resto fica como está. Sem isso, a janela avisa, e a aba não ganha "?".
+  uma pasta para a oficial**. Só entram os horários e, onde estiver vazio, os personagens; o resto fica como está. Sem isso, a janela avisa, e a aba não ganha "?".
 
 Um problema nesta aba nunca atrapalha a "Dados das Taticas", que já foi gravada: vira um aviso, e **Tentar de novo** manda só o
 que faltou. As linhas gravadas ficam no `enviado_relogio.csv` da pasta do vídeo.
@@ -1625,18 +1637,21 @@ código-fonte: `resultados/`; pela linha de comando, `resultados\<nome do vídeo
 | `planilha_geral.xlsx` (na pasta `resultados` e na do conjunto) | Todos os vídeos já analisados juntos, nas mesmas colunas, **da data mais antiga para a mais nova** (vídeo sem data no fim); refeita a cada vídeo que termina. Com as planilhas de gabarito escolhidas, as colunas Gabarito, Gabarito placar, Gabarito bans, Gabarito kills, Gabarito OP e Gabarito objetivo são conferidas de novo para todos os vídeos, até os analisados em versões antigas (os da 0.14.0, com os bans na ordem dos tempos, são lidos na ordem nova). Na janela: **Abrir planilha geral** (o botão Copiar planilha geral saiu na 0.17.23) |
 | `relogio_das_kills.xlsx` (na pasta escolhida) | Só com o botão **Relógio das kills**: o que o relógio do round marcava em cada kill e em cada morte nossa das lives já rodadas (ver "O relógio de cada kill") |
 | `relogio.json` | Só depois do botão **Relógio das kills**: o relógio de cada tela, lido da caixa-preta da live, e a hora de cada kill, para não ler de novo (o envio para a oficial usa este arquivo) |
+| `nomes.json` | Só depois do botão **Relógio das kills** ou do envio de uma pasta para a oficial, nas lives de antes da 0.17.56: o nome do adversário em cada kill e em cada morte, para não ler de novo |
+| `personagens.json` | Só depois do botão **Relógio das kills**, nas lives de antes da 0.17.53: os ícones da barra de cima lidos da caixa-preta e o personagem de cada jogador em cada round (o envio para a oficial usa este arquivo) |
 | `enviado_oficial.csv` | Só depois de um envio com **Enviar para a oficial**: cada célula que o programa gravou na planilha oficial (quando, linha, mapa, round, coluna, antes, depois e situação). Aberto no Excel na hora do envio, o resto vai para `enviado_oficial_2.csv` |
 | `enviado_relogio.csv` | O mesmo, das linhas que o programa gravou na aba "Kill Timings": quando, mapa, round, jogador, evento, relógio, pós-plant, link e situação |
 | `enviado_homepage.csv` | O mesmo, para o **Enviar para a Homepage** |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
-| `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir. Quando o placar (TAB) aparece no vídeo, traz também **como cada round acabou**, pelo ícone da linha do tempo do placar (mira = kills, losango = objetivo, ampulheta = tempo), e o **nosso lado** no round (ATK/DEF, pelos rótulos ao lado das fileiras), com quantos placares leram aquilo: "round 5: W  ATK  objetivo: plantamos e ganhamos o round  (9 de 9 placares)". Objetivo + DEF + W = desativamos; objetivo + ATK = o plant foi nosso (ganhamos depois do plant se W, eles desativaram se L); objetivo + DEF + L = o plant foi deles; kills ou tempo = ninguém plantou (o losango aparece sempre que houve plant, mesmo quando o round acaba na última kill). Não muda W/L, mapa nem ban; com "Ler kills e mortes", entra na conta das mortes e do Objetivo (ver "Pelo ícone do placar"). No fim, **"Conferir os kills (a conta do round não fecha)"**: os rounds em que os kills lidos não podem estar certos (mais de 5 kills do time, round ganho por eliminação com menos de 5, round perdido por eliminação com 5), os consertados pelo TAB e o round cujo começo não está no vídeo, com a hora do vídeo em que o round acaba. Na live de uma tela só com o TAB lido (desde a 0.17.13), cada mapa traz a **"Conferência pelo TAB"**: em cada round com o TAB do fim dele e o do round anterior, "igual ao kill feed", "TAB diferente: Spiritz 2 kills (feed 1)" (o feed vale) ou o que ele consertou |
+| `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir. Com "Ler kills e mortes", traz em cada round uma linha por kill e por morte nossa, com o adversário, a hora do relógio e o link do vídeo (ver "O relógio de cada kill"). Quando o placar (TAB) aparece no vídeo, traz também **como cada round acabou**, pelo ícone da linha do tempo do placar (mira = kills, losango = objetivo, ampulheta = tempo), e o **nosso lado** no round (ATK/DEF, pelos rótulos ao lado das fileiras), com quantos placares leram aquilo: "round 5: W  ATK  objetivo: plantamos e ganhamos o round  (9 de 9 placares)". Objetivo + DEF + W = desativamos; objetivo + ATK = o plant foi nosso (ganhamos depois do plant se W, eles desativaram se L); objetivo + DEF + L = o plant foi deles; kills ou tempo = ninguém plantou (o losango aparece sempre que houve plant, mesmo quando o round acaba na última kill). Não muda W/L, mapa nem ban; com "Ler kills e mortes", entra na conta das mortes e do Objetivo (ver "Pelo ícone do placar"). No fim, **"Conferir os kills (a conta do round não fecha)"**: os rounds em que os kills lidos não podem estar certos (mais de 5 kills do time, round ganho por eliminação com menos de 5, round perdido por eliminação com 5), os consertados pelo TAB e o round cujo começo não está no vídeo, com a hora do vídeo em que o round acaba. Na live de uma tela só com o TAB lido (desde a 0.17.13), cada mapa traz a **"Conferência pelo TAB"**: em cada round com o TAB do fim dele e o do round anterior, "igual ao kill feed", "TAB diferente: Spiritz 2 kills (feed 1)" (o feed vale) ou o que ele consertou |
 | `relatorio.html` | Os bans de cada mapa (por tempo, nosso e deles) e a tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |
 | `rounds.csv` | Tudo em planilha (abre direto no Excel): mapa, round, placar, momento, link, como foi decidido e, nas duas últimas colunas, a causa do round (kills, objetivo ou tempo) e o nosso lado (ATK/DEF) lidos no placar |
 | `banners/` | Recorte do banner de cada round |
 | `bans/` | O que o programa viu atrás dos bans: `leitura.txt` (uma linha por escolha de operador examinada: tamanho das telas, o quanto o HUD pareceu com o de referência, quantas leituras; e uma por tela de revelação lida) e fotos do vídeo inteiro nas 2 primeiras escolhas de operador de cada tempo, mais uma foto de cada tela de revelação (`revelacao_...jpg`). Se os bans de uma live falharem, mande o zip com esta pasta |
 | `leituras.json.gz` | O que a análise leu (cada banner, placar (com o ícone de cada round da linha do tempo e o nosso lado, quando lidos), lobby e ícone de ban; com "Ler kills e mortes", as linhas do kill feed e, em cada plant, os quadradinhos da barra de cima de cada tela). Mande junto quando conferir uma live: com ele, a live vira teste para as próximas versões |
-| `kills_linhas.npz` | Com "Ler kills e mortes", nas lives de uma tela só e nas em grade com o aviso de jogador quase sem kill nem morte (nick com outra tag?). Na grade, cada linha do feed de cada tela, do tamanho em que é lida. Na tela cheia: cada linha do kill feed recortada da tela cheia em resolução cheia, com os ícones de operador das duas pontas (2 recortes por linha, uns 5 KB cada; são esses que o OCR lê), com o segundo, a tela e a linha do `leituras.json.gz` de cada recorte, e a barra de cima da tela no momento de cada linha (em cores, metade da resolução, uns 40 KB). Fica com umas dezenas de MB por live. Com ele dá para melhorar a leitura do feed dessas lives sem o vídeo. Mande junto com a pasta |
+| `kills_linhas.npz` | Com "Ler kills e mortes", nas lives de uma tela só e, desde a 0.17.18, em todas as em grade. Na grade, cada linha do feed de cada tela, do tamanho em que é lida: é dela que sai o nome do adversário de cada kill. Na tela cheia: cada linha do kill feed recortada da tela cheia em resolução cheia, com os ícones de operador das duas pontas (2 recortes por linha, uns 5 KB cada; são esses que o OCR lê), com o segundo, a tela e a linha do `leituras.json.gz` de cada recorte, e a barra de cima da tela no momento de cada linha (em cores, metade da resolução, uns 40 KB). Fica com umas dezenas de MB por live. Com ele dá para melhorar a leitura do feed dessas lives sem o vídeo. Mande junto com a pasta |
 | `caixa_preta/<live>.zip` (na pasta do conjunto, fora das subpastas) | A caixa-preta do vídeo (0.17.49 em diante, `r6rounds/caixapreta.py`): três vídeos pequenos com os momentos que importam, tirados dos quadros que a análise já lê. `feed.mkv`: a barra de cima e o kill feed de cada tela em resolução cheia (a cada 2,5 s com linha no feed, 10 s sem, 1,5 s em volta do banner), a escolha de operador e, quando o dono de uma tela morre, o card da morte ("KILLED BY"); `quadro.mkv`: o quadro inteiro pela metade nesses momentos; `geral.mkv`: a live inteira, pequena, um quadro a cada 30 s, nos banners e nos textos que não foram lidos. `indice.json` diz a hora de cada quadro e onde cada tela está. Uns 15 a 25 MB numa live de 3 mapas (mais nas mais longas, na proporção). O programa não usa para decidir nada do W/L, dos bans e das kills: serve para ver ou ler de novo, sem o vídeo, o que a leitura não guardou, e dela sai a hora das kills no botão **Relógio das kills** (`readings.load_black_box`). Se não der para gravar (disco com menos de 200 MB livres, ffmpeg que não abre), só sai um aviso no registro. Fica fora das subpastas para o zip delas não dobrar de tamanho: não precisa mandar, só a da live em que ela for pedida |
+| `lobby_fotos.npz`, `tab_grade.npz` | Só na live em grade, e só quando o vídeo mostra: o recorte do lobby de antes de cada mapa e os placares do TAB abertos em alguma tela, com os nicks do outro time. Servem para conferir o nome do adversário em cada kill |
 | `bans_icones.npz` | O recorte do bloco de bans de cada leitura dos ícones (em cinza, só as 6 vagas; uns 1,5 KB por leitura, 2 a 4 MB por live). Com ele dá para testar moldes novos dos ícones na live inteira sem o vídeo: um molde só entra numa versão se não piorar nenhuma live gravada. Mande junto com a pasta quando conferir os bans |
 | `registro.txt` (na pasta do conjunto, com uma cópia em cada subpasta quando ela fica pronta) | O log da fila (o mesmo da janela), de todas as vezes que a fila rodou. Se um vídeo der erro, o motivo está aqui: mande junto (a cópia da subpasta já vai no zip dela) |
 
@@ -1649,15 +1664,17 @@ rodada; use `--apagar-video` para não guardar.
 Para cada kill nossa e cada morte nossa, o programa diz o que o relógio do round marcava na hora:
 
 ```
-Spiritz kill 2:20
-Spiritz kill 2:00
-Spiritz morreu 1:30
+Spiritz matou Kyno.DZ 2:20
+Spiritz matou Nuers.DZ 2:00
+Spiritz morreu para Kyno.DZ 1:30
 ```
 
-- **Onde aparece:** no `resultado.txt` (uma linha por kill e por morte, em cada round), no `relatorio.html` (na linha do
-  round, com o link do vídeo) e na segunda aba da `planilha.xlsx` e da `planilha_geral.xlsx`, **Relógio das kills**: uma
+- **Onde aparece:** no `resultado.txt` (uma linha por kill e por morte, em cada round, com o link do vídeo ao lado desde a
+  0.17.56), no `relatorio.html` (na linha do round: clique na kill para abrir o vídeo) e na segunda aba da `planilha.xlsx` e da `planilha_geral.xlsx`, **Relógio das kills**: uma
   linha para cada kill, morte e plant, com Data, Adversário, Mapa, Round, Lado, Resultado, Jogador, Evento (Kill, Morreu,
-  Plant ou Kills do round), Opponent (o adversário daquele duelo), Relógio e Link (o vídeo uns 5 segundos antes). A primeira aba e os botões de copiar não mudam.
+  Plant ou Kills do round), Opponent (o adversário daquele duelo), Relógio e Link. A primeira aba e os botões de copiar não mudam.
+- **O link abre no duelo**, uns 5 segundos antes de a linha entrar no kill feed. Na aba, ele abre com um clique (desde a 0.17.56). Na
+  kill sem a hora do vídeo, ele abre no começo do round.
 - **O número de linhas é sempre o das colunas Kills e Died.** Quem matou 2 e morreu tem 3 linhas. A kill ou a morte sem hora
   sai com "?": a que veio da conta do TAB, a morte que só o fim do round mostrou, a que as telas mostram em horas diferentes, a linha que só
   apareceu depois do banner do round, e, na live de uma tela só, a linha que já podia estar no feed quando ele apareceu na tela.
@@ -1677,24 +1694,42 @@ Spiritz morreu 1:30
 - A hora que você escrever no lugar de um "?" na aba da `planilha.xlsx` da live ("1:05") vale na `planilha_geral.xlsx` e no botão
   abaixo.
 
-**O adversário de cada kill (coluna "Opponent").** Sai do kill feed: o nick do outro lado da linha, conferido contra os 5
-adversários que o TAB mostrou naquele mapa, sem a sigla do time.
+**O adversário de cada kill (coluna "Opponent").** Sai do kill feed do próprio vídeo: o nick do outro lado da linha, com a sigla
+do time, como aparece na tela ("Kyno.DZ"). Não existe lista de nomes no programa, e um vídeo não usa o que saiu em outro: o
+jogador que troca de nick sai com o nick daquele dia. Você não aponta nem confirma nada.
 
-- **Só na live de uma tela só**, com o TAB aberto pelo jogador em algum momento do mapa. Na grade, e na live em que o TAB não
-  foi lido, sai "?".
+- **Na grade** (desde a 0.17.56, `r6rounds/nomegrade.py`) a letra tem poucos pixels, então nenhuma linha é lida sozinha: o programa junta todas as linhas
+  do vídeo, descobre quais são os 5 jogadores que mais se repetem do outro lado, lê o nome de cada um na soma das linhas dele, e
+  só então diz de quem é cada linha. Cada jogador sai escrito de um jeito só no vídeo inteiro.
+- **Na live de uma tela só** a letra é grande, e o nick lido é conferido contra os 5 adversários que o TAB mostrou naquele mapa. A
+  grafia do TAB também é conferida, letra por letra, com o que o kill feed diz e com a imagem (`r6rounds/nomeunica.py`; "DOMan" no TAB
+  era "DDMan.CAG"): se os dois não concordam e a imagem não decide, fica a melhor leitura.
+- **O lobby e o TAB ajudam na grade** quando o vídeo mostra (`r6rounds/lobbynomes.py` e `r6rounds/tabnomes.py`): o lobby com os 5 nicks confirmados dá a grafia; o TAB aberto em
+  alguma tela derruba o nome de quem não estava naquele mapa. Nenhum dos dois é preciso.
 - **Na dúvida, "?"**: linha mal lida, dois nomes disputando, kill que veio só da conta do TAB, morte sem autor no feed, ou o
-  mesmo adversário "morrendo" duas vezes no round. O programa não chuta.
+  mesmo adversário "morrendo" duas vezes no round. O programa não chuta. A live em que ele não separa bem os 5 jogadores fica
+  com "?" em tudo, ou nos nomes que não leu bem.
+- **Um nome só por jogador em cada partida** (`oponente.one_name`): uma letra pode sair errada, mas "DOMan" e "DDMan" nunca ficam na
+  mesma partida. Vale na live nova, na já rodada, nos dois vídeos da mesma partida (grade e tela única) e na aba "Kill Timings",
+  onde vale o jeito que já está lá, também nos rounds que não estão naquele envio: a letra que você corrigir numa linha passa para a
+  partida toda. Os dois são o mesmo jogador se mudam uma letra (duas, num nome comprido), se
+  aparecem trocados nos mesmos lances, ou se a partida ficaria com 6 adversários. O nome de outro jogador nunca é trocado assim.
 - **"TK"** quando foi entre dois jogadores nossos.
-- Na aba "Kill Timings", o nome que você escrever fica: o programa só preenche a célula vazia ou "?" e, quando o dele é outro,
-  pergunta antes.
-- **Lives já rodadas** de tela única ganham o nome sem rodar o vídeo de novo, pelo botão abaixo ou no envio de uma pasta.
+- Na aba "Kill Timings", o nome de outro jogador que você escrever fica: o programa só preenche a célula vazia ou "?" e, quando o
+  dele é outro, pergunta antes. No round com uma pergunta, os nomes que faltam entram, e o resto fica como está até você responder.
+- **Lives já rodadas** ganham o nome sem rodar o vídeo de novo, pelo botão abaixo ou no envio de uma pasta. Ele sai das fotos do
+  kill feed que ficaram no `kills_linhas.npz` da live, e leva de 1 a 2 minutos por live em grade, só na primeira vez (o que foi
+  lido fica no `nomes.json`). A live em grade de antes de essas fotos existirem fica com "?".
+- **Medido na 0.17.56:** em 31 lives em grade com linhas conferidas uma a uma (contra a mesma partida em tela única, ou a olho), 2.636
+  nomes certos, 74 "?" e nenhum errado. Nas 54 lives em grade de treino, 90% das kills e das mortes têm nome; nas 18 da prova cega, 89%.
+  A live borrada fica quase toda com "?", e nela uma letra de um nick ainda pode sair trocada (o jogador é o certo).
 - O nome não muda nada do resto: W/L, placar, kills, mortes, primeiro duelo, objetivo e bans são os mesmos.
 
 **As lives já rodadas: o botão "Relógio das kills"** (embaixo de "Abrir planilha geral"). Escolha a pasta de um conjunto (ou uma
 subpasta dele, ou a de uma live). O programa grava nela a `relogio_das_kills.xlsx`, com as mesmas colunas da aba, e abre a
 planilha.
 
-- **Nada é baixado.** A hora sai da caixa-preta de cada live (`<conjunto>/caixa_preta/<live>.zip`, nas rodadas desde a 0.17.49):
+- **Nada é baixado.** O nome do adversário sai das fotos do kill feed, e a hora sai da caixa-preta de cada live (`<conjunto>/caixa_preta/<live>.zip`, nas rodadas desde a 0.17.49):
   ela tem a barra de cima de cada tela, com o relógio. Com a live já rodada nesta versão, vale a aba da planilha dela.
 - **As kills e as mortes são as que já estão na planilha da live**, com o que você já corrigiu. O programa só procura a hora de
   cada uma. A que não casar com uma linha do feed sai com "?".
@@ -1705,7 +1740,7 @@ planilha.
   "Tentar de novo" só grava, sem ler as lives outra vez.
 - Dá para cancelar no meio. O que já foi lido fica no `relogio.json` de cada live, e na próxima vez a caixa-preta dela não é lida
   de novo (vale também se você já apagou a caixa-preta). Nenhum arquivo que já estava na pasta muda.
-- **Para a planilha oficial:** depois deste botão, **Enviar uma pasta para a oficial** põe as horas na aba "Kill Timings" (ver
+- **Para a planilha oficial:** depois deste botão, **Enviar uma pasta para a oficial** põe as horas e os adversários na aba "Kill Timings" (ver
   "A hora de cada kill").
 - Na linha de comando: `python -m r6rounds --relogio-das-kills resultados/setembro`.
 

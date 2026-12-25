@@ -605,6 +605,7 @@ def _finish_scan(source, reader, opts, keyframes_only, start, end, t_begin, dete
     if opts.bans and maps:
         read_bans(source, opts, keyframes_only, maps, stats, log=log, on_progress=on_progress)
     if opts.kills and maps:
+        read_lobby_names(source, opts, maps, stats, reader, start=start, end=end, log=log, on_progress=on_progress)
         read_kills(source, opts, maps, stats, start=start, end=end, log=log, on_progress=on_progress,
                    reader=reader, box=box)
     if box is not None:
@@ -659,6 +660,32 @@ def read_bans(source: VideoSource, opts: Options, keyframes_only: bool, maps: li
 KILLS_MIN_HEIGHT = 1000       # os kills precisam da live em 1080p
 
 
+def read_lobby_names(source: VideoSource, opts: Options, maps: list[MatchMap], stats: ScanStats, reader: BannerReader | None,
+                     *, start: float = 0.0, end: float | None = None, log=print, on_progress=None) -> None:
+    """Os nicks do outro time pela tela do lobby antes de cada mapa (``lobbynomes``), para o nome do adversário em cada kill.
+    Leitura à parte, depois de tudo montado: só grava ``stats.readings["lobby_nomes"]`` e os recortes. Nenhuma decisão usa, e
+    um erro aqui vira um aviso no registro."""
+    if reader is None or stats.readings is None:
+        return
+    try:
+        from .lobbynomes import KEY, SHOTS_KEY, LobbyNames
+
+        if probe(source.path)[1] < KILLS_MIN_HEIGHT:
+            return
+        search = LobbyNames(source.path, reader, max_height=max(opts.max_height, 1080), log=log, on_progress=on_progress,
+                            make_tracker=lambda frame: _make_tracker(source, opts, frame))
+        mark = stage_mark()
+        search.run(maps, start=start, end=end)
+        add_stage(stats.stages, "nomes no lobby", mark)
+        stats.readings[KEY] = search.to_dict()
+        shots = search.shot_arrays()
+        if shots is not None:
+            stats.readings[SHOTS_KEY] = shots
+        log(f"  Nomes do outro time no lobby: {search.summary()}")
+    except Exception as exc:      # noqa: BLE001 (é só mais um campo: a análise segue sem ele)
+        log(f"  Nomes do outro time no lobby: não lidos ({type(exc).__name__}: {exc})")
+
+
 def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: ScanStats, *, start: float = 0.0,
                end: float | None = None, log=print, on_progress=None, reader: BannerReader | None = None,
                box=None) -> None:
@@ -688,7 +715,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (cada trecho é lido até SINGLE_TAIL_S depois do fim numa tela só e GRID_TAIL_S na grade, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, relogio, replaycard, tabkd
+    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, relogio, replaycard, tabgrade, tabkd
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -710,7 +737,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                             # com a fase de ação já começada (ataque)
                             picks=personagens.PickWatcher(reader, [lo for _, lo, _, _ in _windows(maps)]),
                             # a caixa-preta: só olha os quadros já lidos
-                            box=box)
+                            box=box,
+                            # o TAB aberto numa tela da grade: o nick do adversário (também só olha)
+                            grid_tab=tabgrade.GridTabWatcher())
     if box is not None:
         box.plan(maps)
     mark = stage_mark()
@@ -857,6 +886,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         # o round com os kills do refeito no remake: a bomb também é a do refeito
         bombsite.decide_redone(maps, data.get("bomba"), bombsite.message_times(data))
         personagens.decide_redone(maps, data.get("personagens"))
+        if data.get("personagens"):
+            personagens.by_owner(maps, data["personagens"])
+            log(f"  Personagens, com o dono de cada tela: {personagens.summary(maps)}")
         for match in maps:
             read = sum(ev.kills is not None and not ev.kills.not_read for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
@@ -883,8 +915,13 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         log(f"  Relógio das kills: {momentos.summary(maps)}")
     except Exception as exc:      # noqa: BLE001 (é só mais um campo: o que já foi lido vale, e ele sai "?")
         log(f"  Relógio das kills: parou no meio ({type(exc).__name__}: {exc})")
+    tabs = read_enemies(maps, data, crops, search, stats, on_progress=on_progress, log=log)
     if stats.readings is not None:
         stats.readings["kills"] = data
+        if tabs is not None:
+            from .readings import TAB_GRID_KEY
+
+            stats.readings[TAB_GRID_KEY] = tabs
         if crops is not None:
             from .readings import KILL_CROPS_KEY
 
@@ -900,6 +937,39 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             from .readings import REPLAY_CROPS_KEY
 
             stats.readings[REPLAY_CROPS_KEY] = {**(cards or {}), **(grid_cards or {})}
+
+
+def read_enemies(maps: list[MatchMap], data: dict, crops: dict | None, search, stats: ScanStats, *, log=print,
+                 on_progress=None) -> dict | None:
+    """O nome do adversário em cada kill e em cada morte (``nomefeed``), e os nicks deles no TAB das telas da grade. Nada do que já
+    foi decidido muda, e um erro aqui só deixa os nomes em "?". Devolve os recortes do TAB, para as leituras."""
+    from . import nomefeed, oponente, tabnomes
+
+    tabs, t0 = None, time.time()
+    if "tab_grade" in data:
+        try:
+            tabs = search.grid_tab.arrays()
+        except Exception as exc:      # noqa: BLE001 (é só mais um campo)
+            log(f"  TAB na grade: parou no meio ({type(exc).__name__}: {exc})")
+    try:
+        if crops is not None and (oponente.asked(maps) or "ocr" in data and data.get("tab")):
+            tell = (lambda done: on_progress(100.0 * done, "nomes dos adversários")) if on_progress else None
+            lobby = (stats.readings or {}).get("lobby_nomes")
+            data[oponente.KEY] = nomefeed.read(maps, data, crops, lobby, tabs, tell)
+            log(f"  Nomes dos adversários no kill feed: {nomefeed.summary(data[oponente.KEY])}")
+    except Exception as exc:          # noqa: BLE001 (o resto da live vale)
+        data[oponente.KEY] = nomefeed.nothing(f"erro: {type(exc).__name__}: {exc}")
+        log(f"  Nomes dos adversários no kill feed: parou no meio ({type(exc).__name__}: {exc})")
+    try:
+        if tabs is not None and tabnomes.KEY not in data:
+            data[tabnomes.KEY] = tabnomes.live_names(data["tab_grade"], tabs)
+        if tabs is not None:
+            log(f"  TAB na grade: {tabnomes.summary(data[tabnomes.KEY])}")
+        oponente.fill(maps, data)
+    except Exception as exc:          # noqa: BLE001
+        log(f"  Nomes dos adversários: parou no meio ({type(exc).__name__}: {exc})")
+    stats.t_kills += time.time() - t0
+    return tabs
 
 
 def bombs_with_message(source: VideoSource, opts: Options, maps: list[MatchMap], data: dict, stats: ScanStats,

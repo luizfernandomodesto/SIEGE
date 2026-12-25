@@ -106,3 +106,27 @@ def test_selftest_crash_writes_the_report_and_never_opens_a_window(app, monkeypa
         assert app.crash(["--selftest", str(report)]) == 1
     assert "sendo usado por outro processo" in report.read_text(encoding="utf-8")
     assert (tmp_path / "R6 Rounds" / "erro.txt").exists()
+
+
+@pytest.mark.parametrize("module, file, cached", [
+    ("feedletras", "LETTERS_FILE", "letters"), ("feedgrafia", "ENGLISH_FILE", "_trigrams"), ("na_acao", "MOLDS_FILE", "molds")])
+def test_selftest_misses_the_files_of_the_enemy_names(monkeypatch, tmp_path, module, file, cached):
+    """Sem um desenho no pacote a análise segue e tudo sai "?" calado: quem tem que barrar a versão é o autoteste do instalador."""
+    from r6rounds import feedgrafia, selftest
+
+    assert "65 letras do feed" in selftest.enemy_names()
+    owner = importlib.import_module(f"r6rounds.{module}")
+    monkeypatch.setattr(owner, file, tmp_path / "falta.npz")
+    getattr(owner, cached).cache_clear()
+    feedgrafia.english.cache_clear()
+    try:
+        with pytest.raises(FileNotFoundError):
+            selftest.enemy_names()
+    finally:
+        getattr(owner, cached).cache_clear()
+
+
+def test_selftest_checks_the_enemy_names():
+    from r6rounds import selftest
+
+    assert 'check("nome do adversário e personagens", enemy_names)' in Path(selftest.__file__).read_text(encoding="utf-8")

@@ -338,8 +338,8 @@ class OficialPanel:
                                          initialdir=str(start) if start.is_dir() else None)
         if chosen:
             folder = Path(chosen)
-            self._open(folder, f"pasta {folder.name}", lambda say: folder_items(folder, say, not target.tab.homepage), target,
-                       folder=True)
+            self._open(folder, f"pasta {folder.name}",
+                       lambda say: folder_items(folder, say, not target.tab.homepage, self.stop.is_set), target, folder=True)
 
     def open_setup(self) -> None:
         if self.setup is None:

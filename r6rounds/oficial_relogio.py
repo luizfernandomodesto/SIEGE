@@ -17,7 +17,12 @@ Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada k
 - Entra sem perguntar: a hora na linha reservada ou com "?", a linha que falta (o plant deles), a ordem do relógio dentro do
   round, e o Side, o W/L, a Bomb e o Link, que são cópia da "Dados das Taticas" e do vídeo.
 - "Opponent" (0.17.55): o nick do adversário da kill ou da morte (``oponente``; "?" sem certeza, vazio no plant). Entra sem
-  perguntar na célula vazia ou com "?"; um nome que já está lá fica, e outro diferente vira a pergunta do round.
+  perguntar na célula vazia ou com "?"; um nome que já está lá fica, e outro diferente vira a pergunta do round. O mesmo
+  jogador escrito pela metade é completado, também sem perguntar: "Kyno" (a 0.17.55 tirava a sigla) vira "Kyno.DZ"; nunca o
+  contrário. O round com uma pergunta sobre outra coisa também ganha os nomes que faltam (``Swap.names``).
+- Na mesma partida cada adversário tem um nome só, mesmo que com uma letra errada (pedido dele, 24/12: "não quero que tenha DOMan
+  e DDMan na mesma partida"): vale o que a aba já tem, para as linhas novas, as de lá e as dos rounds que não estão neste envio
+  (``_one_name``, ``_others``). O que ele corrige numa linha só vale na partida toda.
 - A hora que já está lá (dele ou do programa) fica, se é a mesma (até ``SLACK_S`` de diferença) ou se o programa não sabe. Se é
   outra, ou se a kill dela não está mais na "Dados das Taticas", é uma pergunta por round (``ClockClash``).
 - A ordem da aba é a da "Dados das Taticas" (``_Order``): o round novo entra embaixo do que vem antes dele. Se ele ordenou a aba
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import NamedTuple
@@ -322,16 +328,19 @@ def _unknown(value: str) -> bool:
 
 
 def _same_enemy(a: str, b: str) -> bool:
-    """O mesmo adversário, escrito de outro jeito? (com a sigla do time, maiúsculas, o "i" lido como "l")"""
-    x, y = (oponente.key(oponente.shown(n)) for n in (a, b))
-    return x == y if x or y else a.strip() == b.strip()
+    """O mesmo adversário, escrito de outro jeito?"""
+    return oponente.same_nick(a, b)
 
 
 def _enemy_of(was: str, now: str, sure: bool) -> tuple[str, bool]:
-    """(o "Opponent" que fica, o programa diz outro nome que o da aba?). O que está lá fica; a célula vazia ou com "?" recebe o
-    do programa. ``sure``: as duas linhas são mesmo da mesma kill (``_sure``); sem isso, o nome do programa não entra."""
+    """(o "Opponent" que fica, o programa diz outro nome que o da aba?). O que está lá fica, a não ser que o do programa seja o
+    mesmo nome mais completo (``oponente.better``); a célula vazia ou com "?" recebe o do programa. ``sure``: as duas linhas são
+    mesmo da mesma kill (``_sure``); sem isso, o nome do programa não entra."""
     if not _unknown(was):
-        return was, sure and not _unknown(now) and not _same_enemy(was, now)
+        if not sure or _unknown(now):
+            return was, False
+        same = _same_enemy(was, now)
+        return oponente.better(was, now) if same else was, not same
     if sure and now:
         return now, False
     return was or (DOUBT if now else ""), False
@@ -406,10 +415,15 @@ def _loose(link: str, moment: str, starts) -> bool:
 
 
 # Que linha é qual, entre as do mesmo jogador e do mesmo evento: a da mesma hora; a sem hora que agora se sabe; a hora que ele
-# pôs onde o programa não sabe; as duas sem; e, por fim, a que tem outra hora
+# pôs onde o programa não sabe (nas duas, só se o adversário não é outro); as duas sem; e, por fim, a que tem outra hora
 _RULES = (lambda a, b: a.time is not None and a.time == b.time, _near,
-          lambda a, b: a.time is None and b.time is not None, lambda a, b: a.time is not None and b.time is None,
+          lambda a, b: a.time is None and b.time is not None and not _other_enemy(a, b),
+          lambda a, b: a.time is not None and b.time is None and not _other_enemy(a, b),
           lambda a, b: a.time is None, lambda a, b: True)
+
+
+def _other_enemy(a: Row, b: Row) -> bool:
+    return not (_unknown(a.opponent) or _unknown(b.opponent) or _same_enemy(a.opponent, b.opponent))
 
 
 def _pairs(there: list[Row], now: list[Row]) -> tuple[dict[int, int], list[int]]:
@@ -476,6 +490,40 @@ def compare(there: list[Row], now: list[Row], starts=frozenset()) -> tuple[str, 
     return level, _place(rows, late), theirs, ours + (extra if theirs else [])
 
 
+def _one_name(rounds) -> dict[str, str]:
+    """{cada jeito de escrever um adversário: o que fica na partida} (``oponente.one_name``). ``rounds``: [(as linhas que já estão
+    escritas, as do programa)] de cada round dela."""
+    there, now, pairs = Counter(), Counter(), Counter()
+    for old, new in rounds:
+        there.update(x.opponent for x in old)
+        now.update(x.opponent for x in new)
+        for i, n in _pairs(old, new)[0].items():
+            if all(map(oponente.known, (old[n].opponent, new[i].opponent))) and _sure(old[n], new[i], old, new):
+                pairs[old[n].opponent, new[i].opponent] += 1
+    apart = oponente.died_together({x.opponent for x in rows if x.event == "Kill"} for both in rounds for rows in both)
+    return oponente.one_name(there, now, pairs, apart)
+
+
+def _fits(rows: list[Row]) -> bool:
+    """O script aceita estas linhas como estão? (as que ele escreveu voltam inteiras, e uma recusada travaria o vídeo)"""
+    return all((r.link == "" or _LINK_RE.fullmatch(r.link)) and r.result in ("W", "L", DOUBT, "")
+               and all(re.fullmatch(r"[^\s=+\-@'][^\n]{0,59}", x) for x in (r.team, r.map, r.who, *filter(None, (r.side, r.bomb, r.opponent))))
+               for r in rows)
+
+
+def _renamed(rows: list[Row], names: dict[str, str]) -> list[Row]:
+    return [x._replace(opponent=names.get(x.opponent, x.opponent)) for x in rows]
+
+
+def _filled(there: list[Row], now: list[Row]) -> list[Row]:
+    """As linhas da aba com o nome que falta nelas e o programa sabe: entra também no round com uma pergunta, que é só do resto."""
+    out = list(there)
+    for i, n in _pairs(there, now)[0].items():
+        if _unknown(there[n].opponent) and oponente.known(now[i].opponent) and there[n].time and _sure(there[n], now[i], there, now):
+            out[n] = there[n]._replace(opponent=now[i].opponent)
+    return out
+
+
 def _completed(rows: list[Row], other: list[Row]) -> list[Row]:
     """As linhas de um vídeo com a hora que só o outro vídeo da mesma partida sabe (e o plant que só ele viu)."""
     pairs, _ = _pairs(rows, other)
@@ -508,21 +556,24 @@ class ClockClash(Clash):
 
     before: tuple = ()
     after: tuple[Row, ...] = ()
+    there: tuple[Row, ...] = ()          # as de lá, já com os nomes que entram sem pergunta
 
     @property
     def seen(self) -> tuple:
         """As linhas de lá sem o número, que muda quando ele ordena a aba."""
-        return tuple(sorted(tuple(map(str, values[1:])) for values in self.before))
+        return tuple(sorted(self.there))
 
 
 @dataclass
 class Swap:
-    """As linhas de um round que mudam: ``before`` como vieram do script, ``after`` como ficam. ``asked``: ele mandou trocar."""
+    """As linhas de um round que mudam: ``before`` como vieram do script, ``after`` como ficam. ``asked``: ele mandou trocar;
+    ``names``: só os nomes que faltavam, num round em que ainda há uma pergunta."""
 
     want: Want
     before: tuple
     after: list[Row]
     asked: bool = False
+    names: bool = False
 
 
 @dataclass
@@ -539,7 +590,7 @@ class Plan:
 
 def wanted(sheet: Sheet, maps: list[MapIn]) -> Plan:
     """O que cada round leva, ainda sem a aba: ``wants``, ``waits`` e os avisos dos vídeos sem a hora."""
-    plan, placed = Plan(), {}
+    plan, placed, videos = Plan(), {}, {}
     for m in maps:
         if m.out.no_clock or not _timed(m.out) or m.start is None and not m.waiting:
             continue
@@ -550,13 +601,12 @@ def wanted(sheet: Sheet, maps: list[MapIn]) -> Plan:
             if isinstance(found, str):
                 plan.waits.setdefault(m.at, {})[r.round] = found
                 continue
-            first = placed.get((m.start, r.round))
-            if first is None:
+            videos.setdefault(m.start, {}).setdefault(m.at, {})[r.round] = found
+            if (m.start, r.round) not in placed:
                 placed[m.start, r.round] = found
                 plan.wants.append(found)
-            else:                                              # (outro vídeo da mesma partida: completa o "?" do primeiro)
-                first.rows = _completed(first.rows, found.rows)
-                first.differs = first.differs if found.differs else ""
+    for start, seen in videos.items():
+        _join(placed, start, list(seen.values()))
     known, said = {start for start, _ in placed}, set()
     for m in maps:
         why = m.out.no_clock or ("" if _timed(m.out) or not any(r.moments for r in m.out.rounds) else
@@ -565,6 +615,21 @@ def wanted(sheet: Sheet, maps: list[MapIn]) -> Plan:
             said.add((m.out.video, why))
             plan.notes.setdefault(m.at, []).append(NONE + why)
     return plan
+
+
+def _join(placed: dict[tuple[int, int], Want], start: int, videos: list[dict[int, Want]]) -> None:
+    """Os vídeos da mesma partida ({round: o que ele leva} de cada um): o nome que um dá a um adversário vale nos outros, e cada um
+    completa o "?" do primeiro que tem o round (o que está em ``placed``)."""
+    for i, rounds in enumerate(videos[1:], 1):
+        before = [(no, w) for was in videos[:i] for no, w in was.items()]
+        names = _one_name([(w.rows, rounds[no].rows if no in rounds else []) for no, w in before] + [([], w.rows) for w in rounds.values()])
+        for w in (*(w for _, w in before), *rounds.values()):
+            w.rows = _renamed(w.rows, names)
+    for no, w in ((no, w) for rounds in videos for no, w in rounds.items()):
+        first = placed[start, no]
+        if w is not first:
+            first.rows = _completed(first.rows, w.rows)
+            first.differs = first.differs if w.differs else ""
 
 
 def _timed(out: MapOut) -> bool:
@@ -579,16 +644,27 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
     blocks = _Blocks(sheet, maps)
     taken: set[int] = set()
     new: list[Want] = []
-    for want in out.wants:
-        if not want.rows:
-            continue
+    found, matches, others = [], {}, {}
+    for want in (w for w in out.wants if w.rows):
         lines, doubtful = _lines_of(tab, want, blocks)
         lines = [n for n in lines if n not in taken]
         taken.update(lines)
+        found.append((want, lines, doubtful))
+        if not doubtful:
+            matches.setdefault(want.start, []).append(([tab.rows[n] for n in lines], want.rows))
+    for start in matches:
+        others[start] = _others(tab, [w for w in out.wants if w.start == start and w.rows], blocks, taken)
+        matches[start] += [([tab.rows[n] for n in lines], []) for lines in others[start].values()]
+    names = {start: _one_name(rounds) for start, rounds in matches.items()}
+    for want, lines, doubtful in found:
+        want.rows = _renamed(want.rows, names.get(want.start, {}))
+        now = [tab.rows[n] for n in lines]
+        there = _filled(_renamed(now, names.get(want.start, {})), want.rows)
         if odd := tab.odd(want.rows[0]):
             _note(out, want, f"{{}} tem na aba uma linha escrita de outro jeito (a {odd[0]}): não mexi")
             continue
-        level, rows, theirs, ours = compare([tab.rows[n] for n in lines], want.rows, want.starts)
+        level, rows, theirs, ours = compare(there, want.rows, want.starts)
+        level = FILL if level == SAME and there != now else level
         if doubtful and level != SAME:
             _note(out, want, "{} já está na aba, e não sei de qual das duas partidas do dia: não mexi")
             continue
@@ -596,27 +672,49 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
             if want.key not in mine:
                 new.append(want)
         elif level == SAME:
-            out.same[want.key] = [tab.rows[n] for n in lines]
+            out.same[want.key] = now
         else:
             before = tuple(tuple(tab.raw[n]) for n in lines)
-            now = [tab.rows[n] for n in lines]
             follows = (want.start, want.round) in follow and sorted(mine.get(want.key, ())) == sorted(now)
             if level == FILL or follows:
                 out.swaps.append(Swap(want, before, rows, follows))
             else:
+                there = [r._replace(link=_kept(r.link, want.rows[0].link)) for r in there]
                 size = f"o round passa de {len(lines)} para {len(rows)} linhas" if len(lines) != len(rows) else ""
                 if want.differs and sorted(r[7:9] for r in now) != sorted(r[7:9] for r in rows):
                     # (quem pede a troca é a correção dele na "Dados das Taticas", e não o programa)
                     size = "; ".join(filter(None, (CORRECTED.format(sheet.tab), size)))
                 out.clashes.append((want.at, ClockClash(want.label, want.round, WHAT, "; ".join(theirs),
                                                         "; ".join(ours) or "não tem", (), want.url, size, before=before,
-                                                        after=tuple(rows))))
+                                                        after=tuple(rows), there=tuple(there))))
+                if [r.opponent for r in there] != [r.opponent for r in now] and _fits(there):
+                    out.swaps.append(Swap(want, before, there, names=True))      # (o nome que faltava não espera a resposta dele)
+    for start, rounds in others.items():
+        first = next(w for w in out.wants if w.start == start)
+        for no, lines in rounds.items():
+            now = [tab.rows[n] for n in lines]
+            rows = _renamed(now, names[start])
+            if rows != now and _fits(rows):
+                out.swaps.append(Swap(Want(first.at, first.label, start, no, rows), tuple(tuple(tab.raw[n]) for n in lines), rows, names=True))
     if new:
         order = _Order(tab, blocks)
         out.new = sorted(((order.below(w), w) for w in new), key=lambda x: (x[0], blocks.place(x[1].start, x[1].round)))
         out.unsorted = not order.sorted
     touched = {w.key for w in (*new, *(s.want for s in out.swaps))} | {(i, x.round) for i, x in out.clashes}
     _say_differences(out, [w for w in out.wants if w.differs and w.key in touched])
+    return out
+
+
+def _others(tab: Tab, wants: list[Want], blocks: _Blocks, taken: set[int]) -> dict[int, list[int]]:
+    """{round: as linhas da aba} dos rounds desta partida que não estão neste envio (de outro vídeo dela, ou que esperam): neles só o
+    nome do adversário acompanha."""
+    row, here, out = wants[0].rows[0], {w.round for w in wants}, {}
+    twins = blocks.of(*row[:3])
+    for no in range(1, O.BLOCK + 1):
+        lines = [n for n in tab.of(row._replace(round=no)) if n not in taken] if no not in here else []
+        if lines and not tab.odd(row._replace(round=no)) and (
+                len(twins) < 2 or all(blocks.owner(tab.rows[n].link, no, twins) == wants[0].start for n in lines)):
+            out[no] = lines
     return out
 
 

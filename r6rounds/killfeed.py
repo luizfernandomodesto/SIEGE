@@ -1478,7 +1478,7 @@ class KillFeedSearch:
     def __init__(self, path, *, max_height: int, make_tracker, log=print, on_progress=None,
                  tail_s: float = 0.0, tail_end: float | None = None, tab=None, tab_tail_s: float = 0.0,
                  replay=None, cards=None, grid_replay=None, bombs=None, picks=None, grid_tail_s: float = 0.0,
-                 box=None):
+                 box=None, grid_tab=None):
         self.path, self.max_height = path, max_height
         self.make_tracker = make_tracker
         self.log, self.on_progress = log, on_progress
@@ -1508,6 +1508,9 @@ class KillFeedSearch:
         # quem grava os momentos que importam (``caixapreta.Recorder``; None = ninguém): só olha, nada daqui usa o que
         # ele grava
         self.box = box
+        # quem guarda o TAB aberto numa tela da grade (``tabgrade.GridTabWatcher``; None = ninguém), para o nick do
+        # adversário: também só olha
+        self.grid_tab = grid_tab
         self.presence = None
         if cards is not None:
             from .donocard import Presence
@@ -1845,6 +1848,12 @@ class KillFeedSearch:
         if self.replay is not None:
             self.replay.look(t, tile, feed.index)
 
+    def _look_grid_tab(self, feed: _TileFeed, t: float, frame: np.ndarray) -> None:
+        """A tela da grade vai para quem guarda o TAB (``grid_tab``), que nunca levanta."""
+        if self.grid_tab is not None:
+            x, y, w, h = feed.rect
+            self.grid_tab.look(t, frame[y:y + h, x:x + w], feed.index)
+
     def run(self, segments: list[tuple[float, float]]) -> list[Line]:
         t0 = time.time()
         total = sum(hi - lo for lo, hi in segments) or 1.0
@@ -1887,6 +1896,8 @@ class KillFeedSearch:
                                 feed.dark_miss = 0
                         feed.last_t = t
                         self._read_tile(feed, t, src)
+                        if grid:
+                            self._look_grid_tab(feed, t, src)
                         shown.append((feed.index, feed.rect, src))
                     if grid:
                         for feed in self._lost(t, tiles, seen):
@@ -1897,6 +1908,7 @@ class KillFeedSearch:
                                 feed.last_t = t
                                 seen.append(feed.index)
                                 self._read_tile(feed, t, alt)
+                                self._look_grid_tab(feed, t, alt)
                                 shown.append((feed.index, feed.rect, alt))
                     if self.box is not None:
                         self.box.look(t, frame, shown, [self.feeds[i] for i in seen], self.icons.rows)
@@ -3885,6 +3897,9 @@ class RoundKills:
     # grade: a morte de cada um dos nossos nos ícones (também a que o feed deu), só a que é dele mesmo (``_whose_deaths``):
     # jogador -> {tela: a hora em que o ícone apagou nela} (``momentos``)
     icon_times: dict = field(default_factory=dict)
+    # grade: de quem é cada tela, e as mortes nossas nos ícones [(hora, {tela: lugar que apagou}, os nomes das mortes do feed perto
+    # dela)]: é o que diz de quem é cada ícone da barra (``personagens.by_owner``); None sem os ícones
+    bar: tuple | None = None
     # as kills lidas a mais que as 5 possíveis no round, que saíram no fim (``cap_kills``): (jogador, hora ou None)
     over: list = field(default_factory=list)
     # as kills são as do round refeito no jogo recriado (``_from_redone``): a hora do banner dele; None = do próprio round
@@ -6645,6 +6660,9 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             # Objetivo: ele continua o de antes)
             icon_order = _icon_rules(windows, icons, tile_owners or whose,
                                      maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows])
+            for ev, *_ in windows:
+                ours = icon_order[id(ev)][2] if id(ev) in icon_order else []
+                ev.kills.bar = dict(tile_owners or whose), [(d.t, dict(d.slots), sorted(near)) for d, near in ours]
         if not single:
             bars = {id(p.ev): _bar_order(*icon_order[id(p.ev)],
                                          segments_now(presence, p.rec["t"] - LOOK_S, p.rec["t"] + LOOK_S), tile_owners)
@@ -7592,6 +7610,10 @@ def to_readings(search: KillFeedSearch) -> dict:
     # fica como era
     if search.tab is not None and search.tab.frames and single_screen(out["telas"], search.frame_w):
         out["tab"] = search.tab.to_dict()
+    # o TAB aberto numa tela da grade (``tabgrade``, a partir da 0.17.56), só na grade e se algum foi achado
+    grid_tab = getattr(search, "grid_tab", None)
+    if grid_tab is not None and grid_tab.crops and not single_screen(out["telas"], search.frame_w):
+        out["tab_grade"] = grid_tab.to_dict()
     # o nick do card da escolha de operador e os trechos de cada tela (``donocard``), só na grade
     cards = getattr(search, "cards", None)
     if cards is not None and not single_screen(out["telas"], search.frame_w):

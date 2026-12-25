@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -170,7 +171,8 @@ def test_the_opponent_is_in_the_moment_and_in_the_clock_tab(tmp_path):
     _, grid = _decided(events, died={"Kason"})
     assert [(m.who, m.kind, m.clock, m.opponent) for m in grid] == [
         ("GMZ", "kill", "2:20", ""), ("Atom", "kill", "2:00", ""), ("Kason", "morreu", "1:30", "")]
-    assert [m.text() for m in grid] == [m.text() for m in got]           # (o nome não muda nada do resto)
+    assert [m.text() for m in got] == ["GMZ matou Ashn 2:20", "Atom kill 2:00", "Kason morreu para Savage 1:30"]
+    assert [m.text() for m in grid] == ["GMZ kill 2:20", "Atom kill 2:00", "Kason morreu 1:30"]
 
     source = VideoSource(Path("v.mp4"), "vs M80 7/13 STATS", video_id="abcdefghijk", date="2026-07-13")
     rows = sheet_rows([match_], source)
@@ -201,6 +203,67 @@ def test_the_feed_lines_keep_what_was_read():
     assert got and [p.enemy for ln in got for p in ln.reads if p.killer == "GMZ"] == ["fashn.m8o", "ashn.m8o"]
     assert any(p.victim == "Atom" and p.other.startswith("savage") for ln in got for p in ln.reads)
     assert KF.Line(0, 1.0, 1, []) == KF.Line(0, 1.0, 1, [], reads=got[0].reads)      # (não entra na comparação)
+
+
+# ------------------------------------------------------------------ um nome só por jogador na partida
+
+FIVE = ("DDMan.CAG", "Nina.SCARZ", "REC.SCARZ", "ShuReap.CAG", "chibisiuuu")
+
+
+@pytest.mark.parametrize("there, pairs, expected", [
+    # a letra trocada: vale o que já está escrito, mesmo numa linha só (é ele corrigindo)
+    ({"DOMan": 7}, {("DOMan", "DDMan.CAG"): 5}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
+    ({"DOMan": 1, "DDMan.CAG": 5}, {}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
+    ({"DOMan": 1, "DDMann": 2, "DDMan": 9}, {}, {n: "DDMann.CAG" for n in ("DOMan", "DDMan", "DDMann", "DDMan.CAG")}),
+    # um lance em que ele trocou o jogador não separa os dois; vários, sim
+    ({"DOMan": 3}, {("DOMan", "Nina.SCARZ"): 1}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
+    ({"DOMan": 4}, {("DOMan", "Nina.SCARZ"): 1, ("DOMan", "DDMan.CAG"): 3}, {"DOMan": "DOMan.CAG", "DDMan.CAG": "DOMan.CAG"}),
+    ({"DDMan": 3}, {("DDMan", "DDMan.CAG"): 3}, {"DDMan": "DDMan.CAG", "DDMan.CAG": "DDMan.CAG"}),
+    # muito diferente: só com vários lances em que os dois são o mesmo
+    ({"chibislin": 4}, {("chibislin", "chibisiuuu"): 4}, {"chibislin": "chibislin", "chibisiuuu": "chibislin"}),
+    # ... ou por ser o que sobra: o time só tem 5
+    ({"chibislin": 4}, {}, {"chibislin": "chibislin", "chibisiuuu": "chibislin"}),
+    ({"chibislin": 4}, {("chibislin", "Nina.SCARZ"): 1}, {"chibislin": "chibislin"}),
+    ({"Canadian.SR": 4}, {("Canadian.SR", "Nina.SCARZ"): 4}, {"Canadian.SR": "Canadian.SR"}),
+    # os dois jeitos de lá, de um jogador que o programa de agora não lê
+    ({"Spoit.BD": 4, "Spolt": 1}, {}, {"Spoit.BD": "Spoit.BD", "Spolt": "Spoit.BD"}),
+    # os lances dizem que é outro jogador
+    ({"RINA": 4}, {("RINA", "REC.SCARZ"): 4}, {"RINA": "RINA"}),
+    ({"RED": 1}, {("RED", "REC.SCARZ"): 1}, {"RED": "RED.SCARZ", "REC.SCARZ": "RED.SCARZ"}),
+    ({"TK": 3, "?": 2, "": 1}, {}, {}),
+])
+def test_one_player_has_one_name(there, pairs, expected):
+    assert OP.one_name(Counter(there), FIVE, Counter(pairs)) == expected
+
+
+def test_two_players_with_names_alike_are_never_one():
+    five = ("JJ.5F", "NJ.5F", "FO.5F", "Eddy.C9", "Ewzy.C9")
+    there = Counter({"JJ.5F": 5, "NJ": 3, "Eddy": 9, "Ewzy.C9": 2})
+    assert OP.one_name(there, five, Counter({("JJ.5F", "NJ.5F"): 5})) == {
+        "JJ.5F": "JJ.5F", "NJ": "NJ.5F", "NJ.5F": "NJ.5F", "Eddy": "Eddy.C9", "Eddy.C9": "Eddy.C9", "Ewzy.C9": "Ewzy.C9"}
+    assert OP.one_name(there, five[1:], Counter({("JJ.5F", "NJ.5F"): 1}))["JJ.5F"] == "JJ.5F"
+    # ele escreveu "Ewzy" onde o programa diz "Eddy": são dois, porque o "Eddy" também está lá
+    assert OP.one_name(there, five[:4], Counter({("Ewzy.C9", "Eddy.C9"): 3}))["Ewzy.C9"] == "Ewzy.C9"
+    # ... mesmo que ele tenha escrito mais vezes que o outro
+    assert OP.one_name(Counter({"JJ": 4, "NJ.5F": 2}), five[1:], Counter({("JJ", "NJ.5F"): 4, ("NJ.5F", "NJ.5F"): 2}))["JJ"] == "JJ"
+    # duas metades da partida lidas em vídeos diferentes: somam mais de 5, e os pares mais parecidos viram um
+    got = OP.one_name(Counter({"njr.DZ": 4, "J90.DZ": 5, "Fultz.DZ": 3, "Nuers.DZ": 2}),
+                      ["nqr.DZ", "J80.DZ", "Fuiiz.DZ", "Naars.DZ", "Kyno.DZ"], Counter())
+    assert {got.get(n, n) for n in ("nqr.DZ", "J80.DZ", "Fuiiz.DZ", "Naars.DZ")} == {"njr.DZ", "J90.DZ", "Fultz.DZ", "Nuers.DZ"}
+    # ... só os que sobram: o "Ewzy" de um vídeo e o "Eddy" do outro continuam dois
+    got = OP.one_name(Counter({"Ewzy.C9": 3, "Revps.C9": 2, "Spoit.C9": 2, "Rina.C9": 1}), ["Eddy.C9", "ueaps.C9", "Spoit.C9", "Rina.C9"], Counter())
+    assert got["ueaps.C9"] == "Revps.C9" and got["Ewzy.C9"] == "Ewzy.C9" and got.get("Eddy.C9", "Eddy.C9") == "Eddy.C9"
+    # ... e com dois pares iguais para um lugar só, nenhum
+    got = OP.one_name(Counter({"Ewzy.C9": 3, "Kyno.C9": 2, "Spoit.C9": 2, "Rina.C9": 1}), ["Eddy.C9", "Kyta.C9", "Spoit.C9", "Rina.C9"], Counter())
+    assert all(got.get(n, n) == n for n in ("Eddy.C9", "Ewzy.C9", "Kyno.C9", "Kyta.C9"))
+    # "Edzy" é o "Eddy" com uma letra errada, e o programa de agora não leu o "Eddy": morreu num round em que o "Ewzy" também morreu
+    there, now = Counter({"Edzy.C9": 8, "Ewzy.C9": 8}), ["Ewzy.C9", "Spoit.C9", "Rina.C9", "Reaps.C9"]
+    apart = OP.died_together([{"Edzy.C9", "Ewzy.C9", "?"}, {"Ewzy.C9", "Ewzy", "TK"}, set()])
+    assert apart == {frozenset(("Edzy.C9", "Ewzy.C9"))}
+    assert OP.one_name(there, now, Counter(), apart)["Ewzy.C9"] == "Ewzy.C9" != OP.one_name(there, now, Counter(), apart)["Edzy.C9"]
+    assert len(set(OP.one_name(there, now, Counter()).values())) == 1
+    # nome curto parecido com outro não é ele, se os dois cabem no time
+    assert OP.one_name(Counter({"RED": 1}), FIVE[1:], Counter({("RED", "REC.SCARZ"): 1})) == {"RED": "RED"}
 
 
 # ------------------------------------------------------------------ a planilha do programa

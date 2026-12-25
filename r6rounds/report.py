@@ -555,8 +555,7 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
 
     def moments(ev: RoundEvent) -> tuple:
         try:
-            return tuple(m._replace(link=(source.link_at(m.t - LINK_BEFORE_S) or "") if source and m.t is not None else "")
-                         for m in round_fields(ev))
+            return tuple(m._replace(link=moment_link(source, m)) for m in round_fields(ev))
         except Exception:      # noqa: BLE001 - é só mais um campo: sai "?" (``clock_rows``), e a planilha é gravada
             return ()
 
@@ -596,6 +595,12 @@ class ClockRow(NamedTuple):
     opponent_nick: str
     clock: str
     link: str
+
+
+def moment_link(source: VideoSource | None, moment: Moment, start: str = "") -> str:
+    """O link do vídeo no momento em que a linha entrou no kill feed, uns segundos antes (``LINK_BEFORE_S``); sem a hora dela,
+    ``start`` (o do começo do round); "" sem o link do vídeo."""
+    return (source.link_at(moment.t - LINK_BEFORE_S) or "") if source and moment.t is not None else start
 
 
 def clock_rows(rows: list[SheetRow]) -> list[ClockRow]:
@@ -1074,7 +1079,9 @@ _FORMATS = (('0', '0', ''), ('0', '1', ' applyFont="1"'), ('164', '0', ' applyNu
             ('0', '2', ' applyFont="1"'), ('0', '3', ' applyFont="1"'), ('0', '1', ' applyFont="1"'),
             ('0', '3', ' applyFont="1"'),
             # 7 e 8 (0.17.12): o "CONFERIR" do Objetivo em amarelo (``answers.WARN``), e a célula dele
-            ('0', '4', ' applyFont="1"'), ('0', '4', ' applyFont="1"'))
+            ('0', '4', ' applyFont="1"'), ('0', '4', ' applyFont="1"'),
+            # 9: o link de clicar (azul, sublinhado)
+            ('0', '5', ' applyFont="1"'))
 BORDERED = len(_FORMATS)
 _CENTERED = (5, 6, 8)
 
@@ -1113,6 +1120,8 @@ def _date_cell(ref: str, iso: str | None, edge: int = 0) -> str:
 
 
 _XML_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_XML_RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+MAX_LINKS = 65_000        # (o Excel aceita 65.530 links por aba)
 
 
 def _sheet_xml(rows: list[str], widths: list[int], after: str = "") -> str:
@@ -1122,6 +1131,18 @@ def _sheet_xml(rows: list[str], widths: list[int], after: str = "") -> str:
             '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
             'state="frozen"/></sheetView></sheetViews>'
             f'<cols>{cols}</cols><sheetData>{"".join(rows)}</sheetData>{after}</worksheet>')
+
+
+def _links_xml(cells: list[tuple[str, str]]) -> str:
+    """O pedaço da aba que faz de cada célula (referência, link) um link de clicar: no Excel, o texto sozinho não é."""
+    from xml.sax.saxutils import quoteattr
+
+    cells = [(ref, url) for ref, url in cells if url.startswith("https://")][:MAX_LINKS]
+    if not cells:
+        return ""
+    return (f'<hyperlinks xmlns:r="{_XML_RELS}">' + "".join(
+        f'<hyperlink ref="{ref}" r:id="rId{n}" display={quoteattr(url)}/>' for n, (ref, url) in enumerate(cells, start=1))
+        + "</hyperlinks>")
 
 
 def _write_xlsx(data: list[SheetRow], path: Path) -> None:
@@ -1157,11 +1178,12 @@ def _clock_tab(rows: list[ClockRow]) -> tuple[str, str, str]:
             elif field in ("clock", "who", "opponent_nick") and value == DOUBT:
                 text = _cell(ref, value, 8 + edge)
             else:
-                text = _cell(ref, value, (5 if field == "clock" else 0) + edge)
+                text = _cell(ref, value, (5 if field == "clock" else 9 if field == "link" and value else 0) + edge)
             cells.append(text or (f'<c r="{ref}" s="{edge}"/>' if edge else ""))
         out.append(f'<row r="{i}">{"".join(cells)}</row>')
     area = f"A1:{letters[-1]}{len(rows) + 1}"
-    return CLOCK_TAB, _sheet_xml(out, [w for _, w in CLOCK_COLUMNS], f'<autoFilter ref="{area}"/>'), area
+    links = _links_xml([(f"{letters[-1]}{i}", row.link) for i, row in enumerate(rows, start=2)])
+    return CLOCK_TAB, _sheet_xml(out, [w for _, w in CLOCK_COLUMNS], f'<autoFilter ref="{area}"/>' + links), area
 
 
 def _rounds_tab(data: list[SheetRow]) -> str:
@@ -1211,13 +1233,25 @@ def _rounds_tab(data: list[SheetRow]) -> str:
     return _sheet_xml(rows, [w for _, _, w in SHEET_COLUMNS])
 
 
+def _link_rels(content: str) -> str | None:
+    """O arquivo que diz para onde vai cada link de uma aba (``_links_xml``); None na aba sem nenhum."""
+    found = re.findall(r'<hyperlink ref="[A-Z]+\d+" r:id="(rId\d+)" display="([^"]*)"/>', content)
+    if not found:
+        return None
+    kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            + "".join(f'<Relationship Id="{id_}" Type="{kind}" Target="{url}" TargetMode="External"/>' for id_, url in found)
+            + "</Relationships>")
+
+
 def _save_xlsx(tabs: list[tuple[str, str, str | None]], path: Path) -> None:
     """Grava o .xlsx com as abas (nome, conteúdo da aba, área do filtro ou None), sem biblioteca extra."""
     import zipfile
     from xml.sax.saxutils import escape
 
     main = _XML_MAIN
-    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    rel = _XML_RELS
     pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
     sheets = "".join(f'<sheet name="{escape(name)}" sheetId="{n}" r:id="rId{n}"/>'
                      for n, (name, _, _) in enumerate(tabs, start=1))
@@ -1254,11 +1288,12 @@ def _save_xlsx(tabs: list[tuple[str, str, str | None]], path: Path) -> None:
         "xl/styles.xml": (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="{main}">'
             '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/></numFmts>'
-            '<fonts count="5"><font><sz val="11"/><name val="Calibri"/></font>'
+            '<fonts count="6"><font><sz val="11"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><color rgb="FF1F9D55"/><name val="Calibri"/></font>'
             '<font><b/><sz val="11"/><color rgb="FFD64545"/><name val="Calibri"/></font>'
-            '<font><b/><sz val="11"/><color rgb="FFE07000"/><name val="Calibri"/></font></fonts>'
+            '<font><b/><sz val="11"/><color rgb="FFE07000"/><name val="Calibri"/></font>'
+            '<font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font></fonts>'
             '<fills count="2"><fill><patternFill patternType="none"/></fill>'
             '<fill><patternFill patternType="gray125"/></fill></fills>'
             '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
@@ -1269,6 +1304,8 @@ def _save_xlsx(tabs: list[tuple[str, str, str | None]], path: Path) -> None:
             '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             '</styleSheet>'),
         **{f"xl/worksheets/sheet{n}.xml": content for n, (_, content, _) in enumerate(tabs, start=1)},
+        **{f"xl/worksheets/_rels/sheet{n}.xml.rels": rels for n, (_, content, _) in enumerate(tabs, start=1)
+           if (rels := _link_rels(content)) is not None},
     }
     tmp = path.with_suffix(".tmp")
     try:
@@ -1339,13 +1376,19 @@ def cause_lines(match: MatchMap) -> list[str]:
                + (f"  [{fixed_note(ev.result, ev.fixed_from)}]" if ev.fixed_from else "") for ev in match.rounds])
 
 
-def clock_lines(match: MatchMap) -> list[str]:
+def clock_lines(match: MatchMap, source: VideoSource | None = None, starts: dict | None = None) -> list[str]:
     """O bloco "Relógio das kills" do mapa no resultado.txt: em cada round, uma linha por kill, por morte e pelo plant, no
-    formato do analista ("Spiritz kill 2:20")."""
+    formato do analista ("Spiritz matou Kyno.DZ 2:20"), com o link do vídeo nessa hora; ``starts``: os do começo de cada round
+    (``inicio_round.map_links``), para a linha sem hora."""
     lines = ["Relógio das kills (o que o relógio do round marcava; \"plant +0:12\" = 12 s depois do plant; ? = não deu para saber):"]
-    for ev in match.rounds:
+    try:
+        wide = max([26, *(len(m.text()) for ev in match.rounds for m in round_fields(ev) if m.kind != UNREAD)])
+    except Exception:                # noqa: BLE001 - o round com erro diz isso na linha dele, aqui embaixo
+        wide = 26
+    for i, ev in enumerate(match.rounds):
+        start = (starts or {}).get((match.number, i + 1)) or ""
         try:
-            found = [f"    {m.text()}" for m in round_fields(ev)]
+            found = [f"    {m.text():<{wide}}  {moment_link(source, m, start)}".rstrip() for m in round_fields(ev)]
         except Exception as exc:      # noqa: BLE001 - é só mais um campo: o resto do arquivo é gravado, e o erro fica dito nele
             found = [f"    erro do programa ({type(exc).__name__}: {exc})"]
         if found:
@@ -1353,12 +1396,13 @@ def clock_lines(match: MatchMap) -> list[str]:
     return lines if len(lines) > 1 else []
 
 
-def _clock_html(source: VideoSource, ev: RoundEvent) -> str:
-    """A célula "Relógio das kills" do round no relatório: uma linha por momento, com o link do vídeo uns segundos antes."""
+def _clock_html(source: VideoSource, ev: RoundEvent, start: str = "") -> str:
+    """A célula "Relógio das kills" do round no relatório: uma linha por momento, com o link do vídeo uns segundos antes (na
+    que não tem hora, ``start``, o do começo do round)."""
     out = []
     try:
         for m in round_fields(ev):
-            link = source.link_at(m.t - LINK_BEFORE_S) if m.t is not None else None
+            link = moment_link(source, m, start)
             text = html.escape(m.text())
             out.append(f"<a href='{html.escape(link)}'>{text}</a>" if link else text)
     except Exception as exc:      # noqa: BLE001 - é só mais um campo: o relatório é gravado, e o erro fica dito nele
@@ -1367,7 +1411,10 @@ def _clock_html(source: VideoSource, ev: RoundEvent) -> str:
 
 
 def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
+    from .inicio_round import map_links
+
     lines = [f"Vídeo: {source.title}"]
+    starts = map_links(maps, source)
     if not maps:
         lines.append("Nenhum banner de fim de round encontrado.")
         return "\n".join(lines)
@@ -1389,7 +1436,7 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
             from .tabkd import map_lines
 
             lines.extend(map_lines(match))
-            lines.extend(clock_lines(match))
+            lines.extend(clock_lines(match, source, starts))
     doubtful = [(m, ev) for m in maps for ev in m.rounds if needs_review(ev)]
     doubtful += [(m, ev) for m in maps for ev in m.discarded]
     if doubtful:
@@ -1566,7 +1613,10 @@ def _bans_html(bans) -> str:
 
 
 def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
+    from .inicio_round import map_links
+
     esc = html.escape
+    starts = map_links(maps, source)
     parts = [
         "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>",
         "<meta name='viewport' content='width=device-width, initial-scale=1'>",
@@ -1593,7 +1643,7 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
                      "Causa</th>"
                      + ("<th title='O que o relógio do round marcava em cada kill e em cada morte nossa'>Relógio das kills"
                         "</th>" if clock else "") + "<th>Observações</th></tr>")
-        for ev in match.rounds:
+        for i, ev in enumerate(match.rounds):
             if ev.placeholder:
                 when = "&mdash;"
             else:
@@ -1606,13 +1656,14 @@ def _write_html(source: VideoSource, maps: list[MatchMap], path: Path) -> None:
             if score and ev.score_checked and not ev.fixed_from:
                 score += " <span class='ok' title='placar confirma o resultado'>&#10003;</span>"
             row_class = " class='review'" if needs_review(ev) else ""
+            moments = _clock_html(source, ev, starts.get((match.number, i + 1)) or "")
             parts.append(
                 f"<tr{row_class}><td>{ev.round_no}</td>"
                 f"<td><span class='chip {esc(ev.result)}'>{esc(ev.result)}</span>"
                 f"{' <span class=muted>' + NOT_IN_VOD + '</span>' if ev.before_recording else ''}</td>"
                 f"<td>{score}</td><td>{when}</td><td>{img_tag}</td><td>{esc(tiles_text(ev))}</td>"
                 f"<td>{esc(ev.how)}</td><td>{esc(cause_text(ev)) if ev.cause or ev.side else ''}</td>"
-                f"{f'<td class=clock>{_clock_html(source, ev)}</td>' if clock else ''}"
+                f"{f'<td class=clock>{moments}</td>' if clock else ''}"
                 f"<td>{esc('; '.join(ev.notes))}</td></tr>"
             )
         parts.append("</table></div>")

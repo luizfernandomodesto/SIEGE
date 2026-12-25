@@ -91,15 +91,26 @@ def folder_sheets(folder) -> list[Path]:
     return sorted(Path(folder).glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
 
 
-def folder_items(folder, say=None, clock: bool = True) -> list[Item]:
+def folder_items(folder, say=None, clock: bool = True, stop=lambda: False) -> list[Item]:
     """Os mapas de todos os vídeos da pasta, na ordem de ``maps_from_folder`` (o dia mais antigo primeiro), cada
     um com a pasta dele (o mesmo vídeo pode estar em dois conjuntos, com o mesmo nome de pasta). ``say``: recebe o andamento;
-    ``clock=False``: sem os horários das kills, que a Homepage não usa."""
+    ``clock=False``: sem os horários das kills, que a Homepage não usa; ``stop()``: verdadeiro se o programa foi fechado no meio
+    da leitura dos nomes dos adversários (``relogio_lives.Stopped``)."""
+    from .relogio_lives import Stopped
+
     found, sheets = [], folder_sheets(folder)
     for n, sheet in enumerate(sheets):
+        where = f"live {n + 1} de {len(sheets)}"
+
+        def tell(done: float) -> None:
+            if stop():
+                raise Stopped
+            if say:
+                say(f"Lendo os nomes dos adversários no kill feed (só na primeira vez): {where}, {100 * done:.0f}%...")
+
         if say:
-            say(f"Lendo os resultados do programa: live {n + 1} de {len(sheets)}...")
-        for m in maps_from_folder(sheet.parent, clock):
+            say(f"Lendo os resultados do programa: {where}...")
+        for m in maps_from_folder(sheet.parent, clock, tell):
             if m.video == sheet.parent.name:             # (e não um vídeo de uma subpasta desta)
                 found.append((("" if m.problem else m.date or "9999", n), Item(m, sheet.parent)))
     return [item for _, item in sorted(found, key=lambda x: x[0])]
@@ -187,6 +198,11 @@ class _ClockBatch:
         return [(w, w.rows, (), False) for _, w in self.new] + [(x.want, x.after, x.before, x.asked) for x in self.swaps]
 
     @property
+    def names(self) -> set[tuple[int, int]]:
+        """Os rounds que só ganham nomes: a pergunta deles continua."""
+        return {x.want.key for x in self.swaps if x.names}
+
+    @property
     def blocks(self) -> list[tuple[int, list[list]]]:
         """As linhas novas como o ``write_clock`` as quer: (a linha de cima, as linhas), um bloco para cada lugar."""
         out: dict[int, list[list]] = {}
@@ -248,6 +264,7 @@ class Sending:
         self._unsaved: dict[tuple[int, int], object] = {}     # o que o plano já conta e não foi gravado -> o que há lá
         self._fresh = False                  # a "Dados das Taticas" foi lida nesta operação?
         self._clock_mine: dict[tuple[int, int], list] = {}    # (mapa, round) -> as linhas dele na aba dos horários, certas
+        self._clock_named: set[tuple[int, int]] = set()        # ... em que só os nomes mudaram: a troca de depois não conta de novo
         self._clock_follow: set[tuple[int, int]] = set()      # (linha do bloco, round) em que ele mandou trocar algo agora
         self._clock_doubtful: list[_ClockBatch] = []          # gravações dos horários de que não veio resposta
         self._clock_refused: set = set()                      # os vídeos cujos horários a planilha não aceitou agora
@@ -946,10 +963,11 @@ class Sending:
     def _settle_clock(self, plan: oficial_relogio.Plan) -> bool:
         """Das gravações de que não veio resposta, os rounds que a aba agora tem certos foram gravados por aqui."""
         done, lost = False, self._clock_doubtful
+        waiting = {x.want.key for x in plan.swaps if x.names}
         self._clock_doubtful = []                              # (o que não está lá vai de novo, com o plano de agora)
         for batch in lost:
             here = _ClockBatch([x for x in batch.new if x[1].key in plan.same],
-                               [x for x in batch.swaps if x.want.key in plan.same])
+                               [x for x in batch.swaps if x.want.key in plan.same or x.names and x.want.key not in waiting])
             if here.rounds:
                 self._clock_written(here)
                 done = True
@@ -966,6 +984,7 @@ class Sending:
             swapped = (want.start, want.round) in self._clock_follow and new.seen == old.seen
             if (new.sheet, new.program) == (old.sheet, old.program) or swapped:
                 plan.clashes.remove((i, new))
+                plan.swaps = [x for x in plan.swaps if x.want is not want]                # (os nomes vão junto)
                 plan.swaps.append(Swap(want, new.before, list(new.after), True))
             else:
                 self.changed.append((i, new))
@@ -996,12 +1015,16 @@ class Sending:
             self._warn(f'a aba "{oficial_relogio.TAB}" guardou o link de outro jeito nas linhas {lines}: confira')
         for want, rows, before, asked in batch.rounds:
             s = self.maps[want.at]
+            if want.key in batch.names:                          # (o resto do round é dele: não vai atrás de uma troca)
+                s.clock_changed += want.key not in self._clock_named
+                self._clock_named.add(want.key)
+                continue
             at = 1 + oficial_relogio.HEADER.index("Clock")       # (na frente vem o número da linha)
             was = [values[at:at + 2] for values in before]
             put = sum(row.time is not None for row in rows) - sum(any(v not in ("", oficial.UNSURE) for v in x) for x in was)
             unknown = sum(row.time is None for row in rows) - sum(oficial.UNSURE in x for x in was)
             if asked or put <= 0 and unknown <= 0:
-                s.clock_changed += 1
+                s.clock_changed += want.key not in self._clock_named            # (um round só conta uma vez)
             else:
                 s.clock_new += max(put, 0)
                 s.clock_unknown += max(unknown, 0)

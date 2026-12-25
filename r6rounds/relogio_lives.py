@@ -13,6 +13,9 @@ baixado, e nada do que está na pasta da live muda.
 - O que foi lido da caixa-preta (ou das fotos) fica em ``relogio.json``, na pasta da live: na próxima vez ela não é lida de novo,
   e ele vale também se ela já foi apagada. A hora de cada kill também fica lá: é com ela que o "Enviar para a oficial"
   preenche a aba "Relógio das kills" (``kept``).
+- Os personagens de cada round saem da mesma caixa-preta e da mesma conta, para o envio à oficial (``personagens_lives``).
+- O nome do adversário de cada kill e de cada morte sai dos recortes do kill feed que a live em grade já guardou (``nomefeed``, 1 a 2
+  minutos por live, uma vez só) ou, na de uma tela só, do OCR das leituras. Fica no ``nomes.json`` da pasta dela (``named``).
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import momentos, readings, relogio, report
+from . import momentos, nomefeed, oponente, personagens_lives, readings, relogio, report
 from .caixapreta import FILE as BOX_FILE, box_path
 from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
 from .momentos import Moment
@@ -33,12 +36,15 @@ from .video import VideoSource
 
 SHEET = "relogio_das_kills.xlsx"
 SPANS_FILE = "relogio.json"
+NAMES_FILE = "nomes.json"
 READER = 1                    # muda quando a leitura do relógio muda: o relogio.json de antes não vale mais
 # Muda quando a conta das kills ou da hora delas muda (``momentos``, ``killfeed``): as lives em que o botão já passou refazem as
 # kills no próximo envio, uns 10 s cada. Não é a versão do programa: seria toda pasta de novo a cada atualização.
-COUNT = 1
+COUNT = 2
 NAMED = (momentos.KILL, momentos.DEATH)     # os momentos que têm um adversário
-BOX_SHARE = 0.7               # quanto do tempo de uma live é a leitura da caixa-preta (o resto refaz as kills)
+# quanto do tempo de uma live é a leitura do relógio na caixa-preta, e a dos personagens (o resto refaz as kills)
+BOX_SHARE, PICKS_SHARE = 0.25, 0.2
+NAMES_SHARE = 0.5             # ... e onde começa a dos nomes dos adversários
 
 READY, BOX, PHOTOS, NO_BOX, NO_KILLS = "pronta", "caixa-preta", "fotos", "sem caixa-preta", "sem kills"
 NO_READINGS = "sem leituras"
@@ -66,6 +72,8 @@ class Live:
     timed: int = 0            # ... com a hora
     detail: str = ""          # o erro do programa por trás do ``problem``, só para o registro
     unread: int = 0           # rounds em que as kills são "?"
+    picks: tuple = (0, 0)     # personagens lidos da caixa-preta, de quantos (5 por round)
+    names: int = 0            # kills e mortes com o nome do adversário
 
 
 @dataclass
@@ -104,7 +112,13 @@ class Result:
         if shown:
             events, timed = sum(live.events for live in shown), sum(live.timed for live in shown)
             out.append(f"{_count(len(shown), 'live', 'lives')}: {timed} de {events} kills e mortes com a hora do round"
-                       + (f" ({100 * timed / events:.0f}%); as outras saem com \"?\"." if timed < events else "."))
+                       + (f" ({min(99, round(100 * timed / events))}%); as outras saem com \"?\"." if timed < events else "."))
+            named = sum(live.names for live in shown)
+            out.append(f"Nome do adversário: em {named} de {events}" + ("; as outras saem com \"?\"." if named < events else "."))
+        picks, places = (sum(live.picks[i] for live in self.lives) for i in (0, 1))
+        if picks:
+            out.append(f"Personagens do nosso time: {picks} de {places} lidos. Eles não entram nesta planilha: vão para a oficial "
+                       "(Atom OP a Kas OP) no \"Enviar para a oficial\".")
         unread = sum(live.unread for live in self.lives)
         if unread:
             out.append(f"{_count(unread, 'round', 'rounds')} com as kills \"?\" (quase nada do feed foi lido): na planilha só "
@@ -184,6 +198,7 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
         live.unread = sum(r.event == report.CLOCK_EVENTS[momentos.UNREAD] for r in fields)
         fields = [r for r in fields if r.event in (report.CLOCK_EVENTS[momentos.KILL], report.CLOCK_EVENTS[momentos.DEATH])]
         live.events, live.timed = len(fields), sum(r.clock != momentos.DOUBT for r in fields)
+        live.names = sum(r.opponent_nick not in ("", momentos.DOUBT) for r in fields)
         result.lives.append(live)
         videos.append(rows)
     done = {sheet.parent for sheet in sheets}
@@ -241,9 +256,13 @@ def _timed(rows: list, folder: Path, live: Live, tell) -> list:
             live.how = READY
             return rows
         raise _Broken(f"o {readings.FILE} dela está estragado") from exc
+
+    def names(done: float) -> None:
+        tell(f"lendo os nomes dos adversários no kill feed, {100 * done:.0f}%", NAMES_SHARE + (1 - NAMES_SHARE) * done)
+
     if "relogio" in kills and any(row.moments for row in rows):
         live.how = READY
-        return named(rows, folder, data)
+        return named(rows, folder, data, names)
     if not kills.get("linhas"):
         live.how = NO_BOX
         return rows
@@ -251,16 +270,23 @@ def _timed(rows: list, folder: Path, live: Live, tell) -> list:
         spans, live.how = kills["relogio"], READY
     else:
         spans = _spans(folder, kills, live, tell)
-    tell("vendo a hora de cada kill", BOX_SHARE)
+        data = personagens_lives.with_icons(folder, data, spans, lambda text, done: tell(text, BOX_SHARE + PICKS_SHARE * done))
+    tell("vendo a hora de cada kill", BOX_SHARE + PICKS_SHARE)
     rows = _replayed(rows, folder, data, spans)
     if live.how in (BOX, PHOTOS):
         _keep(folder, rows, spans, live.how)
-    return rows
+    personagens_lives.keep(folder, _matches(rows))
+    live.picks = personagens_lives.count(rows, folder)
+    return named(rows, folder, data, names)
 
 
 def _replayed(rows: list, folder: Path, data: dict, spans: list) -> list:
     """As kills refeitas pelas leituras (``data``) com os trechos do relógio: as linhas da planilha, com os momentos."""
-    maps = readings.replay({**data, "kills": {**data["kills"], "relogio": spans}})
+    return _with_maps(rows, folder, readings.replay({**data, "kills": {**data["kills"], "relogio": spans}}))
+
+
+def _with_maps(rows: list, folder: Path, maps: list) -> list:
+    """As linhas da planilha com os momentos dos rounds refeitos."""
     report.apply_round_fixes(maps, folder.name)
     csv_rows = _csv_rows(folder)
     source = VideoSource(folder, folder.name, _video_id(folder, csv_rows))
@@ -304,18 +330,19 @@ def _moments_stamp(folder: Path) -> dict:
     return {"conta": COUNT, "leituras": (folder / readings.FILE).stat().st_size}
 
 
-def kept(rows: list, folder: Path) -> list | None:
+def kept(rows: list, folder: Path, tell=None) -> list | None:
     """As linhas da planilha de uma live antiga com a hora de cada kill que o botão "Relógio das kills" já leu (ou a análise dela,
     se o relógio está nas leituras); None se ele ainda não passou por ela. A caixa-preta nunca é aberta aqui; se a
-    conta mudou (``COUNT``), só as kills são refeitas."""
+    conta mudou (``COUNT``), só as kills são refeitas. ``tell``: o andamento dos nomes (``named``)."""
     saved = _saved(folder)
     try:
         if not saved:
             data = readings.load(folder / readings.FILE)
             if "relogio" not in (data.get("kills") or {}):
                 return None
-            return named(rows, folder, data) if any(row.moments for row in rows) else _replayed(rows, folder, data,
-                                                                                                  data["kills"]["relogio"])
+            if not any(row.moments for row in rows):
+                rows = _replayed(rows, folder, data, data["kills"]["relogio"])
+            return named(rows, folder, data, tell)
         stamp = _moments_stamp(folder)
         done = saved.get("momentos") or {}
         groups = _matches(rows)
@@ -325,34 +352,125 @@ def kept(rows: list, folder: Path) -> list | None:
             for group, was in zip(groups, done["partidas"]):
                 found = {(no, wl): tuple(Moment(*m) for m in moments) for _, no, wl, moments in was}
                 out += [row._replace(moments=found.get((row.round, row.result), ()) if row.kills else ()) for row in group]
-            return named(out, folder)
-        rows = _replayed(rows, folder, readings.load(folder / readings.FILE), saved["trechos"])
+            return named(out, folder, tell=tell)
+        data = readings.load(folder / readings.FILE)
+        rows = _replayed(rows, folder, data, saved["trechos"])
         _keep(folder, rows, saved["trechos"], BOX if "caixa_preta" in saved else PHOTOS)
-        return rows
+        return named(rows, folder, data, tell)
+    except Stopped:
+        raise
     except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
         return None
 
 
-def named(rows: list, folder: Path, data: dict | None = None) -> list:
-    """O nick do adversário nas kills e mortes de uma live rodada antes da coluna "Opponent" (o OCR e o TAB dela estão nas
-    leituras): as contas são refeitas só para isso e só o nick muda; hora, link e kills ficam como estão. A grade não tem de
-    onde tirar."""
-    if not any(m.kind in NAMED and not m.opponent for row in rows for m in row.moments):
+def with_picks(rows: list, folder: Path) -> list:
+    """As linhas da planilha de uma live antiga com os personagens que o botão "Relógio das kills" já leu (``personagens_lives``)."""
+    def again() -> list:
+        spans = _saved(folder).get("trechos", [])
+        found = _replayed(rows, folder, personagens_lives.with_icons(folder, readings.load(folder / readings.FILE), spans), spans)
+        personagens_lives.keep(folder, _matches(found))
+        return found
+
+    try:
+        return personagens_lives.kept(_matches(rows), folder, again)
+    except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
+        return rows
+
+
+def named(rows: list, folder: Path, data: dict | None = None, tell=None) -> list:
+    """O nome do adversário nas kills e mortes de uma live rodada antes de o programa o ler (ou de o escrever com a sigla): só o
+    nome muda; hora, link e kills ficam como estão, e o nome que ele corrigiu também. Cada adversário sai com um nome só na live
+    inteira (``oponente.one_name``). ``tell(de 0 a 1)``: o andamento, que pode levantar ``Stopped``."""
+    if not any(m.kind in NAMED and _unfinished(m.opponent) for row in rows for m in row.moments):
         return rows
     try:
-        data = readings.load(folder / readings.FILE) if data is None else data
-        kills = data.get("kills") or {}
-        if "ocr" not in kills or not kills.get("tab"):
+        found, spelled = _names(rows, folder, data, tell)
+        if not found:
             return rows
-        again = _replayed([row._replace(moments=()) for row in rows], folder, data, kills.get("relogio") or [])
-        return [row._replace(moments=_with_names(row.moments, new.moments)) for row, new in zip(rows, again)]
+        out, now = [], Counter()
+        for group, was in zip(_matches(rows), found, strict=True):
+            rounds = {(no, wl): [Moment(who, kind, "", None, link, name) for who, kind, link, name in moments]
+                      for no, wl, moments in was}
+            now.update(m.opponent for moments in rounds.values() for m in moments)
+            out += [(row, rounds.get((row.round, row.result), ())) for row in group]
+        joined = [_with_names(row.moments, new, spelled) for row, new in out]
+        pairs = Counter(pair for (row, new), moments in zip(out, joined) for pair in _same_plays(moments, new))
+        there = Counter(spelled.get(m.opponent, m.opponent) for row, _ in out for m in row.moments if m.kind in NAMED)
+        dead = [{spelled.get(m.opponent, m.opponent) for m in row.moments if m.kind == "Kill"} for row, _ in out]
+        names = oponente.one_name(there, now, pairs, oponente.died_together(dead))
+        return [row._replace(moments=tuple(m._replace(opponent=names.get(m.opponent, m.opponent)) if m.kind in NAMED else m
+                                           for m in moments)) for (row, _), moments in zip(out, joined)]
+    except Stopped:
+        raise
     except Exception:  # noqa: BLE001 - é só mais um campo: sem ele o resto vai como estava
         return rows
 
 
-def _with_names(was: tuple, new: tuple) -> tuple:
-    """Os momentos ``was`` de um round com o nick que a conta de agora (``new``) dá. A kill é a mesma se o jogador, o evento
-    e o link (o segundo do vídeo) são os mesmos, e tantas vezes numa conta como na outra; senão, fica sem nome."""
+def _unfinished(name: str) -> bool:
+    """Falta o nome, uma letra dele ou a sigla?"""
+    return oponente.DOUBT in name or oponente.shown(name) == oponente.whole(name) != oponente.TK
+
+
+def _names(rows: list, folder: Path, data: dict | None, tell) -> tuple[list, dict]:
+    """Os nomes dos lances de uma live: [[round, resultado, [[quem, evento, link, nome]...]]...] de cada partida da planilha; [] se
+    os da planilha já são os de hoje. E, na de uma tela só, {o nome do TAB: como ele sai}. Fica no ``NAMES_FILE``: a leitura de 1 a 2
+    minutos é uma vez só."""
+    path = folder / readings.FILE
+    stamp = {"leitor": nomefeed.READER, "conta": COUNT, "leituras": path.stat().st_size}
+    try:
+        saved = json.loads((folder / NAMES_FILE).read_text(encoding="utf-8"))
+        saved = saved if isinstance(saved, dict) else {}
+    except (OSError, ValueError):
+        saved = {}
+    if {k: saved.get(k) for k in stamp} == stamp and len(saved.get("partidas") or ()) in (0, len(_matches(rows))):
+        return saved["partidas"], (saved.get("feed") or {}).get("grafias") or {}
+    data = readings.load(path) if data is None else data
+    kills = data.get("kills") or {}
+    feed, out = None, []
+    if not _names_of_today(data):
+        spans = kills.get("relogio") or _saved(folder).get("trechos") or []
+        kills = {k: v for k, v in kills.items() if k != oponente.KEY} | {"relogio": spans}
+        maps = readings.replay({**data, "kills": kills})
+        feed = saved.get("feed") if (saved.get("leitor"), saved.get("leituras")) == (stamp["leitor"], stamp["leituras"]) else None
+        if feed is None:
+            crops = readings.load_kill_crops(folder)
+            if crops is None and "ocr" not in kills:     # (a live de antes de os recortes serem guardados)
+                return [], {}
+            feed = nomefeed.read(maps, kills, crops, data.get("lobby_nomes"), readings.load_tab_grid(folder), tell)
+        oponente.fill(maps, {**kills, oponente.KEY: feed})
+        again = _with_maps([row._replace(moments=()) for row in rows], folder, maps)
+        out = [[[row.round, row.result, [[m.who, m.kind, m.link, m.opponent] for m in row.moments if m.kind in NAMED]]
+                for row in group] for group in _matches(again)]
+    _write(folder / NAMES_FILE, {**stamp, **({"feed": feed} if feed else {}), "partidas": out})
+    return out, (feed or {}).get("grafias") or {}
+
+
+def _names_of_today(data: dict) -> bool:
+    """A análise da live já leu os nomes como o programa de hoje?"""
+    kills = data.get("kills") or {}
+    if "ocr" in kills and not kills.get("tab"):
+        return True
+    return not kills.get("linhas") or (kills.get(oponente.KEY) or {}).get("leitor", 0) >= nomefeed.READER
+
+
+def _with_names(was: tuple, new, spelled=()) -> tuple:
+    """Os momentos ``was`` de um round com o nome que a conta de agora (``new``) dá: o que falta, o mesmo jogador escrito mais
+    completo (``oponente.better``), ou o que o OCR do TAB escreveu com a letra errada (``spelled``: o que ele leu -> o que sai). A
+    kill é a mesma (``_plays``) ou fica como está."""
+    def join(old: str, name: str) -> str:
+        if old in ("", oponente.DOUBT):
+            return name or old
+        if old in spelled:
+            return oponente.whole(spelled[old])
+        return oponente.better(old, name) if name not in ("", oponente.DOUBT) and oponente.same_nick(old, name) else old
+
+    return tuple(m._replace(opponent=join(m.opponent, name or "")) if m.kind in NAMED and (name is not None or m.opponent in spelled) else m
+                 for m, name in _plays(was, new))
+
+
+def _plays(was: tuple, new) -> list[tuple]:
+    """[(o momento de ``was``, o nome que a conta de agora dá a ele; None se não se sabe qual é)]. A kill é a mesma se o jogador, o
+    evento e o link (o segundo do vídeo) são os mesmos, e tantas vezes numa conta como na outra."""
     def key(m):
         return m.who, m.kind, m.link
 
@@ -361,8 +479,12 @@ def _with_names(was: tuple, new: tuple) -> tuple:
         found.setdefault(key(m), []).append(m.opponent)
     count = Counter(key(m) for m in was)
     take = {k: iter(names) for k, names in found.items() if len(names) == count[k]}
-    return tuple(m._replace(opponent=next(take[key(m)])) if m.kind in NAMED and key(m) in take and not m.opponent else m
-                 for m in was)
+    return [(m, next(take[key(m)]) if key(m) in take else None) for m in was]
+
+
+def _same_plays(was: tuple, new) -> list[tuple[str, str]]:
+    """[(o nome que ficou, o da conta de agora)] dos lances em que os dois são um nome."""
+    return [(m.opponent, name) for m, name in _plays(was, new) if m.kind in NAMED and name and oponente.known(name) and oponente.known(m.opponent)]
 
 
 def can_read(folder: Path) -> bool:
@@ -471,7 +593,7 @@ def _joined(rows: list, maps: list, source: VideoSource, csv_rows: list[dict]) -
             at = banners.get((row.map, row.round))
             if (ev is not None and ev.kills is not None and row.kills and ev.result == row.result
                     and (not at or ev.placeholder or min(abs(t - ev.t_start) for t in at) <= SAME_BANNER_S)):
-                row = row._replace(moments=tuple(
+                row = row._replace(picks=row.picks or report.pick_values(ev), moments=tuple(
                     m._replace(link=(source.link_at(m.t - momentos.LINK_BEFORE_S) or "") if m.t is not None else "")
                     for m in ev.kills.moments or ()))
             out.append(row)

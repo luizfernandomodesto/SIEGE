@@ -44,6 +44,17 @@ def test_the_action_phase():
     assert R.is_action(SPANS[3:], SPANS[3]) is None            # sozinho não dá para saber
 
 
+def test_the_prep_after_a_round_that_ended_early():
+    """C9 29/6 Chalet round 12: o round 11 acabou com 0:58 no relógio, e a reta dele chegaria a 0:00 a 2 s de onde a dronagem do
+    round 12 acaba. A dronagem virava a ação dele: o relógio "lido" depois do plant, que ficava sem hora."""
+    before, prep, action = [0, 1001.0, 1121.0, 60, 1179.0, 178.0], [0, 1136.0, 1179.0, 20, 1181.0, 44.0], [0, 1182.0, 1340.0, 80, 1361.0, 178.0]
+    spans = [before, prep, action]
+    assert [R.is_action(spans, s) for s in spans] == [True, False, True]
+    # a tela que voltou no fim da ação, lida junto com as outras: é ação, com o mesmo fim
+    back = [1, 1118.0, 1124.0, 3, 1179.5, 61.0 - 4]
+    assert R.is_action([before, back, prep, action], back) is True
+
+
 def test_a_tile_without_a_clock_uses_the_others():
     """O atraso da tela 1 para a 0 foi medido (2 s); sem medida, vale a hora como está."""
     spans = [*SPANS[:3], [1, 1303.0, 1400.0, 40, 1482.0, 178.0]]
@@ -172,6 +183,33 @@ def test_a_tile_whose_reads_break_does_not_stop_the_readings(monkeypatch):
         search.clock.reads[tile] = [(t, shown(180.3, t)) for t in (1.0, 2.5, 4.0, 5.5)]
     assert [span[0] for span in KF.to_readings(search)["relogio"]] == [1]
     assert R.summary(search.clock).endswith("a tela 2 ficou sem relógio (RuntimeError: quebrou)")
+
+
+def test_the_first_frames_of_the_box_wait_for_the_place_of_the_scoreboard(monkeypatch):
+    """M80 6/21 Kafe round 1: o vídeo começa no meio do round, e a caixa-preta tem 6 quadros dele. O lugar do placar só fica certo no
+    5º (``icones.GEO_MIN``): os de antes ficavam sem ler, e as 5 kills e mortes do round, sem hora."""
+    monkeypatch.setattr(R, "notes", lambda tile, geo, heights=R.STRETCH: (int(tile[5, 5, 0]), 1.0))
+    monkeypatch.setattr(R, "value", lambda got: got[0] or None)
+    looks = []
+
+    class Icons:
+        def look(self, t, tile, index):
+            looks.append(t)
+            return (None, (1.0, 2.0, 3.0, 4.0)) if len(looks) >= 5 else None
+    monkeypatch.setattr(R, "IconWatcher", Icons)
+
+    class Box:
+        index = {"regiao": (0.0, 1.0, 0.0, 1.0)}
+        videos = {"feed": {"t": [23.0, 27.0, 43.0, 47.0, 48.0, 49.5]}}
+
+        def frames(self, name):
+            for i, t in enumerate(self.videos[name]["t"]):
+                yield i, t, np.full((40, 60, 3), 0 if t == 27.0 else shown(110.5, t), np.uint8)    # (27 s: a tela preta)
+
+        def tiles(self, i):
+            return [[3, 0, 0, 60, 40, 0, 0, 60, 40], [-6, 0, 0, 60, 40, 0, 0, 60, 40]]
+    (span,) = R.from_box(Box())
+    assert span[:4] == [3, 23.0, 49.5, 5] and span[R.END] == pytest.approx(110.5, abs=0.5)
 
 
 def test_the_readings_keep_the_clock():

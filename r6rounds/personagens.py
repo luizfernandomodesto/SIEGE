@@ -41,6 +41,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import donos_barra
 from .bombsite import MIN_BOTTOM, MIN_TILE_W, RANDOM, last_shown
 from .cause import ATK, DEF, for_decision
 from .donocard import NAMES as PLAYERS
@@ -494,6 +495,68 @@ def decide_redone(maps, data: dict | None) -> None:
             span = redone_start(maps[n], ev, new), new.t_start + END_PAD_S
             mine = [(lo, hi) for old, lo, hi, _ in _windows(maps) if any(old is r for r in maps[n].rounds)]
             ev.picks = _between(data, *span, ev, _known_orders(data, [*mine, span]))
+
+
+def by_owner(maps, data: dict | None) -> None:
+    """Completa e confere os personagens de cada round pelo dono de cada tela (``donos_barra``), que não precisa dos nicks da
+    escolha: depois das decisões das kills, que dizem de quem é cada tela (``killfeed.RoundKills.bar``). Quem estava sem personagem
+    (ou "?") ganha o dos ícones; quando os dois dizem coisas diferentes, um deles está errado, e sai "?"."""
+    if not _valid(data) or not data.get("acao"):
+        return
+    before = [(ev, ev.picks) for match in maps for ev in match.rounds]
+    try:
+        _by_owner(maps, data)
+    except Exception:  # noqa: BLE001 - é só mais uma coluna: um erro aqui não para a live, e ficam os da escolha
+        for ev, picks in before:
+            ev.picks = picks
+
+
+def _by_owner(maps, data: dict) -> None:
+    from .killfeed import END_PAD_S, _redone_rounds, _windows, redone_start
+
+    spans = {id(ev): (lo, hi) for ev, lo, hi, _ in _windows(maps)}
+    for n, i, k in _redone_rounds(maps):
+        ev, new = maps[n].rounds[i], maps[n].discarded[k]
+        if getattr(ev.kills, "redone", None) == new.t_start:
+            spans[id(ev)] = redone_start(maps[n], ev, new), new.t_start + END_PAD_S
+    for match in maps:
+        rounds = [(ev, spans[id(ev)]) for ev in match.rounds
+                  if not ev.placeholder and id(ev) in spans and getattr(ev.kills, "bar", None) is not None]
+        tiles = []
+        for ev, span in rounds:
+            action, *_ = _the_action(data, *span)
+            side = for_decision(ev)[1] or _side_of(action)
+            tiles.append(_by_tile(action, side) if side is not None else {})
+        deaths = [donos_barra.alone(ev.kills.bar[1]) for ev, _ in rounds]
+        owners = donos_barra.owners_here({t: w for ev, _ in rounds for t, w in ev.kills.bar[0].items()}, deaths)
+        playing = {e.who for ev, _ in rounds for e in ev.kills.events}
+        for (ev, _), seats in zip(rounds, donos_barra.seated(tiles, owners, deaths, playing)):
+            ev.picks = _agreed(ev.picks, from_bar(seats) if seats else {})
+
+
+FIRM_ICONS = 4                  # ícones parecidos com algum personagem (``CLEAR``) para as leituras de uma tela serem da barra
+
+
+def _by_tile(rows: list[list], side: str) -> dict[int, list[list]]:
+    """Tela -> os cinco ícones dela na fase de ação do round (a leitura com mais quadros)."""
+    out: dict[int, list] = {}
+    for row in sorted(rows, key=lambda row: row[3]):
+        icons = row[5][SIDES[side == DEF]]
+        if sum(icon[0][1] >= CLEAR for icon in icons) >= FIRM_ICONS:
+            out[row[0]] = icons
+    return out
+
+
+def _agreed(cards: dict[str, str] | None, bar: dict[str, str]) -> dict[str, str]:
+    """Os personagens de um round pelas duas contas (os nicks da escolha, e o dono de cada tela): a que sabe completa a outra."""
+    cards = cards or {}
+    out = {}
+    for who in PLAYERS:
+        said = {code for code in (cards.get(who, DOUBT), bar.get(who, DOUBT)) if code != DOUBT}
+        if who in cards or who in bar:
+            out[who] = said.pop() if len(said) == 1 else DOUBT
+    twice = [code for code in out.values() if code != DOUBT and list(out.values()).count(code) > 1]
+    return {who: DOUBT if code in twice else code for who, code in out.items()}
 
 
 def _valid(data: dict | None) -> bool:

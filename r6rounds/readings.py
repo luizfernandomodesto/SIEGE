@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .banner import Reading
 from .caixapreta import KEY as BOX_KEY, box_path
+from .lobbynomes import FILE as LOBBY_SHOTS_FILE, SHOTS_KEY as LOBBY_SHOTS_KEY
 from .rounds import Detection, MatchMap, ScoreObs, build_rounds
 
 FILE = "leituras.json.gz"
@@ -45,6 +46,11 @@ REPLAY_CROPS_FIELDS = ("cartoes", "leitura", "origem")
 # ... e os da grade (replaycard.GridReplayWatcher.crop_arrays, a partir da 0.17.33): cada recorte num
 # fundo preto do tamanho do maior, com o tamanho dele, e o índice em ``kills.replay_grade.leituras``
 REPLAY_GRID_FIELDS = ("grade_cartoes", "grade_tamanho", "grade_leitura", "grade_origem")
+# O TAB aberto numa tela da grade (tabgrade.GridTabWatcher.arrays, a partir da 0.17.56): o pedaço dos nicks do adversário
+# e o dos números de cada abertura, na ordem de ``kills.tab_grade.aberturas``: para ler os nicks de novo (``tabnomes``)
+TAB_GRID_FILE = "tab_grade.npz"
+TAB_GRID_KEY = "tab_grade"
+TAB_GRID_FIELDS = ("nicks", "numeros", "tamanhos")
 # Pedaços do vídeo dos momentos que importam (``caixapreta``, a partir da 0.17.49): três vídeos pequenos num .zip, para
 # ver ou ler de novo o que a leitura não guardou (e o relógio das kills das lives já rodadas, ``relogio_lives``).
 FORMAT = 1
@@ -90,7 +96,9 @@ def save(out_dir: Path, data: dict) -> Path:
     crops = data.pop(KILL_CROPS_KEY, None)
     strips = data.pop(TAB_STRIPS_KEY, None)
     cards = data.pop(REPLAY_CROPS_KEY, None)
+    tabs = data.pop(TAB_GRID_KEY, None)
     box = data.pop(BOX_KEY, None)
+    lobby = data.pop(LOBBY_SHOTS_KEY, None)
     path = Path(out_dir) / FILE
     with gzip.open(path, "wt", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
@@ -126,6 +134,20 @@ def save(out_dir: Path, data: dict) -> Path:
                                            if key in cards})
     elif cards_path.exists():
         cards_path.unlink()
+    lobby_path = Path(out_dir) / LOBBY_SHOTS_FILE
+    if lobby:
+        import numpy as np
+
+        _extra(np.savez, lobby_path, lobby)      # os recortes já são jpg
+    elif lobby_path.exists():
+        lobby_path.unlink()
+    tabs_path = Path(out_dir) / TAB_GRID_FILE
+    if tabs and len(tabs["tamanhos"]):
+        import numpy as np
+
+        _extra(np.savez_compressed, tabs_path, {key: tabs[key] for key in TAB_GRID_FIELDS})
+    elif tabs_path.exists():
+        tabs_path.unlink()
     if box is not None:
         box.store(Path(out_dir))       # nunca levanta: sem espaço ou com o arquivo aberto, só o aviso no registro
     else:
@@ -134,6 +156,17 @@ def save(out_dir: Path, data: dict) -> Path:
         except OSError:
             pass
     return path
+
+
+def _extra(save_as, path: Path, arrays: dict) -> None:
+    """Um arquivo a mais, só para ler de novo depois: sem espaço no disco para ele, a live não pode ficar sem a planilha."""
+    try:
+        save_as(path, **arrays)
+    except OSError:
+        try:
+            path.unlink(missing_ok=True)         # (o pedaço que coube não abre)
+        except OSError:
+            pass
 
 
 def load_black_box(path: Path):
@@ -157,6 +190,20 @@ def load_tab_strips(path: Path) -> dict | None:
 
     with np.load(path) as z:
         return {key: z[key] for key in TAB_STRIPS_FIELDS if key in z.files}
+
+
+def load_tab_grid(path: Path) -> dict | None:
+    """O tab_grade.npz (o arquivo ou a pasta dele), para ``tabgrade.load(leituras["kills"]["tab_grade"], ...)``: os
+    recortes de cada abertura do TAB na grade; None se não há."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / TAB_GRID_FILE
+    if not path.exists():
+        return None
+    import numpy as np
+
+    with np.load(path) as z:
+        return {key: z[key] for key in TAB_GRID_FIELDS}
 
 
 def load_replay_cards(path: Path) -> dict | None:
@@ -351,9 +398,10 @@ def replay(data: dict) -> list[MatchMap]:
 
             decide_redone(maps, kills["bomba"], message_times(kills))
         if kills.get("personagens"):
-            from .personagens import decide_redone as redone_picks
+            from .personagens import by_owner, decide_redone as redone_picks
 
             redone_picks(maps, kills["personagens"])
+            by_owner(maps, kills["personagens"])
         # "relogio" (o relógio do round em cada tela, relogio), a partir da 0.17.53: o que ele marcava em cada kill e em cada
         # morte nossa. Por último: só olha o que as decisões acima deixaram
         from .momentos import decide as decide_moments

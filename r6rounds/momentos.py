@@ -39,17 +39,20 @@ from .killfeed import (
 )
 
 KILL, DEATH, PLANT = "kill", "morreu", "plant"
+VERBS = {KILL: "matou", DEATH: "morreu para"}                # ... com o nome do adversário
 UNREAD = "kills do round"    # o round de kills "?": um aviso só, antes das que apareceram
 UNREAD_WHY = "quase nada do feed foi lido"
 DOUBT = "?"
 THEIRS = "Adversário"        # quem plantou, quando foi o outro time
 AGREE_S = 1.0                # as telas que concordam na hora (a passada do feed lê um quadro a cada meio segundo)
+ALONE_S = 0.95               # a tela sozinha tanto tempo antes de todas as outras: seguia a linha de antes no lugar da nova
 LINK_BEFORE_S = 5.0          # o link abre o vídeo um pouco antes
 CLOCK_BACK_S = 3.0           # o relógio lido tanto tempo depois do "plant": não era o plant
 PLANT_MAX_S = 50.0           # o desativador leva 45 s: depois disso o round já acabou
 PLANTING_S = 8.0             # quem começou a plantar antes de 0:00 ainda pode acabar uns 7 s depois, com o relógio parado em 0:00
 FAR_S = 60.0                 # o relógio da tela lido até tanto tempo antes ou depois, no mesmo round
 WHOLE_LIFE = (10, 12)        # uma linha fica 5,5 s no feed (11 quadros da passada): vista isso tudo, foi vista desde o começo
+CAME_SEEN = 7                # vista tantos quadros (2/3 da vida dela) desde a fileira de baixo: a tela viu a linha entrar
 LIFE_S = (4.5, 5.5)          # ... e da 1ª à última vez que ela é vista passa isto
 UNREAD_S = 0.6               # o nome lido mais tarde que isso não foi lido no 1º recorte da linha (meio segundo depois de ela nascer)
 FOUND_S = 1.0                # a linha perdida é achada de novo até tanto tempo depois
@@ -69,12 +72,15 @@ class Moment(NamedTuple):
     clock: str = DOUBT       # "2:34", "plant +0:12" ou "?"
     t: float | None = None
     link: str = ""
-    opponent: str = ""       # o nick do adversário (``oponente``): "?" sem certeza, "" não procurado (grade, plant)
+    opponent: str = ""       # o nick do adversário (``oponente``): "?" sem certeza, "" não procurado (e no plant)
 
     def text(self) -> str:
-        """No formato do analista: "Spiritz kill 2:20", "Spiritz morreu 1:30", "Atom plant 0:41"; e "kills do round: ? (...)"."""
+        """No formato do analista: "Spiritz matou Kyno.DZ 2:20", "Spiritz morreu para Kyno.DZ 1:30"; sem o nome, "Spiritz kill
+        2:20" e "Spiritz morreu 1:30"; "Atom plant 0:41"; e "kills do round: ? (...)"."""
         if self.kind == UNREAD:
             return f"{UNREAD}: {DOUBT} ({UNREAD_WHY})"
+        if self.kind in VERBS and self.opponent not in ("", DOUBT, oponente.TK):
+            return f"{self.who} {VERBS[self.kind]} {self.opponent} {self.clock}"
         return f"{self.who} {self.kind} {self.clock}"
 
 
@@ -124,7 +130,8 @@ def round_fields(ev) -> list[Moment]:
 def decide(maps, kills: dict | None) -> None:
     """Põe em cada round com os kills lidos os momentos dele (``RoundKills.moments``), na ordem em que aconteceram. ``kills``:
     as leituras do kill feed (``"kills"`` do leituras.json.gz); sem ``"relogio"`` (leitura antiga), tudo sai "?", só com a
-    hora do vídeo."""
+    hora do vídeo. Na grade os nomes dos adversários vêm das leituras (``oponente.fill``); na análise eles ainda não foram lidos,
+    e o ``nomefeed`` os põe depois."""
     kills = kills or {}
     windows = {id(ev): (lo + quiet, hi) for ev, lo, hi, quiet in _windows(maps)}
     clocks = _Clocks(kills)
@@ -145,6 +152,10 @@ def decide(maps, kills: dict | None) -> None:
                 rk.moments = _round(clocks, ev, rk, *window, names)
             if not ev.placeholder:
                 before = max(before, ev.t_end)
+    try:
+        oponente.fill(maps, kills)
+    except Exception:  # noqa: BLE001 - é só mais um campo: sem ele o resto dos momentos vale
+        pass
 
 
 def _opponents(maps, kills: dict) -> list:
@@ -212,9 +223,13 @@ class _Clocks:
         found = self.tracks.get(tile, [])
         return found[bisect_left(found, lo, key=lambda x: x.birth):bisect_right(found, hi, key=lambda x: x.birth)]
 
-    def entered(self, tile: int, t: float, row: int, seen: int = 0, read: float | None = None) -> tuple[float, bool]:
+    def entered(self, tile: int, t: float, row: int, seen: int = 0, read: float | None = None,
+                known: frozenset = frozenset(), came: tuple = ()) -> tuple[float, bool]:
         """(a hora em que entrou no feed a linha achada em ``t`` na fileira ``row`` (0 = a de baixo) e vista ``seen`` vezes, se
-        essa hora é certa). ``read``: na live de uma tela só, quando o nome foi lido nela pela 1ª vez.
+        essa hora é certa). ``read``: na live de uma tela só, quando o nome foi lido nela pela 1ª vez. ``known``: quando nasceram
+        as linhas desta tela em que o nome já foi lido. ``came``: quando as telas viram a linha deste evento entrar embaixo: a
+        achada de novo na fileira de cima junto com uma delas é a de antes, que a nova empurrou (um Consulate, round 11: a 2ª kill do
+        Spiritz saía na hora da 1ª, 3,5 s antes).
 
         A hora é a de ``t`` se a linha durou a vida inteira; ou se entrou embaixo (mais acima, só com as fileiras de baixo
         entrando junto: duas kills no mesmo quadro) numa tela que já mostrava o feed. Menos quando ela já estava lá, seguida
@@ -224,6 +239,7 @@ class _Clocks:
         Medido nas 8 lives de treino gravadas também em grade (23/12, 1.427 campos contra as telas da grade): as 13 linhas que
         essa regra muda ficam a até 0,5 s da hora certa; estavam a de 1 a 4,5 s dela."""
         whole = WHOLE_LIFE[0] <= seen <= WHOLE_LIFE[1]
+        again = not any(abs(x - t) <= DOUBLE_GAP_S for x in came)
         mine = next((x for x in self.near(tile, t - 0.01, t + 0.01) if x.seen == seen), None)
         if mine is not None and seen >= WHOLE_LIFE[0] and read is not None and read - t > UNREAD_S:
             # o nome só apareceu depois de a linha de antes subir: a trilha é a de antes, e a nova entrou no lugar dela
@@ -239,7 +255,24 @@ class _Clocks:
             at = self._pushed_at(tile, host, mine, t - DOUBLE_GAP_S)
             if at is not None or host.seen > WHOLE_LIFE[1]:            # (duas linhas numa trilha só: não se sabe quando a 2ª entrou)
                 return (t, False) if at is None else (at, True)
+            if (again and row and mine.row and host.row == host.last_row == 0 and host.birth not in known
+                    and LIFE_S[0] <= mine.last - host.birth <= LIFE_S[1]):
+                # a própria linha, que entrou embaixo: o rastreio a perdeu quando outra a empurrou para cima, e a achou de novo
+                # na fileira de cima (5F 21/8 Bank round 3: a kill do Atom saía 1,5 s depois, e atrás da do Spiritz)
+                return host.birth, True
         rows = {x.row for x in self.near(tile, t - DOUBLE_GAP_S, t + DOUBLE_GAP_S)}
+        if again and row == 1 and 0 not in rows and mine is not None and seen < WHOLE_LIFE[0]:
+            # nada nasceu embaixo dela: a trilha de baixo era a dela até outra a empurrar, e seguiu na que entrou (M80 23/6 Bank
+            # round 10: a morte do Kason saía 2 s depois, na hora da kill do Atom)
+            under = [x.birth for x in self.near(tile, t - LIFE_S[1], t - DOUBLE_GAP_S - 0.01)
+                     if x.row == x.last_row == 0 and x.last > t and x.birth not in known
+                     and LIFE_S[0] <= mine.last - x.birth <= LIFE_S[1]]
+            if under:
+                # (outra já achada em cima antes desta: a trilha de baixo trocou de dona ali, e foi quando esta entrou)
+                swaps = [x.birth for x in self.near(tile, under[-1] + 0.01, t - 0.01)
+                         if x.row >= 1 and x.birth not in known
+                         and not any(y.row < x.row for y in self.near(tile, x.birth - DOUBLE_GAP_S, x.birth + DOUBLE_GAP_S))]
+                return (swaps or under)[-1], True
         return t, (all(p in rows for p in range(row))
                    and not any(0 <= t - a < ARRIVED_S for a in self.shown.get(tile, ())))
 
@@ -318,10 +351,12 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
     if not (fe.spliced or fe.lines or fe.order) and fe.tiles:
         # quem saiu do jogo (``killfeed.apply_left``): a mensagem dá a hora, sem dizer a tela
         return [[(tile, fe.t, False) for tile in sorted({s[relogio.TILE] for s in clocks.spans})]]
-    if fe.late and fe.old_lines and not fe.extra:
+    if fe.late and fe.old_lines and not fe.extra and not any(WHOLE_LIFE[0] <= ln.seen <= WHOLE_LIFE[1] for ln in fe.lines):
         # a linha velha achada de novo depois do banner: as telas a mostram de novo juntas, e a hora em que elas concordam é
-        # a de quando ela voltou, não a da kill (SSG 6/16 Lair round 7: 4 s depois do banner, em duas telas). A morte que só
-        # os nicks aprendidos deram (``extra``) também é ``late``, mas é uma linha de dentro do round, com a hora dela
+        # a de quando ela voltou, não a da kill (C9 12/6 Clubhouse round 8). A morte que só os nicks aprendidos deram (``extra``)
+        # também é ``late``, mas é uma linha de dentro do round, com a hora dela. E a que foi vista a vida inteira daí em diante
+        # não é velha: entrou ali, já em cima de outra que entrou junto (5F 7/7 Labs round 10, o Kason; SSG 6/16 Lair round 7, o
+        # Hotancold numa tela 4 s atrasada: os dois vistos nos recortes)
         return [[] for _ in range(max(1, fe.count))]
     if fe.spliced:
         # a segunda metade de uma linha longa: entrou uma vida antes de a linha sumir (estimado)
@@ -333,10 +368,11 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
     for tile, (t, minus) in fe.order.items():
         tiles.setdefault(tile, [(t, -minus, 0, None)])
     out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
+    came = tuple(x[0] for found in tiles.values() for x in found if x[1] == 0 and x[2] >= CAME_SEEN)
     for tile, found in tiles.items():
-        got = []
+        got, known = [], frozenset(x[0] for x in found)
         for line in sorted(found, key=lambda x: (x[0], -x[1])):
-            t, ok = clocks.entered(tile, *line)
+            t, ok = clocks.entered(tile, *line, known, came)
             if over is not None:
                 end = clocks.glimpse(tile, line[0], line[2])
                 ok = ok and t <= over + HIDDEN_S and (end is None or end >= over - ENDING_S)
@@ -353,8 +389,15 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
 def _agreed(found: list[tuple[float, float, bool]]) -> tuple[float, float] | None:
     """[(o que o relógio marcava, hora do vídeo, se a hora é certa)], um de cada tela -> (relógio, hora) em que as telas
     concordam. A linha nunca é vista antes de entrar, só depois: das que concordam, vale a que a viu antes. Uma tela só vale se
-    a hora dela é certa; duas ou mais que discordam sem maioria não valem."""
+    a hora dela é certa; duas ou mais que discordam sem maioria não valem.
+
+    A tela que diz 1 s antes de todas as outras, e as outras juntas, também não vale: quase sempre a trilha dela começou na
+    linha de antes ("X has found the bombs" ou outra kill), que a nova empurrou para cima (DZ 12/10 Kafe round 6: a kill do
+    Kason saía antes da morte do Atom). Medido nas 16 lives de treino e em 2 vídeos inteiros (24/12): muda 19 de umas 4.200
+    linhas; nos vídeos, olhados quadro a quadro, só as 2 erradas das 170."""
     found = sorted(found, reverse=True)
+    if len(found) > 2 and found[0][0] - found[1][0] >= ALONE_S and found[1][0] - found[-1][0] <= AGREE_S:
+        found = found[1:]
     groups = [[x for x in found if 0 <= top[0] - x[0] <= AGREE_S] for top in found]
     groups = [g for g in groups if len(g) > 1 or g[0][2]]
     if not groups:
@@ -367,6 +410,15 @@ def _agreed(found: list[tuple[float, float, bool]]) -> tuple[float, float] | Non
     return left + entered_before(most), t
 
 
+def _seen_at(hits: list[tuple[int, float, bool]], default: float | None) -> float | None:
+    """A hora do vídeo da linha, para o link, quando não se sabe o que o relógio marcava: a em que as telas concordam e, sem
+    maioria, a da que a viu antes. Uma tela só enganada (a linha achada de novo no lugar de outra) não puxa o link (M80
+    8/27 Bank round 8: a 2ª kill do GMZ abria 3,5 s antes, na hora da 1ª). Medido em 4.058 linhas de 18 vídeos de treino que têm
+    o relógio lido (24/12): fora de 1 s da hora com o relógio ficavam 17, ficam 10, e nenhuma piora."""
+    got = _agreed([(-t, t, ok) for _, t, ok in hits])
+    return got[1] if got is not None else min((t for _, t, _ in hits), default=default)
+
+
 def entered_before(tiles: int) -> float:
     """Quanto antes do quadro em que foi vista a linha entrou, em média: a passada do feed lê um quadro a cada meio segundo; com
     várias telas (cada uma num ponto do meio segundo), a que a viu antes estava mais perto da hora certa."""
@@ -374,8 +426,13 @@ def entered_before(tiles: int) -> float:
 
 
 def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Moment]:
-    action = [s for s in clocks.spans if s[relogio.T1] >= lo and s[relogio.T0] <= hi
-              and relogio.is_action(clocks.spans, s) is not False]
+    from .cause import KILLS, TIME, for_decision
+    from .objective import PLANT_MIN_SUPPORT
+
+    phases = [(relogio.is_action(clocks.spans, s), s) for s in clocks.spans if s[relogio.T1] >= lo and s[relogio.T0] <= hi]
+    # com a ação do round na tela, o relógio que não se sabe de que fase é não é dela: no 1º round, o dos bans, onde um vermelho
+    # solto virava o plant (M80 23/6 Border round 1: o de 2:12 saía 0:02, e as kills de depois dele, com um relógio que já não havia)
+    action = [s for is_, s in phases if is_] or [s for is_, s in phases if is_ is None]
     plant = _plant(clocks, ev, rk, action, lo, hi)
     left_at_plant, plant_t = plant[2:] if plant is not None else (None, None)
     # o último relógio lido no round: bem depois dele, sem a hora do plant, a tela já podia estar sem relógio
@@ -387,9 +444,17 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Mo
     alone = len({s[relogio.TILE] for s in clocks.spans}) == 1
     over = (rk.redone if rk.redone is not None else ev.t_start) if alone else None
 
+    # o ícone do placar diz que ninguém plantou, e nenhuma tela mostrou o retângulo vermelho: o relógio andou até o fim do round,
+    # mesmo sem ser lido nos últimos segundos (em vermelho, com os centésimos). E quem morre ou mata depois de 0:00 está em volta de
+    # alguém que ainda planta: ele fica em 0:00
+    began = min((s[relogio.T0] for s in action), default=lo)
+    nobody = (plant is None and rk.redone is None and for_decision(ev)[0] in (KILLS, TIME)
+              and not any(began <= p["t"] < ev.t_start and p["apoio"] >= PLANT_MIN_SUPPORT for p in clocks.plants))
+
     def clock_of(left: float) -> str:
         if left_at_plant is None or left >= left_at_plant:
-            return relogio.text(max(0.0, left)) if left >= max(last_read, -AGREE_S) else DOUBT
+            sure = nobody or left_at_plant is not None and left <= 0
+            return relogio.text(max(0.0, left)) if left >= (-PLANTING_S if sure else max(last_read, -AGREE_S)) else DOUBT
         gone = left_at_plant - left
         return after_plant(gone) if gone <= PLANT_MAX_S else DOUBT
 
@@ -419,7 +484,7 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Mo
             mine += [e for e in rk.order_only if e.kind == "kill" and e.who == w][:1]
         for e in mine:
             for k, hits in enumerate(_hits(e, clocks, over)):
-                put(w, KILL, timed(hits), min((t for _, t, _ in hits), default=e.t if e.tiles else None), e,
+                put(w, KILL, timed(hits), _seen_at(hits, e.t if e.tiles else None), e,
                     _named(names and names.kill, e, k))
         if w not in rk.died:
             continue
@@ -480,7 +545,9 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
         t = rec["t"]
         if not lo <= t < hi or not (known or ours(rec) or rec["apoio"] >= PLANT_MIN_SUPPORT):
             continue
-        near = [s for s in action if s[relogio.T0] <= t + LAG_MAX_S]
+        # (o relógio que já tinha acabado bem antes não é o deste plant: a dronagem de uma partida que não começou, por exemplo)
+        still = [s for s in action if s[relogio.END] >= t - PLANTING_S]
+        near = [s for s in still if s[relogio.T0] <= t + LAG_MAX_S]
         shown = [s for s in near if str(s[relogio.TILE]) in rec["telas"]] or near
         if not shown:
             if action:                       # o relógio deste round só começou depois: é o plant de um round anterior
@@ -489,7 +556,7 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
         # a tela mais adiantada foi a 1ª com o retângulo, até meio segundo depois do plant, e o relógio lido por último foi
         # antes dele: o meio dos dois
         left = min(s[relogio.END] for s in shown) - t
-        if left < -PLANTING_S or any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in action):
+        if left < -PLANTING_S or any(s[relogio.END] - s[relogio.T1] < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in still):
             continue
         left = (left + max(left, min([left + 1 / FPS] + [s[relogio.END] - s[relogio.T1] for s in shown]))) / 2
         return who, relogio.text(max(0.0, left)) if left <= relogio.ACTION_S else DOUBT, left, t

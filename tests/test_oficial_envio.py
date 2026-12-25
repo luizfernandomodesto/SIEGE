@@ -144,8 +144,10 @@ class FakeScript:
         for group in ask["novas"]:
             out[group["depois_de"]] += group["linhas"]
         done = [row for part in (*ask["novas"], *ask["trocas"]) for row in part.get("linhas") or part["depois"]]
+        reserved = [line[1:10] for swap in ask["trocas"] for line in swap["antes"] if not line[11] and not line[12]]
         for row in done:
-            assert len(row) == 13 and bool(row[10]) != bool(row[11]) and row[8] in ("Kill", "Died", "Plant"), row
+            timed = bool(row[10]) != bool(row[11]) or not row[10] and row[:9] in reserved          # (o lugar reservado volta como era)
+            assert len(row) == 13 and timed and row[8] in ("Kill", "Died", "Plant"), row
         self.clock = [row for n in sorted(out) for row in out[n]]
         if play == "gravou":
             raise TimeoutError("demorou")

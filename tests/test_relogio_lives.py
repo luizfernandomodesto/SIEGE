@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from r6rounds import cli, oficial, oficial_envio, readings, relogio, relogio_lives, report, video
+from r6rounds import cli, nomefeed, oficial, oficial_envio, oponente, readings, relogio, relogio_lives, report, video
 from r6rounds.answers import read_tables
 
 DATA = Path(__file__).parent / "data"
@@ -97,7 +97,9 @@ def test_a_set_already_run_gets_the_clocks_from_the_black_boxes(tmp_path):
     assert result.text().splitlines()[0] == '2 lives: 12 de 17 kills e mortes com a hora do round (71%); as outras saem com "?".'
     after = prints(root)
     assert {k: after[k] for k in before} == before
-    assert sorted(k for k in after if k not in before) == [f"dezembro_parte_1/{GRID}/relogio.json", f"dezembro_parte_2/{ONE}/relogio.json",
+    # (o personagens.json: ``test_personagens_lives``; a de uma tela só já tem os personagens nas leituras)
+    assert sorted(k for k in after if k not in before) == [f"dezembro_parte_1/{GRID}/personagens.json", f"dezembro_parte_1/{GRID}/relogio.json",
+                                                          f"dezembro_parte_2/{ONE}/nomes.json", f"dezembro_parte_2/{ONE}/relogio.json",
                                                           "relogio_das_kills.xlsx"]
     done = [d for _, d in said]
     assert done == sorted(done) and done[-1] == 1.0 and len(done) > 20
@@ -562,3 +564,116 @@ def test_a_live_with_nothing_to_read_the_clock_from_is_said(tmp_path, no_box_rea
     assert not relogio_lives.can_read(folder) and _moments(folder)[1] == oficial.CLOCK_NEVER
     (folder / readings.FILE).unlink()
     assert not relogio_lives.can_read(folder) and _moments(folder)[1] == oficial.CLOCK_NEVER
+
+
+# ------------------------------------------------------------------ o nome do adversário das lives já rodadas
+
+def _feed(monkeypatch, name="Kyno.DZ", **kw) -> list:
+    """O leitor do kill feed (``nomefeed.read``) trocado por um que dá o mesmo nome a tudo; devolve as vezes que ele rodou."""
+    calls = []
+
+    def read(maps, kills, crops, lobby=None, tabs=None, tell=None):
+        calls.append(1)
+        if tell is not None:
+            tell(.5)
+        lines, plays = oponente.Lines(kills), []
+        for game, ev, i in oponente.asked(maps):
+            m = ev.kills.moments[i]
+            plays.append([game, ev.round_no, oponente.KINDS[m.kind], m.who, [n for _, n in lines.of(m.opponent)], name])
+        return {"leitor": nomefeed.READER, "lances": plays}
+
+    monkeypatch.setattr(nomefeed, "read", read)
+    monkeypatch.setattr(readings, "load_kill_crops", lambda folder: {"recortes": []})
+    return calls
+
+
+def _opponents(path: Path) -> list[str]:
+    return [r[8] for r in table(path) if r[7] in ("Kill", "Morreu")]
+
+
+def test_a_live_already_run_gets_the_opponents_once(tmp_path, monkeypatch):
+    folder, calls, said = put(tmp_path, GRID), _feed(monkeypatch), []
+    before = prints(folder)
+    result = relogio_lives.make(tmp_path, lambda text, done: said.append((text, done)))
+    assert _opponents(result.path) == ["Kyno.DZ"] * 10 and calls == [1]
+    near(clocks(result.path, "DARKZERO", 8), SEEN[GRID])                 # (a hora é a de sempre)
+    assert f"Live 1 de 1, {GRID}: lendo os nomes dos adversários no kill feed, 50%" in [text for text, _ in said]
+    assert [d for _, d in said] == sorted(d for _, d in said)
+    assert _opponents(relogio_lives.make(tmp_path).path) == ["Kyno.DZ"] * 10 and calls == [1]       # (fica no nomes.json)
+    assert {k: v for k, v in prints(folder).items() if k in before} == before
+    # e o envio para a oficial usa o que ficou guardado
+    rows = oficial.maps_from_folder(folder)
+    assert {m.opponent for found in rows for r in found.rounds for m in r.moments if m.kind in ("kill", "morreu")} == {"Kyno.DZ"}
+    assert calls == [1]
+    # outra versão do leitor: lê de novo
+    monkeypatch.setattr(nomefeed, "READER", nomefeed.READER + 1)
+    assert _opponents(relogio_lives.make(tmp_path).path) == ["Kyno.DZ"] * 10 and calls == [1, 1]
+
+
+def test_the_send_of_an_old_folder_reads_the_names_by_itself(tmp_path, monkeypatch):
+    """Sem passar pelo botão "Relógio das kills" depois da 0.17.56: a hora já estava lida, falta o nome."""
+    folder = put(tmp_path, GRID)
+    monkeypatch.setattr(readings, "load_kill_crops", lambda folder: None)
+    relogio_lives.make(tmp_path)
+    calls, said = _feed(monkeypatch), []
+    rows = oficial.maps_from_folder(folder, tell=said.append)
+    assert {m.opponent for found in rows for r in found.rounds for m in r.moments if m.kind in ("kill", "morreu")} == {"Kyno.DZ"}
+    assert calls == [1] and said == [.5]
+    # cancelado no meio da leitura dos nomes: para, e nada fica guardado pela metade
+    (folder / relogio_lives.NAMES_FILE).unlink()
+
+    def stop(done):
+        raise relogio_lives.Stopped
+
+    with pytest.raises(relogio_lives.Stopped):
+        oficial.maps_from_folder(folder, tell=stop)
+    assert not (folder / relogio_lives.NAMES_FILE).exists()
+
+
+def test_what_he_wrote_as_opponent_stays(tmp_path, monkeypatch):
+    from r6rounds.momentos import Moment
+
+    def join(was, now):
+        got = relogio_lives._with_names((Moment("Kason", "kill", "1:17", None, "x", was),), [Moment("Kason", "kill", "", None, "x", now)])
+        return got[0].opponent
+
+    assert [join(*x) for x in (("?", "Kyno.DZ"), ("", "Kyno.DZ"), ("Kyno", "Kyno.DZ"), ("Outro", "Kyno.DZ"), ("Kyno.DZ", "?"),
+                               ("Sha?iko.G2", "Shaiiko.G2"), ("Shaiiko.G2", "Sha?iko.G2"), ("TK", "Kyno.DZ"))] == [
+        "Kyno.DZ", "Kyno.DZ", "Kyno.DZ", "Outro", "Kyno.DZ", "Shaiiko.G2", "Shaiiko.G2", "TK"]
+    # o que o próprio programa escreveu com a letra errada do TAB sai pelo nome certo; o que ele corrigiu fica
+    old = tuple(Moment("Kason", "kill", "1:17", None, n, n) for n in ("DOMan", "NIna", "DDMan", "Domar"))
+    new = [Moment("Kason", "kill", "", None, m.link, n) for m, n in zip(old, ("DDMan.CAG", "Nina.SCARZ", "DDMan.CAG", "DDMan.CAG"))]
+    spelled = {"DOMan": "DDMan.CAG", "NIna": "Nina.SCARZ"}
+    got = relogio_lives._with_names(old, new, spelled)
+    assert [m.opponent for m in got] == ["DDMan.CAG", "Nina.SCARZ", "DDMan.CAG", "Domar"]
+    # a kill que a conta de agora não acha também: um nome só na partida
+    assert [m.opponent for m in relogio_lives._with_names(old, new[1:], spelled)][0] == "DDMan.CAG"
+
+
+def test_an_old_folder_gets_one_name_per_opponent(tmp_path, monkeypatch):
+    """"Não quero que tenha DOMan e DDMan na mesma partida" (24/12): na live inteira, com o que falta, o que a conta de agora não acha e o
+    que ele escreveu."""
+    from r6rounds.momentos import Moment
+
+    def out(was, now, spelled=()):
+        """O que sai de cada kill: ``was`` = o que está na planilha; ``now`` = o que o programa lê hoje (None: a kill não casa)."""
+        rows = [report.SheetRow(i + 1, "Villa", "W", "CAG", None, moments=(Moment("Kason", "kill", "1:17", None, f"l{i}", n),))
+                for i, n in enumerate(was)]
+        found = [[(i + 1, "W", [("Kason", "kill", f"l{i}" if n else "outra", n or "?")]) for i, n in enumerate(now)]]
+        monkeypatch.setattr(relogio_lives, "_names", lambda *a: (found, dict(spelled)))
+        return [m.opponent for row in relogio_lives.named(rows, tmp_path) for m in row.moments]
+
+    assert out(["DOMan", "DOMan", "?", "DOMan"], ["DDMan.CAG"] * 3 + [None], {"DOMan": "DDMan.CAG"}) == ["DDMan.CAG"] * 4
+    assert out(["OMan", "OMan", "?", ""], ["DDMan.CAG"] * 4) == ["OMan.CAG"] * 4
+    assert out(["DDMan.CAG", "DOMan", "?"], ["DDMan.CAG"] * 3) == ["DOMan.CAG"] * 3                 # (ele corrigiu uma)
+    assert out(["JJ.5F"] * 4 + ["NJ.5F", "?"], ["NJ.5F"] * 6) == ["JJ.5F"] * 4 + ["NJ.5F"] * 2     # (são dois)
+    assert out(["Eddy.C9", "Ewzy.C9", "?", "TK"], ["Eddy.C9", "Ewzy.C9", "Eddy.C9", "Eddy.C9"]) == ["Eddy.C9", "Ewzy.C9", "Eddy.C9", "TK"]
+
+
+def test_an_error_in_the_names_leaves_the_clocks(tmp_path, monkeypatch):
+    put(tmp_path, GRID)
+    _feed(monkeypatch)
+    monkeypatch.setattr(nomefeed, "read", lambda *a, **kw: 1 / 0)
+    result = relogio_lives.make(tmp_path)
+    assert result.saved and _opponents(result.path) == ["?"] * 10
+    near(clocks(result.path, "DARKZERO", 8), SEEN[GRID])
