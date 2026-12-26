@@ -43,6 +43,7 @@ from .cause import KILLS, NOTHING_OURS, OBJECTIVE, OUR_DEFUSE, OUR_PLANT, TIME, 
 from .icones import IconWatcher
 from .objective import ObjectiveTracker
 from .relogio import ClockWatcher
+from .rounds import ended_rounds
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 NAMES_FILE = ASSETS / "killfeed_nomes.npz"
@@ -358,6 +359,7 @@ ROUND1_MAX_S = 420.0          # o round 1 começa no máximo isso antes do banne
 # cedo veio 84 s depois do banner (1% antes de 92 s), e as linhas falsas até 70 s depois.
 QUIET_S = 75.0
 QUIET_INTRO_S = 30.0          # depois da tela de abertura do round (a ação começa uns 65 s depois dela)
+ACTION_AFTER_S = 60.0         # (a ação, a contar da tela de abertura: ``_mark_unseen``)
 INTRO_PAD_S = 5.0             # a tela de abertura do round vem antes da escolha de operador
 START = "início"
 # Live de uma tela só: round perdido em que a última morte nossa no feed nasce junto com o banner
@@ -4259,6 +4261,11 @@ class RoundKills:
     unread: list = field(default_factory=list)
     # nada nosso lido no round, e não porque ele acabou sem duelo (``_not_read``): as kills não são 0, são "?"
     not_read: bool = False
+    # o fim do round não foi visto (``_hidden_banners``): nem o banner nem a abertura do seguinte apareceram, ou nenhuma tela
+    # do jogo aparecia entre a última linha lida e ela
+    end_unseen: bool = False
+    # o round seguinte a ele, com uma parte da ação sem tela lida: pode faltar kill, e o primeiro duelo pode ser outro
+    part_unseen: bool = False
     # o que o aviso diz deles: menos o que uma tela de régua herdada leu, e à parte (``_elsewhere``) o trecho em que a live
     # mostrava outra coisa, sem feed para ler
     unseen: list = field(default_factory=list)
@@ -4624,7 +4631,7 @@ def _windows(maps) -> list[tuple[object, float, float, float]]:
     out = []
     prev_map_end: float | None = None
     for match in maps:
-        discarded = [ev.t_end for ev in getattr(match, "discarded", []) if not ev.placeholder]
+        discarded = [ev.t_end for ev in ended_rounds(match)]
         # fim do round anterior: START = nenhum round jogado ainda no vídeo, None = sem banner
         last: float | str | None = START
         for ev in match.rounds:
@@ -4678,7 +4685,7 @@ HOLE_OPEN_S = 10.0       # da tela do banner à de abertura do round seguinte pa
 
 def _holes(maps) -> list[tuple[object, object, float, float]]:
     """Os rounds sem banner lido entre dois rounds com banner: (o round, o seguinte, começo e fim do trecho dos dois).
-    Dois rounds sem banner seguidos não dão para separar.
+    Dois rounds sem banner seguidos não dão para separar. O round 1 de um mapa que começou no vídeo também entra (_first_hole).
 
     Com um round descartado no meio (a tentativa abandonada antes de o jogo ser recriado, ``rounds.drop_abandoned_ends``),
     o trecho começa na tela de abertura do round jogado de novo, lida depois dele; sem ela, não há como separar os dois.
@@ -4688,12 +4695,15 @@ def _holes(maps) -> list[tuple[object, object, float, float]]:
     começa no banner do refeito. DZ ACAD 7/13 Chalet round 10: o 9 acabou aos 1727 s e, refeito, aos 2324 s; o 10 veio logo
     depois, sem banner nem abertura lidos, e a passada do feed pulava o round inteiro."""
     out = []
+    prev_end: float | None = None            # o último banner do mapa anterior
     for match in maps:
         played = {}                          # o round refeito -> o fim do último refeito dele
         for ev in getattr(match, "discarded", []):
             if not ev.placeholder and ev.redone is not None:
                 played[ev.redone] = max(played.get(ev.redone, 0.0), ev.t_end, ev.t_start + END_PAD_S)
-        gone = [ev.t_end for ev in getattr(match, "discarded", []) if not ev.placeholder]
+        gone = [ev.t_end for ev in ended_rounds(match)]
+        out += _first_hole(match, prev_end, gone)
+        prev_end = max((e.t_end for e in match.rounds if not e.placeholder), default=prev_end)
         for before, ev, after in zip(match.rounds, match.rounds[1:], match.rounds[2:]):
             if not ev.placeholder or ev.before_recording or before.placeholder or after.placeholder:
                 continue
@@ -4707,6 +4717,30 @@ def _holes(maps) -> list[tuple[object, object, float, float]]:
             if 0 < hi - lo <= HOLE_MAX_S and left is None:
                 out.append((ev, after, lo, hi))
     return out
+
+
+def _first_hole(match, prev_end: float | None, gone: list[float]) -> list[tuple[object, object, float, float]]:
+    """O round 1 sem banner lido de um mapa que começou no vídeo, com o do round 2 lido: o trecho dos dois, do último lobby (ou
+    do fim do mapa anterior) ao banner do 2, no máximo HOLE_MAX_S. Com um round descartado no meio não há como separar, e sem o
+    lobby nem o mapa de antes a gravação pode ter começado no meio do round 1: faltaria kill nele, e o primeiro duelo seria outro.
+
+    Weibo 10/31 Border: quem gravava estava com o navegador na frente no fim do round 1. Sem o banner dele, a passada do feed
+    pulava os rounds 1 e 2 inteiros, com as cinco telas à vista."""
+    if len(match.rounds) < 2:
+        return []
+    ev, after = match.rounds[:2]
+    if not ev.placeholder or ev.before_recording or after.placeholder:
+        return []
+    hi = after.t_start + END_PAD_S
+    began = [t for t in (getattr(match, "lobbies", None) or []) if t < after.t_start]
+    if prev_end is not None:
+        began.append(prev_end + END_PAD_S)
+    if not began:
+        return []
+    lo = max(max(began), hi - HOLE_MAX_S, 0.0)
+    if hi - lo < 2 * QUIET_S or any(lo < t < hi for t in gone):
+        return []
+    return [(ev, after, lo, hi)]
 
 
 def _redone_rounds(maps) -> list[tuple[int, int, int]]:
@@ -4736,7 +4770,7 @@ def redone_start(match, old, new) -> float:
     (Tryout 5/07 Fortress round 8: o primeiro jogo recriado foi abandonado no round 2, e o que vale é o do segundo)."""
     intro = redone_intro(match, old, new)
     return max([old.t_end, new.t_start - ROUND1_MAX_S] + ([intro - INTRO_PAD_S] if intro is not None else [])
-               + [ev.t_end for ev in match.discarded if not ev.placeholder and ev.t_end < new.t_start])
+               + [ev.t_end for ev in ended_rounds(match) if ev.t_end < new.t_start])
 
 
 def reading_windows(maps) -> list[tuple[object, float, float]]:
@@ -4761,8 +4795,17 @@ def _mixed(evs: list[FeedEvent]) -> int:
     return n + max(0, sum(e.count for e in evs if e.kind == "kill") - ROUND_KILLS)
 
 
-def _hidden_banners(maps, evs: list[FeedEvent]) -> list[tuple[object, float]]:
-    """Os rounds de ``_holes`` com o fim achado no feed: (round, hora da última kill ou morte nossa dele).
+def _unseen_doubt(rk: RoundKills) -> str:
+    seen = ", ".join(f"{w} {rk.kills_of(w)}" for w in NAMES if rk.kills_of(w))
+    why = ("o fim deste round não apareceu no vídeo (sem o banner dele), e pode faltar ou sobrar kill" if rk.end_unseen else
+           "o fim do round 1 não apareceu no vídeo, e pode faltar também uma parte da ação deste")
+    return (f"{UNREAD_KILLS}: {why}"
+            + (f"; as que apareceram: {seen}" if seen else ""))
+
+
+def _hidden_banners(maps, evs: list[FeedEvent], presence: list | None = None,
+                    tiles: set[int] = frozenset()) -> list[tuple[object, float, bool]]:
+    """Os rounds de ``_holes`` com o fim achado no feed: (round, hora da última kill ou morte nossa dele, o fim não foi visto).
 
     O corte é a pausa que melhor separa os dois rounds (``_mixed`` de cada lado; no empate, a maior), e só vale se
     separar faz a conta fechar melhor que um round só: se um dos dois não tem kill nem morte nossa, o programa não
@@ -4773,8 +4816,14 @@ def _hidden_banners(maps, evs: list[FeedEvent]) -> list[tuple[object, float]]:
     HOLE_OPEN_S antes dela (onde ficava o banner) é do round sem banner. Os 4 cortes errados de um censo sem isso eram
     todos dentro do round seguinte, que a abertura já separava; com isso, nenhum em 1.260. A leitura de antes da 0.17.48
     não tem o trecho de antes da abertura (``round_windows`` começa INTRO_PAD_S antes dela): aí o round sem banner
-    continua não lido."""
+    continua não lido.
+
+    No round 1 (``_first_hole``), o que tapou o banner costuma tapar também a última kill (o navegador na frente das telas:
+    ``presence`` sem nenhuma das ``tiles``), e sem a abertura do 2 as linhas do replay do fim e da volta das telas entram na
+    conta. Escondendo o banner em lives de verdade, a separação dos dois rounds era a certa, mas a conta do 1 saía errada nesses
+    casos. O 2 é lido, e as kills do 1 são "?" (``RoundKills.end_unseen``). Na tela única não há ``presence``: também "?"."""
     out = []
+    first = {id(match.rounds[0]) for match in maps if match.rounds}
     opening = {id(ev): match.intro_times.get(ev.round_no) for match in maps for ev in match.rounds
                if ev.round_no is not None}
     for ev, after, lo, hi in _holes(maps):
@@ -4784,7 +4833,8 @@ def _hidden_banners(maps, evs: list[FeedEvent]) -> list[tuple[object, float]]:
         if intro is not None and lo < intro < after.t_start:
             own = [e for e in inside if e.t <= intro - HOLE_OPEN_S]
             if own and own[0].t < intro - INTRO_PAD_S:
-                out.append((ev, own[-1].t))
+                unseen = not presence or not tiles or bool(_unread(presence, tiles, own[-1].t, intro))
+                out.append((ev, own[-1].t, id(ev) in first and unseen))
             continue
         cuts = []
         for i in range(1, len(inside)):
@@ -4792,7 +4842,7 @@ def _hidden_banners(maps, evs: list[FeedEvent]) -> list[tuple[object, float]]:
             if gap >= HOLE_GAP_S and after.t_start - inside[i].t <= HOLE_FIRST_S:
                 cuts.append((_mixed(inside[:i]) + _mixed(inside[i:]), -gap, inside[i - 1].t))
         if cuts and min(cuts)[0] < _mixed(inside):
-            out.append((ev, min(cuts)[2]))
+            out.append((ev, min(cuts)[2], id(ev) in first))
     return out
 
 
@@ -7093,7 +7143,9 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     evs = [fe for fe in evs if not fe.needed_only]
     # (antes dos banners estimados, que não têm hora certa; sem a passada do Objetivo não se sabe se teve plant)
     since = {} if single or objective is None else _since_banner(maps)
-    for ev, t in _hidden_banners(maps, evs):
+    guessed = set()
+    for ev, t, unseen in _hidden_banners(maps, evs, _read_presence(presence, lent or {}), set(profiles or ())):
+        guessed |= {id(ev)} if unseen else set()
         moved.append((ev, ev.t_start, ev.t_end))
         ev.t_start, ev.t_end, ev.placeholder = t, t, False
     hidden = {id(ev) for ev, _, _ in moved}
@@ -7114,7 +7166,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     for ev, lo, hi, quiet in windows:
         if single:
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
-        rk = RoundKills(start_missing=id(ev) in missing)
+        rk = RoundKills(start_missing=id(ev) in missing, end_unseen=id(ev) in guessed)
         start = lo + quiet
         ev.early_end = since.get(id(ev), EARLY_END_S) < EARLY_END_S and not any(
             start <= rec["t"] <= ev.t_start + LAST_DEATH_S for rec in objective or ())
@@ -7396,8 +7448,30 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             name_planters(plants, prompts, bars, (icons or {}).get("geometria"), NAMES)
     else:
         _objective_by_icon(maps, single)
+    _mark_unseen(maps, windows, hidden, _read_presence(presence, lent or {}), set(profiles or ()))
     for ev, *_ in windows:
         ev.kills.not_read = _not_read(ev, [], ev.t_start)     # (com os trechos sem leitura, em ``close_counts``)
+
+
+def _mark_unseen(maps, windows: list[tuple], hidden: set[int], presence: list | None, tiles: set[int]) -> None:
+    """O round 1 de banner não visto (``_hidden_banners``) e o seguinte, quando as telas também sumiram antes da primeira linha:
+    no 1, que não tem o começo conhecido, a linha já podia estar lá quando elas voltaram, e o primeiro duelo ser outro
+    (``start_cut``); no 2, com a ação a partir de ACTION_AFTER_S da abertura, pode faltar kill (``part_unseen``). A tela única não
+    grava quando estava à vista: o 2 fica na dúvida, como o 1."""
+    spans = {id(ev): (lo, hi, quiet) for ev, lo, hi, quiet in windows}
+    for match in maps:
+        if len(match.rounds) < 2 or id(match.rounds[0]) not in hidden or any(id(ev) not in spans for ev in match.rounds[:2]):
+            continue
+        one, two = (ev.kills for ev in match.rounds[:2])
+        lo, _, quiet = spans[id(match.rounds[0])]
+        first = one.first_event()
+        if first is not None and any(a < first.t <= b + AGAINST_LIFE_S for a, b in _unread(presence, tiles, lo + quiet, first.t)):
+            one.start_cut, one.icon_opening = True, None
+        lo, hi, quiet = spans[id(match.rounds[1])]
+        start = max(lo + quiet, match.intro_times.get(match.rounds[1].round_no, 0.0) + ACTION_AFTER_S)
+        if not presence or not tiles or any(b - a >= AGAINST_LIFE_S for a, b in _unread(presence, tiles, start, hi - END_PAD_S)):
+            two.part_unseen = two.start_cut = True
+            two.icon_opening = None
 
 
 LEFT_S = 180.0            # quem sai do jogo ("X has left the game") até 3 min antes do banner saiu com o round valendo ...
@@ -7422,7 +7496,7 @@ def apply_left(maps, left: list) -> int:
     added = 0
     for match in maps:
         # o fim dos outros rounds e dos descartados: a saída antes dele é do outro round, ou da partida recriada
-        ends = [ev.t_end for ev in [*match.rounds, *getattr(match, "discarded", [])] if not ev.placeholder]
+        ends = [ev.t_end for ev in [*match.rounds, *ended_rounds(match)] if not ev.placeholder]
         for ev in match.rounds[:-1]:                     # (o último round da partida: quem sai continua vivo)
             rk = ev.kills
             if rk is None or ev.placeholder or rk.redone is not None:       # (refeito: quem saiu saiu do original)
@@ -7529,6 +7603,8 @@ def _not_read(ev, unread: list[tuple[float, float]], end: float) -> bool:
 
     Só conta o trecho até HOLE_FIRST_S antes do banner (``end``), onde vem a nossa primeira linha: o round 1 não tem o
     começo conhecido, e a janela dele pega também a espera pelos jogadores."""
+    if ev.kills.end_unseen or ev.kills.part_unseen:
+        return True
     if not _nothing_ours(ev.kills):
         return False
     return (ev.kills.start_missing or for_decision(ev)[0] in (OBJECTIVE, TIME)
@@ -8555,7 +8631,11 @@ def _blind_doubt(ev) -> str | None:
     from .video import format_time
 
     rk = getattr(ev, "kills", None)
-    if rk is None or not rk.not_read or _nothing_ours(rk):
+    if rk is None or not rk.not_read:
+        return None
+    if rk.end_unseen or rk.part_unseen:
+        return _unseen_doubt(rk)
+    if _nothing_ours(rk):
         return None
     seen = ", ".join(f"{w} {rk.kills_of(w)}" for w in NAMES if rk.kills_of(w))
     return (f"{UNREAD_KILLS}: quase toda a ação do round ficou sem leitura do feed ("

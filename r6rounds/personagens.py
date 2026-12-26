@@ -491,12 +491,16 @@ def _unread_banners(maps, data: dict, known: set[int]) -> list[tuple]:
     from .killfeed import _holes
 
     out = []
+    ones = {id(match.rounds[0]) for match in maps if match.rounds}
     for ev, after, lo, hi in _holes(maps):
         two = _two_actions(data, lo, hi)
         if two is None or any({for_decision(one)[1], _side_of(rows)} == {ATK, DEF} for one, rows in zip((ev, after), two)):
             continue
         first, second = two
-        spans = (ev, lo, min(first[0][1] + ACTION_MAX_S, second[0][1])), (after, max(row[2] for row in first), hi)
+        ends = [first[0][1] + ACTION_MAX_S, second[0][1]]
+        if id(ev) in ones:                      # (o fim dele não foi visto: depois da ação já são os cards do round 2)
+            ends.append(max(row[2] for row in first))
+        spans = (ev, lo, min(ends)), (after, max(row[2] for row in first), hi)
         out += [span for span in spans if id(span[0]) not in known]
     return out
 

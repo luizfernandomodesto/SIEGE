@@ -38,6 +38,7 @@ import numpy as np
 from . import feedocr
 from .banner import LOSS, WIN, channel_min, crop_fraction, normalize_frame, team_side
 from .killfeed import NAMES, QUIET_S, ROUND_KILLS, round_doubts
+from .rounds import ended_rounds
 
 DIGITS_FILE = Path(__file__).resolve().parent / "assets" / "placar_digitos.npz"
 
@@ -689,7 +690,7 @@ def round_deltas(maps, tab: dict | None) -> dict[int, dict]:
     reads = shots(tab)
     if not reads:
         return {}
-    banners = sorted(ev.t_start for m in maps for ev in list(m.rounds) + list(getattr(m, "discarded", []))
+    banners = sorted(ev.t_start for m in maps for ev in list(m.rounds) + ended_rounds(m)
                      if not ev.placeholder)
     out: dict[int, dict] = {}
     for match in maps:

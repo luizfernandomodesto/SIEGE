@@ -64,6 +64,7 @@ import numpy as np
 
 from . import bomblist
 from .cause import ATK, DEF, LOSS, WIN, for_decision
+from .rounds import ended_rounds
 
 MOLDS_FILE = Path(__file__).resolve().parent / "assets" / "bombas.npz"
 
@@ -741,7 +742,7 @@ def _same_room(match, a: int, b: int) -> bool:
 
 
 def _room_changes(match) -> list[float]:
-    return [*match.lobbies, *(ev.t_start for ev in match.discarded)]
+    return [*match.lobbies, *(ev.t_start for ev in ended_rounds(match))]
 
 
 def _remade(ev) -> bool:

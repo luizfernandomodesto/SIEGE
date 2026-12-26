@@ -44,6 +44,13 @@ LOBBY_MIN_GAP_S = 20.0
 # entre rounds, escolha de operador, preparação, ação). Banners de números
 # diferentes mais próximos são de replay/highlight (ou leitura errada).
 LIVE_ROUND_MIN_GAP_S = 60.0
+# Quantos banners adiantados seguidos podem ser de um vídeo assistido no meio da partida (``drop_ahead_of_the_count``)
+AHEAD_MAX = 2
+# De um banner ao do round seguinte passam no máximo uns 5 minutos e meio (escolha, preparação, ação e o defuser); com um
+# round não lido no meio, são dois rounds inteiros
+NEXT_ROUND_S = 330.0
+# O tempo mais curto de um banner de round ao seguinte (em 4.813 pares das lives guardadas, 4 vieram em menos)
+FAST_ROUND_S = 110.0
 # Banner com a tela de lobby à vista (em outra POV) a menos disso: os jogadores
 # ainda estão no lobby, então nenhum round ao vivo está terminando ali (sair do
 # lobby, carregar, escolher operador e a preparação levam bem mais de 1 min). É
@@ -219,9 +226,93 @@ def drop_outnumbered(events: list["RoundEvent"], lobbies: list[float] | None,
             ev.notes.insert(0, f"ignorado: visto numa tela só e desmentido pelo banner seguinte (round "
                                f"{nxt.round_no} em {nxt.tiles_total} telas, sem lobby no meio): "
                                "replay/highlight na tela, não é o jogo ao vivo")
+            ev.not_live = True
             drop.add(id(ev))
             ignored.append(ev)
     return [e for e in events if id(e) not in drop]
+
+
+def drop_ahead_of_the_count(events: list["RoundEvent"], lobbies: list[float] | None,
+                            ignored: list["RoundEvent"], max_rounds: int = 12) -> list["RoundEvent"]:
+    """Banner adiantado que a contagem desmente: depois do round 4 vem um "LOST ROUND 12", e a partida segue nos rounds 5, 6...
+    sem lobby no meio. Ao vivo o 12 não vem antes do 5: era outra coisa na tela (a própria live aberta no navegador e voltada
+    para o mapa anterior, um replay). As telas do vídeo assistido também formam uma grade, então contar em quantas telas o
+    banner apareceu (``drop_unlive``, ``drop_outnumbered``) não ajuda.
+
+    TL 11/1 Chalet: 27 s depois do round 4, quem gravava abriu a live no YouTube e voltou ao fim do Clubhouse, com o "LOST
+    ROUND 12" em 5 telas. Ele ficava com o lugar do round 12 de verdade, meia hora depois, e o kill feed desse round não era
+    lido (a janela dele acabava antes de começar).
+
+    Sai o banner (até ``AHEAD_MAX`` seguidos) com número maior que o do round seguinte quando o próximo banner é o do round
+    seguinte e: a contagem continua dele (o que vem depois é o outro); ou entre os dois vizinhos só cabe um round
+    (``NEXT_ROUND_S``); ou ele veio a menos de ``LIVE_ROUND_MIN_GAP_S`` de um dos dois, onde não cabe round nenhum.
+
+    O assistido também pode ser o vizinho, e o adiantado o round de verdade: fica como está quando dava tempo de jogar até o
+    adiantado (``FAST_ROUND_S`` por round) e a partida demorou mais que um round (1, 6, 7 e a partida recriada no 2, com o lobby
+    não visto), quando a contagem continua do adiantado (4, 7, 5, 6, 8), quando o ``prev`` já voltava a contagem (3, 1, 4, 2, 5,
+    com o 1 e o 2 de um replay da partida) e, sem um terceiro banner que confirme a contagem, quando um único banner sem leitura
+    explica a ordem (4, 6, e o replay do 5)."""
+    events = sorted(events, key=lambda e: e.t_start)
+    if lobbies is None:
+        return events
+    numbered = [e for e in events if e.round_no is not None and e.result != UNKNOWN]   # (sem W/L pode ser a abertura do round)
+    drop = set()
+    for k, prev in enumerate(numbered):
+        due = prev.round_no + 1
+        j = k + 1
+        while j < len(numbered) and numbered[j].round_no > due:
+            j += 1
+        ahead, rest = numbered[k + 1:j], numbered[j:]
+        if id(prev) in drop or not 0 < len(ahead) <= AHEAD_MAX or not rest or rest[0].round_no != due:
+            continue
+        if ahead[-1].round_no > max_rounds:     # (esse número não existe: é o de verdade mal lido, 3 como 13)
+            continue
+        if lobby_between(lobbies, prev.t_end, rest[0].t_start) or (not lobbies and rest[0].t_start - ahead[-1].t_end > NEW_MAP_GAP_S):
+            continue
+        fits = any(e.t_start - prev.t_end >= (e.round_no - prev.round_no) * FAST_ROUND_S for e in ahead)
+        if fits and rest[0].t_start - prev.t_end > NEXT_ROUND_S:
+            continue
+        before = next((e for e in reversed(numbered[:k]) if id(e) not in drop), None)
+        if (before is not None and before.round_no >= prev.round_no and prev.t_start - before.t_end < NEW_MAP_GAP_S
+                and not lobby_between(lobbies, before.t_end, prev.t_start)):
+            continue
+        then = [e.round_no for e in rest[1:3]]
+        if then[:1] == [due + 1]:
+            goes_on = not (then[1:] == [ahead[-1].round_no + 1] and then[1] != due + 2)
+        else:                       # (o banner de depois não foi lido, ou o jogo foi recriado)
+            if then[:1] == [ahead[-1].round_no + 1] or ahead[0].round_no == due + 1:
+                continue
+            goes_on = rest[0].t_start - prev.t_end <= NEXT_ROUND_S
+        too_close = (ahead[-1].t_start - prev.t_end < LIVE_ROUND_MIN_GAP_S
+                     or rest[0].t_start - ahead[0].t_end < LIVE_ROUND_MIN_GAP_S)
+        if not goes_on and not too_close:
+            continue
+        for ev in ahead:
+            ev.notes.insert(0, f"ignorado: o round {ev.round_no} não vem entre o {prev.round_no} e o {due}, e a partida seguiu do "
+                               f"{due} (sem lobby no meio): era outra coisa na tela (a live aberta no navegador, um replay), "
+                               "não o jogo ao vivo")
+            drop.add(id(ev))
+            ignored.append(ev)
+    return [e for e in events if id(e) not in drop]
+
+
+def _live_scores(scores: list["ScoreObs"], events: list["RoundEvent"], watched: list["RoundEvent"]) -> list["ScoreObs"]:
+    """Os placares sem os do vídeo assistido (drop_ahead_of_the_count): entre os dois rounds do jogo em que ele apareceu, o
+    placar ao vivo tem tantos rounds quanto o número do último banner; o que tem outra conta é do vídeo."""
+    numbered = [e for e in events if e.round_no is not None and e.result != UNKNOWN]
+    spans = {}
+    for ev in watched:
+        prev = [e for e in numbered if e.t_start < ev.t_start][-1]
+        after = next(e for e in numbered if e.t_start > ev.t_start)
+        spans[id(prev)] = (prev.t_end + SCORE_WITH_BANNER_S, after.t_start - SCORE_WITH_BANNER_S, prev.round_no)
+    return [o for o in scores if not any(a < o.t < b and o.us + o.them != played for a, b, played in spans.values())]
+
+
+def ended_rounds(match) -> list["RoundEvent"]:
+    """Os rounds descartados que acabaram no vídeo (o do remake, o falso da saída): o seguinte começou depois deles. O banner de
+    um replay ou de um vídeo assistido não acaba round nenhum. Ele cortava o começo do round seguinte: com ele 36 a 54 s depois
+    do banner de verdade (5 lives), a janela do kill feed começava com a ação já andando."""
+    return [ev for ev in getattr(match, "discarded", []) if not ev.placeholder and not getattr(ev, "not_live", False)]
 
 
 def drop_ghost_maps(maps: list["MatchMap"], events_seen: list["RoundEvent"],
@@ -451,6 +542,8 @@ class RoundEvent:
     # ... e o placar prova que ele foi jogado de novo, e não refeito às pressas para recriar o placar (``_reopened``): do
     # original nada conta (kills, mortes, primeiro duelo, Objetivo, bomb, personagens e link são os do refeito)
     replayed: bool = False
+    # Banner ignorado que não é do jogo ao vivo (replay, vídeo assistido, campeonato): nenhum round acabou ali (``ended_rounds``)
+    not_live: bool = False
 
     @property
     def main_text(self) -> str:
@@ -1542,8 +1635,16 @@ def build_rounds(detections: list[Detection], scores: list[ScoreObs] | None = No
     segundo do vídeo em que a análise começou."""
     apply_color_fallback(detections)
     detections, spectator = drop_spectator_banners(detections)
-    events, ignored = drop_unlive(group_detections(detections))
-    ignored = spectator + ignored
+    # (antes das regras que contam em quantas telas o banner apareceu: o de verdade lido numa tela só, colado no do vídeo
+    # assistido, é que sairia)
+    watched: list[RoundEvent] = []
+    events = drop_ahead_of_the_count(group_detections(detections), lobbies, watched, max_rounds)
+    if watched:
+        scores = _live_scores(scores or [], events, watched)
+    events, ignored = drop_unlive(events)
+    ignored = spectator + watched + ignored
+    for ev in ignored:
+        ev.not_live = True
     events = drop_seen_in_lobby(events, in_lobby, ignored)
     events = drop_right_after_lobby(events, lobbies, ignored, max_rounds)
     events, replaced = drop_replayed_rounds(events, lobbies, ignored, scores)

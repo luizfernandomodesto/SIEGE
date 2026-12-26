@@ -356,7 +356,10 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    banner conta, e a última do round que o feed mostra só por 1 s conta quando os moldes e a
    rede leem os dois quem matou. **Round sem banner (desde a 0.17.48):** o trecho entre dois
    banners é lido inteiro, e o round escondido acaba 10 s antes da tela de abertura do
-   seguinte (ou na maior pausa do feed, de 80 s ou mais, quando ela não foi lida). **Quem sai
+   seguinte (ou na maior pausa do feed, de 80 s ou mais, quando ela não foi lida). Desde a 0.17.61 isso
+   vale também para o round 1 (Weibo 31/10 Border: o navegador na frente das telas no fim dele fazia o programa
+   pular os rounds 1 e 2 inteiros). O round 2 é lido, e o 1, sem o fim no vídeo, sai com kills "?" e as que
+   apareceram no aviso; o 2 também sai "?" se uma parte da ação dele ficou tapada. **Quem sai
    do jogo (desde a 0.17.48):** "X has left the game" com o round valendo conta como morte do
    X, e nunca como 1º duelo.
    Desde a 0.17.60 a frase é procurada em 10 larguras, porque a imagem de um jogador pode vir esticada: assim ela
@@ -1258,6 +1261,15 @@ replay, live de outro time na tela) e não diz se o nosso time ganhou: é sempre
 ignorado (5F 9/28, Kafe: um vídeo de campeonato antigo virava o round 10; SSG 9/22
 pt 1, Bank: uma live assistida virava os rounds 15 e 16). Nas 59 lives conferidas
 com as leituras gravadas, nenhum banner assim era do jogo ao vivo.
+
+**A própria live aberta no navegador (desde a 0.17.61).** Quem grava abre a live no YouTube no meio da partida e volta
+a um round já jogado, às vezes do mapa anterior: o banner antigo aparece em todas as telas da live dentro do navegador,
+e nada nele é diferente do verdadeiro. No TL 1/11 Chalet, o "LOST ROUND 12" do mapa anterior, visto durante o round 5,
+tomou o lugar do round 12 de verdade. O que decide é a contagem: um banner que pula rounds, quando logo depois a
+contagem continua de onde estava, sem lobby no meio, só foi assistido. Ele não vale se não houve tempo para os rounds
+pulados (um round não acaba em menos de 110 s: de 4.813 pares das lives guardadas, 4 vieram em menos). Se houve tempo,
+ou se a partida recomeçou de verdade, o banner fica. O que foi só assistido também não corta mais o trecho do
+kill feed, dos personagens, da bomb nem do TAB do round seguinte.
 
 **Último round do mapa.** Se depois do último round encontrado aparece a tela
 do round seguinte (ex.: "ROUND 12 / 2 | 9"), o programa reanalisa os minutos

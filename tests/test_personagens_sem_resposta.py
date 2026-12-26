@@ -171,6 +171,21 @@ def test_the_two_rounds_around_a_banner_not_read():
     assert got[1:3] == [FIRST, SECOND]
 
 
+def test_the_first_round_does_not_get_the_operators_of_the_second():
+    """O banner do round 1 atrás do navegador: o fim dele não foi visto, e os cards da defesa do round 2 aparecem antes da ação
+    dele. A janela do 1 acaba com a ação dele."""
+    rounds = [RoundEvent(t, t + 3, no, "W", "banner", 0.95) for no, t in ((1, 700.0), (2, 700.0), (3, 1300.0))]
+    for ev in rounds:
+        ev.side = "DEF"
+    rounds[0].placeholder = True
+    match = MatchMap(1, rounds, name="Bank")
+    match.lobbies = [20.0]
+    action = _screens(210.0, FIRST) + _screens(560.0, SECOND)
+    windows = {id(ev): (lo, hi) for ev, lo, hi in P._unread_banners([match], {"acao": action}, set())}
+    assert windows[id(rounds[0])][1] == max(row[2] for row in _screens(210.0, FIRST)) == windows[id(rounds[1])][0]
+    assert windows[id(rounds[1])][1] > 700.0
+
+
 def test_the_two_rounds_stay_without_answer_when_the_screens_do_not_show_two_actions():
     for action in (_screens(620.0, FIRST),                                                        # só uma
                    _screens(560.0, FIRST) + _screens(750.0, SECOND) + _screens(940.0, SECOND),    # três: qual é de quem?

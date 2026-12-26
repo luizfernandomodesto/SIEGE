@@ -1,5 +1,13 @@
 ## Novidades nesta versão
 
+- **A própria live aberta no navegador não atrapalha mais.** No TL 1/11 Chalet, quem gravava voltou ao mapa anterior no YouTube, e o "LOST ROUND 12" de lá tomou o lugar do round 12 de verdade, que saiu sem kill nem morte. Agora o programa vê que a contagem pulou do 4 para o 12 e depois seguiu no 5: o que só foi assistido não conta. Vale para qualquer live.
+- **Navegador na frente no fim do round 1.** No Weibo 31/10 Border o banner do round 1 ficou escondido, e o programa pulava os rounds 1 e 2 inteiros. Agora o 2 é lido. O 1, que não tem o fim no vídeo, sai com "?" nas kills, e o aviso diz quais apareceram.
+- **O que só foi assistido não corta mais o round seguinte.** Um banner de replay ou de live assistida fazia o programa ler só o pedaço do round que vinha depois dele.
+- **Live já rodada:** só essas duas precisam rodar de novo (TL 1/11 e Weibo 31/10), para ganhar as kills e os personagens desses rounds. Na leitura antiga, o Chalet round 12 agora sai "?" em vez de 0.
+- **Nada piorou.** Refiz as 166 lives antigas que dá para refazer, as 22 mais novas e as 15 do último lote, e comparei com a 0.17.60, célula por célula: só muda o Chalet round 12 da TL. Nas 885 leituras guardadas, ele também é o único round que muda.
+
+### Versão 0.17.60
+
 - **Duas kills quase juntas no fim do round contam as duas.** A segunda linha empurrava a primeira para cima antes de o programa ler o nome. No WC 22/5 Labs round 4 o Kason sai com 2 (saía 1), e no TL 3/11 Villa round 10 sai com 1 (saía 0).
 - **Quem cai da partida é reconhecido mesmo com a imagem esticada.** No SSG 21/5 Labs round 3 a mensagem "Hotancold has left the game" passou batida e ele ficou vivo; agora sai morto. No mesmo round, os personagens de Atom, GMZ e Hotancold e quase todos os adversários, que saíam "?", agora saem.
 - **O link do round 1 abre no começo da partida** quando há pausa nos bans ou a escolha de operador é de 30 segundos. No WC 22/5, o Fortress abria no meio dos bans. No Tryout 5/5 mudam também os links do Consulate round 7 e do Chalet rounds 4 e 11. Falta um caso: na Villa do TL 3/11 o relógio já aparece parado desde o começo, e o link do round 1 ainda abre uns 2 minutos e meio depois.
