@@ -42,6 +42,17 @@ QUICK_IOU, QUICK_INSIDE, QUICK_EDGE = 0.5, 0.9, 6
 # Na live de uma tela só (``single``, que o kill feed diz pelo que já leu) fica como antes: ali o quadro inteiro é a
 # tela, e uma cena escura cortada em caixas não é grade.
 GRID_ASPECT, GRID_W = 0.12, (0.229, 0.573)
+# (0.17.60) A soma das duas grades nem sempre dá o quadro inteiro. FaZe 5/3 aos 3556 s: a lista de canais fecha, a grade de
+# 504 px volta a ser a de 626, e a conta deu uma caixa só, de 1265x713, por 5 s. A caixa que tem dentro (SUM_INSIDE)
+# SUM_TILES telas que o próprio quadro mostra é uma soma dessas, e vale como a "tela cheia" falsa.
+SUM_TILES, SUM_INSIDE = 2, 0.9
+# (0.17.60) O modo foco do Discord: o streamer clica na transmissão de um jogador, e ela enche a janela, com as outras numa
+# tira embaixo. No quadro é uma caixa só (FOCUS_W, fração da largura), que a troca rápida não olhava (pedia 2 telas): a conta
+# ficava com a grade velha 2 s e com a "tela cheia" falsa mais 5 s, e as letras da live por cima da borda de cima faziam a
+# caixa larga demais. Vale a parte dela em que mais da metade de cada linha e coluna é clara (OVERLAY_EMPTY), se é 16:9
+# (GRID_ASPECT), em 2 quadros seguidos, e só na live que já mostrou uma grade. Tryout 5/5 Labs round 1 aos 11327 s: a tela do
+# GMZ (1420x798) enche a janela por 7 s, e a 3ª kill dele só apareceu nela.
+FOCUS_W = (0.60, 0.88)
 FULL_FRAME = 0.9          # caixa única com essa fração do quadro (largura e altura): o quadro inteiro
 
 
@@ -186,6 +197,43 @@ def _is_grid(rects, w: int) -> bool:
                                    for r in rects)
 
 
+def _sum_of(rect, rects, w: int) -> bool:
+    """A caixa ``rect`` é a soma de duas grades: tem dentro SUM_TILES ou mais das telas ``rects`` do quadro."""
+    inside = [r for r in rects if _is_grid([r, r], w) and _inside(r, rect) >= SUM_INSIDE]
+    return len(inside) >= SUM_TILES
+
+
+def find_focus(gray: np.ndarray, found=None) -> tuple[int, int, int, int] | None:
+    """A tela do modo foco do Discord (``FOCUS_W``) na imagem em cinza, sem as letras da live por cima dela; None se não há.
+    ``found``: as caixas de ``find_tiles`` nela."""
+    height, width = gray.shape[:2]
+    bright = gray > DARK
+    for x, y, w, h in found if found is not None else find_tiles(gray):
+        if w < FOCUS_W[0] * width:
+            continue
+        for _ in range(2):              # (a segunda volta mede as colunas sem as linhas só de letras)
+            rows = np.nonzero(bright[y:y + h, x:x + w].mean(axis=1) > OVERLAY_EMPTY)[0]
+            if not len(rows):
+                return None
+            y, h = y + int(rows[0]), int(rows[-1] - rows[0]) + 1
+            cols = np.nonzero(bright[y:y + h, x:x + w].mean(axis=0) > OVERLAY_EMPTY)[0]
+            if not len(cols):
+                return None
+            x, w = x + int(cols[0]), int(cols[-1] - cols[0]) + 1
+        if FOCUS_W[0] * width <= w <= FOCUS_W[1] * width and abs(w / h - 16 / 9) <= GRID_ASPECT:
+            return x, y, w, h
+    return None
+
+
+def _lit_beside(gray: np.ndarray, rect) -> bool:
+    """Os dois lados da caixa ``rect``, na altura dela, estão claros: a imagem enche a janela (dos lados da tela em foco o Discord
+    é preto, e as letras da live não chegam à metade)."""
+    x, y, w, h = rect
+    bright = gray[max(0, y):y + h] > DARK
+    left, right = bright[:, :max(0, x)], bright[:, x + w:]
+    return min(left.size and left.mean(), right.size and right.mean()) > OVERLAY_EMPTY
+
+
 def _iou(a, b) -> float:
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
@@ -211,6 +259,8 @@ class LayoutTracker:
         self.quick_changes = 0
         self.single = False             # live de uma tela só, pelo que já foi lido (``GRID_*``, só com ``quick``)
         self.false_full = 0             # recálculos em que a "tela cheia" era falsa (``GRID_*``)
+        self.in_grid = False            # a live já mostrou uma grade (``FOCUS_W``)
+        self.in_focus = False           # a tela de agora é a do modo foco
 
     def update(self, frame: np.ndarray) -> list[Tile]:
         if self.fixed:
@@ -224,9 +274,19 @@ class LayoutTracker:
         if not self.tiles or self.count % self.every == 0:
             peak = np.max(np.stack(self.buffer), axis=0)
             rects = _full_rects(find_tiles(peak), scale)
-            if self.quick and not self.single and len(self.buffer) > 1 and _whole(rects, w, h):
-                own = _full_rects(find_tiles(small), scale)
-                if _is_grid(own, w):
+            if self.quick and not self.single and len(self.buffer) > 1 and len(rects) == 1 and (
+                    self.in_grid or _whole(rects, w, h)):
+                seen = find_tiles(small)
+                own = _full_rects(seen, scale)
+                focus = find_focus(small, seen) if self.in_grid and len(seen) == 1 else None
+                if focus is not None:
+                    rects = _full_rects([focus], scale)
+                    if len(self.tiles) != 1 or _iou(self.tiles[0].rect, rects[0]) < 0.5:
+                        self.buffer = deque([small], maxlen=self.buffer.maxlen)
+                elif (self.in_focus and _iou(self.tiles[0].rect, rects[0]) >= 0.5
+                      and not _lit_beside(small, [int(v * scale) for v in self.tiles[0].rect])):
+                    rects = [self.tiles[0].rect]    # (a cena escura não mostra a caixa inteira neste quadro)
+                elif _is_grid(own, w) and (_whole(rects, w, h) or _sum_of(rects[0], own, w)):
                     rects = own
                     self.buffer = deque([small], maxlen=self.buffer.maxlen)
                     self.false_full += 1
@@ -234,13 +294,22 @@ class LayoutTracker:
             self.pending = None
         elif self.quick:
             self._quick(small, scale, w, h)
+        self.in_grid = self.in_grid or len(self.tiles) > 2 and _is_grid([t.rect for t in self.tiles], w)
+        self.in_focus = (self.quick and self.in_grid and not self.single and len(self.tiles) == 1
+                         and FOCUS_W[0] * w <= self.tiles[0].w <= FOCUS_W[1] * w
+                         and abs(self.tiles[0].w / self.tiles[0].h - 16 / 9) <= GRID_ASPECT)
         return self.tiles
 
     def _quick(self, small: np.ndarray, scale: float, w: int, h: int) -> None:
         """A grade deste quadro, se mudou (``QUICK_*``); com a tela cheia em uso, qualquer grade é nova (``GRID_*``)."""
         found = find_tiles(small)
         rects = _full_rects(found, scale) if len(found) >= 2 else []
-        from_full = not self.single and _is_grid(rects, w) and _whole([t.rect for t in self.tiles], w, h)
+        if len(found) == 1 and self.in_grid and not self.single:
+            focus = find_focus(small, found)
+            if focus is not None:
+                rects = _full_rects([focus], scale)
+        from_full = not self.single and _is_grid(rects, w) and len(self.tiles) == 1 and (
+            _whole([t.rect for t in self.tiles], w, h) or self.in_grid and _sum_of(self.tiles[0].rect, rects, w))
         if not rects or not (from_full or any(self._new(r) for r in rects)):
             self.pending = None
             return

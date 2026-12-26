@@ -34,8 +34,10 @@ from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
 from . import oponente, relogio
+from .banner import WIN
 from .killfeed import (
-    CROP_OBS_LATE, DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _windows, lent_spans, redone_start,
+    CROP_OBS_LATE, DOUBLE_GAP_S, FEED_LIFE_S, FPS, LAG_MAX_S, NAMES, REBORN_S, _came_first, _last_seen, _windows, lent_spans,
+    redone_start,
 )
 
 KILL, DEATH, PLANT = "kill", "morreu", "plant"
@@ -391,6 +393,13 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
     for tile, (t, minus) in fe.order.items():
         tiles.setdefault(tile, [(t, -minus, 0, None)])
     out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
+    if len(out) == 1:
+        # a linha que a tela perdeu e achou de novo no fim (``killfeed._rest_of``): entrou uma vida antes de sumir. A trilha do
+        # começo pode ser a da linha de antes (Tryout 5/5 Chalet round 12: a kill do Atom é 1:16, e saía 1:17, na hora da morte de
+        # antes dela)
+        gone = {ln.tile: _last_seen(ln) for ln in fe.ends}
+        out[0] += [(tile, t - FEED_LIFE_S, True) for tile, t in gone.items()]
+        tiles = {tile: found for tile, found in tiles.items() if tile not in gone}
     came = tuple(x[0] for found in tiles.values() for x in found if x[1] == 0 and x[2] >= CAME_SEEN)
     births = {tile: [x[0] for x in found] for tile, found in tiles.items()}
     for tile, found in tiles.items():
@@ -552,7 +561,7 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
     """O plant do round (nosso ou deles): (quem, o que o relógio marcava, o mesmo em segundos, a hora no vídeo); None se não
     houve. ``action``: os trechos do relógio na ação do round. O retângulo vermelho no lugar do tempo (``objective.timer_box``)
     também aparece solto, sem plant: só é ele se nenhuma tela leu o relógio depois e o ícone do placar não diz que ninguém
-    plantou. O plant que houve e nenhuma tela mostrou (junto com o fim do round) sai "?"."""
+    plantou. O plant que houve e nenhuma tela mostrou sai "?", a não ser que o relógio tenha sido lido até o fim do round."""
     from .cause import ATK, KILLS, OBJECTIVE, TIME, for_decision
     from .objective import DEFUSE, PLANT as OURS, PLANT_MIN_SUPPORT, ours
 
@@ -586,8 +595,30 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
         last = {id(s): s[relogio.END] - s[relogio.T1] for s in still if s[relogio.T1] <= hi + LAG_MAX_S}
         if left < -PLANTING_S or any(last.get(id(s), left) < left - CLOCK_BACK_S and s[relogio.N] > 1 for s in still):
             continue
-        if len(last) < len(still) and not any(id(s) in last and s[relogio.N] > 1 and s[relogio.T1] >= t - LAG_MAX_S for s in still):
-            continue                         # essa tela não diz se o relógio parou no vermelho: outra tem que ter parado nele
+        # essa tela não diz se o relógio parou no vermelho: outra tem que ter parado nele. O relógio firme só é lido a cada STEADY_S:
+        # no plant que se sabe que houve, com o vermelho visto como só o de verdade é, a última leitura pode ser a de antes de uma
+        # perdida (vs JJ 9/12 Bank round 1: 4 telas não diziam nada, a 5ª foi lida 6 s antes do vermelho, e o plant de 0:35 saía "?")
+        stopped = 2 * relogio.STEADY_S if known and rec["apoio"] >= PLANT_MIN_SUPPORT else LAG_MAX_S
+        if len(last) < len(still) and not any(
+                id(s) in last and s[relogio.N] > 1 and s[relogio.T1] >= t - stopped for s in still):
+            continue
         left = (left + max(left, min([left + 1 / FPS] + [last[id(s)] for s in shown if id(s) in last]))) / 2
         return who, relogio.text(max(0.0, left)) if left <= relogio.ACTION_S else DOUBT, left, t
-    return (who, DOUBT, None, None) if known else None
+    if not known:
+        return None
+    # O plant que acabou o round (o ataque ganhou) com o relógio ainda andando no quadro de antes do banner: ele foi feito entre os
+    # dois, e a hora dele é a última lida. Não há vermelho para ver. Tryout 5/5 Border round 8: 6,2 s no relógio meio segundo antes
+    # do banner, com o Atom ainda plantando. Na desativação não: ela leva uns segundos, sem relógio. E a tela atrasada mostra o
+    # relógio andando depois do plant: só vale uma das mais adiantadas
+    won = getattr(ev, "result", None) == WIN
+    # (com o vermelho de verdade visto antes, na ação do round, o plant foi ali, e o relógio lido até o banner é uma reta errada)
+    seen = any(lo <= rec["t"] < hi and rec["apoio"] >= PLANT_MIN_SUPPORT for rec in clocks.plants)
+    attack = won if mine else side is not None and won == (side == ATK)
+    if kind != DEFUSE and attack and not seen and rk.redone is None and not ev.placeholder:
+        read = sorted((s for s in action if s[relogio.N] > 1), key=lambda s: s[relogio.END])
+        for s in read:
+            left = s[relogio.END] - s[relogio.T1]
+            if (abs(ev.t_start - s[relogio.T1]) <= AGREE_S and s[relogio.END] - read[0][relogio.END] <= AGREE_S
+                    and 0 <= left <= relogio.ACTION_S):
+                return who, relogio.text(left), left, s[relogio.T1]
+    return who, DOUBT, None, None

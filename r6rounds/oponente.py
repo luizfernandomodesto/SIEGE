@@ -265,7 +265,7 @@ def _lines(event, k: int) -> list:
     """As linhas do feed da ``k``-ésima kill do evento; [] se não dá para saber quais são dela."""
     lines = sorted(event.lines, key=lambda ln: (ln.birth, -ln.obs[0].pos if ln.obs else 0))
     if event.count <= 1:
-        return lines
+        return [*lines, *event.ends]
     groups: list[list] = []
     for ln in lines:
         for group in groups:

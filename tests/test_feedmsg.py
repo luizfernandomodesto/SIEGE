@@ -178,11 +178,13 @@ def test_has_left_the_game_is_found_on_every_tile_and_no_plain_line_is(packer):
 
 
 def test_a_rare_message_needs_two_tiles_with_the_sharp_phrase(packer):
-    """Sem as telas 0 e 2 (as nítidas), nenhum momento fica confirmado e nada sai: uma tela só, ou a frase
-    fraca em várias, não basta (a regra não arrisca tirar uma kill de verdade)."""
-    keep = [i for i, k in enumerate(packer["tela"]) if k not in (0, 2)]
-    got = FM.rare_lines(_crops(packer, keep))
-    assert got["linhas"] == [] and got["tipos"]["left"]["momentos"] == 0
+    """Uma tela só não confirma nenhum momento, nem a mais nítida (a regra não arrisca tirar uma kill de verdade). Sem as telas 0 e 2
+    (as nítidas), a frase é fraca na largura do molde (0,69 a 0,81), e desde a 0.17.60 ela é achada na largura de cada tela."""
+    for tile in range(5):
+        got = FM.rare_lines(_crops(packer, np.where(packer["tela"] == tile)[0]))
+        assert got["linhas"] == [] and got["tipos"]["left"]["momentos"] == 0
+    got = FM.rare_lines(_crops(packer, [i for i, k in enumerate(packer["tela"]) if k not in (0, 2)]))
+    assert got["linhas"] and all(packer["rotulo"][j] == 1 for j in got["linhas"])
 
 
 def test_rare_messages_are_added_to_readings_that_already_had_messages(packer):
@@ -194,7 +196,8 @@ def test_rare_messages_are_added_to_readings_that_already_had_messages(packer):
     msgs = old["kills"]["mensagens"]
     assert set(msgs["tipos"]) == {"bombs", "left", "leader"}
     assert set(msgs["linhas"]) == {7} | {int(j) for j in np.where(packer["rotulo"] == 1)[0]}
-    again = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {"left": {"quais": []}, "leader": {}}}}}
+    again = {"kills": {"linhas": [{}], "mensagens": {"linhas": [], "tipos": {
+        "left": {"quais": [], FM.WIDTHS_KEY: len(FM.WIDTHS)}, "leader": {}}}}}
     assert FM.add_to_readings(again, crops)["kills"]["mensagens"]["linhas"] == []
     # de antes da 0.17.48 (sem quais linhas são "X has left the game"): refeito, sem perder as que já tinha
     old = {"kills": {"linhas": [{}], "mensagens": {"linhas": [7], "tipos": {"left": {"linhas": 1}, "leader": {}}}}}
@@ -266,7 +269,7 @@ def test_who_left_the_game_is_read_from_the_message(case, who):
     kills = {"mensagens": rare, "telas": [{"tela": int(k), "geometria": [0, 0, float(p)]}
                                           for k, p in dict(zip(crops["tela"].tolist(), pitch)).items()]}
     got = feedalt.who_left(kills, crops)["lista"]
-    assert {name for _, name, _ in got} == {who} and len(got) <= 2
+    assert {name for _, name, _ in got} == {who} and len(got) <= 3
     assert abs(got[0][0] - float(crops["t"].min())) <= 0.5
 
 

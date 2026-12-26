@@ -359,6 +359,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    seguinte (ou na maior pausa do feed, de 80 s ou mais, quando ela não foi lida). **Quem sai
    do jogo (desde a 0.17.48):** "X has left the game" com o round valendo conta como morte do
    X, e nunca como 1º duelo.
+   Desde a 0.17.60 a frase é procurada em 10 larguras, porque a imagem de um jogador pode vir esticada: assim ela
+   vale com 2 telas (SSG 21/5 Labs round 3, o Hotancold, que saía vivo). Só vale para vídeo rodado de novo.
    **A mesma linha não conta duas vezes (desde a 0.17.48):** cada linha fica uns 5,5 s no feed.
    A que reaparece antes disso é a mesma (uma mensagem do jogo passou na frente, a tela
    piscou); a que nasce quando a anterior já viveu inteira é outra kill. Desde a 0.17.53, duas
@@ -366,6 +368,12 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    que nada de novo entrou; e a de uma kill que nas outras telas entrou no lugar de um aviso do
    jogo (a linha delas nasceu com o aviso, 1 s ou mais antes de o nome aparecer). Elas só voltam no
    round ganho em que falta uma kill, e, se uma tela mostra as duas ao mesmo tempo, são duas.
+   **O fim de uma linha não é outra kill (desde a 0.17.60):** um aviso grande do jogo ("YOUR TEAM DROPPED THE
+   DEFUSER") passa por cima do feed, e uma leitura vê só o começo da linha e a outra só o fim. O pedaço que some 5 s
+   depois de a linha ter entrado, que nasce logo que a de antes acaba e que não empurra nada para cima é a mesma
+   kill (Tryout 5/5, Chalet round 12 e Labs round 10). **A linha empurrada no fim do round (desde a 0.17.60):** duas
+   linhas que entram com meio segundo entre elas são duas, também quando a segunda empurra a primeira para cima antes
+   de o nome dela ser lido no lugar de sempre (WC 22/5 Labs round 4, TL 3/11 Villa round 10).
    **Mais de 5 kills (desde a 0.17.48):** o round que passa de 5 perde as kills com menos provas,
    até caber.
    Desde a 0.17.49 isso é uma trava no fim de todos os caminhos (grade, tela única, TAB, envio
@@ -456,7 +464,8 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    jogador está na tela dele, e os outros quatro lugares saem comparando as telas entre si, com as
    mortes do round (o ícone que apaga é o de quem morreu). Completa o que os nicks não deram e
    confere o resto: se as duas contas dizem personagens diferentes, sai "?". É também o que lê os
-   personagens das lives já rodadas, pela caixa-preta (`r6rounds/personagens_lives.py`). Fica "?" o
+   personagens das lives já rodadas, pela caixa-preta (`r6rounds/personagens_lives.py`). Desde a 0.17.60, a tela
+   congelada de quem está caindo da partida não vira outra fase de ação: duas ações a menos de 45 s são a mesma. Fica "?" o
    round em que a grade mudou de lugar e o kill feed não disse de quem são as telas novas.
    **O ícone novo do Doc (desde a 0.17.59):** o jogo trocou o desenho do Doc em dezembro. O programa
    conhece os dois, nos bans e na barra de cima, e o novo só ganha um lugar quando é o que bate melhor de
@@ -483,6 +492,11 @@ ENEMY TEAM   5      (+ nome do mapa: VILLA)
    duas fileiras vizinhas conta uma vez só quando outras duas telas a mostram sozinha, e o "YOU" na tela do
    próprio jogador vale como a segunda tela da kill dele. A troca entre dois jogadores com a medida quase
    igual não é vista.
+   **A grade que troca no meio do round (desde a 0.17.60):** quando o Discord troca de grade ou enche a janela com a
+   tela de um jogador (modo foco), a linha que duas telas leem com o nome nítido já vale, a tela que some não apaga a
+   linha que estava nela, e a kill que entrou com nenhuma tela lida é achada nas linhas que ainda estão no feed quando
+   as telas voltam (FaZe 3/5 Chalet round 2, Tryout 5/5 Labs round 1). A linha achada só na volta das telas sai com a
+   hora "?". No vídeo rodado de novo, o programa também tenta ler a tela em foco.
    **A grade de outro tamanho (desde a 0.17.53, `r6rounds/regua.py`):** quando alguém cai ou fecha a
    tela, o Discord rearruma a grade por um ou dois minutos, e as telas novas não juntam as 30 linhas
    que a medida do feed pede: nada do que passava nelas era lido (SR 8/31 Bank round 4, sem o primeiro
@@ -1196,6 +1210,13 @@ o começo do vídeo). Sem ban nem "ROUND N" lidos depois do lobby, o começo é 
 mostraram o lobby com os dois times (C9 2/12, Labs: abria na partida abandonada, 3 minutos antes). Só vale
 para vídeo rodado de novo.
 
+**O link do round 1 com pausa nos bans ou escolha de 30 segundos (desde a 0.17.60).** O começo do round 1 sai da
+revelação dos bans ou do relógio. Numa pausa a revelação só vem quando ela acaba (WC 22/5 Fortress: 52 s depois de o
+relógio do primeiro ban zerar), então vale a hora em que esse relógio zeraria, menos 26 s. E em treino a escolha de
+operador pode contar 30 s em vez de 45 (Tryout 5/5): ela não é mais confundida com a dronagem, o que fazia a partida
+parecer refeita e levava o link para a frente. Quando o relógio já aparece parado desde o começo (TL 3/11 Villa), o
+link do round 1 ainda sai atrasado.
+
 **Replay / highlight na tela.** Se um jogador assiste a um replay ou highlight
 (até do mesmo jogo), os banners dele aparecem no vídeo. Ao vivo, dois banners de
 rounds diferentes nunca vêm com menos de 1 minuto entre eles, e cada round
@@ -1748,6 +1769,8 @@ Spiritz morreu para Kyno.DZ 1:30
 - **Depois do plant** o jogo esconde o relógio. A kill e a morte saem com o tempo desde o plant: "plant +0:12" é 12 segundos
   depois dele. O plant também tem a linha dele, com o relógio de quando foi plantado: "Kason plant 0:38"; "Adversário plant"
   quando foram eles; "? plant" quando foi nosso e não deu para saber de quem.
+  Desde a 0.17.60 ele tem hora também quando acaba o round na mesma hora, antes de o tempo virar vermelho (Tryout 5/5 Border
+  round 8), e quando a última leitura do relógio foi uns segundos antes dele (JJ 9/12 Bank round 1).
 - Live rodada antes desta versão não tem a hora: na planilha geral, as kills dela saem com "?". Para ter a hora delas, o botão
   abaixo.
 - A hora que você escrever no lugar de um "?" na aba da `planilha.xlsx` da live ("1:05") vale na `planilha_geral.xlsx` e no botão
@@ -1779,6 +1802,10 @@ jogador que troca de nick sai com o nick daquele dia. Você não aponta nem conf
 - **Lives já rodadas** ganham o nome sem rodar o vídeo de novo, pelo botão abaixo ou no envio de uma pasta. Ele sai das fotos do
   kill feed que ficaram no `kills_linhas.npz` da live, e leva de 1 a 2 minutos por live em grade, só na primeira vez (o que foi
   lido fica no `nomes.json`). A live em grade de antes de essas fotos existirem fica com "?".
+- **A tela que só existe por um round (desde a 0.17.60):** quando alguém cai e a grade do Discord muda, a tela nova tem
+  poucas linhas para medir a letra dela. Depois de ler o vídeo todo, o programa mede com o que há e só escolhe entre os
+  nomes já lidos na partida (SSG 21/5 Labs round 3, FearX 3/11). As lives já rodadas são lidas de novo, uma vez, no
+  próximo envio.
 - **Medido na 0.17.56:** em 31 lives em grade com linhas conferidas uma a uma (contra a mesma partida em tela única, ou a olho), 2.636
   nomes certos, 74 "?" e nenhum errado. Nas 54 lives em grade de treino, 90% das kills e das mortes têm nome; nas 18 da prova cega, 89%.
   A live borrada fica quase toda com "?", e nela uma letra de um nick ainda pode sair trocada (o jogador é o certo).

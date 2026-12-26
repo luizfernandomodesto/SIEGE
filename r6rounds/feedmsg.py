@@ -44,6 +44,12 @@ as linhas nascidas junto com nota acima do percentil 99 das linhas comuns da pr�
 momentos) + ``RARE_GAP`` (e pelo menos ``RARE_FLOOR``) são a mensagem (a frase sai mais fraca em
 algumas telas, mas ainda acima de tudo o que a tela mostra). "X joined the game" não tem molde: nenhuma
 live de treino com recortes a mostra.
+
+A largura da frase muda de tela para tela: quem joga com a imagem esticada tem a letra da mesma altura e até 30% mais larga, e o
+molde de uma largura só perdia a saída (SSG 5/21 Labs round 3, "Hotancold.M80 has left the game": 0,70, 0,71 e 0,81 nas três telas, e
+na largura certa 0,86, 0,88 e 0,88). Desde a 0.17.60 ela é procurada também em todas as larguras (``_left_at``), sem a sobra da tag
+que o molde tem no começo; e, como numa largura qualquer as frases ficam parecidas ("has ... the ..."), só vale onde o molde dela ganha
+dos das outras mensagens com folga.
 """
 from __future__ import annotations
 
@@ -85,9 +91,19 @@ RARE_STRONG = 0.80      # mensagem rara: nota (o menor dos recortes da linha) qu
 RARE_TILES = 2          # ... em tantas telas, nascidas juntas (DT): o momento da mensagem
 RARE_GAP = 0.03         # no momento, a linha da tela acima do percentil 99 da tela + isto ...
 RARE_FLOOR = 0.60       # ... e pelo menos isto também é a mensagem
+WIDTHS = tuple(round(0.88 + 0.06 * i, 2) for i in range(10))    # as larguras da frase, a partir da do molde (as vistas: 0,88 a 1,28)
+WIDTHS_KEY = "larguras"
+TAG_PX = 8              # as primeiras colunas do molde da saída são o fim da tag ("100T"), que muda de time para time
+APART = 0.03            # nas larguras, a saída casa com o molde dela tanto a mais que com o de outra mensagem
+PLACE = 24              # px: o mesmo lugar
+WIDE_SURE = 0.87        # ... e uma das telas do momento tem que dar pelo menos isto: nas lives de treino (25/12), nas três vezes em
+                        # que duas telas passaram de RARE_STRONG sem saída nenhuma (linha de kill no fundo branco, "has found the
+                        # bombs" borrado), a melhor deu 0,82, 0,84 e 0,85
+WIDE_FLOOR = 0.45       # na largura do molde a frase ainda dá mais que isto (0,55 a 0,93 nas vistas): só essas são medidas nas outras
 
 _molds: dict | None = None
 _rare_molds: dict | None = None
+_wide_molds: tuple[list, list] | None = None
 
 
 def molds() -> dict[str, np.ndarray]:
@@ -131,6 +147,44 @@ def _best(img: np.ndarray, tpl: np.ndarray, ok: np.ndarray) -> tuple[float, tupl
     r = np.where(ok, r, -1.0).astype(np.float32)
     _, mx, _, loc = cv2.minMaxLoc(r)
     return float(mx), loc
+
+
+def _wide(mold: np.ndarray) -> list[np.ndarray]:
+    """O molde em cada uma das ``WIDTHS``."""
+    return [cv2.resize(mold, (round(mold.shape[1] * w), mold.shape[0]), interpolation=cv2.INTER_AREA if w < 1 else cv2.INTER_LINEAR)
+            for w in WIDTHS]
+
+
+def _widest(top: np.ndarray, letters: np.ndarray, wide: list[np.ndarray]) -> tuple[float, int, int]:
+    """(nota, coluna, largura) do molde que melhor casa, onde há textura de letra (como ``_best``, medida só onde a nota é a maior)."""
+    out = (-1.0, 0, 0)
+    for n, mold in enumerate(wide):
+        r = cv2.matchTemplate(top, mold, cv2.TM_CCOEFF_NORMED)
+        for _ in range(4):
+            _, note, _, (x, y) = cv2.minMaxLoc(r)
+            if note <= out[0]:
+                break
+            if letters[y:y + mold.shape[0], x:x + mold.shape[1]].std() >= MIN_STD:
+                out = (float(note), x, n)
+                break
+            r[y, max(0, x - 6):x + 7] = -1
+    return out
+
+
+def _left_at(top: np.ndarray, letters: np.ndarray) -> tuple[float, int]:
+    """(nota, coluna em que o molde inteiro começaria) de "has left the game" na largura em que casa melhor; -1 se outra mensagem casa
+    tão bem quanto ela no mesmo lugar (o nick antes da frase também se parece com um pedaço delas)."""
+    global _wide_molds
+    if _wide_molds is None:
+        _wide_molds = _wide(rare_molds()["left"][:, TAG_PX:]), [m for mold in molds().values() for m in _wide(mold)]
+    note, x, n = _widest(top, letters, _wide_molds[0])
+    if note < RARE_FLOOR:
+        return -1.0, 0
+    for mold in _wide_molds[1]:
+        here = slice(max(0, x - PLACE), x + PLACE + mold.shape[1])
+        if top[:, here].shape[1] >= mold.shape[1] and _widest(top[:, here], letters[:, here], [mold])[0] > note - APART:
+            return -1.0, 0
+    return note, max(0, x - round(TAG_PX * WIDTHS[n]))
 
 
 def _general(tops: list, letters: list, mold: np.ndarray) -> tuple[np.ndarray, list, list]:
@@ -299,11 +353,19 @@ def _rare(tops: list, letters: list, line: list[int], tiles: list[int] | None,
     for name, mold in rare_molds().items():
         general, _, _ = _general(tops, letters, mold)
         score: dict[int, float] = {}
+        wide: dict[int, float] = {}                 # (a nota na largura em que a frase casa melhor)
         for i, j in enumerate(line):
             score[j] = min(score.get(j, np.inf), float(general[i]))
-        strong = [j for j, sc in score.items() if sc >= RARE_STRONG]
-        moments = sorted({born[j] for j in strong
-                          if len({tile_of[m] for m in strong if abs(born[m] - born[j]) <= DT}) >= RARE_TILES})
+            if name == "left":
+                there = _left_at(tops[i], letters[i])[0] if general[i] >= WIDE_FLOOR and wide.get(j, 1.0) >= RARE_STRONG else -1.0
+                wide[j] = min(wide.get(j, np.inf), max(there, float(general[i])))
+        strong = [j for j, sc in score.items() if max(sc, wide.get(j, sc)) >= RARE_STRONG]
+        moments = []
+        for t in sorted({born[j] for j in strong}):
+            now = [m for m in strong if abs(born[m] - t) <= DT]
+            if (len({tile_of[m] for m in now if score[m] >= RARE_STRONG}) >= RARE_TILES
+                    or len({tile_of[m] for m in now}) >= RARE_TILES and max(wide.get(m, -1.0) for m in now) >= WIDE_SURE):
+                moments.append(t)
         hits: set[int] = set()
         if moments:
             when = np.array(moments)
@@ -314,9 +376,10 @@ def _rare(tops: list, letters: list, line: list[int], tiles: list[int] | None,
                     by_tile.setdefault(tile_of[j], []).append(sc)
             cut = {k: max(RARE_FLOOR, float(np.percentile(v, 99)) + RARE_GAP) if v else RARE_STRONG
                    for k, v in by_tile.items()}
-            hits = {j for j in near if score[j] >= min(RARE_STRONG, cut.get(tile_of[j], RARE_STRONG))}
+            hits = {j for j in near if score[j] >= min(RARE_STRONG, cut.get(tile_of[j], RARE_STRONG))
+                    or wide.get(j, -1.0) >= RARE_STRONG}
         out[name] = (hits, {"momentos": len(moments), "linhas": len(hits)}
-                     | ({"quais": sorted(hits)} if name == "left" else {}))
+                     | ({"quais": sorted(hits), WIDTHS_KEY: len(WIDTHS)} if name == "left" else {}))
     return out
 
 
@@ -348,14 +411,26 @@ def add_to_readings(data: dict, crops: dict | None) -> dict:
         if messages is not None:
             kills["mensagens"] = messages
     elif not set(rare_molds()) <= set(kills["mensagens"].get("tipos", {})) \
-            or "quais" not in kills["mensagens"]["tipos"]["left"]:
-        # leituras da 0.17.27 à 0.17.32: as mensagens raras ainda não eram procuradas; e as de antes da 0.17.48: sem
-        # quais linhas são "X has left the game" (``feedalt.who_left``)
+            or WIDTHS_KEY not in kills["mensagens"]["tipos"]["left"]:
+        # leituras da 0.17.27 à 0.17.32: as mensagens raras ainda não eram procuradas; as de antes da 0.17.48: sem quais linhas são
+        # "X has left the game" (``feedalt.who_left``); e as de antes da 0.17.60: a frase procurada numa largura só
         rare = rare_lines(crops)
         if rare is not None:
+            now, before = [(m.get("tipos", {}).get("left") or {}).get("quais") or [] for m in (rare, kills["mensagens"])]
+            if now != before:
+                kills.pop("saiu", None)             # (quem saiu, ``feedalt.who_left``, é lido de novo com as saídas de agora)
             kills["mensagens"]["linhas"] = sorted(set(kills["mensagens"]["linhas"]) | set(rare["linhas"]))
             kills["mensagens"].setdefault("tipos", {}).update(rare["tipos"])
     return data
+
+
+def phrase_at(crop: np.ndarray) -> tuple[float, int]:
+    """(nota, coluna do recorte em que ela começa) de "has left the game"."""
+    top, mold = _tophat(crop), rare_molds()["left"]
+    letters = _letters(top)
+    note, (x, _) = _best(top, mold, _textured(letters, *mold.shape))
+    note, x = max((note, x), _left_at(top, letters))
+    return note, int(round((X0 + x) * crop.shape[1] / SHAPE[1]))
 
 
 def left_crops(kills: dict, crops: dict | None) -> list[tuple[float, list[tuple[int, int]]]]:
@@ -366,18 +441,14 @@ def left_crops(kills: dict, crops: dict | None) -> list[tuple[float, list[tuple[
         return []
     from .killfeed import CROP_OBS
 
-    mold = rare_molds()["left"]
     born: dict[int, float] = {}
     at: dict[int, list[tuple[int, int]]] = {}
     for i, (j, k) in enumerate(zip(crops["linha"], crops["obs"])):
         j = int(j)
         if j not in which or int(k) not in CROP_OBS:
             continue
-        crop = crops["recortes"][i]
-        top = _tophat(crop)
-        _, loc = _best(top, mold, _textured(_letters(top), *mold.shape))
         born[j] = min(born.get(j, np.inf), float(crops["t"][i]))
-        at.setdefault(j, []).append((i, int(round((X0 + loc[0]) * crop.shape[1] / SHAPE[1]))))
+        at.setdefault(j, []).append((i, phrase_at(crops["recortes"][i])[1]))
     out: list[tuple[float, list[tuple[int, int]]]] = []
     tiles: set[int] = set()
     for j in sorted(born, key=born.get):

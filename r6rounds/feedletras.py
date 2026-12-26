@@ -239,7 +239,7 @@ def _wide_search(cost, nicks) -> tuple | None:
     return out
 
 
-def _first_rulers(crops: np.ndarray, rows: dict, ours: dict[str, str], at: dict) -> dict:
+def _first_rulers(crops: np.ndarray, rows: dict, ours: dict[str, str], at: dict, least: int = ROW_MIN) -> dict:
     """A régua de cada tela com um borrão simples: {chave: (régua e borrão, contraste)}."""
     drawn = {w: _draw(at, s) for w, s in ours.items()}
     out = {}
@@ -249,7 +249,7 @@ def _first_rulers(crops: np.ndarray, rows: dict, ours: dict[str, str], at: dict)
             mean = {}
             for w in ours:
                 ids = rows.get((tile, pos, w), [])
-                if len(ids) >= ROW_MIN:
+                if len(ids) >= least:
                     mean[w] = _average(crops[ids])
             if not mean:
                 continue
@@ -302,10 +302,11 @@ def _first_rulers(crops: np.ndarray, rows: dict, ours: dict[str, str], at: dict)
 KX, KY, KSTEP = 3, 2, 2             # o núcleo do borrão usado para acertar a régua
 
 
-def rulers(crops: np.ndarray, rows: dict, ours: dict[str, str], at: dict) -> dict:
+def rulers(crops: np.ndarray, rows: dict, ours: dict[str, str], at: dict, least: int = ROW_MIN) -> dict:
     """A régua de cada tela pelos nossos nicks (``ours``: jogador -> o que o jogo escreve). ``rows``: {(tela, fileira, jogador): os
-    recortes das mortes dele}. Devolve {chave: {"p": régua, "k": contraste e fundo pela ponta do nome, "K": o borrão}}."""
-    first = _first_rulers(crops, rows, ours, at)
+    recortes das mortes dele}, que contam com ``least`` ou mais. Devolve {chave: {"p": régua, "k": contraste e fundo pela ponta do
+    nome, "K": o borrão}}."""
+    first = _first_rulers(crops, rows, ours, at, least)
     drawn = {w: _draw(at, s) for w, s in ours.items()}
     out = {}
     for tile in sorted({k[0] for k in first}):
@@ -318,7 +319,7 @@ def rulers(crops: np.ndarray, rows: dict, ours: dict[str, str], at: dict) -> dic
                 continue
             for w in ours:
                 ids = rows.get((tile, pos, w), [])
-                if len(ids) < ROW_MIN:
+                if len(ids) < least:
                     continue
                 y = _average(crops[ids])
                 q = np.array(base)

@@ -1,5 +1,17 @@
 ## Novidades nesta versão
 
+- **Duas kills quase juntas no fim do round contam as duas.** A segunda linha empurrava a primeira para cima antes de o programa ler o nome. No WC 22/5 Labs round 4 o Kason sai com 2 (saía 1), e no TL 3/11 Villa round 10 sai com 1 (saía 0).
+- **Quem cai da partida é reconhecido mesmo com a imagem esticada.** No SSG 21/5 Labs round 3 a mensagem "Hotancold has left the game" passou batida e ele ficou vivo; agora sai morto. No mesmo round, os personagens de Atom, GMZ e Hotancold e quase todos os adversários, que saíam "?", agora saem.
+- **O link do round 1 abre no começo da partida** quando há pausa nos bans ou a escolha de operador é de 30 segundos. No WC 22/5, o Fortress abria no meio dos bans. No Tryout 5/5 mudam também os links do Consulate round 7 e do Chalet rounds 4 e 11. Falta um caso: na Villa do TL 3/11 o relógio já aparece parado desde o começo, e o link do round 1 ainda abre uns 2 minutos e meio depois.
+- **Trocar a grade do Discord no meio do round perde menos kills.** No FaZe 3/5 Chalet round 2 a do Kason tinha sumido; agora aparece. No Tryout 5/5 Labs round 1 a tela do GMZ ficou em tela cheia no fim do round: a morte dele agora sai, sem a hora. A 3ª kill dele só passou nessa tela, e o programa agora tenta ler a tela cheia, mas confira esse round.
+- **Aviso grande do jogo por cima do kill feed não vira mais kill em dobro.** Era o "YOUR TEAM DROPPED THE DEFUSER". No Tryout 5/5, o Atom tinha uma kill a mais no Chalet round 12, e o Kason uma a mais no Labs round 10.
+- **Plant que saía sem hora:** o deles no JJ 9/12 Bank round 1 (0:35) e o do Atom no Tryout 5/5 Border round 8 (0:06). No Labs round 7 do Tryout acontece o contrário: a hora de uma kill do Atom (0:05) era do replay e agora sai "?" (a certa é 0:08).
+- **Live já rodada:** kills, mortes e links só mudam rodando o vídeo de novo. Já o nome do adversário que saiu "?" é procurado outra vez sozinho no próximo envio da pasta (no FearX 3/11 são 30 nomes a mais). Por isso, o primeiro envio de cada live em grade pode levar 1 a 2 minutos a mais.
+- **Não precisa colar o código no Google de novo** por causa desta versão.
+- **Nada piorou.** Refiz as 166 lives antigas que dá para refazer e comparei com a 0.17.59, célula por célula: mudou um round só, para melhor (SESH 16/6 Bank round 6, da prova cega: o GMZ, que saía vivo e com 2 kills, agora sai morto e com 1. No kill feed ele morre mesmo, e a kill que sobrou também é falsa: o certo é 0). Nas 22 lives mais novas mudaram só as células destes consertos.
+
+### Versão 0.17.59
+
 - **O cadeado agora vale na defesa também (ensinado por você).** A bomb de um round de defesa que ganhamos fica trancada nos 2 rounds seguintes, na lista dos votos. O FearX 3/11 Club round 11, que saía "?", agora sai CCTV. Só é escrita quando sobra uma única possível; senão, continua "?".
 - **O link do round 1 abre no lugar certo quando a partida é refeita.** No C9 2/12, o Labs abria na partida que foi abandonada; agora abre poucos segundos antes do round de verdade. O mesmo na Villa do DZ 14/12, que abria 2 minutos antes.
 - **Ícone novo do Doc (dezembro).** O programa conhece os dois, o antigo e o novo. Os bans já saíam certos; nos personagens de cada round, o Doc novo podia sair "?" ou com o nome de outro operador.

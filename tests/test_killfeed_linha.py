@@ -210,6 +210,9 @@ def test_a_reborn_copy_of_a_counted_kill_does_not_count_by_the_line():
     assert _by_line(evs) == []
     assert [(e.t, e.who, e.count) for e in evs if e.kind == "kill" and e.t >= 200] == [(200.0, "Atom", 1)]
     # a kill anterior só na tela 1 (a tela 4 não tinha a linha): não é cópia, vale pela linha
-    counted[0] = _line(4, 200.0)
-    evs = KF.events(_history() + counted + copy, owners={}, grid=True, profiles=PROFILES)
+    evs = KF.events(_history() + counted[1:] + copy, owners={}, grid=True, profiles=PROFILES)
     assert _by_line(evs) == [(203.0, "Atom", 1)]
+    # (0.17.60) com ela lá, sem nome, e sumindo 5 s depois de entrar, é a mesma linha: o nome estava tampado (``_rest_of``)
+    blank = [_line(4, 200.0)] + counted[1:]
+    evs = KF.events(_history() + blank + copy, owners={}, grid=True, profiles=PROFILES)
+    assert _by_line(evs) == []

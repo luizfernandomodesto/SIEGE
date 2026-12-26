@@ -71,10 +71,15 @@ LOBBY_S = 4.0
 # --- O relógio do round, medido em 949 rounds de 27 lives de treino -------------------------------------------------------
 # O ban e a escolha de operador contam 10, 15 ou 20 s; o relógio visto só de 6 s para baixo é o da volta de uma pausa
 PICK_TOP_S = (7.0, 20.0)
+# A escolha de operador pode contar 30 s (Tryout 5/5, a live inteira): dronagem (45 s) com certeza, só o relógio acima disso
+LONG_PICK_S = 30.0
 # Do começo da ação ao banner, no máximo 214 s (os 3:00 e mais 0:45 do desativador)
 ACTION_MAX_S = 240.0
 # O relógio que voltou para cima pelo menos isto é o de outra partida; o que continuou de onde estava foi só uma pausa
 CLOCK_BACK_S = 10.0
+# O relógio do 1º ban chega a 0:00 uns 26 s depois de o round 1 começar (a abertura do mapa, "ROUND 1" e os 15 s dele), e a
+# revelação vem 2 a 3 s depois. Numa pausa, ela só vem quando a pausa acaba: no WC 22/5 Fortress, 52 s depois
+BAN_CLOCK_S = 26.0
 
 
 def set_seen(maps, data: dict) -> None:
@@ -130,7 +135,23 @@ def _ban_phase(match, n: int, lo: float, hi: float, new_game: bool) -> float | N
     before = REVEAL_NEW_GAME_S if new_game else REVEAL_S
     if (new_game or n == 7) and max(first.values()) - start < SECOND_REVEAL_S / 2:
         before += SECOND_REVEAL_S
-    return start - before
+    clock = _ban_clock(match, lo, start) if new_game else None
+    return start - before if clock is None else min(start - before, max(clock - BAN_CLOCK_S, lo))
+
+
+def _ban_clock(match, lo: float, reveal: float) -> float | None:
+    """Quando o relógio do primeiro ban depois de ``lo`` chegaria a 0:00, se a contagem dele começou antes da 1ª revelação
+    (``reveal``); None se não foi lido. Os bans de outra partida ficam mais longe que SAME_BANS_S dela.
+
+    A pausa na fase de ban atrasa a revelação, e não o relógio que já andava: o link ia para o meio dos bans (WC 22/5 Fortress, FaZe
+    3/5 Chalet e Tryout 5/5 Border, de 41 a 54 s de pausa)."""
+    need = min(2, len({s[TILE] for s in match.clocks}))
+    ends = sorted((s[END], s[TILE]) for s in match.clocks
+                  if lo < s[T0] and reveal - SAME_BANS_S <= s[T0] and s[END] <= reveal and s[TOP] <= PICK_TOP_S[1])
+    for end, _ in ends:
+        if len({tile for other, tile in ends if end <= other <= end + LAG_MAX_S}) >= need:
+            return end
+    return None
 
 
 def _abandoned(match, lo: float, hi: float) -> float | None:
@@ -140,7 +161,10 @@ def _abandoned(match, lo: float, hi: float) -> float | None:
     A partida foi refeita, mesmo sem o lobby no vídeo, se a ação começou de novo, com o relógio lá em cima (C9 2/12 Labs: uma
     ação em 0:37, outra em 4:11 e o banner do round 1 em 6:21), ou se depois da dronagem veio a escolha outra vez. O relógio
     que só parou (uma pausa) continua de onde estava. Em 949 rounds de 27 lives de treino, só saem assim os refeitos de
-    verdade e o par de rounds sem o banner no meio (``_start``)."""
+    verdade e o par de rounds sem o banner no meio (``_start``).
+
+    A escolha de operador pode contar 30 s: com o corte da dronagem em 20 s, a do Tryout 5/5 passava por dronagem, e a repescagem de 20 s
+    depois dela (ou a volta de uma pausa) por outra escolha, em 5 rounds que nunca foram refeitos (LONG_PICK_S)."""
     need = min(2, len({s[TILE] for s in match.clocks}))      # (na grade, uma tela sozinha pode ser um vídeo de outra partida)
     found: list[list] = []                                   # [começo da ação, 1ª leitura, última leitura, telas]
     for start, t0, t1, tile in sorted((s[END] - ACTION_S, s[T0], s[T1], s[TILE]) for s in match.clocks if s[TOP] > PREP_MAX_S):
@@ -161,7 +185,7 @@ def _abandoned(match, lo: float, hi: float) -> float | None:
             action, over = new[0], old[2]
     lo = lo if over is None else over
     before = [s for s in match.clocks if lo < s[T0] and s[END] < action - LAG_MAX_S]
-    drone = [s for s in before if PICK_TOP_S[1] < s[TOP] <= PREP_MAX_S]
+    drone = [s for s in before if LONG_PICK_S < s[TOP] <= PREP_MAX_S]
     if len({s[TILE] for s in drone}) >= need:
         end = max(s[T1] for s in drone)
         if any(s[T0] > end and PICK_TOP_S[0] <= s[TOP] <= PICK_TOP_S[1] for s in before):

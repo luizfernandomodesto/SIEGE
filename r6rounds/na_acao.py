@@ -60,6 +60,7 @@ READS = 14                              # quadros lidos por tela em cada janela.
 EVERY_S = 1.0                           # ... a até um por segundo
 CLOCK_EVERY_S = 1.0                     # fora das janelas, o relógio de cada tela é olhado uma vez por segundo
 MINUTE_S = 62.0                         # quanto dura cada minuto do relógio, com a folga da leitura
+AGAIN_S = 45.0                          # a dronagem dura isto: duas ações nunca começam mais perto uma da outra
 CONFIRM_S = 3.0                         # as primeiras ``MIN_READS`` leituras vêm seguidas, com no máximo isso entre elas: fora
 MIN_READS = 3                           # disso foi um engano do relógio (e nos 3 segundos finais de um round ele vira "2.13")
 GEO_FAR = 2.0                           # px: o placar achado longe de onde o relógio já foi lido nesta tela
@@ -260,14 +261,26 @@ def _same_action(minute0: int, t0: float, minute1: int, t1: float) -> bool:
 
 def by_action(rows: list[list]) -> list[list[list]]:
     """As linhas de ``ActionWatcher.to_list``, em ordem de hora, separadas por fase de ação (a do round abandonado e a do que foi
-    refeito)."""
+    refeito).
+
+    A tela que congela (a transmissão de quem caiu) continua mostrando "2:xx" depois de o minuto acabar, e parecia outra ação: no SSG
+    5/21 Labs round 3 só ficavam ela e as telas da grade nova, e três personagens saíam "?". As outras telas dizem que não é: com
+    elas, a "outra" ação teria começado segundos depois da primeira, sem tempo para uma escolha e uma dronagem no meio (``AGAIN_S``)."""
     out: list[list[list]] = []
     for row in sorted(rows, key=lambda row: row[1]):
         if out and _same_action(out[-1][0][4], out[-1][0][1], row[4], row[1]):
             out[-1].append(row)
         else:
             out.append([row])
+    for i in range(len(out) - 1, 0, -1):
+        if _latest_start(out[i]) - _latest_start(out[i - 1]) < AGAIN_S:
+            out[i - 1] += out.pop(i)
     return out
+
+
+def _latest_start(rows: list[list]) -> float:
+    """O mais tarde que a fase de ação destas linhas pode ter começado: o "1:xx" vem um minuto depois."""
+    return min(row[1] - (60.0 if row[4] == 1 else 0.0) for row in rows)
 
 
 def _top_ops(side: str, frames: np.ndarray) -> list[list]:

@@ -33,7 +33,7 @@ FILE = "personagens.json"
 # Muda quando o personagens.json de antes não vale mais: a caixa-preta seria aberta de novo. Moldes novos não o mudam: o que foi lido com
 # os de antes segue valendo, com a nota mínima deles ("moldes", ``na_acao.low_note``).
 READER = 1
-COUNT = 2                 # muda quando a decisão muda (``donos_barra``, ``personagens``): os personagens são refeitos no envio
+COUNT = 3                 # muda quando a decisão muda (``donos_barra``, ``personagens``): os personagens são refeitos no envio
 READS = 20                # quadros lidos por tela em cada fase de ação: os primeiros, com quase todos vivos
 GOOD_ICONS = 0.75          # a nota média dos cinco ícones no lugar certo (de .80 a .95 nas lives de treino; no errado, até .68)
 SAME_PHASE_S = 8.0        # o relógio da mesma fase acaba na mesma hora do vídeo, com a folga de um pulo da transmissão

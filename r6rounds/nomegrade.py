@@ -50,6 +50,7 @@ GOOD_LIKE = .75                     # o nome tem de casar isto...
 BELOW_OURS = {KILL: -.08, DEATH: -.10}           # ... e quase tão bem quanto o nosso nick no mesmo recorte
 SURE_LETTER, WORDS = 200., 4        # (o que se reaprende com os nomes lidos)
 TAG_COST, TAG_LENGTH = 150., 2      # a sigla lida diferente (até tantas letras a mais) custa menos que isto: é a mesma do time
+ROW_FEW, FEW_SCREENS = 2, 3         # ``_short_screens``: recortes do mesmo nick nosso para medir a tela, e quantas telas por round
 OWN_LIKE = .86                      # o nosso nick que casa menos que isto está escrito de outro jeito neste vídeo
 SCREEN_LIKE = .86                   # a tela em que nem as palavras conhecidas casam isto não é lida
 
@@ -865,13 +866,13 @@ def _lost_deaths(fits: Fits, events: list[Event], ours: dict[str, str]) -> dict[
 
 # ------------------------------------------------------------------------------------------------ a entrada
 
-def _known_words(reader: Reader, feed: Feed, events: list[Event], ours: dict[str, str]) -> list[dict]:
+def _known_words(reader: Reader, feed: Feed, events: list[Event], ours: dict[str, str], least: int = ROW_MIN) -> list[dict]:
     """Os nossos nicks nas mortes nossas: as palavras que ensinam o borrão (``Reader.learn``)."""
     rows = defaultdict(list)
     for e in events:
         if e.kind == DEATH:
             rows[ours[e.who]] += feed.rows(e)
-    return [{"text": t, "key": o.key, "y": o.y, "n": o.n, "check": True} for t in rows for o in shots_right(reader, feed, rows[t], ROW_MIN)]
+    return [{"text": t, "key": o.key, "y": o.y, "n": o.n, "check": True} for t in rows for o in shots_right(reader, feed, rows[t], least)]
 
 
 def _own_nicks(reader: Reader, feed: Feed, events: list[Event], ours: dict[str, str]) -> dict[str, str]:
@@ -895,6 +896,46 @@ def _own_nicks(reader: Reader, feed: Feed, events: list[Event], ours: dict[str, 
     return out
 
 
+def _own_rows(feed: Feed, events: list[Event]) -> dict[tuple[int, int, str], list[int]]:
+    """{(tela, fileira, quem dos nossos): os recortes das mortes dele}, nas duas fileiras de baixo: o que mede a tela (``rulers``)."""
+    rows = defaultdict(list)
+    for e in events:
+        if e.kind == DEATH:
+            for i in feed.rows(e):
+                if feed.pos_of[i] <= 1:
+                    rows[(*feed.key(i), e.who)].append(i)
+    return rows
+
+
+def _short_screens(reader: Reader, feed: Feed, events: list[Event], names: list[str], ours: dict[str, str], bad: set[int]) -> list[Read]:
+    """O nome dos lances que só aparecem nas telas sem régua: a grade muda quando alguém cai, e a tela nova pode durar um round só, com
+    menos de ``ROW_MIN`` recortes de cada nick nosso (no SSG 5/21 Labs round 3 os oito lances saíam "?"). Com os nomes do vídeo já
+    lidos nas outras telas (``names``, os bem lidos), ela só tem de dizer qual deles é cada um, e ``ROW_FEW`` recortes medem a
+    régua. A tela é aceita com a mesma exigência das outras (``SCREEN_LIKE``), e o nome com a de ``assign``. ``bad``: as telas já
+    recusadas. Medir uma tela leva uns 2 s: de cada round vão as ``FEW_SCREENS`` com mais mortes nossas."""
+    reads, seen = [Read() for _ in events], {k[0] for k in reader.screens} | bad
+    lost = [i for i, e in enumerate(events) if e.lines and not {t for t, _ in e.lines} & seen]
+    rows, count, there = _own_rows(feed, events), Counter(), defaultdict(set)
+    for (tile, pos, _), ids in rows.items():
+        count[tile] += len(ids) if pos == 0 and len(ids) >= ROW_FEW else 0
+    for i in lost:
+        there[(events[i].game, events[i].round_no)] |= {t for t, _ in events[i].lines if count[t]}
+    tiles = {t for g in there.values() for t in sorted(g, key=lambda t: (-count[t], t))[:FEW_SCREENS]}
+    rows = {k: v for k, v in rows.items() if k[0] in tiles}
+    if not names or not rows:
+        return reads
+    few = Reader(reader.font, rulers(feed.crops, rows, ours, letters(), ROW_FEW), reader.prices)
+    few.shift, few.slack = dict(reader.shift), dict(reader.slack)
+    likes = few.learn(_known_words(few, feed, events, ours, ROW_FEW)) if few.screens else {}
+    good = {k[0] for k, v in likes.items() if k[1] == 0 and v >= SCREEN_LIKE}
+    few.screens = {k: v for k, v in few.screens.items() if k[0] in good}
+    if few.screens:
+        few.add_bins()
+        for i, got in zip(lost, assign(Fits(few, feed), [events[i] for i in lost], names, ours, strict=True)):
+            reads[i] = got
+    return reads
+
+
 @dataclass
 class Reading:
     """O que o kill feed diz de um vídeo. ``why``: por que nada foi lido."""
@@ -906,14 +947,33 @@ class Reading:
     ok: dict[str, bool] = field(default_factory=dict)                # os bem lidos (``trusted``)
     reads: list[Read] = field(default_factory=list)                  # o nome de cada lance, antes das regras do jogo
     reader: Reader | None = None
+    ours: dict[str, str] = field(default_factory=dict)
+    bad: set[int] = field(default_factory=set)                       # as telas em que nem as palavras conhecidas casam
+    short: list[Read] = field(default_factory=list)                  # o nome dos lances que só as telas curtas mostram
+
+    def read_short(self, feed: Feed, good: dict[str, bool]) -> None:
+        """Lê os lances que só aparecem nas telas sem régua (``_short_screens``), com os nomes ``good`` já achados nas outras."""
+        if self.reader is not None:
+            self.short = _short_screens(self.reader, feed, self.events, [n for n in self.names if good[n]], self.ours, self.bad)
 
     def lines(self, good: dict[str, bool] | None = None) -> tuple[list[str], dict[str, int]]:
         """(o nome de cada lance, ou "?"; quantos cada regra do jogo tirou), só com os nomes ``good`` (os ``ok``)."""
         good = self.ok if good is None else good
         if not self.names:
             return [UNKNOWN] * len(self.events), {}
-        return game_rules(self.events, [x if x.name == UNKNOWN or good[x.name] else Read(UNKNOWN, x.gap, x.agree)
-                                        for x in self.reads])
+        now = [x if x.name == UNKNOWN or good[x.name] else Read(UNKNOWN, x.gap, x.agree) for x in self.reads]
+        names, notes = game_rules(self.events, now)
+        # os das telas curtas entram um round de cada vez, e só se nenhum nome que já saía muda pelas regras do jogo
+        rounds = defaultdict(list)
+        for i, x in enumerate(self.short):
+            if x.name != UNKNOWN and good[x.name]:
+                rounds[(self.events[i].game, self.events[i].round_no)].append(i)
+        for ids in rounds.values():
+            more = [self.short[i] if i in ids else x for i, x in enumerate(now)]
+            got, said = game_rules(self.events, more)
+            if all(old in (UNKNOWN, new) for old, new in zip(names, got)):
+                now, names, notes = more, got, said
+        return names, notes
 
 
 def read(feed: Feed, events: list[Event], ours: dict[str, str] | None = None, tell=None) -> Reading:
@@ -924,13 +984,7 @@ def read(feed: Feed, events: list[Event], ours: dict[str, str] | None = None, te
     if sum(int(feed.tile_of[i]) == tile for tile, i in lines) < .98 * max(1, len(lines)):
         return Reading(events, "os recortes são de outra leitura do vídeo")
     font, table = Font(), letters()
-    rows = defaultdict(list)
-    for e in events:
-        if e.kind == DEATH:
-            for i in feed.rows(e):
-                if feed.pos_of[i] <= 1:
-                    rows[(*feed.key(i), e.who)].append(i)
-    screens = rulers(feed.crops, rows, ours, table)
+    screens = rulers(feed.crops, _own_rows(feed, events), ours, table)
     tell()
     if not screens:
         return Reading(events, "nenhuma tela com os nossos nicks")
@@ -959,4 +1013,4 @@ def read(feed: Feed, events: list[Event], ours: dict[str, str] | None = None, te
         e = events[i]
         events[i] = Event(e.kind, e.who, e.game, e.round_no, e.t if e.t is not None else float(feed.born[lines[0][1]]), lines)
     return Reading(events, "", names, {n: finder.found[n] for n in names}, trusted(names, finder.found, finder.first, ours),
-                   assign(fits, events, names, ours, strict=True), reader)
+                   assign(fits, events, names, ours, strict=True), reader, ours, bad)

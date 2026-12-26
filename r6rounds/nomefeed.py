@@ -24,7 +24,7 @@ from . import nomegrade, nomeunica, oponente, tabnomes
 from .lobbynomes import from_readings
 from .nomegrade import UNKNOWN
 
-READER = 1                    # muda quando a leitura dos nomes muda: as lives já rodadas são lidas de novo
+READER = 2                    # muda quando a leitura dos nomes muda: as lives já rodadas são lidas de novo
 STEPS = 26                    # os passos de uma leitura comum, para o andamento
 CROPS = ("recortes", "linha", "tela", "pos")
 TAB_GAP = .10                 # a grafia que o TAB prefere por isto ganha da outra
@@ -79,6 +79,7 @@ def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict |
         spelled = {n: _by_tab(seen, *x) for n, x in spelled.items()}
         absent = {(game, n) for game, match in enumerate(maps) for n, (text, _) in spelled.items()
                   if _absent(seen, kills["tab_grade"], match, text)}
+    got.read_short(feed, good)              # (depois do TAB: o tempo daqui não conta no limite dele)
     names, notes = got.lines(good)
     out = {n: nomegrade.with_doubts(text, doubts) for n, (text, doubts) in spelled.items()}
     plays = []

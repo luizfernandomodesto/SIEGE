@@ -73,6 +73,9 @@ WHOLE_S = 5.0                  # ... e do nascimento à última vez vista passa 
 # a caixa da grade velha fica em uso por mais 1,5 a 5 s depois da troca numa em cada três trocas com linha no ar (54 lives de
 # treino), e nela a linha some antes do fim da tela: a que ainda estaria no ar também é a mesma, com a folga de um quadro
 STUCK_S = 5.5
+# (0.17.60) a linha que a tela herdada viu a vida inteira (10 quadros) não estava em mais nenhuma grade: fora dela só cabe um
+# pedaço de 2 quadros, e é ele que sai. Com a tela de um jogador em foco no Discord por 7 s, a kill inteira saía por causa dele
+FULL_S, PIECE_S = 4.5, 0.5
 JOIN_S = 1.5                   # a linha nascida a até isto noutra tela é a mesma kill para o consenso (``killfeed.GROUP_GAP_S``)
 
 
@@ -440,6 +443,7 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
       era lida antes, na tela que volta;
     - nos dois casos, também a que sumiu antes do fim da tela, se ainda estaria no ar quando a outra aparece e as duas somam
       uma vida só (STUCK_S): a caixa velha continua em uso um pouco depois da troca, e nela já não há linha;
+    - a linha que a tela herdada viu a vida inteira (FULL_S) fica, e sai o pedaço dela (PIECE_S) na outra tela;
     - ela aparece depois das outras da mesma grade, com uma linha que elas já mostravam: sai se nasceu mais de JOIN_S
       depois. Menos que isso o consenso das telas já junta as duas numa kill só, e ela é mais uma prova (SR 8/31 Bank
       round 4, a morte do GMZ: numa tela aos 771,5 s, e na outra aos 772,0, quando ela aparece)."""
@@ -474,7 +478,8 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
 
     for a, i, b in sorted((a, i, b) for i in inherited if i in of for a, b in spans.get(i, ())):
         here = [k for k in of[i] if a - 0.01 <= shown[k].birth <= b + 0.01]
-        first = [k for k in here if shown[k].birth <= a + EDGE_S]
+        whole = [k for k in here if shown[k].end - shown[k].birth >= FULL_S - 0.01]
+        first = [k for k in here if shown[k].birth <= a + EDGE_S and k not in whole]
         for still in (False, True):             # a grade que sumiu, e as telas que continuam na tela
             best: tuple = (0, 0.0, 0, 0, ())
             for j, parts in spans.items():
@@ -488,7 +493,19 @@ def repeated(shown: list[Shown], presence: list, inherited: set[int]) -> set[int
                 born[k] = min(born[k], born[o])
                 if not still or shown[k].birth - born[k] > JOIN_S:
                     out.add(k)
-        left = [k for k in here if k not in out]
+        for j, parts in spans.items() if whole else ():
+            if j in inherited:
+                continue
+            scraps = [k for k in of.get(j, ()) if shown[k].end - shown[k].birth <= PIECE_S + 0.01]
+            ends = max((hi for _, hi in parts if hi < a), default=None)
+            begins = min((lo for lo, _ in parts if lo > b), default=None)
+            if ends is not None:                # o pedaço de antes de ela aparecer, e o de depois de ela sumir
+                out |= {o for o, _ in pairs([k for k in scraps if ends - EDGE_S <= shown[k].end <= ends + 0.01],
+                                            [k for k in whole if shown[k].birth <= a + EDGE_S], 0.0)[-1]}
+            if begins is not None:
+                out |= {n for _, n in pairs([k for k in whole if shown[k].end >= b - EDGE_S],
+                                            [k for k in scraps if begins - 0.01 <= shown[k].birth <= begins + EDGE_S], 0.0)[-1]}
+        left = [k for k in here if k not in out and k not in whole]
         best = (0, 0.0, 0, 0, ())
         for j, parts in spans.items():
             for lo, _ in parts if j not in inherited else ():

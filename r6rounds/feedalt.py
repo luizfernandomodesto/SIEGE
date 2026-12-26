@@ -132,6 +132,7 @@ SCALES = tuple(float(s) for s in np.round(np.arange(0.70, 1.13, 0.02), 2))
 SAMPLE = 250                    # recortes de cada tela olhados para a escala (passo len // SAMPLE: até 2 * SAMPLE - 1)
 SURE_VICTIM, SURE_KILLER, SURE_MARGIN = 0.75, 0.70, 0.08
 SWITCH_RATIO, SWITCH_PLUS = 1.2, 3
+HEIR_PLUS = 1                   # ... na tela de régua herdada de uma tela que já usa a rede (0.17.60)
 # e só na tela que ela lê bem: leituras seguras em pelo menos SWITCH_MIN_FRAC das fileiras olhadas. Numa tela
 # que as duas leituras leem mal (FaZe 5/3 tela 1: 5 -> 11 seguras em 280), a troca é cara ou coroa: lá a
 # segunda leitura lia a kill do Atom de novo, numa linha rastreada de novo quando a faixa "DROPPED THE
@@ -406,7 +407,9 @@ def second_reading(kills: dict, crops: dict | None, labels: list | None = None, 
 
     Com ``net`` (a leitura de ``KEY`` desde a 0.17.46), a tela também pode passar a usar a rede (``net_probs``):
     com ``SWITCH_RATIO`` vezes mais ``SWITCH_PLUS`` leituras seguras dela (``net_sure``) que a melhor das leituras de
-    moldes, e ``SWITCH_MIN_FRAC`` das fileiras (a tela ganha "seguras_rede" e "usa_rede"). Cada linha dessa tela fica
+    moldes, e ``SWITCH_MIN_FRAC`` das fileiras (a tela ganha "seguras_rede" e "usa_rede"). (0.17.60) A tela que herdou a régua
+    de outra ("regua_herdada") tem o feed do mesmo jogador, e a rede já se provou naquela: basta uma leitura segura (HEIR_PLUS).
+    A tela em foco no Discord por 7 s mostra 1 ou 2 linhas, e não chegava às SWITCH_PLUS. Cada linha dessa tela fica
     com a rede no papel que ela lê com ``NET_LINE_SURE`` (média dos recortes) e sem nome no outro; com nenhum nome
     nosso lido com isso, ou com um dos papéis sem leitura, a linha fica com a leitura de moldes que a tela tinha (sem
     ela, a linha que a rede não lê em nenhum papel fica sem a segunda leitura). A saída ganha "rede" (``NET_TAG``),
@@ -463,7 +466,8 @@ def second_reading(kills: dict, crops: dict | None, labels: list | None = None, 
     prev: dict[int, object] = {}       # a segunda leitura de moldes que a tela tinha antes da rede
     net_lines: list[int] = []
     if net and _net() is not None:
-        for t in tiles:
+        heir = {int(t["tela"]): int(t["regua_herdada"][0]) for t in kills.get("telas", []) if t.get("regua_herdada")}
+        for t in sorted(tiles, key=lambda t: t in heir):
             info = out_tiles.get(str(t))
             if info is None or t not in pitch:
                 continue
@@ -475,7 +479,8 @@ def second_reading(kills: dict, crops: dict | None, labels: list | None = None, 
             sure = net_sure(*pr)
             info["seguras_rede"] = sure
             before = max(info["seguras"] + [info.get("seguras_rot", 0)])
-            if sure >= SWITCH_RATIO * before + SWITCH_PLUS and sure >= SWITCH_MIN_FRAC * len(idx):
+            plus = HEIR_PLUS if out_tiles.get(str(heir.get(t)), {}).get("usa_rede") else SWITCH_PLUS
+            if sure >= SWITCH_RATIO * before + plus and sure >= SWITCH_MIN_FRAC * len(idx):
                 info["usa"] = info["usa_rede"] = True
                 prev[t] = use.get(t)
                 use[t] = "rede"
@@ -616,7 +621,7 @@ def rename_events(maps, labeled: dict | None) -> list:
             rk = getattr(ev, "kills", None)
             if rk is None:
                 continue
-            every = [(x.kind, x.who, x.t) for x in rk.events]
+            every = [(x.kind, x.who, x.t) for x in rk.events if not (x.late and x.lines and x.t < min(ln.birth for ln in x.lines) - 0.01)]
             for e in rk.events:
                 if e.late or e.last or e.filled:
                     continue
