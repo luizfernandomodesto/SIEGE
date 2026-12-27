@@ -35,6 +35,11 @@
   de kills depois dele.
 - **Quem sai da partida conta como morto** (regra do analista, 22/12), menos no último round dela e no
   remake: no último round, quem saiu vivo continua vivo.
+- **Nunca deduzir; na dúvida, sempre falar com ele** (regra do analista, 27/12: "pare com isso de tentar
+  deduzir. Na dúvida sempre me fale"): na planilha só entra o que se viu na live. Bomb, kill, horário,
+  personagem ou autor de plant que não apareceu fica "?" e vira pergunta para ele, com o link do round e o que
+  dá para ver. Palpite nunca é gravado como resposta, nem avisando depois. O cadeado das bombs (regra ensinada
+  por ele) só decide quando sobra uma bomb só; sobrando duas ou mais, é "?" e pergunta.
 - Mudança só de velocidade não pode alterar nenhuma decisão: os vídeos
   sintéticos têm o "gabarito congelado" (`tests/golden.py`).
 - A planilha de gabaritos nunca entra na análise: só é lida depois, para comparar.
