@@ -67,7 +67,7 @@
   DZ 9/15, 4FUN 9/8, 5F 9/4 pt 2, M80 9/2, SR 9/3, SSG 9/22 pt 1, CAG 9/1. Outubro:
   DZ Acad 10/14, ALX 10/5, Maxouou 10/26, SSG 10/27. Novembro: LOS 11/1,
   Falcons 11/5, VP 11/2. Dezembro: 5F 3/12, DZ 7/12,
-  FearX 12/15 (grade, `obfYM2gONkw`), e as outras versões dessas partidas: 5F 12/3
+  FearX 12/15 (grade, `obfYM2gONkw`), Cyclops 12/21 (`j8-XfQ26rRI`), e as outras versões dessas partidas: 5F 12/3
   grade (`lJndNRi0Z8k`), DZ 12/7 grade (`EFISYsTt-HM`) e FearX 12/15 tela única
   (`feFV1pjmVdY`). A mesma partida em grade e em tela única conta como uma live só no
   sorteio: se uma das versões é cega, as duas são. (O CAG 4/12, 2º vídeo, "STATS 2",
