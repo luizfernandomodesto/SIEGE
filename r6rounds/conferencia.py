@@ -577,6 +577,8 @@ NOTA_RESULTADO_FIXADO = "resultado fixado pelo analista para esta live"
 NOTA_DUELO_DADO = "primeiro duelo dado pelo analista para esta live"
 NOTA_OBJETIVO_DADO = "quem fez o objetivo foi dado pelo analista para esta live"
 NOTA_KILLS_DADAS = "kills dadas pelo analista para esta live"
+# (e a do ban, que é do mapa: ``report.apply_ban_fixes``)
+NOTA_BAN_DADO = "ban dado pelo analista para esta live"
 
 # A coluna Side das planilhas: o nosso lado no round, como na planilha do analista. A troca de lado é depois do
 # round 6 (as duas metades do placar); a prorrogação fica sem lado.
@@ -624,6 +626,11 @@ def a_conferir(ev) -> bool:
     if ev.result == NAO_LIDO or any("conferir" in n or "REMAKE" in n for n in ev.notes):
         return True
     return bool(duvidas_do_round(ev)) and not ev.score_checked
+
+
+def so_remake(notas) -> bool:
+    """As observações do round só dizem que a partida foi recriada nele, e nenhuma pede para conferir."""
+    return bool(notas) and all(n.startswith("REMAKE") and "conferir" not in n for n in notas)
 
 
 def votos_dos_bans(values) -> tuple[int, int]:
@@ -767,14 +774,18 @@ def _wl_nao_lido(v: Video):
 
 @conta("wl_a_conferir")
 def _wl_a_conferir(v: Video):
-    """O round com o W/L lido que o relatório pinta de amarelo (``a_conferir``): a observação dele, como foi escrita."""
+    """O round com o W/L lido que o relatório pinta de amarelo (``a_conferir``): a observação dele, como foi escrita.
+
+    A que é só o aviso de que a partida foi recriada ali (``so_remake``) é só para saber (palavra do analista, 29/12), com o
+    W/L confirmado pelo placar: sem ele, o banner que valeu depois do remake pode não ser o do round."""
     for r in v.rounds():
         ev = r.ev
         if ev.result == NAO_LIDO or not a_conferir(ev):
             continue
         notas = duvidas_do_round(ev) or [n for n in ev.notes if "conferir" in n or "REMAKE" in n]
-        yield v.alerta("wl_a_conferir", r, leu=ev.result, em=v.fim(r),
-                       motivo=f"W/L lido {ev.result}, a conferir: " + _ponto("; ".join(notas)))
+        remake = ev.score_checked and so_remake(notas)
+        yield v.alerta("wl_a_conferir", r, leu=ev.result, em=v.fim(r), nivel=SABER if remake else None,
+                       motivo=f"W/L lido {ev.result}" + (". " if remake else ", a conferir: ") + _ponto("; ".join(notas)))
 
 
 # --- a bomb ---------------------------------------------------------------------------------------

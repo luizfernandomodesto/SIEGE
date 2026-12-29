@@ -729,6 +729,16 @@ class MapBans:
             return [0] * 12
         return [self.votes[i] for i in self._sheet_order()]
 
+    def give(self, title: str, op: str) -> str:
+        """Põe a sigla na vaga (``title``, de ``SHEET_TITLES``) e devolve a vaga em que ela ficou: a dada ou, se o operador já
+        está em outra do mesmo grupo, essa mesma. Só com o lado sabido (``we_defended_first``)."""
+        k = SHEET_TITLES.index(title)
+        group, order = range(k - k % 3, k - k % 3 + 3), self._sheet_order()
+        there = next((j for j in group if self.values[order[j]] == op), None)
+        if there is None:
+            self.values[order[k]], there = op, k
+        return SHEET_TITLES[there]
+
     def by_side(self) -> dict[str, list[str]] | None:
         """Os bans pelo lado do operador: nossos de defesa, deles de ataque, nossos de ataque, deles de defesa."""
         if self.we_defended_first is None:

@@ -101,6 +101,14 @@ OBJECTIVE_FIXES = {
 }
 
 
+# Bans dados pelo analista: a vaga, como em ``bans.SHEET_TITLES``, e a sigla. Outlast 9/7, Lair: a sala foi recriada depois do
+# round 4, com a Mira no lugar do Kaid nos bans de defesa deles, e o que vale no mapa inteiro é o Kaid (29/12: "Deixe kaid
+# mesmo"). Caso isolado, como em ``ROUND_FIXES``.
+BAN_FIXES = {
+    "VC4GysYKoHU": {("Lair", "Deles DEF 1"): "KAI"},   # Outlast 9/7
+}
+
+
 def _listed(table: dict, folder_or_id: str | None):
     name = folder_or_id or ""
     for video_id, value in table.items():
@@ -153,6 +161,12 @@ def objective_fixes(folder_or_id: str | None) -> dict[tuple[str, int], str]:
     """Os rounds de uma live com quem plantou ou desativou dado pelo analista (``OBJECTIVE_FIXES``), pelo id do vídeo ou
     pelo nome da pasta de resultados: {(mapa, round): jogador}; vazio para qualquer outro vídeo."""
     return _listed(OBJECTIVE_FIXES, folder_or_id) or {}
+
+
+def ban_fixes(folder_or_id: str | None) -> dict[tuple[str, str], str]:
+    """Os bans de uma live dados pelo analista (``BAN_FIXES``), pelo id do vídeo ou pelo nome da pasta de resultados:
+    {(mapa, vaga): sigla}; vazio para qualquer outro vídeo."""
+    return _listed(BAN_FIXES, folder_or_id) or {}
 
 
 @dataclass

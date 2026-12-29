@@ -10,8 +10,8 @@ from . import conferencia
 from .analyze import Options, ScanStats, scan, timing_text
 from .parts import PART_SIZE, PartReady, SetParts, part_folder_name  # noqa: F401 - subpastas do conjunto
 from .report import (
-    COMBINED_SHEET_FILE, SHEET_FILE, apply_kill_fixes, apply_objective_fixes, apply_opening_fixes, apply_round_fixes,
-    map_title, safe_name, write_combined_sheet, write_outputs, write_sheet,
+    COMBINED_SHEET_FILE, SHEET_FILE, apply_ban_fixes, apply_kill_fixes, apply_objective_fixes, apply_opening_fixes,
+    apply_round_fixes, map_title, safe_name, write_combined_sheet, write_outputs, write_sheet,
 )
 from .rounds import MatchMap
 from .tools import FROZEN
@@ -432,6 +432,8 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         for fix in (apply_round_fixes, apply_opening_fixes, apply_kill_fixes, apply_objective_fixes):
             for match, ev in fix(maps, folder):          # (um de cada vez: um round pode ter mais de um)
                 log(f"{map_title(match)}, round {ev.round_no}: {ev.notes[-1]}")
+        for match, note in apply_ban_fixes(maps, folder):      # (e os bans: video.BAN_FIXES)
+            log(f"{map_title(match)}: {note}")
         # a conferência do que foi lido (0.17.62), depois de tudo e antes de gravar: só marca, não muda nada dos rounds
         alerts = conferencia.conferir(maps, source, kills_note=stats.kills_note, log=log)
         # no conjunto, a subpasta da vez (de 4 em 4 vídeos, na ordem em que ficam prontos)

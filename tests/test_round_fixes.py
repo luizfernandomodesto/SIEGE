@@ -17,14 +17,15 @@ from test_links import _xlsx
 
 from r6rounds import job
 from r6rounds.answers import HIT, combine, compare, read_answer_file
+from r6rounds.bans import MapBans
 from r6rounds.killfeed import FeedEvent, RoundKills
 from r6rounds.report import (
-    FIXED_NOTE, apply_kill_fixes, apply_objective_fixes, apply_opening_fixes, apply_round_fixes, combined_rows, kill_doubt,
-    needs_review, read_sheet, write_outputs, write_sheet,
+    FIXED_NOTE, apply_ban_fixes, apply_kill_fixes, apply_objective_fixes, apply_opening_fixes, apply_round_fixes,
+    combined_rows, kill_doubt, needs_review, read_sheet, write_outputs, write_sheet,
 )
 from r6rounds.video import (
-    KILL_FIXES, OBJECTIVE_FIXES, OPENING_FIXES, ROUND_FIXES, VideoSource, kill_fixes, objective_fixes, opening_fixes,
-    round_fixes,
+    BAN_FIXES, KILL_FIXES, OBJECTIVE_FIXES, OPENING_FIXES, ROUND_FIXES, VideoSource, ban_fixes, kill_fixes,
+    objective_fixes, opening_fixes, round_fixes,
 )
 
 SHOPIFY = "Isws61l1emk"
@@ -399,3 +400,83 @@ def test_the_given_name_goes_to_the_sheets_new_and_old(tmp_path, monkeypatch):
     assert {(r.map, r.round): r.obj for r in read_sheet(results / CAG_FOLDER / "planilha.xlsx")}["Bank", 7] == unknown
     rows = {(r.map, r.round): r.obj for r in combined_rows(results)}
     assert rows["Bank", 7] == given and rows["Bank", 3] == rows["Villa", 7] == unknown
+
+
+# ---------------------------------------------------------------- o ban dado pelo analista
+
+OUTLAST = "VC4GysYKoHU"
+OUTLAST_FOLDER = f"vs_OL_9_7_{OUTLAST}"
+GIVEN_BAN = "ban dado pelo analista para esta live: Deles DEF 1 KAI"
+SEEN_TWICE = "Deles DEF 1: KAI pela tela de revelação (os ícones davam MIR)"
+
+
+def _lair_maps(first="KAI", notes=(SEEN_TWICE, "Nosso ATK 2: SNA em só 4 de 9 leituras")):
+    """O Lair começado na defesa (os bans de defesa deles são os do 1º tempo) e um Villa com a mesma dúvida."""
+    maps = _maps(("WWWWWLLL", "Lair"), ("WLLWWLWW", "Villa"))
+    for match in maps:
+        match.bans = MapBans(["DEI", "SNA", "GLA", first, "BAN", "SMO", "KAI", "BAN", "MIR", "THA", "YIN", "ACE"], True,
+                             [20] * 12, list(notes))
+    return maps
+
+
+def test_the_ban_the_analyst_gave_stays_and_brings_no_alert():
+    """Outlast 9/7 Lair, a sala recriada com a Mira no lugar do Kaid (o analista: "Deixe kaid mesmo e lance com exceção pra
+    não dar alerta nesse caso")."""
+    from r6rounds.conferencia import conferir
+
+    def alerts(maps):
+        return [(a.mapa_nome, a.regra) for a in conferir(maps, regras=("ban_revelacao_discorda", "ban_poucas_leituras"),
+                                                         estrito=True)]
+
+    assert BAN_FIXES == {OUTLAST: {("Lair", "Deles DEF 1"): "KAI"}}
+    assert ban_fixes(OUTLAST) == ban_fixes(OUTLAST_FOLDER) == BAN_FIXES[OUTLAST]
+    assert ban_fixes(CAG) == ban_fixes(None) == ban_fixes("") == {}
+    maps = _lair_maps()
+    before = [list(m.bans.values) for m in maps]
+    assert alerts(maps) == [("Lair", "ban_poucas_leituras"), ("Lair", "ban_revelacao_discorda"),
+                            ("Villa", "ban_poucas_leituras"), ("Villa", "ban_revelacao_discorda")]
+    assert apply_ban_fixes(maps, OUTLAST_FOLDER) == [(maps[0], GIVEN_BAN)]
+    # nenhum ban muda, só a dúvida daquela vaga sai; a outra dúvida do mapa e a do outro mapa ficam
+    assert [m.bans.values for m in maps] == before
+    assert maps[0].bans.notes == ["Nosso ATK 2: SNA em só 4 de 9 leituras", GIVEN_BAN]
+    assert alerts(maps) == [("Lair", "ban_poucas_leituras"), ("Villa", "ban_poucas_leituras"),
+                            ("Villa", "ban_revelacao_discorda")]
+    assert apply_ban_fixes(maps, OUTLAST) == [] and maps[0].bans.notes[-1] == GIVEN_BAN          # de novo: nada a fazer
+    # em outra live, o mesmo mapa com a mesma leitura continua com o alerta
+    other = _lair_maps()
+    assert apply_ban_fixes(other, "abcdefghijk") == [] and len(alerts(other)) == 4
+
+
+def test_the_given_ban_wins_whatever_was_read():
+    """Lida a Mira da sala nova (ou nada), sai o Kaid; lido em outra vaga do grupo, fica a ordem lida."""
+    for read in ("MIR", "?"):
+        maps = _lair_maps(read, notes=())
+        assert apply_ban_fixes(maps, OUTLAST) == [(maps[0], GIVEN_BAN)]
+        assert maps[0].bans.by_side()["deles_def"] == ["KAI", "BAN", "SMO"] and maps[1].bans.values[3] == read
+        assert maps[0].bans.by_side()["nosso_def"] == ["KAI", "BAN", "MIR"]
+    maps = _lair_maps()
+    maps[0].bans.values[3:5] = ["BAN", "KAI"]
+    maps[0].bans.notes = ["Deles DEF 2: KAI pela tela de revelação (os ícones davam MIR)"]
+    [(_, note)] = apply_ban_fixes(maps, OUTLAST)
+    assert maps[0].bans.values[3:6] == ["BAN", "KAI", "SMO"] and maps[0].bans.notes == [note]
+    assert note.endswith("Deles DEF 2 KAI")
+    # sem os bans do mapa, ou sem o lado em que começamos, não há onde pôr
+    maps[0].bans = None
+    maps[1].bans.we_defended_first = None
+    maps[1].name = "Lair"
+    assert apply_ban_fixes(maps, OUTLAST) == []
+
+
+def test_the_given_ban_goes_through_the_analysis(tmp_path, monkeypatch):
+    """Na análise da live: a observação no registro, o ban na pasta e nenhum alerta dele gravado."""
+    from r6rounds.conferencia import ARQUIVO
+
+    monkeypatch.setattr(job, "scan", lambda *_a, **_k: _lair_maps()[:1])
+    source = VideoSource(path=tmp_path / "v.mp4", title="vs OL 9 7", video_id=OUTLAST, date="2026-09-07")
+    logs: list[str] = []
+    result = job.analyze_video(job.Fetched(f"https://youtu.be/{OUTLAST}", source, 1.0), None,
+                               job.JobSettings(output_dir=tmp_path / "out", videos_dir=tmp_path / "videos"),
+                               log=logs.append)
+    assert logs == [f"Mapa 1 (Lair): {GIVEN_BAN}"]
+    assert "ban_revelacao_discorda" not in {a.regra for a in result.alerts}
+    assert "ban_revelacao_discorda" not in (result.out_dir / ARQUIVO).read_text("utf-8")

@@ -1462,6 +1462,8 @@ Esse token só consegue *ler* este repositório; fica guardado em
    planilha geral" e ao fim de cada análise) vale também para a pasta dessa live
    analisada em versão antiga; a planilha e o relatório da própria pasta só mudam
    analisando o vídeo de novo.
+   **Ban dado pelo analista** (uma live só, pelo link): no Outlast 7/9, Lair, a sala
+   foi recriada com a Mira no lugar do Kaid. Vale o Kaid no mapa inteiro, sem alerta.
 2. Vídeo **privado** não precisa de nada na janela: o programa tenta sozinho (veja
    "Vídeos privados" abaixo). Basta estar logado no YouTube no Firefox.
 3. Clique em **Analisar fila**. Quando cada vídeo termina, aparece em
@@ -1500,7 +1502,8 @@ valor lido muda por causa dela.
   apareceu, ou a que não é daquele mapa, é sempre "?".
 - **conferir**: ele leu, e alguma conta estranhou (por exemplo, 6 mortes deles no round, ou uma kill bem depois da morte de quem
   matou). O valor lido vai para a oficial; confira aquele round no vídeo.
-- **só para saber**: vem escondido. Marque a caixinha para ver.
+- **só para saber**: vem escondido. Marque a caixinha para ver. Desde a 0.17.64, o round em que a partida foi recriada (remake) e
+  que não tem outra dúvida, com o W/L confirmado pelo placar, fica aqui.
 
 Desde a 0.17.63, na live em grade, o programa também **relê o kill feed linha por linha** ("quem matou > quem morreu"), com os dez
 nomes do vídeo e sem olhar o que já tinha decidido, e compara. Onde as duas leituras não dizem o mesmo, sai um "conferir" com as

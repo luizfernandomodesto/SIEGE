@@ -19,7 +19,7 @@ from .killfeed import NAMES as KILL_NAMES
 from .momentos import DEATH, DOUBT, KILL, LINK_BEFORE_S, PLANT, UNREAD, Moment, fields as moment_fields, round_fields
 from .rounds import UNKNOWN, MatchMap, RoundEvent
 from .video import (
-    VideoSource, fixed_date, fixed_opponent, format_time, kill_fixes, objective_fixes, opening_fixes, round_fixes,
+    VideoSource, ban_fixes, fixed_date, fixed_opponent, format_time, kill_fixes, objective_fixes, opening_fixes, round_fixes,
 )
 
 
@@ -63,6 +63,8 @@ OPENING_NOTE = conferencia.NOTA_DUELO_DADO
 OBJECTIVE_NOTE = conferencia.NOTA_OBJETIVO_DADO
 # As kills do round dadas pelo analista (``video.KILL_FIXES``), do mesmo jeito.
 KILLS_NOTE = conferencia.NOTA_KILLS_DADAS
+# O ban dado pelo analista (``video.BAN_FIXES``): a observação dos bans do mapa.
+BAN_NOTE = conferencia.NOTA_BAN_DADO
 
 
 def fixed_note(letter: str, shown: str) -> str:
@@ -145,6 +147,25 @@ def apply_objective_fixes(maps: list[MatchMap], folder_or_id: str | None) -> lis
             ev.kills.objective = (who, ev.kills.objective[1])
             ev.kills.objective_note = ""
             changed.append((match, ev))
+    return changed
+
+
+def apply_ban_fixes(maps: list[MatchMap], folder_or_id: str | None) -> list[tuple[MatchMap, str]]:
+    """Põe os bans que o analista deu para esta live (``video.BAN_FIXES``) e devolve (mapa, observação) de cada um. Com a
+    análise pronta, como em ``apply_round_fixes``: os outros bans ficam como estão. A dúvida que o programa tinha na vaga sai
+    das observações, e com ela o alerta: a resposta já foi dada. O operador que já saiu em outra vaga do mesmo grupo (a
+    ordem) fica nela. Sem os bans do mapa lidos, nada muda."""
+    fixes = ban_fixes(folder_or_id)
+    changed = []
+    for match in maps if fixes else ():
+        for (name, slot), op in fixes.items():
+            if name != sheet_map_name(match.name) or match.bans is None or match.bans.we_defended_first is None:
+                continue
+            place, note = match.bans.give(slot, op), f"{BAN_NOTE}: "
+            if any(n.startswith(note + place) for n in match.bans.notes):
+                continue
+            match.bans.notes = [n for n in match.bans.notes if not n.startswith(f"{place}: ")] + [f"{note}{place} {op}"]
+            changed.append((match, match.bans.notes[-1]))
     return changed
 
 # Round jogado antes de a gravação começar: o resultado vem do placar, mas o

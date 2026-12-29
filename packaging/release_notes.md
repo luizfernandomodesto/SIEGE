@@ -1,5 +1,13 @@
 ## Novidades nesta versão
 
+- **Menos alerta à toa: remake (com o seu ok).** O round que só acendia porque a partida foi recriada ali passa para "só para saber". Se ele tiver qualquer outra dúvida, ou se o placar não confirmou o W/L, continua em "conferir". Nas 73 lives em que medi, 28 alertas descem, e o W/L estava certo nos 28. O amarelo do relatório e a lista "Conferir manualmente" não mudam.
+- **Outlast 7/9 Lair fica com Kaid (decisão sua).** A sala foi recriada com a Mira no lugar dele. Se essa live for rodada de novo, sai Kaid e sem alerta. É uma exceção só desse mapa: nas outras lives, o ban lido de dois jeitos continua em "conferir".
+- **Nenhum valor lido muda.** Esta versão só mexe em avisos.
+- **Vale para as lives rodadas a partir desta versão.** As pastas prontas mostram os alertas como foram gravados.
+- **Não precisa colar o código no Google de novo** por causa desta versão.
+
+### Versão 0.17.63
+
 - **Os 7 rounds em que a kill ou a morte saía errada sem aviso agora saem certos.** São SSG 10/7 Villa round 1 e Kafe round 2, Weibo 31/10 Fortress round 6, CAG 10/12 Clubhouse round 8, C9 9/23 Lair round 2, SSG 9/20 Fortress round 8 e M80 9/6 Bank round 8. Cada um foi acertado pela causa, então vale para qualquer live:
   - **Adversário matando adversário** não vira mais kill nossa quando o nome dele sai borrado.
   - **Três ou quatro kills seguidas:** a que as outras empurravam para cima antes de ser lida agora conta.

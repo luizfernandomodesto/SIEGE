@@ -648,7 +648,7 @@ def test_wl_to_check_is_the_yellow_round_with_the_result_read():
               _round(7, 1620.0, "W")]
     found = _so("wl_a_conferir", [_match(rounds)])
     assert [(a.round, a.leu, a.nivel, a.celula, a.campos) for a in found] == [
-        (1, "W", CONFERIR, "W/L", ()), (3, "L", CONFERIR, "W/L", ()), (6, "W", CONFERIR, "W/L", ())]
+        (1, "W", CONFERIR, "W/L", ()), (3, "L", CONFERIR, "W/L", ()), (6, "W", SABER, "W/L", ())]
     assert found[0].motivo == f"W/L lido W, a conferir: {conflict}."
     assert found[1].motivo == "W/L lido L, a conferir: número lido como 4, corrigido para 3."
     assert (found[0].t, found[0].link) == (300.0, f"https://www.youtube.com/watch?v={VIDEO}&t=297s")
@@ -657,6 +657,30 @@ def test_wl_to_check_is_the_yellow_round_with_the_result_read():
     assert [C.a_conferir(ev) for ev in rounds] == [needs_review(ev) for ev in rounds] == [
         True, True, True, False, False, True, False]
     assert [a.round for a in _so("wl_nao_lido", [_match(rounds)])] == [2]
+
+
+def test_wl_with_only_the_remake_notice_is_just_to_know():
+    """Palavra do analista (29/12): o aviso de que a partida foi recriada ali, sem mais nada, é só para saber."""
+    remake = "REMAKE: o round 3 começou, a partida foi recriada com o placar 2-0 e o round 3 recomeçou (lobby no vídeo em 1:04:05)"
+    rounds = [_round(1, 300.0, "W", notes=[remake], score_checked=True),
+              # o placar não confirmou o W/L: continua para conferir
+              _round(2, 520.0, "L", notes=[remake]),
+              _round(3, 740.0, "W", notes=[remake, "depois do remake (no jogo novo: round 1)", "bomb pelo cadeado: do round 6"],
+                     score_checked=True),
+              # com qualquer outra dúvida no round, continua para conferir
+              _round(4, 960.0, "W", notes=[remake, "linha do tempo indica L, mas 3 telas leram W: conferir"], score_checked=True),
+              _round(5, 1180.0, "W", notes=[remake, "número lido como 6, corrigido para 5"]),
+              _round(6, 1400.0, "L", notes=["REMAKE: a partida foi recriada aqui (o mesmo mapa recomeçou do round 1, mas o lobby "
+                                            "não foi encontrado no vídeo: conferir)"], score_checked=True),
+              _round(7, 1620.0, "?", notes=[remake])]                                     # (o "?" é da outra regra)
+    found = _so("wl_a_conferir", [_match(rounds)])
+    assert [(a.round, a.nivel) for a in found] == [
+        (1, SABER), (2, CONFERIR), (3, SABER), (4, CONFERIR), (5, CONFERIR), (6, CONFERIR)]
+    assert found[0].motivo == f"W/L lido W. {remake}."
+    assert found[1].motivo == f"W/L lido L, a conferir: {remake}."
+    assert found[3].motivo.startswith(f"W/L lido W, a conferir: {remake}; linha do tempo")
+    assert [C.a_conferir(ev) for ev in rounds] == [True] * 7           # o amarelo do relatório não muda
+    assert not C.so_remake([])
 
 
 def test_the_bomb_not_seen_the_one_of_another_map_and_the_one_from_the_lock():
