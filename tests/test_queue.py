@@ -1532,8 +1532,9 @@ def test_thirty_videos_and_the_tabs_fit_a_768_screen(tmp_path, monkeypatch, dark
             app.tabs.select(app.main)
             _pump(root, lambda: app.main.winfo_height())
             assert button.winfo_ismapped()
-        # o conteúdo da 1ª aba fica onde ficava: a 16 px das bordas da janela
-        assert app.main.winfo_rootx() + int(str(app.main.cget("padding")[0])) - root.winfo_rootx() == 16
+        # o conteúdo da 1ª aba fica onde ficava: a 16 px das bordas da janela (no tema claro do Windows, 15: a moldura das
+        # abas é mais grossa à direita do que à esquerda, e a folga desconta a metade da soma)
+        assert abs(app.main.winfo_rootx() + int(str(app.main.cget("padding")[0])) - root.winfo_rootx() - 16) <= 1
     finally:
         root.destroy()
 
