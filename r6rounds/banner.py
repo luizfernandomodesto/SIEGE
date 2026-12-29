@@ -260,6 +260,25 @@ def reason_side(text: str) -> str | None:
     return side if best >= 0.75 and best - second >= 0.1 else None
 
 
+# (0.17.63) No banner de um round perdido o motivo é "YOUR TEAM HAS BEEN ELIMINATED" ou um destes. Nas lives de treino (29/12, 78
+# textos de derrota que ``reason_side`` recusa), todos os que têm 0,41 ou mais de semelhança com o primeiro são ele, borrado;
+# os "FAILED TO ..." não passam de 0,33, e o "ENEMIES ELIMINATED", inteiro ou borrado, é sempre mais parecido com ele mesmo.
+# Nos 32 rounds de treino em que só o texto borrado diz isso, os 5 morreram mesmo.
+_LOST_BY_OTHER = ("FAILEDTOPROTECTTHEDEFUSER", "FAILEDTODISABLETHEDEFUSER", "FAILEDTODISARMABOMB", _REASONS[0][1])
+LOST_REASON_MIN, LOST_REASON_LEAD = 0.50, 0.05
+
+
+def lost_by_elimination(text: str) -> bool:
+    """O motivo lido no banner de um round PERDIDO é "YOUR TEAM HAS BEEN ELIMINATED"? Aceita o texto mais borrado que
+    ``reason_side``, que não sabe quem ganhou (e também decide o W/L): aqui a derrota já é certa, e sobra separar dos outros
+    motivos dela. WC 6/14 Consulate round 12, o banner sobre um fundo branco: "DUHTEAMHASEEELUNIANE"."""
+    s = normalize(text)
+    if len(s) < 8 or "FAIL" in s or "ENEMY" in s:             # ("YOUR TEAM 5 ENEMY TEAM 7": o placar, não o motivo)
+        return False
+    ours, *others = (SequenceMatcher(None, s, label).ratio() for label in (_REASONS[1][1], *_LOST_BY_OTHER))
+    return ours >= LOST_REASON_MIN and ours - max(others) >= LOST_REASON_LEAD
+
+
 def parse_main_line(text: str) -> tuple[int | None, str | None, str, bool] | None:
     """Interpreta a linha "WON ROUND 3" / "LOST ROUND 11".
 

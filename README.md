@@ -1502,6 +1502,13 @@ valor lido muda por causa dela.
   matou). O valor lido vai para a oficial; confira aquele round no vídeo.
 - **só para saber**: vem escondido. Marque a caixinha para ver.
 
+Desde a 0.17.63, na live em grade, o programa também **relê o kill feed linha por linha** ("quem matou > quem morreu"), com os dez
+nomes do vídeo e sem olhar o que já tinha decidido, e compara. Onde as duas leituras não dizem o mesmo, sai um "conferir" com as
+duas e o segundo do vídeo: "O programa contou 3 kills do Kason; relendo o feed linha por linha, vejo 2 (...)". Vale para kills,
+mortes, 1º duelo e fogo amigo deles na abertura do round. Quando as duas dizem o mesmo, a kill ou a morte que o programa só tinha
+visto numa tela, ou com a cor estranha, fica "só para saber". Se a live inteira ou algum round não deu para reler, sai um
+"conferir" dizendo isso. Na live de uma tela só a releitura não é feita.
+
 Clique num alerta para ler por extenso. **Dois cliques** (ou **Abrir no YouTube**) abrem o vídeo naquele ponto. Alerta com setinha
 vale para mais de um round: abra a setinha para ir a cada um. **Já vi** tira o alerta da contagem do título da aba (o "N" conta os
 "?" e os "conferir" que você ainda não viu); clique de novo para desfazer. **Abrir uma pasta...** mostra os alertas de um conjunto

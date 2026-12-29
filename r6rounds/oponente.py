@@ -422,17 +422,28 @@ def fill(maps, kills: dict) -> None:
             ev.kills.moments = [m._replace(opponent=whole(read["grafias"].get(m.opponent, m.opponent))) for m in ev.kills.moments]
         return
     lines, by_line, by_round = Lines(kills), {}, {}
-    for game, round_no, kind, who, at, name in read.get("lances") or ():
-        by_round.setdefault((game, round_no, kind, who), []).append((at, name))
+    plays, asks, used = list(read.get("lances") or ()), asked(maps), []
+    for k, (game, round_no, kind, who, at, _) in enumerate(plays):
+        by_round.setdefault((game, round_no, kind, who), []).append(k)
         for i in at:
-            by_line.setdefault((kind, who, i), set()).add(name)
-    for game, ev, i in asked(maps):
+            by_line.setdefault((kind, who, i), set()).add(k)
+    for game, ev, i in asks:
         m = ev.kills.moments[i]
-        at = [n for _, n in lines.of(m.opponent)]
-        found = set().union(*(by_line.get((KINDS[m.kind], m.who, n), ()) for n in at)) if at else set()
+        at = {n for _, n in lines.of(m.opponent)}
+        mine = set().union(*(by_line.get((KINDS[m.kind], m.who, n), ()) for n in at)) if at else set()
+        if not mine:                                     # (a morte sem linha: a única dele no round)
+            same = by_round.get((game, ev.round_no, KINDS[m.kind], m.who), [])
+            mine = {k for k in same if not plays[k][4] or not at} if len(same) == 1 else set()
+        used.append({k: len(at.intersection(plays[k][4])) for k in mine})
+    owner: dict[int, tuple[int, int]] = {}               # o lance gravado -> (linhas em comum, o lance de hoje que tem mais delas)
+    for n, mine in enumerate(used):
+        for k, common in mine.items():
+            owner[k] = max(owner.get(k, (-1, 0)), (common, -n))
+    for n, ((_, ev, i), mine) in enumerate(zip(asks, used)):
+        found = {plays[k][5] for k in mine}
         if len(found) > 1:                               # (0.17.58: dois lances gravados que hoje são um só: vale o que foi lido)
             found.discard(DOUBT)
-        if not found:                                    # (a morte sem linha: a única dele no round)
-            same = by_round.get((game, ev.round_no, KINDS[m.kind], m.who), [])
-            found = {name for was, name in same if not was or not at} if len(same) == 1 else set()
-        ev.kills.moments[i] = m._replace(opponent=whole(found.pop()) if len(found) == 1 else DOUBT)
+        # (0.17.63: um lance gravado que hoje são dois, a kill que se achou depois da leitura: o nome é da que tem mais linhas dele)
+        if len(mine) == 1 and owner[next(iter(mine))][1] != -n:
+            found.clear()
+        ev.kills.moments[i] = ev.kills.moments[i]._replace(opponent=whole(found.pop()) if len(found) == 1 else DOUBT)

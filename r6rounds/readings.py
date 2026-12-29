@@ -360,7 +360,7 @@ def replay(data: dict) -> list[MatchMap]:
             args = dict(prompts=kills.get("plant_aviso"), cards=kills.get("dono_card"),
                         presence=kills.get("presenca"), messages=indices(kills.get("mensagens")),
                         profiles=tile_profiles(kills.get("telas")), icons=kills.get("icones"),
-                        lent=lent_spans(kills.get("telas")))
+                        lent=lent_spans(kills.get("telas")), clock=kills.get("relogio"))
             extra = renames = None
             if kills.get(LBL_KEY):
                 from .killfeed import scratch_maps
@@ -407,6 +407,10 @@ def replay(data: dict) -> list[MatchMap]:
         from .momentos import decide as decide_moments
 
         decide_moments(maps, kills)
+        # "releitura" (o feed relido linha por linha), a partir da 0.17.63: só para a conferência comparar
+        from .releitura import fill as fill_reread
+
+        fill_reread(maps, kills)
     # ... e também o link do começo do round (inicio_round)
     from .inicio_round import set_seen
 

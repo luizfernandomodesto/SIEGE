@@ -31,6 +31,7 @@ colunas Kills e Died da planilha.
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
+from itertools import combinations
 from typing import NamedTuple
 
 from . import oponente, relogio
@@ -347,22 +348,24 @@ class _Clocks:
 
     def end(self, tile: int, t: float, plant: float | None) -> float | None:
         """O segundo do vídeo em que o relógio da ação da ``tile`` chegaria a 0:00, na reta que vale em ``t``; None sem
-        relógio que sirva. Depois do ``plant`` (a hora dele no vídeo) o relógio some, e vale a reta de antes dele."""
+        relógio que sirva. Depois do ``plant`` (a hora dele no vídeo) o relógio some, e vale a reta de antes dele: o que só
+        aparece depois não é o deste round (a última kill, segundos antes do banner, pegava a contagem da escolha de operador do
+        seguinte: 5F 13/9 Villa round 9, 20 s depois do plant, saía "plant +0:10")."""
+        spans = self.spans if plant is None or t < plant else [s for s in self.spans if s[relogio.T0] <= plant + LAG_MAX_S]
         for at in (t,) if plant is None or t < plant else (t, plant):
-            span = relogio.span_at(self.spans, tile, at)
+            span = relogio.span_at(spans, tile, at)
             if span is not None and relogio.is_action(self.spans, span) is not False:
                 return span[relogio.END]
             # o relógio coberto nessa hora (a tela de quem morreu): a reta do mesmo round, até ``FAR_S`` antes ou depois
-            same = [(max(s[relogio.T0] - at, at - s[relogio.T1]), s[relogio.END]) for s in self.spans
+            same = [(max(s[relogio.T0] - at, at - s[relogio.T1]), s[relogio.END]) for s in spans
                     if s[relogio.TILE] == tile and s[relogio.END] - relogio.ACTION_S - 1 <= at <= s[relogio.END] + PLANTING_S
                     and relogio.is_action(self.spans, s)]
             if same and min(same)[0] <= FAR_S:
                 return min(same)[1]
             # (sem o atraso entre as duas telas medido, o relógio da outra não serve)
-            others = {s[relogio.TILE] for s in self.spans} - {tile}
-            if any(relogio.at(self.spans, o, at) is not None and relogio.lag(self.spans, tile, o, at) is not None
-                   for o in others):
-                got = relogio.from_others(self.spans, tile, at)
+            others = {s[relogio.TILE] for s in spans} - {tile}
+            if any(relogio.at(spans, o, at) is not None and relogio.lag(spans, tile, o, at) is not None for o in others):
+                got = relogio.from_others(spans, tile, at)
                 if got is not None and got[1] <= AGREE_S:
                     return got[0] + at
         return None
@@ -402,6 +405,7 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
         tiles = {tile: found for tile, found in tiles.items() if tile not in gone}
     came = tuple(x[0] for found in tiles.values() for x in found if x[1] == 0 and x[2] >= CAME_SEEN)
     births = {tile: [x[0] for x in found] for tile, found in tiles.items()}
+    short: list[tuple[int, list[tuple[float, bool]]]] = []         # as telas com linhas a menos
     for tile, found in tiles.items():
         got, known = [], frozenset(x[0] for x in found)
         for line in sorted(found, key=lambda x: (x[0], -x[1])):
@@ -417,7 +421,30 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
         if len(found) >= len(out) or len(out) == 1:
             for k, (t, ok) in enumerate(found[:len(out)]):
                 out[k].append((tile, t, ok))
+        else:
+            short.append((tile, found))
+    if fe.piled and all(out):
+        _place(out, short, clocks)
     return out
+
+
+def _place(out: list[list[tuple[int, float, bool]]], short: list[tuple[int, list[tuple[float, bool]]]], clocks: _Clocks) -> None:
+    """(0.17.63) Põe em cada kill do evento (``out``) a linha das telas com linhas a menos (``short``), se só há um jeito de elas
+    baterem, a até um quadro (DOUBLE_GAP_S), com a hora das telas que têm todas. Só na conta que a pilha aumentou
+    (``FeedEvent.piled``): sem isso, a tela que tinha todas as linhas da conta de antes deixava de votar, e a hora mudava (C9 9/23
+    Lair round 2: a 3ª kill do Hotancold, 1:14, saía 1:13). Nas outras contas a tela com linhas a menos continua sem voto."""
+    full = [list(hits) for hits in out]
+
+    def far(k: int, tile: int, t: float) -> float:
+        gaps = sorted(abs(t - at - (relogio.lag(clocks.spans, tile, other, at) or 0.0)) for other, at, _ in full[k])
+        return gaps[len(gaps) // 2]
+
+    for tile, found in short:
+        ways = [ks for ks in combinations(range(len(out)), len(found))
+                if all(far(k, tile, t) <= DOUBLE_GAP_S + 0.01 for k, (t, _) in zip(ks, found))]
+        if len(ways) == 1:
+            for k, (t, ok) in zip(ways[0], found):
+                out[k].append((tile, t, ok))
 
 
 def _agreed(found: list[tuple[float, float, bool]]) -> tuple[float, float] | None:
@@ -578,6 +605,10 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
     for rec in clocks.plants:
         t = rec["t"]
         if not lo <= t < hi or not (known or ours(rec) or rec["apoio"] >= PLANT_MIN_SUPPORT):
+            continue
+        # (a ação lida só bem depois do vermelho, com mais de um minuto no relógio: ele é de antes dela, do round anterior sem o
+        # banner ou da partida que não valeu. WC 14/9 Border round 7: o vermelho 1 min 15 s antes do 1º lance saía o plant, em 0:46)
+        if any(s[relogio.T0] > t + LAG_MAX_S and s[relogio.TOP] > relogio.PREP_MAX_S and s[relogio.N] > 1 for s in action):
             continue
         # (o relógio que já tinha acabado bem antes não é o deste plant: a dronagem de uma partida que não começou, por exemplo)
         still = [s for s in action if s[relogio.END] >= t - PLANTING_S]

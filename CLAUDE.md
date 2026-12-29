@@ -35,6 +35,10 @@
   de kills depois dele. A conferência (`conferencia.py`, aba "Alertas", 0.17.62) vem depois e **só marca**: não
   muda nenhum valor lido. Regra nova nasce "conferir" ou "só para saber"; só passa a gravar "?" depois de medida
   (treino e cega separados) e com a palavra dele, vendo a lista das células certas que ela apagaria.
+- **O programa tem que ser igual a mim** (regra do analista, 29/12: "Voce precisa fazer o programa ser igual voce, ou seja, os erros que voce consegue pegar, o programa também tem que pegar e
+  fazer certo, ou pelo menos me dar um alerta"): todo erro que a sessão achar conferindo um lote vira conserto pela causa geral ou, no mínimo, um alerta "conferir" na aba "Alertas" ("só para saber"
+  não conta, porque vem escondido). Alerta demais também é ruim: meça quantos rounds certos a regra acende, treino e cega separados. Correção feita à mão sem conserto nem alerta fica anotada em
+  `pendencias.md` da memória até ter um dos dois.
 - **O lugar na planilha é sempre pelo mapa, data e adversário** (regra do analista, 28/12): "Pode ser que as linhas
   livres sejam de outras scrims, cara. Ele tem que verificar sempre o mapa, data e nome do adversário". Nunca use
   uma linha livre pela posição; bateu só em parte, o programa pergunta e não grava nada antes da resposta.

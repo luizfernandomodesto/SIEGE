@@ -712,7 +712,7 @@ def _decide_calls(monkeypatch, data: dict, single: bool) -> tuple[tuple, tuple, 
     que ela gravaria: ``data["kills"]``) e a refação (``readings.replay(data)``) chamam o
     ``KF.decide``, fora as linhas do feed (que a refação refaz das gravadas); mais o ``ScanStats``
     da análise (com as leituras que ela gravaria)."""
-    from r6rounds import analyze, feedocr, replaycard, tabkd
+    from r6rounds import analyze, feedocr, relogio, replaycard, tabkd
     from r6rounds.video import VideoSource
 
     calls = []
@@ -727,6 +727,7 @@ def _decide_calls(monkeypatch, data: dict, single: bool) -> tuple[tuple, tuple, 
         def __init__(self, path, **kwargs):
             self.seconds, self.frame_w, self.cards = 0.0, 1920, kwargs.get("cards")
             self.tab = types.SimpleNamespace(frames=0)
+            self.clock = relogio.ClockWatcher()
 
         def run(self, todo):
             return []
@@ -754,18 +755,20 @@ def test_analysis_and_replay_pass_the_same_readings_to_decide(monkeypatch):
     cards e os trechos ("dono_card", "presenca"), as linhas de mensagem do feed ("mensagens", que
     não viram kill) e os 10 ícones da barra de cima ("icones", 0.17.41); a leitura com os nicks aprendidos
     ("labeled" e, desde a 0.17.44, "renames": nenhuma sem a "leitura_rotulada"), a segunda metade das linhas longas
-    ("joined", 0.17.53) e os trechos lidos na tela de régua herdada ("lent", 0.17.53); na live de uma tela só, o fogo
-    amigo deles (``their_tk``). Uma chave esquecida num dos caminhos desligaria a parte nova só nele."""
+    ("joined", 0.17.53), os trechos lidos na tela de régua herdada ("lent", 0.17.53) e os do relógio do round ("clock",
+    0.17.63); na live de uma tela só, o fogo amigo deles (``their_tk``). Uma chave esquecida num dos caminhos desligaria a
+    parte nova só nele."""
     data = _jj_12_11()
     data["kills"]["plant_aviso"] = [[612.0, 3, 0.9, 4, 0.5, 0.7]]
     data["kills"]["dono_card"] = _reads(3, "Kason", 3, 612.0, 626)
     data["kills"]["presenca"] = _presence_from_slots(data)
+    data["kills"]["relogio"] = [[3, 540.0, 600.0, 9, 700.0, 160.0]]
     analysis, replayed, _ = _decide_calls(monkeypatch, data, single=False)
     k = data["kills"]
     assert analysis == replayed == ((k["objetivo"], k["desarme"], k["dono"]),
                                     {"prompts": k["plant_aviso"], "cards": k["dono_card"], "presence": k["presenca"],
                                      "messages": [], "profiles": KF.tile_profiles(k["telas"]), "icons": None,
-                                     "labeled": None, "renames": None, "joined": None, "lent": {}})
+                                     "labeled": None, "renames": None, "joined": None, "lent": {}, "clock": k["relogio"]})
     assert analysis[1]["profiles"]          # o perfil de moldes de cada tela (a kill pela linha física)
     # os trechos lidos na tela de régua herdada (0.17.53)
     telas = [{**t, "regua_herdada": [2, 540, 112.75, "linhas", 3, 5, 1], "regua_trechos": [[609.0, 625.0]]} if t["tela"] == 3 else t

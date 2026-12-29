@@ -20,7 +20,7 @@ import time
 
 import numpy as np
 
-from . import nomegrade, nomeunica, oponente, tabnomes
+from . import nomegrade, nomeunica, oponente, releitura, tabnomes
 from .lobbynomes import from_readings
 from .nomegrade import UNKNOWN
 
@@ -39,10 +39,12 @@ def lobby_names(data: dict | None) -> list[str]:
     return list(dict.fromkeys(n for number in sorted(found) if found[number].complete for n in found[number].names))
 
 
-def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict | None = None, tell=None) -> dict:
+def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict | None = None, tell=None, *,
+         reread: bool = False) -> dict:
     """Lê os nomes dos lances que esperam por eles (``oponente.asked``). ``crops``: os do kills_linhas.npz; ``tabs``: os do
     tab_grade.npz; ``tell(de 0 a 1)``: o andamento, e pode levantar uma exceção para parar. Devolve o que vai para
-    ``kills[oponente.KEY]`` (``oponente.fill``) e, com ``tabs``, põe em ``kills[tabnomes.KEY]`` os nicks do TAB.
+    ``kills[oponente.KEY]`` (``oponente.fill``) e, com ``tabs``, põe em ``kills[tabnomes.KEY]`` os nicks do TAB. ``reread``
+    (a análise): põe também em ``kills[releitura.KEY]`` o feed relido linha por linha com os nomes achados, para a conferência.
 
     Na live de uma tela só o OCR já disse quem é cada um: aqui só entra a sigla do time (``nomeunica``)."""
     t0, step = time.time(), 0
@@ -87,6 +89,8 @@ def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict |
         if (e.game, n) in absent:
             n, notes["fora do TAB"] = UNKNOWN, notes.get("fora do TAB", 0) + 1
         plays.append([e.game, e.round_no, e.kind, e.who, [i for _, i in e.lines], out.get(n, n)])
+    if reread:
+        kills[releitura.KEY] = releitura.of_video(maps, got, crops, kills["linhas"], out, {i for p in plays for i in p[4]})
     return {"leitor": READER, "nomes": [out[n] for n in got.names if good[n]], "mal_lidos": [out[n] for n in got.names if not good[n]],
             "lances": plays, "regras": notes, "lobby": sorted(out[n] for n in lobby_has), "motivo": got.why,
             "tempo": round(time.time() - t0, 1)}

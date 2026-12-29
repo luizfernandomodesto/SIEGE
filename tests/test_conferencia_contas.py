@@ -19,6 +19,7 @@ from r6rounds import killfeed as KF
 from r6rounds.bans import MapBans
 from r6rounds.conferencia import CONFERIR, DUVIDA, SABER
 from r6rounds.momentos import DEATH, KILL, PLANT, THEIRS, Moment
+from r6rounds.releitura import Row
 from r6rounds.rounds import MatchMap, RoundEvent, ScoreObs
 from r6rounds.video import VideoSource
 
@@ -102,7 +103,7 @@ def _motivos(regra, maps):
 # --------------------------------------------------------------------------
 
 def test_every_rule_of_group_4_has_a_count():
-    assert len(GRUPO_4) == 22 and set(GRUPO_4) <= set(C.registradas())
+    assert len(GRUPO_4) == 33 and set(GRUPO_4) <= set(C.registradas())
     for regra in GRUPO_4:
         assert C._CONTAS[regra].__module__ == CC.__name__, regra
     assert [regra for regra in GRUPO_4 if C.REGRAS[regra].nivel == DUVIDA] == []
@@ -121,11 +122,33 @@ def test_an_empty_video_and_rounds_without_kills_light_nothing():
 # --------------------------------------------------------------------------
 
 def test_kill_after_the_player_died():
+    """A linha da kill mal lida (nenhum evento nítido em duas telas): conferir."""
     maps = _um(_rk(_morte("GMZ", 400.0, "2:10"), _kill("GMZ", 409.0, "2:01"), _kill("Atom", 430.0, "1:40")))
     (a,) = _acha("kill_depois_de_morto", maps)
-    assert a.motivo == "GMZ morreu às 2:10 e tem uma kill às 2:01 (9 s depois): a morte pode ser falsa ou a kill é de outro."
+    assert a.motivo == ("GMZ morreu às 2:10 e tem uma kill às 2:01 (9 s depois): pode ser um gadget que ficou, mas a linha foi "
+                        "mal lida: a kill pode ser de outro ou a morte ser falsa.")
     assert (a.nivel, a.campos, a.celula, a.jogador, a.mapa, a.round) == (CONFERIR, ("kills",), "Kills", "GMZ", 1, 2)
-    assert (a.t, a.link) == (400.0, URL % 395)                        # (o lance da morte, 5 s antes)
+    assert (a.t, a.link) == (409.0, URL % 404)                        # (o lance da kill, 5 s antes)
+
+
+def test_kill_after_death_well_read_is_only_for_information():
+    """O jogador morto ainda pode matar com um gadget: a kill nítida, em duas telas e com o nome do adversário, desce."""
+    def nivel(opp="Fulano.XYZ", tiles=4, clear=True, mais=(), eventos=()):
+        maps = _um(_rk(_morte("GMZ", 400.0, "2:10"), _kill("GMZ", 409.0, "2:01", opp), *mais,
+                       events=[_feed("kill", "GMZ", 409.0, tiles=tiles, clear=clear), *eventos]))
+        (a,) = _acha("kill_depois_de_morto", maps)
+        return a.nivel
+
+    assert nivel() == SABER
+    assert nivel(tiles=2) == SABER
+    assert nivel(tiles=1) == nivel(clear=False) == nivel(opp="?") == nivel(opp="") == CONFERIR
+    # duas kills depois da morte, uma delas mal lida
+    fraca = _kill("GMZ", 415.0, "1:55")
+    assert nivel(mais=[fraca], eventos=[_feed("kill", "GMZ", 415.0, tiles=1)]) == CONFERIR
+    assert nivel(mais=[fraca], eventos=[_feed("kill", "GMZ", 415.0, tiles=3, clear=True)]) == SABER
+    (a,) = _acha("kill_depois_de_morto", _um(_rk(_morte("GMZ", 400.0, "2:10"), _kill("GMZ", 409.0, "2:01"),
+                                                 events=[_feed("kill", "GMZ", 409.0, clear=True)])))
+    assert a.motivo.endswith("quem morreu ainda pode matar com um gadget que deixou, e a linha foi bem lida.")
 
 
 def test_kill_after_death_border_is_two_seconds():
@@ -225,6 +248,27 @@ def test_line_with_both_names_of_the_same_team():
     assert "em 2 telas os dois nomes" in _motivos("linha_do_mesmo_time", _cores(0.1, -0.2, 0.4))[0]
 
 
+def _relido(maps, *linhas):
+    """O round 2 com o feed relido: (hora, quem matou, quem morreu) e, se diferente de 3, em quantas telas."""
+    maps[0].rounds[1].kills.reread = [Row(t, a, b, *(n or [3]) * 2, (300.0, 300.0)) for t, a, b, *n in linhas]
+    return maps
+
+
+def test_same_team_line_that_the_second_reading_confirms_is_only_for_information():
+    """Os dois leitores dizem a mesma kill: a cor de uma tela só não é mais dúvida (no treino, 11 rounds assim, nenhum errado)."""
+    (a,) = _acha("linha_do_mesmo_time", _relido(_cores(0.1), (4300.0, "Um.XYZ", "GMZ"), (4362.0, "Atom", "Dois.XYZ")))
+    assert (a.nivel, a.leu, a.t) == (SABER, "1 tela", 4360.0)
+    assert a.motivo == ("Kill do Atom em 1:12:40 do vídeo: numa tela os dois nomes da linha têm a cor do mesmo time, mas relendo o feed "
+                        "linha por linha é dele mesmo: Atom > Dois.XYZ (1:12:42).")
+    for linhas in ([],                                                                          # não achou a linha
+                   [(4360.0, "Um.XYZ", "Dois.XYZ")],                                            # é de outro
+                   [(4300.0, "Atom", "Dois.XYZ")],                                              # é outra kill dele, longe
+                   [(4360.0, "Atom", "Dois.XYZ"), (4370.0, "Atom", "Um.XYZ")],                  # a conta dele não fecha
+                   [(4360.0, "Atom", "GMZ")]):                                                  # fogo amigo não é kill
+        (a,) = _acha("linha_do_mesmo_time", _relido(_cores(0.1), *linhas))
+        assert a.nivel == CONFERIR and a.motivo.endswith("(pode ser adversário matando adversário)."), linhas
+
+
 def test_same_team_line_borders_are_a_quarter_and_a_half():
     assert _acha("linha_do_mesmo_time", _cores(0.25)) == []                     # 0,25 não é "abaixo de 0,25"
     assert len(_acha("linha_do_mesmo_time", _cores(0.24))) == 1
@@ -264,6 +308,60 @@ def test_moment_before_the_start_of_the_round():
     assert _acha("relogio_impossivel", _um(_rk(_kill("Atom", 394.0)))) == []       # 5,0 s antes: não acende
     assert _acha("relogio_impossivel", _um(_rk(_kill("Atom", 450.0)))) == []
     assert _acha("relogio_impossivel", _um(_rk(_kill("Atom", None)))) == []
+
+
+def test_clock_that_does_not_follow_the_video():
+    """No mesmo round a hora do vídeo mais o relógio dá sempre a mesma soma: 450 + 1:40 = 460 + 1:30."""
+    lances = (_kill("Atom", 450.0, "1:40"), _morte("Kason", 460.0, "1:30"), _kill("GMZ", 470.0, "1:20"))
+    assert _acha("relogio_contra_o_video", _um(_rk(*lances))) == []
+    (a,) = _acha("relogio_contra_o_video", _um(_rk(*lances, _plant(THEIRS, 410.0, "0:46"))))
+    assert a.motivo == ("Plant deles às 0:46, mas a hora do vídeo dá 94 s de diferença para os outros lances do round: o relógio "
+                        "pode estar errado, ou o lance ser de outro round.")
+    assert (a.nivel, a.campos, a.celula, a.jogador, a.leu, a.t, a.link) == (
+        CONFERIR, (), "Relógio", THEIRS, "0:46", 410.0, URL % 405)
+    # 5 s acendem, menos não
+    assert len(_acha("relogio_contra_o_video", _um(_rk(*lances, _kill("Spiritz", 480.0, "1:15"))))) == 1
+    assert _acha("relogio_contra_o_video", _um(_rk(*lances, _kill("Spiritz", 480.0, "1:14")))) == []
+    assert _acha("relogio_contra_o_video", _um(_rk(*lances, _kill("Spiritz", 480.0, "39:00")))) == []      # é o relogio_impossivel
+    # o 0:00 espera quem ainda planta, e o lance sem a hora do vídeo ou sem o relógio não entra na conta
+    assert _acha("relogio_contra_o_video", _um(_rk(*lances, _kill("Spiritz", 560.0, "0:00")), t=600.0)) == []
+    assert _acha("relogio_contra_o_video", _um(_rk(*lances, _kill("Spiritz", None, "0:20"), _kill("Spiritz", 490.0, "?")))) == []
+    assert _acha("relogio_contra_o_video", _um(_rk(_kill("Atom", 450.0, "1:40")))) == []                  # um só: sem com o que comparar
+
+
+def test_time_since_the_plant_that_does_not_follow_the_video():
+    plant = _plant("Kason", 440.0, "0:40")
+    assert _acha("relogio_contra_o_video", _um(_rk(plant, _kill("Atom", 460.0, "plant +0:20")))) == []
+    (a,) = _acha("relogio_contra_o_video", _um(_rk(plant, _kill("Atom", 464.0, "plant +0:13"), _kill("Atom", 465.0, "plant +0:14"))))
+    assert a.motivo == ("Kill do Atom 0:13 depois do plant, mas a hora do vídeo dá 11 s de diferença para os outros lances do round: "
+                        "o relógio pode estar errado, ou o lance ser de outro round. Há mais 1 lance do Atom assim neste round.")
+    # sem a hora do plant, vale a dos outros lances de depois dele
+    (a,) = _acha("relogio_contra_o_video", _um(_rk(_plant("Kason", None, "?"), _kill("Atom", 460.0, "plant +0:20"),
+                                                   _kill("Atom", 461.0, "plant +0:21"), _kill("GMZ", 470.0, "plant +0:10"))))
+    assert a.jogador == "GMZ" and "20 s de diferença" in a.motivo
+
+
+def _dois(comeco, *lances, **more):
+    """O round 1 com os lances dados, sem o banner achado, e o round 2 começando 1 s antes da tela "ROUND 2"."""
+    um = RoundEvent(500.0, 500.0, 1, "L", "placar", 0.5, kills=_rk(*lances, **more), placeholder=True)
+    return [_match([um, _round(2, 500.0, kills=_rk())], screens=[(2, comeco + 1.0)])]
+
+
+def test_link_that_opens_in_the_round_before():
+    lances = (_kill("Atom", 280.0, "1:20"), _morte("GMZ", 299.0, "1:01"))
+    maps = _dois(301.0, *lances)
+    assert C.Video(maps, _source()).inicio_s(maps[0], 2) == 301.0
+    (a,) = _acha("link_no_round_de_antes", maps)
+    assert a.motivo == ("O link do round 2 abre em 5:01 do vídeo, 2 s depois do último lance do round 1 (Morte do GMZ, 1:01): "
+                        "ele pode abrir no round errado.")
+    assert (a.round, a.nivel, a.campos, a.celula, a.leu, a.t, a.link) == (
+        2, CONFERIR, (), "Link do round", "5:01", 301.0, URL % 301)
+    (a,) = _acha("link_no_round_de_antes", _dois(290.0, *lances))
+    assert "abre em 4:50 do vídeo, 9 s antes do último lance" in a.motivo
+    assert len(_acha("link_no_round_de_antes", _dois(302.5, *lances))) == 1
+    assert _acha("link_no_round_de_antes", _dois(303.0, *lances)) == []                   # 4 s depois: o jogo já passou de round
+    assert _acha("link_no_round_de_antes", _dois(301.0)) == []                            # nada lido no round de antes
+    assert _acha("link_no_round_de_antes", _dois(301.0, *lances, redone=900.0)) == []     # os lances são os do refeito, de depois
 
 
 def _mapa_de_siglas(siglas, number=1):
@@ -372,6 +470,14 @@ def test_death_read_on_one_tile_only_counts_in_the_grid():
                                                                                _feed("kill", "GMZ", 430.0, tiles=4)])
     assert _motivos("morte_so_pelos_icones", _um(uma)) == [
         "Morte do Atom às 1:22 sem adversário lido (lida numa tela só): pode não ser kill."]
+    # a linha que o feed relido mostra é só para saber; a de outro, a de longe e a queda vista numa tela só não respondem
+    (a,) = _acha("morte_so_pelos_icones", _relido(_um(uma), (421.0, "Um.XYZ", "Atom", 1), (430.0, "GMZ", "Um.XYZ")))
+    assert (a.nivel, a.leu) == (SABER, "lida numa tela só")
+    assert a.motivo == ("Morte do Atom às 1:22 sem adversário lido (lida numa tela só): relendo o feed linha por linha, ela está lá: "
+                        "Um.XYZ > Atom (7:01).")
+    for linha in ((421.0, "Um.XYZ", "Kason"), (440.0, "Um.XYZ", "Atom"), (421.0, "", "Atom", 1)):
+        (a,) = _acha("morte_so_pelos_icones", _relido(_um(uma), linha))
+        assert a.nivel == CONFERIR and a.motivo.endswith("pode não ser kill."), linha
     # na live de uma tela só toda linha é de uma tela: não diz nada
     so = _rk(_morte("Atom", 420.0, "1:22", "?"), _kill("GMZ", 430.0), events=[_feed("morte", "Atom", 420.0, tiles=1),
                                                                               _feed("kill", "GMZ", 430.0, tiles=1)])
@@ -379,13 +485,15 @@ def test_death_read_on_one_tile_only_counts_in_the_grid():
 
 
 FRACAS = {"completada": dict(filled=True), "emendada": dict(filled=True, spliced=("linha longa",)), "uma_tela": dict(solo=True),
-          "pela_linha": dict(by_line=True), "renascida": dict(copies=1)}
+          "pela_linha": dict(by_line=True), "renascida": dict(copies=1), "fileira_vaga": dict(solo=True, vacant=True)}
 FRASES = {
     "completada": "Kill do GMZ em 1:31 do vídeo que só entrou para fechar a conta do round ganho por eliminação.",
     "emendada": "Kill do GMZ em 1:31 do vídeo lida na segunda metade de uma linha longa do feed (a hora é estimada).",
     "uma_tela": "Kill do GMZ em 1:31 do vídeo lida numa tela só.",
     "pela_linha": "Kill do GMZ em 1:31 do vídeo lida numa tela só, que valeu pela mesma linha em outra tela.",
     "renascida": "Kill do GMZ em 1:31 do vídeo com mais 1 linha igual nas telas que não foi contada (a mesma linha renascida no feed).",
+    "fileira_vaga": ("Kill do GMZ em 1:31 do vídeo que é uma de duas quase juntas: uma tela só leu as duas, e nas outras a linha "
+                     "dessa hora não deu para ler."),
 }
 
 
@@ -396,7 +504,8 @@ def test_weak_kill_of_each_mark(marca):
     found = C.conferir(maps, _source(), regras=[f"kill_fraca_{m}" for m in FRACAS], estrito=True)
     assert [(a.regra, a.motivo) for a in found] == [(f"kill_fraca_{marca}", FRASES[marca])]      # uma regra só por kill
     (a,) = found
-    assert (a.nivel, a.campos, a.celula, a.jogador, a.t, a.link) == (SABER, ("kills",), "Kills", "GMZ", 91.0, URL % 86)
+    nivel = CONFERIR if marca == "fileira_vaga" else SABER
+    assert (a.nivel, a.campos, a.celula, a.jogador, a.t, a.link) == (nivel, ("kills",), "Kills", "GMZ", 91.0, URL % 86)
     assert _acha(f"kill_fraca_{marca}", maps) == found
 
 
@@ -423,6 +532,31 @@ def test_weak_kill_given_by_several_tiles_together_does_not_say_one_tile_only():
     assert (juntas.jogador, juntas.leu) == ("GMZ", "4 telas") and "tela só" not in juntas.motivo
     assert juntas.motivo == "Kill do GMZ em 1:31 do vídeo que nenhuma tela leu sozinha: valeu pelas 4 telas juntas."
     assert (uma.leu, uma.motivo) == ("1 tela", "Kill do Atom em 1:35 do vídeo lida numa tela só.")
+
+
+def test_weak_kill_that_the_second_reading_confirms_is_only_for_information():
+    vaga = _um(_rk(_kill("GMZ", 91.0), _kill("Atom", 95.0), events=[_feed("kill", "GMZ", 91.0, solo=True, vacant=True),
+                                                                    _feed("kill", "Atom", 95.0, clear=True)]), t=200.0)
+    assert [a.nivel for a in _acha("kill_fraca_fileira_vaga", vaga)] == [CONFERIR]
+    assert [a.nivel for a in _acha("kill_fraca_fileira_vaga", _relido(vaga, (91.0, "GMZ", "Um.XYZ")))] == [SABER]
+    assert [a.nivel for a in _acha("kill_fraca_fileira_vaga", _relido(vaga, (91.0, "Atom", "Um.XYZ")))] == [CONFERIR]
+
+
+def test_missing_kill_that_the_second_reading_explains():
+    """O "?" continua (a resposta é do analista); a frase já diz quem matou o que falta."""
+    def motivo(*linhas):
+        maps = _um(_rk(_kill("Atom", 410.0), _kill("GMZ", 420.0), _kill("GMZ", 430.0), _kill("Kason", 440.0)), cause="kills")
+        (a,) = _acha("kills_faltam", _relido(maps, *linhas) if linhas else maps)
+        assert a.nivel == DUVIDA
+        return a.motivo.split("sem kill nossa lida.")[1]
+
+    quatro = [(410.0, "Atom", "Um.XYZ"), (420.0, "GMZ", "Dois.XYZ"), (430.0, "GMZ", "Tres.XYZ"), (440.0, "Kason", "Quatro.XYZ")]
+    assert motivo() == motivo(*quatro) == ""
+    assert motivo(*quatro, (450.0, "Um.XYZ", "Cinco.XYZ")) == (
+        " Relendo o feed linha por linha, quem falta morreu sem kill nossa: Um.XYZ > Cinco.XYZ (7:30).")
+    assert motivo(*quatro, (450.0, "", "Cinco.XYZ")).endswith("Cinco.XYZ, sem ninguém no lugar de quem matou (7:30).")
+    assert motivo(*quatro[:3], (450.0, "Um.XYZ", "Cinco.XYZ")) == ""                    # as duas leituras não dão as mesmas kills
+    assert motivo(*quatro, (450.0, "Um.XYZ", "Cinco.XYZ"), (451.0, "Um.XYZ", "Seis.XYZ")) == ""        # sobra: não explica
 
 
 def test_weak_kills_of_the_same_player_are_one_alert():
@@ -478,13 +612,30 @@ def test_opening_out_of_order():
     assert C.marcas([a]) == {}
 
 
-def test_opening_out_of_order_in_the_same_second_is_only_to_know():
+def test_opening_out_of_order_in_the_same_second_says_so():
+    """Era só para saber; na medição de 29/12, 3 dos 4 rounds assim tinham o 1º duelo ou a ordem dos lances acertados à mão."""
     (a,) = _acha("duelo_fora_da_ordem", _fora(409.5))
-    assert a.nivel == SABER
+    assert a.nivel == CONFERIR
     assert a.motivo == ("1º duelo: OPK do Atom, mas o 1º lance da lista é a morte do Kason às 2:31, "
                         "no mesmo segundo que o lance seguinte.")
-    assert [a.nivel for a in _acha("duelo_fora_da_ordem", _fora(409.1))] == [SABER]         # 0,9 s
-    assert [a.nivel for a in _acha("duelo_fora_da_ordem", _fora(409.0))] == [CONFERIR]      # 1,0 s: já não é o mesmo segundo
+    assert ["mesmo segundo" in m for m in _motivos("duelo_fora_da_ordem", _fora(409.1))] == [True]      # 0,9 s
+    assert ["mesmo segundo" in m for m in _motivos("duelo_fora_da_ordem", _fora(409.0))] == [False]     # 1,0 s: já não é
+
+
+def test_opening_in_the_same_second_follows_the_order_of_the_list():
+    """CAG 12/10 Clubhouse round 2: a morte e a kill, as duas em 1:17. A lista já começa pela morte, que é o 1º duelo, com a hora do
+    vídeo meio segundo depois da outra: não há o que conferir, e a frase dizia que o 1º lance da lista era a kill."""
+    igual = _rk(_morte("Hotancold", 410.5, "1:17"), _kill("Spiritz", 410.0, "1:17"), events=[_feed("morte", "Hotancold", 410.5)])
+    assert igual.opening == ("Hotancold", "OPD") and _acha("duelo_fora_da_ordem", _um(igual)) == []
+    # com um segundo entre as duas, a hora do vídeo manda
+    longe = _rk(_morte("Hotancold", 411.0, "1:17"), _kill("Spiritz", 410.0, "1:17"), events=[_feed("morte", "Hotancold", 411.0)])
+    assert _motivos("duelo_fora_da_ordem", _um(longe)) == [
+        "1º duelo: OPD do Hotancold, mas o 1º lance da lista é a kill do Spiritz às 1:17."]
+    # o nomeado é o 1º da lista, e não o da hora do vídeo
+    tres = _rk(_kill("GMZ", 410.5, "1:17"), _kill("Spiritz", 410.0, "1:17"), _morte("Atom", 410.8, "1:16"),
+               events=[_feed("morte", "Atom", 410.8)])
+    assert _motivos("duelo_fora_da_ordem", _um(tres)) == [
+        "1º duelo: OPD do Atom, mas o 1º lance da lista é a kill do GMZ às 1:17, no mesmo segundo que o lance seguinte."]
 
 
 def test_opening_out_of_order_does_not_light_up():
@@ -498,6 +649,52 @@ def test_opening_out_of_order_does_not_light_up():
     assert gomez.opening == ("Gomez", "OPK") and _acha("duelo_fora_da_ordem", _um(gomez)) == []
 
 
+def test_the_same_wrong_opening_is_one_alert():
+    """A releitura e a ordem dos lances dizendo o mesmo 1º duelo eram dois alertas do mesmo erro: fica o da releitura, que traz a
+    linha do feed. Dizendo duelos diferentes, ou com o feed do lado do programa, ficam os dois avisos que houver."""
+    regras = ["duelo_fora_da_ordem", "releitura_duelo"]
+
+    def acesas(*linhas):
+        maps = _fora(405.0)                                                 # o programa dá OPK do Atom, e o 1º lance é a morte do Kason
+        return [a.regra for a in C.conferir(_relido(maps, *linhas) if linhas else maps, _source(), regras=regras, estrito=True)]
+
+    assert acesas() == ["duelo_fora_da_ordem"]
+    assert acesas((405.0, "Um.XYZ", "Kason"), (410.0, "Atom", "Um.XYZ")) == ["releitura_duelo"]
+    assert sorted(acesas((404.0, "Um.XYZ", "Spiritz"))) == sorted(regras)                   # um terceiro duelo: ficam os dois
+    assert acesas((410.0, "Atom", "Um.XYZ")) == ["duelo_fora_da_ordem"]
+
+
+def _abre(e, clock="1:40", outro="1:30"):
+    """O round em que o evento ``e`` do feed é o 1º duelo, com uma morte 10 s depois; a grade tem um lance lido em 3 telas."""
+    lance = _kill if e.kind == "kill" else _morte
+    return _um(_rk(lance(e.who, e.t, clock), _morte("Kason", 460.0, outro), events=[e, _feed("morte", "Kason", 460.0)]))
+
+
+def test_opening_given_by_a_weak_kill():
+    (a,) = _acha("duelo_de_prova_fraca", _abre(_feed("kill", "GMZ", 450.0, solo=True, tiles=1)))
+    assert a.motivo == "O 1º duelo é a kill do GMZ em 7:30 do vídeo, lida numa tela só. Se ela não valer, o 1º duelo é outro."
+    assert (a.nivel, a.campos, a.celula, a.jogador, a.leu, a.t, a.link) == (
+        CONFERIR, (), "1º duelo", "GMZ", "OPK Gomez", 450.0, URL % 445)
+    # a kill que o feed relido confirma é só para saber
+    relido = _relido(_abre(_feed("kill", "GMZ", 450.0, solo=True, tiles=1)), (450.0, "GMZ", "Um.XYZ"))
+    assert [a.nivel for a in _acha("duelo_de_prova_fraca", relido)] == [SABER]
+    # o lance sem a hora do relógio, num vídeo que tem relógio
+    assert _motivos("duelo_de_prova_fraca", _abre(_feed("morte", "Atom", 450.0), clock="?")) == [
+        "O 1º duelo é a morte do Atom em 7:30 do vídeo, sem a hora do relógio lida. Se ela não valer, o 1º duelo é outro."]
+
+
+def test_opening_given_by_a_good_line_does_not_light_up():
+    assert _acha("duelo_de_prova_fraca", _abre(_feed("kill", "Atom", 450.0))) == []
+    assert _acha("duelo_de_prova_fraca", _abre(_feed("kill", "Atom", 450.0), clock="?", outro="?")) == []     # leitura sem relógio
+    assert _acha("duelo_de_prova_fraca", _abre(_feed("kill", "Atom", 450.0, copies=1))) == []        # a dúvida é quantas kills são
+    # o 1º lance não é o 1º duelo: é o duelo_fora_da_ordem
+    assert _acha("duelo_de_prova_fraca", _um(_rk(_kill("GMZ", 440.0), _kill("Atom", 450.0, "1:40"),
+                                                 events=[_feed("kill", "Atom", 450.0)]))) == []
+    dado = _abre(_feed("kill", "GMZ", 450.0, solo=True, tiles=1))
+    dado[0].rounds[1].kills.fixed_opening = ("Gomez", "OPK")
+    assert _acha("duelo_de_prova_fraca", dado) == []                                                # dado pelo analista
+
+
 def _saiu(t_saida, t_kill=422.0):
     return _um(_rk(_morte("Hotancold", t_saida, "2:02", ""), _kill("Atom", t_kill, "1:42"),
                    events=[_saida("Hotancold", t_saida), _feed("kill", "Atom", t_kill)]))
@@ -505,7 +702,7 @@ def _saiu(t_saida, t_kill=422.0):
 
 def test_someone_left_before_the_opening():
     (a,) = _acha("duelo_saiu_antes", _saiu(402.0))
-    assert a.motivo == "Hotancold saiu da partida às 2:02, antes da 1ª kill (Atom 1:42). O 1º duelo saiu OPK Atom."
+    assert a.motivo == "Hotancold saiu da partida às 2:02, antes da 1ª kill (Atom 1:42). O 1º duelo saiu OPK do Atom."
     assert (a.nivel, a.campos, a.celula, a.jogador, a.t, a.link) == (CONFERIR, (), "1º duelo", "Hotancold", 402.0, URL % 397)
     # a saída não é duelo: o 1º duelo continua certo pela lista
     assert _acha("duelo_fora_da_ordem", _saiu(402.0)) == []
@@ -557,6 +754,39 @@ def test_objective_against_the_icon_does_not_light_up():
     assert _acha("objetivo_contra_o_icone", _um(refeito, cause="kills", side="ATK")) == []
 
 
+def test_objective_empty_with_a_plant_among_the_moments():
+    """O ícone do placar fraco não decide o Objetivo, e ele saía vazio com o plant na lista de lances."""
+    nosso = _rk(_kill("Kason", 440.0, "0:58"), _plant("?", 445.0, "0:53"), objective=())
+    (a,) = _acha("objetivo_contra_os_lances", _um(nosso, cause="objetivo", side="ATK", cause_weak=True))
+    assert a.motivo == "O programa viu um plant nosso às 0:53, mas o Objetivo saiu sem ninguém."
+    assert (a.nivel, a.campos, a.celula, a.leu, a.t, a.link) == (CONFERIR, ("obj",), "Objetivo", "nada nosso", 445.0, URL % 435)
+    deles = _rk(_plant(THEIRS, 445.0, "0:11"), objective=())
+    assert _motivos("objetivo_contra_os_lances", _um(deles, side="DEF")) == [
+        "O plant deles foi visto às 0:11 e nós ganhamos o round, o que só dá com a desativação, mas o Objetivo saiu sem ninguém."]
+    # com um só dos nossos vivo, a frase diz quem (só avisa: o Objetivo fica como está)
+    um = _rk(_plant(THEIRS, 445.0, "0:11"), objective=())
+    um.died = {"Atom", "Hotancold", "Spiritz", "Kason"}
+    assert _motivos("objetivo_contra_os_lances", _um(um, side="DEF"))[0].endswith(
+        "mas o Objetivo saiu sem ninguém. Dos nossos, só o GMZ estava vivo.")
+    assert um.objective == ()
+    assert _motivos("objetivo_contra_os_lances", _um(deles)) == [
+        "Um plant foi visto às 0:11 e nós ganhamos o round, mas o Objetivo saiu sem ninguém: ou o plant é nosso, ou nós desativamos."]
+    assert _motivos("objetivo_contra_os_lances", _um(_rk(_plant("?", None, "?"), objective=()))) == [
+        "O programa viu um plant nosso, mas o Objetivo saiu sem ninguém."]
+
+
+def test_objective_against_the_moments_does_not_light_up():
+    deles = lambda **more: _rk(_plant(THEIRS, 445.0, "0:11"), **more)
+    assert _acha("objetivo_contra_os_lances", _um(deles(objective=()), result="L", side="DEF")) == []     # eles ganharam com o plant
+    assert _acha("objetivo_contra_os_lances", _um(deles(objective=(None, "defuse")), side="DEF")) == []    # é o objetivo_sem_autor
+    assert _acha("objetivo_contra_os_lances", _um(deles(objective=("Atom", "defuse")), side="DEF")) == []
+    assert _acha("objetivo_contra_os_lances", _um(deles(objective=None), side="DEF")) == []                # Objetivo não lido
+    assert _acha("objetivo_contra_os_lances", _um(_rk(_kill("Atom", 440.0, "1:00"), objective=()))) == []  # sem plant nenhum
+    # com o ícone firme, o alerta é o do objetivo_contra_o_icone
+    firme = _um(deles(objective=()), cause="objetivo", side="DEF")
+    assert _acha("objetivo_contra_os_lances", firme) == [] and len(_acha("objetivo_contra_o_icone", firme)) == 1
+
+
 def test_plant_too_early():
     (a,) = _acha("plant_cedo", _um(_rk(_plant("Atom", 408.0, "2:52"), objective=("Atom", "plant"))))
     assert a.motivo == "Plant do Atom aos 2:52 de relógio (8 s de round): pode ser falso."
@@ -596,9 +826,11 @@ def test_author_dead_before_the_defuse():
 
 
 def test_plant_without_the_time():
-    (a,) = _acha("plant_sem_hora", _um(_rk(_plant("Atom", None, "?"), objective=("Atom", "plant"))))
+    (a,) = _acha("plant_sem_hora", _um(_rk(_kill("GMZ", 450.0, "1:10"), _plant("Atom", None, "?"), objective=("Atom", "plant"))))
     assert a.motivo == "Plant do Atom sem a hora lida."
-    assert (a.nivel, a.campos, a.celula, a.t, a.link) == (SABER, (), "Objetivo", 399.0, URL % 399)      # o começo do round
+    assert (a.nivel, a.campos, a.celula, a.t, a.link) == (CONFERIR, (), "Objetivo", 399.0, URL % 399)   # o começo do round
+    # a leitura sem relógio nenhum (de antes da 0.17.53): só para saber
+    assert [a.nivel for a in _acha("plant_sem_hora", _um(_rk(_kill("GMZ", 450.0), _plant("Atom", None, "?"))))] == [SABER]
     assert _motivos("plant_sem_hora", _um(_rk(_plant(THEIRS, 470.0, "?")))) == ["Plant deles sem a hora lida."]
     assert _motivos("plant_sem_hora", _um(_rk(_plant("?", 470.0, "?")))) == ["Plant nosso (sem autor) sem a hora lida."]
     assert _acha("plant_sem_hora", _um(_rk(_plant("Atom", 470.0, "0:38")))) == []
@@ -709,6 +941,24 @@ def test_the_lock_never_changes_erases_or_suggests_a_bomb():
 # O vídeo inteiro: os níveis, os textos e a pureza
 # --------------------------------------------------------------------------
 
+def test_ban_read_in_two_ways():
+    """A tela de revelação dá um operador e os ícones da barra, outro: na sala recriada com outro ban, o certo é o dos ícones."""
+    nota = "Nosso ATK 3: DOK pela tela de revelação (os ícones davam BRA)"
+    maps = [_match([_round(1, 300.0)], bans=MapBans(list(BANS), True, notes=[nota, "Deles DEF 1: KAI em só 4 de 12 leituras"]))]
+    (a,) = _acha("ban_revelacao_discorda", maps)
+    assert a.motivo == ("Ban lido de dois jeitos (Nosso ATK 3: DOK na tela de revelação e BRA nos ícones): vale o da revelação, a não "
+                        "ser que a sala tenha sido recriada com outros bans.")
+    assert (a.mapa, a.round, a.nivel, a.campos, a.celula, a.leu) == (1, 0, CONFERIR, (), "Bans", "DOK")
+    for notas in ([], ["Nosso ATK 3: DOK pela tela de revelação"], ["Nosso DEF: a sala foi recriada com os mesmos bans em outra "
+                                                                    "ordem (MIR AZA WAM); vale a da sala inicial"]):
+        maps[0].bans.notes = notas
+        assert _acha("ban_revelacao_discorda", maps) == [], notas
+    maps[0].bans = None
+    assert _acha("ban_revelacao_discorda", maps) == []
+
+
+# --------------------------------------------------------------------------
+
 def _video():
     """Um vídeo de dois mapas em que todas as regras do grupo 4 acendem pelo menos uma vez."""
     t = 4360.0
@@ -721,20 +971,30 @@ def _video():
              icon_deaths=[("Atom", 720.0)], objective=("Kason", "plant"),
              events=[_feed("kill", "GMZ", 725.0, filled=True), _feed("kill", "GMZ", 726.0, filled=True, spliced=("x",)),
                      _feed("kill", "Kason", 727.0, solo=True), _feed("kill", "Spiritz", 728.0, by_line=True),
-                     _feed("kill", "Hotancold", 729.0, copies=1)])
+                     _feed("kill", "Hotancold", 729.0, copies=1), _feed("kill", "Atom", 730.0, solo=True, vacant=True)])
     r3 = _rk(_morte("Hotancold", 1002.0, "2:02", ""), _morte("Kason", 1005.0, "2:31"), _kill("Atom", 1010.0, "2:26"),
              _plant("Atom", 1040.0, "?"),
              events=[_saida("Hotancold", 1002.0), KF.FeedEvent(1010.0, "kill", "Atom", 1, 2, {0: (1010.0, 0), 1: (1010.0, 0)},
                                                                 lines=(_linha(0, 1010.0, 0.1), _linha(1, 1010.0, None)))],
              objective=("Atom", "plant"))
+    r1.reread_why = "o trecho dele não foi relido"
+    r3.reread = [Row(1004.0, "Lontra.XYZ", "Kason", 3, 3, (300.0, 300.0)), Row(1006.0, "GMZ", "Lontra.XYZ", 3, 3, (300.0, 300.0)),
+                 Row(1010.0, "Atom", "Um.XYZ", 3, 3, (300.0, 300.0)), Row(1011.0, "Atom", "Tres.XYZ", 3, 3, (300.0, 300.0)),
+                 Row(1012.0, "Dois.XYZ", "Spiritz", 3, 3, (300.0, 300.0))]
     r4 = _rk(_kill("Atom", 1300.0, "1:00"), _morte("Kason", 1250.0, "1:50"), _plant("Kason", 1290.0, "1:10"),
-             objective=("Kason", "plant"))
+             _kill("Atom", 1329.0, "0:31"), objective=("Kason", "plant"))
+    r5 = _rk(_kill("GMZ", 1400.0, "2:00"), _plant("?", 1450.0, "1:10"), events=[_feed("kill", "GMZ", 1400.0, solo=True, tiles=1)],
+             objective=())                                                   # (o link dele abre 2 s depois da última kill do r4)
     villa = _match([_round(1, 500.0, kills=r1, side="DEF", bomb=SALA, picks={"GMZ": "MIR", "Atom": "?"}),
                     _round(2, 760.0, kills=r2, side="DEF", bomb=SALA, cause="kills", notes=["observação do round"]),
                     _round(3, 1060.0, "L", kills=r3, side="DEF", bomb=OUTRA_SALA),
-                    _round(4, 1330.0, kills=r4, side="DEF", bomb="?")],
-                   screens=[(2, 600.0), (3, 900.0), (4, 1200.0)], bans=MapBans(list(BANS), True))
-    bank = _match([_round(1, t + 140.0, kills=_rk(_kill("Atom", t, "1:20"), _kill("GMZ", t + 5.0, "1:15", "Um.XYZ"))),
+                    _round(4, 1330.0, kills=r4, side="DEF", bomb="?"), _round(5, 1500.0, kills=r5, side="ATK", bomb="?")],
+                   screens=[(2, 600.0), (3, 900.0), (4, 1200.0), (5, 1332.0)],
+                   bans=MapBans(list(BANS), True, notes=["Nosso ATK 3: DOK pela tela de revelação (os ícones davam BRA)"]))
+    relido = _rk(_kill("Atom", t, "1:20"), _kill("GMZ", t + 5.0, "1:15", "Um.XYZ"))
+    relido.reread = [Row(t - 9.0, "Tres.XYZ", "Quatro.XYZ", 3, 3, (300.0, 300.0)), Row(t, "Atom", "Dois.XYZ", 3, 3, (300.0, 300.0)),
+                 Row(t + 5.0, "GMZ", "Um.XYZ", 3, 3, (300.0, 300.0))]
+    bank = _match([_round(1, t + 140.0, kills=relido),
                    RoundEvent(0.0, 0.0, 2, "?", "placar", 0.5, placeholder=True)], number=2, name="Bank")
     return [villa, bank]
 
@@ -744,7 +1004,7 @@ def test_every_rule_lights_up_in_the_whole_video_with_the_level_of_the_table():
     assert {a.regra for a in found} == set(GRUPO_4)
     for a in found:
         tabela = C.REGRAS[a.regra]
-        assert a.nivel == tabela.nivel or (a.regra, a.nivel) == ("duelo_fora_da_ordem", SABER), a
+        assert a.nivel == tabela.nivel, a
         assert a.nivel != DUVIDA and a.celula == C.CELULAS[a.regra], a
         assert a.campos == tuple(C.pick(a.jogador) if c == C.PICK else c for c in tabela.campos), a
         assert a.mapa in (1, 2) and a.mapa_nome in ("Villa", "Bank"), a

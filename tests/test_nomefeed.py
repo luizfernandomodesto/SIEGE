@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from r6rounds import analyze, feedgrafia, nomefeed, nomegrade, nomeunica, readings, tabnomes
+from r6rounds import analyze, feedgrafia, nomefeed, nomegrade, nomeunica, readings, releitura, tabnomes
 from r6rounds import killfeed as KF
 from r6rounds import momentos as M
 from r6rounds import oponente as OP
@@ -226,6 +226,73 @@ def test_an_error_in_the_names_never_stops_the_analysis(monkeypatch):
     assert analyze.read_enemies(maps, kills, crops, None, stats, log=said.append) is None
     assert {m.opponent for m in moments(maps)} == {"?"} and any("ZeroDivisionError" in s for s in said)
     assert kills[OP.KEY]["lances"] == [] and "ZeroDivisionError" in kills[OP.KEY]["motivo"]
+
+
+# ------------------------------------------------------------------ o feed relido linha por linha (``releitura``, 0.17.63)
+
+def test_the_feed_is_read_again_line_by_line(read):
+    """As linhas de verdade, relidas só com os recortes e os dez nomes: em toda linha lida com certeza, os dois são os certos."""
+    _, kills, crops, truth = live()
+    births = [line["t"] for line in kills["linhas"]]
+    feed = read.feed
+    found = releitura.read([feed.reader], feed.names, feed.ours, {**crops, "t": np.array(births) + .5}, births)
+    names = [*feed.ours, *feed.names, releitura.YOU]
+    who_is = releitura.owners(found, names, feed.ours)
+    seen = {x[0]: x for x in found}
+    sure, wrong = 0, []
+    for (*_, kind, who, lines, _), name in zip(read.got["lances"], truth):
+        for i in lines:
+            if name not in THEIRS or i not in seen:                        # (None: sem o outro vídeo; "TK": fogo amigo nosso)
+                continue
+            killer, victim = (releitura._side(seen[i], at, names) for at in (4, 8))
+            if releitura._firm(killer) and releitura._firm(victim):
+                pair = tuple(who_is.get(seen[i][3], who) if n == releitura.YOU else n for n in (killer[0], victim[0]))
+                sure += 1
+                wrong += [(i, pair, who, kind, name)] if pair != ((who, name) if kind == "kill" else (name, who)) else []
+    assert wrong == [] and sure >= 80
+
+
+@pytest.mark.parametrize("before, after, taken", [(.59, .89, True), (.84, .92, True), (.81, .81, False), (.80, .89, False), (.59, .80, False)])
+def test_one_of_our_nicks_written_another_way(monkeypatch, before, after, taken):
+    """Outra sigla: na imagem borrada nem o nick certo chega a 0,9, e ele vale se casa muito mais que o de sempre."""
+    likes = {nomegrade.OURS["Kason"]: before, "Kason.XYZ": after}
+    monkeypatch.setattr(nomegrade, "_own_shots", lambda *_: {"Kason": ["recorte"]})
+    monkeypatch.setattr(nomegrade, "likeness", lambda _reader, _shots, name: likes[name])
+    reader = SimpleNamespace(decode=lambda shots: ([(0., "Kason.XYZ")], shots))
+    got = nomegrade._own_nicks(reader, None, [], nomegrade.OURS)
+    assert got == {**nomegrade.OURS, "Kason": "Kason.XYZ" if taken else nomegrade.OURS["Kason"]}
+
+
+def test_our_nicks_match_what_their_deaths_show(read):
+    likes = nomegrade.own_likes(read.feed.reader, _feed(), read.feed.events, read.feed.ours)
+    assert likes and min(likes.values()) > .9
+    assert max(nomegrade.own_likes(read.feed.reader, _feed(), read.feed.events, {w: "Fulano.XYZ" for w in read.feed.ours}).values()) < releitura.FIRM
+
+
+def _feed():
+    _, kills, crops, _ = live()
+    return nomegrade.Feed(*(np.asarray(crops[k]) for k in nomefeed.CROPS), np.array([d["t"] for d in kills["linhas"]], float))
+
+
+def test_the_analysis_saves_the_second_reading(read, monkeypatch):
+    maps, kills, crops, _ = live()
+    monkeypatch.setattr(nomegrade, "read", lambda *a, **kw: nomegrade.Reading(**vars(read.feed)))
+    said, stats = [], SimpleNamespace(readings={}, t_kills=0.0)
+    analyze.read_enemies(maps, kills, {**crops, "t": np.array([line["t"] for line in kills["linhas"]]) + .5}, None, stats, log=said.append)
+    saved = kills[releitura.KEY]
+    assert saved["motivo"] == "" and saved["nossos"] and set(saved["deles"]) == THEIRS and saved["linhas"]
+    assert any("relido linha por linha" in s for s in said) and json.loads(json.dumps(saved)) == saved
+    assert any(ev.kills.reread for ev in maps[0].rounds)
+    # um erro na releitura não tira os nomes
+    monkeypatch.setattr(releitura, "read", lambda *a, **kw: 1 / 0)
+    maps, kills, crops, _ = live()
+    analyze.read_enemies(maps, kills, crops, None, stats, log=said.append)
+    assert set(kills[OP.KEY]["nomes"]) == THEIRS and "ZeroDivisionError" in kills[releitura.KEY]["motivo"]
+    assert all(ev.kills.reread is None for ev in maps[0].rounds) and "ZeroDivisionError" in said[-1]
+    # o botão que só busca os nomes de uma pasta antiga não relê nada
+    maps, kills, crops, _ = live()
+    nomefeed.read(maps, kills, crops)
+    assert releitura.KEY not in kills
 
 
 # ------------------------------------------------------------------ a escrita dos nomes

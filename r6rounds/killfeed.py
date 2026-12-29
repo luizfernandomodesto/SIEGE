@@ -38,11 +38,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .banner import LOSS, WIN, channel_min, normalize, reason_side
-from .cause import KILLS, NOTHING_OURS, OBJECTIVE, OUR_DEFUSE, OUR_PLANT, TIME, for_decision, our_objective, wiped_out
+from .banner import LOSS, WIN, channel_min, lost_by_elimination, normalize, reason_side
+from .cause import DEF, KILLS, NOTHING_OURS, OBJECTIVE, OUR_DEFUSE, OUR_PLANT, TIME, for_decision, our_objective, wiped_out
 from .icones import IconWatcher
 from .objective import ObjectiveTracker
-from .relogio import ClockWatcher
+from .relogio import ACTION_S, END, PREP_MAX_S, TILE, TOP, ClockWatcher, LAG_MAX_S as CLOCK_LAG_S
 from .rounds import ended_rounds
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -2517,6 +2517,23 @@ def _net_alone(lines_: list[Line], labs: dict[int, tuple], owners: dict[int, str
                         and not is_refound(m) and max(o.birth, ln.birth) < min(_last_seen(o), _last_seen(ln))
                         and (getattr(o, "net_p", None) is None or o.net_p[off + w] >= NET_CONFIRM)):
                     same.append(o)
+        # (0.17.63) e a linha nascida na fileira de baixo é a que as outras telas só acharam depois, já subida: a de outra
+        # tela, com o mesmo rótulo, nasce em cima a até GROUP_GAP_S, na mesma fileira em que esta está naquele quadro (SSG
+        # 10/7 Kafe round 5: "[um deles] -> Atom.100T" entra na tela 1 em 8663,5, e as telas 0, 3 e 4 só a acham em 8664,5, na
+        # fileira 1, onde ela também está na tela 1). Sem isso as duas pontas se anulavam: a primeira sem quem a confirme, e
+        # as outras como a velha achada de novo, que é ela. Não vale se outra tela viu a mesma linha nascer na fileira de
+        # baixo mais tarde: a hora é a dela, e o começo desta é o da linha que entrou antes (5F 9/13 Kafe round 5: a tela 5
+        # dá a kill do GMZ em 7240,5, no lugar da morte do Spiritz, e as outras em 7241,5)
+        if not same and ln.obs[0].pos == 0 and not any(
+                lines_[m].tile != ln.tile and lines_[m].obs and lines_[m].obs[0].pos == 0 and keys[m] == keys[n]
+                for m in idx[bisect_right(births, ln.birth + LINE_GAP_S):bisect_right(births, _last_seen(ln))]):
+            rows = {round(x.t, 2): x.pos for x in ln.obs}
+            for m in idx[bisect_right(births, ln.birth + LINE_GAP_S):bisect_right(births, ln.birth + GROUP_GAP_S)]:
+                o = lines_[m]
+                if (o.tile != ln.tile and o.obs and o.obs[0].pos >= 1 and keys[m] == keys[n] and o.seen > MIN_OBS
+                        and rows.get(round(o.birth, 2)) == o.obs[0].pos and not is_refound(m)
+                        and (getattr(o, "net_p", None) is None or o.net_p[off + w] >= NET_CONFIRM)):
+                    same.append(o)
         # e, com todas nascidas acima da fileira de baixo, sem o mesmo rótulo nos REBORN_WINDOW_S antes: é a linha velha
         # achada de novo (SSG 5/21 Labs round 9: "GMZ.100T -> ..." de 1989,5 achada de novo 4 s depois nas telas 5 e 8,
         # fileira 1, virava outra kill; a kill do Atom de 7616 no Kafe round 1 nasce na fileira 1 das telas 6 e 7)
@@ -2754,6 +2771,8 @@ class FeedEvent:
     # (``_reborn_needed``)
     reborn: bool = field(default=False, compare=False)
     copies: int = field(default=0, compare=False)
+    # grade: kills que só a ordem das linhas provou, sem nenhuma tela com todas vivas juntas (``_chain``)
+    piled: bool = field(default=False, compare=False)
     # grade: kill lida numa tela só que valeu pela mesma linha física em outra tela
     # (``_line_support``): não vale para quem já morreu no round nem quando passaria das 5 kills
     # do time no round (``decide``), e não é o primeiro duelo (``RoundKills.first_event``)
@@ -2782,6 +2801,8 @@ class FeedEvent:
     extra: bool = field(default=False, compare=False)
     # grade: a kill ou a morte que só uma tela leu, com os moldes e a rede de acordo (``_net_solo``)
     solo: bool = field(default=False, compare=False)
+    # grade: a kill que uma tela só leu, com a fileira dela vaga nas outras (``_hole``)
+    vacant: bool = field(default=False, compare=False)
     # o lado da linha física do evento pela cor (``_event_side``), na kill da CONTA-F e na morte extra: elas só são o
     # primeiro duelo com a cor confirmando (``RoundKills.first_event``)
     side: float | None = field(default=None, compare=False)
@@ -3293,6 +3314,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
     kill_lines: list[tuple[Line, str]] = []     # as linhas das kills aceitas, com o nome (``_tile_recall``)
     done: dict[str, list[list[Line]]] = {}      # as linhas de cada kill aceita, por nome (``_lagged``)
     ends: dict[int, tuple] = {}                 # a 1ª linha da kill aceita (``id``) -> as do fim dela (``FeedEvent.ends``)
+    stacked: dict[str, list[tuple]] = {}        # as linhas e a conta de cada pilha aceita (``FeedEvent.piled``), por nome (``_in_pile``)
     # (R2) as linhas por nascimento, para ``_silent`` na kill de uma tela só com a rede (G1)
     sidx = sorted(labs, key=lambda n: lines_[n].birth)
     sbirths = [lines_[n].birth for n in sidx]
@@ -3319,9 +3341,10 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
             reborn, late = False, None
             if grid and kind == "kill":
                 near = [m for m in counted if g[0][0].birth - m.birth <= REBORN_WINDOW_S]
-                cont = [bool(near) and _continues(ln, near, [o for o in by_tile[ln.tile]
-                                                             if keyof.get(id(o)) in (None, (kind, who))])
-                        for ln, _ in g]
+                miss = _missed([ln for ln, _ in g], near, by_tile, keyof)
+                cont = [bool(near) and (m or _continues(ln, near, [o for o in by_tile[ln.tile]
+                                                                   if keyof.get(id(o)) in (None, (kind, who))]))
+                        for (ln, _), m in zip(g, miss)]
                 reborn = bool(near) and all(cont)
                 # a linha velha achada de novo (nascida acima da fileira de baixo) que continua uma linha já
                 # contada não conta no grupo de uma kill nova: não é outra linha dela na tela (Packer 5/24 Bank
@@ -3333,9 +3356,10 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 # round 1, WC 6/14 Consulate round 7: ganhos por eliminação, a kill nova caía e faltava uma). Menos
                 # quando a linha que sobra é nítida (SINGLE_KILLER): numa tela só ela já contava sozinha, e como cópia
                 # a kill nova e verdadeira sumia no round perdido ou ganho por objetivo
-                # A achada de novo na fileira de baixo também é cópia quando some junto com a velha (``_found_again``)
-                copy = [c and bool(ln.obs) and (ln.obs[0].pos >= 1 or _found_again(ln, counted))
-                        for (ln, _), c in zip(g, cont)]
+                # A achada de novo na fileira de baixo também é cópia quando some junto com a velha (``_found_again``), e a que a
+                # tela mostrou tarde (``_missed``)
+                copy = [c and bool(ln.obs) and (m or ln.obs[0].pos >= 1 or _found_again(ln, counted))
+                        for (ln, _), c, m in zip(g, cont, miss)]
                 rest = [x for x, c in zip(g, copy) if not c]
                 if not reborn and any(copy) and (len({ln.tile for ln, _ in rest}) >= 2
                                                  or len({ln.tile for ln, _ in g}) < 2
@@ -3361,6 +3385,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 if not reborn and g:
                     late = _late_name(g, done.get(who, ()), by_tile, keyof, (kind, who))
                     reborn = late == 0
+                if not reborn and g:
+                    reborn = any(_in_pile([ln for ln, _ in g], h, m) for h, m in stacked.get(who, ()))
             tiles: dict[int, list[Line]] = {}
             for ln, _ in g:
                 tiles.setdefault(ln.tile, []).append(ln)
@@ -3401,14 +3427,19 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 continue
             cnt = sorted(per.values(), reverse=True)
             n = cnt[1] if len(cnt) >= 2 else cnt[0]
-            copies = 0
+            copies, piled = 0, False
             # as telas que seguem a linha da kill de antes dizem que a nova é uma só (``_shown_once``): a 2ª linha das
             # outras telas é a velha
             once = grid and kind == "kill" and _shown_once(g, who, done.get(who, ()), counted, by_tile, keyof)
             if grid and kind == "kill" and n > 1:
-                # duas kills juntas: alguma tela mostra as duas linhas vivas ao mesmo tempo (REBORN_*)
-                copies = n - (1 if once else min(n, max(_together(v) for v in tiles.values())))
+                # duas kills juntas: alguma tela mostra as duas linhas vivas ao mesmo tempo (REBORN_*), ou 2 telas mostram a pilha
+                # inteira, uma em cima da outra, mesmo sem a 1ª e a última no mesmo quadro (``_chain``)
+                both = max(_together(v) for v in tiles.values())
+                piles = [_chain(v) - _behind(v, done.get(who, ())) for v in tiles.values()]
+                shown = max(both, *sorted(piles)[-2:-1], 1)
+                copies = n - (1 if once else min(n, shown))
                 n -= copies
+                piled = n > both
             if grid and kind == "kill" and n == 1 and not reborn and not once and _double(g, who, by_tile, keyof):
                 # o mesmo jogador matou duas vezes em seguida (as duas linhas no mesmo grupo): 2 telas mostram as
                 # duas linhas vivas juntas (``_double``)
@@ -3425,7 +3456,7 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                                  bare=kind == "morte" and all(ln.bare for ln, _ in g),
                                  short=grid and all(ln.seen <= MIN_OBS for ln, _ in g),
                                  clear=any(sc >= sharp[0] and m >= sharp[1] for _, (sc, m) in g),
-                                 reborn=reborn, copies=copies,
+                                 reborn=reborn, copies=copies, piled=piled,
                                  old_lines=grid and all(ln.obs and ln.obs[0].pos >= 1 for ln, _ in g),
                                  lines=tuple(ln for ln, _ in g)))
             accepted += [ln for ln, _ in g]
@@ -3434,6 +3465,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
                 kill_lines += [(ln, who) for ln, _ in g]
                 if grid:
                     done.setdefault(who, []).append([ln for ln, _ in g])
+                if piled:
+                    stacked.setdefault(who, []).append(([ln for ln, _ in g], n))
     if alone:
         where = {id(x[0]): j for j, x in enumerate(final)}
         line_order = sorted(range(len(final)), key=lambda j: final[j][0].birth)
@@ -3475,6 +3508,8 @@ def events(lines_: list[Line], owners: dict[int, str] | None = None,
         out = [e for e in out if e.who not in known or not _net_silent(e.lines, owners)]
         against = _against(out, lines_)
         out = [e for e in out if id(e) not in against]
+        wrong = _misnamed(out, lines_, known)
+        out = [e for e in out if id(e) not in wrong]
         if ends:
             for e in out:
                 if e.kind == "kill" and not e.reborn and e.lines:
@@ -3588,6 +3623,61 @@ def _against(evs: list[FeedEvent], lines_: list[Line]) -> set[int]:
         if any(o.kind != e.kind and o.who == e.who and not (o.wiped_only or o.needed_only or o.order_only)
                and any(ln.tile in against for ln in o.lines) and t - AGAINST_LIFE_S <= o.t <= t + LINE_GAP_S
                for o in evs if o is not e):
+            out.add(id(e))
+    return out
+
+
+MISNAMED_TILES = 2            # telas em que a rede dá o outro nome na mesma linha, uma delas com certeza (``_misnamed``)
+
+
+def _same_place(a: Line, b: Line) -> bool:
+    """As linhas de duas telas são a mesma do feed: na mesma fileira em 2 quadros ou mais e na maioria dos que as duas têm."""
+    rows = {round(o.t * FPS): o.pos for o in a.obs}
+    same = [rows[round(o.t * FPS)] == o.pos for o in b.obs if round(o.t * FPS) in rows]
+    return sum(same) >= 2 and 2 * sum(same) > len(same)
+
+
+def _misnamed(evs: list[FeedEvent], lines_: list[Line], known: set[str]) -> set[int]:
+    """(0.17.63) As kills (``id``) em que os moldes leram o nome errado, por pouco, e a rede não vê o nome em nenhuma das linhas
+    (``Line.net_all`` abaixo de NET_CONFIRM em todas): são a linha de outro evento. Cada uma delas, na mesma fileira e nos
+    mesmos quadros (``_same_place``), tem outro nome em MISNAMED_TILES telas ou mais, o mesmo em todas e com certeza numa delas
+    (AGAINST_SHARP), e uma dessas linhas já conta nele. Só vale para o nome que a rede lê na live (``known``).
+
+    CAG 10/12 Clubhouse round 8: uma kill do Atom lida "GMZ" em duas telas, a do próprio Atom ("YOU", 0,63 contra 0,55) e
+    outra com a linha apagando (0,67 contra 0,61); a rede dá 0,12 e 0,19 ao GMZ, e 0,96 ao Atom em duas das outras. M80 9/6 Kafe
+    round 12: a do Kason lida "Spiritz" em duas (0,09 e 0,15), com ele já morto. A kill certa que a rede vê menos, nas
+    lives de treino da medição, tem 0,59 numa das linhas (5.752 kills)."""
+    size = len(NAMES)
+    seen = sorted((ln for ln in lines_ if getattr(ln, "net_all", None) is not None and ln.seen >= MIN_OBS and ln.obs),
+                  key=lambda ln: ln.birth)
+    births = [ln.birth for ln in seen]
+    counted: dict[tuple[str, str], set[int]] = {}
+    for e in evs:
+        if not (e.order_only or e.wiped_only or e.needed_only or e.reborn):
+            counted.setdefault((e.kind, e.who), set()).update(id(ln) for ln in e.lines)
+    out: set[int] = set()
+    for e in evs:
+        if e.kind != "kill" or e.who not in known or not e.lines:
+            continue
+        i = NAMES.index(e.who)
+        if any(getattr(ln, "net_all", None) is None or ln.net_all[i] >= NET_CONFIRM for ln in e.lines):
+            continue
+
+        def other(ln: Line) -> bool:
+            told: dict[int, list[Line]] = {}
+            for o in seen[bisect_left(births, ln.birth - FEED_LIFE_S):bisect_right(births, _last_seen(ln))]:
+                p = o.net_all[:2 * size]
+                j = max(range(2 * size), key=lambda k: p[k])
+                if o.tile != ln.tile and p[j] >= NET_CONFIRM and p[i] < NET_CONFIRM and _same_place(ln, o):
+                    told.setdefault(j, []).append(o)
+            if len(told) != 1:
+                return False
+            j, lns = next(iter(told.items()))
+            mine = counted.get(("kill" if j < size else "morte", NAMES[j % size]), ())
+            return (len({o.tile for o in lns}) >= MISNAMED_TILES and max(o.net_all[j] for o in lns) >= AGAINST_SHARP
+                    and any(id(o) in mine for o in lns))
+
+        if all(other(ln) for ln in e.lines):
             out.add(id(e))
     return out
 
@@ -3800,6 +3890,47 @@ def _same_end(g: list, done, by_tile: dict[int, list[Line]], keyof: dict, key: t
         if whole and all(any(abs(_last_seen(ln) - _last_seen(m)) <= PUSHED_S for m in whole) for ln in lines_g):
             return True
     return False
+
+
+MISSED_TILES = 2        # telas que mostram a linha que faltava na outra, inteira e na hora certa (``_missed``)
+
+
+def _missed(g: list[Line], near: list[Line], by_tile: dict[int, list[Line]], keyof: dict) -> list[bool]:
+    """(0.17.63) Quais das linhas ``g``, nascidas juntas, são a de uma kill já contada do mesmo jogador (``near``: as linhas contadas dele
+    de há pouco) que a tela delas mostrou tarde? A imagem de uma tela da grade para por uns segundos e volta: a linha que entrou nesse
+    meio tempo só nasce na volta. A tela que não tinha linha nenhuma dele já é conferida (``_continues``); a que tinha a da 1ª kill,
+    e perdeu a entrada da 2ª, parecia mostrar uma 3ª. São três provas:
+
+    - MISSED_TILES outras telas ou mais mostram mais linhas dele do que a da linha até ali, a última delas inteira (WHOLE_S), e nada de
+      novo aparece nelas a até GROUP_GAP_S da linha, em fileira nenhuma e com nome nenhum: uma 3ª kill entraria no feed de todos. A
+      trilha que passa da 2ª para a 3ª deixa a 2ª em cima, quase sempre sem nome;
+    - a tela da linha não mostra, entre a última dele e essa, outra sem nome que ainda está nela: seria a 2ª, e essa, a 3ª (``keyof``: o
+      rótulo de cada linha);
+    - uma das linhas de ``g``, pelo menos, não vive os 5 s dela: some com a 2ª das outras telas (REBORN_END_S, que cabe o atraso entre
+      elas; SAME_END_SEEN, como em ``_same_end``). As outras podem durar mais: a tela que parou uma vez para de novo.
+
+    SSG 6/16 pt 1 Fortress round 12: duas kills do Kason, em 6445,0 e 6446,0, nas telas 4, 5 e 7; as telas 3 e 6 pararam em 6447,0 só
+    com a primeira (as notas dos quadros seguidos são iguais), e a segunda nasceu nelas em 6450,0 e 6449,5: ele ficava com 4 kills em
+    vez de 3."""
+    his, known = {}, {_line_key(m) for m in near}
+    for m in near:
+        his.setdefault(m.tile, []).append(m)
+    late, ends = [], False
+    for ln in g:
+        shown = end = 0
+        mine = his.get(ln.tile, [])
+        unread = [o for o in by_tile.get(ln.tile, ()) if mine and max(m.birth for m in mine) < o.birth < ln.birth <= _last_seen(o)
+                  and keyof.get(id(o)) is None and _line_key(o) not in known]
+        for tile, seen in his.items() if mine and ln.obs and not unread else ():
+            last = max(seen, key=lambda m: m.birth)
+            if (len(seen) > len(mine) and last.birth < ln.birth - LINE_GAP_S and last.seen <= REBORN_LIFE
+                    and WHOLE_S <= _last_seen(last) - last.birth and ln.birth <= _last_seen(last)
+                    and not any(abs(o.birth - ln.birth) <= GROUP_GAP_S and _line_key(o) not in known for o in by_tile.get(tile, ()))):
+                shown += 1
+                end += abs(_last_seen(ln) - _last_seen(last)) <= REBORN_END_S
+        late.append(shown >= MISSED_TILES)
+        ends = ends or end >= MISSED_TILES and ln.seen >= SAME_END_SEEN and _last_seen(ln) - ln.birth < WHOLE_S
+    return late if ends else [False] * len(g)
 
 
 def _entered(lns: list[Line], t: float) -> bool:
@@ -4033,7 +4164,7 @@ def _double(g, who: str, by_tile: dict[int, list[Line]] | None, keyof: dict) -> 
         # (a linha que pisca atrás de um aviso do jogo, achada de novo nos quadros em que o rastreio a perdeu, é a mesma:
         # Tryout 5/5 Border round 9, a kill do Kason atrás do "DROPPED THE DEFUSER" nas telas 1 e 3)
         c = [o for o in c if not _refound(o, c)]
-        if any(b.birth - a.birth >= DOUBLE_GAP_S and b.birth <= _last_seen(a) for a in c for b in c):
+        if any(b.birth - a.birth >= DOUBLE_GAP_S and b.birth <= _last_seen(a) and not _swapped(a, b) for a in c for b in c):
             shows += 1
     return shows >= 2
 
@@ -4109,11 +4240,41 @@ def _frames(ln: Line) -> list[float]:
     return [o.t for o in ln.obs] + [ln.obs[-1].t + i / FPS for i in range(1, ln.seen - len(ln.obs) + 1)]
 
 
+SWAP_NET = 0.80          # a rede tem certeza de quem matou no recorte de antes de o rastreio passar para outra (``_swapped``)
+
+
+def _swapped(m: Line, ln: Line) -> bool:
+    """(0.17.63) ``ln`` é a linha que a trilha ``m`` (da mesma tela, nascida antes) seguia até outra entrar embaixo e a empurrar?
+    A linha nova entra embaixo e a velha só sobe: quando ``ln`` nasce acima da ``m``, que não subiu, o rastreio seguiu a linha
+    nova e achou a velha de novo em cima. Se a nova não é do mesmo jogador, as duas trilhas são uma kill só: a rede dá o nome
+    dele com SWAP_NET no recorte da ``m`` de antes de ``ln`` nascer e, no último de depois, menos de NET_CONFIRM a ele e
+    NET_KNOWN ou mais a outro dos nossos, matando, ou a qualquer um deles morrendo. Só a nota baixa não basta: o recorte
+    borrado também a tem, e a linha pode ser a 2ª kill dele, que empurrou a 1ª. Sem os dois recortes não dá para saber.
+
+    SSG 9/20 Fortress round 8: a kill do Kason entra em 1811,0 e, 1 s depois, a morte dele; na tela 4 a trilha da kill passou
+    para a morte, a kill voltou na fileira 1, e o Kason ficava com 3 kills em vez de 2. TL 11/1 Kafe round 10: a do Atom e, em
+    seguida, a do Kason, na tela 9; o round ia a 6 kills e saía com "?"."""
+    if m is ln or not getattr(m, "alt_net", False) or not m.obs or not ln.obs or not m.birth < ln.birth <= _last_seen(m):
+        return False
+    rows = [o.pos for o in m.obs if o.t <= ln.birth + 0.01]
+    if not rows or ln.obs[0].pos <= rows[-1]:
+        return False
+    before, after = ([o.names for o in m.alt or () if (o.t < ln.birth - 0.01) is early] for early in (True, False))
+    if not before or not after:
+        return False
+    w = max(range(len(NAMES)), key=lambda i: before[-1][i][2])
+    other = max(max(victim, 0.0 if i == w else killer) for i, (victim, _, killer, _) in enumerate(after[-1]))
+    return before[-1][w][2] >= SWAP_NET and after[-1][w][2] < NET_CONFIRM and other >= NET_KNOWN
+
+
 def _side_by_side(m: Line, ln: Line) -> bool:
     """(0.17.57) As duas trilhas da mesma tela, a 2ª nascida antes de a 1ª acabar, são duas linhas do feed? São, se algum
     quadro mostra as duas, ou se juntas passam da vida de uma linha (REBORN_LIFE). Senão a 2ª é a 1ª nos quadros em que o
     rastreio a perdeu: vs DZ 6/11 Border round 11, tela 19, "GMZ.100T -> Shuttle.DZ" seguida de 2621,0 a 2626,0 com dois
-    quadros faltando, e outra trilha justo nesses dois quadros. A kill contava duas vezes."""
+    quadros faltando, e outra trilha justo nesses dois quadros. A kill contava duas vezes. Nem a 1ª que passou a seguir a
+    linha que entrou embaixo, com a 2ª no lugar dela (``_swapped``)."""
+    if _swapped(m, ln):
+        return False
     if m is ln or m.seen + ln.seen > REBORN_LIFE:
         return True
     ts = _frames(m)
@@ -4123,6 +4284,65 @@ def _side_by_side(m: Line, ln: Line) -> bool:
 def _together(lines_: list[Line]) -> int:
     """O máximo de linhas (de uma tela) vivas ao mesmo tempo."""
     return max(sum(m.birth <= ln.birth <= _last_seen(m) and _side_by_side(m, ln) for m in lines_) for ln in lines_)
+
+
+def _over(up: Line, low: Line) -> int:
+    """Os quadros em que a tela mostra a linha ``up`` em cima da ``low`` (0 se algum mostra o contrário, ou as duas na mesma
+    fileira). Depois das observações guardadas (KEEP_OBS), a fileira da ``up`` é a última guardada ou mais acima: a linha só sobe no
+    feed. Isso vale até o fim da vida de uma linha (REBORN_LIFE): a trilha mais comprida é de duas linhas emendadas."""
+    if up.tile != low.tile or not up.obs or not low.obs:
+        return 0
+    rows, last, end = {o.t: o.pos for o in up.obs}, up.obs[-1], _last_seen(up) + 0.5 / FPS
+    n = 0
+    for o in low.obs:
+        if o.t in rows:
+            if rows[o.t] <= o.pos:
+                return 0
+            n += 1
+        elif last.t < o.t <= end and last.pos > o.pos and up.seen <= REBORN_LIFE:
+            n += 1
+    return n
+
+
+def _chain(lines_: list[Line]) -> int:
+    """(0.17.63) Quantas linhas diferentes do feed há entre as ``lines_`` (de uma tela), pela ordem delas: a que nasceu antes em cima
+    da que nasceu depois (``_over``, STACK_FRAMES), uma atrás da outra, mesmo que a 1ª já tenha saído quando a última entra. O
+    rastreio só segue as 4 fileiras de baixo, e com outra linha no meio (a morte de um companheiro) nunca há 4 kills vivas
+    ao mesmo tempo (``_together``). A linha velha achada de novo não aumenta a conta: ela nasce depois e fica em cima. A de fogo
+    amigo, colada na nossa e lida como dela, também não (``_one_color``).
+
+    C9 9/23 Lair round 2: três kills do Hotancold, a morte do Kason e a 4ª kill do Hotancold em 4 s: 3 kills em vez de 4."""
+    lns = sorted((ln for ln in lines_ if ln.obs and not _one_color(ln)), key=lambda ln: (ln.birth, -ln.obs[0].pos))
+    best: list[int] = []
+    for i, low in enumerate(lns):
+        best.append(1 + max((best[j] for j in range(i) if _over(lns[j], low) >= STACK_FRAMES), default=0))
+    return max(best, default=0)
+
+
+def _one_color(ln: Line) -> bool:
+    """Os dois nomes da linha têm a mesma cor (SAME_TEAM_CUT), e a rede, se a leu, não dá um dos nossos só como quem matou
+    (NET_CONFIRM; a cor de uma tela sozinha também erra)?"""
+    p, n = getattr(ln, "net_all", None), len(NAMES)
+    return (ln.side_apart is not None and abs(ln.side_apart) < SAME_TEAM_CUT
+            and (p is None or max(p[:n]) < NET_CONFIRM or max(p[n:2 * n]) >= NET_CONFIRM))
+
+
+def _behind(lines_: list[Line], done) -> int:
+    """Quantas das kills já contadas do mesmo jogador (``done``) a tela das ``lines_`` pode ter mostrado só agora: ela não tem linha
+    nenhuma delas, e a 1ª das ``lines_`` nasce até LAG_MAX_S depois. A linha da kill de antes, na tela atrasada, não é outra da pilha
+    (``_chain``)."""
+    first = min(lines_, key=lambda ln: ln.birth)
+    return sum(all(m.tile != first.tile for m in h) and 0 <= first.birth - min(m.birth for m in h) <= LAG_MAX_S for h in done)
+
+
+def _in_pile(lines_: list[Line], pile: list[Line], n: int) -> bool:
+    """A kill das ``lines_`` é uma da pilha de ``n`` kills do mesmo jogador (``pile``, ``FeedEvent.piled``): a última, que as telas
+    atrasadas mostram até LAG_MAX_S depois? Nenhuma dessas telas mostra, com ela, mais linhas do que as ``n`` já contadas."""
+    births = [ln.birth for ln in pile]
+    if not lines_ or not min(births) <= min(ln.birth for ln in lines_) <= max(births) + LAG_MAX_S:
+        return False
+    return all(any(m.tile == tile for m in pile) and _chain([m for m in (*pile, *lines_) if m.tile == tile]) <= n
+               for tile in {ln.tile for ln in lines_})
 
 
 def _continues(ln: Line, before: list[Line], tile_lines: list[Line]) -> bool:
@@ -4200,7 +4420,8 @@ class RoundKills:
     # (o feed não mostrou), já em ``died``
     wiped: list[str] = field(default_factory=list)
     # de onde vieram as mortes de ``wiped``: "banner" (o motivo lido nele ou, na live de uma tela
-    # só, a última morte junto com ele) ou "ícone do placar" (a mira na linha do tempo)
+    # só, a última morte junto com ele), "ícone do placar" (a mira na linha do tempo) ou, desde a 0.17.63, "plant deles"
+    # (``_wiped_after_plant``)
     wiped_by: str = "banner"
     # linhas que só ordenam o primeiro duelo (``_order_only``), fora de ``events``; a que vira o
     # primeiro duelo conta em ``kills`` ou ``died`` (``decide``)
@@ -4256,6 +4477,8 @@ class RoundKills:
     # grade: as mortes deles sem kill nossa que o feed mostra (``close_counts``): [(hora, "morte" ou "saiu")], a linha de
     # fogo amigo ou suicídio deles (``feeddeles``) e o adversário que saiu do jogo (``feedalt.who_left``)
     theirs: list = field(default_factory=list)
+    # ... e as que a decisão viu numa linha lida como kill nossa (``_foe_died``): a hora de cada uma, que entra em ``theirs``
+    foes: list = field(default_factory=list)
     # grade: os trechos do round em que nenhuma tela medida mostrava o feed (``close_counts``): [(início, fim)]; no round de
     # kills "?" (``not_read``), menos o que uma tela de régua herdada leu
     unread: list = field(default_factory=list)
@@ -4273,6 +4496,10 @@ class RoundKills:
     # o que o relógio do round marcava em cada kill, em cada morte e no plant (``momentos.decide``, a última conta da
     # análise); None = não procurado. Quem mostra é ``momentos.round_fields``: um campo por kill e por morte, sempre
     moments: list | None = None
+    # as linhas do feed do round relidas uma a uma (``releitura.fill``), só para a conferência comparar; None = não relido
+    reread: list | None = None
+    # ... e por que não foi, na live em que devia ("" na de uma tela só e na leitura de antes da 0.17.63)
+    reread_why: str = ""
 
     def kills_of(self, who: str) -> int:
         return self.kills.get(who, 0)
@@ -4427,6 +4654,8 @@ def _by_elimination(ev, early: bool = True) -> bool | None:
     by_reason = reason_side(reason)
     if by_reason is not None:
         return by_reason == result
+    if result == LOSS and _team_eliminated(ev, reason):
+        return True                      # (0.17.63) o motivo borrado que dá as 5 mortes em ``decide`` também conta aqui
     other = banner_objective(ev) is not None or "FAIL" in normalize(reason)
     cause = for_decision(ev)[0]
     return not other and (cause == KILLS or early and cause is None and getattr(ev, "early_end", False))
@@ -4671,6 +4900,29 @@ def _windows(maps) -> list[tuple[object, float, float, float]]:
         if ends:
             prev_map_end = max(ends)
     return out
+
+
+ACTION_TILES = 2         # telas com o relógio da ação de acordo (``_action_start``)
+
+
+def _action_start(clock: list | None, lo: float, banner: float) -> float:
+    """(0.17.63) A hora do vídeo em que a ação do round pode ter começado, pelo relógio das telas (``relogio``: os trechos com
+    mais de um minuto, a única fase que começa em 3:00), entre o começo da janela do round (``lo``) e o banner; ``lo`` sem
+    esse relógio. Antes disso ninguém mata nem morre: a linha é do treino entre dois mapas ou do replay de um round velho.
+
+    Só vale com ACTION_TILES telas de acordo (CLOCK_LAG_S, o maior atraso entre duas): a tela que mostra o replay de um round
+    mostra também o relógio dele. Com a ação começada duas vezes, vale a primeira; e sai a folga do atraso (CLOCK_LAG_S).
+
+    CAG 10/4 Villa round 1: o Kason joga no treino 5 minutos antes do round, numa tela, e isso lhe dava o OPK e 2
+    kills que não existiram. WC 9/14 Border round 7: uma kill do Spiritz de um round velho, na tela que revia o vídeo 2
+    minutos antes da ação. Em 65 lives (2.068 rounds, 14.379 kills e mortes contadas) só essas 3 linhas vêm antes; as outras,
+    4,8 s depois do começo da ação ou mais."""
+    begins = [(span[END] - ACTION_S, span[TILE]) for span in clock or () if span[TOP] > PREP_MAX_S]
+    begins = sorted(x for x in begins if lo <= x[0] < banner)
+    for t, _ in begins:
+        if len({tile for at, tile in begins if t <= at <= t + CLOCK_LAG_S}) >= ACTION_TILES:
+            return max(lo, t - CLOCK_LAG_S)
+    return lo
 
 
 # (0.17.48) o round sem banner lido no meio do mapa, entre dois com banner: a passada do feed também lê esse trecho
@@ -5436,9 +5688,12 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
       tampado: "GMZ" na linha do Hotancold (ELI 5/28 Border round 12) e na do Kason (SCARZ 5/27 Labs round 6);
       (0.17.60) A linha que o rastreio partiu em duas (``_rest_of``, com as trilhas de cada tela em ``by_tile``) é uma kill só:
       o fim dela, com o começo já contado, não entra; o começo dela entra no lugar do fim;
+      (0.17.63) nem a linha de uma kill já contada que uma tela parada mostrou tarde (``_missed``), nem a de uma pilha (``_in_pile``), nem a
+      que já é uma das contadas juntas (``_one_of``);
     - a morte de quem ainda não morreu no round e não tem kill contada depois dela (``FeedEvent.late`` e ``extra``).
       A vítima com o nick aprendido troca às vezes um dos nossos por outro: ela só é o primeiro duelo com a cor
       confirmando morte nossa e sem ícone de outro nosso apagando perto (``RoundKills._opens``).
+      (0.17.63) Na linha com a cor de kill nossa (``_kill_colored``) ninguém nosso morreu: o nick é do adversário.
 
     Medido em 20/12 (espelho do dia), contra a 0.17.42: icones_parte_1 treino Kills +11, Died +3, 1º duelo +1, prova
     cega Kills +20, Died +5, 1º duelo +3; os 10 conjuntos de antes, treino Kills +10, Died +15, 1º duelo +2, prova
@@ -5456,13 +5711,8 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
             mains = [m for m in mains if m is not None and getattr(m, "net_p", None) is not None]
             if mains and all(_net_says_death(m, ("kill", fe.who)) for m in mains):
                 continue
-            # (a kill que o rastreio partiu em duas, ``_rest_of``: as telas e a rede do fim dela também provam)
-            both = (*fe.lines, *fe.ends)
-            if fe.tiles < 2 and len({x.tile for x in both}) < 2:
-                nets = [m.net_all for m in (index.get((x.tile, round(x.birth, 2))) for x in both)
-                        if m is not None and getattr(m, "net_all", None) is not None]
-                if nets and max(p[NAMES.index(fe.who)] for p in nets) < NET_CONFIRM:
-                    continue
+            if _net_lacks(fe, index):
+                continue
         if fe.kind == "kill":
             near = [e for e in rk.events if e.kind == "kill" and abs(e.t - fe.t) <= EXTRA_GAP_S]
             if (near and all(e.who == fe.who and e.count == fe.count and e.lines
@@ -5478,7 +5728,16 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
                 near = []
             if near and not _two_kills(fe, near, extra):
                 continue
+            shown = [m for e in rk.events if by_tile and e.kind == "kill" and e.who == fe.who for m in e.lines
+                     if 0 <= fe.t - m.birth <= REBORN_WINDOW_S]
+            if shown and all(_missed(list(fe.lines), shown, by_tile, {})):      # (sem rótulo nenhum: qualquer linha da tela conta)
+                continue
             his = [e for e in rk.events if by_tile and e.kind == "kill" and e.who == fe.who and e.count == fe.count == 1]
+            same = [e for e in rk.events if e.kind == "kill" and e.who == fe.who and e.lines]
+            if any(e.piled and _in_pile(list(fe.lines), list(e.lines), e.count) for e in same):
+                continue
+            if any(_one_of(fe, e) for e in same):
+                continue
             whole = next((e for e in his if _rest_of(fe.lines, e.lines, by_tile)), None)
             if whole is not None:
                 rk.events = [replace(e, ends=(*e.ends, *fe.lines)) if e is whole else e for e in rk.events]
@@ -5497,7 +5756,8 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
             if fe.who in rk.died or any(e.kind == "kill" and e.who == fe.who and e.t > fe.t + ULTIMA_DEAD_S
                                         for e in rk.events):
                 continue
-            if index is not None and _net_denies(fe, index):
+            if index is not None and (_net_denies(fe, index)
+                                      or _kill_colored([index[_line_key(x)] for x in fe.lines if _line_key(x) in index])):
                 continue
             if _own_kill(fe, rk, opener):
                 continue
@@ -5505,6 +5765,56 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
             rk.died.add(fe.who)
         put = True
     return put
+
+
+def _one_of(fe: FeedEvent, e: FeedEvent) -> bool:
+    """A kill ``fe`` é uma das contadas em ``e``, do mesmo jogador: metade ou mais das linhas dela são linhas de ``e``, que junta duas
+    ou mais kills (ou uma, se ``fe`` é de uma tela só), e nenhuma tela de ``fe`` mostra em ``e`` mais linhas do que as contadas?"""
+    keys = {_line_key(x) for x in fe.lines}
+    return (bool(keys) and (e.count > 1 or fe.tiles < 2) and 2 * len(keys & {_line_key(x) for x in e.lines}) >= len(keys)
+            and all(sum(m.tile == tile for m in e.lines) <= e.count for tile in {x.tile for x in fe.lines}))
+
+
+def _own_extra(extra: list[FeedEvent], rk: RoundKills, apart: tuple[list[float], list[Line]],
+               index: dict, copies: list[FeedEvent] | tuple = ()) -> tuple[list[FeedEvent], list[FeedEvent]]:
+    """(0.17.63) (o que da leitura com os nicks aprendidos pode entrar no round, as kills dela que não são nossas). A kill fica
+    sem as linhas que já são morte nossa (``_own_rows``); as que sobram têm de passar pela cor (``_same_team``, com o
+    ``apart`` do feed) e, se perdeu linhas e ficou numa tela só, pela rede (``_net_lacks``). A que está na linha de uma kill nossa
+    já contada não é recusada: é essa kill, com o nome certo ou não, e quem decide é ``_add_extra``. A que perdeu linhas e tem
+    metade ou mais das que sobram nas de uma kill contada é ela, e não entra: no SR 7/14 Kafe round 12 refeito sem a rede e sem
+    a cor, a do Spiritz de 2934,0, que as duas leituras juntavam com a linha da morte do Atom de 2932,0, contava duas vezes. Também nas
+    das ``copies``: as que a leitura de sempre já deu como a mesma kill numa tela atrasada. Menos se uma tela mostra mais linhas da
+    kill do que as contadas: a cópia pode ser a que ficou de fora."""
+    good, bad = [], []
+    counted = [e for e in rk.events if e.kind == "kill" and e.lines]
+    short = [e for e in counted if any(sum(m.tile == x.tile for m in e.lines) > e.count for x in e.lines)]
+    known = [*counted, *(c for c in copies if c.kind == "kill" and c.lines
+                         and not any(e.who == c.who and 0 <= c.t - e.t <= LAG_MAX_S for e in short))]
+    for fe in extra:
+        own = _own_rows(fe, rk) if fe.kind == "kill" and fe.lines else fe
+        if own is None:
+            continue
+        # (sem as linhas da morte a hora dela muda, e _add_extra, que só olha a hora, contaria outra vez a mesma kill)
+        if own is not fe and 2 * sum(any(_on_row(ln, e) for e in known) for ln in own.lines) >= len(own.lines):
+            continue
+        if own.kind == "kill" and own.lines and not any(_on_row(ln, e) for ln in own.lines for e in counted) and (
+                _same_team(own, apart) or own is not fe and _net_lacks(own, index)):
+            bad.append(own)
+        else:
+            good.append(own)
+    return good, bad
+
+
+def _net_lacks(fe: FeedEvent, index: dict) -> bool:
+    """A kill lida numa tela só não tem a rede com ela: nas mesmas linhas da leitura de sempre (``index``: (tela, nascimento)
+    -> linha), a rede não dá o nome como quem matou (NET_CONFIRM). Sem a rede nelas, não se sabe: False."""
+    # (a kill que o rastreio partiu em duas, ``_rest_of``: as telas e a rede do fim dela também provam)
+    both = (*fe.lines, *fe.ends)
+    if fe.tiles >= 2 or len({x.tile for x in both}) >= 2:
+        return False
+    nets = [m.net_all for m in (index.get((x.tile, round(x.birth, 2))) for x in both)
+            if m is not None and getattr(m, "net_all", None) is not None]
+    return bool(nets) and max(p[NAMES.index(fe.who)] for p in nets) < NET_CONFIRM
 
 
 def _own_kill(fe: FeedEvent, rk: RoundKills, opener: FeedEvent | None = None) -> bool:
@@ -5527,15 +5837,20 @@ def _line_key(ln: Line) -> tuple:
 
 def _net_denies(fe: FeedEvent, index: dict) -> bool:
     """A morte da leitura com os nicks aprendidos em que a rede, nas mesmas linhas (``index``: (tela, nascimento) -> linha
-    da leitura de sempre), lê outra coisa em todas que leu e não dá a morte dele em nenhuma (OTHER_HINT):
+    da leitura de sempre, e ``_line_key`` -> linha), lê outra coisa em todas que leu e não dá a morte dele em nenhuma (OTHER_HINT):
 
     - o próprio jogador matando, com a vítima de fora (OTHER_SHARP nos dois em metade das telas ou mais, OTHER_NET nas
       outras). ELI 5/28 Consulate round 5: "Atom.100T -> tucanq", o nick deles parecido com o "Atom" aprendido, lida como
       a morte dele em 2 telas;
     - outro dos nossos morrendo (NET_CONFIRM em todas, ou o mesmo em todas com NET_CONFIRM numa). Weibo 5/6 Chalet round 1:
-      a morte do Hotancold, com a linha do fogo amigo deles entrando por baixo, lida como a do Kason em 2 telas."""
+      a morte do Hotancold, com a linha do fogo amigo deles entrando por baixo, lida como a do Kason em 2 telas.
+
+    (0.17.63) Com duas linhas nascidas no mesmo quadro na mesma tela, a mesma é a da mesma fileira: a rede dava "-> Kason" com 0,90
+    e 0,88, e era olhada a mensagem "SpiriTz.100T has found the bombs", nascida em cima dela; a morte do Kason virava também a do
+    Atom (M80 9/6 Kafe round 10). Só a morte: nas kills, a linha exata deixava entrar a mesma kill achada de novo mais tarde, no
+    lugar da que mais telas viram nascer (FaZe 5/3 Labs round 3)."""
     i, size = NAMES.index(fe.who), len(NAMES)
-    nets = [m.net_all for m in (index.get((x.tile, round(x.birth, 2))) for x in fe.lines)
+    nets = [m.net_all for m in (index.get(_line_key(x), index.get((x.tile, round(x.birth, 2)))) for x in fe.lines)
             if m is not None and getattr(m, "net_all", None) is not None]
     if not nets or any(p[size + i] >= OTHER_HINT for p in nets):
         return False
@@ -5616,6 +5931,7 @@ def _event_side(fe: FeedEvent, index: tuple[list[float], list[Line]]) -> float |
 
 SAME_TEAM_CUT = 0.25     # |lado| abaixo disto: os dois nomes da mesma cor (TK lido: -0,07 a 0,09)
 SAME_TEAM_TILES = 2     # telas com a cor que dizem que a linha da kill é do mesmo time (``_event_sides``)
+SAME_TEAM_MANY = 3      # ... e com isto, uma tela só pode dizer outra coisa, se a rede confirma (``_all_but_one``)
 
 
 def _apart_index(feed: list[Line]) -> tuple[list[float], list[Line]]:
@@ -5668,6 +5984,23 @@ def _same_team(fe: FeedEvent, index: tuple[list[float], list[Line]]) -> bool:
     mais, e em todas as que têm a cor? É fogo amigo nosso ou o adversário matando o adversário."""
     sd = _event_sides(fe, index)
     return len(sd) >= SAME_TEAM_TILES and max(abs(x) for x in sd) < SAME_TEAM_CUT
+
+
+def _all_but_one(fe: FeedEvent, index: tuple[list[float], list[Line]]) -> bool:
+    """(0.17.63) SAME_TEAM_MANY telas ou mais da linha do evento têm as duas caixinhas da mesma cor (SAME_TEAM_CUT), e uma só diz
+    outra coisa? O molde de um nome que não é nosso cai às vezes no cenário, e a cor dessa tela é a do fundo. SSG 10/7 Villa
+    round 4, um deles matando outro deles em 4600,5: -0,06, 0, 0,05 e -0,02 em quatro telas e -0,45 na quinta, com o fundo laranja;
+    SSG 9/30 Fortress round 1, idem em 3718,0: -0,02, -0,04 e -0,15 em três e 1,24 na tela em que o molde
+    caiu no cenário; as duas contavam como kill do Kason. Sozinha ela não tira a kill: a cor de três telas também erra, e a rede
+    tem de dizer que a linha é a da morte de um deles (``_foe_died``; nas kills certas das lives de treino, medidas em 29/12,
+    0,8% das telas dão a mesma cor, no máximo 2 de 4 na mesma linha, e nas duas assim a rede dá o nome com 0,93 e 0,97; nas três
+    linhas deles, com 0,46 a 0,63). O evento de duas linhas juntas do mesmo nome (``FeedEvent.count``) fica: a cor é a de uma delas, e
+    a outra pode ser uma kill dele."""
+    if fe.count != 1:
+        return False
+    sd = _event_sides(fe, index)
+    same = sum(abs(x) < SAME_TEAM_CUT for x in sd)
+    return same >= SAME_TEAM_MANY and len(sd) - same == 1
 
 
 # (0.17.57) O fogo amigo que a rede vê e os moldes não (``_net_teamkill``), na linha física da kill em TK_TILES telas ou mais
@@ -5768,6 +6101,76 @@ def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[floa
             and _reads_well(fe.t, rows, {id(ln) for ln in lines_}, seen)):
         return None, []
     return None
+
+
+# a linha da kill tirada é a morte de um deles (``_foe_died``): a média da rede entre as telas num nome nosso, no máximo isto,
+# como quem matou e como vítima (as notas de ``feeddeles.OURS``)
+FOE_KILLER = 0.50
+FOE_VICTIM = 0.35
+
+
+def _foe_died(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[float], list[Line]], colored: bool) -> bool:
+    """(0.17.63) A linha física da kill ``fe``, que não é nossa, é a de um adversário que morreu? Ela não tem morte nossa
+    contada, TK_TILES telas ou mais a mostram e a rede delas (``index``, o ``_net_index`` do feed) não vê um dos nossos como
+    vítima (FOE_VICTIM) nem como quem matou (FOE_KILLER). Com a cor dizendo que os dois são do mesmo time (``colored``), quem
+    matou só é nosso com a rede certa disso (TK_SURE): o nick deles se parece com um dos nossos, e foi por isso que a kill
+    entrou. Sem a cor, uma tela que leia um dos nossos matando com certeza (TK_SURE e TK_OUT) basta para não ser: a kill da
+    leitura com os nicks aprendidos às vezes soma pedaços de duas kills nossas, e a média das duas não dá nenhum dos dois nomes.
+    Na dúvida, não: a conta do round fica aberta, com o aviso de sempre."""
+    births, seen = index
+    size = len(NAMES)
+    rows: dict[int, Line] = {}
+    lo, hi = min(ln.birth for ln in fe.lines), max(ln.birth for ln in fe.lines)
+    keys = {_line_key(ln) for ln in fe.lines}
+    for m in seen[bisect_left(births, lo - LINE_GAP_S):bisect_right(births, hi + LINE_GAP_S)]:
+        if (_line_key(m) in keys or any(_same_row(ln, m) for ln in fe.lines)) and (
+                m.tile not in rows or m.seen > rows[m.tile].seen):
+            rows[m.tile] = m
+    if len(rows) < TK_TILES or any(e.kind == "morte" and _on_row(m, e) for m in rows.values() for e in inside):
+        return False
+    if not colored and any(max(m.net_all[:size]) >= TK_SURE and 1 - sum(m.net_all[size:]) >= TK_OUT for m in rows.values()):
+        return False
+    mean = [sum(m.net_all[i] for m in rows.values()) / len(rows) for i in range(2 * size)]
+    return max(mean[size:]) < FOE_VICTIM and max(mean[:size]) < (TK_SURE if colored else FOE_KILLER)
+
+
+def _on_row(ln: Line, e: FeedEvent) -> bool:
+    """A linha ``ln`` é uma das do evento ``e``, ou a mesma linha física delas em outra tela (``_same_row``)?"""
+    return any(_line_key(ln) == _line_key(x) or _same_row(ln, x) for x in e.lines)
+
+
+def _kill_colored(lines_) -> bool:
+    """A cor das linhas (de um evento) é a de kill nossa, os nossos à esquerda e eles à direita (a mediana de ``Line.side_apart`` de
+    SIDE_CUT para cima: numa tela só ela erra até no fogo amigo), e nenhuma tela dá o contrário?"""
+    sides = [ln.side_apart for ln in lines_ if ln.side_apart is not None and ln.seen >= MIN_OBS]
+    return bool(sides) and float(np.median(sides)) >= SIDE_CUT and min(sides) > -SIDE_CUT
+
+
+def _own_rows(fe: FeedEvent, rk: RoundKills) -> FeedEvent | None:
+    """(0.17.63) A kill da leitura com os nicks aprendidos sem as linhas que já são a morte de um dos nossos no round
+    (``_on_row``): a linha do feed tem uma vítima só, e a da nossa morte não prova kill nenhuma. None se não sobra linha.
+
+    SSG 10/7 Villa round 1: a kill do Atom de 3960,5 somava duas telas de "[um deles] -> Atom.100T", a morte dele, e duas de
+    um deles matando outro deles, meio segundo depois. SSG 10/7 Kafe round 2: a do GMZ de 8014,0 era uma tela de um deles
+    matando outro deles e outra de "[um deles] -> Atom.100T".
+
+    A "morte" com a cor de kill nossa (``_kill_colored``) não prova nada: é a própria kill, com o nick de quem morreu parecido com o
+    de um dos nossos, que algumas telas leem como a morte dele. E a linha que já é de uma kill contada não é a da morte, que só entrou
+    na mesma hora noutras telas: sem ela, a mesma kill mudava de hora e contava outra vez."""
+    deaths = [e for e in rk.events if e.kind == "morte" and e.lines and not _kill_colored(e.lines)]
+    ours = {_line_key(x) for e in rk.events if e.kind == "kill" for x in e.lines}
+    kept = [ln for ln in fe.lines if _line_key(ln) in ours or not any(_on_row(ln, e) for e in deaths)]
+    if len(kept) == len(fe.lines):
+        return fe
+    if not kept:
+        return None
+    order: dict[int, tuple[float, int]] = {}
+    for ln in kept:
+        key = (ln.birth, -ln.obs[0].pos if ln.obs else 0)
+        order[ln.tile] = min(order.get(ln.tile, key), key)
+    most = max(sum(ln.tile == tile for ln in kept) for tile in order)       # (as kills juntas: o que ainda cabe numa tela)
+    return replace(fe, t=min(ln.birth for ln in kept), count=min(fe.count, most), tiles=len(order), order=order,
+                   lines=tuple(kept))
 
 
 def _of_teamkill(fe: FeedEvent, friendly: list[FeedEvent], feed: list[Line]) -> bool:
@@ -5878,10 +6281,13 @@ JOIN_TWICE = 2 * JOIN_LIFE - 1
 
 
 def _joined_halves(lines_: list[Line], joined: dict, messages: set[int],
-                   presence: list | None = None) -> list[tuple]:
+                   presence: list | None = None, dead: bool = False) -> list[tuple]:
     """[(hora em que a 2ª linha nasceu, a linha longa, quem matou, nota)] das segundas metades que a rede lê como kill de
-    um dos nossos. A hora é a do sumiço da linha menos uma vida dela, mais os quadros perdidos no meio. A linha de três
-    vidas fica de fora: o recorte é da 2ª, e a hora sairia a da 3ª.
+    um dos nossos; com ``dead``, quem morreu, das que ela lê como morte de um dos nossos (0.17.63: ``_joined_deaths``). A hora
+    é a do sumiço da linha menos uma vida dela, mais os quadros perdidos no meio. A linha de três vidas fica de fora: o
+    recorte é da 2ª, e a hora sairia a da 3ª.
+
+    A morte do mesmo jogador nas duas metades é a mesma linha, parada na tela (ninguém morre duas vezes no round).
 
     A linha que ainda estava no ar quando a tela dela saiu da grade (``presence``) não mostrou a vida inteira da 2ª: a hora
     sai cedo demais, até 5 s, e a da saída vai junto. Na grade que volta a mesma linha nasce de novo, e longe da hora
@@ -5891,15 +6297,60 @@ def _joined_halves(lines_: list[Line], joined: dict, messages: set[int],
         if i in messages or not 0 <= i < len(lines_):
             continue
         ln = lines_[i]
-        k = max(range(n), key=lambda j: second[j])
-        if not JOIN_LIFE < ln.seen <= JOIN_LIFE + CROP_OBS_AGAIN[0] or second[k] < JOIN_VOTE or max(second[n:]) >= JOIN_OTHER:
+        mine, other, before = (second[n:], second[:n], first[n:]) if dead else (second[:n], second[n:], first[:n])
+        k = max(range(n), key=lambda j: mine[j])
+        if not JOIN_LIFE < ln.seen <= JOIN_LIFE + CROP_OBS_AGAIN[0] or mine[k] < JOIN_VOTE or max(other) >= JOIN_OTHER:
             continue
-        if same >= JOIN_SAME or (first[k] >= JOIN_VOTE and ln.seen < JOIN_TWICE):
+        if same >= JOIN_SAME or (before[k] >= JOIN_OTHER if dead else before[k] >= JOIN_VOTE and ln.seen < JOIN_TWICE):
             continue
         last = _last_seen(ln)
         gone = [b for tile, _, b in presence or () if int(tile) == ln.tile and last - 0.01 <= b < last + lost + JOIN_STEP_S - 0.01]
-        out.append((ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S + lost, ln, NAMES[k], second[k], *gone))
+        out.append((ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S + lost, ln, NAMES[k], mine[k], *gone))
     return sorted(out, key=lambda h: h[0])
+
+
+def _joined_deaths(halves: list[tuple], inside: list[FeedEvent], won: bool, feed: list[Line]) -> list[FeedEvent]:
+    """(0.17.63) As mortes nossas que entraram no feed no quadro em que a linha de antes sumia, na mesma fileira: no rastreio as
+    duas são uma linha só, com o nome da primeira, e a segunda metade (``_joined_halves``) mostra quem morreu. DZ ACAD 9/8
+    Villa round 11: "[um deles] -> Kason.100T" no lugar de "[outro deles] -> GMZ.100T" nas 5 telas (a rede com 0,96 a 0,98), e o Kason
+    saía vivo do round.
+
+    Vale com JOIN_SURE numa tela e JOIN_VOTE em JOIN_TILES telas (as linhas longas delas), para quem não tem outra morte lida
+    entre os eventos do round (``inside``) nem mata depois dela numa linha que os moldes também leram (a que só a rede leu
+    não é dele: ele estava morto), e sem matar o time inteiro num round ganho. Nunca é o primeiro duelo (``FeedEvent.filled``).
+
+    A hora é estimada (``FeedEvent.spliced``), menos com a mesma linha solta noutra tela: nascida na fileira de baixo a até JOIN_GAP_S,
+    com o nome dele pela rede em SOLO_NET. Aí a hora é a dela (Tryout 5/5 Fortress round 10: a do GMZ nasce sozinha na tela 3 em
+    6134,5, e a metade, cortada pelo fim do round nas outras, daria 6132,5).
+
+    Nas lives de treino (29/12), das 48 mortes assim em 2 telas ou mais, 43 já contavam, 2 são a mesma linha parada, 2 contavam só
+    pela conta do round e ganham a hora (M80 12/10 Villa round 5 e M80 10/25 Bank round 10), e uma é a que faltava."""
+    out: list[FeedEvent] = []
+    real = [e for e in inside if not (e.order_only or e.wiped_only or e.reborn)]
+    died = {e.who for e in real if e.kind == "morte"}
+    while halves:
+        t, _, who = halves[0][:3]
+        group = [h for h in halves if h[2] == who and h[0] - t <= JOIN_NEAR_S + JOIN_STEP_S]
+        halves = [h for h in halves if not any(h is g for g in group)]
+        t = sorted(h[0] for h in group)[len(group) // 2]
+        tiles = {h[1].tile for h in group}
+        if who in died or len(tiles) < JOIN_TILES or max(h[3] for h in group) < JOIN_SURE:
+            continue
+        if won and len(died) >= len(NAMES) - 1:
+            continue
+        if any(e.kind == "kill" and e.who == who and e.t > t + ULTIMA_DEAD_S
+               and not (e.lines and all(getattr(x, "net_only", False) for x in e.lines)) for e in real):
+            continue
+        v = len(NAMES) + NAMES.index(who)
+        alone = min((ln for ln in feed if ln.tile not in tiles and ln.obs and ln.obs[0].pos == 0 and ln.seen > MIN_OBS
+                     and abs(ln.birth - t) <= JOIN_GAP_S and (getattr(ln, "net_all", None) or (0,) * (v + 1))[v] >= SOLO_NET),
+                    key=lambda ln: (ln.birth, ln.tile), default=None)
+        if alone is not None:
+            out.append(FeedEvent(alone.birth, "morte", who, 1, len(tiles) + 1, {}, filled=True, lines=(alone,)))
+        else:
+            out.append(FeedEvent(t, "morte", who, 1, len(tiles), {}, filled=True, spliced=tuple(h[1] for h in group)))
+        died.add(who)
+    return out
 
 
 def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line], opener: FeedEvent | None = None,
@@ -5949,6 +6400,65 @@ def _joined_kills(rk: RoundKills, halves: list[tuple], feed: list[Line], opener:
         new = FeedEvent(t, "kill", who, 1, len(tiles), {}, filled=True, spliced=tuple(h[1] for h in group))
         rk.events.append(new)
         kills.append(new)
+        rk.kills[who] = rk.kills.get(who, 0) + 1
+        put = True
+    return put
+
+
+def _pushed_halves(lines_: list[Line], joined: dict, messages: set[int]) -> list[tuple]:
+    """(0.17.63) [(hora em que a 2ª linha nasceu, a linha longa, quem matou)] das linhas longas que são duas kills seguidas do mesmo
+    jogador, com a prova da própria tela: a 2ª entrou na fileira de baixo, o rastreio da 1ª seguiu com ela, e a 1ª foi achada de
+    novo em cima (fileira 1 ou mais) na mesma hora, até o fim da vida dela (FEED_LIFE_S). A rede dá o nome dele, com JOIN_SURE, nas
+    duas metades, nenhum nosso como vítima (JOIN_OTHER), e o nick do morto muda de uma para a outra (JOIN_SAME). Com isso não
+    precisa durar as duas vidas inteiras (JOIN_TWICE): a tela travada mostra a mesma linha, sem nenhuma em cima."""
+    out, n = [], len(NAMES)
+    for i, second, first, same, lost in joined.get("lista", ()):
+        if i in messages or not 0 <= i < len(lines_):
+            continue
+        ln = lines_[i]
+        k = max(range(n), key=lambda j: second[j])
+        if (not JOIN_LIFE < ln.seen <= JOIN_LIFE + CROP_OBS_AGAIN[0] or min(first[k], second[k]) < JOIN_SURE
+                or max(*first[n:], *second[n:]) >= JOIN_OTHER or same >= JOIN_SAME):
+            continue
+        t = ln.birth + (ln.seen - JOIN_LIFE) * JOIN_STEP_S + lost
+        if any(o.tile == ln.tile and o is not ln and o.obs and o.obs[0].pos >= 1 and abs(o.birth - t) <= LINE_GAP_S
+               and _last_seen(o) <= ln.birth + FEED_LIFE_S + JOIN_STEP_S for o in lines_):
+            out.append((t, ln, NAMES[k]))
+    return sorted(out, key=lambda h: h[0])
+
+
+def _pushed_kills(rk: RoundKills, halves: list[tuple], opener: FeedEvent | None = None,
+                  friendly: list[FeedEvent] | tuple = ()) -> bool:
+    """(0.17.63) Conta a 2ª kill das linhas longas com a prova da tela (``_pushed_halves``), em JOIN_TILES telas ou mais: a 1ª é a
+    kill contada dessas linhas, e a trava de outra kill dele por perto (JOIN_GAP_S, ``_joined_kills``) não vale contra ela, só
+    contra qualquer outra. As demais travas são as de ``_joined_kills``: a kill de outro dos nossos na mesma hora sem tela em
+    comum, o fogo amigo, quem já morreu e as 5 do round. A morte de um dos nossos nessa hora, lida só em telas que não têm a
+    linha longa, também a derruba: a 2ª linha pode ser ela, o fogo amigo dele com a vítima apagada (JOIN_OTHER). Nunca é o
+    primeiro duelo (``FeedEvent.spliced``).
+
+    M80 9/6 Chalet round 6: duas kills do Hotancold, em 4713,0 e em 4717,0, uma trilha só de 19 quadros em 4 telas; Weibo
+    Clubhouse round 8: as duas últimas do Hotancold, 9717,0 e 9721,5, nas 5. Nas 35 leituras de treino com a segunda metade há 16
+    rounds com essa prova em 2 telas ou mais, e nos 16 o jogador tem as duas kills."""
+    put = False
+    while halves:
+        t, _, who = halves[0]
+        group = [h for h in halves if h[2] == who and h[0] - t <= JOIN_NEAR_S]
+        halves = [h for h in halves if not any(h is g for g in group)]
+        lns = [h[1] for h in group]
+        t, tiles, keys = sorted(h[0] for h in group)[len(group) // 2], {ln.tile for ln in lns}, {_line_key(ln) for ln in lns}
+        kills = [e for e in (*rk.events, *((opener,) if opener is not None else ())) if e.kind == "kill"]
+        deaths = [e for e in (*rk.events, *((opener,) if opener is not None else ())) if e.kind == "morte"]
+        lo, hi = min(ln.birth for ln in lns), t + REBORN_S
+        his = [e for e in kills if e.who == who and lo - GROUP_GAP_S <= e.t <= hi]
+        if len(tiles) < JOIN_TILES or sum(e.count for e in his) != 1 or not any(_line_key(ln) in keys for ln in his[0].lines):
+            continue
+        if any(e.who == who and lo - JOIN_GAP_S <= e.t <= hi for e in friendly) or any(
+                (e.kind == "morte" or e.who != who) and abs(e.t - t) <= JOIN_NEAR_S and (e.lines or e.spliced)
+                and tiles.isdisjoint(ln.tile for ln in e.lines or e.spliced) for e in (*kills, *deaths)):
+            continue
+        if sum(rk.kills.values()) >= ROUND_KILLS or any(e.who == who and e.t < t - ULTIMA_DEAD_S for e in deaths):
+            continue
+        rk.events.append(FeedEvent(t, "kill", who, 1, len(tiles), {}, filled=True, spliced=tuple(lns)))
         rk.kills[who] = rk.kills.get(who, 0) + 1
         put = True
     return put
@@ -6563,6 +7073,8 @@ def _net_joint(ev, rk: RoundKills, reads: list[tuple[str, str, tuple[Line, ...]]
 # (0.17.54) ``_stacked_kills``: duas kills seguidas do mesmo jogador, uma em cima da outra na mesma tela, por STACK_FRAMES
 # quadros ou mais
 STACK_FRAMES = 2
+STACK_HOLES = 2               # (0.17.63) telas com a linha de baixo e a fileira da de cima vaga (``_hole``)
+STACK_NET = 0.70              # (0.17.63) a rede, em quem matou, nas duas linhas da pilha das outras telas; numa delas, SOLO_NET
 CUT_TILES = 2                 # (0.17.58) telas que mostram sozinha a linha que outra corta em duas fileiras (``_cut_lines``)
 
 
@@ -6578,27 +7090,45 @@ def _same_row(a: Line, b: Line, gap: float = LINE_GAP_S) -> bool:
 
 def _stacks(feed: list[Line], start: float, end: float) -> dict[str, list[tuple[Line, Line]]]:
     """Quem matou -> [(linha de cima, linha de baixo)]: as linhas dele que uma tela mostra ao mesmo tempo, em fileiras
-    diferentes, lidas pela rede com SOLO_NET e com a vítima do adversário (SOLO_OTHER). A linha nova entra embaixo e a velha só
-    sobe: a de cima nasceu antes ou junto. Com a mais velha embaixo, o rastreio da velha seguiu com a linha nova, e a de cima é
-    a própria velha achada de novo (``_leftover``)."""
+    diferentes (``_over``), lidas pela rede com STACK_NET e com a vítima do adversário (SOLO_OTHER). A linha nova entra embaixo e
+    a velha só sobe: a de cima nasceu antes ou junto. Com a mais velha embaixo, o rastreio da velha seguiu com a linha nova, e a de
+    cima é a própria velha achada de novo (``_leftover``)."""
     size = len(NAMES)
-    sharp: dict[tuple[int, int], list[Line]] = {}
+    read: dict[tuple[int, int], list[Line]] = {}
     for ln in feed:
         p = getattr(ln, "net_all", None)
         if p is None or not start <= ln.birth <= end:
             continue
         w = max(range(2 * size), key=lambda i: p[i])
-        if w < size and p[w] >= SOLO_NET and 1 - sum(p[size:2 * size]) >= SOLO_OTHER:
-            sharp.setdefault((ln.tile, w), []).append(ln)
+        if w < size and p[w] >= STACK_NET and 1 - sum(p[size:2 * size]) >= SOLO_OTHER:
+            read.setdefault((ln.tile, w), []).append(ln)
     out: dict[str, list[tuple[Line, Line]]] = {}
-    for (_, w), lns in sharp.items():
+    for (_, w), lns in read.items():
         for up in lns:
-            rows = {o.t: o.pos for o in up.obs}
             for low in lns:
-                above = [rows[o.t] > o.pos for o in low.obs if o.t in rows]
-                if low is not up and up.birth <= low.birth and len(above) >= STACK_FRAMES and all(above):
+                if low is not up and up.birth <= low.birth and _over(up, low) >= STACK_FRAMES:
                     out.setdefault(NAMES[w], []).append((up, low))
     return out
+
+
+def _hole(low: Line, up: int, lns: list[Line]) -> bool:
+    """A tela de ``low`` (``lns``: as linhas dela) tem uma linha do feed que o rastreio não seguiu, ``up`` fileiras acima da ``low``?
+    O feed não deixa fileira vaga: com uma linha mais velha acima desse lugar e nenhuma nele, em STACK_FRAMES quadros, há uma
+    linha ali."""
+    n = 0
+    for o in low.obs:
+        want, older = o.pos + up, False
+        for x in lns:
+            row = next((y.pos for y in x.obs if y.t == o.t), None)
+            if x is low or not x.obs or row is None and not x.obs[-1].t < o.t <= _last_seen(x) + 0.5 / FPS:
+                continue
+            # (depois das observações guardadas, a linha está na última fileira ou mais acima)
+            if row == want or row is None and x.obs[-1].pos <= want:
+                break
+            older = older or x.birth < low.birth and (x.obs[-1].pos if row is None else row) > want
+        else:
+            n += older
+    return n >= STACK_FRAMES
 
 
 def _cut_lines(feed: list[Line]) -> set[int]:
@@ -6659,9 +7189,12 @@ def _stacked_kills(rk: RoundKills, feed: list[Line], start: float, end: float, a
 
     A prova é uma destas:
 
-    - outra tela mostra a mesma pilha, nítida nas duas linhas, a até GROUP_GAP_S;
+    - outra tela mostra a mesma pilha, com STACK_NET nas duas linhas, a até GROUP_GAP_S;
     - as duas linhas foram vistas SOLO_SEEN vezes ou mais, e cada uma tem o nome dele na frente (NET_CONFIRM) na mesma linha
-      física de outra tela (``_same_row``).
+      física de outra tela (``_same_row``);
+    - (0.17.63) STACK_HOLES outras telas ou mais mostram a de baixo com o nome dele e a fileira da de cima vaga (``_hole``): há uma
+      linha ali que o rastreio delas não seguiu (ARIAL 7/10 Kafe round 11, duas kills do GMZ no mesmo segundo: a de cima só a
+      tela 6 leu). Fica marcada para conferir (``FeedEvent.vacant``).
 
     A rede pode ler numa linha o nome da linha de baixo, que aparece na borda do recorte (ARIAL 6/15 Lair round 7: "Kason ->
     Godville" lida "Atom" na tela 2, com o Atom logo embaixo; as telas 3, 4 e 7 leem o Kason): outro nosso com OTHER_NET na mesma
@@ -6676,6 +7209,7 @@ def _stacked_kills(rk: RoundKills, feed: list[Line], start: float, end: float, a
     junto, a linha de baixo votava na ordem do primeiro duelo (``_came_first``). A pilha vista só num relâmpago
     (``FeedEvent.short``) não dá o primeiro duelo.
 
+    M80 9/6 Bank round 8: duas kills do Hotancold, já empurradas pela morte dele quando as telas acham a 2ª;
     M80 8/27 Bank round 3: "Kason -> Ashn" e, 1 s depois, "Kason -> Gaveni"; Labs round 7: "SpiriTz -> Gaveni", com
     "Kason -> Ashn" e "SpiriTz -> dfuzr" embaixo. SSG 6/16 pt 2 Bank round 12: 3 kills do Atom nos 2 s antes do banner; contava
     1 e passa a contar 2 (a leitura acaba antes de guardar a linha da 3ª)."""
@@ -6689,11 +7223,18 @@ def _stacked_kills(rk: RoundKills, feed: list[Line], start: float, end: float, a
         def agrees(ln: Line) -> bool:
             return any(m.net_all[w] >= NET_CONFIRM and m.net_all[w] == max(m.net_all[:2 * size]) for m in others(ln))
 
-        def against(lns) -> int:
-            return len({m.tile for ln in lns for m in others(ln, GROUP_GAP_S)
-                        if any(x >= OTHER_NET for i, x in enumerate(m.net_all[:2 * size]) if i != w)})
+        def against(lns, least: int = 0) -> int:
+            return len({m.tile for ln in lns for m in others(ln, GROUP_GAP_S) if m.seen > least
+                        and any(x >= OTHER_NET for i, x in enumerate(m.net_all[:2 * size]) if i != w)})
+
+        def holes(up: Line, low: Line) -> set[int]:
+            rows = _above(up, low)
+            return {m.tile for m in others(low) if rows and m.net_all[w] >= NET_CONFIRM and m.net_all[w] == max(m.net_all[:2 * size])
+                    and _hole(m, rows, [x for x in feed if x.tile == m.tile])}
 
         for up, low in sorted(pairs, key=lambda p: (p[0].birth, p[1].birth, p[0].tile)):
+            if min(up.net_all[w], low.net_all[w]) < SOLO_NET:
+                continue
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 return put
             near = [e for e in (*rk.events, *((opener,) if opener is not None else ()))
@@ -6703,8 +7244,10 @@ def _stacked_kills(rk: RoundKills, feed: list[Line], start: float, end: float, a
                 continue
             again = [(a, b) for a, b in pairs if a.tile != up.tile and abs(a.birth - up.birth) <= GROUP_GAP_S
                      and abs(b.birth - low.birth) <= GROUP_GAP_S]
-            contrary = max(against(lns) for lns in zip((up, low), *again))       # (a linha de cima e a de baixo, em cada tela)
-            if again:
+            vacant = not again and len(holes(up, low)) >= STACK_HOLES
+            # (a linha de cima e a de baixo, em cada tela; o relâmpago da linha subindo não desmente a fileira vaga)
+            contrary = max(against(lns, MIN_OBS if vacant else 0) for lns in zip((up, low), *again))
+            if again or vacant:
                 if contrary >= 2:
                     continue
             elif min(up.seen, low.seen) < SOLO_SEEN or contrary or not (agrees(up) and agrees(low)):
@@ -6720,7 +7263,7 @@ def _stacked_kills(rk: RoundKills, feed: list[Line], start: float, end: float, a
             same = [ln, *(m for m in others(ln) if m.net_all[w] >= NET_CONFIRM)]
             fe = FeedEvent(ln.birth, "kill", who, 1, len({m.tile for m in same}),
                            {m.tile: (m.birth, -m.obs[0].pos) for m in reversed(same)}, solo=True, lines=tuple(same),
-                           short=all(m.seen <= MIN_OBS for m in same))
+                           short=all(m.seen <= MIN_OBS for m in same), vacant=bool(vacant))
             if _same_team(fe, apart) or any(_friendly(m, who, rk, others(m), owners or {}) for m in (up, low)):
                 continue
             for evs in (rk.events, rk.order_only):
@@ -6771,6 +7314,44 @@ def _wiped_at_banner(ev, rk: RoundKills, reason: str, planted: bool) -> bool:
     if not _eliminated_at_banner(rk, ev.t_start, reason):
         return False
     return any(e.kind == "morte" and e.tiles >= 2 and e.t >= ev.t_start - LAST_DEATH_S for e in rk.events)
+
+
+# (0.17.63) Grade: do plant deles à explosão passam 45 s (``PLANT_LEFT_S``), e a defesa só perde por ela ou eliminada. Nas lives de
+# treino (29/12), os 9 rounds perdidos na defesa com explosão tiveram o relógio vermelho 45,0 ou 45,5 s antes do banner, como
+# os nossos plants que explodiram; os outros 62 com verdade, de 0,5 a 43,5 s antes, e nos 62 morreram os 5
+PLANT_EARLY_S = 5.0       # a folga: vale o plant a menos de 40 s do banner, sem nenhum perto dos 45 s ...
+PLANT_LATE_S = 15.0       # ... nem até isto antes deles: o banner pode ter sido lido com atraso (no treino, nenhum de 46 a 100 s)
+PLANT_WATCH = (3, 4)      # telas lidas logo antes do plant (``objective.LOOK_S``), com tantos quadros: ele não começou antes
+WIPED_BY_PLANT = "plant deles"      # ``RoundKills.wiped_by``
+
+
+def _wiped_after_plant(ev, records: list[dict], cand: list[Line]) -> bool:
+    """(0.17.63) Grade: o round perdido na defesa pouco depois do plant deles não acabou com a explosão, que leva 45 s: foi o time
+    eliminado, e com 4 mortes nossas lidas o 5º também morreu. O ícone do round no placar é o do objetivo, que não diz se
+    o time morreu (``cause.wiped_out``), e o motivo do banner não foi lido (Weibo 31/10 Fortress round 6: o plant 2 s antes do banner,
+    e a linha "... -> Kason.100T", miúda, sem nome em nenhuma tela).
+
+    ``records``: os plants da ação do round (``ObjectiveTracker.records``); ``cand``: as linhas dele no feed (``_wiped_lines``). Não
+    vale com o plant perto dos 45 s, nem com o que as telas podiam não ter visto começar, nem com o desativador nosso, nem com a
+    ampulheta no placar ou um motivo de outro fim ("FAILED TO DISABLE THE DEFUSER"). É a última regra das mortes: a dos ícones, que
+    diz a hora, vem antes."""
+    from .objective import carried, ours
+
+    rk, reason = ev.kills, getattr(ev, "reason_text", "") or ""
+    if (len(rk.died) != len(NAMES) - 1 or getattr(ev, "result", None) != LOSS or for_decision(ev)[1] != DEF
+            or "FAIL" in normalize(reason) or _team_loss(ev, reason)[1] is not None):
+        return False
+    near = [r for r in records if ev.t_start - r["t"] <= PLANT_LEFT_S + PLANT_LATE_S]
+    if not near or any(ev.t_start - r["t"] > PLANT_LEFT_S - PLANT_EARLY_S or ours(r) or carried(r) for r in near):
+        return False
+    tiles, frames = PLANT_WATCH
+    first = min(near, key=lambda r: r["t"])
+    if sum(sum(q[0] < first["t"] for q in seen["quadros"]) >= frames for seen in first["telas"].values()) < tiles:
+        return False
+    rk.wiped, rk.wiped_by = [w for w in NAMES if w not in rk.died], WIPED_BY_PLANT
+    rk.died.update(NAMES)
+    _wiped_lines(rk, cand)
+    return True
 
 
 class _BannerLines:
@@ -6908,13 +7489,26 @@ def _last_hint(ev, rk: RoundKills, start: float, banner: _BannerLines, evs: list
     return None if best is None else (best["who"], best["t"])
 
 
+def _team_eliminated(ev, reason: str) -> bool:
+    """O motivo lido no banner do round perdido é "YOUR TEAM HAS BEEN ELIMINATED"? (0.17.63) Mesmo borrado
+    (``banner.lost_by_elimination``), em qualquer leitura dele, se nenhuma é um "FAILED TO ...". O último round do mapa não tem
+    placar depois dele, e o motivo é a única prova: no WC 6/14 Consulate round 12, "DUHTEAMHASEEELUNIANE" sobre um
+    fundo branco, faltava a morte do Atom, nascida com o banner, e nada avisava."""
+    if reason_side(reason) == LOSS:
+        return True
+    texts = [reason, *(getattr(d.reading, "reason_text", "") or "" for d in getattr(ev, "readings", ()))]
+    return not any("FAIL" in normalize(t) for t in texts) and any(map(lost_by_elimination, texts))
+
+
 def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
     """Round perdido: (o motivo de eliminação lido no banner, a mira do placar, plant nosso que
     eles desativaram). O ícone do round na linha do tempo do placar (``cause.wiped_out``): com a
     mira, os 5 morreram; com a ampulheta, não; sem ele (ou com o losango), None: vale o que já
     valia, menos no plant nosso que eles desativaram (o round acaba na desativação, e uma morte
     junto com o banner não quer dizer time eliminado). Com "FAILED TO PROTECT THE DEFUSER" lido no
-    banner, o ícone não é usado."""
+    banner, o ícone não é usado.
+
+    (0.17.63) O motivo borrado também vale (``_team_eliminated``)."""
     from .objective import banner_objective
 
     cause, side = for_decision(ev)
@@ -6924,7 +7518,7 @@ def _team_loss(ev, reason: str) -> tuple[bool, bool | None, bool]:
         # BOMB": acabou o tempo; "FAILED TO DISABLE THE DEFUSER": o desativador deles
         # terminou) também valem mais que a mira: alguém estava vivo
         by_icon = None
-    return reason_side(reason) == LOSS, by_icon, our_objective(ev.result, cause, side) == OUR_PLANT
+    return _team_eliminated(ev, reason), by_icon, our_objective(ev.result, cause, side) == OUR_PLANT
 
 
 def decide(maps, lines_: list[Line], objective: list[dict] | None = None, devices: list | None = None,
@@ -6933,7 +7527,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
            presence: list | None = None, messages: list[int] | None = None,
            profiles: dict[int, int] | None = None, icons: dict | None = None,
            labeled: list[FeedEvent] | None = None, renames: list | None = None, joined: dict | None = None,
-           lent: dict[int, list] | None = None) -> None:
+           lent: dict[int, list] | None = None, clock: list | None = None) -> None:
     """A decisão das kills, mortes, primeiro duelo e Objetivo de cada round (``_decide``). O round sem banner lido em que
     o feed mostra o fim (``_hidden_banners``) é decidido como se o banner fosse nessa hora, e depois volta a ser o
     round sem banner (o relatório não dá link para uma hora estimada)."""
@@ -6941,7 +7535,7 @@ def decide(maps, lines_: list[Line], objective: list[dict] | None = None, device
         moved: list[tuple] = []
         try:
             _decide(maps_, lines_, objective, devices, slots, single, prompts, their_tk, cards, presence, messages, profiles,
-                    icons, labeled, renames, moved, joined, lent)
+                    icons, labeled, renames, moved, joined, lent, clock)
         finally:
             for ev, t_start, t_end in moved:
                 ev.t_start, ev.t_end, ev.placeholder = t_start, t_end, True
@@ -7051,7 +7645,7 @@ def _from_redone(maps, lines_, run, presence: list | None = None) -> None:
 
 def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, prompts, their_tk, cards, presence, messages,
             profiles, icons, labeled, renames, moved: list[tuple], joined: dict | None = None,
-            lent: dict[int, list] | None = None) -> None:
+            lent: dict[int, list] | None = None, clock: list | None = None) -> None:
     """Põe ``ev.kills`` (RoundKills) em cada round com janela conhecida; com o que foi visto na
     barra de cima (``objective``, os plants de ``ObjectiveTracker``), os quadros com o aparelho
     de desativar (``devices``), o brilho do ícone do dono de cada tela (``slots``, que dá de quem
@@ -7066,7 +7660,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     que "nasce" ali é a do round anterior voltando à tela (no Liquid 03/11, a morte do GMZ e do
     Hotancold no fim do round 9 reapareceu 3 s depois do banner e virava o primeiro duelo do
     round 10) ou uma leitura falsa (M80 6/15 Consulate round 9: uma "kill do Atom" 45 s depois
-    do banner do round 8; o primeiro duelo era a morte do GMZ, 2 minutos depois).
+    do banner do round 8; o primeiro duelo era a morte do GMZ, 2 minutos depois). Com o relógio do round
+    das telas (``clock``, desde a 0.17.53), também não conta nada de antes da ação (``_action_start``).
 
     Round perdido com o motivo "YOUR TEAM HAS BEEN ELIMINATED" no banner, ou com a mira no ícone
     dele na linha do tempo do placar (``ev.cause``, de ``rounds.apply_causes``): os 5 morreram,
@@ -7081,6 +7676,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     Fogo amigo: nosso matando nosso é a morte da vítima e nenhuma kill (``label``, ``_teamkills``,
     ``_net_teamkill``, ``feedocr.parse``), então, como 1ª linha do round, dá o OPD da vítima (a regra do
     analista).
+    (0.17.63) Na grade, a linha lida como kill nossa em que a cor ou a rede diz que os dois são adversários é a morte de um deles
+    (``RoundKills.foes``, que ``close_counts`` põe em ``theirs``), e a kill não volta por outra regra (``friendly``).
     Adversário matando adversário (``their_tk``: (nascimento, posição) das linhas de
     ``feedocr.their_teamkills``, só na live de uma tela só) não é kill nem morte nossa: o primeiro
     duelo continua a 1ª linha com um dos nossos, e o round em que ela veio antes de todas as nossas
@@ -7128,6 +7725,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     evs = events(feed, owners=owners, calibrated=calibrated, grid=not single, wiped=not single,
                  profiles=None if single else profiles, messages=said)
     by_birth = {(ln.tile, round(ln.birth, 2)): ln for ln in feed}    # (F5) ``_add_extra``
+    by_birth |= {_line_key(ln): ln for ln in feed}                   # (e com a fileira: ``_net_denies``)
     by_tile: dict[int, list[Line]] = {}                              # ``_rest_of``
     for ln in feed if not single else ():
         by_tile.setdefault(ln.tile, []).append(ln)
@@ -7160,6 +7758,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     pushed = [] if single else _pushed_reads(feed)
     banner = None if single else _BannerLines(feed, owners, said)
     halves = _joined_halves(lines_, joined, set(messages or ()), presence) if joined and not single else []
+    twice = _pushed_halves(lines_, joined, set(messages or ())) if joined and not single else []
+    dying = _joined_halves(lines_, joined, set(messages or ()), presence, dead=True) if joined and not single else []
     side_index = None
     apart_index = None
     net_index = None
@@ -7167,14 +7767,18 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         if single:
             hi = max(hi, ev.t_start + END_PAD_SINGLE_S)
         rk = RoundKills(start_missing=id(ev) in missing, end_unseen=id(ev) in guessed)
-        start = lo + quiet
+        start = max(lo + quiet, _action_start(clock, lo, ev.t_start))
         ev.early_end = since.get(id(ev), EARLY_END_S) < EARLY_END_S and not any(
             start <= rec["t"] <= ev.t_start + LAST_DEATH_S for rec in objective or ())
         inside = [fe for fe in evs if start <= fe.t < hi]
         friendly: list[FeedEvent] = []
-        foes: list[tuple[float, int]] = []          # (0.17.57) o fogo amigo deles que a rede vê
+        foes: list[FeedEvent] = []                  # (0.17.57) o fogo amigo deles que a rede vê (e, 0.17.63, a cor)
         if single:
             inside = [fe for fe in inside if not _marker(fe, inside)]
+        if dying:
+            won = (getattr(ev, "fixed_from", None) or getattr(ev, "result", None)) == WIN
+            inside = sorted(inside + _joined_deaths([h for h in dying if start <= h[0] < hi], inside, won, feed),
+                            key=lambda e: (e.t, e.kind, e.who))
         weak: list[FeedEvent] = []
         need = [fe for fe in needed if start <= fe.t < hi]
         reborn: list[FeedEvent] = []
@@ -7204,6 +7808,10 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                     apart_index = _apart_index(feed)
                 if _same_team(fe, apart_index):
                     friendly.append(fe)
+                    if net_index is None:
+                        net_index = _net_index(feed)
+                    if _foe_died(fe, inside, net_index, True):
+                        foes.append(fe)
                     continue
                 # (0.17.57) nem a que a rede das telas dela diz que é fogo amigo: a nossa é a morte da vítima
                 if not single:
@@ -7214,13 +7822,18 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                         friendly.append(fe)
                         victim, hit = shot
                         if victim is None:
-                            foes.append(_order_key(fe))
+                            foes.append(fe)
                         if victim is not None and victim not in rk.died and not any(
                                 e.kind == "morte" and e.who == victim and not (e.order_only or e.wiped_only) for e in inside):
                             rk.events.append(FeedEvent(min(ln.birth for ln in hit), "morte", victim, 1, len(hit),
                                                        {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in hit}, lines=tuple(hit)))
                             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
                             rk.died.add(victim)
+                        continue
+                    # (0.17.63) nem a que quase todas as telas dão com a cor do mesmo time, se a rede também diz que é deles
+                    if _all_but_one(fe, apart_index) and _foe_died(fe, inside, net_index, True):
+                        friendly.append(fe)
+                        foes.append(fe)
                         continue
             rk.events.append(fe)
             if fe.kind == "kill":
@@ -7234,8 +7847,14 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 apart_index = _apart_index(feed)
             if net_index is None:
                 net_index = _net_index(feed)
-            friendly += [fe for fe in after if _same_team(fe, apart_index)
-                         or _net_teamkill(fe, inside + after, net_index, apart_index) is not None]
+            for fe in after:
+                same = _same_team(fe, apart_index)
+                nearly = not same and _all_but_one(fe, apart_index)
+                died = _foe_died(fe, inside + after, net_index, same or nearly)
+                if same or nearly and died or _net_teamkill(fe, inside + after, net_index, apart_index) is not None:
+                    friendly.append(fe)
+                    if died:
+                        foes.append(fe)
         if friendly:
             # (0.17.57) a linha do fogo amigo achada de novo numa tela não completa a conta do round ganho (CONTA-F, as cópias)
             need, reborn = ([fe for fe in group if not _of_teamkill(fe, friendly, feed)] for group in (need, reborn))
@@ -7292,10 +7911,12 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
         loss = _team_loss(ev, reason) if getattr(ev, "result", None) == LOSS else None
         if weak and loss is not None and (loss[0] or loss[1]):
             # time eliminado: a morte fraca numa tela só (WIPED_VICTIM) dá a hora da morte de quem
-            # o feed não mostrou morrendo de outro jeito (a 1ª dele no round)
+            # o feed não mostrou morrendo de outro jeito (a 1ª dele no round). (0.17.63) Menos a que as outras telas mostram como a morte
+            # de outro dos nossos (``_same_line``): numa tela a trilha passou de uma morte para a outra, e a hora é a da 1ª
             added = False
+            dead = [e for e in rk.events if e.kind == "morte"]
             for who in NAMES:
-                mine = [fe for fe in weak if fe.who == who]
+                mine = [fe for fe in weak if fe.who == who and not any(_same_line(ln, e) for ln in fe.lines for e in dead)]
                 if mine and who not in rk.died:
                     rk.events.append(min(mine, key=lambda e: e.t))
                     rk.died.add(who)
@@ -7370,10 +7991,24 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                 rk.last_hint = None
         if renames and _rename(rk, [x for x in renames if start <= x[0].t < hi]):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
-        if labeled and _add_extra(rk, [fe for fe in labeled if start <= fe.t < hi and not (
-                fe.kind == "kill" and friendly and _of_teamkill(fe, friendly, feed))], by_birth, opener, by_tile):
+        extra = [fe for fe in labeled or () if start <= fe.t < hi and not (
+            fe.kind == "kill" and friendly and _of_teamkill(fe, friendly, feed))]
+        if any(fe.kind == "kill" and fe.lines for fe in extra):
+            # (0.17.63) a kill dela também não vale na linha da nossa morte, nem na de dois do mesmo time
+            if apart_index is None:
+                apart_index = _apart_index(feed)
+            if net_index is None:
+                net_index = _net_index(feed)
+            extra, refused = _own_extra(extra, rk, apart_index, by_birth, reborn)
+            friendly += refused
+            foes += [fe for fe in refused if _foe_died(fe, inside, net_index, _same_team(fe, apart_index))]
+        if extra and _add_extra(rk, extra, by_birth, opener, by_tile):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         if halves and _joined_kills(rk, [h for h in halves if start <= h[0] < hi], feed, opener, friendly):
+            rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
+            if sum(rk.kills.values()) >= ROUND_KILLS:
+                rk.last_hint = None
+        if twice and _pushed_kills(rk, [h for h in twice if start <= h[0] < hi], opener, friendly):
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             if sum(rk.kills.values()) >= ROUND_KILLS:
                 rk.last_hint = None
@@ -7405,10 +8040,18 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
         # (a hora com 2 casas, como a refação lê do ``leituras.json.gz``: a análise e a refação
         # comparam igual, também no empate com a 1ª linha nossa)
+        # (a linha de uma kill nossa contada não é também a morte de um deles, e a mesma linha lida com dois nomes é uma morte só)
+        used = [e for e in rk.events if e.kind == "kill" and e.lines]
+        died: list[tuple[float, int]] = []
+        for fe in foes:
+            if not any(_on_row(ln, e) for ln in fe.lines for e in used):
+                used.append(fe)
+                died.append(_order_key(fe))
         theirs = sorted([(round(b, 2), -pos, b) for b, pos in their_tk or () if start <= b < hi]
-                        + [(round(b, 2), above, b) for b, above in foes])
+                        + [(round(b, 2), above, b) for b, above in died])
         if theirs and (first is None or theirs[0][:2] < _rounded_key(_order_key(first))):
             rk.their_teamkill = theirs[0][2]
+        rk.foes = sorted(round(b, 2) for b, _above in died)
         if loss is not None:
             by_reason, by_icon, defused_by_them = loss
             if by_reason or by_icon or (
@@ -7417,7 +8060,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                     by_icon is None and not single and not defused_by_them and id(ev) not in hidden and _wiped_at_banner(
                         ev, rk, reason, any(start <= rec["t"] <= ev.t_start + LAST_DEATH_S for rec in objective or ()))):
                 rk.wiped = sorted(set(NAMES) - rk.died, key=NAMES.index)
-                if by_icon and reason_side(reason) != LOSS:
+                if by_icon and not by_reason:
                     rk.wiped_by = "ícone do placar"
                 rk.died.update(NAMES)
                 if not single and rk.wiped:
@@ -7437,7 +8080,8 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             # os 10 ícones da barra (0.17.39 em diante): mortes nossas que faltam e o primeiro duelo (depois do
             # Objetivo: ele continua o de antes)
             icon_order = _icon_rules(windows, icons, tile_owners or whose,
-                                     maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows])
+                                     maps=[next(i for i, m in enumerate(maps) if ev in m.rounds) for ev, *_ in windows],
+                                     feed=feed)
             for ev, *_ in windows:
                 ours = icon_order[id(ev)][2] if id(ev) in icon_order else []
                 ev.kills.bar = dict(tile_owners or whose), [(d.t, dict(d.slots), sorted(near)) for d, near in ours]
@@ -7446,6 +8090,10 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                                          segments_now(presence, p.rec["t"] - LOOK_S, p.rec["t"] + LOOK_S), tile_owners)
                     for p in plants if id(p.ev) in icon_order}
             name_planters(plants, prompts, bars, (icons or {}).get("geometria"), NAMES)
+            for ev, lo, hi, quiet in windows:
+                if id(ev) not in hidden:
+                    _wiped_after_plant(ev, [rec for rec in objective if lo + quiet <= rec["t"] <= ev.t_start + LAST_DEATH_S],
+                                       [ln for ln in feed if lo + quiet <= ln.birth < hi])
     else:
         _objective_by_icon(maps, single)
     _mark_unseen(maps, windows, hidden, _read_presence(presence, lent or {}), set(profiles or ()))
@@ -7507,9 +8155,11 @@ def apply_left(maps, left: list) -> int:
             if len(ours) != 1 or len(gone) > LEFT_MANY:
                 continue
             (who, t), = ours.items()
-            if who in rk.died or any(e.who == who and e.t > t for e in rk.events):
+            # (0.17.63) a morte que só o fim do round dá (``wiped``) é a dele, e a hora é a da saída
+            if who in rk.died and who not in rk.wiped or any(e.who == who and e.t > t for e in rk.events):
                 continue
             rk.died.add(who)
+            rk.wiped = [w for w in rk.wiped if w != who]
             rk.events.append(FeedEvent(t, "morte", who, 1, 1, {}, last=True))
             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
             added += 1
@@ -7649,7 +8299,9 @@ def close_counts(maps, kills: dict) -> int:
       1ª linha com um dos nossos ganha o aviso de ``their_teamkill_notes``;
     - a kill da conta do round (``FeedEvent.filled``, CONTA-F) posta nessa mesma linha sai: ela é deles. SSG 6/16 pt 2
       Border round 11: "Raid.SSG -> Dream.SSG" lida numa tela só como kill do GMZ, com as outras quatro sem nome nosso. A
-      kill emendada (``FeedEvent.spliced``) também sai, de propósito: a hora dela é estimada, e na dúvida fica o de antes;
+      kill emendada (``FeedEvent.spliced``) também sai, de propósito: a hora dela é estimada, e na dúvida fica o de antes.
+      (0.17.63) Com a cor de kill nossa, ela só sai se está na própria linha deles e a rede não dá o nome
+      (``_on_their_line``);
     - a kill que falta (uma só), com o feed sem leitura num trecho do round (``_unread``: o vídeo em tela cheia ou outra
       grade) em que só um dos nossos estava vivo: é dele, o único que podia matar. Não é o primeiro duelo
       (``FeedEvent.filled``). O trecho, até o feed voltar, tem de esconder uma linha inteira (AGAINST_LIFE_S). Tryout 5/5
@@ -7687,12 +8339,15 @@ def close_counts(maps, kills: dict) -> int:
         # (quem saiu: um só no round, como em ``apply_left``: mais gente saindo é a partida que acabou ou foi recriada)
         gone = [(t, who) for t, who, *_ in said.get("lista") or () if max(start, end - LEFT_S) <= t <= end - LEFT_END_S]
         # (sem olhar a hora das nossas: a kill e a queda deles podem vir juntas, como no SSG 7/31 Labs round 2, 4067,5 e 4068)
-        rk.theirs = sorted([(t, "morte") for t, *_ in said.get("deles") or () if start <= t < hi]
-                           + [(t, "saiu") for t, who in gone if who is None and len(gone) == 1])
+        found = [t for t, *_ in said.get("deles") or () if start <= t < hi]
+        # (0.17.63: e a que a decisão viu numa linha lida como kill nossa, ``RoundKills.foes``)
+        found += [t for t in rk.foes if not any(abs(t - x) <= LINE_GAP_S for x in found)]
+        rk.theirs = sorted([(t, "morte") for t in found] + [(t, "saiu") for t, who in gone if who is None and len(gone) == 1])
         dead = [t for t, kind in rk.theirs if kind == "morte"]
-        # (com a cor de kill nossa, SIDE_CUT, é outra linha: a kill e a queda deles entraram juntas)
-        for e in [e for e in rk.events if e.kind == "kill" and e.filled and (e.side is None or e.side < SIDE_CUT)
-                  and any(abs(e.t - t) <= LINE_GAP_S for t in dead)]:
+        # (com a cor de kill nossa, SIDE_CUT, é outra linha: a kill e a queda deles entraram juntas; a não ser que a linha da
+        # kill seja a própria da morte deles, ``_on_their_line``)
+        for e in [e for e in rk.events if e.kind == "kill" and e.filled and any(abs(e.t - t) <= LINE_GAP_S for t in dead)
+                  and (e.side is None or e.side < SIDE_CUT or _on_their_line(e, dead))]:
             rk.events.remove(e)
             rk.kills[e.who] -= e.count
         first = rk.first_event()
@@ -7722,6 +8377,19 @@ def close_counts(maps, kills: dict) -> int:
         rk.last_hint = None
         added += 1
     return added
+
+
+def _on_their_line(e: FeedEvent, dead: list[float]) -> bool:
+    """(0.17.63) A kill da conta do round (``FeedEvent.filled``), lida numa tela só, está na própria linha de uma morte deles
+    (``dead``, as horas de ``RoundKills.theirs``; ``feeddeles.find`` junta as linhas da fileira de baixo nascidas a até
+    LINE_GAP_S) e a rede não dá o nome como quem matou (NET_CONFIRM)? Então a cor dela não prova nada: na queda ou no próprio
+    explosivo não há quem matou, e o molde cai no cenário. C9 23/9 Lair round 5: o "[ícone] [um deles]" de 7759,5 lido "GMZ" numa
+    tela com 0,67, a rede dando 0,17 a ele e o lado em 1,21; SR 7/14 Kafe round 10, um deles matando outro deles em 2483,5: 0,67, 0,11 e
+    0,92."""
+    i = NAMES.index(e.who)
+    nets = [ln.net_all for ln in e.lines if getattr(ln, "net_all", None) is not None]
+    return bool(nets) and max(p[i] for p in nets) < NET_CONFIRM and any(
+        all(ln.obs and ln.obs[0].pos == 0 and 0 <= round(ln.birth - t, 2) <= LINE_GAP_S for ln in e.lines) for t in dead)
 
 
 ICON_MIN_TILES = 3        # morte vista em pelo menos 3 telas
@@ -7825,7 +8493,8 @@ def _whose_deaths(rk: RoundKills, ours: list, told: dict, by_order: dict[int, st
     return whose
 
 
-def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None) -> dict:
+def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None,
+                feed: list[Line] | None = None) -> dict:
     """Os 10 ícones da barra de cima (``icones.IconWatcher``, leituras da 0.17.39 em diante; ideia do analista): o
     ícone de quem morre apaga em todas as telas no mesmo meio segundo; o 5º dos nossos é o do dono da tela, e a tela
     de quem morre perde a barra (a câmera da morte).
@@ -7886,6 +8555,11 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
       Medido nas lives da icones_parte_1 e _2 (20/12, contra a 0.17.44): treino Died +7, 1º duelo +2; prova cega
       Died +2, 1º duelo +1; nenhuma célula pior. Como rótulo, as notas do nick aprendido mudavam e a prova cega
       perdia 1 kill e 1 primeiro duelo (SSG 5/4).
+    - (0.17.63) O nome pela ordem não confere a tela da própria pessoa nem o feed, e no fim de um round ganho a barra some das telas
+      e parece uma morte. Ele não vale quando os dois desmentem: a tela dela (``_own_tile_denies``) e o feed, lido nessa hora e sem
+      nenhuma linha que sobre (``_never_written``; ``feed``: as linhas). SSG 9/20 Lair round 2 e 5F 9/13 Kafe round 3 (o Atom) e
+      CAG 10/4 Villa round 2 (o Spiritz), as três de 1,5 a 2,5 s antes do banner. Um só não basta: nas lives de maio e junho
+      a tela "dela" às vezes é de outro, e a regra da tela sozinha tirava 6 mortes certas, todas com a linha delas no feed.
 
     Devolve {``id`` do round: (a ordem dos ícones do mapa, as mortes nossas dos ícones do mapa, as do round)}, como em
     ``_icon_order``: daí sai de quem é cada ícone na hora de um plant (``_bar_order``)."""
@@ -7893,6 +8567,7 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
     from .icones import OWNER_SLOT, ours_out, tile_series
 
     series = tile_series(icons["quadros"])
+    written = sorted(feed or (), key=lambda ln: ln.birth)
     pre: list = []
     for ev, lo, hi, quiet in windows:
         rk = getattr(ev, "kills", None)
@@ -7930,8 +8605,9 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
                 d.owners = [w for w in d.owners if w not in guessed]
             if maps is not None and not _icon_victims(d):
                 w = _order_name(d, order.get(maps[k], {}))
-                if w is not None and not any(e.kind == "kill" and e.who == w and e.t > d.t + ULTIMA_DEAD_S
-                                             for e in rk.events):
+                if (w is not None and not any(e.kind == "kill" and e.who == w and e.t > d.t + ULTIMA_DEAD_S
+                                              for e in rk.events)
+                        and not (_own_tile_denies(d, w, ours, own) and _never_written(d, w, rk.events + rk.order_only, written))):
                     by_order[id(d)] = w
         told = _told_by_feed(ours, rk.events)
         whose = _whose_deaths(rk, ours, told, by_order, ev.t_start)
@@ -8106,6 +8782,11 @@ def _photo_extra(rk: RoundKills, t: float, dead: tuple[int, int], late: float = 
 # 0,92/0,67/0,59, e o Atom morre de novo em 3352,5). (b) Sem evento, a linha antes do 1º evento que a rede dá à
 # vítima ausente em 2+ telas só ordena o 1º duelo (FaZe 5/3 Labs r8, 8008,0: "soulz1.FaZe -> Kason.SSG", rede
 # 0,43 e 0,69, meio segundo antes da kill do Spiritz). As mortes do round não mudam (o time todo morreu).
+# (c) (0.17.63) Sem evento, a linha de depois do 1º evento que a rede dá à vítima ausente em 3+ telas, com as notas de (a), diz a
+# hora da morte e quem matou (Weibo 31/10 Fortress r6, 2061,0: rede 0,54/0,62/0,54/0,53/0,52, o 2º nome no máximo 0,24). Em menos
+# telas, só a linha que a rede lê com certeza (SOLO_NET, SOLO_OTHER): a que as regras de sempre recusam pela conta das telas ou
+# dos quadros (WC 6/14 Consulate r12, a morte do Atom com 0,98 em 3 quadros da tela 8 e 0,96 em 2 da tela 1, 1,5 s depois). Não vale
+# a que é a linha de outro jogador trocada numa tela (``_line_of_another``)
 WIPED_NET = 0.50
 WIPED_MARGIN = 0.25
 WIPED_TILES = 3
@@ -8171,7 +8852,55 @@ def _wiped_lines(rk: RoundKills, cand: list[Line]) -> None:
             continue
         b = min(o.birth for o in cl.values())
         rk.order_only.append(FeedEvent(b, "morte", NAMES[v], 1, len(cl), order_only=True, lines=tuple(cl.values())))
-        return
+        break
+    _wiped_when(rk, [ln for ln in cand if id(ln) not in used and ln.birth >= first + WIPED_TOL_S])
+
+
+def _line_of_another(ln: Line, shown: list) -> bool:
+    """A linha ``ln``, que a rede lê como a morte de um dos nossos, é a de outro jogador? ``shown``: as linhas de cada lance de outro.
+    É, se outras telas mostram um deles nascer com ela (GROUP_GAP_S, a janela em que as telas são juntadas) e a tela dela não: é a
+    mesma linha, com o nome trocado nesta tela. C9 10/6: uma das 5 telas dava ao Hotancold, com 0,85 a 0,97, as mortes do Atom que as
+    outras 4 liam."""
+    return any(all(o.tile != ln.tile for o in lines) and any(abs(o.birth - ln.birth) <= GROUP_GAP_S for o in lines) for lines in shown)
+
+
+def _wiped_when(rk: RoundKills, cand: list[Line]) -> None:
+    """(c) do comentário acima: a linha de ``cand`` (as que nenhum evento usou) que a rede dá a cada vítima ausente vira a morte
+    dela (``FeedEvent.wiped_only``: diz quando, e não se ela morreu)."""
+    n = len(NAMES)
+    known = {o.who for o in rk.order_only if o.kind == "morte"}
+    best: dict[str, tuple[float, dict[int, Line]]] = {}
+    for ln in sorted(cand, key=lambda x: x.birth):
+        cl = _net_cluster(cand, ln.birth, WIPED_SEEN)
+        if len(cl) < WIPED_TILES:
+            continue
+        mv = np.mean([o.net_p[n:2 * n] for o in cl.values()], axis=0)
+        mk = np.mean([o.net_p[:n] for o in cl.values()], axis=0)
+        v = int(np.argmax(mv))
+        if (NAMES[v] not in rk.wiped or NAMES[v] in known or mv[v] < WIPED_NET or mk.max() >= WIPED_KILLER_MAX
+                or mv[v] - max(mv[i] for i in range(n) if i != v) < WIPED_MARGIN):
+            continue
+        if NAMES[v] not in best or mv[v] > best[NAMES[v]][0]:
+            best[NAMES[v]] = (float(mv[v]), cl)
+    net = {who: [ln for ln in cand if ln.seen >= MIN_OBS and (p := getattr(ln, "net_p", None)) is not None
+                 and p[n + i] >= SOLO_NET and 1 - sum(p[:n]) >= SOLO_OTHER]
+           for i, who in enumerate(NAMES) if who in rk.wiped and who not in known}
+    for who, mine in net.items():
+        if who in best:
+            continue
+        shown = [e.lines for e in rk.events if e.who != who] + [tuple(cl.values()) for w, (_, cl) in best.items() if w != who]
+        sure = [ln for ln in mine if not _line_of_another(ln, shown + [
+            [o for o in x if abs(o.birth - ln.birth) <= LAG_MAX_S] for w, x in net.items() if w != who])]
+        # (todas da mesma morte, e nenhuma kill dele depois dela)
+        if (sure and max(o.birth for o in sure) - min(o.birth for o in sure) <= LAG_MAX_S and not any(
+                e.kind == "kill" and e.who == who and e.t > min(o.birth for o in sure) + ULTIMA_DEAD_S for e in rk.events)):
+            best[who] = (1.0, {ln.tile: ln for ln in sorted(sure, key=lambda o: -o.birth)})
+    for who, (_, cl) in best.items():
+        rk.events.append(FeedEvent(min(o.birth for o in cl.values()), "morte", who, 1, len(cl), wiped_only=True,
+                                   lines=tuple(cl.values())))
+        rk.wiped = [w for w in rk.wiped if w != who]
+    if best:
+        rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
 
 
 def _owners_by_elimination(owners: dict[int, str], series: dict, start: float,
@@ -8319,6 +9048,53 @@ def _order_name(d, order: dict) -> str | None:
         return None
     (w, k), = got.most_common(1)
     return w if k >= ICON_ORDER_MIN and k >= ICON_ORDER_FRAC * len(d.slots) else None
+
+
+# (0.17.63) A morte só dos ícones, com o nome pela ordem deles, que ninguém escreveu (``_never_written``)
+ICON_LINE_S = (1.0, 2.5)  # a linha dela no feed nasce de 1 s antes a 2,5 s depois do apagão (nas certas, de 0 a 2 s depois)
+ICON_LINE_TILES = 3       # telas em que o feed foi lido nessa hora: uma linha de lá é de um evento do round
+ICON_LINE_FREE = 2        # ... e em menos telas que isto sobra uma linha que pode ser a dela
+ICON_LINE_NET = 0.50      # a linha a que a rede dá outro rótulo com esta nota não é a dela
+
+
+def _own_tile_denies(d, who: str, ours: list, own: dict[int, str]) -> bool:
+    """(0.17.63) A tela do próprio ``who`` diz que a morte ``d`` dos ícones, que só ganhou nome pela ordem deles, não é a dele: o
+    ícone dele continua aceso depois (``icones.IconDeath.lit``), ou na mesma hora (ICON_BURST_S) apagou nela o ícone de outro dos
+    nossos e não o dele, que é sempre o 5º (``icones.OWNER_SLOT``). ``ours``: as mortes nossas do round pelos ícones; ``own``: o
+    dono de cada tela nele."""
+    from .icones import OWNER_SLOT
+
+    if any(_FROM_OPENING.get(w, w) == who for w in d.lit):
+        return True
+    there = {x.slots[tile] for tile, w in own.items() if _FROM_OPENING.get(w, w) == who
+             for x in ours if tile in x.slots and abs(x.t - d.t) <= ICON_BURST_S}
+    return bool(there) and OWNER_SLOT not in there
+
+
+def _never_written(d, who: str, events: list[FeedEvent], feed: list[Line]) -> bool:
+    """(0.17.63) O feed foi lido na hora da morte ``d`` dos ícones (ICON_LINE_TILES), e não sobra nele uma linha que possa ser a da
+    morte de ``who``: toda morte escreve a sua em todas as telas. ``events``: os do round; ``feed``: as linhas, por nascimento.
+
+    A tela com uma linha emendada (vista mais que uma vida, REBORN_LIFE) cuja 2ª nasceu nessa hora, uma vida antes do sumiço, também
+    não prova nada: a dele pode ser essa (``_joined_deaths``). Outlast 6/4 Kafe round 8: a morte do Kason está assim em 3 das 4
+    telas. A linha que só passou de uma vida por um quadro ou dois não chega lá (5F 9/13 Kafe round 3)."""
+    a, b = (bisect_left(feed, d.t - ICON_LINE_S[0], key=lambda ln: ln.birth),
+            bisect_right(feed, d.t + ICON_LINE_S[1], key=lambda ln: ln.birth))
+    used = {_line_key(ln) for e in events for ln in e.lines or ()}
+    labels = [(kind, name) for kind in ("kill", "morte") for name in NAMES]
+    read, free = set(), {ln.tile for ln in feed[:b] if ln.seen > REBORN_LIFE
+                         and -ICON_LINE_S[0] <= _last_seen(ln) - (JOIN_LIFE - 1) * JOIN_STEP_S - d.t <= ICON_LINE_S[1]}
+    for ln in feed[a:b]:
+        if ln.seen < MIN_OBS:
+            continue
+        if _line_key(ln) in used:
+            read.add(ln.tile)
+            continue
+        net = getattr(ln, "net_all", None)
+        top = None if net is None else max(range(len(labels)), key=lambda i: net[i])
+        if top is None or net[top] < ICON_LINE_NET or labels[top] == ("morte", who):
+            free.add(ln.tile)
+    return len(read) >= ICON_LINE_TILES and len(free) < ICON_LINE_FREE
 
 
 def _icon_victims(d) -> list[str]:

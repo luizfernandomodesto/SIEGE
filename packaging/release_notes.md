@@ -1,5 +1,21 @@
 ## Novidades nesta versão
 
+- **Os 7 rounds em que a kill ou a morte saía errada sem aviso agora saem certos.** São SSG 10/7 Villa round 1 e Kafe round 2, Weibo 31/10 Fortress round 6, CAG 10/12 Clubhouse round 8, C9 9/23 Lair round 2, SSG 9/20 Fortress round 8 e M80 9/6 Bank round 8. Cada um foi acertado pela causa, então vale para qualquer live:
+  - **Adversário matando adversário** não vira mais kill nossa quando o nome dele sai borrado.
+  - **Três ou quatro kills seguidas:** a que as outras empurravam para cima antes de ser lida agora conta.
+  - **A mesma linha do kill feed contada duas vezes**, quando outra entrava embaixo ou quando a tela congelava, conta uma vez só.
+  - **Kill de antes do round**, do treino entre dois mapas ou de um replay antigo, não entra mais.
+  - **A última morte do round** é lida mesmo em letra miúda, e o "YOUR TEAM HAS BEEN ELIMINATED" borrado agora é entendido: os 5 morreram.
+- **O programa relê o kill feed linha por linha, como eu faço (pedido seu).** Terminada a live, ele lê cada linha de novo, "quem matou > quem morreu", sem olhar o que já tinha decidido, e compara. Onde as duas leituras não batem, sai um "conferir" na aba Alertas, com as duas e o segundo do vídeo.
+- **Mais coisas que só eu pegava viraram alerta:** kill ou plant sem relógio, relógio que não bate com o vídeo, link que abre no round anterior, 1º duelo com prova fraca, plant ou defuse que não combina com as kills e ban em que a tela de revelação e os ícones discordam.
+- **Menos alerta à toa.** A kill ou a morte que o programa só tinha visto numa tela, e que a releitura confirma, passa para "só para saber". E o mesmo erro não acende mais dois alertas.
+- **O que ainda erra.** Em 3.107 rounds conferidos à mão, os com kill ou morte errada caíram de 38 para 11. Dos 11, 8 já acendiam alerta sem a releitura; com ela, que só existe em live nova, 10 acendem ou saem certos. Se você achar um erro sem alerta, me mande: ele vira conserto ou alerta novo.
+- **Nada piorou.** Nesses rounds, nas 170 leituras antigas e nas 37 lives dos últimos lotes, comparei com a 0.17.62 célula por célula: nenhum valor certo ficou errado.
+- **Live já rodada:** kills e mortes só mudam rodando o vídeo de novo, e a releitura também só existe em live nova. Nas pastas em que você já usou o "Relógio das kills", as horas são refeitas sozinhas no próximo envio.
+- **Não precisa colar o código no Google de novo** por causa desta versão.
+
+### Versão 0.17.62
+
 - **Aba "Alertas" (pedida por você).** A conferência que eu fazia com o zip agora é do próprio programa. Quando o vídeo termina, ele confere a conta de cada round e mostra na aba o mapa, o round, o que leu, por que desconfiou e a hora. Dois cliques na linha abrem o YouTube naquele ponto. "Já vi" tira o alerta da contagem, e "Abrir uma pasta..." mostra os de um conjunto já rodado.
 - **Três níveis.** **"?"** é o que ele não soube, e vai "?" para a planilha, como já ia. **"conferir"** é o que ele leu e achou estranho: o valor vai para a planilha, e o alerta diz qual round olhar. **"só para saber"** vem escondido; marque a caixinha para ver.
 - **A bomb nunca é deduzida.** O nome que não é daquele mapa agora vira "?" com alerta, em vez de sumir calado. O cadeado só avisa que duas bombs não combinam; quem decide é você.

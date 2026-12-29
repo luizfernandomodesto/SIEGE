@@ -28,7 +28,8 @@ VIDEO = "abcDEF_123-"
 LINK = re.compile(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}&t=([1-9]\d*)s")
 
 # Os ids do desenho, com o nível de cada um. Subir para "?" só com a palavra do analista; o ``nick_de_outro_time`` nasceu
-# "conferir" e desceu na medição do fechamento (23 rounds de treino, nenhum com erro de kill)
+# "conferir" e desceu na medição do fechamento (23 rounds de treino, nenhum com erro de kill); ``lance_sem_hora`` e
+# ``plant_sem_hora`` nasceram "só para saber" e subiram para "conferir" na medição de 29/12 (13 rounds, 12 acertados à mão)
 NASCEM = {
     DUVIDA: ("wl_nao_lido bomb_nao_vista kills_nao_lidas kills_faltam kills_sobram kills_cortadas objetivo_sem_autor "
              "personagem_nao_lido ban_nao_lido bomb_de_outro_mapa"),
@@ -36,14 +37,19 @@ NASCEM = {
                "objetivo_replay_discorda aviso_do_video ban_poucas_leituras lado_nao_lido kill_depois_de_morto "
                "mesmo_adversario_2x seis_mortes_deles linha_do_mesmo_time relogio_impossivel "
                "nomes_demais morte_so_pelos_icones duelo_nao_lido duelo_fora_da_ordem duelo_saiu_antes "
-               "objetivo_contra_o_icone plant_cedo autor_morto_antes personagem_banido cadeado_das_bombs"),
-    SABER: ("lance_sem_adversario lance_sem_hora mortes_pela_conta round_refeito bomb_pelo_cadeado "
+               "objetivo_contra_o_icone plant_cedo autor_morto_antes personagem_banido cadeado_das_bombs "
+               "lance_sem_hora plant_sem_hora relogio_contra_o_video link_no_round_de_antes duelo_de_prova_fraca "
+               "objetivo_contra_os_lances ban_revelacao_discorda kill_fraca_fileira_vaga "
+               "releitura_kills releitura_morte releitura_duelo releitura_tk releitura_nao_feita"),
+    SABER: ("lance_sem_adversario mortes_pela_conta round_refeito bomb_pelo_cadeado "
             "kill_fraca_completada kill_fraca_emendada kill_fraca_uma_tela kill_fraca_pela_linha kill_fraca_renascida "
-            "plant_sem_hora nick_de_outro_time"),
+            "nick_de_outro_time"),
 }
 CANDIDATAS = ("kill_depois_de_morto mesmo_adversario_2x seis_mortes_deles linha_do_mesmo_time relogio_impossivel "
-              "morte_so_pelos_icones kill_fraca_completada kill_fraca_emendada kill_fraca_uma_tela kill_fraca_pela_linha "
-              "kill_fraca_renascida objetivo_contra_o_icone autor_morto_antes personagem_banido").split()
+              "morte_so_pelos_icones releitura_kills releitura_morte "
+              "kill_fraca_completada kill_fraca_emendada kill_fraca_uma_tela kill_fraca_pela_linha "
+              "kill_fraca_renascida kill_fraca_fileira_vaga objetivo_contra_o_icone objetivo_contra_os_lances autor_morto_antes "
+              "personagem_banido").split()
 
 
 def _round(n, t, result="W", **more):
@@ -90,7 +96,7 @@ def _video():
 
 def test_the_table_has_every_rule_of_the_design_with_its_birth_level():
     wanted = {regra: nivel for nivel, ids in NASCEM.items() for regra in ids.split()}
-    assert len(wanted) == 47 and set(C.REGRAS) == set(wanted)
+    assert len(wanted) == 58 and set(C.REGRAS) == set(wanted)
     assert {regra: r.nivel for regra, r in C.REGRAS.items()} == wanted
     assert sorted(regra for regra, r in C.REGRAS.items() if r.pode_subir) == sorted(CANDIDATAS)
 
@@ -819,6 +825,9 @@ def test_their_teamkill_the_deaths_by_the_count_and_the_round_played_again():
     one = KF.RoundKills({}, {"Atom"}, wiped=["Atom"])
     assert _so("mortes_pela_conta", _com(_round(2, 300.0, "L", kills=one)))[0].motivo == (
         "Time eliminado: a morte de Atom veio do banner do round, sem linha no feed.")
+    one.wiped_by = KF.WIPED_BY_PLANT
+    assert _so("mortes_pela_conta", _com(_round(2, 300.0, "L", kills=one)))[0].motivo == (
+        "Time eliminado: a morte de Atom veio de o round acabar antes de a bomb deles explodir, sem linha no feed.")
     assert _so("mortes_pela_conta", _com(_round(2, 300.0, "L", kills=KF.RoundKills({}, {"Atom"})))) == []
 
     redone = _so("round_refeito", _com(_round(2, 300.0, kills=KF.RoundKills({"Atom": 1}, redone=900.0))))
@@ -862,13 +871,16 @@ def test_the_moments_without_the_opponent_and_without_the_clock_are_one_alert_pe
     assert name[0].filhos == ((2, 250.0, link % 245), (2, 260.0, link % 255), (3, 312.0, link % 312))
     assert (name[0].t, name[0].link) == (250.0, link % 245)             # o do primeiro lance
     clock = _so("lance_sem_hora", [villa, bank])
-    assert [(a.mapa, a.round, a.nivel, a.celula) for a in clock] == [(1, 0, SABER, "Relógio")]
+    assert [(a.mapa, a.round, a.nivel, a.celula) for a in clock] == [(1, 0, CONFERIR, "Relógio")]
     assert clock[0].motivo == "2 lances sem a hora do relógio lida (r2, r3)."       # (o plant sem hora é de outra regra)
     assert C.marcas(name + clock) == {}
     # o mapa em que nenhum lance tem o nome (leitura de antes dos nomes) diz isso de uma vez
     old = _match([_round(1, 300.0, kills=rk(Moment("Atom", KILL, "?", 250.0), Moment("GMZ", DEATH, "?", 260.0)))])
     assert _so("lance_sem_adversario", [old])[0].motivo == "Nenhum dos 2 lances do mapa tem o nome do adversário."
-    assert _so("lance_sem_hora", [old])[0].motivo == "Nenhum dos 2 lances do mapa tem a hora do relógio lida."
+    # (a leitura sem relógio nenhum, de antes da 0.17.53: não há o que conferir round a round)
+    (clock,) = _so("lance_sem_hora", [old])
+    assert (clock.motivo, clock.nivel) == ("Nenhum dos 2 lances do mapa tem a hora do relógio lida.", SABER)
+    assert [a.nivel for a in _so("lance_sem_hora", [bank, old])] == [CONFERIR]      # o vídeo tem relógio, este mapa não
 
 
 def test_the_objective_without_the_author_and_the_replay_that_disagrees():
@@ -1099,7 +1111,7 @@ def test_the_zoo_lights_every_rule_and_respects_every_lock():
         assert a.motivo.strip() and not _UNSURE_RE.search(a.motivo), a
         assert a.link == "" or LINK.fullmatch(a.link), a
         assert all(link == "" or LINK.fullmatch(link) for _, _, link in a.filhos), a
-        assert a.nivel == C.REGRAS[a.regra].nivel or (a.regra == "tab_discorda" and a.nivel == SABER), a
+        assert a.nivel == C.REGRAS[a.regra].nivel or (a.regra in ("tab_discorda", "lance_sem_hora") and a.nivel == SABER), a
         assert a.celula == C.CELULAS[a.regra], a
     assert not _UNSURE_RE.search(C.texto(found))
     # só o nível "?" marca, e nenhuma marca nova de W/L: a de resultado é só a do W/L que já é "?"
@@ -1387,7 +1399,7 @@ def test_the_analysis_survives_a_count_with_a_defect_and_says_so_in_its_log(tmp_
         "número inteiro). O resto da análise não muda."]
     out = result.out_dir
     assert C.ler(out) == result.alerts and (out / "planilha.xlsx").exists() and (out / "rounds.csv").exists()
-    assert "Alertas (1 só para saber):" in (out / "resultado.txt").read_text(encoding="utf-8")
+    assert "Alertas (1 para conferir):" in (out / "resultado.txt").read_text(encoding="utf-8")
 
 
 def test_the_job_checks_after_the_fixes_and_before_writing():

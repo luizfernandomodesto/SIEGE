@@ -217,7 +217,7 @@ class AlertsPanel:
         tree.bind("<<TraverseIn>>", lambda _e: self._arrived(), add="+")
 
         # O alerta escolhido por extenso (na tabela, o texto comprido sai cortado). Altura fixa: a tabela não pula.
-        self.detail = tk.Text(page, wrap="word", height=5, width=20, font=base, state="disabled", relief="flat", borderwidth=0,
+        self.detail = tk.Text(page, wrap="word", height=6, width=20, font=base, state="disabled", relief="flat", borderwidth=0,
                               highlightthickness=0, cursor="arrow", spacing1=1, spacing3=1, takefocus=False)
         self.detail.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         buttons = ttk.Frame(page)

@@ -52,6 +52,8 @@ SURE_LETTER, WORDS = 200., 4        # (o que se reaprende com os nomes lidos)
 TAG_COST, TAG_LENGTH = 150., 2      # a sigla lida diferente (até tantas letras a mais) custa menos que isto: é a mesma do time
 ROW_FEW, FEW_SCREENS = 2, 3         # ``_short_screens``: recortes do mesmo nick nosso para medir a tela, e quantas telas por round
 OWN_LIKE = .86                      # o nosso nick que casa menos que isto está escrito de outro jeito neste vídeo
+OWN_GAIN = .15                      # ... e na imagem borrada, em que nem o nick certo chega a 0,9, o lido tem de casar tanto assim a mais
+                                    # (FaZe 5/3, "Kason.SSG": 0,59 com o de sempre e 0,89 com o lido; os outros nossos, 0,88 a 0,90)
 SCREEN_LIKE = .86                   # a tela em que nem as palavras conhecidas casam isto não é lida
 
 SWITCH, FAR_BETTER = 3., 2.5        # morto que mata depois de tantos segundos; a leitura que vale tantas vezes a outra
@@ -875,25 +877,34 @@ def _known_words(reader: Reader, feed: Feed, events: list[Event], ours: dict[str
     return [{"text": t, "key": o.key, "y": o.y, "n": o.n, "check": True} for t in rows for o in shots_right(reader, feed, rows[t], least)]
 
 
-def _own_nicks(reader: Reader, feed: Feed, events: list[Event], ours: dict[str, str]) -> dict[str, str]:
-    """Os nossos nicks, lidos na tela quando não casam com o desenho do de sempre (outra sigla, outro nick)."""
-    rows, out = defaultdict(list), dict(ours)
+def _own_shots(reader: Reader, feed: Feed, events: list[Event]) -> dict[str, list[Shot]]:
+    """{quem dos nossos: os recortes médios do nick dele, das mortes, na fileira de baixo de cada tela}."""
+    rows = defaultdict(list)
     for e in events:
         if e.kind == DEATH:
             rows[e.who] += feed.rows(e)
-    for who, ids in rows.items():
-        shots = [o for o in shots_right(reader, feed, ids, ROW_MIN) if o.key[1] == 0]
-        if not shots:
-            continue
+    shots = {who: [o for o in shots_right(reader, feed, ids, ROW_MIN) if o.key[1] == 0] for who, ids in rows.items()}
+    return {who: v for who, v in shots.items() if v}
+
+
+def _own_nicks(reader: Reader, feed: Feed, events: list[Event], ours: dict[str, str]) -> dict[str, str]:
+    """Os nossos nicks, lidos na tela quando não casam com o desenho do de sempre (outra sigla, outro nick)."""
+    out = dict(ours)
+    for who, shots in _own_shots(reader, feed, events).items():
         like = likeness(reader, shots, out[who])
         if like >= OWN_LIKE:
             continue
         read, shots = reader.decode(shots)
         text = read[0][1]
         new = likeness(reader, shots, text)
-        if new >= .9 and new > like + .04 and len(text) >= 3:
+        if (new >= .9 and new > like + .04 or new >= OWN_LIKE and new > like + OWN_GAIN) and len(text) >= 3:
             out[who] = text
     return out
+
+
+def own_likes(reader: Reader, feed: Feed, events: list[Event], ours: dict[str, str]) -> dict[str, float]:
+    """Quanto cada nick nosso casa com o que as mortes dele mostram (só os que têm recortes para medir)."""
+    return {who: likeness(reader, shots, ours[who]) for who, shots in _own_shots(reader, feed, events).items()}
 
 
 def _own_rows(feed: Feed, events: list[Event]) -> dict[tuple[int, int, str], list[int]]:
@@ -907,12 +918,14 @@ def _own_rows(feed: Feed, events: list[Event]) -> dict[tuple[int, int, str], lis
     return rows
 
 
-def _short_screens(reader: Reader, feed: Feed, events: list[Event], names: list[str], ours: dict[str, str], bad: set[int]) -> list[Read]:
+def _short_screens(reader: Reader, feed: Feed, events: list[Event], names: list[str], ours: dict[str, str], bad: set[int],
+                   kept: list[Reader] | None = None) -> list[Read]:
     """O nome dos lances que só aparecem nas telas sem régua: a grade muda quando alguém cai, e a tela nova pode durar um round só, com
     menos de ``ROW_MIN`` recortes de cada nick nosso (no SSG 5/21 Labs round 3 os oito lances saíam "?"). Com os nomes do vídeo já
     lidos nas outras telas (``names``, os bem lidos), ela só tem de dizer qual deles é cada um, e ``ROW_FEW`` recortes medem a
     régua. A tela é aceita com a mesma exigência das outras (``SCREEN_LIKE``), e o nome com a de ``assign``. ``bad``: as telas já
-    recusadas. Medir uma tela leva uns 2 s: de cada round vão as ``FEW_SCREENS`` com mais mortes nossas."""
+    recusadas. Medir uma tela leva uns 2 s: de cada round vão as ``FEW_SCREENS`` com mais mortes nossas. ``kept`` recebe o leitor das
+    telas aceitas."""
     reads, seen = [Read() for _ in events], {k[0] for k in reader.screens} | bad
     lost = [i for i, e in enumerate(events) if e.lines and not {t for t, _ in e.lines} & seen]
     rows, count, there = _own_rows(feed, events), Counter(), defaultdict(set)
@@ -933,6 +946,8 @@ def _short_screens(reader: Reader, feed: Feed, events: list[Event], names: list[
         few.add_bins()
         for i, got in zip(lost, assign(Fits(few, feed), [events[i] for i in lost], names, ours, strict=True)):
             reads[i] = got
+        if kept is not None:
+            kept.append(few)
     return reads
 
 
@@ -950,11 +965,13 @@ class Reading:
     ours: dict[str, str] = field(default_factory=dict)
     bad: set[int] = field(default_factory=set)                       # as telas em que nem as palavras conhecidas casam
     short: list[Read] = field(default_factory=list)                  # o nome dos lances que só as telas curtas mostram
+    few: list[Reader] = field(default_factory=list)                  # ... e o leitor delas (``releitura`` lê as linhas com ele)
 
     def read_short(self, feed: Feed, good: dict[str, bool]) -> None:
         """Lê os lances que só aparecem nas telas sem régua (``_short_screens``), com os nomes ``good`` já achados nas outras."""
         if self.reader is not None:
-            self.short = _short_screens(self.reader, feed, self.events, [n for n in self.names if good[n]], self.ours, self.bad)
+            self.few = []
+            self.short = _short_screens(self.reader, feed, self.events, [n for n in self.names if good[n]], self.ours, self.bad, self.few)
 
     def lines(self, good: dict[str, bool] | None = None) -> tuple[list[str], dict[str, int]]:
         """(o nome de cada lance, ou "?"; quantos cada regra do jogo tirou), só com os nomes ``good`` (os ``ok``)."""

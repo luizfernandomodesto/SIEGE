@@ -840,7 +840,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         pos = (data["objetivo"], data["desarme"], data["dono"])
         args = dict(prompts=data.get("plant_aviso"), cards=data.get("dono_card"), presence=data.get("presenca"),
                     messages=feedmsg.indices(messages), profiles=tile_profiles(data["telas"]), icons=data.get("icones"),
-                    lent=lent_spans(data["telas"]))
+                    lent=lent_spans(data["telas"]), clock=data.get("relogio"))
         # a leitura com os nicks aprendidos (feedalt.labeled_reading): os rótulos saem da decisão com a leitura de
         # sempre; o que ela decide só completa a decisão (killfeed._add_extra), como na refação (readings.replay)
         first = scratch_maps(maps)
@@ -860,12 +860,9 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         if net_alt is not None and net_alt.get("rede"):
             alt = net_alt
             data[feedalt.KEY] = alt
-            for ln in lines:
-                ln.alt = None
-                ln.__dict__.pop("net_p", None)
-                ln.__dict__.pop("net_all", None)
-                ln.__dict__.pop("alt_net", None)
-            feedalt.attach(lines, alt)
+            # (0.17.63) linhas novas, como na refação: nas de cima a regra das cores já tinha tirado nomes olhando a leitura de
+            # moldes, e a da rede entrava por cima sem passar por ela
+            lines = feedcor.attach(feedalt.attach(from_readings(data), alt), colors)
         # a segunda metade das linhas que duraram mais que uma vida: a kill que entrou no lugar da outra
         joined = feedalt.joined_reading(data, crops)
         if joined is not None:
@@ -942,9 +939,10 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
 
 def read_enemies(maps: list[MatchMap], data: dict, crops: dict | None, search, stats: ScanStats, *, log=print,
                  on_progress=None) -> dict | None:
-    """O nome do adversário em cada kill e em cada morte (``nomefeed``), e os nicks deles no TAB das telas da grade. Nada do que já
-    foi decidido muda, e um erro aqui só deixa os nomes em "?". Devolve os recortes do TAB, para as leituras."""
-    from . import nomefeed, oponente, tabnomes
+    """O nome do adversário em cada kill e em cada morte (``nomefeed``), os nicks deles no TAB das telas da grade e o kill feed
+    relido linha por linha para a conferência (``releitura``). Nada do que já foi decidido muda, e um erro aqui só deixa os nomes em
+    "?". Devolve os recortes do TAB, para as leituras."""
+    from . import nomefeed, oponente, releitura, tabnomes
 
     tabs, t0 = None, time.time()
     if "tab_grade" in data:
@@ -956,10 +954,14 @@ def read_enemies(maps: list[MatchMap], data: dict, crops: dict | None, search, s
         if crops is not None and (oponente.asked(maps) or "ocr" in data and data.get("tab")):
             tell = (lambda done: on_progress(100.0 * done, "nomes dos adversários")) if on_progress else None
             lobby = (stats.readings or {}).get("lobby_nomes")
-            data[oponente.KEY] = nomefeed.read(maps, data, crops, lobby, tabs, tell)
+            data[oponente.KEY] = nomefeed.read(maps, data, crops, lobby, tabs, tell, reread=True)
             log(f"  Nomes dos adversários no kill feed: {nomefeed.summary(data[oponente.KEY])}")
+            if releitura.KEY in data:
+                log(f"  Kill feed relido linha por linha: {releitura.summary(data[releitura.KEY])}")
     except Exception as exc:          # noqa: BLE001 (o resto da live vale)
         data[oponente.KEY] = nomefeed.nothing(f"erro: {type(exc).__name__}: {exc}")
+        if "ocr" not in data:
+            data.setdefault(releitura.KEY, releitura.nothing("a leitura dos nomes dos adversários parou no meio"))
         log(f"  Nomes dos adversários no kill feed: parou no meio ({type(exc).__name__}: {exc})")
     try:
         if tabs is not None and tabnomes.KEY not in data:
@@ -969,6 +971,7 @@ def read_enemies(maps: list[MatchMap], data: dict, crops: dict | None, search, s
         oponente.fill(maps, data)
     except Exception as exc:          # noqa: BLE001
         log(f"  Nomes dos adversários: parou no meio ({type(exc).__name__}: {exc})")
+    releitura.fill(maps, data)
     stats.t_kills += time.time() - t0
     return tabs
 

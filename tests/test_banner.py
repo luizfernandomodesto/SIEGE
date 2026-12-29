@@ -7,7 +7,7 @@ import pytest
 
 from r6rounds.banner import (
     LOSS, WIN, OcrLine, aligned_white_glyphs, hue_distance, interpret, normalize_frame,
-    parse_main_line, reason_side, team_side,
+    lost_by_elimination, parse_main_line, reason_side, team_side,
 )
 
 DATA = os.path.join(os.path.dirname(__file__), "data")
@@ -100,6 +100,25 @@ def test_round_line_high_up_without_won_lost_is_the_between_rounds_screen():
 ])
 def test_reason_side(text, side):
     assert reason_side(text) == side
+
+
+@pytest.mark.parametrize("text, dead", [
+    ("YOUR TEAM HAS BEEN ELIMINATED", True), ("DUHTEAMHASEEELUNIANE", True), ("YOURTEAMHASB", True),
+    ("TOUNTEAMIAESEERHN", True), ("HASREENELMINATEL", True),
+    # os outros motivos da derrota, inteiros e borrados
+    ("FAILED TO DISARM A BOMB", False), ("FNLEDTOCSAGMABOME", False), ("FAILED TO PROTECT THE DEFUSER", False),
+    ("FALEOTOPIOECTTHLUEFUSER", False), ("FAILED TO DISABLE THE DEFUSER", False), ("TIME EXPIRED", False),
+    # o da vitória (o resultado do round trocado pelo analista ou pelo placar) tem o mesmo "ELIMINATED"
+    ("ENEMIES ELIMINATED", False), ("EMEMESELIMINATED", False), ("FREMESELMINATEU", False), ("LREMESBIMIATLD", False),
+    # borrado ou cortado demais para dizer
+    ("YUAMNSPHHN", False), ("MINATED", False), ("YOURTE", False), ("", False),
+    # a linha do placar
+    ("YOUR TEAM 5 ENEMY TEAM 7", False), ("YOUR TEAM", False),
+])
+def test_the_blurred_reason_of_a_lost_round(text, dead):
+    """Num round perdido, o motivo só pode ser o time eliminado ou um "FAILED TO ...": o texto borrado que ``reason_side``
+    recusa (ela não sabe quem ganhou) basta para saber."""
+    assert lost_by_elimination(text) is dead
 
 
 def test_hue_distance_wraps():

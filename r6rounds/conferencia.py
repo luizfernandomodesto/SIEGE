@@ -103,7 +103,8 @@ _GRUPO_1 = (
     ("personagem_nao_lido", DUVIDA, (PICK,), False, "Personagem"),
     ("ban_nao_lido", DUVIDA, (), False, "Bans"),                  # (o "?" do ban é da Homepage: sem marca no round)
     ("lance_sem_adversario", SABER, (), False, "Adversário"),     # (um por mapa)
-    ("lance_sem_hora", SABER, (), False, "Relógio"),              # (um por mapa)
+    # (um por mapa; medida em 29/12: 9 rounds, 8 deles acertados à mão. Na leitura sem relógio nenhum cai para SABER)
+    ("lance_sem_hora", CONFERIR, (), False, "Relógio"),
 )
 # Grupo 2: perda zero, "?" no dia um (a célula hoje fica em branco, calada).
 _GRUPO_2 = (
@@ -133,6 +134,8 @@ _GRUPO_4 = (
     ("seis_mortes_deles", CONFERIR, (KILLS,), True, "Kills"),
     ("linha_do_mesmo_time", CONFERIR, (KILLS,), True, "Kills"),
     ("relogio_impossivel", CONFERIR, (KILLS,), True, "Kills"),
+    ("relogio_contra_o_video", CONFERIR, (), False, "Relógio"),
+    ("link_no_round_de_antes", CONFERIR, (), False, "Link do round"),
     # (um por mapa; SABER: medida em 23 rounds sem nenhum erro de kill, e o nick errado do adversário não importa ao analista)
     ("nick_de_outro_time", SABER, (), False, "Adversário"),
     ("nomes_demais", CONFERIR, (), False, "Adversário"),          # (um por mapa)
@@ -144,17 +147,28 @@ _GRUPO_4 = (
     ("kill_fraca_uma_tela", SABER, (KILLS,), True, "Kills"),      # ``solo``, ou 1 tela sem ``clear``
     ("kill_fraca_pela_linha", SABER, (KILLS,), True, "Kills"),    # ``by_line``
     ("kill_fraca_renascida", SABER, (KILLS,), True, "Kills"),     # ``reborn`` / ``copies``
+    # (CONFERIR: em 84 lives a regra só acendeu num round, o que a fez; não se sabe quanto ela erra)
+    ("kill_fraca_fileira_vaga", CONFERIR, (KILLS,), True, "Kills"),    # ``vacant``
     # 1º duelo: nenhuma sobe (a célula fica como foi lida)
     ("duelo_nao_lido", CONFERIR, (), False, "1º duelo"),
     ("duelo_fora_da_ordem", CONFERIR, (), False, "1º duelo"),
     ("duelo_saiu_antes", CONFERIR, (), False, "1º duelo"),
+    ("duelo_de_prova_fraca", CONFERIR, (), False, "1º duelo"),
+    # o feed relido linha por linha (``releitura``) contra o que o programa decidiu
+    ("releitura_kills", CONFERIR, (KILLS,), True, "Kills"),
+    ("releitura_morte", CONFERIR, (KILLS,), True, "Morte"),
+    ("releitura_duelo", CONFERIR, (), False, "1º duelo"),
+    ("releitura_tk", CONFERIR, (), False, "1º duelo"),
+    ("releitura_nao_feita", CONFERIR, (), False, "Kills"),        # (um da live inteira, ou um por mapa)
     # objetivo, personagem, bomb
     ("objetivo_contra_o_icone", CONFERIR, (OBJ,), True, "Objetivo"),
+    ("objetivo_contra_os_lances", CONFERIR, (OBJ,), True, "Objetivo"),
     ("plant_cedo", CONFERIR, (), False, "Objetivo"),
     ("autor_morto_antes", CONFERIR, (OBJ,), True, "Objetivo"),
-    ("plant_sem_hora", SABER, (), False, "Objetivo"),
+    ("plant_sem_hora", CONFERIR, (), False, "Objetivo"),          # (medida em 29/12: 4 rounds, os 4 acertados à mão)
     ("personagem_banido", CONFERIR, (PICK,), True, "Personagem"),
     ("cadeado_das_bombs", CONFERIR, (), False, "Bomb"),           # (nunca sobe: o cadeado não troca nem apaga)
+    ("ban_revelacao_discorda", CONFERIR, (), False, "Bans"),      # (um por mapa)
 )
 _GRUPOS = (_GRUPO_1, _GRUPO_2, _GRUPO_3, _GRUPO_4)
 
@@ -824,6 +838,7 @@ def _kills_faltam(v: Video, r: Round, aviso: str):
               + f": eram {ROUND_KILLS} adversários, e {'1 ficou' if n == 1 else f'{n} ficaram'} sem kill nossa lida.")
     if rk.unseen:
         motivo += " " + _frase(f"{_trechos(rk.unseen)} o feed ficou sem leitura")
+    motivo += conferencia_contas.quem_faltou(r, n)
     if rk.last_hint is not None and n == 1 and total == ROUND_KILLS - 1:
         motivo += f" A linha do banner tem uma candidata a última kill: {rk.last_hint[0]} às {_hora(rk.last_hint[1])}."
     return lidas or "0", motivo, _ultima_kill(v, r)
@@ -932,12 +947,15 @@ def _tk_deles_na_abertura(v: Video):
 @conta("mortes_pela_conta")
 def _mortes_pela_conta(v: Video):
     """As mortes que o feed não mostrou e vieram do time eliminado (``RoundKills.wiped``)."""
+    from .killfeed import WIPED_BY_PLANT
+
     for r in v.rounds():
         rk = r.rk
         if rk is None or not rk.wiped:
             continue
         uma = len(rk.wiped) == 1
-        de_onde = "do banner do round" if rk.wiped_by == "banner" else "da mira do placar"
+        de_onde = {"banner": "do banner do round", WIPED_BY_PLANT: "de o round acabar antes de a bomb deles explodir"}.get(
+            rk.wiped_by, "da mira do placar")
         yield v.alerta("mortes_pela_conta", r, leu=_e(rk.wiped), em=v.fim(r),
                        motivo=f"Time eliminado: {'a morte' if uma else 'as mortes'} de {_e(rk.wiped)} "
                               f"{'veio' if uma else 'vieram'} {de_onde}, sem linha no feed.")
@@ -963,6 +981,14 @@ def _round_refeito(v: Video):
                            motivo=f"Round jogado de novo no jogo recriado (o refeito acabou em {_hora(t)}): {vale}.")
 
 
+def tem_relogio(v: Video) -> bool:
+    """Algum lance do vídeo tem a hora do relógio? A leitura de antes da 0.17.53 não tem nenhum: aí o "?" de todos é da
+    leitura, não há o que conferir round a round, e os alertas da hora que falta ficam "só para saber"."""
+    from .momentos import DOUBT
+
+    return any(m.clock != DOUBT for r in v.rounds() for m in r.lances)
+
+
 @conta("lance_sem_adversario", "lance_sem_hora")
 def _lances(v: Video):
     """As kills e as mortes sem o nome do adversário e sem a hora do relógio: um alerta por mapa, com um filho por lance."""
@@ -983,6 +1009,7 @@ def _lances(v: Video):
                     sem_nome.append(filho)
                 if lance.clock == DOUBT:
                     sem_hora.append(filho)
+        sem_relogio = not tem_relogio(v)
         for regra, filhos, o_que in (("lance_sem_adversario", sem_nome, "o nome do adversário"),
                                      ("lance_sem_hora", sem_hora, "a hora do relógio lida")):
             if filhos:
@@ -991,7 +1018,7 @@ def _lances(v: Video):
                 motivo = (f"Nenhum dos {todos} lances do mapa tem {o_que}." if len(filhos) == todos > 1 else
                           f"{len(filhos)} lance{'s' if len(filhos) != 1 else ''} sem {o_que} ({onde}).")
                 yield v.alerta(regra, match=m, leu=NAO_LIDO, em=Ponto(filhos[0][1], filhos[0][2]), filhos=filhos,
-                               motivo=motivo)
+                               motivo=motivo, nivel=SABER if regra == "lance_sem_hora" and sem_relogio else None)
 
 
 # --- objetivo, personagens, bans, lado e o mapa ---------------------------------------------------

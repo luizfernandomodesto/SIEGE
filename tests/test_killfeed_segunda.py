@@ -229,12 +229,13 @@ def test_a_sure_second_reading_is_not_outvoted_and_its_margin_is_read_in_decimal
 
 # --- a análise decide com as linhas que grava (as mesmas da refação) ---------------------------------------------
 
-def _analysis(monkeypatch, native, alt=None, single=False, labeled=None):
+def _analysis(monkeypatch, native, alt=None, single=False, labeled=None, colors=None):
     """Roda ``analyze.read_kills`` com a passada do vídeo trocada por ``native`` (as linhas como o vídeo as dá, com
-    as notas cheias) e devolve (os mapas da análise, as leituras que ela grava, as linhas que chegaram à decisão)."""
+    as notas cheias) e devolve (os mapas da análise, as leituras que ela grava, as linhas que chegaram à decisão). ``alt``: a segunda
+    leitura, ou a função que a dá (com a rede ou não); ``colors``: a da regra das cores."""
     from types import SimpleNamespace
 
-    from r6rounds import analyze, feedalt, feedmsg
+    from r6rounds import analyze, feedalt, feedcor, feedmsg
     from r6rounds.video import VideoSource
 
     seen = {}
@@ -258,7 +259,10 @@ def _analysis(monkeypatch, native, alt=None, single=False, labeled=None):
     monkeypatch.setattr(KF, "line_crops", lambda search: {"recortes": []})
     monkeypatch.setattr(feedmsg, "message_lines", lambda crops, which=None: None)
     monkeypatch.setattr(feedalt, "second_reading",
-                        lambda kills, crops, labels=None, net=False: alt if labels is None else (labeled or None))
+                        lambda kills, crops, labels=None, net=False: (labeled or None) if labels is not None
+                        else alt(net) if callable(alt) else alt)
+    if colors is not None:
+        monkeypatch.setattr(feedcor, "color_vetoes", lambda kills, crops: colors)
     if single:
         from r6rounds import feedocr, replaycard, tabkd
 
@@ -341,6 +345,32 @@ def test_the_labeled_reading_completes_the_analysis_as_in_the_replay(monkeypatch
               **args)
     assert again[0].rounds[-1].kills.died == maps[0].rounds[-1].kills.died
     assert copy.copy(again[0].rounds[-1].kills.events) == maps[0].rounds[-1].kills.events
+
+
+def test_the_reading_of_the_network_goes_through_the_color_rule_as_in_the_replay(monkeypatch):
+    """A regra das cores (``feedcor``) vale para a leitura que decide. A análise a passava nas linhas com a leitura de moldes e punha
+    a da rede por cima, sem passar de novo: aqui a rede dá "Kason morreu", a cor diz que quem morreu é adversário, e a análise contava a
+    morte que a refação das leituras dela não contava."""
+    from r6rounds import feedalt, feedcor
+
+    def obs(t, scores):
+        return KF.Obs(t, 0, [(scores.get(w, 0.30), w in scores, 0.30, False) for w in N], (0.1, False, 0.1, False))
+
+    native = [KF.Line(t, 104.0, 6, [obs(104.0 + 0.5 * i, {}) for i in range(6)]) for t in (0, 1)]
+    tiles = {str(t): {"perfil": 1, "escala": 1.0, "seguras": [0, 20], "usa": True, "sem_tag": []} for t in (0, 1)}
+    read = [feedalt._flat(obs(0, {"Kason": 0.90}).names, (0.1, False, 0.1, False), 104.5 + k, 0) for k in (0, 1)]
+    molds = {"telas": tiles, "linhas": {}}
+    net = {"telas": tiles, "linhas": {"0": read, "1": read}, "linhas_rede": [0, 1], "rede": feedalt.NET_TAG}
+    for vetoes, dead in ({}, {"Kason"}), ({"0": [["Kason", "v"]], "1": [["Kason", "v"]]}, set()):
+        maps, saved, _ = _analysis(monkeypatch, native, lambda net_too: net if net_too else molds,
+                                   colors={"telas": {}, "linhas": vetoes})
+        assert saved[feedalt.KEY] == net
+        evs = [RoundEvent(t_start=10.0, t_end=13.0, round_no=1, result="W", how="", confidence=1.0),
+               RoundEvent(t_start=200.0, t_end=203.0, round_no=2, result="L", how="", confidence=1.0)]
+        again = feedcor.attach(feedalt.attach(KF.from_readings(saved), saved[feedalt.KEY]), saved[feedcor.KEY])
+        KF.decide([MatchMap(1, evs, name="Mapa")], again, saved["objetivo"], saved["desarme"], saved["dono"],
+                  prompts=saved["plant_aviso"], profiles=KF.tile_profiles(saved["telas"]))
+        assert set(maps[0].rounds[-1].kills.died) == set(evs[-1].kills.died) == dead
 
 
 def test_the_single_screen_analysis_reads_the_lines_it_saves(monkeypatch):

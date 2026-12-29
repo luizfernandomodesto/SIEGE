@@ -648,6 +648,37 @@ def test_the_countdown_of_the_next_round_is_not_the_clock_after_the_plant():
     assert _decided(rk(), spans, plant, t=7018.5, cause="objetivo", side="ATK")[1:] == ["Hotancold kill 0:27", "Hotancold plant ?"]
 
 
+def test_the_countdown_after_the_banner_is_not_the_clock_of_the_last_kill():
+    """5F 13/9 Villa round 9 (acertado à mão): a última kill, 24 s depois do plant e meio segundo antes do banner. A contagem da
+    escolha de operador do round seguinte aparece 5 s depois dela, e a kill saía "plant +0:13", na frente da de +0:15."""
+    action = [[0, 1001.0, 1139.5, 70, 1180.0, 179.0], [1, 1003.0, 1141.5, 68, 1182.0, 178.0]]
+    following = [[0, 1169.0, 1178.0, 6, 1191.0, 22.0], [1, 1171.0, 1180.0, 6, 1193.0, 22.0]]
+    rk = lambda: _rk([_event("kill", "GMZ", {0: [(1155.4, 0, 11)], 1: [(1157.4, 0, 11)]}),
+                      _event("kill", "Kason", {0: [(1164.4, 0, 11)], 1: [(1166.4, 0, 11)]})], objective=("Kason", "plant"))
+    for spans in (action, action + following):
+        assert _decided(rk(), spans, [_plant(1140.0, (0, 1))], t=1165.0, cause="objetivo", side="ATK") == [
+            "Kason plant 0:40", "GMZ kill plant +0:15", "Kason kill plant +0:24"]
+    # a tela atrasada ainda lê o relógio uns segundos depois do vermelho da mais adiantada: esse trecho vale
+    late = [[0, 1001.0, 1139.5, 70, 1180.0, 179.0], [1, 1141.0, 1142.5, 4, 1183.0, 42.0]]
+    kill = _rk([_event("kill", "Atom", {1: [(1141.4, 0, 11)]})], objective=("Kason", "plant"))
+    assert _decided(kill, late, [_plant(1140.0, (0,))], t=1165.0, cause="objetivo", side="ATK")[0] == "Atom kill 0:41"
+
+
+def test_the_red_from_before_the_action_is_not_the_plant():
+    """O vermelho visto antes de a ação do round começar (o plant do round anterior sem o banner, ou o da partida que não valeu) não
+    é o plant dele. WC 14/9 Border round 7: saía 0:46, 1 min 15 s antes do 1º lance do round, com a kill de 2:08 depois."""
+    before = [[0, 801.0, 899.0, 30, 946.0, 145.0]]
+    ends = [[0, 1001.0, 1089.5, 45, 1180.0, 179.0]]        # (parou no plant, em 1:30: a última leitura não desmente o 0:46 do outro)
+    rk = lambda: _rk([_event("kill", "GMZ", {0: [(1050.0, 0, 11)]}), _event("morte", "Atom", {0: [(1102.0, 0, 11)]})],
+                     died={"Atom"}, objective=())
+    old, new = _plant(900.0, (0,), support=30), _plant(1090.0, (0,), support=30)
+    assert _decided(rk(), before + ends, [old, new], cause="objetivo", side="DEF") == [
+        "GMZ kill 2:10", "Adversário plant 1:30", "Atom morreu plant +0:12"]
+    # o de verdade não foi visto: a hora do plant fica "?", e a kill continua com a do relógio
+    assert _decided(rk(), before + ends, [old], cause="objetivo", side="DEF")[0] == "GMZ kill 2:10"
+    assert "Adversário plant ?" in _decided(rk(), before + ends, [old], cause="objetivo", side="DEF")
+
+
 def test_a_clock_joined_to_the_next_countdown_says_nothing_about_the_plant():
     """A tela com a reta emendada na contagem do round seguinte não diz se o relógio parou no vermelho: o vermelho só é o plant se
     outra tela parou nele. Sem isso (todas emendadas, ou a única que não está já não mostrava o relógio bem antes), o vermelho solto
