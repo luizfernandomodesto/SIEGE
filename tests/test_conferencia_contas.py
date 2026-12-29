@@ -277,7 +277,7 @@ def test_nick_of_another_team():
     maps = [_mapa_de_siglas([".XYZ", ".XYZ", ".ABC", ".XYZ", ".XYZ"])]
     (a,) = _acha("nick_de_outro_time", maps)
     assert a.motivo == 'Kill do Spiritz em "Nome3.ABC" no round 3; os outros adversários do mapa são ".XYZ".'
-    assert (a.nivel, a.campos, a.celula, a.round, a.jogador, a.leu) == (CONFERIR, (), "Adversário", 0, "", "Nome3.ABC")
+    assert (a.nivel, a.campos, a.celula, a.round, a.jogador, a.leu) == (SABER, (), "Adversário", 0, "", "Nome3.ABC")
     assert (a.t, a.link, a.filhos) == (910.0, URL % 905, ((3, 910.0, URL % 905),))
 
 
@@ -289,7 +289,7 @@ def test_a_stand_in_from_another_team_is_one_alert_per_map_with_every_moment_ins
         *(_kill("GMZ", 260.0 + 220.0 * n + i, opp=f"Nome{i}.XYZ") for i in range(8)))) for n in (1, 2, 3)]
     (a,) = _acha("nick_de_outro_time", [_match(rounds)])
     assert a.motivo == '6 lances com "Lontra.ABC" (r1 ×2, r2 ×2, r3 ×2); os outros adversários do mapa são ".XYZ".'
-    assert (a.nivel, a.campos, a.celula, a.round, a.jogador, a.leu) == (CONFERIR, (), "Adversário", 0, "", "Lontra.ABC")
+    assert (a.nivel, a.campos, a.celula, a.round, a.jogador, a.leu) == (SABER, (), "Adversário", 0, "", "Lontra.ABC")
     assert [f[:2] for f in a.filhos] == [(1, 470.0), (1, 475.0), (2, 690.0), (2, 695.0), (3, 910.0), (3, 915.0)]
     assert (a.t, a.link) == (470.0, URL % 465) and [f[2] for f in a.filhos][::5] == [URL % 465, URL % 910]
     # dois nicks de fora no mesmo mapa: um alerta só, com os dois (a chave do "Já vi" é uma por mapa)

@@ -27,18 +27,19 @@ from r6rounds.video import VideoSource
 VIDEO = "abcDEF_123-"
 LINK = re.compile(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}&t=([1-9]\d*)s")
 
-# Os ids do desenho, com o nível de nascença de cada um (o fechamento só muda isto com a palavra do analista)
+# Os ids do desenho, com o nível de cada um. Subir para "?" só com a palavra do analista; o ``nick_de_outro_time`` nasceu
+# "conferir" e desceu na medição do fechamento (23 rounds de treino, nenhum com erro de kill)
 NASCEM = {
     DUVIDA: ("wl_nao_lido bomb_nao_vista kills_nao_lidas kills_faltam kills_sobram kills_cortadas objetivo_sem_autor "
              "personagem_nao_lido ban_nao_lido bomb_de_outro_mapa"),
     CONFERIR: ("wl_a_conferir mapa_incompleto tab_discorda comeco_nao_visto trecho_sem_leitura tk_deles_na_abertura "
                "objetivo_replay_discorda aviso_do_video ban_poucas_leituras lado_nao_lido kill_depois_de_morto "
-               "mesmo_adversario_2x seis_mortes_deles linha_do_mesmo_time relogio_impossivel nick_de_outro_time "
+               "mesmo_adversario_2x seis_mortes_deles linha_do_mesmo_time relogio_impossivel "
                "nomes_demais morte_so_pelos_icones duelo_nao_lido duelo_fora_da_ordem duelo_saiu_antes "
                "objetivo_contra_o_icone plant_cedo autor_morto_antes personagem_banido cadeado_das_bombs"),
     SABER: ("lance_sem_adversario lance_sem_hora mortes_pela_conta round_refeito bomb_pelo_cadeado "
             "kill_fraca_completada kill_fraca_emendada kill_fraca_uma_tela kill_fraca_pela_linha kill_fraca_renascida "
-            "plant_sem_hora"),
+            "plant_sem_hora nick_de_outro_time"),
 }
 CANDIDATAS = ("kill_depois_de_morto mesmo_adversario_2x seis_mortes_deles linha_do_mesmo_time relogio_impossivel "
               "morte_so_pelos_icones kill_fraca_completada kill_fraca_emendada kill_fraca_uma_tela kill_fraca_pela_linha "

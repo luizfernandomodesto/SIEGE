@@ -133,7 +133,8 @@ _GRUPO_4 = (
     ("seis_mortes_deles", CONFERIR, (KILLS,), True, "Kills"),
     ("linha_do_mesmo_time", CONFERIR, (KILLS,), True, "Kills"),
     ("relogio_impossivel", CONFERIR, (KILLS,), True, "Kills"),
-    ("nick_de_outro_time", CONFERIR, (), False, "Adversário"),    # (um por mapa)
+    # (um por mapa; SABER: medida em 23 rounds sem nenhum erro de kill, e o nick errado do adversário não importa ao analista)
+    ("nick_de_outro_time", SABER, (), False, "Adversário"),
     ("nomes_demais", CONFERIR, (), False, "Adversário"),          # (um por mapa)
     # (não existe "?" de morte: promovida, a dúvida de morte vira "?" nas kills do round)
     ("morte_so_pelos_icones", CONFERIR, (KILLS,), True, "Morte"),
