@@ -7,6 +7,8 @@
 - **O lugar na planilha é sempre pelo mapa, pela data e pelo adversário.** Se os três batem, ele completa só o que está vazio: a scrim nova com as strats já digitadas cai no bloco certo. Se bate só uma parte, ele mostra as linhas e pergunta: é este bloco, ou é scrim nova e usa espaço novo. Nada é gravado antes da sua resposta.
 - **Duas coisas que ele fazia sozinho agora viram pergunta:** abrir bloco para um mapa que não está na planilha (com a caixinha desmarcada) e usar o espaço reservado que só tem o time e o dia.
 - **Live já rodada:** a pasta antiga não tem alertas gravados, e a aba avisa. Para ter, rode o vídeo de novo.
+- **O que a conferência pega.** Em 1.121 rounds conferidos à mão, ela pede para olhar 117 ("?" ou "conferir"). Dos 24 com uma kill ou morte lida errada, 17 estão nesses 117; 5 só aparecem marcando "só para saber", e 2 não acendem nada.
+- **Nada piorou.** Refiz as 170 leituras antigas e as 37 lives dos dois lotes seguintes e comparei com a 0.17.61, célula por célula (5.425 rounds): nenhum valor lido mudou.
 - **Não precisa colar o código no Google de novo** por causa desta versão.
 
 ### Versão 0.17.61
