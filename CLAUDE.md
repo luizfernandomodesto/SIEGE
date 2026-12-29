@@ -32,7 +32,12 @@
   olhado um a um (a conta do round tem que fechar) e avisado a ele.
 - **Nenhum round tem mais de 5 kills do nosso time** (regra do analista, 22/12: "é inadmissível"): são 5
   adversários. `killfeed.cap_kills` é o último passo da análise e da refação; não tire nem ponha regra
-  de kills depois dele.
+  de kills depois dele. A conferência (`conferencia.py`, aba "Alertas", 0.17.62) vem depois e **só marca**: não
+  muda nenhum valor lido. Regra nova nasce "conferir" ou "só para saber"; só passa a gravar "?" depois de medida
+  (treino e cega separados) e com a palavra dele, vendo a lista das células certas que ela apagaria.
+- **O lugar na planilha é sempre pelo mapa, data e adversário** (regra do analista, 28/12): "Pode ser que as linhas
+  livres sejam de outras scrims, cara. Ele tem que verificar sempre o mapa, data e nome do adversário". Nunca use
+  uma linha livre pela posição; bateu só em parte, o programa pergunta e não grava nada antes da resposta.
 - **Quem sai da partida conta como morto** (regra do analista, 22/12), menos no último round dela e no
   remake: no último round, quem saiu vivo continua vivo.
 - **Nunca deduzir a bomb; na dúvida, sempre falar com ele** (regra do analista, 27/12: "pare com isso de tentar

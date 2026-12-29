@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import conferencia
 from .analyze import Options, ScanStats, scan, timing_text
 from .parts import PART_SIZE, PartReady, SetParts, part_folder_name  # noqa: F401 - subpastas do conjunto
 from .report import (
@@ -104,6 +105,8 @@ class JobResult:
     # Todas as partidas das planilhas de gabarito, também as em branco (``answers.listed_rows``): para a
     # planilha geral conferir o adversário do título que não está na planilha do mesmo jeito.
     answers_listed: list | None = None
+    # Os alertas da conferência (``conferencia.conferir``, 0.17.62), para a aba "Alertas"; None = não foi feita.
+    alerts: list | None = None
 
 
 def answers_problem(answers_file: str, exc: BaseException) -> str:
@@ -194,7 +197,8 @@ def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=
     keys, ban_keys, kill_keys = check_answers(result, answers, log=log)
     if result.checks and result.maps:
         try:
-            write_sheet(result.maps, result.out_dir / SHEET_FILE, result.source, result.checks)
+            write_sheet(result.maps, result.out_dir / SHEET_FILE, result.source, result.checks,
+                        alerts=result.alerts)
         except OSError:
             log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
     # Planilha geral, por data: a do conjunto e a de todos os resultados.
@@ -428,11 +432,13 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         for fix in (apply_round_fixes, apply_opening_fixes, apply_kill_fixes, apply_objective_fixes):
             for match, ev in fix(maps, folder):          # (um de cada vez: um round pode ter mais de um)
                 log(f"{map_title(match)}, round {ev.round_no}: {ev.notes[-1]}")
+        # a conferência do que foi lido (0.17.62), depois de tudo e antes de gravar: só marca, não muda nada dos rounds
+        alerts = conferencia.conferir(maps, source, kills_note=stats.kills_note, log=log)
         # no conjunto, a subpasta da vez (de 4 em 4 vídeos, na ordem em que ficam prontos)
         out_dir = settings.parts.place(folder) if settings.parts is not None else settings.output_dir / folder
         try:
             out = write_outputs(source, maps, out_dir,
-                                timing=timing_text(stats, fetched.download_s), readings=stats.readings)
+                                timing=timing_text(stats, fetched.download_s), readings=stats.readings, alerts=alerts)
         except BaseException:
             if settings.parts is not None:
                 settings.parts.forget(out_dir)
@@ -441,7 +447,7 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
         discard_video(fetched, settings)
-    return JobResult(source, maps, out, kills_note=stats.kills_note)
+    return JobResult(source, maps, out, kills_note=stats.kills_note, alerts=alerts)
 
 
 def discard_video(fetched: Fetched, settings: JobSettings) -> None:

@@ -1,7 +1,9 @@
 """As janelas da planilha oficial: ligar o programa com ela e enviar os resultados.
 
 São dois envios, cada um com o seu botão (``Target``): um preenche a aba "Dados das Taticas", round por round, e o
-outro (pedido do analista, 22/12) só mexe na Homepage, uma linha por mapa.
+outro (pedido do analista, 22/12) só mexe na Homepage, uma linha por mapa. O vídeo marcado como scrim nova (0.17.62) faz
+os dois com um botão só: pronta a "Dados das Taticas", a janela dela abre a da Homepage com os mapas dele
+(``SendWindow._to_homepage``).
 
 A lógica está em ``oficial_envio.py`` (e ela usa ``oficial.py`` e ``oficial_rede.py``). Aqui só se mostra e se
 pergunta. A conversa com a planilha roda numa thread, uma operação de cada vez; ela só fala com a janela pela
@@ -27,7 +29,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
 from . import oficial_rede, theme
-from .homepage import Home
+from .homepage import BANS_SEEN, Home
 from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem, _rounds_text
 from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
 from .oficial_rede import OficialError
@@ -249,16 +251,38 @@ def summary(s: Sending, name: str) -> str:
     return ". ".join([text] + ([f"Parou: {s.error}"] if s.error else []) + [capital(w) for w in (*s.warnings, *s.notices)])
 
 
+def scrim_text(s: Sending | None) -> str:
+    """O que vai ao lado do nome do vídeo: "scrim nova" se ele está marcado (numa pasta, em quantos vídeos)."""
+    videos = {(m.item.folder or m.item.out.video): m.item.new_scrim for m in s.maps} if s else {}
+    marked = sum(videos.values())
+    return "" if not marked else "scrim nova" if len(videos) == 1 else f"scrim nova em {marked} de {len(videos)} vídeos"
+
+
+def yes_text(m) -> str:
+    """A caixinha (a 1ª saída) do mapa que espera a resposta dele."""
+    if not m.fresh:
+        return "Enviar este mapa"
+    if m.only_fresh:                         # só há o espaço novo: nada na planilha bate, ou mais de um bloco pode ser
+        return m.fresh
+    first, last = m.plan.rows
+    return f"É esta linha (linha {first})" if first == last else f"É este bloco (linhas {first} a {last})"
+
+
 def map_text(m) -> str:
     """O que aconteceu com um mapa, ao lado do nome dele."""
     if m.plan is None or m.outside:
         return ""
+    if m.fresh:                              # bate só em parte, ou não está na planilha: o que foi achado é a pergunta
+        return f"não gravei nada: {m.waiting}"
     first, last = m.plan.rows
-    if first == last:                        # na Homepage
-        text = f"{'linha nova' if m.kind == 'novo' else 'linha'} {first}: "
+    if first == last:                        # na Homepage (a linha nova fica onde entrou: o programa não ordena)
+        text = f"linha nova {first}, no fim da tabela: " if m.kind == "novo" else f"linha {first}: "
     else:
-        where = {"novo": "bloco novo, linhas", "reservado": "espaço reservado, linhas"}.get(m.kind, "linhas")
+        new = "scrim nova: bloco novo, linhas" if m.item.new_scrim else "bloco novo, linhas"
+        where = {"novo": new, "reservado": "espaço reservado, linhas"}.get(m.kind, "linhas")
         text = f"{where} {first} a {last}: "
+        if m.kind == "existente" and m.exact and (m.waiting or m.filled or m.replaced or m.left):
+            text += "já estavam na planilha (time, dia e mapa batem). "
     if m.waiting:
         n = len(m.plan.clashes)
         blank = count(len(m.left), "célula vazia", "células vazias") if m.left else "nada"
@@ -673,7 +697,9 @@ class SendWindow(_Window):
         self.items: dict[str, tuple] = {}                  # linha da tabela -> (posição do mapa, Clash)
         self.groups: dict[str, tuple[str, list[str]]] = {}     # grupo da tabela -> (nome, as linhas dele)
         self.yes: dict[int, tk.BooleanVar] = {}            # mapa à espera -> a caixinha dele
+        self.no: dict[int, tk.BooleanVar] = {}             # ... -> a da 2ª saída ("não é: é scrim nova, usar espaço novo")
         self.asked: dict[int, str] = {}                    # mapa à espera -> a pergunta que estava com a caixinha
+        self.chained: set = set()                          # os vídeos que já foram daqui para a Homepage
         self.waiting_widgets: list = []
         self._one = False                                  # uma linha da tabela escolhida: embaixo, ela por extenso
         self._holding = False                              # ``_hold_check`` já marcado para daqui a pouco
@@ -681,7 +707,11 @@ class SendWindow(_Window):
         box = self.box = ttk.Frame(self.win, padding=PADDING)
         box.pack(fill="both", expand=True)
         box.columnconfigure(0, weight=1)
-        ttk.Label(box, text=name, style="Map.TLabel").grid(row=0, column=0, sticky="w")
+        top = ttk.Frame(box)
+        top.grid(row=0, column=0, sticky="w")
+        ttk.Label(top, text=name, style="Map.TLabel").grid(row=0, column=0, sticky="w")
+        self.scrim = ttk.Label(top, style="Muted.TLabel")  # "scrim nova", ao lado do nome do vídeo
+        self.scrim.grid(row=0, column=1, sticky="w", padx=(10, 0))
         self.head = ttk.Label(box, justify="left")
         self.head.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.trouble = ttk.Label(box, justify="left", style="Err.TLabel")
@@ -806,7 +836,7 @@ class SendWindow(_Window):
 
     def _show_yes(self) -> None:
         """O botão dos mapas que esperam a confirmação: só acende com algum marcado."""
-        n = sum(var.get() for var in self.yes.values())
+        n = sum(var.get() for var in (*self.yes.values(), *self.no.values()))
         self.confirm_button.configure(text=f"Enviar os mapas marcados ({n})" if n else "Enviar os mapas marcados")
         self.confirm_button.state(["!disabled"] if n and not self.panel.running else ["disabled"])
         choices = self._choices()
@@ -823,6 +853,15 @@ class SendWindow(_Window):
         on = not all(self.yes[i].get() for i in choices)
         for i in choices if on else self.yes:              # (desmarcar é desmarcar todos, também os com pergunta)
             self.yes[i].set(on)
+        for var in () if on else self.no.values():
+            var.set(False)
+        self._show_yes()
+
+    def _picked(self, i: int, second: bool) -> None:
+        """Uma das duas saídas da pergunta foi marcada: a outra desmarca."""
+        mine, other = (self.no, self.yes) if second else (self.yes, self.no)
+        if mine[i].get() and i in other:
+            other[i].set(False)
         self._show_yes()
 
     def _work(self, work, done, first: str) -> None:
@@ -878,11 +917,15 @@ class SendWindow(_Window):
 
     def _send(self, items) -> None:
         self.sending = Sending(self.panel.client(self.target), items, tab=self.target.tab, only=self.only,
-                               choose=self.choose, say=self._tell, stop=self.panel.stop)
+                               choose=self.choose, say=self._tell, stop=self.panel.stop, dados=self._dados())
         if not items:
             self.refresh()
             return
         self._work(self.sending.send, self._done, "Lendo a planilha...")
+
+    def _dados(self):
+        """Para a Homepage, como ler a "Dados das Taticas": o time da linha nova sai escrito como o do bloco de lá."""
+        return self.panel.client(TO_DADOS).read if self.target.tab.homepage else None
 
     def _done(self, _value, problem) -> None:
         self.problem = str(problem or "")
@@ -900,6 +943,20 @@ class SendWindow(_Window):
         self.refresh()
         if hidden:
             self.show()
+        self._to_homepage()
+
+    def _to_homepage(self) -> None:
+        """A scrim nova: os vídeos marcados em que a "Dados das Taticas" ficou pronta (sem erro e sem mapa esperando a
+        resposta dele) vão em seguida para a Homepage, numa janela dela, cada vídeo uma vez. Os outros, só pelo botão."""
+        if self.problem or self.target.tab.homepage:
+            return
+        items = [x for x in self.sending.chained() if (x.folder or x.out.video) not in self.chained]
+        if not items:
+            return
+        self.chained |= {x.folder or x.out.video for x in items}
+        self.app.log(f"Scrim nova ({self.name}): a Dados das Taticas ficou pronta, e agora "
+                     f"{count(len(items), 'mapa vai', 'mapas vão')} para a Homepage.")
+        self.panel._open((self.key, "scrim nova", len(self.chained)), self.name, lambda _say: items, TO_HOME)
 
     def again(self) -> None:
         if self.panel.running:
@@ -909,16 +966,21 @@ class SendWindow(_Window):
             self.start()
             return
         self.sending.client = self.panel.client(self.target)     # a ligação pode ter sido refeita
-        chosen = self._chosen()                                  # (vale o que está marcado agora)
-        self._work(lambda: self.sending.retry(chosen), self._done, "Lendo a planilha...")
+        self.sending.dados = self._dados()
+        chosen, fresh = self._chosen(), self._fresh()            # (vale o que está marcado agora)
+        self._work(lambda: self.sending.retry(chosen, fresh), self._done, "Lendo a planilha...")
 
     def _chosen(self) -> list[int]:
         return [i for i, var in self.yes.items() if var.get()]
 
+    def _fresh(self) -> list[int]:
+        """Os mapas em que ele marcou a 2ª saída da pergunta."""
+        return [i for i, var in self.no.items() if var.get()]
+
     def confirm_marked(self) -> None:
-        chosen = self._chosen()
-        if chosen and not self.panel.running:
-            self._work(lambda: self.sending.confirm(chosen), self._done, "Lendo a planilha...")
+        chosen, fresh = self._chosen(), self._fresh()
+        if (chosen or fresh) and not self.panel.running:
+            self._work(lambda: self.sending.confirm(chosen, fresh), self._done, "Lendo a planilha...")
 
     def replace_marked(self) -> None:
         chosen = [t for t in self.items.values() if _mark_key(*t) in self.marked]
@@ -940,7 +1002,7 @@ class SendWindow(_Window):
     def destroy(self) -> None:
         self.win.destroy()
         # (as imagens e as variáveis do Tk são apagadas aqui, e não pelo coletor, que pode rodar noutra thread)
-        self.checks, self.yes = {}, {}
+        self.checks, self.yes, self.no = {}, {}, {}
 
     # ---------------------------------------------------------------- o resultado
 
@@ -951,11 +1013,12 @@ class SendWindow(_Window):
         started = bool(s and (s.filled or s.replaced or s.warnings))      # (com erro, os horários nem começaram)
         text = headline(s) if s else ""
         self.head.configure(text=text)
+        self.scrim.configure(text=scrim_text(s))
         lines = [f"{'Parou no meio' if started else 'Não enviei'}: {error}."] if error else []
         if code in SETUP_CODES:
             lines.append("Se precisar mexer na ligação, o botão é o \"Ligação com a planilha...\", embaixo.")
         lines += [capital(w) + "." for w in ([*s.warnings, *s.notices] if s else [])]
-        if changed := sum(self._other_question(i) for i in self._chosen()):
+        if changed := sum(self._other_question(i) for i in {*self._chosen(), *self._fresh()}):
             lines.append(f"A pergunta de {count(changed, 'mapa marcado', 'mapas marcados')} mudou: leia de novo e, se for "
                          "isso, marque outra vez.")
         self.trouble.configure(text="\n".join(re.sub(r"(?<!\.)\.\.(?!\.)", ".", line) for line in lines))      # (não as "...")
@@ -1058,12 +1121,12 @@ class SendWindow(_Window):
 
     def _fill_maps(self) -> None:
         text, s = self.text, self.sending
-        keep = {i for i in self._chosen() if not self._other_question(i)}
+        keep, fresh = ({i for i in marked if not self._other_question(i)} for marked in (self._chosen(), self._fresh()))
         text.configure(state="normal")
         text.delete("1.0", "end")
         for widget in self.waiting_widgets:
             widget.destroy()
-        self.waiting_widgets, self.yes, self.asked = [], {}, {}
+        self.waiting_widgets, self.yes, self.no, self.asked = [], {}, {}, {}
         maps = list(enumerate(s.maps)) if s else []
         sections = ((f"Marque os que vão para a {self.target.log}", [x for x in maps if x[1].choice]),
                     ("Precisam da sua confirmação (nada deles foi gravado)",
@@ -1080,7 +1143,7 @@ class SendWindow(_Window):
             if several or title:
                 text.insert("end", (title or "Na planilha") + "\n", ("section",))
             for i, m in found:
-                self._write_map(i, m, i in keep)
+                self._write_map(i, m, i in keep, i in fresh)
         text.delete("end-2c", "end-1c")                     # sem uma linha vazia no fim
         text.configure(state="disabled")
 
@@ -1089,27 +1152,39 @@ class SendWindow(_Window):
         now = self.sending.maps[i].waiting
         return i in self.asked and not was_read(now, self.asked[i])
 
-    def _write_map(self, i: int, m, marked: bool) -> None:
+    def _write_map(self, i: int, m, marked: bool, fresh: bool = False) -> None:
+        """Um mapa no texto. O que espera a resposta dele leva a caixinha; a pergunta com duas saídas ("é este bloco" e "não
+        é: é scrim nova, usar espaço novo") leva duas, e marcar uma desmarca a outra."""
         text = self.text
-        check = None
+        check = second = None
         if m.waiting:
             var = self.yes[i] = tk.BooleanVar(value=marked)
             self.asked[i] = m.waiting
-            check = ttk.Checkbutton(text, text=m.label if m.choice else "Enviar este mapa", variable=var,
-                                    command=self._show_yes)
+            check = ttk.Checkbutton(text, text=m.label if m.choice else yes_text(m), variable=var,
+                                    command=lambda: self._picked(i, False))
             self.waiting_widgets.append(check)
+        if m.fresh and not m.only_fresh:
+            self.no[i] = tk.BooleanVar(value=fresh and not marked)
+            second = ttk.Checkbutton(text, text=m.fresh, variable=self.no[i], command=lambda: self._picked(i, True))
+            self.waiting_widgets.append(second)
         if m.choice:                                        # (a caixinha é o próprio nome do mapa: numa pasta são muitos)
             text.window_create("end", window=check)
         else:
             text.insert("end", m.label, ("map",))
         text.insert("end", (f"   {map_text(m)}" if map_text(m) else "") + "\n", ("first",))
         if check is not None and not m.choice:
-            text.insert("end", f"Por quê: {m.waiting}.\n", ("why",))
+            if not m.fresh:                                 # (com as duas saídas, a pergunta já está ao lado do nome)
+                text.insert("end", f"Por quê: {m.waiting}.\n", ("why",))
             text.insert("end", " ", ("note",))
             text.window_create("end", window=check)
+            if second is not None:
+                text.insert("end", "   ")
+                text.window_create("end", window=second)
             text.insert("end", "\n")
         for warning in (*filter(None, (m.refused, m.clock_problem)), *m.warnings):
             text.insert("end", capital(warning) + "\n", ("bad",))
+        if m.dados_bans:                                    # (na Homepage; o que não apareceu é um aviso, não um erro)
+            text.insert("end", capital(m.dados_bans) + "\n", ("note" if m.dados_bans == BANS_SEEN else "why",))
         for note in filter(None, (*m.notes, *m.clock_notes, "" if self.sending.no_clock else waiting_rounds(m))):
             text.insert("end", capital(note) + "\n", ("why" if m.outside else "note",))
 

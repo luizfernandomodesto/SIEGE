@@ -1406,6 +1406,10 @@ Esse token só consegue *ler* este repositório; fica guardado em
    para um vídeo do computador). Para analisar vários, clique em
    **+ Adicionar vídeo** e cole o próximo link na linha nova; eles são
    analisados em ordem (dá para adicionar mais enquanto a fila roda).
+   **Scrim nova** (desde a 0.17.62): a caixinha à esquerda do link. Marque nos
+   vídeos de scrim que ainda não está na planilha: o **Enviar para a oficial**
+   também põe os mapas dela na Homepage (veja "Scrim nova" mais abaixo). Ela
+   começa desmarcada, e dá para mudar mesmo com o vídeo já pronto.
    **Uso do computador:** "Leve" (o padrão) analisa um vídeo por vez e usa no
    máximo um terço do processador (12 núcleos: 4), com prioridade baixa: o PC
    fica folgado, mas a fila demora mais (cerca de 2 a 2,5 vezes). "Rápido" usa o
@@ -1475,6 +1479,8 @@ Esse token só consegue *ler* este repositório; fica guardado em
    **Abrir pasta**.
 4. **Abrir relatório** mostra a imagem do banner de cada round, o placar e o
    link para aquele momento do vídeo.
+5. A aba **Alertas (N)** mostra o que o programa desconfiou em cada vídeo (veja
+   "A aba Alertas" logo abaixo).
 
 Os resultados ficam em `Documentos\R6 Rounds\resultados`.
 
@@ -1484,6 +1490,26 @@ para o claro. A escolha fica salva para a próxima vez. Os dois modos têm a
 mesma proporção: botões, campos e caixas do escuro têm o tamanho que têm no claro.
 A caixa de marcar é a mesma nos dois: quadradinho com ✓ (no escuro era um X).
 
+## A aba "Alertas" (desde a 0.17.62)
+
+Quando um vídeo termina, o programa confere a conta de cada round e guarda o que não fecha. A aba mostra, por vídeo e mapa: o
+round, o quê (Kills, Bomb, 1º duelo...), o que ele leu, por que desconfiou e a hora no vídeo. A conferência só marca: nenhum
+valor lido muda por causa dela.
+
+- **"?"**: o programa não soube. A célula vai com "?" para a oficial, e a resposta você dá lá. A bomb nunca é deduzida: a que não
+  apareceu, ou a que não é daquele mapa, é sempre "?".
+- **conferir**: ele leu, e alguma conta estranhou (por exemplo, 6 mortes deles no round, ou uma kill bem depois da morte de quem
+  matou). O valor lido vai para a oficial; confira aquele round no vídeo.
+- **só para saber**: vem escondido. Marque a caixinha para ver.
+
+Clique num alerta para ler por extenso. **Dois cliques** (ou **Abrir no YouTube**) abrem o vídeo naquele ponto. Alerta com setinha
+vale para mais de um round: abra a setinha para ir a cada um. **Já vi** tira o alerta da contagem do título da aba (o "N" conta os
+"?" e os "conferir" que você ainda não viu); clique de novo para desfazer. **Abrir uma pasta...** mostra os alertas de um conjunto
+já rodado. Pasta de antes da 0.17.62 não tem alertas gravados: rode o vídeo de novo para ter.
+
+Os alertas ficam no `alertas.json` da pasta do vídeo e no fim do `resultado.txt`; o que você já viu, no `alertas_vistos.json`. A
+`planilha.xlsx` ganhou a última coluna, **Em dúvida**, com o que vai como "?" para a oficial.
+
 ## Enviar para a planilha oficial
 
 O botão **Enviar para a oficial**, em cada vídeo pronto, preenche a aba "Dados das Taticas" da
@@ -1491,8 +1517,10 @@ planilha do time com o que o programa leu. **Enviar uma pasta para a oficial**, 
 planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (também os de outro dia).
 
 - **Célula vazia**: é preenchida sozinha (time, link do round, mapa, bomb, lado, W/L, data,
-  OPK/OPD, nome e kills, mortes, Objetivo e personagem de cada jogador). Mapa que ainda não está na planilha entra no
-  espaço reservado do dia ou no primeiro bloco livre.
+  OPK/OPD, nome e kills, mortes, Objetivo e personagem de cada jogador).
+- **Qual bloco é o do mapa** (desde a 0.17.62, sempre pelo **mapa, pela data e pelo adversário**; a data é a de publicação do
+  vídeo): se os três batem, é ele, também quando você já digitou as strats. Se só uma parte bate, ele mostra as linhas e
+  pergunta. Se nada bate, é um mapa que não está na planilha: veja "Scrim nova".
 - **Célula com outra coisa**: não é mexida. Aparece numa lista, com o que está na planilha e o que o
   programa leu, e só é trocada a que você marcar. Dois cliques na linha abrem o vídeo no começo do
   round. "Marcar todas" deixa de fora os links, os rounds "Not Played" e o Objetivo que você já marcou: esses
@@ -1529,9 +1557,11 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
   Objetivo volta a ser caixinha quando você apaga o "?". Se depois você enviar uma leitura em que o programa já sabe,
   ela entra no lugar do "?".
 - **1º duelo não lido** fica em branco, com aviso: as listas da planilha não aceitam "?" em OPK/OPD e Player.
-- **Dúvida sobre qual é o mapa na planilha** (outro dia, time que nunca apareceu, W/L, lados, duelos ou
-  links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes de você marcar
-  "Enviar este mapa".
+- **Dúvida sobre qual é o mapa na planilha** (outro dia, o espaço que só tem o time e o dia, time que nunca apareceu, W/L,
+  lados, duelos ou links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes da sua resposta. Quando
+  há um bloco que pode ser o dele, são duas respostas: "É este bloco (linhas X a Y)" ou "Não é: é scrim nova, usar espaço
+  novo". A única exceção é a live que vira a meia-noite: o bloco do mesmo time e mapa no dia vizinho, com 9 ou mais W/L
+  conferidos e no máximo 1 diferente, é usado sem perguntar.
 - **Célula que a planilha não aceita** (o valor não está na lista dela, ou ela é protegida): nada daquele
   vídeo é gravado, a janela diz qual é a célula, e os outros vídeos seguem. Se ela só não aceita o "?", ou só os
   personagens, vai todo o resto do vídeo, e a janela diz o que não foi.
@@ -1543,6 +1573,23 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
 
 Antes de gravar, o programa confere que cada célula ainda está como ele viu; se alguém mexeu no meio
 do caminho, ele lê a planilha de novo. O que foi gravado fica no `enviado_oficial.csv` da pasta do vídeo.
+
+### Scrim nova (desde a 0.17.62)
+
+Para a scrim que ainda não está na planilha, marque a caixinha **Scrim nova**, à esquerda do link. Ao clicar em **Enviar para a
+oficial**, o programa:
+
+1. procura o bloco de cada mapa pelo mapa, pela data e pelo adversário. As strats podem já estar digitadas: então ele completa só o
+   que está vazio nesse bloco. O que você digitou (bomb, lado, strat) fica, e o que for diferente aparece na lista;
+2. se nada bate, usa um **espaço novo**: o primeiro bloco em branco depois de tudo o que está preenchido. Um bloco em branco no
+   meio da aba nunca é usado, porque pode ser de outra scrim;
+3. depois da "Dados das Taticas" (e da "Kill Timings"), abre a janela da **Homepage** com os mapas do vídeo. Linha nova entra no fim
+   da tabela, com o nome do time escrito como na "Dados das Taticas", e a janela diz qual é. O programa não reordena a tabela.
+   Mapa que já está lá não ganha outra linha.
+
+Se um mapa do vídeo ainda espera a sua resposta, ou se deu erro, a Homepage só vai depois. Com a caixinha **desmarcada**, um mapa
+que não está na planilha vira a pergunta "é scrim nova?", com uma resposta só; o sim marca o vídeo, e a Homepage vai junto. Enviar
+duas vezes não repete nada.
 
 ### A hora de cada kill: a aba "Kill Timings" (desde a 0.17.53)
 
@@ -1596,7 +1643,7 @@ que faltou. As linhas gravadas ficam no `enviado_relogio.csv` da pasta do vídeo
 ### O outro botão: a Homepage (desde a 0.17.51)
 
 Estes botões só mexem na aba "(Scrim) Homepage", e o **Enviar para a oficial** só mexe na "Dados das
-Taticas" e na "Kill Timings". Você escolhe os mapas que vão:
+Taticas" e na "Kill Timings" (no vídeo marcado como scrim nova, a Homepage vai em seguida). Você escolhe os mapas que vão:
 
 - **Enviar para a Homepage**, na linha de cada mapa: vai só aquele mapa.
 - **Enviar todos para a Homepage**, embaixo dos mapas do vídeo: vão todos os do vídeo.
@@ -1616,8 +1663,8 @@ Cada mapa vira uma linha:
 - **O placar fica em branco na dúvida**, e a janela avisa: ATK, DEF e RESULT quando falta o W/L de algum round;
   só ATK e DEF quando falta o lado de algum round; o RESULT quando o programa tem menos de 12 rounds.
 - **O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você.** A linha nova ganha as caixinhas desmarcadas.
-- **Time que nunca apareceu na Homepage, ou dúvida sobre a linha**: nada do mapa é gravado antes de você marcar
-  "Enviar este mapa". Vídeo sem data e mapa sem nome não vão: a janela diz o motivo.
+- **Time que nunca apareceu na Homepage, ou dúvida sobre a linha** (também a linha que só tem o dia, ou o dia e o time, sem o
+  mapa): nada do mapa é gravado antes da sua resposta. Vídeo sem data e mapa sem nome não vão: a janela diz o motivo.
 - **O que você apagar da planilha não volta sozinho** quando você confirma outro mapa na mesma janela.
 
 O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo.

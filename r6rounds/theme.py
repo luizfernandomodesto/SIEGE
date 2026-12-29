@@ -69,6 +69,7 @@ SIZED = (("TButton", "Button", {"text": "Arquivo..."}),
 # borda, como no Windows, e não acima dela), com o valor do Tk quando o tema claro não muda a opção.
 COPIED = {("TButton", "width"): None,
           ("TLabelframe", "labeloutside"): False, ("TLabelframe", "labelmargins"): (8, 0, 8, 0)}
+TAB_PADDING = (12, 3)              # a folga do texto de cada aba no modo escuro
 _LIGHT: dict[str, dict] = {}       # tema claro -> tamanhos medidos nele
 _CLAM: dict[tuple[str, str], object] = {}   # (estilo, opção) -> valor original no "clam"
 
@@ -212,6 +213,15 @@ def _dark_ttk(style, p: Palette) -> None:
     style.map("Treeview", background=[("selected", p.accent)], foreground=[("selected", "#ffffff")])
     style.configure("Treeview.Heading", background=p.raised, foreground=p.fg, relief="flat", **flat)
     style.map("Treeview.Heading", background=[("active", p.hover)])
+    # As abas (0.17.62): a escolhida fica da cor da janela, com o texto claro; as outras, mais apagadas. A folga é a
+    # mesma na escolhida e nas outras (no "clam" a escolhida cresce, e o texto das abas pulava ao trocar de aba).
+    style.configure("TNotebook", background=p.bg, bordercolor=p.border, lightcolor=p.bg, darkcolor=p.bg,
+                    tabmargins=(0, 2, 0, 0))
+    style.configure("TNotebook.Tab", background=p.surface, foreground=p.muted, bordercolor=p.border,
+                    lightcolor=p.surface, darkcolor=p.surface, padding=TAB_PADDING)
+    style.map("TNotebook.Tab", background=[("selected", p.bg), ("active", p.hover)],
+              foreground=[("selected", p.fg), ("active", p.fg)],
+              lightcolor=[("selected", p.bg), ("active", p.hover)], padding=[("selected", TAB_PADDING)])
 
 
 CHECK_ELEMENT = "R6.Checkbutton.indicator"
@@ -393,6 +403,38 @@ def icon_image(kind: str, size: int, color: str, master=None):
     import tkinter as tk
 
     return tk.PhotoImage(master=master, data=base64.b64encode(icon_png(kind, size, color)).decode("ascii"))
+
+
+def mark_png(kind: str, size: int, color: str) -> bytes:
+    """PNG (fundo transparente) da marca de uma linha da aba "Alertas": uma bola (``"dot"``: o alerta por ver, na cor do
+    nível dele) ou um ✓ (``"tick"``: o alerta que ele já viu). Sobra uma faixa transparente à direita, a distância até o
+    texto."""
+    gap = max(3, round(size * 0.3))
+    sub = 4
+    n = size * sub
+    y, x = (np.mgrid[0:n, 0:n] + 0.5) / n       # coordenadas de 0 a 1
+    if kind == "dot":
+        shape = (x - 0.5) ** 2 + (y - 0.5) ** 2 <= 0.31 ** 2
+    elif kind == "tick":
+        shape = np.zeros((n, n), bool)
+        pts = [(0.20, 0.54), (0.41, 0.74), (0.80, 0.28)]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            dx, dy = bx - ax, by - ay
+            t = np.clip(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1)
+            shape |= (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2 <= 0.075 ** 2
+    else:
+        raise ValueError(kind)
+    alpha = shape.reshape(size, sub, size, sub).mean(axis=(1, 3))
+    rgba = np.zeros((size, size + gap, 4), np.uint8)
+    rgba[:, :size, :3] = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    rgba[:, :size, 3] = np.round(alpha * 255).astype(np.uint8)
+    return _png(rgba)
+
+
+def mark_image(kind: str, size: int, color: str, master=None):
+    import tkinter as tk
+
+    return tk.PhotoImage(master=master, data=base64.b64encode(mark_png(kind, size, color)).decode("ascii"))
 
 
 def _png(rgba: np.ndarray) -> bytes:

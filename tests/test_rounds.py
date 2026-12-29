@@ -1315,7 +1315,7 @@ def test_spreadsheet_with_round_map_result_opponent_and_date(tmp_path):
                        "Gabarito", "Gabarito placar", *BAN_TITLES, "Gabarito bans", *KILL_HEADER, "Gabarito kills",
                        "OPK OR OPD", "Nome", "Gabarito OP", "Gabarito objetivo", "Conferir kills", "Bomb",
                        "Link do round", "Atom Personagem", "GMZ Personagem", "Hotancold Personagem",
-                       "Spiritz Personagem", "Kason Personagem"]
+                       "Spiritz Personagem", "Kason Personagem", "Em dúvida"]
     assert len(rows) == 1 + 12 + 3
     # o link do começo do round na última coluna, menos nos 3 rounds de antes da gravação
     links = [row.pop() for row in rows[4:]]

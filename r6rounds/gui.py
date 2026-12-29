@@ -18,7 +18,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
-from . import __version__, effort, gui_oficial, gui_relogio, theme
+from . import __version__, effort, gui_alertas, gui_oficial, gui_relogio, scrim_nova, theme
 from .tools import FROZEN, IS_WINDOWS
 
 # Fixos desde a 0.17.40 (pedido do analista): sem as opções "Vídeo privado?" (o login é tentado sozinho,
@@ -37,8 +37,23 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 NEW, QUEUED, RUNNING, DONE, FAILED = "novo", "fila", "rodando", "pronto", "erro"
 DUPLICATE = "repetido"   # mesmo vídeo de outra linha da fila: não é analisado de novo
 TABLE_VISIBLE_ROWS = 8   # a partir disso a fila ganha barra de rolagem
-EDITABLE = slice(1, 5)   # link, Arquivo..., Início e Fim: o que se edita em cada linha da fila
+EDITABLE = slice(2, 6)   # link, Arquivo..., Início e Fim: o que se edita em cada linha da fila
+LINK_COLUMN = 2          # a coluna do link, a que estica (a 1 é a caixinha "Scrim nova", desde a 0.17.62)
 LOG_FILE = "registro.txt"  # o log da fila, na pasta de resultados
+# As abas (0.17.62): a fila e os resultados de sempre numa, os alertas na outra.
+QUEUE_TAB = "Fila e resultados"
+MARGIN = 16              # a folga entre a borda da janela e o conteúdo (a de antes das abas)
+TABS_SIDE = 8            # ... e entre a borda da janela e a moldura das abas
+PAGE_PAD = 8             # a folga em cima e embaixo, dentro da moldura das abas
+SHELL_TOP = 12           # a folga em cima do cabeçalho
+HEADER_GAP = 6           # ... e entre o cabeçalho e as abas
+RESULTS_HEIGHT = {True: 130, False: 260}   # a altura dos resultados (tela baixa ou não), antes de descontar as abas
+SCRIM_HEAD = "Scrim nova"
+SCRIM_TIP = ("Marque se a partida ainda não está na Homepage da planilha.\n"
+             "Ao enviar para a oficial, o programa também põe os mapas na Homepage.\n"
+             "Na Dados das Taticas ele procura as linhas deste mapa, dia e adversário:\n"
+             "se você já digitou as strats, completa só o que está vazio; se não achar, usa um espaço novo.")
+SCRIM_NOTE = "scrim nova (ao enviar para a oficial, os mapas também vão para a Homepage)"
 
 
 def _config_path() -> Path:
@@ -108,6 +123,13 @@ class QueueRow:
     error: str | None = None
     result: object | None = None
     result_frame: object | None = None
+    # A caixinha "Scrim nova" (0.17.62): a partida ainda não está na planilha. Vale na hora do envio para a oficial, e
+    # fica gravada na pasta de resultados do vídeo (``scrim_nova``), que é de onde o envio a lê.
+    new_scrim: tk.BooleanVar | None = None
+    out_dir: Path | None = None          # a pasta de resultados do vídeo, depois de pronto (onde a marca fica)
+    out_key: str | None = None           # ... e de que vídeo ela é (``links.video_key`` do link que foi analisado)
+    notes: tuple | None = None           # onde ficam, no bloco do vídeo, os avisos que mudam depois (``_video_notes``)
+    note_widgets: list = field(default_factory=list)
 
 
 def queue_summary(rows: list[QueueRow]) -> dict:
@@ -148,6 +170,7 @@ class App:
         self.cookies_path: str | None = None
         self.oficial = gui_oficial.OficialPanel(self)   # os botões e as janelas da planilha oficial
         self.clock = gui_relogio.ClockPanel(self)       # o botão "Relógio das kills" e a janela dele
+        self.alerts = gui_alertas.AlertsPanel(self)     # a aba "Alertas"
         cfg = _load_config()
 
         root.title(f"R6 Rounds {__version__}")
@@ -166,12 +189,15 @@ class App:
         self.dark = bool(cfg.get("dark_mode", False))
         theme.apply_styles(self.style, self.dark, self.light_theme)
 
-        main = ttk.Frame(root, padding=16)
-        main.pack(fill="both", expand=True)
-        main.columnconfigure(0, weight=1)
+        # O cabeçalho em cima e, embaixo dele, as abas (0.17.62): "Fila e resultados" (o que a janela sempre teve, do
+        # mesmo jeito por dentro) e "Alertas". O conteúdo continua a ``MARGIN`` px da borda da janela (``_fit_tabs``).
+        shell = ttk.Frame(root, padding=(TABS_SIDE, SHELL_TOP, TABS_SIDE, TABS_SIDE))
+        shell.pack(fill="both", expand=True)
+        shell.columnconfigure(0, weight=1)
+        shell.rowconfigure(1, weight=1)
 
-        header = ttk.Frame(main)
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        header = self.header = ttk.Frame(shell)
+        header.grid(row=0, column=0, sticky="ew", padx=MARGIN - TABS_SIDE, pady=(0, HEADER_GAP))
         header.columnconfigure(0, weight=1)
         ttk.Label(header, text="R6 Rounds", style="Title.TLabel").grid(row=0, column=0, sticky="w")
         # Os dois botões num quadro só, esticados na altura dele: ficam alinhados em cima e embaixo.
@@ -185,6 +211,14 @@ class App:
         self.update_button = ttk.Button(top_buttons, text="Verificar atualização",
                                         command=lambda: self.check_updates(manual=True))
         self.update_button.pack(side="left", fill="y")
+
+        # (pelo teclado: Ctrl+Tab troca de aba, e o Tab para na faixa das abas, onde as setas trocam)
+        self.tabs = ttk.Notebook(shell)
+        self.tabs.enable_traversal()
+        self.tabs.grid(row=1, column=0, sticky="nsew")
+        main = ttk.Frame(self.tabs, padding=(MARGIN - TABS_SIDE - 2, PAGE_PAD))
+        main.columnconfigure(0, weight=1)
+        self.tabs.add(main, text=QUEUE_TAB)
 
         # ---- fila (tabela) ----
         table_box = self.table_box = ttk.LabelFrame(main, text="Fila de vídeos", padding=(10, 6))
@@ -207,7 +241,7 @@ class App:
         self.table_canvas = tk.Canvas(table_box, highlightthickness=0, height=60)
         self.table_scroll = ttk.Scrollbar(table_box, orient="vertical", command=self.table_canvas.yview)
         self.table = ttk.Frame(self.table_canvas)
-        self.table.columnconfigure(1, weight=1)
+        self.table.columnconfigure(LINK_COLUMN, weight=1)
         table_window = self.table_canvas.create_window((0, 0), window=self.table, anchor="nw")
         self.table.bind("<Configure>", lambda _e: self._fit_table())
         def table_resized(e):
@@ -219,9 +253,11 @@ class App:
         self.table_canvas.grid(row=1, column=0, sticky="nsew")
         self.table_scroll.grid(row=1, column=1, sticky="ns")
         self.table_scroll.grid_remove()
-        for col, (text, width) in enumerate([("#", 3), ("Link do YouTube ou arquivo", 0), ("", 0),
-                                             ("Início", 0), ("Fim", 0), ("Situação", 0), ("", 0)]):
-            ttk.Label(self.table, text=text, style="Head.TLabel").grid(row=0, column=col, sticky="w", padx=2)
+        for col, text in enumerate(["#", SCRIM_HEAD, "Link do YouTube ou arquivo", "", "Início", "Fim", "Situação", ""]):
+            head = ttk.Label(self.table, text=text, style="Head.TLabel")
+            head.grid(row=0, column=col, sticky="w", padx=2)
+            if text == SCRIM_HEAD:
+                Tooltip(head, SCRIM_TIP, self)
         table_buttons = ttk.Frame(table_box)
         table_buttons.grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.add_button = ttk.Button(table_buttons, text="+  Adicionar vídeo", command=self.add_row)
@@ -300,7 +336,9 @@ class App:
         results_box = ttk.LabelFrame(main, text="Resultados", padding=(8, 6))
         results_box.grid(row=7, column=0, sticky="nsew")
         self.main = main
-        main.bind("<Configure>", lambda _e: self._fit_rows())
+        self.small_screen = small_screen
+        for event in ("<Configure>", "<Map>", "<Unmap>"):
+            main.bind(event, lambda _e: self._fit_rows(), add="+")
         self._fit_rows()
         results_box.columnconfigure(0, weight=1)
         results_box.rowconfigure(1, weight=1)
@@ -329,7 +367,9 @@ class App:
         self.summary.grid(row=0, column=1, sticky="nw", padx=(24, 0))
         self._summary_pending = False
         self._summary_later()          # (a primeira linha da fila veio antes do resumo existir)
-        canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0, height=130 if small_screen else 260)
+        # (a altura que a faixa das abas ocupa sai daqui: ``_fit_tabs``)
+        canvas = self.results_canvas = tk.Canvas(results_box, highlightthickness=0,
+                                                 height=RESULTS_HEIGHT[small_screen] - 27)
         scroll = ttk.Scrollbar(results_box, orient="vertical", command=canvas.yview)
         self.results = ttk.Frame(canvas)
         self.results.columnconfigure(0, weight=1)
@@ -343,6 +383,8 @@ class App:
                                                          "termina.", style="Muted.TLabel")
         self.results_hint.grid(row=0, column=0, sticky="w")
 
+        self.alerts.build(self.tabs)
+        self.alerts.on_change = self._alerts_changed
         self.apply_theme(self.dark)
         for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             root.bind_all(sequence, self._on_wheel, add="+")
@@ -376,6 +418,8 @@ class App:
         self.theme_button.configure(image=self.theme_icon)
         self.oficial.apply_theme()
         self.clock.apply_theme()
+        self.alerts.apply_theme()
+        self._fit_tabs()
         self.root.after(10, lambda: theme.set_title_bar(self.root, dark))
 
     def _cleanup(self) -> None:
@@ -391,11 +435,16 @@ class App:
 
     def add_row(self, link: str = "") -> QueueRow:
         row = QueueRow(self.next_row_id, tk.StringVar(value=link), tk.StringVar(), tk.StringVar(),
-                       tk.StringVar(value=""))
+                       tk.StringVar(value=""), new_scrim=tk.BooleanVar(value=False))
         self.next_row_id += 1
         self.rows.append(row)
         r = len(self.rows)
         number = ttk.Label(self.table, text=str(r))
+        # "Scrim nova": à esquerda do link, desmarcada de saída e sempre ligada (também com o vídeo rodando e depois de
+        # pronto: só vale na hora do envio para a oficial). O Tab passa por ela, antes do link; o espaço marca.
+        scrim = ttk.Checkbutton(self.table, variable=row.new_scrim)
+        Tooltip(scrim, SCRIM_TIP, self)
+        row.new_scrim.trace_add("write", lambda *_: self._scrim_changed(row))
         entry = ttk.Entry(self.table, textvariable=row.link)
         file_button = ttk.Button(self.table, text="Arquivo...", width=9, command=lambda: self.pick_file(row))
         start = ttk.Entry(self.table, textvariable=row.start, width=8)
@@ -403,7 +452,9 @@ class App:
         status = ttk.Label(self.table, textvariable=row.status, width=22, cursor="hand2")
         status.bind("<Button-1>", lambda _e: self.show_row_error(row))
         remove = ttk.Button(self.table, text="✕", width=3, command=lambda: self.remove_row(row))
-        row.widgets = [number, entry, file_button, start, end, status, remove]
+        row.widgets = [number, scrim, entry, file_button, start, end, status, remove]
+        for widget in (scrim, entry, file_button, start, end, remove):
+            widget.bind("<<TraverseIn>>", lambda _e: self._row_in_sight(row), add="+")
         # Vídeo colado enquanto a fila roda: entra no fim da fila na hora.
         row.link.trace_add("write", lambda *_: self._link_changed(row))
         self._grid_rows()
@@ -416,8 +467,28 @@ class App:
     def _grid_rows(self) -> None:
         for r, row in enumerate(self.rows, start=1):
             for col, widget in enumerate(row.widgets):
-                widget.grid(row=r, column=col, sticky="ew" if col == 1 else "w", padx=2, pady=2)
+                # (a caixinha no meio da coluna dela, embaixo do título "Scrim nova")
+                widget.grid(row=r, column=col, sticky="ew" if col == LINK_COLUMN else "" if col == 1 else "w", padx=2,
+                            pady=2)
             row.widgets[0].configure(text=str(r))
+
+    def _row_in_sight(self, row: QueueRow) -> None:
+        """O Tab chegou num campo desta linha: a lista rola até a linha aparecer inteira. Na tela baixa só cabe uma
+        linha à vista, e a caixinha "Scrim nova" (ou o link) da seguinte seria mexida sem ele ver. O clique do mouse não
+        passa por aqui: quem clicou já está vendo."""
+        canvas = self.table_canvas
+        whole, view = self.table.winfo_height(), canvas.winfo_height()
+        placed = [w for w in row.widgets if w.winfo_ismapped()]
+        if not placed or whole <= view:
+            return
+        # (a 1ª linha leva os títulos das colunas junto)
+        top = 0 if row is self.rows[0] else min(w.winfo_y() for w in placed) - 2
+        bottom = max(w.winfo_y() + w.winfo_height() for w in placed) + 2
+        first = canvas.canvasy(0)
+        if top < first:
+            canvas.yview_moveto(top / whole)
+        elif bottom > first + view:
+            canvas.yview_moveto((bottom - view) / whole)
 
     def _fit_table(self) -> None:
         """Altura da área da fila: a tabela inteira até ~8 vídeos; mais que isso, rola."""
@@ -447,11 +518,41 @@ class App:
         """Quem cresce e quem encolhe com a altura da janela. Sobrando altura, vai toda para os
         resultados. Faltando, sai primeiro da lista de vídeos (até umas 2 linhas, que rolam): o
         que importa ver são os resultados, não os links. Só depois os resultados encolhem."""
-        short = self.main.winfo_height() > 1 and self.main.winfo_height() < self.main.winfo_reqheight()
+        # (com a outra aba à vista, esta guarda o tamanho de antes: a conta fica para quando ela voltar)
+        short = (self.main.winfo_ismapped() and self.main.winfo_height() > 1
+                 and self.main.winfo_height() < self.main.winfo_reqheight())
         keep = self.table_box.winfo_reqheight() - self.table_canvas.winfo_reqheight() + int(self._row_height() * 1.8)
         self.main.rowconfigure(2, weight=100 if short else 0, minsize=keep if short else 0)
         self.main.rowconfigure(6, weight=10 if short else 0, minsize=self.log_min if short else 0)
         self.main.rowconfigure(7, weight=1)
+
+    def _fit_tabs(self) -> None:
+        """As abas (0.17.62) não tiram largura nem altura do que a janela já tinha. A moldura delas muda de tema para
+        tema (a do Windows, a do modo escuro), então ela é medida a cada troca de modo, numa cópia que nunca aparece na
+        tela: a folga dos lados da 1ª aba deixa o conteúdo a ``MARGIN`` px da borda da janela, como antes, e a altura
+        que a faixa das abas e a moldura ocupam sai dos resultados (a janela pede a altura que pedia antes).
+
+        A medida não pode sair da janela de verdade: com a altura dos resultados dependendo do tamanho da janela, e o
+        tamanho da janela dependendo dela, a janela ficava se redesenhando sem parar quando a letra mudava."""
+        inside = 600                                  # (mais largo que os títulos das abas, que também pedem largura)
+        probe = ttk.Notebook(self.root)
+        for title in (QUEUE_TAB, gui_alertas.TAB_TEXT):
+            probe.add(ttk.Frame(probe, width=inside, height=inside), text=title)
+        probe.update_idletasks()
+        frame_w, frame_h = probe.winfo_reqwidth() - inside, probe.winfo_reqheight() - inside
+        probe.destroy()
+        if not (0 <= frame_w <= 2 * MARGIN and 0 <= frame_h <= 80):
+            return                                    # (um tema que mede de outro jeito: fica como abriu)
+        side = max(0, MARGIN - TABS_SIDE - frame_w // 2)
+        padding = (side, PAGE_PAD, side, PAGE_PAD)
+        if tuple(int(str(v)) for v in self.main.cget("padding")) != padding:
+            self.main.configure(padding=padding)
+        # antes das abas: 16 em cima, o cabeçalho com 10 embaixo, e 16 embaixo de tudo. Com elas, o mesmo mais a moldura.
+        extra = frame_h + (SHELL_TOP + HEADER_GAP + TABS_SIDE + 2 * PAGE_PAD) - (2 * MARGIN + 10)
+        whole = RESULTS_HEIGHT[self.small_screen]
+        height = max(whole // 2, whole - max(0, extra))
+        if int(self.results_canvas.cget("height")) != height:
+            self.results_canvas.configure(height=height)
 
     def _on_wheel(self, event) -> None:
         """Roda do mouse: rola a área com rolagem (fila ou resultados) que está embaixo do mouse."""
@@ -463,11 +564,44 @@ class App:
                 return
             widget = widget.master
 
+    def _scrim_changed(self, row: QueueRow) -> None:
+        """A caixinha "Scrim nova" mudou. Com o vídeo já pronto, a marca gravada na pasta dele acompanha (é de lá que o
+        envio para a oficial a lê) e o bloco dele nos resultados mostra. Se ele colou outro link por cima do vídeo
+        pronto, a caixinha já fala do vídeo novo: a pasta do antigo fica como estava."""
+        if row.out_dir is not None and row.out_dir.is_dir() and self._still_its_video(row):
+            self._save_scrim(row)
+        self._video_notes(row)
+
+    def _still_its_video(self, row: QueueRow) -> bool:
+        """O link da linha ainda é o do vídeo que ela mostra nos resultados (o da pasta ``row.out_dir``)?"""
+        from .links import video_key
+
+        return row.out_key is None or video_key(row.link.get()) == row.out_key
+
+    def _save_scrim(self, row: QueueRow) -> None:
+        """Grava (marcada) ou apaga (desmarcada) a marca de scrim nova na pasta de resultados do vídeo."""
+        try:
+            scrim_nova.gravar(row.out_dir, bool(row.new_scrim.get()))
+        except OSError as exc:
+            self.log(f"Não deu para gravar a marca de scrim nova em {row.out_dir}: {exc}")
+
+    def _scrim_from_folder(self) -> None:
+        """A resposta "é scrim nova" dada na janela do envio marca a pasta do vídeo (``oficial_envio``). A caixinha da
+        fila acompanha, para a janela não dizer uma coisa e a pasta outra. Só nesse sentido: desmarcar é com ele."""
+        for row in self.rows:
+            if (row.out_dir is not None and row.new_scrim is not None and not row.new_scrim.get()
+                    and self._still_its_video(row) and scrim_nova.ler(row.out_dir)):
+                row.new_scrim.set(True)
+
     def _link_changed(self, row: QueueRow) -> None:
         if row.state == DUPLICATE:
             self.set_row_state(row, NEW)
         self._auto_queue(row)
         self._summary_later()
+        if row.out_dir is not None:
+            # outro link por cima de um vídeo pronto: a caixinha "Scrim nova" deixa de valer para a pasta do antigo (e
+            # volta a valer se o link voltar)
+            self._scrim_changed(row)
 
     def _auto_queue(self, row: QueueRow) -> None:
         if self.busy() and row.state == NEW and row.link.get().strip():
@@ -705,7 +839,9 @@ class App:
         empty = [r for r in self.rows if not r.link.get().strip() and r.state in (NEW, QUEUED)]
         for link in new:
             if empty:
-                empty.pop(0).link.set(link)
+                row = empty.pop(0)
+                row.new_scrim.set(False)          # (vídeo de lista importada não traz a marca de scrim nova)
+                row.link.set(link)
             else:
                 self.add_row(link)
         message = f"{len(new)} vídeo(s) adicionado(s) à fila."
@@ -729,6 +865,7 @@ class App:
         if row.result_frame is not None:
             row.result_frame.destroy()
         self.rows.remove(row)
+        self.alerts.remove(row.id)
         if not self.rows:
             self.add_row()
         self._grid_rows()
@@ -1033,6 +1170,14 @@ class App:
         self.log_box.configure(state="disabled")
         self._save_log(text)
 
+    def _video_saved(self, row: QueueRow, out_dir) -> None:
+        """Os arquivos do vídeo de uma linha da fila estão na pasta: a marca "scrim nova" dela é gravada lá, como a
+        caixinha está agora (ele pode ter marcado com o vídeo já rodando), e trocada se a caixinha mudar depois."""
+        from .links import video_key
+
+        row.out_dir, row.out_key = Path(out_dir), video_key(row.link.get())
+        self._save_scrim(row)
+
     def _video_finished(self, out_dir) -> None:
         """O vídeo terminou (ou deu erro depois de gravar os arquivos): se a subpasta dele ficou
         completa, o aviso vai pela fila de mensagens, depois do que já está nela sobre o vídeo
@@ -1098,7 +1243,9 @@ class App:
                     row = self._row(row_id)
                     if row is not None:
                         row.result = result
+                        self._video_saved(row, result.out_dir)
                         self.set_row_state(row, DONE)
+                        self.alerts.show(row, result)
                         self.show_result(row, result)
                     self._video_finished(result.out_dir)
                 elif kind == "row_error":
@@ -1107,7 +1254,10 @@ class App:
                     row = self._row(row_id)
                     if row is not None:
                         row.error = message
+                        if out_dir is not None:       # (os arquivos do vídeo ficaram gravados: a marca vai com eles)
+                            self._video_saved(row, out_dir)
                         self.set_row_state(row, FAILED)
+                        self.alerts.remove(row.id)
                         self.show_error(row, message)
                     self._video_finished(out_dir)
                 elif kind == "part_done":
@@ -1142,6 +1292,7 @@ class App:
                     messagebox.showerror("R6 Rounds", data)
                 elif kind.startswith("oficial"):
                     self.oficial.on_event(kind, data)
+                    self._scrim_from_folder()
                 elif kind.startswith("relogio"):
                     self.clock.on_event(kind, data)
                 elif kind.startswith("update"):
@@ -1383,27 +1534,70 @@ class App:
         kills_note = getattr(result, "kills_note", None)
         if kills_note:
             ttk.Label(box, text=f"Kills: {kills_note}", style="Muted.TLabel", wraplength=760, justify="left").grid(
-                row=below + 3, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
-        before = any(ev.before_recording for m in result.maps for ev in m.rounds)
-        review = sum(ev.result == "?" for m in result.maps for ev in m.rounds)
-        if before or review:
-            # (numa linha só deles: ao lado dos botões, saíam cortados)
-            notes = ttk.Frame(box)
-            notes.grid(row=below + 1, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
-        if before:
-            ttk.Label(notes, text="* = antes do começo do vídeo (o Copiar W/L leva \"NOT IN THE VOD\")",
-                      style="Muted.TLabel").pack(side="left", padx=(0, 12))
-        if review:
-            ttk.Label(notes, text=f"{review} round(s) com '?': confira no relatório",
-                      style="Err.TLabel").pack(side="left")
+                row=below + 4, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
+        # as duas linhas logo abaixo dos botões mudam depois de o vídeo ficar pronto: "scrim nova" e os avisos
+        row.notes, row.note_widgets = (box, result, below + 1, whole_row), []
+        self._video_notes(row)
         problem = getattr(result, "answers_error", None)
         if problem and result.maps:
             # outra planilha foi conferida: só esta ficou de fora
             head = "Uma planilha de gabarito não foi lida" if result.checks else "Gabarito NÃO conferido"
             ttk.Label(box, text=f"{head}: {problem}", style="Miss.TLabel", wraplength=760,
-                      justify="left").grid(row=below + 2, column=0, columnspan=whole_row, sticky="w",
+                      justify="left").grid(row=below + 3, column=0, columnspan=whole_row, sticky="w",
                                            pady=(6, 0))
         self.log(f"Arquivos salvos em: {result.out_dir}")
+
+    def _video_notes(self, row: QueueRow) -> None:
+        """As duas linhas do bloco de um vídeo pronto que mudam depois: "scrim nova", como a caixinha da fila está
+        (ao lado dos botões de enviar, que é onde ela vale), e os avisos: o "*" e quantos alertas ele ainda não viu na
+        aba Alertas. Refeitas quando a caixinha muda e quando ele marca um "Já vi"."""
+        if row.notes is None:
+            return
+        box, result, first, whole_row = row.notes
+        if box is not row.result_frame or not box.winfo_exists():
+            return
+        for widget in row.note_widgets:
+            widget.destroy()
+        row.note_widgets = []
+        if not result.maps:
+            return
+        marked = row.new_scrim is not None and row.new_scrim.get()
+        if row.out_dir is not None and not self._still_its_video(row):
+            marked = scrim_nova.ler(row.out_dir)      # (outro link colado por cima: vale o que a pasta deste vídeo diz)
+        if marked:
+            scrim = ttk.Label(box, text=SCRIM_NOTE, style="Ok.TLabel")
+            scrim.grid(row=first, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
+            row.note_widgets.append(scrim)
+        before = any(ev.before_recording for m in result.maps for ev in m.rounds)
+        found = getattr(result, "alerts", None)
+        if found is None:
+            # (vídeo sem a conferência: o aviso de até a 0.17.61, só do W/L)
+            review = sum(ev.result == "?" for m in result.maps for ev in m.rounds)
+            warning = f"{review} round(s) com '?': confira no relatório" if review else ""
+        else:
+            listed = self.alerts.has(row.id)
+            pending = self.alerts.pending(row.id) if listed else sum(a.nivel in gui_alertas.COUNTED for a in found)
+            warning = f"{pending} alerta(s): veja a aba Alertas" if pending else ""
+        if not (before or warning):
+            return
+        # (numa linha só deles: ao lado dos botões, saíam cortados)
+        notes = ttk.Frame(box)
+        notes.grid(row=first + 1, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
+        row.note_widgets.append(notes)
+        if before:
+            ttk.Label(notes, text="* = antes do começo do vídeo (o Copiar W/L leva \"NOT IN THE VOD\")",
+                      style="Muted.TLabel").pack(side="left", padx=(0, 12))
+        if warning:
+            label = ttk.Label(notes, text=warning, style="Err.TLabel")
+            label.pack(side="left")
+            if found is not None and self.alerts.has(row.id):
+                label.configure(cursor="hand2")
+                label.bind("<Button-1>", lambda _e: self.alerts.focus(row.id))
+
+    def _alerts_changed(self) -> None:
+        """O que falta ver na aba Alertas mudou (um vídeo novo, um "Já vi"): o aviso do bloco de cada vídeo acompanha."""
+        for row in self.rows:
+            self._video_notes(row)
 
     def _summary_later(self) -> None:
         """Refaz o resumo da fila quando a janela ficar livre: várias mudanças seguidas (a fila
@@ -1599,7 +1793,7 @@ class Tooltip:
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
         self.tip.wm_geometry(f"+{x}+{y}")
         text = self.text() if callable(self.text) else self.text
-        tk.Label(self.tip, text=text, padx=6, pady=2, relief="solid", borderwidth=1,
+        tk.Label(self.tip, text=text, padx=6, pady=2, relief="solid", borderwidth=1, justify="left",
                  background=pal.surface if pal.dark else "#ffffe1",
                  foreground=pal.fg if pal.dark else "#1c1c1e").pack()
 

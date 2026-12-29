@@ -22,6 +22,12 @@ O que entrou e o que saiu dela fica em ``enviado_relogio.csv``.
 
 O envio para a Homepage (``HOMEPAGE``, o outro botão) é o mesmo caminho, com a lógica de ``homepage.py`` no lugar da
 de ``oficial.py`` e o arquivo ``enviado_homepage.csv``.
+
+A scrim nova (0.17.62): o vídeo marcado (``Item.new_scrim``, lido da pasta dele) vai para o plano como ``marked``; a pergunta de
+um mapa pode ter duas saídas (``MapState.fresh``), e a segunda, "é scrim nova, usar espaço novo", marca o vídeo. Pronta a
+"Dados das Taticas" de um vídeo marcado, a janela manda os mapas dele para a Homepage (``Sending.chained``). Lá, o time da linha
+nova é o do bloco da "Dados das Taticas" (``Sending.dados`` lê a aba antes de planejar) e, depois de gravar, a mesma leitura diz
+se os bans de lá apareceram (``MapState.dados_bans``).
 """
 
 from __future__ import annotations
@@ -35,14 +41,17 @@ import traceback
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import homepage, oficial, oficial_relogio
-from .oficial import (CHOOSE, PICKS_SCRIPT, UNSURE, Cell, Clash, MapOut, MapPlan, SheetProblem, _same_value,
-                      maps_from_folder, maps_from_result, titles)
+from . import homepage, oficial, oficial_relogio, scrim_nova
+from .answers import canonical_map
+from .oficial import (CHOOSE, PICKS_SCRIPT, UNSURE, Cell, Clash, MapOut, MapPlan, SheetProblem, _day, _has, _same, _same_value,
+                      _text, maps_from_folder, maps_from_result, titles)
 from .oficial_rede import UPDATE_CLOCK, UPDATE_LINK, UPDATE_PICKS, UPDATE_PICKS_AND_CLOCK, OficialError
 from .oficial_relogio import ClockClash, MapIn, Swap, Want
 
 SENT_FILE = "enviado_oficial.csv"
 GONE = "o lugar deste mapa na planilha ficou vazio depois do envio: gravar de novo?"
+# A 2ª saída da pergunta "é scrim nova?" quando o plano não traz o texto dela (``MapPlan.fresh``)
+NEW_SPACE = "É scrim nova: usar espaço novo"
 SENT_HEADER = ("quando", "linha", "mapa", "round", "coluna", "antes", "depois", "situação")
 CLOCK_FILE = "enviado_relogio.csv"
 CLOCK_HEADER = ("quando", "mapa", "round", "jogador", "evento", "adversário", "relógio", "pós-plant", "link", "situação")
@@ -76,11 +85,15 @@ class Item:
 
     out: MapOut
     folder: Path | None = None
+    # o vídeo dele está marcado como scrim nova (0.17.62): lido da pasta (``scrim_nova.ler``)
+    new_scrim: bool = False
 
 
 def result_items(result) -> list[Item]:
-    """Os mapas de um vídeo analisado na janela (``job.JobResult``)."""
-    return [Item(m, Path(result.out_dir)) for m in maps_from_result(result)]
+    """Os mapas de um vídeo analisado na janela (``job.JobResult``). A marca de scrim nova vem da pasta dele, como no envio
+    de uma pasta: é o único lugar dela."""
+    new = scrim_nova.ler(result.out_dir)
+    return [Item(m, Path(result.out_dir), new) for m in maps_from_result(result)]
 
 
 def folder_sheets(folder) -> list[Path]:
@@ -110,9 +123,10 @@ def folder_items(folder, say=None, clock: bool = True, stop=lambda: False) -> li
 
         if say:
             say(f"Lendo os resultados do programa: {where}...")
+        new = scrim_nova.ler(sheet.parent)
         for m in maps_from_folder(sheet.parent, clock, tell):
             if m.video == sheet.parent.name:             # (e não um vídeo de uma subpasta desta)
-                found.append((("" if m.problem else m.date or "9999", n), Item(m, sheet.parent)))
+                found.append((("" if m.problem else m.date or "9999", n), Item(m, sheet.parent, new)))
     return [item for _, item in sorted(found, key=lambda x: x[0])]
 
 
@@ -139,6 +153,9 @@ class MapState:
     clock_notes: list[str] = field(default_factory=list)
     clock_problem: str = ""                                      # por que os horários deste vídeo não foram agora
     clock_clashes: list[ClockClash] = field(default_factory=list)
+    exact: bool = False                      # o bloco já tinha o time, o dia e o mapa deste mapa (a trinca bate)
+    # na Homepage, depois de gravar: ``homepage.BANS_SEEN`` ou o aviso de que os bans da outra aba não apareceram ("" = nada a dizer)
+    dados_bans: str = ""
 
     @property
     def label(self) -> str:
@@ -153,6 +170,19 @@ class MapState:
     def waiting(self) -> str:
         """Por que o mapa espera a confirmação dele ("" se não espera)."""
         return self.plan.confirm if self.plan is not None and not self.outside else ""
+
+    @property
+    def fresh(self) -> str:
+        """O texto da 2ª saída da pergunta ("Não é: é scrim nova, usar espaço novo"); "" se ela só tem o sim."""
+        if not self.waiting or self.choice:
+            return ""
+        return getattr(self.plan, "fresh", "") or (NEW_SPACE if self.plan.kind == "novo" and "scrim nova" in self.waiting else "")
+
+    @property
+    def only_fresh(self) -> bool:
+        """A pergunta só tem a saída do espaço novo (nada na planilha bate com o mapa, ou mais de um bloco pode ser): o sim
+        dele é "é scrim nova"."""
+        return bool(self.fresh) and self.plan.kind == "novo"
 
     @property
     def to_check(self) -> int:
@@ -227,13 +257,15 @@ class Sending:
     ``no_link``: por que a Bomb com "?" deles não acompanha a da "Dados das Taticas"; ``clock_left``: tentar de novo
     resolve. ``tab``: a aba (``client`` tem que ser o dela).
     ``only``: só o mapa desta posição de ``items``; os outros são do mesmo vídeo e só ajudam a achar o lugar dele.
-    ``choose``: nada é gravado antes de ele escolher os mapas (``confirm``)."""
+    ``choose``: nada é gravado antes de ele escolher os mapas (``confirm``).
+    ``dados``: só na Homepage, a função que lê a "Dados das Taticas" (o ``read`` de um cliente dela); None = sem essa ajuda."""
 
     def __init__(self, client, items, *, tab: Tab = DADOS, only: int | None = None, choose: bool = False, say=None,
-                 stop: threading.Event | None = None, now=dt.datetime.now, pause: float = PAUSE_S):
+                 stop: threading.Event | None = None, now=dt.datetime.now, pause: float = PAUSE_S, dados=None):
         self.client = client
         self.tab = tab
-        items = list(items)
+        self.dados = dados if tab.homepage else None
+        items = self._items = list(items)        # todos, também os que só ajudam a achar o lugar
         self.maps = [MapState(item) for n, item in enumerate(items) if only in (None, n)]
         # os mapas do plano, na ordem do vídeo: (posição em ``maps``, ou None se é só para ajudar; o mapa)
         self._outs = [(n if only is None else 0 if n == only else None, item.out) for n, item in enumerate(items)]
@@ -252,9 +284,13 @@ class Sending:
         self._pause = pause
         self._yes: dict[int, str] = {}       # mapa confirmado -> a dúvida que ele leu
         self._new: set[int] = set()          # os confirmados agora, ainda não conferidos com a planilha
+        self._shown: dict[int, tuple] = {}   # mapa confirmado -> (as linhas que a janela mostrava no sim, já eram da planilha?)
         self._only: set[int] | None = None   # os que esta operação preenche (None = todos)
         # mapa que esperava e ele não marcou -> a dúvida que ele leu
         self._hold: dict[int, str] = dict.fromkeys(range(len(self.maps)), CHOOSE) if choose else {}
+        self._said: set[int] = set()         # os mapas em que ele escolheu a 2ª saída: é scrim nova, espaço (ou linha) novo
+        self._dados_seen = False             # a "Dados das Taticas" já foi lida nesta operação (para a Homepage)?
+        self._dados_now: homepage.Dados | None = None
         self._doubtful: list[_Batch] = []    # gravações de que não veio resposta
         self._recorded = 0                   # células que com certeza foram gravadas
         self._todo: list[tuple[int, Clash]] = []         # sobreposições marcadas ainda não trocadas
@@ -288,38 +324,82 @@ class Sending:
         self._only = None
         self._run(self._fill)
 
-    def _fill(self) -> None:
+    def _fill(self, new=()) -> None:
+        for s in self.maps:
+            s.dados_bans = ""
+        self._new_scrim(new)
+        before = self._recorded
         self._read()
         self._loop(self._next_fills)
+        if self.tab.homepage:
+            self._see_bans(self._recorded > before)
 
-    def confirm(self, positions) -> None:
+    def confirm(self, positions, fresh=()) -> None:
         """Ele disse sim para estes mapas (posições em ``maps``): preenche as células vazias deles, e o que tinha ficado
         por gravar dos sem dúvida (na Homepage, as linhas novas têm que entrar em ordem). O que ele apagou da planilha
         depois de gravado não volta. Se a dúvida já não é a que ele leu (a planilha mudou), o mapa volta a esperar. O que
-        ele não marcou continua esperando."""
-        if any(self.maps[i].waiting for i in positions):
-            self.retry(positions)
+        ele não marcou continua esperando.
 
-    def retry(self, positions=()) -> None:
-        """De novo depois de uma falha: o que ficou por gravar e os mapas marcados AGORA (``positions``). O que ele
-        desmarcou não vai, mesmo que já tivesse dito sim, e o que ele apagou da planilha não volta."""
+        ``fresh``: os mapas em que ele escolheu a 2ª saída da pergunta (``MapState.fresh``): não é o bloco que o programa
+        achou, é scrim nova e o mapa vai para um espaço novo (na Homepage: não é a linha começada, vai para uma nova)."""
+        if any(self.maps[i].waiting for i in (*positions, *fresh)):
+            self.retry(positions, fresh)
+
+    def retry(self, positions=(), fresh=()) -> None:
+        """De novo depois de uma falha: o que ficou por gravar e os mapas marcados AGORA (``positions``, e ``fresh`` como em
+        ``confirm``). O que ele desmarcou não vai, mesmo que já tivesse dito sim, e o que ele apagou da planilha não volta."""
         if all(s.plan is None for s in self.maps):           # (nem a primeira leitura deu certo)
             self.send()
             return
-        chosen = {i for i in positions if self.maps[i].waiting}
+        new = {i for i in fresh if self.maps[i].fresh}
+        chosen = {i for i in positions if self.maps[i].waiting} - new
+        new |= {i for i in chosen if self.maps[i].only_fresh}        # (a pergunta só tinha essa saída)
         self._yes.update({i: self.maps[i].waiting for i in chosen})
+        self._shown.update({i: (self.maps[i].plan.rows, self._in_sheet(self.maps[i].plan.rows, self._sheet)) for i in chosen})
         self._new = set(chosen)
-        self._only = chosen | {i for i, s in enumerate(self.maps) if s.outside or s.left and not s.waiting}
+        self._only = chosen | new | {i for i, s in enumerate(self.maps) if s.outside or s.left and not s.waiting}
         # (e o outro vídeo da mesma partida: se a planilha recusar o primeiro, é ele que preenche)
         rows = {self.maps[i].plan.rows for i in self._only} - {None}
         self._only |= {i for i, s in enumerate(self.maps) if s.plan is not None and s.plan.rows in rows}
-        for i in chosen:
+        for i in chosen | new:
             self._hold.pop(i, None)
         for i in self.waiting:
-            if i not in chosen:
+            if i not in chosen:                  # (o "não é este bloco" também tira o sim de antes)
                 self._yes.pop(i, None)
-                self._hold.setdefault(i, self.maps[i].waiting)
-        self._run(self._fill)
+                if i not in new:
+                    self._hold.setdefault(i, self.maps[i].waiting)
+        self._run(lambda: self._fill(new))
+
+    def _new_scrim(self, positions) -> None:
+        """Ele respondeu "é scrim nova" nestes mapas. Na "Dados das Taticas" a resposta vale como a caixinha da fila: a
+        marca vai para a pasta do vídeo, e os mapas dele passam a ir como os de vídeo marcado (a Homepage vai junto)."""
+        self._said |= set(positions)
+        if self.tab.homepage:
+            return
+        for video in {self._video(i) for i in positions}:
+            folder = next(s.item.folder for i, s in enumerate(self.maps) if self._video(i) == video)
+            try:
+                if folder is not None:
+                    scrim_nova.gravar(folder, True)
+            except OSError:
+                self._warn(f"não consegui gravar a marca de scrim nova na pasta {Path(folder).name} (a pasta mudou de lugar?)")
+            self._items = [replace(x, new_scrim=True) if (x.folder or x.out.video) == video else x for x in self._items]
+            for i, s in enumerate(self.maps):
+                if self._video(i) == video:
+                    s.item = replace(s.item, new_scrim=True)
+
+    def chained(self) -> list[Item]:
+        """Os mapas que vão em seguida para a Homepage: os dos vídeos marcados como scrim nova em que a "Dados das Taticas"
+        ficou pronta (sem erro, sem mapa do vídeo esperando a resposta dele, sem nada recusado nem por gravar). Ela vai
+        primeiro porque o time da linha da Homepage tem que ser o do bloco dela."""
+        if self.tab.homepage or self.error:
+            return []
+        videos: dict[object, list[MapState]] = {}
+        for i, s in enumerate(self.maps):
+            videos.setdefault(self._video(i), []).append(s)
+        return [s.item for maps in videos.values()
+                if all(s.item.new_scrim and s.plan is not None and not (s.waiting or s.refused or s.left) for s in maps)
+                for s in maps if not s.outside]
 
     def replace(self, chosen) -> None:
         """Troca as sobreposições que ele marcou: pares (posição do mapa, ``Clash`` de ``clashes``)."""
@@ -369,6 +449,7 @@ class Sending:
         self.warnings, self.changed = [], []
         self._refused, self._again, self._arrived = set(), set(), set()
         self._fresh, self._clock_follow, self.no_clock, self.no_link, self.clock_left = False, set(), "", "", False
+        self._dados_seen = False
         self._end_trial()                        # (a de antes parou no meio: ainda não se sabe se eram os personagens)
         for s in self.maps:
             s.refused = ""
@@ -387,7 +468,10 @@ class Sending:
         """Lê a planilha, vê o que das gravações sem resposta está nela e planeja tudo de novo."""
         self._check_stop()
         self._say("Lendo a planilha...")
+        dados = self._dados_tab() if self.tab.homepage else None
         sheet = self._sheet = self.tab.read(self._reply())
+        if self.tab.homepage:
+            sheet.dados = dados
         self._settle(sheet)
         self._fresh = True
         if not self.tab.homepage:
@@ -411,6 +495,7 @@ class Sending:
             touched = bool(s.filled or s.replaced)
             s.notes = list(dict.fromkeys(s.notes + p.notes)) if touched else list(p.notes)
             s.kind = s.kind if touched else p.kind
+            s.exact = s.exact if touched else not self.tab.homepage and _exact(sheet, p)
             if p.rows and not self.tab.homepage:
                 s.asked = {(row, col) for row in range(p.rows[0], p.rows[1] + 1) for name, col in sheet.columns.items()
                            if name.startswith(("result", "bomb", "kills:", "obj:", "pick:")) and sheet.cell(row, col) == UNSURE}
@@ -467,22 +552,40 @@ class Sending:
         while True:                              # (um sim muda o lugar dos outros: nenhum vale por uma pergunta não lida)
             plans = self._plans(sheet, self._yes)
             other = {i for i, why in self._yes.items() if i in plans and i not in done
-                     and not was_read(plans[i].agreed, why)}
+                     and (not was_read(plans[i].agreed, why) or self._elsewhere(i, plans[i], sheet))}
             if not other:
                 return
             self._yes = {i: why for i, why in self._yes.items() if i not in other}
+
+    def _elsewhere(self, i: int, p: MapPlan, sheet) -> bool:
+        """O sim foi dado com a janela mostrando um lugar. O plano de agora põe o mapa em outras linhas, e as de antes ou as
+        de agora já são da planilha? Então o sim não vale, mesmo com a pergunta igual à que ele leu (outra resposta do mesmo
+        envio pode ter mudado o lugar): o mapa volta a esperar. Só o lugar novo pode mudar de linha (a planilha cresceu, ou
+        outro mapa deste envio foi na frente)."""
+        if i not in self._shown or p.rows is None:
+            return False
+        rows, his = self._shown[i]
+        return p.rows != rows and (his or self._in_sheet(p.rows, sheet))
+
+    @staticmethod
+    def _in_sheet(rows, sheet) -> bool:
+        """As linhas já têm alguma coisa na planilha (não são o lugar novo, depois de tudo)?"""
+        return rows is not None and sheet is not None and rows[0] < sheet.next_row
 
     def _plans(self, sheet, yes, held=()) -> dict[int, MapPlan]:
         """O plano de cada mapa (posição -> plano); ``yes``: os que ele confirmou, ``held``: mais alguns que esperam. Os
         dos vídeos que a planilha não aceitou agora ficam de fora, com o plano de antes: guardar o lugar deles deixaria um
         bloco vazio no meio."""
-        outs = [(i, out) for i, out in self._outs if i is None or self._video(i) not in self._refused]
-        at = {i: n for n, (i, _) in enumerate(outs) if i is not None}
+        outs = [(i, out, item.new_scrim) for (i, out), item in zip(self._outs, self._items)
+                if i is None or self._video(i) not in self._refused]
+        at = {i: n for n, (i, _, _) in enumerate(outs) if i is not None}
         if self._picks_out == "todos":
             sheet = sheet.without_picks()
-        plans = self.tab.plan(sheet, [out for _, out in outs], {at[i] for i in yes if i in at},
+        plans = self.tab.plan(sheet, [out for _, out, _ in outs], {at[i] for i in yes if i in at},
                               {at[i]: why for i, why in {**self._hold, **dict(held)}.items() if i in at},
-                              [n for n, (i, _) in enumerate(outs) if i is None])
+                              [n for n, (i, _, _) in enumerate(outs) if i is None],
+                              marked=[n for n, (_, _, new) in enumerate(outs) if new],
+                              fresh=[at[i] for i in self._said if i in at])
         plans = dict(zip(at, plans))
         for i, p in plans.items():
             bare = not self._marks or self._video(i) in self._bare
@@ -492,6 +595,36 @@ class Sending:
                              if (cells := _without_marks(x.cells, sheet, only_picks=not bare))]
                 p.notes = _marks_refused(p.notes, only_picks=not bare)
         return plans
+
+    def _dados_tab(self, again: bool = False) -> homepage.Dados | None:
+        """A "Dados das Taticas" como a Homepage a usa, lida uma vez por operação (``again``: outra vez, depois de gravar).
+        None se não há como ler ou se a leitura falhou: é uma ajuda, e o envio não para por ela."""
+        if self.dados is not None and (again or not self._dados_seen):
+            self._dados_seen = True
+            try:
+                self._dados_now = homepage.Dados.from_reply(self._reply(self.dados))
+            except OficialError:
+                self._dados_now = None
+        return self._dados_now if self.dados is not None else None
+
+    def _see_bans(self, wrote: bool) -> None:
+        """Depois de gravar na Homepage: os bans da "Dados das Taticas" são fórmulas que puxam os da linha pelo time, pelo
+        dia e pelo mapa. Se não apareceram nos rounds com lado, o mapa ganha um aviso com os dois textos; não é erro (a
+        planilha pode demorar a refazer as contas). ``wrote``: algo foi gravado agora, e a outra aba é lida de novo (só se
+        alguma linha tem ban para puxar)."""
+        home, lines = self._sheet, []
+        for s in self.maps:
+            if s.plan is None or s.outside or s.waiting or s.refused or s.left:
+                continue
+            row = s.plan.rows[0]
+            team, day, name = _text(home.get(row, "team")), _day(home.get(row, "day")), _text(home.get(row, "map"))
+            if day and name and any(_has(home.get(row, ban)) for ban in homepage.BANS):
+                lines.append((s, team, day, name))
+        dados = self._dados_tab(again=wrote) if lines else None
+        for s, team, day, name in lines if dados is not None else ():
+            found = dados.bans(day, canonical_map(name), team)
+            if found is not None:
+                s.dados_bans = homepage.BANS_SEEN if found[0] else homepage.bans_missing(team, day, name, found[1])
 
     def _reply(self, read=None) -> dict:
         """A leitura (``read``: a da aba dos horários). "ocupado" é outra gravação que não terminou (talvez a daqui, de que a
@@ -1079,6 +1212,13 @@ class Sending:
                          _shown(c.before), _shown(c.after), status(c)))
         if not append_sent(folder, rows, self.tab.sent_file):
             self._warn(f"não consegui gravar o {self.tab.sent_file} na pasta {Path(folder).name} (a pasta mudou de lugar?)")
+
+
+def _exact(sheet, p: MapPlan) -> bool:
+    """O bloco do plano já tinha escritos o time, o dia e o mapa deste mapa? (a trinca; o resto é "bate em parte")"""
+    block = next((b for b in sheet.blocks if p.rows and b.start == p.rows[0]), None)
+    return bool(block and block.key == canonical_map(p.out.map) and str(block.date) == p.out.date
+                and _same(p.out.opponent, block.team))
 
 
 def _places(x: Clash) -> set[tuple[int, int]]:

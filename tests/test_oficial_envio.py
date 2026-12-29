@@ -14,10 +14,11 @@ import pytest
 from test_answers import _maps
 from test_oficial import FIVE, HEADER, OPS, WLS, block, link, map_out, reply, who
 
+from r6rounds import oficial as O
 from r6rounds import oficial_envio as E
-from r6rounds import oficial_rede
+from r6rounds import oficial_rede, scrim_nova
 from r6rounds.job import JobResult
-from r6rounds.oficial import MARKED, PLAYERS
+from r6rounds.oficial import FRESH, MARKED, NEW_SCRIM, ONLY_FRESH, PLAYERS
 from r6rounds.oficial_relogio import HEADER as CLOCK_TITLES
 from r6rounds.report import write_sheet
 from r6rounds.video import VideoSource
@@ -170,13 +171,19 @@ class FakeScript:
         return {"ok": True, "gravadas": len(ask["celulas"]), "nao_conferidas": []}
 
 
-def sending(script, *maps, folder=None, **kw):
-    """O envio destes mapas (``MapOut``), cada um com a pasta do vídeo dele (a que existe em ``folder``)."""
+def sending(script, *maps, folder=None, new=False, **kw):
+    """O envio destes mapas (``MapOut``), cada um com a pasta do vídeo dele (a que existe em ``folder``).
+    ``new``: os vídeos estão marcados como scrim nova (o mapa que não está na planilha vai para o bloco novo sem perguntar)."""
     folders = {m.video: folder / m.video for m in maps} if folder else {}
     for path in folders.values():
         path.mkdir(exist_ok=True)
-    return E.Sending(oficial_rede.Oficial(URL, KEY, post=script), [E.Item(m, folders.get(m.video)) for m in maps],
+    return E.Sending(oficial_rede.Oficial(URL, KEY, post=script), [E.Item(m, folders.get(m.video), new) for m in maps],
                      pause=0, now=lambda: dt.datetime(2027, 3, 6, 21, 30), **kw)
+
+
+def of_video(out, video):
+    """O mapa com os links de outro vídeo do YouTube (cada vídeo tem o seu endereço; ``map_out`` dá o mesmo a todos)."""
+    return replace(out, rounds=tuple(replace(r, url=link(r.round, video)) for r in out.rounds))
 
 
 def sent_file(folder, name=E.SENT_FILE):
@@ -198,10 +205,47 @@ def half_done():
 
 # ------------------------------------------------------------------ preencher sozinho
 
-def test_blank_cells_are_written_and_a_new_map_goes_to_the_next_free_block(tmp_path):
+def test_blank_cells_are_written_and_a_new_map_waits_for_the_scrim_question(tmp_path):
+    """(0.17.62) O mapa que não está na planilha, de vídeo sem a caixinha "Scrim nova", deixou de ir sozinho para o bloco
+    novo: espera a resposta dele. O que tem lugar (time, dia e mapa batem) vai como sempre."""
     script = FakeScript(shopify(), half_done())
     said = []
     s = sending(script, map_out(), map_out("Kafe", team="SHOPIFY"), folder=tmp_path, say=said.append)
+    s.send()
+    assert (s.error, s.warnings, s.waiting, s.clashes, s.left) == ("", [], [1], [], 0)
+    assert [(m.kind, m.plan.rows) for m in s.maps] == [("existente", (14, 25)), ("novo", (26, 37))]
+    assert script.log == ["ler", "gravar"]
+    assert script.get(14, "Round URL") == link(1) and script.get(20, "OPK OR OPD") == "OPK"
+    assert said[0] == "Lendo a planilha..." and said[-1] == "Gravando na planilha: Five Fears 03/05 Border..."
+    border, kafe = s.maps
+    assert (border.exact, border.fresh, kafe.exact) == (True, "", False)
+    # a pergunta só tem uma saída, e o sim dela quer dizer "é scrim nova": nada do mapa foi gravado, nem a marca
+    assert (kafe.waiting, kafe.fresh, kafe.only_fresh, kafe.filled) == (NEW_SCRIM, ONLY_FRESH, True, 0)
+    assert script.get(26, "Team Name") == "" and not scrim_nova.ler(tmp_path / "live") and s.chained() == []
+    s.confirm([1])
+    assert (s.error, s.warnings, s.waiting, s.clashes, s.left) == ("", [], [], [], 0)
+    assert script.log == ["ler", "gravar", "ler", "gravar"] and s.maps[1].plan.rows == (26, 37)
+    assert (script.get(26, "Team Name"), script.get(37, "Map"), script.get(37, "Date")) == ("Shopify", "Kafe",
+                                                                                            "2027-03-05")
+    # a resposta vale como a caixinha da fila: a pasta do vídeo ganha a marca, e a Homepage vai em seguida
+    assert scrim_nova.ler(tmp_path / "live") and [m.item.new_scrim for m in s.maps] == [True, True]
+    assert [i.out.map for i in s.chained()] == ["Border", "Kafe"]
+    lines = sent_file(tmp_path / "live")
+    assert len(lines) == s.filled == sum(m.filled for m in s.maps)
+    assert ["2027-03-06 21:30:00", "37", "Shopify 03/05 Kafe", "12", "Kason Died", "FALSE", "TRUE", "gravado"] in lines
+    # enviar de novo, já sem a caixinha: o bloco está lá (time, dia e mapa), nada a preencher, nenhuma pergunta
+    scrim_nova.gravar(tmp_path / "live", False)
+    again = sending(script, map_out(), map_out("Kafe", team="SHOPIFY"), folder=tmp_path)
+    again.send()
+    assert (again.filled, again.clashes, again.waiting, again.error) == (0, [], [], "") and script.log[4:] == ["ler"]
+    assert [m.exact for m in again.maps] == [True, True] and len(sent_file(tmp_path / "live")) == len(lines)
+
+
+def test_blank_cells_are_written_and_a_new_map_of_a_marked_video_goes_to_the_next_free_block(tmp_path):
+    """O que valia para todo vídeo até a 0.17.61 vale para o marcado como scrim nova: o mapa novo vai sem pergunta."""
+    script = FakeScript(shopify(), half_done())
+    said = []
+    s = sending(script, map_out(), map_out("Kafe", team="SHOPIFY"), folder=tmp_path, say=said.append, new=True)
     s.send()
     assert (s.error, s.warnings, s.waiting, s.clashes, s.left) == ("", [], [], [], 0)
     assert [(m.kind, m.plan.rows) for m in s.maps] == [("existente", (14, 25)), ("novo", (26, 37))]
@@ -210,12 +254,14 @@ def test_blank_cells_are_written_and_a_new_map_goes_to_the_next_free_block(tmp_p
     assert (script.get(26, "Team Name"), script.get(37, "Map"), script.get(37, "Date")) == ("Shopify", "Kafe",
                                                                                             "2027-03-05")
     assert said[0] == "Lendo a planilha..." and said[-1] == "Gravando na planilha: Five Fears 03/05 Border..."
+    assert [i.out.map for i in s.chained()] == ["Border", "Kafe"]
+    assert not (tmp_path / "live" / scrim_nova.ARQUIVO).exists()         # (a marca é da fila: o envio só a grava na resposta)
     lines = sent_file(tmp_path / "live")
     assert len(lines) == s.filled == sum(m.filled for m in s.maps)
     assert ["2027-03-06 21:30:00", "14", "Five Fears 03/05 Border", "1", "Atom Kills", "", "2", "gravado"] in lines
     assert ["2027-03-06 21:30:00", "37", "Shopify 03/05 Kafe", "12", "Kason Died", "FALSE", "TRUE", "gravado"] in lines
     # enviar de novo: nada a preencher, nenhuma gravação
-    again = sending(script, map_out(), map_out("Kafe", team="SHOPIFY"), folder=tmp_path)
+    again = sending(script, map_out(), map_out("Kafe", team="SHOPIFY"), folder=tmp_path, new=True)
     again.send()
     assert (again.filled, again.clashes, again.error) == (0, [], "") and script.log[2:] == ["ler"]
     assert len(sent_file(tmp_path / "live")) == len(lines)
@@ -225,7 +271,7 @@ def test_each_video_is_a_write_and_has_its_own_file(tmp_path):
     script = FakeScript(shopify())
     s = sending(script, map_out("Kafe", date="2027-03-08", video="live 2", team="SHOPIFY"),
                 map_out("Labs", date="2027-03-05", video="live 1", team="SHOPIFY"),
-                map_out("Mapa 3", video="live 2"), folder=tmp_path)
+                map_out("Mapa 3", video="live 2"), folder=tmp_path, new=True)
     s.send()
     assert script.log == ["ler", "gravar", "gravar"]
     # o dia mais antigo primeiro, também na gravação: se parasse no meio, não ficaria um bloco vazio no meio
@@ -297,7 +343,7 @@ def test_sheet_that_never_stops_changing_stops_the_sending(tmp_path):
 def test_two_failures_of_one_video_do_not_count_against_the_next(tmp_path):
     script = FakeScript(shopify())
     script.refuse = [("ocupado", "outra gravação"), ("ocupado", "outra gravação")]
-    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Kafe", "Labs")), folder=tmp_path)
+    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Kafe", "Labs")), folder=tmp_path, new=True)
     keep = script._write
 
     def write(ask):
@@ -317,7 +363,8 @@ def test_a_video_the_sheet_refuses_does_not_hold_the_others(tmp_path, refusal):
     desfeita sem dizer a célula vai duas vezes: podia ser só um tropeço do Google.)"""
     script = FakeScript(shopify())
     script.refuse = [refusal] * len(refusal[1:])
-    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Border", "Kafe", "Labs")), folder=tmp_path)
+    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Border", "Kafe", "Labs")), folder=tmp_path,
+                new=True)
     s.send()
     assert (s.error, s.warnings) == ("", []) and script.log.count("gravar") == 2 + len(refusal[1:])
     assert [(m.refused, bool(m.filled), bool(m.left)) for m in s.maps] == [
@@ -337,7 +384,7 @@ def test_a_sheet_that_refuses_the_question_mark_gets_everything_else(tmp_path, r
     nobody = {"obj": None, "unsure": frozenset({"obj"})}
     grid = map_out(team="SHOPIFY", video="grade", changes={2: nobody, 3: {"kills": None, "died": None}})
     solo = map_out(team="SHOPIFY", video="tela única")        # (a mesma partida: completa o que a grade não soube)
-    s = sending(script, grid, solo, folder=tmp_path)
+    s = sending(script, grid, solo, folder=tmp_path, new=True)
     s.send()
     assert (s.error, s.left, [m.refused for m in s.maps]) == ("", 0, ["", ""])
     assert len(s.warnings) == 1 and s.warnings[0].startswith('a planilha não aceitou o "?" nas células em dúvida')
@@ -348,20 +395,20 @@ def test_a_sheet_that_refuses_the_question_mark_gets_everything_else(tmp_path, r
     script = FakeScript(shopify())
     for first in (True, False):
         script.refuse = [refusal] * len(refusal[1:])
-        s = sending(script, grid)
+        s = sending(script, grid, new=True)
         s.send()
         assert (s.error, s.left, s.filled > 0, s.maps[0].refused, len(s.warnings)) == ("", 0, first, "", 1)
     # recusado também sem o "?", o motivo era outro: o "?" continua valendo para os outros vídeos
     script = FakeScript(shopify())
     script.refuse = [("interno", "a planilha recusou a gravação e nada ficou gravado", True)] * 3
     s = sending(script, map_out(team="SHOPIFY", changes={2: nobody}),
-                map_out("Kafe", team="SHOPIFY", video="live 2", changes={2: nobody}))
+                map_out("Kafe", team="SHOPIFY", video="live 2", changes={2: nobody}), new=True)
     s.send()
     assert [bool(m.refused) for m in s.maps] == [True, False] and not s.warnings and not s.error
     assert (script.get(14, "Map"), script.get(15, "Atom Objetive")) == ("Kafe", "?")
     # ela aceitando, o "?" fica, e a leitura certa do outro vídeo entra no lugar dele
     script = FakeScript(shopify())
-    s = sending(script, grid)
+    s = sending(script, grid, new=True)
     s.send()
     assert script.get(15, "Atom Objetive") == script.get(16, "GMZ Kills") == "?" and not s.warnings
     s = sending(script, solo)
@@ -424,12 +471,12 @@ def test_reading_waits_for_the_write_in_progress(tmp_path):
 def test_a_write_cut_in_the_middle_never_makes_a_second_block(by_column):
     """O Google cortou o script com parte de um bloco novo gravada: a leitura seguinte tem que reconhecer o bloco."""
     full = FakeScript(shopify(), spare=4)
-    whole = sending(full, map_out("Kafe", team="SHOPIFY"))
+    whole = sending(full, map_out("Kafe", team="SHOPIFY"), new=True)
     whole.send()
     for cut in range(whole.filled + 1):
         script = FakeScript(shopify(), spare=4)
         script.lost, script.by_column = [cut], by_column
-        s = sending(script, map_out("Kafe", team="SHOPIFY"))
+        s = sending(script, map_out("Kafe", team="SHOPIFY"), new=True)
         s.send()
         assert s.error == "" and s.maps[0].plan.rows == (14, 25), cut
         if s.waiting:
@@ -461,15 +508,20 @@ def test_lost_reply_without_internet_after_it_is_said_and_written_down(tmp_path)
 
 def test_doubtful_map_is_only_written_after_a_yes(tmp_path):
     script = FakeScript(shopify(), half_done())
-    s = sending(script, map_out("Kafe", team="TIME NOVO", video="nova"), map_out(), folder=tmp_path)
+    s = sending(script, of_video(map_out("Kafe", team="TIME NOVO", video="nova"), "novanovanov"), map_out(),
+                folder=tmp_path)
     s.send()
     assert s.waiting == [0] and "nunca apareceu" in s.maps[0].waiting and s.maps[0].filled == 0 and s.maps[1].filled
     assert script.get(26, "Team Name") == "" and s.left == 0
+    # (0.17.62) o vídeo não está marcado: a pergunta do time novo só tem a saída do espaço novo, e o sim marca o vídeo
+    assert (s.maps[0].fresh, s.maps[0].only_fresh) == (ONLY_FRESH, True) and not scrim_nova.ler(tmp_path / "nova")
     s.confirm([0])
     assert s.waiting == [] and s.maps[0].kind == "novo" and s.maps[0].plan.rows == (26, 37)
     assert script.get(26, "Team Name") == "TIME NOVO" and script.get(37, "W OR L") == WLS[-1]
     assert s.maps[0].notes[0].startswith("confirmado por você")
     assert {r[2] for r in sent_file(tmp_path / "nova")} == {"TIME NOVO 03/05 Kafe"}
+    assert scrim_nova.ler(tmp_path / "nova") and not scrim_nova.ler(tmp_path / "live")
+    assert [i.out.map for i in s.chained()] == ["Kafe"]       # só o vídeo marcado vai em seguida para a Homepage
 
 
 def test_yes_does_not_count_for_another_doubt(tmp_path):
@@ -647,7 +699,8 @@ def test_closing_the_program_stops_between_two_writes(tmp_path):
     script = FakeScript(shopify())
     stop = threading.Event()
     script.before_write = [stop.set]
-    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Kafe", "Labs")), folder=tmp_path, stop=stop)
+    s = sending(script, *(map_out(n, team="SHOPIFY", video=n) for n in ("Kafe", "Labs")), folder=tmp_path, stop=stop,
+                new=True)
     s.send()
     assert script.log == ["ler", "gravar"] and "foi fechado" in s.error
     assert len(sent_file(tmp_path / "Kafe")) == s.filled and s.left > 0 and not (tmp_path / "Labs" / E.SENT_FILE).exists()
@@ -686,7 +739,8 @@ def test_maps_left_unmarked_keep_waiting(tmp_path):
     """Os dois mapas são de um time novo, e ele marca só o segundo. Gravado, o time passa a existir na planilha, e a
     dúvida do primeiro some: nem por isso ele vai junto."""
     script = FakeScript(shopify(), spare=30)
-    s = sending(script, map_out(team="ACME"), map_out("Kafe", team="ACME", video="live 2"), folder=tmp_path)
+    s = sending(script, map_out(team="ACME"), of_video(map_out("Kafe", team="ACME", video="live 2"), "live2live2x"),
+                folder=tmp_path)
     s.send()
     assert s.waiting == [0, 1] and "nunca apareceu" in s.maps[0].waiting
     s.confirm([1])
@@ -894,8 +948,8 @@ def test_only_the_last_notice_of_the_script_stays(tmp_path):
             return self.real.write(*args)
 
     script = FakeScript(shopify(), spare=30)
-    s = E.Sending(Client(script), [E.Item(map_out(team="SHOPIFY"), None),
-                                   E.Item(map_out("Kafe", team="SHOPIFY", video="live 2"), None)], pause=0)
+    s = E.Sending(Client(script), [E.Item(map_out(team="SHOPIFY"), None, True),
+                                   E.Item(map_out("Kafe", team="SHOPIFY", video="live 2"), None, True)], pause=0)
     s.send()
     assert not s.error and s.warnings == ["o filtro vai só até a linha 8"]
 
@@ -990,7 +1044,7 @@ def test_a_pick_the_sheet_does_not_take_never_holds_the_rest():
             return real(ask)
 
         script._write = write
-        s = sending(script, ours, other)
+        s = sending(script, ours, other, new=True)
         s.send()
         assert (s.error, s.left, s.warnings, [m.refused for m in s.maps]) == ("", 0, [], ["", ""])
         assert script.get(15, "Bomb") == "?" and script.get(26, "Map") == "Kafe"
@@ -1228,3 +1282,230 @@ def test_a_replacement_with_the_picks_protected_does_not_blame_the_sheet():
     s.replace(s.clashes)
     assert said and s.no_picks == said and script.log.count("gravar") == writes + 1
     assert script.get(3, "Bomb") == "(Border) Armory"
+
+
+# ------------------------------------------------------------------ scrim nova (0.17.62)
+
+def reserved():
+    """O espaço que ele deixou reservado para o dia: o time e a data, sem o mapa."""
+    return block("Five Fears", "2027-03-05", tier=1)
+
+
+def test_the_mark_of_the_folder_goes_with_the_maps(tmp_path):
+    """A caixinha "Scrim nova" da fila fica na pasta do vídeo: o envio com a fila aberta e o "Enviar uma pasta" leem dela."""
+    root = tmp_path / "resultados"
+    marked = video_result(root / "a" / "live 1")
+    plain = video_result(root / "a" / "live 2", date="2027-03-09", video_id="zyxwvutsrqp")
+    scrim_nova.gravar(marked.out_dir, True)
+    assert [i.new_scrim for i in E.result_items(marked)] == [True, True]
+    assert [i.new_scrim for i in E.result_items(plain)] == [False, False]
+    assert [(i.folder.name, i.new_scrim) for i in E.folder_items(root)] == [("live 1", True)] * 2 + [("live 2", False)] * 2
+    scrim_nova.gravar(marked.out_dir, False)
+    assert not any(i.new_scrim for i in [*E.folder_items(root), *E.result_items(marked)])
+
+
+def test_the_plan_is_told_the_marked_videos_and_the_answers(tmp_path):
+    """O plano recebe os mapas de vídeo marcado (``marked``) e os que ele mandou para o espaço novo (``fresh``), pela
+    posição entre os mapas do plano, em todas as leituras."""
+    seen = []
+
+    def plan(sheet, maps, yes=(), hold=None, around=(), **kw):
+        seen.append(kw)
+        return E.DADOS.plan(sheet, maps, yes, hold, around, **kw)
+
+    script = FakeScript(shopify(), reserved(), spare=6)
+    items = [E.Item(of_video(map_out("Kafe", team="SHOPIFY", video="outra"), "outraoutrao"), None, True),
+             E.Item(map_out(), tmp_path / "live")]
+    s = E.Sending(oficial_rede.Oficial(URL, KEY, post=script), items, tab=replace(E.DADOS, plan=plan), pause=0)
+    s.send()
+    assert seen and all(kw == {"marked": [0], "fresh": []} for kw in seen) and s.waiting == [1]
+    seen.clear()
+    s.confirm([], fresh=[1])
+    assert seen and all(kw == {"marked": [0, 1], "fresh": [1]} for kw in seen) and not s.waiting
+    # o botão de um mapa só: os outros do vídeo só ajudam a achar o lugar, e a marca deles vai junto
+    seen.clear()
+    one = E.Sending(oficial_rede.Oficial(URL, KEY, post=script), [replace(i, new_scrim=True) for i in items],
+                    tab=replace(E.DADOS, plan=plan), only=1, pause=0)
+    one.send()
+    assert seen and all(kw == {"marked": [0, 1], "fresh": []} for kw in seen)
+
+
+def test_a_block_that_matches_in_part_has_two_ways_out(tmp_path):
+    """O espaço reservado do dia (time e data, sem o mapa) bate só em parte: nada é gravado, e a pergunta tem as duas saídas.
+    "É este bloco": completa o que falta nele, e o vídeo não vira scrim nova."""
+    script = FakeScript(shopify(), reserved(), spare=6)
+    s = sending(script, map_out(), folder=tmp_path)
+    s.send()
+    m = s.maps[0]
+    assert (s.error, s.waiting, script.log) == ("", [0], ["ler"]) and (m.kind, m.plan.rows) == ("reservado", (14, 25))
+    assert "tem o time e o dia, mas não o mapa" in m.waiting and (m.fresh, m.only_fresh, m.filled) == (FRESH, False, 0)
+    s.confirm([0])
+    assert (s.error, s.waiting, s.left) == ("", [], 0) and script.get(14, "Map") == script.get(25, "Map") == "Border"
+    assert script.get(26, "Team Name") == "" and not scrim_nova.ler(tmp_path / "live") and s.chained() == []
+    assert not s.maps[0].item.new_scrim and s.maps[0].notes[0].startswith("confirmado por você")
+
+
+def test_the_second_way_out_is_a_new_scrim(tmp_path):
+    """"Não é: é scrim nova, usar espaço novo": o bloco que o programa achou fica como estava, o mapa vai para o espaço novo
+    depois de tudo, e a pasta do vídeo ganha a marca (a Homepage vai em seguida). Enviar de novo não grava nada."""
+    script = FakeScript(shopify(), reserved(), spare=6)
+    before = [list(row) for row in script.rows[12:24]]
+    s = sending(script, map_out(), map_out("Kafe"), folder=tmp_path)
+    s.send()
+    # (o reservado é um só: o segundo mapa do vídeo não tem lugar, e a pergunta dele é a da scrim nova)
+    assert s.waiting == [0, 1] and [m.fresh for m in s.maps] == [FRESH, ONLY_FRESH] and script.log == ["ler"]
+    s.confirm([], fresh=[0])                                  # (o outro mapa do vídeo continua esperando)
+    assert (s.error, s.waiting, s.left) == ("", [1], 0) and s.maps[0].plan.rows == (26, 37) and s.maps[0].kind == "novo"
+    # ... e agora é ele que pode ser o do reservado: marcado ou não, o que bate em parte é sempre perguntado
+    assert (s.maps[1].kind, s.maps[1].plan.rows, s.maps[1].fresh) == ("reservado", (14, 25), FRESH)
+    assert (script.get(26, "Team Name"), script.get(26, "Map"), script.get(37, "Date")) == ("Five Fears", "Border",
+                                                                                            "2027-03-05")
+    assert script.rows[12:24] == before and script.log == ["ler", "ler", "gravar"]
+    assert scrim_nova.ler(tmp_path / "live") and [m.item.new_scrim for m in s.maps] == [True, True]
+    assert s.chained() == []                                  # um mapa do vídeo ainda espera a resposta dele
+    s.confirm([1])                                            # "é este bloco" para o outro: o reservado é dele
+    assert (s.error, s.waiting, s.left) == ("", [], 0) and script.get(14, "Map") == "Kafe"
+    assert [i.out.map for i in s.chained()] == ["Border", "Kafe"]
+    writes = script.log.count("gravar")
+    for again in (sending(script, map_out(), map_out("Kafe"), folder=tmp_path, new=True),
+                  sending(script, map_out(), map_out("Kafe"), folder=tmp_path)):
+        again.send()
+        assert (again.error, again.waiting, again.filled, script.log.count("gravar")) == ("", [], 0, writes)
+        assert [m.plan.rows for m in again.maps] == [(26, 37), (14, 25)] and [m.exact for m in again.maps] == [True, True]
+
+
+def typed_ahead():
+    """As strats que ele adiantou para o dia: o time e a data, sem o mapa, com o lado e a strat de cada round."""
+    return block("Five Fears", "2027-03-05", tier=1, rounds={
+        n: {"Side": "Ataque" if n <= 6 else "Defesa", "Strat": f"strat {n}"} for n in range(1, 13)})
+
+
+def later(out, rounds=20):
+    """Outro mapa do mesmo vídeo: os rounds dele começam mais adiante."""
+    return replace(out, rounds=tuple(replace(r, url=link(r.round + rounds)) for r in out.rounds))
+
+
+@pytest.mark.parametrize("new", [True, False])
+@pytest.mark.parametrize("stale", [False, True])
+def test_a_yes_never_writes_in_a_block_the_window_did_not_offer(tmp_path, monkeypatch, new, stale):
+    """Achado do revisor. Dois mapas do vídeo e um bloco só que bate em parte com os dois (as strats que ele adiantou, sem o
+    mapa): a janela oferece o bloco ao primeiro e o espaço novo ao segundo. Com o vídeo marcado, o "não é" no primeiro e o sim
+    no segundo no mesmo envio gravavam o segundo DENTRO do bloco dele, que a janela não tinha oferecido a esse mapa.
+
+    ``stale``: mesmo que a pergunta do segundo voltasse a ser a do bloco (como era), o sim não vale para um bloco da planilha
+    que não é o lugar que a janela mostrava: o mapa volta a esperar, com a pergunta do bloco e as duas saídas."""
+    if stale:
+        monkeypatch.setattr(O._Planner, "_still", lambda self, why, alone, p: why)
+    script = FakeScript(shopify(), typed_ahead(), spare=6)
+    before = [list(row) for row in script.rows[12:24]]
+    s = sending(script, map_out(), later(map_out("Kafe", results="LLLLLWWWWWWL")), folder=tmp_path, new=new)
+    s.send()
+    border, kafe = s.maps
+    assert (s.error, s.waiting, script.log) == ("", [0, 1], ["ler"])
+    assert (border.kind, border.plan.rows, border.fresh) == ("existente", (14, 25), FRESH)
+    assert (kafe.kind, kafe.plan.rows) == ("novo", (26, 37))
+    if not stale:
+        assert kafe.only_fresh and kafe.waiting.startswith("as linhas 14 a 25 também podem ser deste mapa, e a pergunta delas "
+                                                           "está no Border")
+    s.confirm([1], fresh=[0])                    # "não é" no Border e o sim (o do espaço novo) no Kafe, de uma vez
+    assert s.error == "" and script.rows[12:24] == before         # o bloco dele fica como estava
+    assert (border.kind, border.plan.rows, border.left) == ("novo", (26, 37), [])
+    assert (script.get(26, "Map"), script.get(37, "Team Name")) == ("Border", "Five Fears")
+    if stale and new:                            # (a pergunta era a do bloco: o sim dela não cria o bloco novo nem usa o dele)
+        assert s.waiting == [1] and (kafe.kind, kafe.plan.rows, kafe.fresh, kafe.filled) == ("existente", (14, 25), FRESH, 0)
+        assert script.get(38, "Team Name") == ""
+    else:
+        assert s.waiting == [] and (kafe.kind, kafe.plan.rows, kafe.left) == ("novo", (38, 49), [])
+        assert (script.get(38, "Map"), script.get(49, "Date")) == ("Kafe", "2027-03-05")
+        assert [i.out.map for i in s.chained()] == ["Border", "Kafe"] and scrim_nova.ler(tmp_path / "live")
+
+
+def test_a_yes_to_the_new_space_of_the_second_map_leaves_the_first_waiting(tmp_path):
+    """O sim só no segundo mapa (a única saída dele é o espaço novo): ele vai para o bloco novo, o primeiro continua com a
+    pergunta do bloco, nada é escrito no bloco e a Homepage espera o vídeo inteiro."""
+    script = FakeScript(shopify(), typed_ahead(), spare=6)
+    before = [list(row) for row in script.rows[12:24]]
+    s = sending(script, map_out(), later(map_out("Kafe", results="LLLLLWWWWWWL")), folder=tmp_path, new=True)
+    s.send()
+    s.confirm([1])
+    assert (s.error, s.waiting) == ("", [0]) and script.rows[12:24] == before
+    assert (s.maps[1].kind, s.maps[1].plan.rows, script.get(26, "Map")) == ("novo", (26, 37), "Kafe")
+    assert (s.maps[0].plan.rows, s.maps[0].fresh) == ((14, 25), FRESH) and s.chained() == []
+    s.confirm([0])                               # "é este bloco" no primeiro: só o vazio é preenchido, a strat dele fica
+    assert (s.error, s.waiting) == ("", []) and script.get(14, "Map") == "Border"
+    assert [script.get(r, "Strat") for r in (14, 25)] == ["strat 1", "strat 12"]
+    assert [i.out.map for i in s.chained()] == ["Border", "Kafe"]
+
+
+def test_the_answer_without_a_folder_or_with_a_folder_that_is_gone(tmp_path):
+    """A resposta "é scrim nova" vale para o envio mesmo sem ter onde guardar a marca; se a pasta não aceita, ele é avisado."""
+    script = FakeScript(shopify(), spare=6)
+    s = sending(script, map_out("Kafe", team="SHOPIFY"))
+    s.send()
+    s.confirm([0])
+    assert (s.error, s.warnings, s.waiting) == ("", [], []) and s.maps[0].item.new_scrim and len(s.chained()) == 1
+    script = FakeScript(shopify(), spare=6)
+    s = sending(script, map_out("Kafe", team="SHOPIFY"), folder=tmp_path)
+    s.send()
+    (tmp_path / "live").rmdir()
+    (tmp_path / "live").write_text("não é mais uma pasta", encoding="utf-8")
+    s.confirm([0])
+    assert s.error == "" and script.get(14, "Map") == "Kafe" and s.maps[0].item.new_scrim
+    assert any(w.startswith("não consegui gravar a marca de scrim nova na pasta live") for w in s.warnings)
+
+
+def test_only_the_marked_videos_that_are_done_go_on_to_the_homepage(tmp_path):
+    """Depois da "Dados das Taticas", vão para a Homepage os mapas dos vídeos marcados em que ela ficou pronta: erro no envio,
+    mapa do vídeo esperando resposta ou vídeo recusado seguram o vídeo; o desmarcado fica como era (só pelo botão)."""
+    def videos(script, **kw):
+        new = [of_video(map_out(n, team="SHOPIFY", video="nova"), "novanovanov") for n in ("Kafe", "Labs")]
+        s = E.Sending(oficial_rede.Oficial(URL, KEY, post=script),
+                      [*(E.Item(m, tmp_path / "nova", True) for m in new), E.Item(map_out(), tmp_path / "live")],
+                      pause=0, now=lambda: dt.datetime(2027, 3, 6, 21, 30), **kw)
+        for name in ("nova", "live"):
+            (tmp_path / name).mkdir(exist_ok=True)
+        return s
+
+    script = FakeScript(shopify(), half_done(), spare=6)
+    s = videos(script)
+    s.send()
+    assert (s.error, s.waiting) == ("", []) and [(i.out.map, i.new_scrim) for i in s.chained()] == [("Kafe", True),
+                                                                                                    ("Labs", True)]
+    assert E.Sending(oficial_rede.Oficial(URL, KEY, post=script), s.chained(), tab=E.HOMEPAGE, pause=0).chained() == []
+    # erro na Dados: nada vai para a Homepage
+    script = FakeScript(shopify(), half_done(), spare=6)
+    script.refuse = [("ocupado", "outra gravação")] * 9
+    s = videos(script)
+    s.send()
+    assert s.error and s.chained() == []
+    script = FakeScript(shopify(), half_done(), spare=6)
+    script.offline = True
+    s = videos(script)
+    s.send()
+    assert s.code == "rede" and s.chained() == []
+    # a planilha recusou um dos vídeos marcados: só o outro vai; arrumado, vão os dois
+    script = FakeScript(shopify(), spare=6)
+    script.refuse = [("valor", 'a lista da célula H14 não tem "Kafe"')]
+    s = sending(script, *(of_video(map_out(n, team="SHOPIFY", video=n), n.ljust(11, "x")) for n in ("Kafe", "Labs")),
+                folder=tmp_path, new=True)
+    s.send()
+    assert s.error == "" and [bool(m.refused) for m in s.maps] == [True, False]
+    assert [i.out.map for i in s.chained()] == ["Labs"]
+    s.send()
+    assert s.error == "" and not s.maps[0].refused and [i.out.map for i in s.chained()] == ["Kafe", "Labs"]
+    # um mapa do vídeo marcado espera a resposta dele (o time nunca apareceu): o vídeo inteiro espera
+    script = FakeScript(shopify(), half_done(), spare=6)
+    odd = of_video(map_out("Labs", team="ACME", video="nova"), "novanovanov")
+    s = E.Sending(oficial_rede.Oficial(URL, KEY, post=script),
+                  [E.Item(of_video(map_out("Kafe", team="SHOPIFY", video="nova"), "novanovanov"), tmp_path / "nova", True),
+                   E.Item(odd, tmp_path / "nova", True)], pause=0)
+    s.send()
+    assert (s.error, s.waiting) == ("", [1]) and s.maps[0].filled and s.chained() == []
+    assert "nunca apareceu" in s.maps[1].waiting and (s.maps[1].fresh, s.maps[1].only_fresh) == ("", False)
+    s.confirm([1])
+    assert (s.error, s.waiting) == ("", []) and [i.out.map for i in s.chained()] == ["Kafe", "Labs"]
+    # o mapa que não vai para a planilha (o nome não foi lido) não segura os outros do vídeo, nem vai junto
+    script = FakeScript(shopify(), spare=6)
+    s = sending(script, map_out("Kafe", team="SHOPIFY"), map_out("Mapa 3"), new=True)
+    s.send()
+    assert s.maps[1].outside and [i.out.map for i in s.chained()] == ["Kafe"]

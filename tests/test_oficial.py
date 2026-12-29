@@ -647,16 +647,31 @@ def test_not_played_only_in_the_map_column():
 # --------------------------------------------------------------------------
 
 def test_reserved_blocks_without_the_map_are_used_in_order():
+    """(0.17.62) O espaço reservado do dia continua valendo, na ordem, mas pergunta antes: "as linhas livres podem ser de
+    outras scrims" (analista, 28/12). O bloco do dia sem o mapa e com alguma coisa escrita também vira pergunta, em vez
+    de o mapa abrir um bloco novo."""
     day = "2027-03-05"
     sheet = sheet_of(block("Cloud9", day, "Kafe", 1, WLS), *(block("Cloud9", day, tier=1) for _ in range(2)),
                      block("Shopify", day, tier=1), block("Cloud9", day, tier=1, rounds={4: {"Bomb": "Sala"}}))
-    bank, kafe, club, villa = the_plan(sheet, *(map_out(n, "CLOUD9") for n in ("Bank", "Kafe", "Clubhouse", "Villa")))
-    assert [(p.kind, p.rows, p.confirm) for p in (bank, kafe, club, villa)] == [
-        ("reservado", (14, 25), ""), ("existente", (2, 13), ""), ("reservado", (26, 37), ""), ("novo", (62, 73), "")]
+    maps = [map_out(n, "CLOUD9") for n in ("Bank", "Kafe", "Clubhouse", "Villa")]
+    bank, kafe, club, villa = shown = the_plan(sheet, *maps)
+    ask = "o espaço reservado (linhas {}) tem o time e o dia, mas não o mapa: é o lugar deste mapa?"
+    assert [(p.kind, p.rows, p.confirm, p.fresh) for p in shown] == [
+        ("reservado", (14, 25), ask.format("14 a 25"), O.FRESH), ("existente", (2, 13), "", ""),
+        ("reservado", (26, 37), ask.format("26 a 37"), O.FRESH),
+        ("existente", (50, 61), "as linhas 50 a 61 são de Cloud9 em 03/05 e estão sem o mapa: é o lugar deste mapa?", O.FRESH)]
     fills = written(club.fills)
     assert all(fills[r, "Map"] == "Club" for r in range(26, 38))
     assert not {"Team Name", "Date"} & {t for _, t in fills}
-    assert written(villa.fills)[62, "Team Name"] == "Cloud9"
+    # (a bomb que ele já tinha digitado fica, e a do programa é mostrada como diferença)
+    assert written(villa.fills)[50, "Map"] == "Villa" and (53, "Bomb") not in written(villa.fills)
+    assert [(x.round, x.what, x.sheet) for x in villa.clashes] == [(4, "Bomb", "Sala")]
+    # o sim é "é este bloco": o mesmo lugar e as mesmas células
+    yes = O.plan(sheet, maps, yes={0, 2, 3})
+    assert [(p.rows, p.confirm, p.agreed, p.fills) for p in yes] == [(q.rows, "", q.confirm, q.fills) for q in shown]
+    # a outra saída ("é scrim nova, usar espaço novo"): o bloco novo depois de tudo, sem tocar em nenhum reservado
+    new = O.plan(sheet, maps, fresh={3})[3]
+    assert (new.kind, new.rows, new.confirm) == ("novo", (62, 73), "") and written(new.fills)[62, "Team Name"] == "Cloud9"
 
 
 def test_reserved_block_with_the_links_of_another_map():
@@ -670,13 +685,21 @@ def test_reserved_block_with_the_links_of_another_map():
 def test_new_block_goes_after_the_last_line_with_the_spelling_of_the_sheet():
     sheet = sheet_of(block("WildCard", "2027-01-05", "Bank", 2, WLS), block("Wildcard", "2027-02-05", "Bank", 3, WLS),
                      block("Shopify", "2027-03-01", "Kafe", 1, WLS))
-    p = the_plan(sheet, map_out("Nighthaven Labs", "WILDCARD", results=WLS[:8]))
+    labs = map_out("Nighthaven Labs", "WILDCARD", results=WLS[:8])
+    p = the_plan(sheet, labs, marked={0})                # (0.17.62: o vídeo marcado como scrim nova vai sem perguntar)
     assert (p.kind, p.rows, p.confirm, p.label) == ("novo", (38, 49), "", "Wildcard 03/05 Labs")
     fills = written(p.fills)
     for row in range(38, 50):                            # a chave vai nas 12 linhas, mesmo com 8 rounds lidos
         assert [fills[row, t] for t in ("Team Name", "Map", "Date")] == ["Wildcard", "Labs", "2027-03-05"]
     assert (45, "W OR L") in fills and (46, "W OR L") not in fills
     assert p.notes == ["o programa não tem os rounds 9 a 12"]        # (o Tier fica em branco, sem aviso: é dele)
+    # sem a marca, o mesmo plano espera a resposta dele, e o sim quer dizer "é scrim nova"
+    ask = the_plan(sheet, labs)
+    assert (ask.kind, ask.rows, ask.label, ask.fills) == (p.kind, p.rows, p.label, p.fills)
+    assert (ask.confirm, ask.fresh) == ("este mapa não está na planilha: é scrim nova?", O.ONLY_FRESH)
+    for answer in (dict(yes={0}), dict(fresh={0}), dict(yes={0}, fresh={0})):
+        said = O.plan(sheet, [labs], **answer)[0]
+        assert (said.kind, said.rows, said.confirm, said.fills) == ("novo", (38, 49), "", p.fills)
 
 
 def test_new_blocks_go_in_the_order_of_the_day():
@@ -688,13 +711,20 @@ def test_new_blocks_go_in_the_order_of_the_day():
 
 
 def test_something_below_the_last_map_pushes_the_new_block_down():
+    """(0.17.62) O bloco com alguma coisa escrita e sem time, dia nem mapa pode ser o deste mapa: vira pergunta (era só uma
+    nota, e o bloco novo ia para depois dele sem perguntar). Com "é scrim nova", o bloco novo fica depois dele, como antes."""
     sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS), block(rounds={3: {"HIGHLIGHT": "ver"}}))
-    p = the_plan(sheet, map_out("Bank", "SHOPIFY"))
-    assert p.rows == (26, 37) and "a linha 16 tem alguma coisa preenchida" in p.notes[0]
+    for marked in ((), {0}):                             # (com a caixinha marcada ou não)
+        p = the_plan(sheet, map_out("Bank", "SHOPIFY"), marked=marked)
+        assert (p.kind, p.rows, p.fresh) == ("existente", (14, 25), O.FRESH)
+        assert p.confirm == "as linhas 14 a 25 têm alguma coisa escrita, sem time, dia nem mapa: é o lugar deste mapa?"
+    p = the_plan(sheet, map_out("Bank", "SHOPIFY"), fresh={0})
+    assert (p.kind, p.rows, p.confirm) == ("novo", (26, 37), "") and "a linha 16 tem alguma coisa preenchida" in p.notes[0]
     # as colunas de fórmula não contam
     sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS),
                      block(rounds={3: {"Atom 1vX": "x", "Ban 1 Nosso": "x"}}))
-    assert the_plan(sheet, map_out("Bank", "SHOPIFY")).rows == (14, 25)
+    p = the_plan(sheet, map_out("Bank", "SHOPIFY"))
+    assert (p.kind, p.rows) == ("novo", (14, 25))
 
 
 def test_no_free_lines():
@@ -723,7 +753,7 @@ def test_maps_in_doubt_do_not_leave_a_hole():
     sheet = sheet_of(block("Shopify", "2027-03-01", "Kafe", 1, WLS))
     maps = [map_out("Bank", "ACME"), map_out("Lair", "ACME"),
             map_out("Bank", "SHOPIFY", results="LLLLLLWWWWWW", video="outra")]
-    plans = the_plan(sheet, *maps)
+    plans = the_plan(sheet, *maps, marked={2})           # (0.17.62: sem a marca, o bloco novo do 3º também pergunta)
     assert [(p.rows[0], bool(p.confirm)) for p in plans] == [(26, True), (38, True), (14, False)]
     written_now = sheet.apply(plans[2].fills)
     again = O.plan(written_now, maps, yes={1})
@@ -807,10 +837,10 @@ def test_same_results_on_the_day_in_another_map_ask_before_a_new_block():
     assert p.kind == "novo" and p.confirm == (
         "a planilha tem Border contra Five Fears nesse dia (linhas 2 a 13) com os mesmos W/L: o nome do mapa está certo?")
     # o Border também está no envio: o Bank é outra partida que terminou igual
-    bank, border = the_plan(sheet, map_out("Bank"), map_out())
+    bank, border = the_plan(sheet, map_out("Bank"), map_out(), marked={0})      # (0.17.62: sem a marca, pergunta)
     assert (bank.kind, bank.confirm, border.rows, border.confirm) == ("novo", "", (2, 13), "")
     # outros W/L, ou outro time: outra partida
-    assert not the_plan(sheet, map_out("Bank", results="LW" + WLS[2:])).confirm
+    assert not the_plan(sheet, map_out("Bank", results="LW" + WLS[2:]), marked={0}).confirm
 
 
 def test_a_full_map_does_not_ask_again():
@@ -884,9 +914,11 @@ def test_opponent_of_the_title_that_is_not_the_one_in_the_sheet():
     # um time conhecido no título, mas o mapa do dia com os mesmos W/L é contra outro
     p = the_plan(sheet, map_out(team="SHOPIFY"))
     assert p.rows == (2, 13) and "casou pelo dia, pelo mapa e pelos W/L" in p.confirm
-    # ... e, sem os W/L para saber, um bloco novo só com a confirmação
+    # ... e, sem os W/L para saber, a pergunta é a do bloco (0.17.62: era um bloco novo, só com a confirmação)
     p = the_plan(sheet, map_out("Bank", "SHOPIFY"))
-    assert p.kind == "novo" and "o adversário do título está certo?" in p.confirm
+    assert (p.kind, p.rows, p.fresh) == ("existente", (14, 25), O.FRESH)
+    assert p.confirm == ("as linhas 14 a 25 têm Bank em 03/05 contra Arial Arise, e os W/L não dizem que é outra partida: "
+                         "é o lugar deste mapa?")
 
 
 def test_title_without_the_opponent():
@@ -1279,3 +1311,368 @@ def test_the_whole_round_shows_what_he_wrote_and_would_lose():
     blind = {2: {"picks": {who: pick for who, pick in FIVE.items() if who != "Atom"}}}
     [x] = the_plan(sheet_of(full_block({2: {"W OR L": "Not Played", "Atom OP": "aza"}})), map_out(picks=FIVE, changes=blind)).clashes
     assert x.sheet == "Not Played" and "Atom e GMZ ficam com o mesmo personagem (aza)" in x.note
+
+
+# --------------------------------------------------------------------------
+# As marcas da conferência (0.17.62): o que foi lido e ficou em dúvida vai como "?"
+# --------------------------------------------------------------------------
+
+def read_round(n=1, **values):
+    """Um round como o programa o lê da planilha de resultado (``report.SheetRow``): Atom 2 kills e GMZ 1, o Kason morreu e
+    plantou, com a bomb e os cinco personagens."""
+    from r6rounds.report import SheetRow
+
+    base = dict(result=WLS[n - 1], kills=("2", "FALSE", "1", "FALSE") + ("0", "FALSE") * 2 + ("0", "TRUE"), op_name="Gomez",
+                op_kind="OPK", obj=("FALSE",) * 4 + ("TRUE",), side="Ataque" if n <= 6 else "Defesa", bomb=BOMB,
+                picks=tuple(FIVE.values()))
+    return O._round_out(SheetRow(round=n, map="Border", opponent="Five Fears", date="2027-03-05", **{**base, **values}),
+                        link(n), n)
+
+
+def test_without_marks_the_round_is_read_as_before():
+    """A pasta de antes da coluna "Em dúvida", e a de agora sem nenhuma marca: o que vai como "?" é só o de sempre."""
+    assert (read_round().unsure, read_round().held, read_round().bomb) == (frozenset(), (), BOMB)
+    doubt = "round ganho por eliminação com 4 kills (falta 1)"
+    r = read_round(result="?", bomb="?", obj=("?",) * 5, kill_doubt=doubt, picks=("mir", "?", "", "", ""))
+    assert r.unsure == {"result", "bomb", "kills", "obj", "pick:GMZ"} and r.held == ()
+    assert r == read_round(result="?", bomb="?", obj=("?",) * 5, kill_doubt=doubt, picks=("mir", "?", "", "", ""), doubts=())
+
+
+def test_a_mark_of_the_check_takes_the_value_out_of_the_round():
+    """O campo marcado que tem valor lido é entregue como não lido (é o plano que escreve o "?"), e o valor fica guardado só
+    para a nota. Nas kills basta a marca. O W/L lido nunca vira "?", e a marca que esta versão não conhece é ignorada."""
+    plain = read_round()
+    r = read_round(doubts=("bomb", "obj", "pick:Atom", "kills", "result", "coisa de outra versão"))
+    assert r.unsure == {"bomb", "obj", "pick:Atom", "kills"}
+    assert (r.result, r.bomb, r.obj, r.kills, r.died, r.op) == ("W", "", None, plain.kills, plain.died, plain.op)
+    assert r.picks == {w: pick for w, pick in plain.picks.items() if w != "Atom"}
+    assert r.held == (("bomb", BOMB), ("obj", "Kason"), ("pick:Atom", plain.picks["Atom"]))
+    # a marca no que já não tinha sido lido não muda nada
+    assert read_round(bomb="?", obj=("?",) * 5, doubts=("bomb", "obj")) == read_round(bomb="?", obj=("?",) * 5)
+
+
+def marked_map(*doubts):
+    rounds = tuple(read_round(n, doubts=doubts if n == 4 else ()) for n in range(1, 13))
+    return O.MapOut("FIVE FEARS", "2027-03-05", "Border", rounds, "live")
+
+
+def test_a_marked_field_gets_a_question_mark_in_the_blank_cell():
+    """Bomb, Objetivo, personagem e kills marcados: "?" na célula vazia, e a nota diz o que o programa tinha lido. As mortes
+    vão como lidas, e os números das kills não são gravados."""
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS))
+    plain, p = the_plan(sheet, marked_map()), the_plan(sheet, marked_map("bomb", "obj", "pick:Atom", "kills"))
+    fills = written(p.fills)
+    assert (fills[5, "Bomb"], fills[5, "Atom OP"], fills[5, "Gomez OP"]) == ("?", "?", written(plain.fills)[5, "Gomez OP"])
+    assert kills_of(p, 4) == dict.fromkeys(O.PLAYERS, "?") and kills_of(p, 4, "Died") == {"Kason": True}
+    assert [v for (row, title), v in fills.items() if row == 5 and title.endswith(("Objetive", "Objetivo"))] == ["?"] * 5
+    assert p.notes == [
+        'round 4: pus "?" nas kills (o programa leu Atom 2, GMZ 1): confira no vídeo',
+        'round 4: pus "?" no lugar do que o programa leu e ficou em dúvida (Bomb (Border) Armory, Atom OP mir, Objetivo '
+        "Kason): confira no vídeo"]
+    # os outros rounds vão como iam, e sem a marca não há nota nenhuma
+    assert {k: v for k, v in fills.items() if k[0] != 5} == {k: v for k, v in written(plain.fills).items() if k[0] != 5}
+    assert (written(plain.fills)[5, "Bomb"], kills_of(plain, 4)["Atom"], plain.notes) == (BOMB, 2, [])
+    # com o "?" já na planilha, o envio repetido não tem o que fazer nem o que dizer
+    again = O.plan(sheet.apply(p.fills), [marked_map("bomb", "obj", "pick:Atom", "kills")])[0]
+    assert (again.fills, again.clashes, again.notes) == ([], [], [])
+
+
+def test_a_marked_field_leaves_what_he_typed():
+    """O que ele já tinha digitado no round marcado fica como está: nem "?", nem troca, nem pergunta."""
+    his = {"Bomb": "Sala", "Atom OP": "jag", "Atom Kills": 2, "GMZ Kills": 1, "Kason Died": True, "Kason Objetivo": True}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {4: his}))
+    p = the_plan(sheet, marked_map("bomb", "obj", "pick:Atom", "kills"))
+    touched = {title for (row, title) in written(p.fills) if row == 5}
+    assert not touched & {*his, "Atom Objetive"} and not [x for x in p.clashes if x.round == 4]
+    assert not [note for note in p.notes if note.startswith("round 4")]
+
+
+def test_marked_kills_that_differ_from_his_are_said_to_be_in_doubt():
+    """Achado do revisor. No round em que ele já pôs as kills, as do programa marcadas em dúvida aparecem na tabela "já estava
+    preenchido com outra coisa" como qualquer diferença, sem nada dizer que estão em dúvida (a dúvida antiga, a da coluna
+    "Conferir kills", dizia na nota). A nota do mapa passa a dizer. Nada é gravado por cima do que ele pôs."""
+    his = {"Atom Kills": 1, "Kason Kills": 1}
+    sheet = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {4: his}))
+    p = the_plan(sheet, marked_map("kills"))
+    assert [(x.sheet, x.program) for x in p.clashes if x.round == 4 and x.what == "Kills"] == [("Atom 1, Kason 1", "Atom 2, GMZ 1")]
+    assert p.notes == ["round 4: as kills que o programa leu (Atom 2, GMZ 1) ficaram em dúvida na conferência: confira no "
+                       "vídeo antes de trocar"]
+    assert not {title for (row, title) in written(p.fills) if row == 5} & set(his)
+    # sem a marca, a mesma diferença, sem a nota; e com as kills dele iguais às do programa não há o que dizer
+    assert the_plan(sheet, marked_map()).notes == []
+    same = sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {4: {"Atom Kills": 2, "GMZ Kills": 1}}))
+    assert not [note for note in the_plan(same, marked_map("kills")).notes if "kills" in note]
+
+
+def test_an_old_folder_with_the_bomb_of_another_map_gets_a_question_mark():
+    """A pasta de antes da coluna "Em dúvida" com a bomb de outro mapa (o nome do mapa mudou depois da leitura): a bomb não
+    vai, e a célula ganha o "?" (antes ficava vazia, sem aviso)."""
+    r = read_round(4, bomb="(Villa) Maps")
+    assert (r.bomb, r.unsure, r.held) == ("", {"bomb"}, (("bomb", "(Villa) Maps"),))
+    rounds = tuple(read_round(n, bomb="(Villa) Maps" if n == 4 else BOMB) for n in range(1, 13))
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS, {6: {"Bomb": "Sala"}})),
+                 O.MapOut("FIVE FEARS", "2027-03-05", "Border", rounds, "live"))
+    assert written(p.fills)[5, "Bomb"] == "?" and written(p.fills)[4, "Bomb"] == BOMB
+    assert p.notes == ['round 4: pus "?" no lugar do que o programa leu e ficou em dúvida (Bomb (Villa) Maps): confira no '
+                       "vídeo"]
+
+
+# --------------------------------------------------------------------------
+# Scrim nova (0.17.62): o lugar é sempre o do time, dia e mapa
+# --------------------------------------------------------------------------
+
+FILLER = ("Five Fears", "2027-02-01", "Kafe", 1, "LLLLLLWWWWWW")      # (o time já está na planilha, com outra partida)
+
+
+def test_the_strats_he_typed_are_the_place_of_the_map():
+    """As strats da scrim já estão na aba (recado do analista, 28/12): o bloco do time, dia e mapa é o lugar, com a caixinha
+    marcada ou não. Só o vazio é preenchido, o que ele digitou fica, e o diferente é mostrado. Nenhum bloco novo."""
+    typed = {n: {"Side": "Ataque" if n <= 6 else "Defesa", "Bomb": BOMB, "Strat": "Rush B"} for n in range(1, 13)}
+    typed[3] = {"Side": "Defesa", "Bomb": "(Border) Workshop", "Strat": "Default"}
+    sheet = sheet_of(block(*FILLER), block("Five Fears", "2027-03-05", "Border", 1, rounds=typed))
+    plain = the_plan(sheet, map_out())
+    for p in (plain, the_plan(sheet, map_out(), marked={0})):
+        assert (p.kind, p.rows, p.confirm, p.fresh, p.fills) == ("existente", (14, 25), "", "", plain.fills)
+        assert [(x.round, x.what, x.sheet, x.program) for x in p.clashes] == [
+            (3, "Lado", "Defesa", "Ataque"), (3, "Bomb", "(Border) Workshop", BOMB)]
+    titles = {title for _, title in written(plain.fills)}
+    assert {"W OR L", "Round URL", "Atom Kills"} <= titles and not titles & {"Team Name", "Map", "Date", "Bomb", "Side"}
+
+
+def test_free_lines_of_another_scrim_are_not_used():
+    """O reservado de outro time no dia, o outro mapa do mesmo time já jogado e o bloco em branco no meio não são o lugar do
+    mapa: o espaço novo é o primeiro bloco em branco depois de tudo o que está preenchido."""
+    day = "2027-03-05"
+    sheet = sheet_of(block("Shopify", day, tier=1), block(), block("Five Fears", day, "Bank", 1, "LLLLLLWWWWWW"))
+    p = the_plan(sheet, map_out(), marked={0})
+    assert (p.kind, p.rows, p.confirm, p.fresh) == ("novo", (38, 49), "", "")
+    assert [written(p.fills)[38, t] for t in ("Team Name", "Map", "Date")] == ["Five Fears", "Border", day]
+    # sem a caixinha, o mesmo lugar, com a pergunta
+    ask = the_plan(sheet, map_out())
+    assert (ask.kind, ask.rows, ask.confirm, ask.fresh) == ("novo", (38, 49), O.NEW_SCRIM, O.ONLY_FRESH)
+
+
+PARTLY = {
+    "outro dia": (block("Five Fears", "2027-03-01", "Border", 1, rounds={1: {"Strat": "Rush B"}}), "existente", set(),
+                  "as linhas 14 a 25 têm Border contra Five Fears em 03/01, sem nenhum W/L, e o vídeo é de 03/05"),
+    "sem o mapa": (block("Five Fears", "2027-03-05", tier=1, rounds={4: {"Bomb": "Sala"}}), "existente", {"Map"},
+                   "as linhas 14 a 25 são de Five Fears em 03/05 e estão sem o mapa"),
+    # (achado do revisor: o bloco limpo do dia vizinho já perguntava, e o mesmo bloco com as strats dele abria bloco novo)
+    "dia vizinho sem o mapa": (block("Five Fears", "2027-03-04", tier=1, rounds={4: {"Strat": "Rush B"}}), "existente", {"Map"},
+                               "as linhas 14 a 25 são de Five Fears em 03/04 e estão sem o mapa, e o vídeo é de 03/05"),
+    "outro mapa": (block("Five Fears", "2027-03-05", "Bank", 1), "existente", set(),
+                   "as linhas 14 a 25 são de Five Fears em 03/05, com outro mapa (Bank) e sem nenhum W/L"),
+    "outro time": (block("Cinco Medos", "2027-03-05", "Border", 1), "existente", set(),
+                   "as linhas 14 a 25 têm Border em 03/05 contra Cinco Medos, e os W/L não dizem que é outra partida"),
+    "sem nada": (block(rounds={3: {"Strat": "Rush B"}}), "existente", {"Team Name", "Map", "Date"},
+                 "as linhas 14 a 25 têm alguma coisa escrita, sem time, dia nem mapa"),
+    # (do coordenador: nada do que está escrito contradiz o vídeo, e com a caixinha marcada abria bloco novo sem perguntar)
+    "só o dia": (block("", "2027-03-05", rounds={3: {"Strat": "Rush B"}}), "existente", {"Team Name", "Map"},
+                 "as linhas 14 a 25 têm o dia 03/05, sem o time e sem o mapa"),
+    "só o mapa": (block("", "", "Border", rounds={3: {"Strat": "Rush B"}}), "existente", {"Team Name", "Date"},
+                  "as linhas 14 a 25 têm Border, sem o time e sem o dia"),
+    "dia vizinho sem o time": (block("", "2027-03-04", "Border", rounds={3: {"Strat": "Rush B"}}), "existente", {"Team Name"},
+                               "as linhas 14 a 25 têm Border em 03/04, sem o time, e o vídeo é de 03/05"),
+    "reservado": (block("Five Fears", "2027-03-05", tier=1), "reservado", {"Map"},
+                  "o espaço reservado (linhas 14 a 25) tem o time e o dia, mas não o mapa")}
+
+
+@pytest.mark.parametrize("case", PARTLY)
+@pytest.mark.parametrize("marked", [(), {0}])
+def test_what_matches_in_part_is_asked(case, marked):
+    """Os casos de "bate em parte" e o espaço reservado: o plano aponta o bloco e pergunta, com a caixinha marcada ou
+    não; nenhum bloco novo sem a resposta. O sim é "é este bloco" (time, mapa e data só nas células vazias); a outra saída
+    manda o mapa para o espaço novo."""
+    candidate, kind, keys, why = PARTLY[case]
+    sheet = sheet_of(block(*FILLER), candidate)
+    p = the_plan(sheet, map_out(), marked=marked)
+    assert (p.kind, p.rows, p.confirm, p.fresh) == (kind, (14, 25), f"{why}: é o lugar deste mapa?", O.FRESH)
+    yes = O.plan(sheet, [map_out()], yes={0}, marked=marked)[0]
+    assert (yes.kind, yes.rows, yes.confirm, yes.agreed, yes.fills) == (kind, (14, 25), "", p.confirm, p.fills)
+    assert yes.notes[0] == f"confirmado por você: {p.confirm}"
+    assert {title for _, title in written(yes.fills)} & {"Team Name", "Map", "Date"} == keys
+    new = O.plan(sheet, [map_out()], fresh={0}, marked=marked)[0]
+    assert (new.kind, new.rows, new.confirm, new.fresh) == ("novo", (26, 37), "", "")
+    assert [written(new.fills)[26, t] for t in ("Team Name", "Map", "Date")] == ["Five Fears", "Border", "2027-03-05"]
+    assert not [c for c in new.fills if c.row < 26]
+    # gravado o "é este bloco", o envio seguinte acha o mesmo lugar sem perguntar de novo (pelos links, se a trinca não bate)
+    again = O.plan(sheet.apply(p.fills), [map_out()], marked=marked)[0]
+    assert (again.rows, again.confirm, again.fills, again.clashes) == ((14, 25), "", [], p.clashes)
+    assert [(x.what, x.sheet) for x in p.clashes] == ([("Bomb", "Sala")] if case == "sem o mapa" else [])
+    # ... e gravado o espaço novo, é ele que a procura acha, com ou sem a resposta de novo
+    for answer in ({}, dict(fresh={0})):
+        there = O.plan(sheet.apply(new.fills), [map_out()], marked=marked, **answer)[0]
+        assert (there.kind, there.rows, there.confirm, there.fills) == ("existente", (26, 37), "", [])
+
+
+def test_two_blocks_that_match_in_part_only_offer_the_new_space():
+    """Mais de um candidato: a pergunta mostra todos e só tem a saída do espaço novo (se for um deles, ele completa o time,
+    o dia e o mapa na planilha e envia de novo: aí a trinca bate)."""
+    sheet = sheet_of(block(*FILLER), PARTLY["outro dia"][0], PARTLY["sem o mapa"][0])
+    for marked in ((), {0}):
+        p = the_plan(sheet, map_out(), marked=marked)
+        assert (p.kind, p.rows, p.fresh) == ("novo", (38, 49), O.ONLY_FRESH)
+        assert p.confirm == (
+            "mais de um bloco da planilha pode ser o deste mapa (as linhas 14 a 25 têm Border contra Five Fears em 03/01, sem "
+            "nenhum W/L, e o vídeo é de 03/05 / as linhas 26 a 37 são de Five Fears em 03/05 e estão sem o mapa). Se for um "
+            "deles, complete nele o time, o dia e o mapa e envie de novo. Se não for nenhum, é scrim nova")
+        assert "; " not in p.confirm                     # (a janela separa as dúvidas por aí)
+        for answer in (dict(yes={0}), dict(yes={0}, fresh={0})):
+            said = O.plan(sheet, [map_out()], marked=marked, **answer)[0]
+            assert (said.kind, said.rows, said.confirm, said.fills) == ("novo", (38, 49), "", p.fills)
+    # ele completou o mapa num deles: a trinca bate, e não há mais pergunta
+    done = sheet_of(block(*FILLER), PARTLY["outro dia"][0], block("Five Fears", "2027-03-05", "Border", 1, rounds={
+        4: {"Bomb": "Sala"}}))
+    p = the_plan(done, map_out())
+    assert (p.kind, p.rows, p.confirm) == ("existente", (26, 37), "")
+
+
+def second_map(name="Bank", results="LLLLLLWWWWWW"):
+    """Outro mapa do mesmo vídeo: os rounds dele começam mais adiante."""
+    out = map_out(name, results=results)
+    return dataclasses.replace(out, rounds=tuple(dataclasses.replace(r, url=link(r.round + 20)) for r in out.rounds))
+
+
+TAKEN = ("as linhas 14 a 25 também podem ser deste mapa, e a pergunta delas está no Border. Se forem deste mapa, responda lá "
+         "que não é e envie. Se não forem, é scrim nova")
+
+
+@pytest.mark.parametrize("case", ["sem o mapa", "sem nada", "só o dia", "reservado"])
+@pytest.mark.parametrize("marked", [(), {0, 1}])
+def test_two_maps_do_not_take_the_same_block_in_part(case, marked):
+    """Dois mapas do envio e um bloco só que pode ser de qualquer um: o primeiro pergunta por ele, o segundo pelo espaço novo.
+
+    Achado do revisor: com o vídeo marcado, o segundo saía com o plano do bloco novo e a pergunta DO BLOCO ("as linhas 14 a
+    25 ... é o lugar deste mapa?"), e o sim dele criava um bloco. A pergunta do segundo diz que as linhas também podem ser
+    dele e onde responder, e a única saída é a do espaço novo: nenhuma pergunta fala de linhas que não são as do plano."""
+    candidate, kind, _keys, why = PARTLY[case]
+    sheet = sheet_of(block(*FILLER), candidate)
+    border, bank = the_plan(sheet, map_out(), second_map(), marked=marked)
+    assert (border.kind, border.rows, border.confirm, border.fresh) == (kind, (14, 25), f"{why}: é o lugar deste mapa?", O.FRESH)
+    assert (bank.kind, bank.rows, bank.confirm, bank.fresh) == ("novo", (26, 37), TAKEN, O.ONLY_FRESH)
+    assert "; " not in bank.confirm                      # (a janela separa as dúvidas por aí)
+    assert not [c for c in bank.fills if c.row < 26]
+    # o sim do segundo (a única saída dele) é o espaço novo, e o primeiro continua esperando com a pergunta do bloco
+    for answer in (dict(yes={1}), dict(fresh={1})):
+        first, new = O.plan(sheet, [map_out(), second_map()], marked=marked, **answer)
+        assert (first.kind, first.rows, first.confirm) == (kind, (14, 25), border.confirm)
+        assert (new.kind, new.rows, new.confirm, new.fills) == ("novo", (26, 37), "", bank.fills)
+    # o primeiro disse "não é" e foi para o espaço novo: agora a pergunta do bloco, com as duas saídas, é a do segundo
+    first, now = O.plan(sheet, [map_out(), second_map()], marked=marked, fresh={0})
+    assert (first.kind, first.rows, first.confirm) == ("novo", (26, 37), "")
+    assert (now.kind, now.rows, now.fresh) == (kind, (14, 25), O.FRESH) and now.confirm == border.confirm
+
+
+def test_a_question_only_speaks_of_the_lines_of_its_plan():
+    """A pergunta "é o lugar deste mapa?" de um mapa nunca vem com o plano de outras linhas (o sim dele responderia por um
+    lugar que a janela não mostra): em todos os casos de "bate em parte", com um, dois e três mapas do vídeo."""
+    maps = [map_out(), second_map(), second_map("Kafe", "WWWWWWLLLLLL")]
+    for case, n, marked in itertools.product(PARTLY, (1, 2, 3), ((), {0, 1, 2})):
+        sheet = sheet_of(block(*FILLER), PARTLY[case][0])
+        for p in O.plan(sheet, maps[:n], marked=marked):
+            if O.ITS_PLACE in p.confirm:
+                assert p.kind != "novo" and f"linhas {p.rows[0]} a {p.rows[1]}" in p.confirm, (case, n, marked, p.label)
+            if p.kind == "novo" and p.confirm:
+                assert p.fresh == O.ONLY_FRESH, (case, n, marked, p.label, p.confirm)
+
+
+def test_a_block_of_another_day_with_results_is_another_match():
+    """O mesmo time e mapa em outro dia, já com W/L, não é candidato: é outra partida."""
+    sheet = sheet_of(block("Five Fears", "2027-03-01", "Border", 1, "LLLLLLWWWWWW"))
+    p = the_plan(sheet, map_out(), marked={0})
+    assert (p.kind, p.rows, p.confirm) == ("novo", (14, 25), "")
+    # o dia vizinho só vale sem perguntar com os W/L batendo: o bloco só com as strats pergunta
+    p = the_plan(sheet_of(block("Five Fears", "2027-03-04", "Border", 1, rounds={1: {"Strat": "Rush B"}})), map_out(), marked={0})
+    assert (p.kind, p.rows, p.fresh) == ("existente", (2, 13), O.FRESH) and "em 03/04 (linhas 2 a 13)" in p.confirm
+
+
+def test_a_map_that_is_not_in_the_sheet_asks_if_the_scrim_is_new(monkeypatch):
+    """Nada bate e a caixinha está desmarcada: a pergunta só tem a saída do espaço novo. Com outra dúvida no bloco novo (o
+    time que nunca apareceu), a pergunta é a de sempre e a saída é a mesma; com a caixinha, só o sim de sempre."""
+    sheet = sheet_of(block(*FILLER))
+    p = the_plan(sheet, map_out("Bank"))
+    assert (p.kind, p.rows, p.confirm, p.fresh) == ("novo", (14, 25), "este mapa não está na planilha: é scrim nova?",
+                                                    O.ONLY_FRESH)
+    team = 'o time "ACME" nunca apareceu na planilha, e é com esse nome que ele entra'
+    for marked, fresh in (((), O.ONLY_FRESH), ({0}, "")):
+        p = the_plan(sheet, map_out("Bank", "ACME"), marked=marked)
+        assert (p.kind, p.confirm, p.fresh) == ("novo", team, fresh)
+    # (ele já respondeu "é scrim nova": do bloco novo fica só a dúvida do nome)
+    p = O.plan(sheet, [map_out("Bank", "ACME")], fresh={0})[0]
+    assert (p.kind, p.confirm, p.fresh) == ("novo", team, "")
+    # os padrões das perguntas feitas a ele trocam numa palavra: como era até a 0.17.61
+    monkeypatch.setattr(O, "ASK_NEW", False)
+    monkeypatch.setattr(O, "ASK_RESERVED", False)
+    p = the_plan(sheet, map_out("Bank"))
+    assert (p.kind, p.rows, p.confirm, p.fresh) == ("novo", (14, 25), "", "")
+    p = the_plan(sheet_of(block(*FILLER), PARTLY["reservado"][0]), map_out())
+    assert (p.kind, p.rows, p.confirm, p.fresh) == ("reservado", (14, 25), "", "")
+
+
+def test_a_name_the_program_knows_as_the_same_team_finds_the_block():
+    """"CAG" no título e "Cyclops" na planilha são o mesmo time: o bloco é achado, e o nome dele não é trocado."""
+    sheet = sheet_of(block("Cyclops", "2027-03-05", "Border", 1, rounds={1: {"Strat": "Rush B"}}))
+    p = the_plan(sheet, map_out(team="CAG"))
+    assert (p.kind, p.rows, p.confirm, p.label) == ("existente", (2, 13), "", "Cyclops 03/05 Border")
+    assert "Team Name" not in {title for _, title in written(p.fills)}
+    # ... e o bloco novo de outra partida sai com o nome que a planilha já usa
+    sheet = sheet_of(block("Cyclops", "2027-03-01", "Border", 1, "LLLLLLWWWWWW"))
+    p = the_plan(sheet, map_out("Bank", "CAG"), marked={0})
+    assert (p.kind, p.confirm, written(p.fills)[14, "Team Name"]) == ("novo", "", "Cyclops")
+
+
+def test_the_new_space_he_chose_does_not_become_two_blocks():
+    """Ele respondeu "é scrim nova", e o Google cortou a gravação do bloco novo no meio (só o time entrou): o envio seguinte
+    continua nesse bloco, com a pergunta de sempre do bloco começado, em vez de abrir outro. O bloco começado por ele, não."""
+    begun = block(rounds={1: {"Team Name": "Five Fears"}})
+    sheet = sheet_of(block(*FILLER), begun)
+    his = O.plan(sheet, [map_out()], fresh={0})[0]
+    assert (his.kind, his.rows, his.confirm) == ("novo", (26, 37), "")
+    sheet.ours = frozenset({(14, COL["Team Name"] + 1)})
+    p = O.plan(sheet, [map_out()], fresh={0})[0]
+    assert (p.kind, p.rows, p.fresh) == ("existente", (14, 25), "")
+    assert p.confirm == "as linhas 14 a 25 têm o time mas estão sem o mapa e a data"
+    # ... e o mesmo mapa 2 vezes no vídeo continua sendo pergunta para quem escolheu o espaço novo: é outra partida
+    again = map_out(results="LLLLLLWWWWWW", changes={n: {"url": link(n, slip=9000)} for n in range(1, 13)})
+    first, other = O.plan(sheet_of(block("Five Fears", "2027-03-05", "Border", 1, WLS)), [map_out(), again], fresh={1})
+    assert (other.kind, other.rows) == ("novo", (14, 25)) and "mais de um Border" in other.confirm
+
+
+def test_a_guessed_team_is_asked_with_the_two_exits():
+    """O time do título que a planilha não tem, achado pelo nome parecido ou pelo dia e mapa: o bloco bate só em parte, e a
+    pergunta tem as duas saídas. Com "é scrim nova", o bloco novo não volta para o bloco recusado, nem vira dois."""
+    sheet = sheet_of(block("Arial Arise", "2027-03-05", "Border", 2))
+    for team, why, name in (("Arial", 'parece ser "Arial Arise"', "Arial Arise"), ("xpto", "casou pelo dia e pelo mapa", "xpto")):
+        out = map_out(team=team)
+        p = the_plan(sheet, out)
+        assert (p.kind, p.rows, p.fresh) == ("existente", (2, 13), O.FRESH) and why in p.confirm
+        new = O.plan(sheet, [out], fresh={0}, yes={0})[0]
+        assert (new.kind, new.rows, new.confirm) == ("novo", (14, 25), "")
+        assert written(new.fills)[14, "Team Name"] == name and not [c for c in new.fills if c.row < 14]
+        there = O.plan(sheet.apply(new.fills), [out], fresh={0})[0]
+        assert (there.kind, there.rows, there.confirm, there.fills) == ("existente", (14, 25), "", [])
+
+
+def test_the_links_alone_never_give_the_place_of_another_match():
+    """Os links do bloco só provam o lugar quando, do time, dia e mapa, o bloco tem no máximo um diferente dos do vídeo. O
+    bloco de outro time, outro dia e outro mapa não é usado por eles, e o lugar de outro mapa do mesmo envio também não."""
+    links = {n: {"Round URL": link(n)} for n in range(1, 13)}
+    sheet = sheet_of(block("Cloud9", "2027-02-01", "Kafe", 1, "LLLLLLWWWWWW"),
+                     block("Five Fears", "2027-03-05", "Border", 1, WLS, rounds=links))
+    other = map_out("Kafe", team="CLOUD9", date="2027-03-03")           # (os mesmos links e W/L do Border da planilha)
+    for far in (other, map_out("Kafe", date="2027-03-04"), map_out(team="CLOUD9", date="2027-03-04")):
+        alone = the_plan(sheet, far, marked={0})
+        assert (alone.kind, alone.rows, alone.confirm) == ("novo", (26, 37), ""), far
+    new, border = the_plan(sheet, other, map_out(), marked={0, 1})
+    assert (new.kind, new.rows, new.confirm) == ("novo", (26, 37), "")
+    assert (border.kind, border.rows, border.confirm, border.notes) == ("existente", (14, 25), "", [])
+    # o mesmo time e o mesmo dia, com outro mapa: o lugar é do Border deste envio. Sozinho, é o lugar pelos links (o bloco que
+    # ele já confirmou num envio anterior), e é dito; o mapa que ele digitou fica
+    kafe = map_out("Kafe")
+    new, border = the_plan(sheet, kafe, map_out(), marked={0, 1})
+    assert (new.kind, new.rows, border.kind, border.rows) == ("novo", (26, 37), "existente", (14, 25))
+    alone = the_plan(sheet, kafe, marked={0})
+    assert (alone.kind, alone.rows, alone.confirm) == ("existente", (14, 25), "")
+    assert alone.notes[0] == ("as linhas 14 a 25 têm o mapa Border, e os links delas são os deste mapa neste vídeo: é o lugar "
+                              "dele")
+    assert all(title != "Map" for _, title in written(alone.fills))

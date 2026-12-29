@@ -66,7 +66,9 @@ def sheet():
 
 
 def sent(script, *maps, **kw):
-    s = sending(script, *(maps or (live(),)), **kw)
+    """(0.17.62) Os vídeos vão como scrim nova: a "Dados das Taticas" não é o assunto destes testes, e sem a marca o mapa que não
+    está na planilha esperaria a resposta dele (e os horários com ele)."""
+    s = sending(script, *(maps or (live(),)), **{"new": True, **kw})
     s.send()
     return s
 

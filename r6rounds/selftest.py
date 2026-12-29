@@ -44,6 +44,92 @@ def enemy_names() -> str:
     return f"{len(chars)} letras do feed e {in_tab} do TAB; personagens: {icons['atk']} de ataque e {icons['def']} de defesa"
 
 
+def window() -> str:
+    """A janela abre, cabe na tela com a fila cheia, tem as duas abas e troca de modo."""
+    import tkinter as tk
+
+    from .gui import build
+
+    root = tk.Tk()
+    app = build(root)
+    root.update()
+    size = f"{root.winfo_width()}x{root.winfo_height()}"
+    # fila com muitos vídeos (planilha importada): o resto da janela continua visível
+    while len(app.rows) < 30:
+        app.add_row(f"https://www.youtube.com/live/TESTE{len(app.rows):06d}")
+    root.update()
+    bottom = app.run_button.winfo_rooty() + app.run_button.winfo_height()
+    assert app.run_button.winfo_ismapped() and bottom <= root.winfo_rooty() + root.winfo_height(), \
+        "com 30 vídeos na fila o botão 'Analisar fila' saiu da janela"
+    # modo escuro e volta (sem gravar a escolha na configuração)
+    from . import theme
+
+    light = app.style.theme_use()
+    app.apply_theme(True)
+    root.update()
+    title_bar = theme.set_title_bar(root, True)
+    assert app.style.theme_use() == "clam", "modo escuro não ligou"
+    _tabs(app, root, "no modo escuro")
+    app.apply_theme(False)
+    root.update()
+    theme.set_title_bar(root, False)
+    assert app.style.theme_use() == light, "modo claro não voltou"
+    _tabs(app, root, "no modo claro")
+    _alerts(app, root)
+    root.destroy()
+    return (f"janela abriu ({size}); com 30 vídeos na fila o resto continua visível; abas e alertas ok; modo escuro ok"
+            + (" (barra de título escura)" if title_bar else ""))
+
+
+def _tabs(app, root, when: str) -> None:
+    """As duas abas (0.17.62): a dos alertas abre inteira dentro da janela, e a da fila volta como estava."""
+    tabs, panel = app.tabs, app.alerts
+    assert tabs.index("end") == 2, f"a janela tem {tabs.index('end')} aba(s), não 2"
+    height = root.winfo_height()
+    tabs.select(panel.page)
+    root.update()
+    last = panel.seen_button
+    bottom = last.winfo_rooty() + last.winfo_height()
+    assert panel.tree.winfo_ismapped() and last.winfo_ismapped() and bottom <= root.winfo_rooty() + root.winfo_height(), \
+        f"a aba Alertas não coube na janela {when}"
+    tabs.select(app.main)
+    root.update()
+    assert app.run_button.winfo_ismapped() and root.winfo_height() == height, \
+        f"a aba da fila não voltou como estava {when}"
+
+
+def _alerts(app, root) -> None:
+    """A aba Alertas com alertas gravados em disco (0.17.62): a pasta de um vídeo com um alerta de cada nível, aberta
+    como ele abre pelo "Abrir uma pasta...". As três linhas aparecem, cada uma com a marca do nível; o contador da aba
+    conta as duas que pedem conferência; e o "Já vi" fica gravado na pasta do vídeo."""
+    from . import conferencia
+    from .gui_alertas import read_seen
+    from .report import SHEET_FILE
+
+    panel = app.alerts
+    alerts = [conferencia.Alerta("teste", level, mapa=1, mapa_nome="Bank", round=n, celula="Kills", leu="?",
+                                 motivo="alerta de teste") for n, level in enumerate(conferencia.NIVEIS, start=1)]
+    with tempfile.TemporaryDirectory() as tmp:
+        place = Path(tmp) / "vs_TESTE"
+        conferencia.gravar(place, alerts)
+        (place / SHEET_FILE).write_bytes(b"")
+        for shown in panel.levels.values():
+            shown.set(True)
+        assert panel.open_folder(Path(tmp)) == 1, "a aba Alertas não achou o vídeo da pasta"
+        root.update()
+        rows = {node.alert.nivel: item for item, node in panel.nodes.items() if node.alert is not None}
+        assert list(rows) == list(conferencia.NIVEIS), f"a aba Alertas mostrou {list(rows)}"
+        assert all(panel.tree.item(item, "image") for item in rows.values()), "alerta sem a marca do nível"
+        assert panel.pending() == 2 and app.tabs.tab(panel.page, "text").endswith("(2)"), "o contador da aba não bateu"
+        panel.tree.selection_set(rows[conferencia.DUVIDA])
+        root.update()
+        panel.toggle_seen()
+        root.update()
+        assert panel.pending() == 1 and read_seen(place) == {conferencia.chave(alerts[0])}, 'o "Já vi" não ficou gravado'
+        panel.videos.clear()
+        panel.refresh()
+
+
 def run(report_path: str | None = None, *, gui: bool = True) -> int:
     lines = [f"R6 Rounds {__version__} (empacotado: {FROZEN})"]
     ok = True
@@ -205,38 +291,6 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
     check("vídeo de ponta a ponta", end_to_end)
 
     if gui:
-        def window():
-            import tkinter as tk
-
-            from .gui import build
-
-            root = tk.Tk()
-            app = build(root)
-            root.update()
-            size = f"{root.winfo_width()}x{root.winfo_height()}"
-            # fila com muitos vídeos (planilha importada): o resto da janela continua visível
-            while len(app.rows) < 30:
-                app.add_row(f"https://www.youtube.com/live/TESTE{len(app.rows):06d}")
-            root.update()
-            bottom = app.run_button.winfo_rooty() + app.run_button.winfo_height()
-            assert app.run_button.winfo_ismapped() and bottom <= root.winfo_rooty() + root.winfo_height(), \
-                "com 30 vídeos na fila o botão 'Analisar fila' saiu da janela"
-            # modo escuro e volta (sem gravar a escolha na configuração)
-            from . import theme
-
-            light = app.style.theme_use()
-            app.apply_theme(True)
-            root.update()
-            title_bar = theme.set_title_bar(root, True)
-            assert app.style.theme_use() == "clam", "modo escuro não ligou"
-            app.apply_theme(False)
-            root.update()
-            theme.set_title_bar(root, False)
-            assert app.style.theme_use() == light, "modo claro não voltou"
-            root.destroy()
-            return (f"janela abriu ({size}); com 30 vídeos na fila o resto continua visível; modo escuro ok"
-                    + (" (barra de título escura)" if title_bar else ""))
-
         check("janela", window)
 
     lines.append("RESULTADO: " + ("tudo ok" if ok else "FALHOU"))

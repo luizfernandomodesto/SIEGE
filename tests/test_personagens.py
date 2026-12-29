@@ -307,7 +307,7 @@ def test_the_sheet_has_the_picks_last(tmp_path):
     maps = _maps("DEF", "ATK")
     maps[0].rounds[0].picks = {**FIVE, "GMZ": P.DOUBT, "Atom": "JAG"}
     del maps[0].rounds[0].picks["Kason"]
-    assert SHEET_HEADER[-5:] == PICK_TITLES and SHEET_HEADER[-6] == "Link do round"
+    assert SHEET_HEADER[-6:-1] == PICK_TITLES and SHEET_HEADER[-7] == "Link do round"
     assert set(NAMES) == set(P.PLAYERS)
     source = VideoSource(path=tmp_path / "v.mp4", title="treino")
     wanted = {"Atom": "jag", "GMZ": "?", "Hotancold": "smo", "Spiritz": "sol", "Kason": ""}

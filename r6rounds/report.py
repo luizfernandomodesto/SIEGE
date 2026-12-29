@@ -11,10 +11,10 @@ from typing import NamedTuple
 
 import cv2
 
+from . import conferencia
 from .banner import LOSS, WIN
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
-from .bombsite import NOTE as BOMB_NOTE
-from .cause import ATK, DEF, describe as describe_cause, for_decision, other_side
+from .cause import describe as describe_cause, for_decision
 from .killfeed import NAMES as KILL_NAMES
 from .momentos import DEATH, DOUBT, KILL, LINK_BEFORE_S, PLANT, UNREAD, Moment, fields as moment_fields, round_fields
 from .rounds import UNKNOWN, MatchMap, RoundEvent
@@ -55,14 +55,14 @@ def tiles_text(ev: RoundEvent) -> str:
 # Round de resultado fixado pelo analista para a live (``video.ROUND_FIXES``): a observação dele
 # no relatório, no rounds.csv e no resultado.txt. É informação, não dúvida: não vai para o
 # "Conferir manualmente".
-FIXED_NOTE = "resultado fixado pelo analista para esta live"
+# (Os textos moram na ``conferencia``, que também precisa saber quais observações só informam: ``a_conferir``.)
+FIXED_NOTE = conferencia.NOTA_RESULTADO_FIXADO
 # Primeiro duelo dado pelo analista (``video.OPENING_FIXES``), do mesmo jeito.
-OPENING_NOTE = "primeiro duelo dado pelo analista para esta live"
+OPENING_NOTE = conferencia.NOTA_DUELO_DADO
 # Quem plantou ou desativou, dado pelo analista (``video.OBJECTIVE_FIXES``), do mesmo jeito.
-OBJECTIVE_NOTE = "quem fez o objetivo foi dado pelo analista para esta live"
+OBJECTIVE_NOTE = conferencia.NOTA_OBJETIVO_DADO
 # As kills do round dadas pelo analista (``video.KILL_FIXES``), do mesmo jeito.
-KILLS_NOTE = "kills dadas pelo analista para esta live"
-_INFO_NOTES = ("depois do remake", FIXED_NOTE, OPENING_NOTE, OBJECTIVE_NOTE, KILLS_NOTE, BOMB_NOTE)
+KILLS_NOTE = conferencia.NOTA_KILLS_DADAS
 
 
 def fixed_note(letter: str, shown: str) -> str:
@@ -183,14 +183,12 @@ def sheet_map_name(name: str | None) -> str:
     return SHEET_MAP_NAMES.get(name or "", name or "")
 
 
-# Coluna Side das planilhas: o nosso lado no round, como na planilha do analista.
-SIDE_NAMES = {ATK: "Ataque", DEF: "Defesa"}
-# A troca de lado é depois do round 6 (as duas metades do placar); a prorrogação fica sem lado.
-SIDE_HALF = 6
-# Sem o lado do placar, vale o da fase de bans se pelo menos tantos bans dizem o lado (e nenhum
-# diz o contrário). De junho a dezembro esse lado bateu com a coluna Side do analista em todos
-# os mapas em que ela está preenchida, sempre com 6 bans ou mais.
-SIDE_MIN_BANS = 4
+# Coluna Side das planilhas: o nosso lado no round, como na planilha do analista. A conta mora na ``conferencia``
+# (``lados``), que avisa do lado não lido com a mesma: a troca de lado depois do round 6 e, sem o lado do placar, o
+# da fase de bans com pelo menos ``SIDE_MIN_BANS`` bans dizendo o lado.
+SIDE_NAMES = conferencia.NOME_DO_LADO
+SIDE_HALF = conferencia.METADE
+SIDE_MIN_BANS = conferencia.MIN_BANS_DO_LADO
 
 
 def side_value(ev: RoundEvent) -> str:
@@ -200,48 +198,14 @@ def side_value(ev: RoundEvent) -> str:
     return SIDE_NAMES.get(for_decision(ev)[1] or "", "")
 
 
-def _ban_side_votes(values) -> tuple[int, int]:
-    """Quantos bans (na ordem dos tempos, ``MapBans.values``) dizem que começamos defendendo e
-    quantos que começamos atacando: no tempo em que defendemos, os nossos bans são atacantes e
-    os deles, defensores. "-", "?" e sigla dos dois lados não dizem nada."""
-    from .bans import ATK as ATTACKER, operator_sides
-
-    sides = operator_sides()
-    votes = [0, 0]
-    for i, value in enumerate(values):
-        side = sides.get(value, set())
-        if len(side) == 1:
-            attackers_here = i // 3 in (0, 3)     # nossos do 1º tempo e deles do 2º, se defendemos primeiro
-            votes[(ATTACKER in side) != attackers_here] += 1
-    return votes[0], votes[1]
-
-
-def _side_by_bans(bans) -> str | None:
-    """O lado em que começamos o mapa (ATK/DEF) pela fase de bans (``MapBans.we_defended_first``,
-    o mesmo que põe os bans nas colunas da planilha); None se ela não foi lida, não decidiu, se
-    menos de ``SIDE_MIN_BANS`` bans dizem esse lado ou se algum diz o contrário."""
-    if bans is None or bans.we_defended_first is None:
-        return None
-    defended, attacked = _ban_side_votes(bans.values)
-    agree, against = (defended, attacked) if bans.we_defended_first else (attacked, defended)
-    if agree < SIDE_MIN_BANS or against:
-        return None
-    return DEF if bans.we_defended_first else ATK
-
-
 def side_values(match: MatchMap) -> list[str]:
     """Coluna Side de cada round do mapa: "Ataque" ou "Defesa", o nosso lado no round. Vem dos
     rótulos do placar (``side_value``); no mapa em que o placar não deu o lado (nenhum placar,
-    ou um só: voto fraco), vem da fase de bans (``_side_by_bans``), com a mesma troca depois do
+    ou um só: voto fraco), vem da fase de bans (``conferencia.lado_pelos_bans``), com a mesma troca depois do
     round 6. O placar, quando deu, é o que vale. A prorrogação fica vazia. Vale para o round que
     não está no vídeo também: o lado é o da metade do mapa. Só a coluna muda: as outras decisões
     (mortes, Objetivo) continuam só com o lado do placar."""
-    sides = [side_value(ev) for ev in match.rounds]
-    first = None if any(sides) else _side_by_bans(match.bans)
-    if first is None:
-        return sides
-    return [SIDE_NAMES[first if i < SIDE_HALF else other_side(first)] if i < 2 * SIDE_HALF else ""
-            for i in range(len(match.rounds))]
+    return conferencia.lados(match)
 
 
 class SheetRow(NamedTuple):
@@ -273,6 +237,9 @@ class SheetRow(NamedTuple):
     moments: tuple = ()   # o relógio do round em cada kill, morte e plant (``momentos.Moment``): a 2ª aba, não uma coluna
     link: str = ""        # o vídeo no começo do round (inicio_round); "" sem YouTube ou antes da gravação
     picks: tuple = ()     # o personagem de cada jogador ("mir"; "?" em dúvida, "" não lido); () = nenhum lido
+    # o que vai como "?" para a oficial neste round, além do que o envio já marca (0.17.62, ``conferencia.marcas``):
+    # "result", "bomb", "kills", "obj", "pick:<jogador>"; () = nada, e a pasta de antes da coluna "Em dúvida"
+    doubts: tuple = ()
 
 
 # Bans, depois do Gabarito, na ordem da planilha de gabarito dos bans: Nosso DEF
@@ -316,8 +283,14 @@ LINK_COLUMNS = (("Link do round", "link", 52),)
 # ... e, por último, o personagem de cada jogador nosso no round (0.17.53, ``personagens``).
 PICK_TITLES = tuple(f"{who} Personagem" for who in KILL_NAMES)
 PICK_COLUMNS = tuple((title, f"pick:{i}", 17) for i, title in enumerate(PICK_TITLES))
+# ... e, por último (0.17.62), o que vai como "?" para a oficial no round: as marcas da conferência
+# (``conferencia.marcas``), cada uma com o nome da coluna dela ("Kills; Bomb"). Os valores das outras colunas continuam
+# os lidos; o texto de cada alerta mora no ``alertas.json``.
+DOUBT_COLUMNS = (("Em dúvida", "doubts", 26),)
+DOUBT_NAMES = {conferencia.RESULT: "Resultado", conferencia.KILLS: "Kills", conferencia.OBJ: "Objetivo",
+               conferencia.BOMB: "Bomb", **{conferencia.pick(who): title for who, title in zip(KILL_NAMES, PICK_TITLES)}}
 SHEET_COLUMNS = (WL_COLUMNS + KILL_COLUMNS + (("Gabarito kills", "kill_check", 30),) + OP_COLUMNS
-                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS + BOMB_COLUMNS + LINK_COLUMNS + PICK_COLUMNS)
+                 + OBJ_CHECK_COLUMNS + KILL_DOUBT_COLUMNS + BOMB_COLUMNS + LINK_COLUMNS + PICK_COLUMNS + DOUBT_COLUMNS)
 SHEET_HEADER = tuple(title for title, _, _ in SHEET_COLUMNS)
 
 # A 2ª aba das planilhas (0.17.53, pedido do analista): o que o relógio do round marcava em cada kill e em cada morte
@@ -375,13 +348,28 @@ def kill_doubt(ev: RoundEvent) -> str:
     """O aviso da coluna "Conferir kills": o que não fecha na conta dos kills do round, o round
     ganho por eliminação com menos de 5 kills em que o TAB mostra as mortes deles sem kill nossa
     e o round cuja 1ª linha do feed é fogo amigo deles (``killfeed.round_notes``), e o que o TAB
-    consertou nele ou mostra dele (``tabkd.note``); "" se fecha e o TAB não mexeu."""
-    from .killfeed import START_MISSING, round_doubts, round_notes
-    from .tabkd import note
+    consertou nele ou mostra dele (``tabkd.note``); "" se fecha e o TAB não mexeu. A conta mora na ``conferencia``
+    (``aviso_das_kills``): é com este texto que ela e o envio decidem as kills que vão como "?"."""
+    return conferencia.aviso_das_kills(ev)
 
-    rk = getattr(ev, "kills", None)
-    start = [START_MISSING] if getattr(rk, "start_missing", False) and not getattr(rk, "not_read", False) else []
-    return "; ".join(round_doubts(ev) + round_notes(ev) + start + [t for t in (note(ev),) if t])
+
+def doubt_marks(found) -> tuple:
+    """As marcas de um round (``conferencia.marcas``) na ordem da coluna "Em dúvida": Resultado, Kills, Objetivo,
+    Bomb e os personagens, na ordem dos jogadores."""
+    return tuple(mark for mark in DOUBT_NAMES if mark in found)
+
+
+def doubts_text(doubts) -> str:
+    """A coluna "Em dúvida": "Kills; Bomb; Atom Personagem"; "" sem nenhuma marca."""
+    return "; ".join(DOUBT_NAMES[mark] for mark in doubt_marks(doubts))
+
+
+def read_doubts(text: str) -> tuple:
+    """As marcas de uma célula da coluna "Em dúvida" (``doubts_text``). O que esta versão não conhece é ignorado."""
+    from .answers import _plain
+
+    names = {_plain(title): mark for mark, title in DOUBT_NAMES.items()}
+    return doubt_marks({names.get(_plain(part)) for part in (text or "").split(";")})
 
 
 def opening_values(ev: RoundEvent) -> tuple[str, str]:
@@ -404,6 +392,8 @@ def _value(row: SheetRow, field: str):
     if field.startswith("pick:"):
         i = int(field[5:])
         return row.picks[i] if i < len(row.picks) else ""
+    if field == "doubts":
+        return doubts_text(row.doubts)
     return getattr(row, field)
 
 
@@ -532,15 +522,19 @@ def with_scores(rows: list[SheetRow]) -> list[SheetRow]:
     return out
 
 
-def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None
-               ) -> list[SheetRow]:
+def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None,
+               alerts: list | None = None) -> list[SheetRow]:
     """Uma linha por round, um mapa depois do outro.
 
     Resultado é só a letra (W, L ou ?). Gabarito: ACERTOU/ERROU do round, se
     houve conferência (``checks``, feita depois da análise) e o gabarito tem o round.
     Placar final: na última linha de cada partida, e na mesma linha o "Gabarito
     placar" (o placar final da planilha do analista). Com a conferência, os mapas
-    vêm na ordem da planilha de gabaritos (cada um com os seus rounds)."""
+    vêm na ordem da planilha de gabaritos (cada um com os seus rounds).
+
+    ``alerts`` (0.17.62): os alertas da conferência do vídeo (``conferencia.conferir``), que dizem o que vai como "?"
+    para a oficial em cada round (``SheetRow.doubts``, a coluna "Em dúvida"). Sem eles, a conferência é feita aqui, só
+    com as regras que marcam: a planilha, o envio com a fila aberta e a medição saem do mesmo caminho."""
     from .answers import in_answer_key_order, round_marks
     from .inicio_round import map_links
 
@@ -552,6 +546,9 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
     kill_checks = {c.map_number: (c.kill_marks, c.op_marks) for c in checks or []}
     obj_checks = {c.map_number: c.obj_marks for c in checks or []}
     links = map_links(maps, source)
+    if alerts is None:
+        alerts = conferencia.conferir(maps, source, regras=conferencia.que_marcam())
+    doubts = conferencia.marcas(alerts)
 
     def moments(ev: RoundEvent) -> tuple:
         try:
@@ -576,7 +573,8 @@ def sheet_rows(maps: list[MatchMap], source: VideoSource | None = None, checks: 
                           objective_values(ev), obj_marks.get(i + 1, ""), side=sides[i],
                           score_check=score_checks.get(m.number, "") if i == last else "",
                           kill_doubt=kill_doubt(ev), bomb="" if ev.before_recording else ev.bomb,
-                          link=links.get((m.number, i + 1), ""), picks=pick_values(ev), moments=moments(ev))
+                          link=links.get((m.number, i + 1), ""), picks=pick_values(ev), moments=moments(ev),
+                          doubts=doubt_marks(doubts.get((m.number, i + 1), ())))
                  for i, (ev, mark) in enumerate(zip(m.rounds, marks))]
     return rows
 
@@ -637,12 +635,13 @@ def _tsv(rows: list[SheetRow], columns=WL_COLUMNS) -> str:
 def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None, checks: list | None = None) -> str:
     """As colunas de W/L (com a Side e os gabaritos) e bans (WL_COLUMNS) separadas por
     tabulação: colando no Excel/Google Sheets cada uma vai para sua coluna."""
-    return _tsv(sheet_rows(maps, source, checks))
+    return _tsv(sheet_rows(maps, source, checks, alerts=[]))      # (a coluna "Em dúvida" não é copiada)
 
 
-def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None) -> None:
+def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None,
+                alerts: list | None = None) -> None:
     """Planilha do Excel (.xlsx), uma linha por round (colunas em SHEET_COLUMNS), sem biblioteca extra."""
-    _write_xlsx(sheet_rows(maps, source, checks), path)
+    _write_xlsx(sheet_rows(maps, source, checks, alerts), path)
 
 
 COMBINED_SHEET_FILE = "planilha_geral.xlsx"
@@ -656,7 +655,7 @@ _FIELD_BY_TITLE = {"adversario": "opponent", "round": "round", "side": "side", "
                    "gabarito": "mark", "gabaritoplacar": "score_check",
                    "gabaritobans": "ban_check", "gabaritokills": "kill_check", "nome": "op_name",
                    "opkoropd": "op_kind", "gabaritoop": "op_check", "gabaritoobjetivo": "obj_check",
-                   "conferirkills": "kill_doubt", "bomb": "bomb", "linkdoround": "link"}
+                   "conferirkills": "kill_doubt", "bomb": "bomb", "linkdoround": "link", "emduvida": "doubts"}
 _OLD_ORDER = ("round", "map", "result", "opponent", "date", "note", "mark")
 
 
@@ -667,7 +666,7 @@ def _from_half_order(values: list[str]) -> list[str]:
     os nossos bans são atacantes e os deles, defensores."""
     from .bans import MapBans
 
-    defended, attacked = _ban_side_votes(values)
+    defended, attacked = conferencia.votos_dos_bans(values)
     return MapBans(list(values), None if defended == attacked else defended > attacked).sheet_values()
 
 
@@ -676,7 +675,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
 
     As antigas: outra ordem de colunas, sem placar final (é calculado), sem a Side nem o link do
     round (ficam vazios) e, nas de 5 colunas, "NOT IN THE VOD" junto da letra no Resultado (vai para a
-    Observação)."""
+    Observação). A de antes da coluna "Em dúvida" (0.17.62) fica sem marca nenhuma (``doubts`` vazio)."""
     import datetime
 
     from .answers import _plain, read_tables, title_team
@@ -736,7 +735,7 @@ def read_sheet(sheet: Path) -> list[SheetRow]:
                             obj_check=values["obj_check"], side=values["side"],
                             score_check=values["score_check"], kill_doubt=values["kill_doubt"],
                             bomb=values["bomb"], link=values["link"],
-                            picks=tuple(picks) if any(picks) else ()))
+                            picks=tuple(picks) if any(picks) else (), doubts=read_doubts(values["doubts"])))
     return with_scores(_with_moments(out, tables[1:]))
 
 
@@ -809,19 +808,26 @@ def _with_moments(rows: list[SheetRow], tables: list) -> list[SheetRow]:
     return out
 
 
+def _settled(doubts, mark: str) -> tuple:
+    """As marcas do round (``SheetRow.doubts``) sem a do que o analista deu para a live: deixou de ser dúvida."""
+    return tuple(m for m in doubts if m != mark)
+
+
 def with_round_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
     """As linhas de UM vídeo com os rounds de resultado fixado pelo analista para a live
     (``video.ROUND_FIXES``): para a planilha geral ficar certa também com a análise feita antes
     de a live entrar na lista. A letra é trocada e o placar final do mapa, refeito; o Gabarito
     desse round e o Gabarito placar desse mapa, que conferiam a letra antiga, ficam em branco
-    (a conferência com a planilha de gabaritos, quando há, preenche de novo)."""
+    (a conferência com a planilha de gabaritos, quando há, preenche de novo). A marca de W/L em dúvida
+    (``SheetRow.doubts``) sai com a letra antiga."""
     fixes = round_fixes(folder_or_id)
     if not any(fixes.get((r.map, r.round), r.result) != r.result for r in rows):
         return rows
     out: list[SheetRow] = []
     for group in _map_groups(rows):
         hits = [fixes.get((r.map, r.round), r.result) != r.result for r in group]
-        group = [r._replace(result=fixes[(r.map, r.round)], mark="") if hit else r for r, hit in zip(group, hits)]
+        group = [r._replace(result=fixes[(r.map, r.round)], mark="", doubts=_settled(r.doubts, conferencia.RESULT))
+                 if hit else r for r, hit in zip(group, hits)]
         if any(hits):
             group[-1] = group[-1]._replace(score_check="")
         out += group
@@ -843,7 +849,8 @@ def with_opening_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[S
 
 def with_kill_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
     """As linhas de UM vídeo com as kills dadas pelo analista (``video.KILL_FIXES``), como em ``with_round_fixes``: as mortes
-    ficam, e saem a dúvida da conta e a marca que conferia as kills de antes. Só na linha com os kills lidos."""
+    ficam, e saem a dúvida da conta (o aviso e a marca de ``SheetRow.doubts``) e a marca que conferia as kills de antes. Só
+    na linha com os kills lidos."""
     fixes = kill_fixes(folder_or_id)
     out = []
     for r in rows:
@@ -853,7 +860,7 @@ def with_kill_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list[Shee
             kills = tuple(given.get(who, 0) if what == 0 else r.kills[2 * i + what]
                           for i, who in enumerate(KILL_NAMES) for what in (0, 1))
             if kills != tuple(r.kills):
-                r = r._replace(kills=kills, kill_check="", kill_doubt="")
+                r = r._replace(kills=kills, kill_check="", kill_doubt="", doubts=_settled(r.doubts, conferencia.KILLS))
         out.append(r)
     return out
 
@@ -866,7 +873,8 @@ def with_objective_fixes(rows: list[SheetRow], folder_or_id: str | None) -> list
     for r in rows:
         who = fixes.get((r.map, r.round))
         if who and "?" in r.obj:
-            r = r._replace(obj=tuple("TRUE" if name == who else "FALSE" for name in KILL_NAMES), obj_check="")
+            r = r._replace(obj=tuple("TRUE" if name == who else "FALSE" for name in KILL_NAMES), obj_check="",
+                           doubts=_settled(r.doubts, conferencia.OBJ))
         out.append(r)
     return out
 
@@ -1336,7 +1344,7 @@ def opening_tsv(match: MatchMap) -> str:
     """"Copiar OPK/OPD": as colunas OPK OR OPD e Nome (o primeiro duelo) de cada round do mapa,
     nessa ordem, como na planilha (e na do analista); vazias onde o kill feed não foi lido."""
     return "\n".join("\t".join("" if v is None else str(v) for v in ordered(row, OP_COLUMNS[:2]))
-                     for row in sheet_rows([match]))
+                     for row in sheet_rows([match], alerts=[]))
 
 
 def killfeed_tsv(match: MatchMap) -> str:
@@ -1344,15 +1352,13 @@ def killfeed_tsv(match: MatchMap) -> str:
     e Objetivo de cada jogador, de X a AL) de cada round do mapa, com os mesmos valores (vazias
     onde não lido)."""
     return "\n".join("\t".join("" if v is None else str(v) for v in ordered(row, KILL_COLUMNS))
-                     for row in sheet_rows([match]))
+                     for row in sheet_rows([match], alerts=[]))
 
 
 def needs_review(ev: RoundEvent) -> bool:
-    """'?', conflito explícito, remake, ou observação que o placar não confirmou."""
-    if ev.result == UNKNOWN or any("conferir" in n or "REMAKE" in n for n in ev.notes):
-        return True
-    notes = [n for n in ev.notes if not n.startswith(_INFO_NOTES)]
-    return bool(notes) and not ev.score_checked
+    """'?', conflito explícito, remake, ou observação que o placar não confirmou. A conta mora na ``conferencia``
+    (``a_conferir``): é o mesmo round que ela avisa para conferir."""
+    return conferencia.a_conferir(ev)
 
 
 def cause_text(ev: RoundEvent) -> str:
@@ -1474,8 +1480,13 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
 
 
 def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timing: str | None = None,
-                  readings: dict | None = None) -> Path:
+                  readings: dict | None = None, alerts: list | None = None) -> Path:
+    """Grava os arquivos da pasta do vídeo. ``alerts`` (0.17.62): os alertas da conferência (``conferencia.conferir``),
+    que vão para o ``alertas.json``, para o bloco "Alertas" do fim do ``resultado.txt`` e para a coluna "Em dúvida" da
+    planilha; sem eles (quem refaz uma pasta), a conferência é feita aqui."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    if alerts is None:
+        alerts = conferencia.conferir(maps, source)
     if readings is not None:
         # leituras da análise: com elas, uma live conferida vira teste para as próximas versões
         from .readings import save
@@ -1501,7 +1512,10 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
     summary = summary_text(source, maps)
     if timing:
         summary += f"\n\nTempo: {timing}"
+    summary += f"\n\n{conferencia.texto(alerts)}"
     (out_dir / "resultado.txt").write_text(summary + "\n", encoding="utf-8")
+    with contextlib.suppress(OSError):          # (é saída a mais: os outros arquivos ficam)
+        conferencia.gravar(out_dir, alerts, source)
 
     # ';' + BOM: abre direto no Excel em português.
     with open(out_dir / "rounds.csv", "w", newline="", encoding="utf-8-sig") as fh:
@@ -1527,7 +1541,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                 ])
 
     try:
-        write_sheet(maps, out_dir / SHEET_FILE, source)
+        write_sheet(maps, out_dir / SHEET_FILE, source, alerts=alerts)
     except OSError:
         pass   # planilha aberta no Excel (arquivo travado): os outros arquivos ficam
     _write_html(source, maps, out_dir / "relatorio.html")

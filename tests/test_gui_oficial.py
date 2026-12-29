@@ -9,11 +9,11 @@ from dataclasses import replace
 
 import pytest
 from test_oficial import FIVE, OPS, WLS, block, link, map_out, translated, who
-from test_oficial_envio import KEY, URL, FakeScript, half_done, sent_file, shopify, video_result
+from test_oficial_envio import KEY, URL, FakeScript, half_done, of_video, reserved, sent_file, shopify, video_result
 from test_oficial_relogio import live, timed
 
-from r6rounds import gui, gui_oficial, oficial_rede
-from r6rounds.oficial import CLOCK_NOT_YET
+from r6rounds import gui, gui_oficial, oficial_rede, scrim_nova
+from r6rounds.oficial import CLOCK_NOT_YET, FRESH, ONLY_FRESH
 from r6rounds.oficial_envio import Item
 from r6rounds.oficial_relogio import HEADER as CLOCK_TITLES
 
@@ -63,10 +63,11 @@ def connect(monkeypatch, script):
     oficial_rede.save_settings(URL, KEY, SHEET)
 
 
-def items(folder, *maps):
+def items(folder, *maps, new=False):
+    """``new``: os vídeos estão marcados como scrim nova (a caixinha da fila)."""
     for m in maps:
         (folder / m.video).mkdir(exist_ok=True)
-    return [Item(m, folder / m.video) for m in maps]
+    return [Item(m, folder / m.video, new) for m in maps]
 
 
 def open_send(app, found, key="video"):
@@ -75,12 +76,19 @@ def open_send(app, found, key="video"):
     return app.oficial.windows[key]
 
 
-def show_video(app, folder):
+def show_video(app, folder, new=False):
     result = video_result(folder)
+    if new:                                   # a caixinha "Scrim nova" da fila fica na pasta do vídeo
+        scrim_nova.gravar(folder, True)
     app.rows[0].result = result
     app.show_result(app.rows[0], result)
     app.root.update()
     return result
+
+
+def homes(app) -> list:
+    """As janelas do envio para a Homepage que estão abertas."""
+    return [w for w in app.oficial.windows.values() if w.target is gui_oficial.TO_HOME]
 
 
 def buttons(widget, text) -> list:
@@ -245,9 +253,12 @@ def test_connection_that_fails_the_test_does_not_replace_the_one_that_works(app,
 # ------------------------------------------------------------------ enviar um vídeo
 
 def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_path):
+    """(0.17.62) O vídeo marcado como scrim nova: os mapas que não estão na planilha vão sozinhos para o espaço novo, e a
+    Homepage vai em seguida, na janela dela. (Sem a marca, eles esperam a resposta dele: o teste seguinte.)"""
     folder = tmp_path / "vs SR - 3-5"
-    show_video(app, folder)
+    show_video(app, folder, new=True)
     script = FakeScript(known_team(), spare=30)
+    script.home = homepage(HIS)
     connect(monkeypatch, script)
     go, hold = threading.Event(), threading.Event()
     script.before_write.append(lambda: (hold.set(), go.wait(10)))
@@ -272,15 +283,24 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     pump(app)
     assert window.win.state() == "normal" and not window.bar_box.winfo_ismapped()
     assert not off(button(app.results, gui_oficial.SEND_TEXT))
-    assert script.log == ["ler", "gravar"] and script.get(14, "Map") == "Bank" and script.get(26, "Map") == "Border"
+    assert script.log[:2] == ["ler", "gravar"] and script.get(14, "Map") == "Bank" and script.get(26, "Map") == "Border"
     said = window.head.cget("text")
     assert f"{window.sending.filled} células vazias preenchidas em 2 mapas" in said and "esper" not in said
-    assert "bloco novo, linhas 14 a 25" in text_of(window) and not window.table_box.winfo_ismapped()
+    assert "scrim nova: bloco novo, linhas 14 a 25: " in text_of(window) and not window.table_box.winfo_ismapped()
+    assert window.scrim.cget("text") == "scrim nova" and window.scrim.winfo_ismapped()
     assert len(sent_file(folder)) == window.sending.filled
-    assert f"{window.sending.filled} célula(s) preenchida(s) em 2 de 2 mapa(s)" in app.log_box.get("1.0", "end")
+    log = app.log_box.get("1.0", "end")
+    assert f"{window.sending.filled} célula(s) preenchida(s) em 2 de 2 mapa(s)" in log
+    # a "Dados das Taticas" ficou pronta: a Homepage foi em seguida, na janela dela, com os dois mapas
+    [home] = homes(app)
+    assert script.log[2:] == ["ler", "ler_homepage", "gravar_homepage"] and script.fresh == [[8, 9]]
+    assert "Scrim nova (vs SR - 3/5): a Dados das Taticas ficou pronta, e agora 2 mapas vão para a Homepage." in log
+    assert home.win.title() == "Enviar para a Homepage" and home.scrim.cget("text") == "scrim nova"
+    assert "linha nova 8, no fim da tabela: " in text_of(home) and "linha nova 9, no fim da tabela: " in text_of(home)
+    assert not home.yes and len(sent_file(folder, "enviado_homepage.csv")) == home.sending.filled
 
-    window.close()                                            # de novo: nada a fazer
-    assert not app.oficial.windows and not window.win.winfo_exists()
+    window.close()                                            # de novo: nada a fazer, nem na Homepage
+    assert list(app.oficial.windows.values()) == [home] and not window.win.winfo_exists()
     button(app.results, gui_oficial.SEND_TEXT).invoke()
     pump(app)
     window = app.oficial.windows[app.rows[0].id]
@@ -288,12 +308,216 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     assert window.head.cget("text").splitlines() == [
         "Tudo o que o programa leu já está na planilha.",
         'O Strat e o Tier ficam para você preencher. A Bomb que o programa não soube vai com "?".']
-    assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[2:] == ["ler"]
+    assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[5:] == ["ler", "ler", "ler_homepage"]
+    [home] = homes(app)
+    assert "Tudo o que o programa leu já está na planilha." in home.head.cget("text") and len(script.home["linhas"]) == 3
+
+
+def test_a_new_map_of_a_video_that_is_not_marked_asks_if_it_is_a_new_scrim(app, monkeypatch, tmp_path):
+    """Sem a caixinha "Scrim nova", o mapa que não está na planilha não ganha bloco sozinho: a janela pergunta, com a saída que
+    há (o espaço novo). Respondido, a pasta do vídeo ganha a marca; o mapa que ele não marcou continua esperando, e a Homepage
+    só vai quando nenhum mapa do vídeo espera."""
+    folder = tmp_path / "vs SR - 3-5"
+    show_video(app, folder)
+    script = FakeScript(known_team(), spare=30)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    button(app.results, gui_oficial.SEND_TEXT).invoke()
+    pump(app)
+    window = app.oficial.windows[app.rows[0].id]
+    assert script.log == ["ler"] and "2 mapas esperam a sua confirmação." in window.head.cget("text")
+    text = text_of(window)
+    assert "Precisam da sua confirmação (nada deles foi gravado)" in text and "Por quê" not in text
+    assert text.count("não gravei nada: este mapa não está na planilha: é scrim nova?") == 2
+    assert [w.cget("text") for w in window.waiting_widgets] == [ONLY_FRESH] * 2 and not window.no
+    assert not window.scrim.cget("text") and not homes(app) and not scrim_nova.ler(folder)
+    window.waiting_widgets[0].invoke()
+    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (1)"
+    window.confirm_button.invoke()
+    pump(app)
+    assert script.get(14, "Map") == "Bank" and script.get(26, "Map") == "" and len(window.waiting_widgets) == 1
+    assert scrim_nova.ler(folder) and window.scrim.cget("text") == "scrim nova"
+    assert "1 mapa espera a sua confirmação." in window.head.cget("text") and not homes(app)
+    window.waiting_widgets[0].invoke()
+    window.confirm_button.invoke()
+    pump(app)
+    assert not window.waiting_widgets and script.get(26, "Map") == "Border"
+    assert text_of(window).count("scrim nova: bloco novo, linhas") == 2
+    [home] = homes(app)
+    assert script.fresh == [[8, 9]] and script.log.count("gravar_homepage") == 1
+    said = "\n".join([text_of(window), labels(window.win), text_of(home), labels(home.win)])
+    assert "http" not in said and "abcdefghijk" not in said         # nenhum texto leva link nem id
+
+
+@pytest.mark.parametrize("new", [False, True])
+def test_a_place_that_matches_in_part_is_asked_with_two_ways_out(app, monkeypatch, tmp_path, new):
+    """O espaço reservado do dia (time e data, sem o mapa) bate só em parte: nada é gravado, e a pergunta fica em "Precisam da
+    sua confirmação" com as duas saídas, cada uma com a sua caixinha. Marcar uma desmarca a outra."""
+    script = FakeScript(shopify(), reserved(), spare=6)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, map_out()))
+    text = text_of(window)
+    assert "1 mapa espera a sua confirmação." in window.head.cget("text") and script.log == ["ler"]
+    assert "Precisam da sua confirmação (nada deles foi gravado)" in text and "Por quê" not in text
+    assert ("não gravei nada: o espaço reservado (linhas 14 a 25) tem o time e o dia, mas não o mapa: é o lugar deste "
+            "mapa?") in text
+    yes, no = window.waiting_widgets
+    assert (yes.cget("text"), no.cget("text")) == ("É este bloco (linhas 14 a 25)", FRESH)
+    assert not window.scrim.cget("text") and off(window.confirm_button)
+    no.invoke()
+    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (1)" and window.no[0].get()
+    yes.invoke()                                              # uma resposta só: marcar uma desmarca a outra
+    assert window.yes[0].get() and not window.no[0].get()
+    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (1)"
+    yes.invoke()                                              # desmarcou: nada a enviar
+    assert off(window.confirm_button) and not window.yes[0].get() and not window.no[0].get()
+    (no if new else yes).invoke()
+    window.confirm_button.invoke()
+    pump(app)
+    assert not window.waiting_widgets and "espera" not in window.head.cget("text") and not window.sending.error
+    if new:                                                   # "Não é: é scrim nova, usar espaço novo"
+        assert script.get(14, "Map") == "" and script.get(26, "Map") == "Border"
+        assert "scrim nova: bloco novo, linhas 26 a 37: " in text_of(window) and window.scrim.cget("text") == "scrim nova"
+        assert scrim_nova.ler(tmp_path / "live")
+        [home] = homes(app)                                   # ... e a Homepage vai em seguida
+        assert "linha nova 8, no fim da tabela: " in text_of(home) and script.home["linhas"][1][3] == "Border"
+    else:                                                     # "É este bloco"
+        assert script.get(14, "Map") == "Border" and script.get(26, "Map") == ""
+        assert "espaço reservado, linhas 14 a 25: " in text_of(window) and not window.scrim.cget("text")
+        assert not scrim_nova.ler(tmp_path / "live") and not homes(app) and "ler_homepage" not in script.log
+
+
+@pytest.mark.parametrize("new", [False, True])
+def test_two_maps_and_one_block_he_began_never_get_the_same_question(app, monkeypatch, tmp_path, new):
+    """Achado do revisor. Dois mapas do vídeo e UM bloco que ele começou (time e dia, sem o mapa, com as strats): a pergunta do
+    bloco fica só no primeiro mapa. O segundo diz que as linhas também podem ser dele e onde responder, e só tem a saída do
+    espaço novo (antes mostrava "bloco novo" com a pergunta do bloco, e o sim dele gravava dentro do bloco). Respondido "não é"
+    no primeiro e "é scrim nova" no segundo, os dois vão para blocos novos e o que ele digitou fica como estava."""
+    his = block("Five Fears", "2027-03-05", tier=1, rounds={n: {"Strat": f"Tática {n}", "Side": "Ataque"} for n in range(1, 13)})
+    script = FakeScript(shopify(), his, spare=30)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    before = [list(row) for row in script.rows]
+    window = open_send(app, items(tmp_path, map_out(), map_out("Kafe", results="LLLLLLWWWWWW"), new=new))
+    text = text_of(window)
+    assert "2 mapas esperam a sua confirmação." in window.head.cget("text") and script.log == ["ler"]
+    assert text.count("as linhas 14 a 25 são de Five Fears em 03/05 e estão sem o mapa: é o lugar deste mapa?") == 1
+    assert ("não gravei nada: as linhas 14 a 25 também podem ser deste mapa, e a pergunta delas está no Border. Se forem deste "
+            "mapa, responda lá que não é e envie. Se não forem, é scrim nova") in text
+    yes, no, only = window.waiting_widgets
+    assert [w.cget("text") for w in (yes, no, only)] == ["É este bloco (linhas 14 a 25)", FRESH, ONLY_FRESH]
+    no.invoke()
+    only.invoke()
+    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (2)"
+    window.confirm_button.invoke()
+    pump(app)
+    assert not window.waiting_widgets and not window.sending.error and "espera" not in window.head.cget("text")
+    assert script.rows[:24] == before[:24]                    # (as linhas 2 a 25: o bloco dele e o de antes, como estavam)
+    assert (script.get(26, "Map"), script.get(38, "Map")) == ("Border", "Kafe")
+    assert text_of(window).count("scrim nova: bloco novo, linhas") == 2 and scrim_nova.ler(tmp_path / "live")
+    said = "\n".join([text, text_of(window), labels(window.win)])
+    assert "http" not in said and "abcdefghijk" not in said         # nenhum texto leva link nem id
+
+
+def test_the_block_found_by_team_day_and_map_is_said(app, monkeypatch, tmp_path):
+    """O bloco achado pela trinca (time, dia e mapa): a janela diz que ele já estava na planilha."""
+    script = FakeScript(shopify(), half_done())
+    connect(monkeypatch, script)
+    window = open_send(app, items(tmp_path, map_out()))
+    assert ("linhas 14 a 25: já estavam na planilha (time, dia e mapa batem). "
+            f"{window.sending.filled} células preenchidas") in text_of(window)
+    assert window.sending.filled and not window.scrim.cget("text") and not homes(app)
+    again = open_send(app, items(tmp_path, map_out()), key="de novo")
+    assert "linhas 14 a 25: já estava tudo na planilha" in text_of(again)
+
+
+def test_the_homepage_does_not_go_after_a_failure_in_the_tactics_tab(app, monkeypatch, tmp_path):
+    """Erro na "Dados das Taticas": a Homepage do vídeo marcado não vai. Tentou de novo e deu certo: vai, uma vez só."""
+    script = FakeScript(shopify(), spare=30)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+
+    def down():
+        script.offline = True
+        raise ConnectionRefusedError("sem internet")
+
+    script.before_write.append(down)
+    window = open_send(app, items(tmp_path, map_out(team="SHOPIFY"), new=True))
+    assert "não consegui falar com o Google" in window.trouble.cget("text") and window.sending.error
+    assert not homes(app) and script.log == ["ler", "gravar"] and script.get(14, "Map") == ""
+    script.offline = False
+    window.again_button.invoke()
+    pump(app)
+    assert not window.trouble.cget("text") and script.get(14, "Map") == "Border"
+    [home] = homes(app)
+    assert script.log.count("gravar_homepage") == 1 and script.home["linhas"][1][3] == "Border"
+    window._to_homepage()                                     # (o que já foi não vai outra vez por esta janela)
+    pump(app)
+    assert homes(app) == [home] and script.log.count("ler_homepage") == 1
+
+
+def test_in_a_folder_only_the_marked_videos_go_on_to_the_homepage(app, monkeypatch, tmp_path):
+    """Numa pasta com um vídeo marcado e outro não: ao lado do nome, em quantos; o marcado vai e a Homepage dele vai em
+    seguida, sem a lista de escolher; o outro espera a resposta. Respondido "é scrim nova", a Homepage dele vai também."""
+    root = tmp_path / "conjunto"
+    marked = video_result(root / "vs SR - 3-10", date="2027-03-10", maps=((WLS, "Bank"),), video_id="videodia_10")
+    other = video_result(root / "vs SR - 3-12", date="2027-03-12", maps=((WLS, "Bank"),), video_id="videodia_12")
+    scrim_nova.gravar(marked.out_dir, True)
+    script = FakeScript(known_team(), spare=40)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(root))
+    button(app.root, gui_oficial.FOLDER_TEXT).invoke()
+    pump(app)
+    window = app.oficial.windows[root]
+    assert window.scrim.cget("text") == "scrim nova em 1 de 2 vídeos" and window.sending.waiting == [1]
+    assert script.get(14, "Date") == "2027-03-10" and script.get(26, "Date") == ""
+    [home] = homes(app)
+    assert [r[0] for r in script.home["linhas"][1:]] == ["2027-03-10"] and len(home.sending.maps) == 1 and not home.yes
+    assert "1 mapa vai para a Homepage" in app.log_box.get("1.0", "end")
+    window.waiting_widgets[0].invoke()
+    window.confirm_button.invoke()
+    pump(app)
+    assert window.scrim.cget("text") == "scrim nova em 2 de 2 vídeos" and scrim_nova.ler(other.out_dir)
+    assert len(homes(app)) == 2 and home.win.winfo_exists()   # (a janela da primeira continua aberta)
+    assert [r[0] for r in script.home["linhas"][1:]] == ["2027-03-10", "2027-03-12"]
+
+
+def test_the_homepage_window_says_where_the_line_went_and_if_the_bans_showed_up(app, monkeypatch, tmp_path):
+    """Depois de gravar, a janela da Homepage diz onde a linha nova ficou (o programa não ordena a tabela) e se os bans da
+    "Dados das Taticas", que puxam os da linha, apareceram. Não apareceram: é um aviso no mapa, e o envio não tem erro."""
+    bans = ("grim", "iq", "bb", "ash", "-", "zof", "mira", "jag", "azm", "kai", "ban", "smo")
+    script = FakeScript(shopify(), half_done())
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    found = items(tmp_path, replace(map_out(), bans=bans))
+    app.oficial._open("video", "vs Five Fears - 3/5", lambda say: found, gui_oficial.TO_HOME)
+    pump(app)
+    window = app.oficial.windows["homepage", "video"]
+    text = text_of(window)
+    # (o time vai escrito como o bloco da "Dados das Taticas" desse dia e mapa: é por ele que os bans de lá puxam os daqui)
+    assert "linha nova 8, no fim da tabela: " in text and script.home["linhas"][1][1] == "Five Fears"
+    assert ("Os bans da Dados ainda não apareceram para Border 03/05: confira se time, dia e mapa estão escritos igual nas "
+            'duas abas (na Homepage: "Five Fears", 03/05, "Border"; na Dados das Taticas: "Five Fears", 03/05, "Border")'
+            ) in text
+    assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped() and not window.sending.error
+    assert script.log == ["ler", "ler_homepage", "gravar_homepage", "ler"]
+    for line in range(14, 26):                                # a planilha refez as contas
+        script.put(line, "Ban 1 Nosso", "grim")
+    app.oficial._open("video", "vs Five Fears - 3/5", lambda say: found, gui_oficial.TO_HOME)
+    pump(app)
+    window = app.oficial.windows["homepage", "video"]
+    text = text_of(window)
+    assert "Bans da Dados: apareceram" in text and "ainda não apareceram" not in text and "linha 8: " in text
+    assert script.log[4:] == ["ler", "ler_homepage"]
+    assert "http" not in text + labels(window.win)
 
 
 def test_the_window_says_how_many_rounds_have_a_question_mark(app, monkeypatch, tmp_path):
     """O que o programa não soube vai "?", e a janela diz quantos rounds conferir, também quando já não há nada a gravar."""
-    script = FakeScript(shopify())
+    # (0.17.62: com o bloco do mapa já começado na planilha; o mapa que não está nela espera a resposta dele)
+    script = FakeScript(shopify(), block("Shopify", "2027-03-05", "Border", 1, WLS))
     connect(monkeypatch, script)
     nobody = {"obj": None, "unsure": frozenset({"obj"})}
     found = items(tmp_path, map_out(team="SHOPIFY", changes={2: nobody, 5: nobody}))
@@ -620,18 +844,27 @@ def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypat
 
 def test_a_video_the_sheet_refuses_is_said_apart(app, monkeypatch, tmp_path):
     script = FakeScript(known_team(), spare=30)
+    script.home = homepage(HIS)
     script.refuse = [("valor", 'a lista da célula H14 não tem "Border"')]
     connect(monkeypatch, script)
-    window = open_send(app, items(tmp_path, *(map_out(n, team="SHOPIFY", video=n) for n in ("Border", "Labs"))))
+    # (0.17.62: os dois vídeos são scrim nova; sem a marca, o mapa que não está na planilha espera a resposta dele)
+    window = open_send(app, items(tmp_path, map_out("Border", team="SHOPIFY", video="Border"),
+                                  of_video(map_out("Labs", team="SHOPIFY", video="Labs"), "outrovideo2"), new=True))
     head, text = window.head.cget("text"), text_of(window)
     assert "1 mapa ficou de fora, porque a planilha não aceitou" in head and "ficaram sem preencher" not in head
     assert "em 1 mapa." in head and not window.trouble.cget("text") and window.again_button.winfo_ismapped()
     assert text.index("A planilha não aceitou") < text.index('A lista da célula H14 não tem "Border"') < text.index("Labs")
     log = app.log_box.get("1.0", "end")
     assert "1 mapa(s) que a planilha não aceitou" in log and "H14" not in log
+    # só o vídeo que ficou pronto foi em seguida para a Homepage
+    [home] = homes(app)
+    assert [r[3] for r in script.home["linhas"][1:]] == ["Labs"] and "1 mapa vai para a Homepage" in log
     window.again_button.invoke()
     pump(app)
     assert "não aceitou" not in window.head.cget("text") + text_of(window) and script.get(26, "Map") == "Border"
+    # ... e agora o outro, na janela dele (a primeira continua aberta)
+    assert len(homes(app)) == 2 and home.win.winfo_exists()
+    assert [r[3] for r in script.home["linhas"][1:]] == ["Labs", "Border"] and script.log.count("gravar_homepage") == 2
 
 
 # ------------------------------------------------------------------ uma pasta
@@ -641,7 +874,10 @@ def test_a_folder_is_sent_and_many_videos_are_confirmed_first(app, monkeypatch, 
     days = [f"2027-03-0{d}" for d in range(3, 8)]
     for n, day in enumerate(days):
         video_result(results / f"conjunto_parte_{n // 4 + 1}" / f"live {n}", date=day, maps=((WLS, "Bank"),))
+    # (0.17.62) o vídeo que vai é uma scrim nova: sem a marca, o mapa que não está na planilha esperaria a resposta dele
+    scrim_nova.gravar(results / "conjunto_parte_2" / "live 4", True)
     script = FakeScript(known_team(), spare=70)
+    script.home = homepage(HIS)
     connect(monkeypatch, script)
     monkeypatch.setattr(app, "results_folder", lambda: results)
     chosen, asked = [], []
@@ -655,9 +891,12 @@ def test_a_folder_is_sent_and_many_videos_are_confirmed_first(app, monkeypatch, 
     folder = str(results / "conjunto_parte_2")                # um vídeo: vai direto
     app.oficial.send_folder()
     pump(app)
-    window, = app.oficial.windows.values()
+    window = app.oficial.windows[results / "conjunto_parte_2"]
     assert not asked and window.sending.filled and len(window.sending.maps) == 1 and not window.sending.error
     assert (results / "conjunto_parte_2" / "live 4" / "enviado_oficial.csv").exists()
+    [home] = homes(app)                                       # (a marca foi lida da pasta: a Homepage dele foi em seguida)
+    assert window.scrim.cget("text") == "scrim nova" and len(script.home["linhas"]) == 2 and not home.yes
+    home.close()
     window.close()
 
     folder, answer = str(results), False                      # a pasta toda, por engano
@@ -677,10 +916,12 @@ def test_the_queue_keeps_going_while_the_question_is_open(app, monkeypatch, tmp_
     """A pergunta de uma pasta grande aberta (ele saiu do computador): a fila de vídeos continua, e nenhum outro envio
     começa por baixo dela."""
     results = tmp_path / "resultados"
-    for n in range(5):
-        video_result(results / f"live {n}", date=f"2027-03-0{n + 3}", maps=((WLS, "Bank"),))
+    for n in range(5):                                        # (0.17.62: scrims novas, senão nenhum mapa iria sem a resposta)
+        video_result(results / f"live {n}", date=f"2027-03-0{n + 3}", maps=((WLS, "Bank"),), video_id=f"videodia_0{n}")
+        scrim_nova.gravar(results / f"live {n}", True)
     show_video(app, tmp_path / "vs SR - 3-9")
     script = FakeScript(known_team(), spare=70)
+    script.home = homepage(HIS)
     connect(monkeypatch, script)
     monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(results))
     seen = []
@@ -699,9 +940,16 @@ def test_the_queue_keeps_going_while_the_question_is_open(app, monkeypatch, tmp_
     monkeypatch.setattr(gui_oficial.messagebox, "askyesno", ask)
     app.oficial.send_folder()
     pump(app)
-    window, = app.oficial.windows.values()
+    window = app.oficial.windows[results]
     assert seen == [(True, True, 1, True)] and len(window.sending.maps) == 5 and window.sending.filled
     assert not off(button(app.results, gui_oficial.SEND_TEXT))
+    # os 5 vídeos estão marcados, e nem todos foram (têm os mesmos W/L, e os de mais de um dia de diferença esperam a resposta,
+    # como antes): a Homepage vai em seguida só com os vídeos que ficaram prontos, sem a lista de escolher
+    [home] = homes(app)
+    done = 5 - len(window.sending.waiting)
+    assert window.scrim.cget("text") == "scrim nova em 5 de 5 vídeos" and 0 < done < 5
+    assert len(home.sending.maps) == done and not any(m.choice for m in home.sending.maps)
+    assert len(script.home["linhas"]) > 1
 
 
 def test_the_buttons_do_not_push_the_summary_out_of_the_smallest_window(app):
@@ -789,11 +1037,12 @@ def test_the_homepage_button_only_touches_the_homepage(app, monkeypatch, tmp_pat
     pump(app)
     [window] = app.oficial.windows.values()
     assert window.win.title() == "Enviar para a Homepage"
-    assert script.log == ["ler_homepage", "gravar_homepage"] and script.fresh == [[8, 9]]
+    # (0.17.62) a "Dados das Taticas" é só lida, antes de planejar: a linha nova leva o time como o bloco de lá o escreve
+    assert script.log == ["ler", "ler_homepage", "gravar_homepage"] and script.fresh == [[8, 9]]
     rows = script.home["linhas"]
     assert [r[:4] for r in rows[1:]] == [["2027-03-05", "Shopify", "", "Bank"], ["2027-03-05", "Shopify", "", "Border"]]
     assert all(r[HOME.index("RESULT")] and r[HOME.index("VOD LINK")] and r[HOME.index("OPK & OPD")] == "" for r in rows[1:])
-    assert "linha nova 8: " in text_of(window) and "linha nova 9: " in text_of(window)
+    assert "linha nova 8, no fim da tabela: " in text_of(window) and "linha nova 9, no fim da tabela: " in text_of(window)
     assert window.head.cget("text").splitlines()[-1] == "O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você."
     assert len(sent_file(folder, "enviado_homepage.csv")) == window.sending.filled
     assert not (folder / "enviado_oficial.csv").exists()
@@ -801,7 +1050,9 @@ def test_the_homepage_button_only_touches_the_homepage(app, monkeypatch, tmp_pat
     # os dois envios do mesmo vídeo têm cada um a sua janela
     button(app.results, gui_oficial.SEND_TEXT).invoke()
     pump(app)
-    assert len(app.oficial.windows) == 2 and script.log[2:] == ["ler", "gravar"]
+    # (0.17.62) o vídeo não está marcado como scrim nova: os mapas que não estão na "Dados das Taticas" esperam a resposta
+    assert len(app.oficial.windows) == 2 and script.log[3:] == ["ler"]
+    assert app.oficial.windows[app.rows[0].id].sending.waiting == [0, 1] and len(homes(app)) == 1
 
 
 def test_each_map_has_its_own_homepage_button(app, monkeypatch, tmp_path):
@@ -886,7 +1137,7 @@ def test_a_folder_to_the_homepage_waits_for_his_choice(app, monkeypatch, tmp_pat
     button(app.root, gui_oficial.HOME_FOLDER_TEXT).invoke()
     pump(app)
     [window] = app.oficial.windows.values()
-    assert script.log == ["ler_homepage"] and len(window.yes) == 13 and off(window.confirm_button)
+    assert script.log == ["ler", "ler_homepage"] and len(window.yes) == 13 and off(window.confirm_button)
     said = window.head.cget("text")
     assert "12 mapas para você escolher: só vão para a Homepage os que você marcar." in said
     assert "1 mapa espera a sua confirmação." in said and "Marque os que vão para a Homepage" in text_of(window)

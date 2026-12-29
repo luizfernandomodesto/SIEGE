@@ -1,5 +1,16 @@
 ## Novidades nesta versão
 
+- **Aba "Alertas" (pedida por você).** A conferência que eu fazia com o zip agora é do próprio programa. Quando o vídeo termina, ele confere a conta de cada round e mostra na aba o mapa, o round, o que leu, por que desconfiou e a hora. Dois cliques na linha abrem o YouTube naquele ponto. "Já vi" tira o alerta da contagem, e "Abrir uma pasta..." mostra os de um conjunto já rodado.
+- **Três níveis.** **"?"** é o que ele não soube, e vai "?" para a planilha, como já ia. **"conferir"** é o que ele leu e achou estranho: o valor vai para a planilha, e o alerta diz qual round olhar. **"só para saber"** vem escondido; marque a caixinha para ver.
+- **A bomb nunca é deduzida.** O nome que não é daquele mapa agora vira "?" com alerta, em vez de sumir calado. O cadeado só avisa que duas bombs não combinam; quem decide é você.
+- **Caixinha "Scrim nova" na frente de cada link (pedida por você).** Marcada, o **Enviar para a oficial** preenche a "Dados das Taticas" e, em seguida, põe os mapas do vídeo na Homepage, no fim da tabela.
+- **O lugar na planilha é sempre pelo mapa, pela data e pelo adversário.** Se os três batem, ele completa só o que está vazio: a scrim nova com as strats já digitadas cai no bloco certo. Se bate só uma parte, ele mostra as linhas e pergunta: é este bloco, ou é scrim nova e usa espaço novo. Nada é gravado antes da sua resposta.
+- **Duas coisas que ele fazia sozinho agora viram pergunta:** abrir bloco para um mapa que não está na planilha (com a caixinha desmarcada) e usar o espaço reservado que só tem o time e o dia.
+- **Live já rodada:** a pasta antiga não tem alertas gravados, e a aba avisa. Para ter, rode o vídeo de novo.
+- **Não precisa colar o código no Google de novo** por causa desta versão.
+
+### Versão 0.17.61
+
 - **A própria live aberta no navegador não atrapalha mais.** No TL 1/11 Chalet, quem gravava voltou ao mapa anterior no YouTube, e o "LOST ROUND 12" de lá tomou o lugar do round 12 de verdade, que saiu sem kill nem morte. Agora o programa vê que a contagem pulou do 4 para o 12 e depois seguiu no 5: o que só foi assistido não conta. Vale para qualquer live.
 - **Navegador na frente no fim do round 1.** No Weibo 31/10 Border o banner do round 1 ficou escondido, e o programa pulava os rounds 1 e 2 inteiros. Agora o 2 é lido. O 1, que não tem o fim no vídeo, sai com "?" nas kills, e o aviso diz quais apareceram.
 - **O que só foi assistido não corta mais o round seguinte.** Um banner de replay ou de live assistida fazia o programa ler só o pedaço do round que vinha depois dele.

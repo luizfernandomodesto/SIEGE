@@ -10,11 +10,13 @@ from dataclasses import replace
 import pytest
 from test_oficial import VIDEO, WLS, link, map_out
 from test_oficial_envio import sent_file
-from test_oficial_rede import KEY, URL, Google, day, needs_node, sheet
+from test_oficial_rede import HEAD, KEY, URL, Google, day, needs_node, sheet
+from test_oficial_rede import row as tactics_row
 
 from r6rounds import homepage as H
 from r6rounds import oficial_envio as E
 from r6rounds import oficial_rede
+from r6rounds.answers import canonical_map
 from r6rounds.oficial import titles
 from r6rounds.oficial_rede import Oficial, OficialError
 
@@ -121,11 +123,12 @@ def values(p) -> dict:
     return {names[c.col]: c.after for c in p.fills}
 
 
-def sending(script, *maps, folder=None, **kw):
+def sending(script, *maps, folder=None, new=False, **kw):
+    """``new``: os vídeos estão marcados como scrim nova."""
     folders = {m.video: folder / m.video for m in maps} if folder else {}
     for path in folders.values():
         path.mkdir(exist_ok=True)
-    return E.Sending(Oficial(URL, KEY, homepage=True, post=script), [E.Item(m, folders.get(m.video)) for m in maps],
+    return E.Sending(Oficial(URL, KEY, homepage=True, post=script), [E.Item(m, folders.get(m.video), new) for m in maps],
                      tab=E.HOMEPAGE, pause=0, now=lambda: dt.datetime(2027, 3, 6, 21, 30), **kw)
 
 
@@ -334,7 +337,10 @@ def test_a_line_that_may_be_the_same_match_is_asked():
     p = one(his(team="Outlast", bans=()))                                            # outro time, sem bans para comparar
     assert p.kind == "novo" and "o adversário do título está certo?" in p.confirm
     p = one(played(when="2027-03-05"), team="SHOPIFY")                               # só o dia
-    assert (p.kind, p.rows[0], p.confirm) == ("reservado", FIRST + 1, "") and values(p)["map"] == "Border"
+    # (0.17.62) a linha começada pode ser de outra scrim: é pergunta, com as duas saídas
+    assert (p.kind, p.rows[0], p.confirm, p.fresh) == (
+        "reservado", FIRST + 1, f"a linha {FIRST + 1} só tem o dia, sem o mapa: é a deste mapa?", H.NEW_LINE)
+    assert values(p)["map"] == "Border"
     p = one(played(when="2027-03-05"), team="ACME")
     assert p.kind == "reservado" and "nunca apareceu na Homepage" in p.confirm
     p = one(played(name="anotação"))
@@ -416,6 +422,9 @@ def test_the_model_is_a_whole_line():
     for out in (ours(), of(ours("Labs", date="2027-03-08"), "outrovideo8"), of(ours("Bank", date="2027-03-09"), "outrovideo9")):
         s = sending(script, out)
         s.send()
+        if out.map == "Border":                              # (0.17.62) a linha que ele começou é pergunta: "é a deste mapa?"
+            assert (s.error, s.waiting, s.maps[0].fresh) == ("", [0], H.NEW_LINE)
+            s.confirm([0])
         assert (s.error, s.warnings, s.waiting) == ("", [], [])
     for row in (FIRST + 3, FIRST + 4):
         assert [script.at(row, c)["v"] for c in CHECKS] == [False] * len(CHECKS)
@@ -1116,3 +1125,366 @@ def test_the_yes_holds_when_one_of_the_doubts_is_gone():
     assert E.was_read("a linha 9 tem Kafe sem o dia: é esta partida?", both)
     assert not E.was_read(both, "a linha 9 tem Kafe sem o dia: é esta partida?")
     assert not E.was_read("a linha 12 tem Kafe sem o dia: é esta partida?", both)
+
+
+# --------------------------------------------------------------------------
+# Scrim nova (0.17.62): a Homepage depois da "Dados das Taticas"
+
+
+class Logged(Script):
+    """O script de verdade, anotando os pedidos que recebeu (``asked``)."""
+
+    def __call__(self, url, body, timeout) -> bytes:
+        self.__dict__.setdefault("asked", []).append(json.loads(body)["acao"])
+        return super().__call__(url, body, timeout)
+
+
+def tactics(data: dict, *blocks) -> dict:
+    """Troca a "Dados das Taticas" de mentira por estes blocos, todos com o lado: (time, dia, mapa, os bans já apareceram?) e,
+    se o bloco tem os links dos rounds, o vídeo deles."""
+    lines = [list(HEAD)]
+    for team, when, name, pulled, *video in blocks:
+        lines += [tactics_row(n, team, when, name, "W", Side="Ataque" if n <= 6 else "Defesa",
+                              Ban_1_Nosso="grim" if pulled else "", Round_URL=link(n, *video) if video else "")
+                  for n in range(1, 13)]
+    data["abas"][1]["linhas"] = lines
+    return data
+
+
+def tactics_of(script):
+    """Como o envio da Homepage lê a "Dados das Taticas": a leitura de um cliente dela."""
+    return Oficial(URL, KEY, post=script).read
+
+
+def no_old_script(s) -> bool:
+    """O script é o de hoje (versão 5), e nada no envio fala de código antigo no Google."""
+    said = [s.error, *s.warnings, *s.notices, *(text for m in s.maps for text in (*m.notes, *m.warnings, m.dados_bans))]
+    return s.code != "versao" and not any("antig" in text for text in said)
+
+
+def test_the_tactics_tab_as_the_homepage_reads_it():
+    """Da "Dados das Taticas" a Homepage só quer saber como ela escreve o time de cada dia e mapa, e se os bans dela (fórmulas
+    que puxam os da Homepage) apareceram nos rounds com lado."""
+    head = ["Team Name", "Round URL", "Round \nNumber", "Ban 1 Nosso", "Ban 2\nInimigo", "Map", "Side", "Date", "W OR L"]
+
+    def block(team, when, name, bans=("", ""), side="Ataque", video=""):
+        return [[team, link(n, video) if video else "", n, *bans, name, side, when, "W"] for n in range(1, 13)]
+
+    border, bank, kafe, villa = (canonical_map(name) for name in ("Border", "Bank", "Kafe", "Villa"))
+    day5, day4 = dt.date(2027, 3, 5), dt.date(2027, 3, 4)
+    dados = H.Dados.from_reply({"cabecalho": head, "linhas": [
+        *block("Aurora", "2027-03-05", "Border", video=VIDEO), *block("Shopify", "2027-03-05", "Border")[:5],
+        *block("Five Fears", "2027-03-04", "Bank", ("grim", "")), *block("Acme", "2027-03-05", "Kafe", ("#N/A", "")),
+        *block("Outlast", "2027-03-05", "Villa", ("grim", "iq"), side=""), *block("", "", "")]})
+    assert dados.teams(day5, border) == (["Aurora", "Shopify"], False)
+    assert dados.teams(day5, border, VIDEO) == (["Aurora"], True)             # os links deste vídeo: o bloco é o da partida
+    assert dados.teams(day5, border, "outrovideo1") == (["Aurora", "Shopify"], False)
+    assert dados.teams(day4, border) == ([], False)
+    seen, there = dados.bans(day4, bank, "FIVE FEARS")
+    assert seen and (there.team, there.date, there.map) == ("Five Fears", day4, "Bank")
+    assert dados.bans(day5, kafe, "Acme")[0] is False                           # o erro da fórmula não é um ban
+    assert dados.bans(day5, border, "ZENITE")[0] is False                       # (o time escrito de outro jeito: avisa)
+    # o bloco do dia vizinho, do mesmo time: os bans não puxam com o dia diferente, e o aviso mostra o dia de lá
+    seen, there = dados.bans(day5, bank, "Five Fears")
+    assert seen is True and there.date == day4
+    # só as linhas com lado contam (sem o lado, os bans ficam vazios de qualquer jeito); mapa que não está lá: nada a dizer
+    assert dados.bans(day5, villa, "Outlast") is None and dados.bans(dt.date(2027, 3, 1), kafe, "Acme") is None
+    # sem as colunas dos bans não há o que olhar; a resposta que não serve não atrapalha o envio
+    plain = H.Dados.from_reply({"cabecalho": ["Team Name", "Map", "Side", "Date"], "linhas": [["Acme", "Kafe", "Ataque",
+                                                                                              "2027-03-05"]]})
+    assert plain.teams(day5, kafe) == (["Acme"], False) and plain.bans(day5, kafe, "Acme") is None
+    # com os nomes de 23/12 ("Ban 1 100T", o Side "Attack"), o mesmo
+    english = H.Dados.from_reply({"cabecalho": ["Team Name", "Ban 1 100T", "Ban 1 Enemy", "Map", "Side", "Date"],
+                                  "linhas": [["Acme", "", "iq", "Kafe", "Attack", "2027-03-05"]]})
+    assert english.bans(day5, kafe, "ACME")[0] is True
+    for useless in (None, {}, {"cabecalho": ["Team Name", "Map"], "linhas": []}, {"cabecalho": head, "linhas": "x"}):
+        assert H.Dados.from_reply(useless) is None
+
+
+@needs_node
+def test_a_marked_video_that_is_already_there_only_fills_what_is_missing(tmp_path):
+    """O vídeo marcado como scrim nova que já tem a linha (achada pelo link) não ganha outra: só o que está vazio é
+    preenchido, e o que ele digitou fica como está."""
+    begun = his(result="", atk="", bans=("GRIM ", "", "bb"), url=vod(290))
+    script = Logged(tactics(book(SSG, begun), ("Five Fears", "2027-03-05", "Border", True, VIDEO)))
+    lines = len(script.home["linhas"])
+    s = sending(script, ours(), folder=tmp_path, new=True, dados=tactics_of(script))
+    s.send()
+    assert (s.error, s.warnings, s.waiting, s.clashes, s.left) == ("", [], [], [], 0) and no_old_script(s)
+    assert (s.maps[0].kind, s.maps[0].plan.rows) == ("existente", (FIRST + 1,) * 2)
+    assert len(script.home["linhas"]) == lines and len(teams(script)) == 2
+    assert (script.value(FIRST + 1, "ban:0"), script.value(FIRST + 1, "ban:1"), script.value(FIRST + 1, "result")) == (
+        "GRIM ", BANS[1], "7x5")
+    assert script.at(FIRST + 1, "link")["link"] == vod(290)                   # o link dele abre o mesmo mapa: fica
+    assert s.maps[0].dados_bans == H.BANS_SEEN
+    assert script.asked == ["ler", "ler_homepage", "gravar_homepage", "ler"]  # a outra aba: antes de planejar e depois de gravar
+    # de novo: nada a gravar, e a outra aba é lida uma vez só
+    again = sending(script, ours(), folder=tmp_path, new=True, dados=tactics_of(script))
+    again.send()
+    assert (again.error, again.filled, again.waiting) == ("", 0, []) and script.asked[4:] == ["ler", "ler_homepage"]
+    assert again.maps[0].dados_bans == H.BANS_SEEN
+
+
+@needs_node
+def test_the_new_line_has_the_team_of_the_tactics_tab_and_starts_at_the_first_second(tmp_path):
+    """Nada achado: a linha nova entra embaixo da última, com o time escrito como o bloco da "Dados das Taticas" daquele dia e
+    mapa (é por ele que os bans de lá puxam os daqui), o link do começo do mapa do segundo 1 para cima e "?" no ban não lido."""
+    script = Logged(tactics(book(SSG, FEARS), ("Aurora", "2027-03-05", "Border", True, VIDEO)))
+    assert script.ask(acao="ler_homepage")["versao"] == 5
+    out = ours(team="ZENITE", bans=(*BANS[:11], ""))
+    out = replace(out, rounds=(replace(out.rounds[0], url=link(0)), *out.rounds[1:]))       # o round 1 em 0:00 do vídeo
+    s = sending(script, out, folder=tmp_path, new=True, dados=tactics_of(script))
+    s.send()
+    new = FIRST + 2
+    assert (s.error, s.warnings, s.waiting, s.left) == ("", [], [], 0) and no_old_script(s)
+    assert (s.maps[0].kind, s.maps[0].plan.rows) == ("novo", (new, new)) and s.maps[0].label == "Aurora 03/05 Border"
+    assert (script.value(new, "team"), script.value(new, "map"), script.value(new, "result")) == ("Aurora", "Border", "7x5")
+    assert script.at(new, "link")["link"] == f"https://www.youtube.com/watch?v={VIDEO}&t=1s"
+    assert (script.value(new, "ban:10"), script.value(new, "ban:11")) == (BANS[10], "?")
+    assert script.value(new, "tier") == "" and [script.at(new, c)["v"] for c in CHECKS] == [False] * len(CHECKS)
+    # (o bloco de lá tem os links deste vídeo: é esta partida, e o nome dele não é pergunta, só um recado)
+    assert 'o time vai como "Aurora", igual ao bloco da Dados das Taticas (o título do vídeo diz "ZENITE")' in s.maps[0].notes
+    assert s.maps[0].dados_bans == H.BANS_SEEN
+    # enviar duas vezes: a segunda não grava nada
+    again = sending(script, out, folder=tmp_path, new=True, dados=tactics_of(script))
+    again.send()
+    assert (again.error, again.filled, again.waiting, again.clashes) == ("", 0, [], [])
+    assert script.asked.count("gravar_homepage") == 1 and len(teams(script)) == 3
+
+
+@needs_node
+def test_the_spelling_of_the_tactics_tab_wins_over_the_old_lines_and_both_are_said():
+    """O mesmo time escrito de dois jeitos (o caso de "o título diz uma sigla e a planilha o nome"): a linha nova vai com o
+    texto do bloco da "Dados das Taticas", e a janela avisa das duas grafias."""
+    old = played(when="2027-02-20", team="5 Fears", name="Bank", atk="3x3", dfs="4x2", result="7x5", bans=OTHER,
+                 url=vod(10, "outrovideo3"))
+    script = Script(tactics(book(SSG, old), ("Five Fears", "2027-03-05", "Border", True)))
+    s = sending(script, ours(), new=True, dados=tactics_of(script))
+    s.send()
+    assert (s.error, s.waiting) == ("", []) and script.value(FIRST + 2, "team") == "Five Fears"
+    assert s.maps[0].notes == ['o time vai como "Five Fears", igual ao bloco da Dados das Taticas, para os bans aparecerem lá '
+                               '(as outras linhas da Homepage dizem "5 Fears")']
+    # sem a outra aba, vale o que a Homepage já usa (como até a 0.17.61)
+    script = Script(tactics(book(SSG, old), ("Five Fears", "2027-03-05", "Border", True)))
+    s = sending(script, ours(), new=True)
+    s.send()
+    assert (s.error, s.waiting, s.maps[0].notes, s.maps[0].dados_bans) == ("", [], [], "")
+    assert script.value(FIRST + 2, "team") == "5 Fears"
+
+
+@needs_node
+def test_the_title_says_cag_and_the_tactics_tab_says_cyclops():
+    """"CAG" no título e "Cyclops" no bloco da "Dados das Taticas" são o mesmo time: a linha nova sai com o texto de lá, sem
+    pergunta, mesmo sem nenhuma linha dele na Homepage. E com o filtro ligado, que passa a cobrir a linha nova."""
+    script = Script(tactics(book(SSG, FEARS), ("Cyclops", "2027-03-05", "Border", True)))
+    assert script.home["filtro"]["nl"] == 3
+    s = sending(script, ours(team="CAG"), new=True, dados=tactics_of(script))
+    s.send()
+    assert (s.error, s.warnings, s.waiting) == ("", [], []) and no_old_script(s)
+    assert script.value(FIRST + 2, "team") == "Cyclops" and s.maps[0].dados_bans == H.BANS_SEEN
+    assert script.home["filtro"]["nl"] == 4 and script.home["filtro"]["criterios"] == {"4": "só os 2"}
+    # sem a outra aba, como até a 0.17.61: o time que a Homepage não conhece é pergunta
+    script = Script(tactics(book(SSG, FEARS), ("Cyclops", "2027-03-05", "Border", True)))
+    s = sending(script, ours(team="CAG"), new=True)
+    s.send()
+    assert s.waiting == [0] and 'o time "CAG" nunca apareceu na Homepage' in s.maps[0].waiting
+
+
+@needs_node
+def test_another_team_in_the_tactics_tab_on_that_day_and_map_is_asked():
+    """O bloco da "Dados das Taticas" desse dia e mapa é de outro time e não tem os links deste vídeo: pode ser o título errado
+    ou outra scrim do dia. Nada é gravado sem a resposta dele."""
+    script = Script(tactics(book(SSG, FEARS), ("Aurora", "2027-03-05", "Border", False)))
+    before = shape(script)
+    s = sending(script, ours(team="ZENITE"), new=True, dados=tactics_of(script))
+    s.send()
+    assert (s.error, s.waiting) == ("", [0]) and shape(script) == before
+    assert s.maps[0].waiting == ('o adversário do título ("ZENITE") não é o da Dados das Taticas nesse dia e mapa ("Aurora"): '
+                                 "a linha entra com o nome de lá")
+    assert s.maps[0].fresh == ""                             # (só o sim: a outra saída é mandar a outra aba primeiro)
+    s.confirm([0])
+    assert (s.error, s.waiting) == ("", []) and script.value(FIRST + 2, "team") == "Aurora"
+    # dois times nesse dia e mapa, e nenhum é o do título: a outra aba não decide nada
+    script = Script(tactics(book(SSG, FEARS), ("Aurora", "2027-03-05", "Border", False),
+                            ("Shopify", "2027-03-05", "Border", False)))
+    s = sending(script, ours(team="ZENITE"), new=True, dados=tactics_of(script))
+    s.send()
+    assert s.waiting == [0] and "nunca apareceu na Homepage" in s.maps[0].waiting and "Dados" not in s.maps[0].waiting
+
+
+@needs_node
+@pytest.mark.parametrize("answer", ["é esta linha", "linha nova"])
+def test_the_begun_line_of_the_day_is_asked_with_two_ways_out(answer):
+    """A linha "reservada" do dia (o dia e o time, sem o mapa) pode ser de outra scrim: vira pergunta, e nada é gravado antes
+    da resposta. "É esta linha" completa a linha; "Não é" deixa-a como está e abre uma nova embaixo da última."""
+    script = Logged(book(SSG, played(when="2027-03-05", team="Five Fears")))
+    before = shape(script)
+    s = sending(script, ours(), new=True)
+    s.send()
+    m = s.maps[0]
+    assert (s.error, s.waiting, m.kind, m.plan.rows[0]) == ("", [0], "reservado", FIRST + 1) and no_old_script(s)
+    assert m.waiting == f"a linha {FIRST + 1} só tem o dia e o time, sem o mapa: é a deste mapa?"
+    assert (m.fresh, m.only_fresh) == (H.NEW_LINE, False) and shape(script) == before
+    if answer == "é esta linha":
+        s.confirm([0])
+        assert (s.maps[0].plan.rows[0], script.value(FIRST + 1, "map"), len(teams(script))) == (FIRST + 1, "Border", 2)
+    else:
+        s.confirm([], fresh=[0])
+        assert (s.maps[0].kind, s.maps[0].plan.rows[0]) == ("novo", FIRST + 2)
+        assert shape(script)[FIRST] == before[FIRST]         # (a linha dele, como estava)
+        assert [script.value(FIRST + 2, k) for k in ("team", "map", "result")] == ["Five Fears", "Border", "7x5"]
+    assert (s.error, s.waiting, s.left) == ("", [], 0) and script.asked.count("gravar_homepage") == 1
+    again = sending(script, ours(), new=True)
+    again.send()
+    assert (again.error, again.waiting, again.filled) == ("", [], 0) and script.asked.count("gravar_homepage") == 1
+
+
+@needs_node
+def test_bans_that_did_not_show_in_the_tactics_tab_are_a_warning_not_an_error(tmp_path):
+    """Depois de gravar, a "Dados das Taticas" é lida de novo: nas linhas com lado, os bans dela (que puxam os da Homepage pelo
+    time, pelo dia e pelo mapa) têm que ter aparecido. Não apareceram: o mapa ganha um aviso com os dois textos, e o envio
+    não tem erro (a planilha pode demorar a refazer as contas)."""
+    line = his(team="5 Fears", bans=(), result="", url=vod(300))
+    script = Logged(tactics(book(SSG, line), ("Five Fears", "2027-03-05", "Border", False, VIDEO)))
+    s = sending(script, ours(), folder=tmp_path, new=True, dados=tactics_of(script))
+    s.send()
+    assert (s.error, s.warnings, s.waiting, s.left) == ("", [], [], 0) and s.filled and no_old_script(s)
+    assert s.maps[0].dados_bans == (
+        "os bans da Dados ainda não apareceram para Border 03/05: confira se time, dia e mapa estão escritos igual nas duas "
+        'abas (na Homepage: "5 Fears", 03/05, "Border"; na Dados das Taticas: "Five Fears", 03/05, "Border")')
+    assert script.asked == ["ler", "ler_homepage", "gravar_homepage", "ler"]
+    # a outra aba não responde: a Homepage vai do mesmo jeito, sem a conferência
+    def down():
+        raise OficialError("rede", "sem internet")
+
+    script = Script(tactics(book(SSG, FEARS), ("Five Fears", "2027-03-05", "Border", False)))
+    s = sending(script, ours(), new=True, dados=down)
+    s.send()
+    assert (s.error, s.warnings, s.waiting, s.maps[0].dados_bans) == ("", [], [], "")
+    assert script.value(FIRST + 2, "map") == "Border"
+    # o mapa ainda não está na outra aba (o vídeo desmarcado, pelo botão da Homepage): nada a dizer
+    script = Script(tactics(book(SSG, FEARS), ("Shopify", "2027-03-01", "Bank", True)))
+    s = sending(script, ours(), dados=tactics_of(script))
+    s.send()
+    assert (s.error, s.waiting, s.maps[0].dados_bans) == ("", [], "") and script.value(FIRST + 2, "team") == "Five Fears"
+    # o mapa que espera a resposta dele não foi gravado: nada a conferir
+    script = Script(tactics(book(SSG, played(when="2027-03-05", team="Five Fears")),
+                            ("Five Fears", "2027-03-05", "Border", False)))
+    s = sending(script, ours(), new=True, dados=tactics_of(script))
+    s.send()
+    assert s.waiting == [0] and s.maps[0].dados_bans == ""
+
+
+# ------------------------------------------------------------------ a scrim nova de ponta a ponta (as três abas)
+
+def workbook(*blocks, home=(SSG, FEARS), spare=6):
+    """Um Google só com as abas do envio: a "Dados das Taticas" com os títulos de verdade e estes blocos, e a Homepage (a
+    "Kill Timings" é o script que cria)."""
+    from test_oficial_envio import FakeScript
+    from test_oficial_relogio import in_google
+
+    data = in_google(FakeScript(*blocks, spare=spare), clock=False).sheet
+    data["abas"].append(book(*home)["abas"][2])
+    return Logged(data)
+
+
+def in_tactics(script, row, title):
+    """O que há na "Dados das Taticas" (a de ``workbook``), pelo título da coluna."""
+    lines = script.sheet["abas"][1]["linhas"]
+    names = [str(c["v"] if isinstance(c, dict) else c) for c in lines[0]]
+    cell = lines[row - 1][names.index(title)]
+    return cell["v"] if isinstance(cell, dict) else cell
+
+
+def clock_maps(script) -> set:
+    """Os mapas que têm linha na "Kill Timings" (nenhum, se a aba ainda não existe)."""
+    tabs = [t["linhas"] for t in script.sheet["abas"] if t["nome"] == "Kill Timings"]
+    return {v for r in (tabs[0][1:] if tabs else ()) if (v := r[2]["v"] if isinstance(r[2], dict) else r[2])}
+
+
+@needs_node
+@pytest.mark.parametrize("new", [True, False])
+def test_a_new_scrim_goes_to_the_three_tabs_and_twice_writes_nothing(tmp_path, new):
+    """A junção das duas metades (revisor), com o script de verdade e as três abas no mesmo Google: o vídeo tem um mapa cujas
+    strats ele já digitou (time, dia e mapa batem) e outro que não está na planilha. No meio da aba há um bloco em branco, e
+    logo abaixo um reservado de OUTRO time no mesmo dia: nenhum dos dois é usado.
+
+    Marcado: o primeiro completa só o vazio do bloco dele (a bomb diferente é mostrada, a strat fica), o segundo ganha o bloco
+    novo depois de tudo, os horários vão, e a Homepage ganha as duas linhas com o time escrito como na Dados e o link do
+    segundo 1 para cima. Desmarcado: o segundo espera a pergunta, nada dele é gravado e a Homepage não vai; o "é scrim nova"
+    grava a marca na pasta e a Homepage vai. Enviar tudo de novo não grava nada em nenhuma das três abas."""
+    from test_oficial import BOMB, block
+    from test_oficial_relogio import live
+
+    from r6rounds import scrim_nova
+    from r6rounds.oficial import NEW_SCRIM
+
+    typed = {n: {"Side": "Ataque" if n <= 6 else "Defesa", "Bomb": BOMB, "Strat": f"strat {n}"} for n in range(1, 13)}
+    typed[3] = {"Side": "Ataque", "Bomb": "(Border) Workshop", "Strat": "Default"}
+    script = workbook(block("Shopify", "2027-03-01", "Bank", 1, WLS), block(),
+                      block("Five Fears", "2027-02-01", "Kafe", 1, "LLLLLLWWWWWW"),
+                      block("Five Fears", "2027-03-05", "Border", 1, rounds=typed), block("Shopify", "2027-03-05", tier=1))
+    def others():
+        """Os valores das linhas que não são deste vídeo: os blocos de antes e o reservado do outro time."""
+        lines = script.sheet["abas"][1]["linhas"]
+        return [[c["v"] if isinstance(c, dict) else c for c in lines[i]] for i in (*range(1, 37), *range(49, 61))]
+
+    untouched = others()
+    border = live()
+    border = replace(border, rounds=(replace(border.rounds[0], url=link(0)), *border.rounds[1:]))    # o round 1 em 0:00
+    kafe = live("Kafe", results="LLLLLWWWWWWL")
+    kafe = replace(kafe, rounds=tuple(replace(r, url=link(r.round + 20), moments=tuple(
+        m._replace(t=m.t + 6000.0, link=m.link and m.link.replace(f"t={int(m.t) - 5}s", f"t={int(m.t) + 5995}s"))
+        for m in r.moments)) for r in kafe.rounds))
+    folder = tmp_path / "live"
+    folder.mkdir()
+    scrim_nova.gravar(folder, new)
+    items = [E.Item(replace(m, bans=tuple(BANS)), folder, new) for m in (border, kafe)]
+
+    def to_tactics(items):
+        s = E.Sending(Oficial(URL, KEY, post=script), items, pause=0, now=lambda: dt.datetime(2027, 3, 6, 21, 30))
+        s.send()
+        return s
+
+    def to_homepage(items):
+        s = E.Sending(Oficial(URL, KEY, homepage=True, post=script), items, tab=E.HOMEPAGE, dados=tactics_of(script), pause=0,
+                      now=lambda: dt.datetime(2027, 3, 6, 21, 30))
+        s.send()
+        return s
+
+    s = to_tactics(items)
+    first, second = s.maps
+    assert (s.error, s.left, first.kind, first.plan.rows, first.exact) == ("", 0, "existente", (38, 49), True)
+    assert [(x.round, x.what, x.sheet, x.program) for x in first.clashes] == [(3, "Bomb", "(Border) Workshop", BOMB)]
+    assert "".join(in_tactics(script, r, "W OR L") for r in range(38, 50)) == WLS
+    assert [in_tactics(script, r, t) for r, t in ((38, "Strat"), (40, "Strat"), (40, "Bomb"), (49, "Side"))] == [
+        "strat 1", "Default", "(Border) Workshop", "Defesa"]
+    if not new:                                  # o mapa que não está na planilha espera a resposta, e a Homepage espera com ele
+        assert (s.waiting, second.waiting, second.only_fresh, second.filled) == ([1], NEW_SCRIM, True, 0)
+        assert in_tactics(script, 62, "Team Name") == "" and s.chained() == [] and clock_maps(script) == {"Border"}
+        assert not scrim_nova.ler(folder) and "gravar_homepage" not in script.asked
+        s.confirm([1])
+    assert (s.error, s.waiting, s.left, second.kind, second.plan.rows) == ("", [], 0, "novo", (62, 73))
+    assert [in_tactics(script, 62, t) for t in ("Team Name", "Map")] == ["Five Fears", "Kafe"]
+    assert "".join(in_tactics(script, r, "W OR L") for r in range(62, 74)) == "LLLLLWWWWWWL"
+    # o bloco em branco do meio e o reservado do outro time ficaram como estavam; os horários dos dois mapas foram
+    assert others() == untouched
+    assert clock_maps(script) == {"Border", "Kafe"} and scrim_nova.ler(folder) and no_old_script(s)
+    chained = s.chained()
+    assert [(i.out.map, i.new_scrim) for i in chained] == [("Border", True), ("Kafe", True)]
+    assert "gravar_homepage" not in script.asked
+    h = to_homepage(chained)
+    assert (h.error, h.waiting, h.left) == ("", [], 0) and no_old_script(h)
+    assert [(m.kind, m.plan.rows) for m in h.maps] == [("novo", (FIRST + 2,) * 2), ("novo", (FIRST + 3,) * 2)]
+    assert teams(script)[2:] == [("Five Fears", "Border", BANS[0]), ("Five Fears", "Kafe", BANS[0])]
+    assert script.at(FIRST + 2, "link")["link"] == f"https://www.youtube.com/watch?v={VIDEO}&t=1s"
+    assert script.at(FIRST + 3, "link")["link"] == f"https://www.youtube.com/watch?v={VIDEO}&t=6300s"
+    assert (script.value(FIRST + 2, "result"), script.value(FIRST + 3, "result")) == ("7x5", "6x6")
+    # tudo de novo, do começo (a pasta já tem a marca): nada é gravado em nenhuma das três abas
+    done = len(script.asked)
+    again = to_tactics([E.Item(i.out, folder, scrim_nova.ler(folder)) for i in items])
+    assert (again.error, again.waiting, again.filled, again.left) == ("", [], 0, 0)
+    assert [m.plan.rows for m in again.maps] == [(38, 49), (62, 73)]
+    home = to_homepage(again.chained())
+    assert (home.error, home.waiting, home.filled, len(home.maps)) == ("", [], 0, 2) and len(teams(script)) == 4
+    assert not [a for a in script.asked[done:] if a.startswith("gravar")]

@@ -5,6 +5,11 @@ escrita como ele escreve: dia, time, mapa, o placar de cada lado ("3x3") e o fin
 minúsculas ("-" = não baniu, "?" = não deu para ver) e o texto "Link" com o vídeo no começo do mapa. O mapa que ainda
 não está lá entra na primeira linha livre, embaixo da última preenchida. O Tier e as caixinhas são dele.
 
+Desde a 0.17.62 (a scrim nova): o time da linha nova sai com o mesmo texto do bloco daquele dia e mapa na "Dados das
+Taticas" (``Dados``, uma leitura dela antes de planejar), porque os bans de lá são fórmulas que puxam os daqui pelo time,
+pelo dia e pelo mapa; depois de gravar, a mesma leitura diz se eles apareceram. A linha que ele só começou (o dia, talvez o
+time, sem o mapa) pode ser de outra scrim: não é mais usada sem ele dizer que é a deste mapa.
+
 Só a lógica, como em ``oficial.py`` (de onde vêm as classes do plano e as ajudas): célula vazia é preenchida, célula
 com outra coisa vira uma sobreposição para ele decidir, e na dúvida sobre QUAL é a linha nada dela é gravado sem ele
 dizer sim. O formato, os ícones dos bans e as caixinhas da linha nova quem põe é o script (``assets/oficial.gs``).
@@ -14,11 +19,13 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from .answers import _plain, canonical_map
 from .oficial import (BLOCK, CHOOSE, LINK_FAR_S, Cell, Clash, MapOut, MapPlan, SheetProblem, _clock, _day, _day_text, _has,
                       _label, _link, _of_rounds, _other_match, _outside, _Planner, _safe_text, _same, _same_value, _text)
+from .oficial import TAB as DADOS_TAB
 
 TAB = "(Scrim) Homepage"
 # Os 12 bans na ordem de ``bans.SHEET_TITLES`` (nossos DEF, deles ATK, nossos ATK, deles DEF), que é a das colunas:
@@ -41,6 +48,14 @@ BANS_SURE, BANS_WRONG = 9, 2
 BANS_OTHER = 6
 # O link dele abre o mapa onde ele quis (até 7 min do nosso, nas lives conferidas): mais longe que isto é outro mapa
 WRONG_LINK_S = 900
+# O link que o programa escreve nunca abre o vídeo no segundo 0: o link sem o tempo não diz qual dos mapas do vídeo é
+FIRST_SECOND = 1
+# A 2ª saída da pergunta da linha começada (``MapPlan.fresh``), e o que a janela diz dos bans da outra aba
+NEW_LINE = "Não é: usar uma linha nova"
+BANS_SEEN = "bans da Dados: apareceram"
+# Da "Dados das Taticas", só estas colunas e as dos bans ("Ban 1 Nosso", "Ban 1 100T"...), achadas pelo título
+_DADOS_TITLES = {"teamname": "team", "map": "map", "date": "date", "side": "side"}
+_DADOS_BAN_RE = re.compile(r"ban\d.*")
 
 
 @dataclass(frozen=True)
@@ -57,9 +72,81 @@ class Line:
     result: str = ""
 
 
+@dataclass(frozen=True)
+class _Round:
+    """Uma linha da "Dados das Taticas" que tem o time, o dia e o mapa."""
+
+    team: str
+    date: dt.date
+    map: str
+    key: str
+    side: bool                               # tem o lado: é um round jogado (ou uma strat que ele adiantou)
+    bans: bool                               # alguma coluna de ban tem valor
+    video: str = ""                          # o vídeo do Round URL da linha ("" sem link)
+
+
+class Dados:
+    """O que a Homepage quer saber da aba "Dados das Taticas" (a resposta "ler" do script): como ela escreve o time de
+    cada dia e mapa, para a linha nova sair igual, e se os bans dela, que puxam os da Homepage, já apareceram. Só lê, e só
+    as colunas de ``_DADOS_TITLES`` e as dos bans: o resto da aba é assunto de ``oficial.py``."""
+
+    def __init__(self, header: list, rows: list[list]):
+        titles = [_plain(h) for h in header]
+        at = {name: titles.index(title) for title, name in _DADOS_TITLES.items() if title in titles}
+        if len(at) < len(_DADOS_TITLES):
+            raise SheetProblem(f'não achei na aba "{DADOS_TAB}" as colunas do time, do mapa, do dia e do lado')
+        bans = [i for i, title in enumerate(titles) if _DADOS_BAN_RE.fullmatch(title)]
+        url = titles.index("roundurl") if "roundurl" in titles else None
+        self.has_bans = bool(bans)
+        self.rounds: list[_Round] = []
+        for row in rows:
+            team, name, side = (_text(row[at[k]]) if at[k] < len(row) else "" for k in ("team", "map", "side"))
+            day = _day(row[at["date"]]) if at["date"] < len(row) else None
+            if team and name and day:
+                link = _link(row[url]) if url is not None and url < len(row) else None
+                # (a fórmula que não achou a linha da Homepage mostra um erro, "#N/A": o ban não apareceu)
+                self.rounds.append(_Round(team, day, name, canonical_map(name), bool(side), any(
+                    _has(row[i]) and not _text(row[i]).startswith("#") for i in bans if i < len(row)), link[0] if link else ""))
+
+    @classmethod
+    def from_reply(cls, reply) -> "Dados | None":
+        """None se a resposta não serve (a aba mudou, o pedido falhou): a Homepage vai do mesmo jeito, sem esta ajuda."""
+        header, rows = (reply or {}).get("cabecalho"), (reply or {}).get("linhas")
+        if not isinstance(header, list) or not isinstance(rows, list) or not all(isinstance(r, list) for r in rows):
+            return None
+        try:
+            return cls(header, rows)
+        except SheetProblem:
+            return None
+
+    def teams(self, day: dt.date, key: str, video: str = "") -> tuple[list[str], bool]:
+        """(os times das linhas desse dia e mapa, como estão escritos, o mais comum primeiro; são as linhas deste vídeo?).
+        Com o Round URL de ``video`` em alguma linha, só essas contam: o bloco é o desta partida, e o time dele é a prova."""
+        here = [r for r in self.rounds if r.date == day and r.key == key]
+        linked = [r for r in here if video and r.video == video]
+        return [team for team, _ in Counter(r.team for r in linked or here).most_common()], bool(linked)
+
+    def bans(self, day: dt.date, key: str, team: str) -> tuple[bool, _Round] | None:
+        """(os bans apareceram?, uma linha de lá, para dizer como estão escritos o time, o dia e o mapa) dos rounds com lado
+        desse mapa. None se não há o que olhar: a aba não tem as colunas dos bans, ou ainda não tem esse mapa."""
+        played = [r for r in self.rounds if r.side and r.key == key] if self.has_bans else []
+        here = [r for r in played if r.date == day]
+        mine = [r for r in here if _same(team, r.team)] or here
+        # (o bloco do dia vizinho: os bans não puxam com o dia diferente, e ele precisa saber)
+        mine = mine or [r for r in played if abs((r.date - day).days) == 1 and _same(team, r.team)]
+        if not mine:
+            return None
+        seen = any(r.bans for r in mine)
+        return seen, next(r for r in mine if r.bans == seen)
+
+
 class Home:
     """A leitura da tabela (a resposta "ler_homepage" do script): as linhas até a última preenchida, com o endereço
-    do link no lugar do texto "Link". Não muda: ``apply`` devolve outra."""
+    do link no lugar do texto "Link". Não muda: ``apply`` devolve outra.
+
+    ``dados``: a "Dados das Taticas" lida antes de planejar (``Dados``; None = não foi lida), posta por quem envia."""
+
+    dados: Dados | None = None
 
     def __init__(self, header: list, rows: list[list], first: int, formulas=()):
         self.header = ["" if h is None else str(h) for h in header]
@@ -151,12 +238,18 @@ class Home:
                 copied.add(i)
                 rows[i] = list(rows[i]) + [""] * (len(self.header) - len(rows[i]))
             rows[i][c.col - 1] = c.after
-        return Home(self.header, rows, self.first, self._formulas)
+        out = Home(self.header, rows, self.first, self._formulas)
+        out.dados = self.dados
+        return out
 
 
-def plan(home: Home, maps: list[MapOut], yes=(), hold=None, around=()) -> list[MapPlan]:
-    """O plano de cada mapa, na ordem de ``maps``: as mesmas regras (e os mesmos argumentos) de ``oficial.plan``."""
-    return _HomePlanner(home, list(maps), set(yes), hold, around).run()
+def plan(home: Home, maps: list[MapOut], yes=(), hold=None, around=(), marked=(), fresh=()) -> list[MapPlan]:
+    """O plano de cada mapa, na ordem de ``maps``: as mesmas regras (e os mesmos argumentos) de ``oficial.plan``.
+
+    ``fresh``: as posições dos mapas em que ele respondeu que a linha começada não é a deles (``NEW_LINE``): entram numa
+    linha nova. ``marked`` (os de vídeo marcado como scrim nova) não muda nada aqui: a procura pelo link e pelo dia vem
+    sempre antes, e o mapa que já está na tabela só completa o que falta."""
+    return _HomePlanner(home, list(maps), set(yes), hold, around, marked, fresh).run()
 
 
 # --------------------------------------------------------------------------
@@ -211,6 +304,18 @@ def _count(rounds) -> str:
 def start_of(out: MapOut) -> tuple[str, int] | None:
     """(id do vídeo, segundo) do começo do mapa: o do primeiro round que está no vídeo; None sem link."""
     return next((x for r in sorted(out.rounds, key=lambda r: r.round) if r.in_video and (x := _link(r.url))), None)
+
+
+def _url(start: tuple[str, int]) -> str:
+    """O link do vídeo no começo do mapa, do segundo 1 para cima."""
+    return f"https://www.youtube.com/watch?v={start[0]}&t={max(start[1], FIRST_SECOND)}s"
+
+
+def bans_missing(team: str, day: dt.date, name: str, there: _Round) -> str:
+    """O aviso dos bans que não apareceram na "Dados das Taticas", com o time, o dia e o mapa como estão nas duas abas."""
+    return (f"os bans da Dados ainda não apareceram para {name} {_day_text(day)}: confira se time, dia e mapa estão escritos "
+            f'igual nas duas abas (na Homepage: "{team}", {_day_text(day)}, "{name}"; na {DADOS_TAB}: "{there.team}", '
+            f'{_day_text(there.date)}, "{there.map}")')
 
 
 def _bans_agree(a, b) -> tuple[int, int]:
@@ -271,7 +376,10 @@ class _HomePlanner(_Planner):
         notes: list[str] = []
         line, kind, doubts = self._by_link(out, bans, notes)
         known, soft = latest is not None, ""
-        if line is None or not line.team:
+        theirs, asked = self._from_dados(out, team)
+        if theirs and (line is None or not line.team):
+            team, known, soft = theirs, True, asked
+        elif line is None or not line.team:
             team, known, soft = self._team(out, team, known, bans)
         if line is None:
             odd = doubts
@@ -296,6 +404,12 @@ class _HomePlanner(_Planner):
         row = line.start if line else self.sheet.next_free
         if kind == "novo" and (last := self._stray(row)):
             notes.append(f"há alguma coisa escrita embaixo do último mapa (até a linha {last}): a linha nova ficou depois")
+        if theirs and not (line and line.team) and latest and latest.team != theirs:
+            notes.append(f'o time vai como "{_safe_text(theirs)}", igual ao bloco da {DADOS_TAB}, para os bans aparecerem lá '
+                         f'(as outras linhas da Homepage dizem "{latest.team}")')
+        elif theirs and not (line and line.team) and not asked and not _same(out.opponent, theirs):
+            notes.append(f'o time vai como "{_safe_text(theirs)}", igual ao bloco da {DADOS_TAB} (o título do vídeo diz '
+                         f'"{_safe_text(out.opponent)}")')
         if line:
             team, name = line.team or team, line.map or name
         day = line.date if line and line.date else dt.date.fromisoformat(out.date)
@@ -305,7 +419,28 @@ class _HomePlanner(_Planner):
         if p.confirm and not p.fills and not p.clashes:
             p.notes.insert(0, p.confirm)         # não há o que gravar: nada a perguntar
             p.confirm = ""
+        if kind == "reservado" and p.confirm:
+            p.fresh = NEW_LINE
         return p
+
+    def _from_dados(self, out: MapOut, team: str) -> tuple[str, str]:
+        """(o time como o bloco deste dia e mapa da "Dados das Taticas" o escreve, a dúvida do nome). ("", "") se ela não foi
+        lida, se não tem o mapa nesse dia ou se tem mais de um time que pode ser: aí vale o nome que a Homepage já usa."""
+        dados, start = self.sheet.dados, start_of(out)
+        there, proven = dados.teams(dt.date.fromisoformat(out.date), canonical_map(out.map),
+                                    start[0] if start else "") if dados and out.opponent else ([], False)
+        same = [t for t in there if _same(team, t) or _same(out.opponent, t)]
+        if same:
+            return same[0], ""
+        if len(there) == 1:              # (com os links deste vídeo no bloco de lá, ele já disse que é esta partida)
+            return there[0], "" if proven else (
+                f'o adversário do título ("{out.opponent}") não é o da {DADOS_TAB} nesse dia e mapa ("{there[0]}"): a linha '
+                f"entra com o nome de lá")
+        return "", ""
+
+    def _to_new_line(self, out: MapOut) -> bool:
+        """Ele respondeu que a linha começada não é deste mapa? (``_Planner.fresh``: a 2ª saída da pergunta)"""
+        return id(out) in self.fresh
 
     def _by_link(self, out: MapOut, bans, notes: list[str]) -> tuple[Line | None, str, list[str]]:
         """A linha que já tem o link deste vídeo neste ponto: é ela, seja qual for o time ou o dia escritos. A de outro
@@ -380,13 +515,16 @@ class _HomePlanner(_Planner):
                                             f'("{others[0].team}"): casou pelo dia, pelo mapa e pelos bans']
         if here:
             return chosen
+        # A linha que ele só começou pode ser de outra scrim do dia (analista, 28/12): é dele a palavra, com as duas saídas
         bare = [x for x in self._lines(out) if x.date == day and not x.map and (not x.team or _same(team, x.team))
                 and not any(x.bans) and not x.result and not self._elsewhere(x, out, bans)
-                and not self._opens_far(x, out)]
+                and not self._opens_far(x, out)] if not self._to_new_line(out) else []
         if bare:
             line = min(bare, key=lambda x: self._from_other_video(x, out))
-            return line, "reservado", [f"a linha {line.start} está começada com o link de outro vídeo: é deste mapa?"] \
-                if self._from_other_video(line, out) else []
+            if self._from_other_video(line, out):
+                return line, "reservado", [f"a linha {line.start} está começada com o link de outro vídeo: é deste mapa?"]
+            return line, "reservado", [f"a linha {line.start} só tem o dia{' e o time' if line.team else ''}, sem o mapa: é a "
+                                       f"deste mapa?"]
         dateless = [x for x in self._lines(out) if x.key == key and not x.date and _same(team, x.team)
                     and not _other_bans(x, bans) and not self._elsewhere(x, out, bans)]
         if dateless:
@@ -541,7 +679,7 @@ class _HomePlanner(_Planner):
             if not _has(value):
                 p.notes.append("sem o link do vídeo")
             return
-        url = f"https://www.youtube.com/watch?v={ours[0]}&t={ours[1]}s"
+        url = _url(ours)
         if not _has(value):
             self._fill(p, row, "link", url)
             return
@@ -582,6 +720,5 @@ class _HomePlanner(_Planner):
             return
         start = start_of(p.out)
         video = self.origin.get((cell.row, cell.col))
-        p.clashes.append(Clash(p.label, "", what, theirs[:60], ours, (cell,),
-                               f"https://www.youtube.com/watch?v={start[0]}&t={start[1]}s" if start else "",
+        p.clashes.append(Clash(p.label, "", what, theirs[:60], ours, (cell,), _url(start) if start else "",
                                f'preenchido agora pelo vídeo "{video}"' if video else ""))

@@ -1107,9 +1107,10 @@ def test_short_window_shrinks_the_video_list_not_the_results(tmp_path, monkeypat
             # os resultados só perdem altura depois de a lista chegar no mínimo
             assert results >= 0.85 * results_req or table <= floor
         assert short                                           # 26 vídeos não cabem em 900 px
-        if root.winfo_screenheight() > app.main.winfo_reqheight() + 150:
+        if root.winfo_screenheight() > root.winfo_reqheight() + 150:
             # sobrando altura, ela vai para os resultados, e a lista volta ao tamanho dela
-            table, results = at(app.main.winfo_reqheight() + 100)
+            # (a altura pedida é a da janela: desde a 0.17.62 a fila fica dentro de uma aba)
+            table, results = at(root.winfo_reqheight() + 100)
             assert results > results_req and table == table_req
 
         def texts(widget):
@@ -1323,5 +1324,506 @@ def test_window_has_no_login_quality_or_max_rounds_options(tmp_path, monkeypatch
         root.update()
         assert seen == [(job.AUTO_LOGIN, 1080, 12, "firefox")]
         assert gui._load_config()["login_ok"] == "sem login"
+    finally:
+        root.destroy()
+
+
+def test_queue_has_the_new_scrim_checkbox_left_of_the_link(tmp_path, monkeypatch):
+    """0.17.62 (pedido do analista, 28/12): na frente de cada link, a caixinha "Scrim nova". Fica entre o "#" e o link,
+    começa desmarcada, nunca desliga (nem com o vídeo rodando nem depois de pronto) e explica o que faz ao passar o
+    mouse. A fila continua abrindo com uma linha vazia, e vídeo de lista importada não traz a marca."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui, links
+
+    monkeypatch.setattr(gui.filedialog, "askopenfilename", lambda **kw: str(tmp_path / "lista_inventada.xlsx"))
+    monkeypatch.setattr(links, "read_links", lambda path: [f"https://www.youtube.com/watch?v=INVENTADO{i:02d}&t=10s"
+                                                           for i in range(3)])
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda *a, **kw: None)
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        root.update()
+        heads = sorted(app.table.grid_slaves(row=0), key=lambda w: int(w.grid_info()["column"]))
+        assert [w.cget("text") for w in heads] == ["#", "Scrim nova", "Link do YouTube ou arquivo", "", "Início", "Fim",
+                                                   "Situação", ""]
+        assert len(app.rows) == 1 and app.rows[0].link.get() == ""
+        row = app.rows[0]
+        number, box, entry = row.widgets[:3]
+        assert (number.winfo_class(), box.winfo_class(), entry.winfo_class()) == ("TLabel", "TCheckbutton", "TEntry")
+        assert [int(w.grid_info()["column"]) for w in (number, box, entry)] == [0, 1, 2]
+        assert number.winfo_rootx() < box.winfo_rootx() < entry.winfo_rootx()      # à ESQUERDA do link
+        head = heads[1]
+        assert head.winfo_rootx() <= box.winfo_rootx() and \
+            box.winfo_rootx() + box.winfo_width() <= head.winfo_rootx() + head.winfo_width()   # embaixo do título
+        assert row.new_scrim.get() is False and "selected" not in box.state()
+        box.invoke()
+        assert row.new_scrim.get() is True
+        box.invoke()
+        assert row.new_scrim.get() is False
+        # o link continua sendo a coluna que estica, e a caixinha nunca desliga
+        wide = entry.winfo_width()
+        root.geometry("1100x760")
+        _pump(root, lambda: (root.winfo_width(), entry.winfo_width()))
+        assert entry.winfo_width() > wide
+        for state in (gui.QUEUED, gui.RUNNING, gui.DONE, gui.FAILED, gui.DUPLICATE, gui.NEW):
+            app.set_row_state(row, state)
+            assert "disabled" not in box.state(), state
+            assert str(entry.cget("state")) == ("disabled" if state == gui.RUNNING else "normal")
+            assert str(row.widgets[-1].cget("state")) == ("disabled" if state == gui.RUNNING else "normal")
+        # a dica: o texto do desenho, sem link nem endereço de planilha
+        tip = " ".join(gui.SCRIM_TIP.split())
+        assert tip.startswith("Marque se a partida ainda não está na Homepage da planilha.")
+        assert "o programa também põe os mapas na Homepage" in tip and "se não achar, usa um espaço novo." in tip
+        assert "http" not in tip and "docs.google" not in tip
+        assert max(len(line) for line in gui.SCRIM_TIP.split("\n")) < 110       # quebrada: cabe na tela
+        # vídeo de lista importada não traz a marca, nem na linha vazia que ele tinha marcado antes
+        row.new_scrim.set(True)
+        app.import_spreadsheet()
+        assert [r.link.get() for r in app.rows] == [f"https://www.youtube.com/watch?v=INVENTADO{i:02d}&t=10s"
+                                                    for i in range(3)]
+        assert [r.new_scrim.get() for r in app.rows] == [False, False, False]
+        assert all(r.widgets[1].winfo_class() == "TCheckbutton" for r in app.rows)
+    finally:
+        root.destroy()
+
+
+def _ready_video(tmp_path, name, results="WLWLWLWLWLWL", alerts=None):
+    """Um vídeo inventado, pronto, com a pasta de resultados criada."""
+    from test_rounds import _video
+
+    from r6rounds.job import JobResult
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+
+    out = tmp_path / "resultados" / name
+    out.mkdir(parents=True)
+    maps = build_rounds(_video(results))
+    maps[0].name = "Bank"
+    return JobResult(VideoSource(path=tmp_path / f"{name}.mp4", title=f"vs Inventados - {name}", date="2026-12-28"),
+                     maps, out, alerts=alerts)
+
+
+def _texts(widget):
+    out = []
+    for w in widget.winfo_children():
+        if "text" in w.keys():
+            out.append(str(w.cget("text")))
+        out += _texts(w)
+    return out
+
+
+def test_new_scrim_mark_is_saved_with_the_video_and_follows_the_checkbox(tmp_path, monkeypatch):
+    """0.17.62: a marca "scrim nova" é gravada na pasta do vídeo quando ele fica pronto (é de lá que o envio para a
+    oficial a lê), aparece no bloco dele nos resultados, e acompanha a caixinha se ele mudar depois. Vídeo sem a marca
+    não ganha arquivo."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui, scrim_nova
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        first, second, third = app.rows[0], app.add_row("https://www.youtube.com/watch?v=INVENTADO02"), app.add_row(
+            "https://www.youtube.com/watch?v=INVENTADO03")
+        first.link.set("https://www.youtube.com/watch?v=INVENTADO01")
+        results = [_ready_video(tmp_path, f"video{i}") for i in (1, 2, 3)]
+        for row in (first, second, third):
+            app.set_row_state(row, gui.RUNNING)
+        first.new_scrim.set(True)                       # marcada com o vídeo já rodando: vale
+        assert not any(scrim_nova.ler(r.out_dir) for r in results)      # (antes de ficar pronto, nada na pasta)
+        app.queue.put(("row_done", (first.id, results[0])))
+        app.queue.put(("row_done", (second.id, results[1])))
+        app.poll()
+        root.update()
+        assert scrim_nova.ler(results[0].out_dir) is True
+        assert scrim_nova.ler(results[1].out_dir) is False
+        assert not (results[1].out_dir / scrim_nova.ARQUIVO).exists()
+        assert gui.SCRIM_NOTE in _texts(first.result_frame) and gui.SCRIM_NOTE not in _texts(second.result_frame)
+        # mudou depois de pronto: o arquivo e o bloco acompanham, nos dois sentidos
+        first.new_scrim.set(False)
+        second.widgets[1].invoke()
+        root.update()
+        assert scrim_nova.ler(results[0].out_dir) is False and scrim_nova.ler(results[1].out_dir) is True
+        assert gui.SCRIM_NOTE not in _texts(first.result_frame) and gui.SCRIM_NOTE in _texts(second.result_frame)
+        # a linha "scrim nova" tem uma linha só dela no bloco, na largura toda (não empurra os botões de copiar)
+        [note] = [w for w in second.result_frame.grid_slaves() if "text" in w.keys() and w.cget("text") == gui.SCRIM_NOTE]
+        assert int(note.grid_info()["columnspan"]) > 1
+        assert [w for w in second.result_frame.grid_slaves(row=int(note.grid_info()["row"]))] == [note]
+        # vídeo que deu erro depois de gravar os arquivos: a marca vai para a pasta do mesmo jeito
+        third.new_scrim.set(True)
+        app.queue.put(("row_error", (third.id, "erro inventado", results[2].out_dir)))
+        app.poll()
+        assert scrim_nova.ler(results[2].out_dir) is True
+        # ele respondeu "é scrim nova" na janela do envio (ela marca a pasta): a caixinha e o bloco acompanham, e
+        # desmarcar depois continua valendo
+        assert not first.new_scrim.get() and not scrim_nova.ler(results[0].out_dir)
+        scrim_nova.gravar(results[0].out_dir, True)
+        app.queue.put(("oficial_done", (lambda value, problem: None, None, None)))
+        app.poll()
+        root.update()
+        assert first.new_scrim.get() is True and gui.SCRIM_NOTE in _texts(first.result_frame)
+        assert second.new_scrim.get() is True and third.new_scrim.get() is True      # (as outras ficam como estavam)
+        first.new_scrim.set(False)
+        app.queue.put(("oficial_done", (lambda value, problem: None, None, None)))
+        app.poll()
+        assert not first.new_scrim.get() and not scrim_nova.ler(results[0].out_dir)
+        # a pasta sumiu (ele apagou): a caixinha não a cria de novo
+        (results[1].out_dir / scrim_nova.ARQUIVO).unlink()
+        for leftover in results[1].out_dir.iterdir():
+            leftover.unlink()
+        results[1].out_dir.rmdir()
+        second.new_scrim.set(False)
+        second.new_scrim.set(True)
+        assert not results[1].out_dir.exists()
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize("dark", [False, True])
+def test_thirty_videos_and_the_tabs_fit_a_768_screen(tmp_path, monkeypatch, dark):
+    """0.17.62: com as abas, a janela continua cabendo na tela de 768 px de altura. Com 30 vídeos na fila (lista
+    importada), "Analisar fila" continua à vista; a janela não pede mais altura do que pedia sem as abas; e a aba dos
+    alertas cabe inteira, até os botões de baixo."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        app.apply_theme(dark)
+        _pump(root, lambda: (root.winfo_reqheight(), app.main.winfo_height()))
+        if root.winfo_screenheight() < 900:
+            # a altura de antes das abas, na tela baixa: 730 no claro e 733 no escuro (o tema do Windows difere em
+            # poucos px, e a conta é feita com a janela desenhada)
+            assert root.winfo_reqheight() <= 740, root.winfo_reqheight()
+        while len(app.rows) < 30:
+            app.add_row(f"https://www.youtube.com/live/INVENTADO{len(app.rows):03d}")
+        for height in (768, 700):
+            root.geometry(f"1024x{height}")
+            _pump(root, lambda: (root.winfo_height(), app.main.winfo_height(), app.table_canvas.winfo_height()))
+            assert root.winfo_height() == height
+            window_end = root.winfo_rooty() + height
+            button = app.run_button
+            assert button.winfo_ismapped() and button.winfo_rooty() + button.winfo_height() <= window_end
+            assert app.table_scroll.winfo_ismapped()                   # a fila rola dentro do quadro dela
+            assert app.results_canvas.winfo_rooty() + app.results_canvas.winfo_height() <= window_end
+            assert app.tabs.winfo_rooty() + app.tabs.winfo_height() <= window_end
+            app.tabs.select(app.alerts.page)
+            _pump(root, lambda: app.alerts.tree.winfo_height())
+            last = app.alerts.seen_button
+            assert last.winfo_ismapped() and last.winfo_rooty() + last.winfo_height() <= window_end
+            assert app.alerts.tree.winfo_height() > 100                # a tabela fica com a altura que sobra
+            app.tabs.select(app.main)
+            _pump(root, lambda: app.main.winfo_height())
+            assert button.winfo_ismapped()
+        # o conteúdo da 1ª aba fica onde ficava: a 16 px das bordas da janela
+        assert app.main.winfo_rootx() + int(str(app.main.cget("padding")[0])) - root.winfo_rootx() == 16
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize("dark", [False, True])
+@pytest.mark.parametrize("size, scale", [(11, 1.0), (11, 1.25), (9, 1.75)])
+def test_letters_that_grow_with_the_window_open_do_not_loop(tmp_path, monkeypatch, dark, size, scale):
+    """0.17.62: a altura dos resultados desconta a moldura das abas. Quando essa conta saía do tamanho da janela, a
+    letra crescendo com a janela aberta (o Windows com a letra maior) deixava a janela se redesenhando sem parar. A
+    conta não pode depender do tamanho da janela: a janela assenta, e na altura que ela mesma pede."""
+    tk = pytest.importorskip("tkinter")
+    from tkinter import font as tkfont
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    before = root.tk.call("tk", "scaling")        # (a escala é da tela, não da janela: fica para os testes seguintes)
+    try:
+        root.tk.call("tk", "scaling", 96 / 72)
+        app = gui.build(root)
+        app.apply_theme(dark)
+        root.update()
+        looped = []
+
+        def give_up():                    # (se o laço voltar, o teste falha em vez de ficar preso)
+            looped.append(True)
+            for widget in (app.main, app.tabs, app.alerts.page):
+                widget.unbind("<Configure>")
+
+        watchdog = root.after(4000, give_up)
+        root.tk.call("tk", "scaling", scale * 96 / 72)
+        for name in ("TkDefaultFont", "TkTextFont"):
+            tkfont.nametofont(name, root=root).configure(size=size)
+        for _ in range(8):
+            root.update()
+        root.after_cancel(watchdog)
+        assert not looped
+        assert root.winfo_height() == root.winfo_reqheight()
+    finally:
+        root.tk.call("tk", "scaling", before)
+        root.destroy()
+
+
+def test_selftest_window_check_passes_with_the_tabs(tmp_path, monkeypatch):
+    """O autoteste do instalador abre a janela com as duas abas, nos dois modos, e mostra na aba Alertas a pasta de um
+    vídeo com alertas gravados (as linhas, a marca de cada nível, o contador e o "Já vi"). Se a aba parar de mostrar,
+    o autoteste falha: é ele que roda no .exe antes de publicar."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui_alertas, selftest
+
+    try:
+        tk.Tk().destroy()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    text = selftest.window()
+    assert "janela abriu" in text and "abas e alertas ok" in text and "modo escuro ok" in text
+    for broken, value, why in (("folder_videos", lambda folder: [], "não achou o vídeo da pasta"),
+                               ("write_seen", lambda folder, seen: False, "não ficou gravado")):
+        with monkeypatch.context() as patch:
+            patch.setattr(gui_alertas, broken, value)
+            with pytest.raises(AssertionError, match=why):
+                selftest.window()
+        if tk._default_root is not None:                     # (a janela do autoteste que falhou ficou aberta)
+            tk._default_root.destroy()
+
+
+def test_tab_key_reaches_the_new_scrim_checkbox(tmp_path, monkeypatch):
+    """0.17.62: a caixinha "Scrim nova" está no caminho do Tab, antes do link da linha dela, e o espaço marca (sem o
+    mouse não dava para marcar). O resto do caminho continua como era: link, Arquivo..., Início, Fim, ✕. E a lista
+    rola até a linha em que o Tab chegou: na tela de 768 só cabe uma linha à vista, e a caixinha da 2ª seria marcada
+    sem ele ver."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        first, second = app.rows[0], app.add_row("https://www.youtube.com/watch?v=INVENTADO02")
+        # (a janela na altura que sobra numa tela de 768: sem gerenciador de janelas ela passaria da tela)
+        root.geometry("900x728")
+        _pump(root, lambda: (root.winfo_height(), app.table_canvas.winfo_height()))
+        app.table_canvas.yview_moveto(0)
+        root.update()
+        assert app.table_canvas.winfo_height() < second.widgets[2].winfo_y() + second.widgets[2].winfo_height()
+
+        def press(key):
+            root.focus_get().event_generate(key)
+            root.update()
+
+        first.widgets[2].focus_force()                       # o link da 1ª linha
+        root.update()
+        walked = []
+        for _ in range(7):
+            press("<Tab>")
+            walked.append(root.focus_get())
+        box = second.widgets[1]
+        assert walked == [first.widgets[3], first.widgets[4], first.widgets[5], first.widgets[7], box,
+                          second.widgets[2], second.widgets[3]]
+
+        def in_sight(row):
+            canvas = app.table_canvas
+            tops = [w.winfo_rooty() - canvas.winfo_rooty() for w in row.widgets]
+            return min(tops) >= 0 and max(t + w.winfo_height() for t, w in zip(tops, row.widgets)) <= canvas.winfo_height()
+
+        assert in_sight(second) and not in_sight(first)       # (o Tab passou para a 2ª linha: é ela que está à vista)
+        first.widgets[7].focus_force()
+        root.update()
+        app.table_canvas.yview_moveto(0)
+        root.update()
+        press("<Tab>")
+        assert root.focus_get() is box and in_sight(second)
+        assert second.new_scrim.get() is False
+        press("<space>")
+        assert second.new_scrim.get() is True and first.new_scrim.get() is False
+        press("<space>")
+        assert second.new_scrim.get() is False
+        press("<Shift-Tab>")                                  # de volta: o ✕ da linha de cima, com os títulos à vista
+        assert root.focus_get() is first.widgets[7] and in_sight(first)
+        assert app.table_canvas.canvasy(0) == 0
+        # o clique do mouse não rola nada: só o Tab
+        app.table_canvas.yview_moveto(1.0)
+        root.update()
+        where = app.table_canvas.canvasy(0)
+        first.widgets[2].focus_force()
+        root.update()
+        assert app.table_canvas.canvasy(0) == where
+    finally:
+        root.destroy()
+
+
+def test_new_scrim_checkbox_is_of_the_link_in_front_of_it(tmp_path, monkeypatch):
+    """0.17.62: a caixinha fala do link que está na frente dela. Com outro link colado por cima de um vídeo pronto,
+    marcar ou desmarcar não mexe na pasta do vídeo antigo (o envio para a oficial leria a marca errada e criaria
+    espaço novo sem perguntar), e o bloco do antigo continua dizendo o que a pasta dele diz. Quando o vídeo novo fica
+    pronto, a marca vai para a pasta dele."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from r6rounds import gui, scrim_nova
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        first, second = app.rows[0], app.add_row("https://www.youtube.com/watch?v=INVENTADO02&t=10s")
+        first.link.set("https://www.youtube.com/watch?v=INVENTADO01")
+        old_1, old_2, new_1 = (_ready_video(tmp_path, name) for name in ("video1", "video2", "video9"))
+        second.new_scrim.set(True)
+        app.queue.put(("row_done", (first.id, old_1)))
+        app.queue.put(("row_done", (second.id, old_2)))
+        app.poll()
+        root.update()
+        assert not scrim_nova.ler(old_1.out_dir) and scrim_nova.ler(old_2.out_dir)
+        # outro vídeo por cima do 1º (pronto, sem marca): marcar é do vídeo novo
+        first.link.set("https://www.youtube.com/watch?v=INVENTADO09")
+        first.new_scrim.set(True)
+        root.update()
+        assert not scrim_nova.ler(old_1.out_dir)
+        assert gui.SCRIM_NOTE not in _texts(first.result_frame)       # (o bloco ainda é o do vídeo antigo)
+        # outro vídeo por cima do 2º (pronto, marcado): desmarcar não tira a marca do antigo
+        second.link.set("https://www.youtube.com/watch?v=INVENTADO08")
+        second.new_scrim.set(False)
+        root.update()
+        assert scrim_nova.ler(old_2.out_dir) and gui.SCRIM_NOTE in _texts(second.result_frame)
+        # a resposta "é scrim nova" na janela do envio marca a pasta do vídeo antigo: a caixinha, que já é de outro
+        # link, não é marcada por isso
+        app.queue.put(("oficial_done", (lambda value, problem: None, None, None)))
+        app.poll()
+        assert second.new_scrim.get() is False
+        # o link de volta (o mesmo vídeo, com outro ponto de começo): a caixinha volta a valer para a pasta dele
+        second.link.set("https://www.youtube.com/watch?v=INVENTADO02&t=95s")
+        root.update()
+        assert not scrim_nova.ler(old_2.out_dir) and gui.SCRIM_NOTE not in _texts(second.result_frame)
+        second.new_scrim.set(True)
+        assert scrim_nova.ler(old_2.out_dir) and gui.SCRIM_NOTE in _texts(second.result_frame)
+        # o vídeo novo da 1ª linha fica pronto: a marca vai para a pasta DELE, e a do antigo continua sem
+        app.queue.put(("row_done", (first.id, new_1)))
+        app.poll()
+        root.update()
+        assert scrim_nova.ler(new_1.out_dir) and not scrim_nova.ler(old_1.out_dir)
+        assert gui.SCRIM_NOTE in _texts(first.result_frame)
+        first.new_scrim.set(False)
+        assert not scrim_nova.ler(new_1.out_dir)
+    finally:
+        root.destroy()
+
+
+def test_marked_video_goes_through_the_real_queue_to_the_folder_and_the_alerts_tab(tmp_path, monkeypatch):
+    """0.17.62, de ponta a ponta pela fila de verdade (só o download e a leitura do vídeo são de mentira): a caixinha
+    marcada antes de "Analisar fila" vira o ``scrim_nova.txt`` na pasta do vídeo quando ele fica pronto, e desmarcar
+    depois apaga; os alertas que a conferência de verdade deixou (``conferencia.conferir``, gravados pelo
+    ``write_outputs``) aparecem na aba, iguais aos do ``alertas.json`` da pasta; e abrir a pasta de resultados pelo
+    "Abrir uma pasta..." não repete os vídeos da fila."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    from test_rounds import _video
+
+    from r6rounds import banner, conferencia, gui, scrim_nova
+    from r6rounds.job import Fetched, JobResult
+    from r6rounds.report import write_outputs
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+
+    class FakeReader:
+        pass
+
+    def fetch_video(item, settings, *, log=print):
+        number = item[-2:]
+        return Fetched(item, VideoSource(path=tmp_path / f"{number}.mp4", title=f"vs Inventados {number}",
+                                         video_id=f"INVENTADO{number}", date="2026-12-28"), 1.0)
+
+    def analyze_video(fetched, reader, settings, *, log=print, on_progress=None):
+        maps = build_rounds(_video("WLWLWLWLWLWL"))
+        maps[0].name = "Bank"
+        maps[0].rounds[3].result = "?"                       # um W/L não lido: vai como "?" (alerta do grupo 1)
+        out = Path(settings.output_dir) / f"vs_Inventados_{fetched.source.video_id}"
+        alerts = conferencia.conferir(maps, fetched.source)
+        write_outputs(fetched.source, maps, out, alerts=alerts)
+        return JobResult(fetched.source, maps, out, alerts=alerts)
+
+    monkeypatch.setattr(banner, "BannerReader", FakeReader)
+    monkeypatch.setattr(job, "analysis_workers", lambda cpus=None: 1)
+    monkeypatch.setattr(job, "fetch_video", fetch_video)
+    monkeypatch.setattr(job, "analyze_video", analyze_video)
+    monkeypatch.setattr(job, "finish_video", lambda result, settings, answers_file=None, *, log=print: None)
+    errors = []
+    # (um aviso de erro na tela pararia o teste esperando o clique: vira falha)
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda title, text, **kw: errors.append(text))
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    try:
+        app = gui.build(root)
+        root.report_callback_exception = lambda *exc: errors.append(exc)
+        first, second = app.rows[0], app.add_row("https://www.youtube.com/watch?v=INVENTADO02")
+        first.link.set("https://www.youtube.com/watch?v=INVENTADO01")
+        first.widgets[1].invoke()                            # "Scrim nova" na frente do 1º link
+        app.set_name.set("conjunto_inventado")
+        app.start_queue()
+        deadline = time.monotonic() + 60
+        while (app.busy() or not app.queue.empty()) and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.01)
+        root.update()
+        assert not errors, errors
+        assert [r.state for r in app.rows] == [gui.DONE, gui.DONE]
+        out_1, out_2 = first.result.out_dir, second.result.out_dir
+        assert out_1 != out_2 and first.out_dir == out_1
+        assert scrim_nova.ler(out_1) is True and (out_1 / scrim_nova.ARQUIVO).is_file()
+        assert scrim_nova.ler(out_2) is False
+        assert gui.SCRIM_NOTE in _texts(first.result_frame) and gui.SCRIM_NOTE not in _texts(second.result_frame)
+        # os alertas: os da conferência, os mesmos da pasta, com o link do vídeo no ponto
+        panel = app.alerts
+        for row, out in ((first, out_1), (second, out_2)):
+            found = row.result.alerts
+            assert found and conferencia.ler(out) == found
+            shown = [n.alert for n in panel.nodes.values() if n.video.row_id == row.id and n.alert is not None
+                     and n.child is None]
+            counted = [a for a in found if a.nivel in (conferencia.DUVIDA, conferencia.CONFERIR)]
+            assert sorted(shown, key=found.index) == counted            # (os "só para saber" ficam escondidos)
+            assert panel.pending(row.id) == len(counted)
+            assert f"{len(counted)} alerta(s): veja a aba Alertas" in _texts(row.result_frame)
+            # o W/L não lido do round 4 está lá como dúvida, com o link do vídeo dele no ponto
+            doubts = [a for a in found if a.nivel == conferencia.DUVIDA and a.round == 4]
+            assert doubts and all(a.link.startswith(f"https://www.youtube.com/watch?v={row.result.source.video_id}&t=")
+                                  for a in doubts)
+        total = panel.pending()
+        assert app.tabs.tab(panel.page, "text") == f"Alertas ({total})" and total == panel.pending(first.id) * 2
+        # a pasta de resultados aberta pelo "Abrir uma pasta...": os dois vídeos da fila não aparecem duas vezes
+        assert panel.open_folder(app.results_folder()) == 2
+        assert [panel.tree.item(i, "text") for i in panel.tree.get_children()] == [
+            "Vídeo 1: vs Inventados 01", "Vídeo 2: vs Inventados 02"]
+        assert panel.pending() == total
+        # desmarcar depois de pronto apaga a marca da pasta; marcar a outra grava
+        first.widgets[1].invoke()
+        second.widgets[1].invoke()
+        assert not (out_1 / scrim_nova.ARQUIVO).exists() and scrim_nova.ler(out_2) is True
+        assert not errors
     finally:
         root.destroy()

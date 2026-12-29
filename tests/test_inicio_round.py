@@ -415,9 +415,9 @@ def test_the_round_after_one_without_the_banner_starts_after_its_action():
 # --------------------------------------------------------------------------
 
 def test_the_link_comes_after_the_bomb_in_the_sheet(tmp_path):
-    # (depois dele, só os personagens da 0.17.53)
-    assert SHEET_HEADER[-8:-5] == ("Conferir kills", "Bomb", "Link do round")
-    assert SheetRow._fields[-2] == "link" and SheetRow._field_defaults["link"] == ""
+    # (depois dele, só os personagens da 0.17.53 e o "Em dúvida" da 0.17.62)
+    assert SHEET_HEADER[-9:-6] == ("Conferir kills", "Bomb", "Link do round")
+    assert SheetRow._fields[-3] == "link" and SheetRow._field_defaults["link"] == ""
     maps = [_match([300.0, 520.0], screens=[(2, 313.0)]), _match([1400.0], number=2, name="Bank")]
     expected = [f"https://www.youtube.com/watch?v={VIDEO}&t={t}s" for t in (0, 312, 1040)]
     assert [r.link for r in sheet_rows(maps, _source())] == expected
