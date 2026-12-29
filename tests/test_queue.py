@@ -1515,7 +1515,9 @@ def test_thirty_videos_and_the_tabs_fit_a_768_screen(tmp_path, monkeypatch, dark
         for height in (768, 700):
             root.geometry(f"1024x{height}")
             _pump(root, lambda: (root.winfo_height(), app.main.winfo_height(), app.table_canvas.winfo_height()))
-            assert root.winfo_height() == height
+            # (o Windows não deixa a janela passar da tela: numa de 768, a parte de dentro fica com 749)
+            assert height - 40 <= root.winfo_height() <= height
+            height = root.winfo_height()
             window_end = root.winfo_rooty() + height
             button = app.run_button
             assert button.winfo_ismapped() and button.winfo_rooty() + button.winfo_height() <= window_end
@@ -1573,7 +1575,12 @@ def test_letters_that_grow_with_the_window_open_do_not_loop(tmp_path, monkeypatc
             root.update()
         root.after_cancel(watchdog)
         assert not looped
-        assert root.winfo_height() == root.winfo_reqheight()
+        # (a janela assenta na altura que pede; se ela não cabe na tela, o Windows a deixa na altura da tela)
+        _pump(root, lambda: (root.winfo_height(), root.winfo_reqheight()))
+        asked, tall = root.winfo_reqheight(), root.winfo_height()
+        assert tall == asked or asked > tall >= root.winfo_screenheight() - 40
+        _pump(root, lambda: (root.winfo_height(), root.winfo_reqheight()))
+        assert (root.winfo_reqheight(), root.winfo_height()) == (asked, tall)
     finally:
         root.tk.call("tk", "scaling", before)
         root.destroy()
@@ -1607,7 +1614,7 @@ def test_selftest_window_check_passes_with_the_tabs(tmp_path, monkeypatch):
 def test_tab_key_reaches_the_new_scrim_checkbox(tmp_path, monkeypatch):
     """0.17.62: a caixinha "Scrim nova" está no caminho do Tab, antes do link da linha dela, e o espaço marca (sem o
     mouse não dava para marcar). O resto do caminho continua como era: link, Arquivo..., Início, Fim, ✕. E a lista
-    rola até a linha em que o Tab chegou: na tela de 768 só cabe uma linha à vista, e a caixinha da 2ª seria marcada
+    rola até a linha em que o Tab chegou: numa janela baixa só cabe uma linha à vista, e a caixinha da 2ª seria marcada
     sem ele ver."""
     tk = pytest.importorskip("tkinter")
     monkeypatch.setenv("APPDATA", str(tmp_path))
@@ -1621,12 +1628,21 @@ def test_tab_key_reaches_the_new_scrim_checkbox(tmp_path, monkeypatch):
     try:
         app = gui.build(root)
         first, second = app.rows[0], app.add_row("https://www.youtube.com/watch?v=INVENTADO02")
-        # (a janela na altura que sobra numa tela de 768: sem gerenciador de janelas ela passaria da tela)
-        root.geometry("900x728")
-        _pump(root, lambda: (root.winfo_height(), app.table_canvas.winfo_height()))
+
+        def ends(row):
+            """Onde a linha começa e acaba, na lista."""
+            return (min(w.winfo_y() for w in row.widgets), max(w.winfo_y() + w.winfo_height() for w in row.widgets))
+
+        # a janela baixa até caber uma linha só (a altura de cada linha muda de um computador para outro)
+        root.minsize(900, 400)
+        for height in range(728, 480, -8):
+            root.geometry(f"900x{height}")
+            _pump(root, lambda: (root.winfo_height(), app.table_canvas.winfo_height()), hold=0.1)
+            if app.table_canvas.winfo_height() < ends(second)[1] - ends(first)[0]:
+                break
         app.table_canvas.yview_moveto(0)
         root.update()
-        assert app.table_canvas.winfo_height() < second.widgets[2].winfo_y() + second.widgets[2].winfo_height()
+        assert app.table_canvas.winfo_height() < ends(second)[1] - ends(first)[0]
 
         def press(key):
             root.focus_get().event_generate(key)

@@ -817,6 +817,41 @@ def test_the_doubtful_map_is_in_sight_with_any_font(app, monkeypatch, tmp_path, 
         assert window.detail.winfo_ismapped() and bottom(window.detail) <= window.mark_all.winfo_rooty()
 
 
+@pytest.mark.parametrize("letter, size", [(1, 9), (1.5, 11), (1.75, 9)])
+def test_a_window_opened_low_on_the_screen_goes_up_until_everything_fits(app, monkeypatch, tmp_path, letter, size):
+    """O Windows abre cada janela um pouco mais para baixo que a anterior, e a do envio abre embaixo da principal: numa
+    tela de 768 com a letra grande, a caixinha do mapa em dúvida saía cortada. Ela sobe até caber (ou até o alto da
+    tela). A que ele arrastou fica onde ele a pôs."""
+    from tkinter import font as tkfont
+    monkeypatch.setattr("tkinter.Misc.winfo_screenheight", lambda _: 768)
+    app.root.geometry("+0+120")
+    app.root.tk.call("tk", "scaling", letter * 96 / 72)
+    for name in ("TkDefaultFont", "TkTextFont"):
+        tkfont.nametofont(name, root=app.root).configure(size=size)
+    app.root.update()
+    script = FakeScript(shopify(), overlapping(), spare=30)
+    connect(monkeypatch, script)
+    script.data["versao"] = 2                               # (com o aviso do código do Google antigo, o texto mais alto)
+    changes = {7: {"obj": None, "unsure": frozenset({"obj"})}}
+    window = open_send(app, items(tmp_path, map_out(changes=changes, picks=FIVE), map_out("Kafe", team="TIME NOVO", video="outra")))
+
+    def settle():
+        for _ in range(8):
+            app.root.update()
+
+    settle()
+    win, check, text, low = window.win, window.waiting_widgets[0], window.text, 768 - app._px(70)
+    assert win.winfo_y() + win.winfo_height() <= low + 1 and win.winfo_y() < 120
+    assert check.winfo_ismapped() and check.winfo_rooty() >= text.winfo_rooty() and bottom(check) <= bottom(text)
+    assert bottom(window.leave_button) <= bottom(win)
+    win.geometry("+60+210")
+    settle()
+    there = win.winfo_y()
+    window.refresh()
+    settle()
+    assert there > 150 and win.winfo_y() == there
+
+
 def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypatch, tmp_path):
     script = FakeScript(shopify(), half_done())
     connect(monkeypatch, script)

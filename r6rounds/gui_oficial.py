@@ -450,6 +450,7 @@ class _Window:
         x = min(max(root.winfo_rootx() + 40, 0), max(root.winfo_screenwidth() - width - 20, 0))
         y = min(max(root.winfo_rooty() + 30, 0), max(root.winfo_screenheight() - height - 70, 0))
         self.win.geometry(f"{width}x{height}+{x}+{y}")
+        self.place = (x, y)                        # onde o programa a pôs (``SendWindow._fit``)
         self.win.minsize(min(self.app._px(minimum[0]), room[0]), min(self.app._px(minimum[1]), room[1]))
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.win.bind("<Escape>", lambda _e: self.close())
@@ -712,6 +713,7 @@ class SendWindow(_Window):
         ttk.Label(top, text=name, style="Map.TLabel").grid(row=0, column=0, sticky="w")
         self.scrim = ttk.Label(top, style="Muted.TLabel")  # "scrim nova", ao lado do nome do vídeo
         self.scrim.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        self.scrim.grid_remove()                           # (vazio, ele ainda ocuparia a altura de uma linha)
         self.head = ttk.Label(box, justify="left")
         self.head.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.trouble = ttk.Label(box, justify="left", style="Err.TLabel")
@@ -1014,6 +1016,10 @@ class SendWindow(_Window):
         text = headline(s) if s else ""
         self.head.configure(text=text)
         self.scrim.configure(text=scrim_text(s))
+        if self.scrim.cget("text"):
+            self.scrim.grid()
+        else:
+            self.scrim.grid_remove()
         lines = [f"{'Parou no meio' if started else 'Não enviei'}: {error}."] if error else []
         if code in SETUP_CODES:
             lines.append("Se precisar mexer na ligação, o botão é o \"Ligação com a planilha...\", embaixo.")
@@ -1104,7 +1110,9 @@ class SendWindow(_Window):
             self.app.root.after_idle(self._hold_check)
 
     def _fit(self) -> None:
-        """A altura da janela conforme o que há para mostrar, enquanto ele não a mudar com o mouse."""
+        """A altura da janela conforme o que há para mostrar, enquanto ele não a mudar com o mouse. Se do lugar em que ela
+        abriu até o fim da tela não couber tudo, ela sobe (o Windows abre cada janela um pouco mais para baixo que a
+        anterior, e numa tela baixa a caixinha do mapa em dúvida saía cortada). A que ele arrastou fica onde está."""
         if self.height and abs(self.win.winfo_height() - self.height) > 4:
             return
         self.win.update_idletasks()
@@ -1113,9 +1121,13 @@ class SendWindow(_Window):
         self.text.configure(height=min(max(lines + 1, 5), 9 if self.items else 22))
         self.tree.configure(height=min(max(len(self.items) + len(self.groups), 6), 13))
         self.win.update_idletasks()
-        room = self.win.winfo_screenheight() - self.win.winfo_y() - self.app._px(70)
-        self.height = min(self.win.winfo_reqheight(), room)
-        self.win.geometry(f"{self.win.winfo_width()}x{self.height}")
+        need, low, (x, y) = self.win.winfo_reqheight(), self.win.winfo_screenheight() - self.app._px(70), self.place
+        now, spot = self.win.winfo_y(), ""
+        if abs(self.win.winfo_x() - x) <= 40 and abs(now - y) <= 40 and now + need > low:      # (40: a barra do título)
+            now = max(low - need, 0)
+            self.place, spot = (x, now), f"+{x}+{now}"
+        self.height = min(need, low - now)
+        self.win.geometry(f"{self.win.winfo_width()}x{self.height}{spot}")
 
     # ---------------------------------------------------------------- os mapas
 

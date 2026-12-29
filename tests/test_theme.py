@@ -127,7 +127,8 @@ def test_dark_mode_keeps_the_window_proportions(tmp_path, monkeypatch):
             for _ in range(3):
                 root.update()
             sizes = theme.sizes(app.style)
-            return sizes, app._row_height(), app.main.winfo_reqwidth(), app.main.winfo_reqheight()
+            # (a janela inteira: a moldura das abas muda de um tema para o outro, e a página desconta o que ela ocupa)
+            return sizes, app._row_height(), root.winfo_reqwidth(), root.winfo_reqheight()
 
         light = measure()
         app.toggle_theme()
