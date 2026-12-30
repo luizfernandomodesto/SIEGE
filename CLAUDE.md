@@ -139,5 +139,13 @@
     disco, com cache, nunca só na memória do agente;
   - workflows em etapas curtas, para a retomada aproveitar tudo o que já terminou; o resultado
     de cada etapa também fica gravado em arquivo;
+  - **SEMPRE SALVAR FORA DA MÁQUINA** (regra do analista, 18/12 e de novo em 30/12, depois que a máquina foi trocada e o
+    código da 0.17.67 se perdeu: "Coloque como regra isso de sempre salvar, eu já te avisei"): a máquina da sessão pode
+    sumir a qualquer momento, com tudo o que está nela. "Salvo" quer dizer **enviado ao repositório privado da memória**;
+    scratchpad, `/dev/shm`, clone local e commit sem envio não contam. Vale para código ainda não publicado, diffs de cada
+    frente, ferramentas, progresso e resultado de medida. Quando: ao fim de cada etapa e, no meio dela, no máximo a cada 15
+    minutos, com um salvamento automático ligado ANTES de o trabalho longo começar (`candidatas/README.md` da memória).
+    Antes de dizer "está salvo" ou "está pronto", conferir no GitHub que chegou. O que for grande demais para o repositório
+    (zips das lives, leituras) é dito ao analista na hora, para ele guardar a cópia dele;
   - o estado da sessão (o que está rodando, run id, script, como retomar) fica num `ESTADO.md`
     no scratchpad, atualizado a cada etapa.
