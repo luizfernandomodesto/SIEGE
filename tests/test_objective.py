@@ -1179,3 +1179,41 @@ def test_decide_keeps_a_player_read_dying_twice_alive_on_the_checked_screens():
     assert _lair_r7_read_dying_twice(owners, cards=[], presence=presence) == (("Kason", "plant"), "")
     cards = [[t - 150.0 + k, 5, "Kason", 0.8, "Kason.100T", 626, 1] for k in range(3)]
     assert _lair_r7_read_dying_twice(owners, cards=cards, presence=presence) == (("Kason", "plant"), "")
+
+
+def test_planter_by_the_character_of_the_icon_with_the_badge():
+    """A ordem dos ícones muda de tela para tela, o personagem não: o quadradinho que some no plant está no ícone do mesmo personagem em
+    duas telas, e só um dos nossos o usou no round."""
+    def bar(*codes, note=90, second=60):
+        return [[(code, note), ("NOK", second)] for code in codes]
+
+    slots = {0: 1, 2: 3, 5: 0}
+    tiles = {0: bar("ACE", "THE", "IQ", "ASH", "DOK"), 2: bar("DOK", "ACE", "IQ", "THE", "ASH")}
+    picks = {"Atom": "ACE", "GMZ": "THE", "Kason": "?"}
+    assert OBJ.planter_by_icon(slots, set(), tiles, picks) == (
+        "GMZ", "pelo quadradinho no ícone do personagem dele (THE) na barra de cima (2 telas)")
+    assert OBJ.planter_by_icon(slots, {"GMZ"}, tiles, picks) is None                        # já tinha morrido
+    assert OBJ.planter_by_icon({0: 1}, set(), tiles, picks) is None                         # uma tela só
+    assert OBJ.planter_by_icon({0: 1, 2: 1}, set(), tiles, picks) is None                   # cada tela diz um
+    assert OBJ.planter_by_icon(slots, set(), tiles, {"Atom": "ACE", "GMZ": "?"}) is None    # ninguém com esse personagem
+    assert OBJ.planter_by_icon(slots, set(), tiles, {**picks, "Kason": "THE"}) is None      # dois com ele
+    for weak in ({"note": 59}, {"second": 88}):
+        assert OBJ.planter_by_icon(slots, set(), {**tiles, 2: bar("DOK", "ACE", "IQ", "THE", "ASH", **weak)}, picks) is None
+
+
+def test_the_plant_without_a_name_takes_the_one_of_the_icon():
+    from r6rounds import personagens as P
+
+    tiles = {k: [[("ACE", 90), ("NOK", 60)]] * 5 for k in (0, 1)}
+
+    def after(**more):
+        ev = _round(1, 300.0)
+        ev.picks = {"Atom": "ACE", "GMZ": "IQ"}
+        ev.kills = KF.RoundKills(**{"objective": (None, "plant"), "badges": ({0: 2, 1: 4}, set()), **more})
+        P._name_planter(ev, tiles)
+        return ev.kills.objective
+
+    assert after() == ("Atom", "plant")
+    assert after(objective=("GMZ", "plant")) == ("GMZ", "plant")           # quem já tem nome não muda
+    assert after(badges=None) == after(redone=900.0) == after(badges=({0: 2, 1: 4}, {"Atom"})) == (None, "plant")
+    assert after(objective=()) == ()

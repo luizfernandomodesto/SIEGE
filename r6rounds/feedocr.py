@@ -335,6 +335,53 @@ def found_the_bombs(text: str) -> bool:
     return _near(canon(text), phrase) <= int(len(phrase) * NOT_KILL_FUZZY_SHARE)
 
 
+SIDE_ROUNDS = 3               # rounds do mapa em que a mensagem diz quem atacava, para ela dar o lado (``sides_by_message``)
+FINDER_LETTERS = 3            # ... e as letras escritas antes de "has found the bombs" para o autor ser um adversário
+
+
+def sides_by_message(maps, kills: dict) -> list:
+    """(0.17.65) O nosso lado nos rounds do mapa em que o placar não o deu (nenhum rótulo lido, ou um placar só, que não decide,
+    ``cause.for_decision``), por quem achou a bomb: "X has found the bombs" sai no feed quando o drone de quem ATACA a vê, e na live de uma
+    tela só o texto diz se o X é nosso (``_system_nicks``). Cada round com a mensagem vota no lado em que começamos (a troca é depois do
+    round 6, como no placar), e só vale com SIDE_ROUNDS rounds ou mais, todos de acordo, e com o nick de um dos nossos lido em pelo
+    menos um (um nick nosso ilegível passaria por um deles). O autor que não é um dos nossos precisa ter o nome escrito. Devolve os
+    mapas que mudaram; ``kills`` é o "kills" do leituras.json.gz.
+
+    Na 1ª live em que o único placar que deu o lado o leu trocado, os 12 rounds do mapa tinham a mensagem: deles do 1 ao 6 e nossa do 7
+    ao 12. Com o lado trocado, o plant nosso saía como dos adversários. Nos 27 mapas das lives de tela única de treino com o lado firme no
+    placar, a mensagem dá o mesmo lado nos 27."""
+    from .bombsite import _spans
+    from .cause import ATK, DEF, other_side
+
+    lines, changed = kills.get("linhas") or [], []
+    seen: dict[int, tuple[bool, bool]] = {}         # (os recortes da mesma linha: num deles o nick pode ter saído pela metade)
+    for row in kills.get("ocr") or []:
+        if row[0] < len(lines) and found_the_bombs(row[2]):
+            ours, named = seen.get(row[0], (False, False))
+            seen[row[0]] = ours or bool(_system_nicks(row[2])), named or len(_finder(row[2])) >= FINDER_LETTERS
+    found = sorted((lines[j]["t"], ours) for j, (ours, named) in seen.items() if ours or named)
+    if not found:
+        return changed
+    spans = {id(ev): (lo, hi) for ev, _, lo, hi in _spans(maps)}
+    for match in maps:
+        half = 6
+        votes, named = [], False
+        for n, ev in enumerate(match.rounds[:2 * half]):
+            lo, hi = spans.get(id(ev), (0.0, 0.0))
+            who = {ours for t, ours in found if lo <= t < hi}
+            if len(who) == 1:
+                side = ATK if who == {True} else DEF
+                votes.append(side if n < half else other_side(side))
+                named |= who == {True}
+        firm = any(ev.side and not ev.side_weak for ev in match.rounds)
+        if firm or not named or len(votes) < SIDE_ROUNDS or len(set(votes)) > 1:
+            continue
+        for n, ev in enumerate(match.rounds[:2 * half]):
+            ev.side, ev.side_weak = votes[0] if n < half else other_side(votes[0]), False
+        changed.append(match)
+    return changed
+
+
 def _strip_tag(text: str) -> str:
     """O texto sem a tag do começo (".100T", "100T")."""
     m = TAG_DOT.match(text) or TAG_BARE.match(text)
@@ -913,6 +960,14 @@ def _their_text(t: str, nicks: list[str]) -> bool:
     key = _key(t)
     hits = _roster_hits(key, nicks)
     return len(hits) >= 2 and hits[-1][2] != hits[-2][2] and len(key) - hits[-1][1] <= THEIR_TAIL
+
+
+def _finder(text: str) -> str:
+    """O que está escrito antes de "has found the bombs": o nick de quem achou; "" se o texto começa na frase."""
+    t = canon(text)
+    size = len(canon("found the bombs"))
+    at = min(range(max(1, len(t) - size + 1)), key=lambda i: _near(t[i:i + size], canon("found the bombs")))
+    return re.sub(r"(has|have)$", "", re.sub(r"[^a-z0-9]", "", t[:at]))
 
 
 def their_teamkills(lines: list[Line], texts: list[list]) -> list[tuple[float, int]]:

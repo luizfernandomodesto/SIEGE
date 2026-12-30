@@ -90,6 +90,26 @@ def test_the_five_names_come_from_the_feed_alone(read):
     assert read.told == sorted(read.told) and 0 < read.told[0] and read.told[-1] <= 1
 
 
+def test_a_play_that_does_not_teach_is_only_named(monkeypatch):
+    """(0.17.65) O lance que só as regras novas do feed acham recebe o nome no fim, mas a busca dos nomes não o vê."""
+    maps, kills, crops, truth = live()
+    asked = moments(maps)
+    late = [next(i for i, m in enumerate(asked) if truth[i] and m.kind == kind and len(m.opponent.lines) >= 2)
+            for kind in (M.KILL, M.DEATH)]
+    KF._unteach([line for i in late for line in asked[i].opponent.lines])
+    was, seen = nomegrade._Finder.__init__, []
+
+    def keep(self, reader, feed, events, *args):
+        seen.append(len(events))
+        was(self, reader, feed, events, *args)
+
+    monkeypatch.setattr(nomegrade._Finder, "__init__", keep)
+    got = nomefeed.read(maps, kills, crops)
+    assert seen == [58] and len(got["lances"]) == 60 and set(got["nomes"]) == THEIRS
+    assert [got["lances"][i][5] for i in late] == [truth[i] for i in late]
+    assert all(a in ("?", b) for (*_, a), b in zip(got["lances"], truth) if b is not None)
+
+
 def test_the_names_go_to_the_moments_and_the_redo_gives_the_same(read):
     maps, kills, _, truth = live()
     OP.fill(maps, kills)
@@ -120,12 +140,69 @@ def test_the_lobby_gives_the_spelling_only_when_the_feed_agrees(read, monkeypatc
         return {"mapas": {"1": nicks}, "ok": complete}
 
     monkeypatch.setattr(nomefeed, "lobby_names", lambda data: list(data["mapas"]["1"]) if data and data["ok"] else [])
+    monkeypatch.setattr(nomefeed, "lobby_five", nomefeed.lobby_names)
     five = sorted(THEIRS)
     got = again(read, monkeypatch, lobby(*five))
     assert got["lobby"] == sorted(THEIRS) and set(got["nomes"]) == THEIRS
     # nick de outro jogador no lobby não entra no lugar do lido
     got = again(read, monkeypatch, lobby("Kyno.DZ", "Fultz.DZ", "Nuers.DZ", "J90.DZ", "Hyper.DZ"))
     assert "Hyper.DZ" not in got["nomes"] and set(got["nomes"]) == THEIRS
+
+
+def test_the_player_the_feed_did_not_find_comes_from_the_lobby(read, monkeypatch):
+    """O kill feed só deixou descobrir 4 dos 5, e uma mancha no lugar do outro: com os 5 do lobby, os lances dele ganham o nome."""
+    gone = sorted(THEIRS)[2]
+
+    def without(feed, _):
+        """O jogador como uma mancha mal lida, em que ninguém votou."""
+        junk = "Zz--qW"
+        feed.names = [junk if n == gone else n for n in feed.names]
+        feed.found = {junk if n == gone else n: x for n, x in feed.found.items()}
+        feed.ok = {n: n != junk for n in feed.names}
+        feed.reads = [nomegrade.Read() if x.name == gone else x for x in feed.reads]
+
+    was = Counter(n for *_, n in read.got["lances"])
+    alone = again(read, monkeypatch, None, change=without)
+    assert gone not in {n for *_, n in alone["lances"]}
+    monkeypatch.setattr(nomefeed, "lobby_names", lambda data: data["nomes"])
+    monkeypatch.setattr(nomefeed, "lobby_five", nomefeed.lobby_names)
+    got = again(read, monkeypatch, {"nomes": sorted(THEIRS)}, change=without)
+    now = Counter(n for *_, n in got["lances"])
+    assert sorted(got["nomes"]) == sorted(THEIRS) and got["mal_lidos"] == [] and now[gone] >= was[gone] - 2
+    assert [(a, b) for (*_, a), b in zip(got["lances"], read.truth) if a != "?" and b is not None and a != b] == []
+
+
+def test_two_players_in_one_misread_name_are_read_again(read, monkeypatch):
+    """O nome mal lido juntava os lances de dois adversários, e a lista fechada diz que ele é um dos dois: os lances do outro ganham o
+    nome certo, e não o dele."""
+    junk, other, gone = "Zz--qW", *(sorted(THEIRS)[k] for k in (0, 2))
+
+    def mixed(feed, _):
+        both = (other, gone)
+        feed.names = [junk if n == gone else n for n in feed.names if n != other]
+        feed.found = {junk if n == gone else n: x for n, x in feed.found.items() if n != other}
+        feed.ok = {n: n != junk for n in feed.names}
+        feed.reads = [nomegrade.replace(x, name=junk) if x.name in both else x for x in feed.reads]
+
+    was = nomegrade.closed
+    monkeypatch.setattr(nomegrade, "closed", lambda got, feed, five, same: (five, was(got, feed, five, same)[1] | {junk: gone}))
+    monkeypatch.setattr(nomefeed, "lobby_names", lambda data: data["nomes"])
+    monkeypatch.setattr(nomefeed, "lobby_five", nomefeed.lobby_names)
+    got = again(read, monkeypatch, {"nomes": sorted(THEIRS)}, change=mixed)
+    assert sorted(got["nomes"]) == sorted(THEIRS) and other in {n for *_, n in got["lances"]}
+    assert [(a, b) for (*_, a), b in zip(got["lances"], read.truth) if a != "?" and b is not None and a != b] == []
+
+
+def test_the_five_of_the_lobby(monkeypatch):
+    """Os 5 confirmados, ou 4 com o outro lido de um jeito só; os que mudam de um mapa para outro não fecham a lista."""
+    def five(*found):
+        monkeypatch.setattr(nomefeed, "from_readings", lambda data: {n: SimpleNamespace(names=list(names), sure=[True] * sure + [
+            False] * (len(names) - sure), complete=sure == 5 == len(names)) for n, (names, sure) in enumerate(found, 1)})
+        return nomefeed.lobby_five({})
+
+    assert five(("abcde", 5), ("edcba", 5)) == list("abcde") and five() == []
+    assert five(("abcde", 4)) == list("abcde") and five(("abcde", 3)) == [] and five(("abcd", 4)) == []
+    assert five(("abcdx", 4), ("abcde", 5)) == list("abcde") and five(("abcde", 5), ("abcdf", 5)) == []
 
 
 def test_the_letter_in_doubt_comes_out_as_it_was_best_read(read, monkeypatch):
@@ -456,3 +533,11 @@ def test_the_same_player_with_and_without_the_tag():
     assert OP.better("Kyno", "Kyno.DZ") == "Kyno.DZ" and OP.better("Kyno.DZ", "Kyno") == "Kyno.DZ"
     assert OP.better("Sha?iko.G2", "Shaiiko.G2") == "Shaiiko.G2" and OP.better("Shaiiko.G2", "Sha?iko.G2") == "Shaiiko.G2"
     assert OP.whole("=Kyno.DZ") == "Kyno.DZ" and OP.shown("Sha?iko.G2") == "Sha?iko"
+
+
+@pytest.mark.parametrize("gaps, names", [((60., 55.), ["Fulano.XYZ", "Fulano.XYZ"]), ((60., 30.), ["Fulano.XYZ", "?"]),
+                                         ((30., 60.), ["?", "Fulano.XYZ"])])
+def test_the_dead_one_still_kills_with_what_he_left(gaps, names):
+    """Ele morre e 20 s depois a armadilha dele mata: com os dois nomes lidos com folga valem os dois; senão, só o mais bem lido."""
+    events = [nomegrade.Event("kill", "Atom", 0, 1, 100., [(0, 0)]), nomegrade.Event("morte", "GMZ", 0, 1, 120., [(0, 1)])]
+    assert nomegrade.game_rules(events, [nomegrade.Read("Fulano.XYZ", gap, 1.) for gap in gaps])[0] == names

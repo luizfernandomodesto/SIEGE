@@ -87,6 +87,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="não analisa vídeo nenhum: faz a relogio_das_kills.xlsx de um conjunto já rodado, com o que o "
                         "relógio do round marcava em cada kill e em cada morte nossa (nas lives antigas, lido da "
                         "caixa-preta)")
+    g.add_argument("--conferir-com-ia", metavar="PASTA",
+                   help="não analisa vídeo nenhum: a IA grátis do Google lê o kill feed das lives já rodadas dessa pasta, e as "
+                        "diferenças viram alertas nelas (com a chave guardada pela janela, na aba Alertas)")
     return p
 
 
@@ -136,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.relogio_das_kills:
         return clock_sheet(args.relogio_das_kills)
+    if args.conferir_com_ia:
+        return ask_ai(args.conferir_com_ia)
     interactive_mode = not args.videos
     if interactive_mode:
         interactive(args)
@@ -211,6 +216,22 @@ def clock_sheet(folder: str) -> int:
         return 130
     print("\n" + result.text())
     return 0 if result.saved else 1
+
+
+def ask_ai(folder: str) -> int:
+    """A IA grátis do Google nas lives já rodadas de uma pasta (o botão "Conferir uma pasta..." da janela)."""
+    from .ia_feed import cliente_deste_pc, de_uma_pasta
+    from .oficial_envio import folder_sheets
+
+    client = cliente_deste_pc()
+    if client is None:
+        print("ERRO: não há chave do Google neste PC: cole na janela do programa, embaixo da aba Alertas.", file=sys.stderr)
+        return 2
+    folders = [sheet.parent for sheet in folder_sheets(folder)]
+    for place in folders:
+        print(f"\n{place.name}")
+        de_uma_pasta(place, client)
+    return 0 if folders else 2
 
 
 def _run_all(videos, reader, settings, args) -> int:

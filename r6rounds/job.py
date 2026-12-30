@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import conferencia
+from . import conferencia, ia_feed, veredito
 from .analyze import Options, ScanStats, scan, timing_text
 from .parts import PART_SIZE, PartReady, SetParts, part_folder_name  # noqa: F401 - subpastas do conjunto
 from .report import (
@@ -107,6 +107,8 @@ class JobResult:
     answers_listed: list | None = None
     # Os alertas da conferência (``conferencia.conferir``, 0.17.62), para a aba "Alertas"; None = não foi feita.
     alerts: list | None = None
+    # O veredito da live (``veredito.dar``, 0.17.66): "pode enviar" ou os rounds para olhar antes; None = não foi feito.
+    veredito: object | None = None
 
 
 def answers_problem(answers_file: str, exc: BaseException) -> str:
@@ -198,7 +200,7 @@ def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=
     if result.checks and result.maps:
         try:
             write_sheet(result.maps, result.out_dir / SHEET_FILE, result.source, result.checks,
-                        alerts=result.alerts)
+                        alerts=result.alerts, veredito=result.veredito)
         except OSError:
             log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
     # Planilha geral, por data: a do conjunto e a de todos os resultados.
@@ -435,12 +437,22 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
         for match, note in apply_ban_fixes(maps, folder):      # (e os bans: video.BAN_FIXES)
             log(f"{map_title(match)}: {note}")
         # a conferência do que foi lido (0.17.62), depois de tudo e antes de gravar: só marca, não muda nada dos rounds
-        alerts = conferencia.conferir(maps, source, kills_note=stats.kills_note, log=log)
+        falhas: list[str] = []
+        alerts = conferencia.conferir(maps, source, kills_note=stats.kills_note, log=log, falhas=falhas)
+        # ... e o veredito (0.17.66): "pode enviar" ou os rounds para olhar antes
+        found = veredito.dar(maps, source, alerts, falhas)
+        # a IA grátis do Google (0.17.66) só olha depois, com os arquivos já gravados: até lá fica escrito que ela não conferiu
+        ia = ia_feed.cliente_deste_pc() if maps else None
+        before = alerts, found
+        if maps:
+            alerts, found = ia_feed.juntar(alerts, found, [], ia_feed.ANDANDO if ia is not None else ia_feed.SEM_CHAVE,
+                                           avisar=ia is not None)
         # no conjunto, a subpasta da vez (de 4 em 4 vídeos, na ordem em que ficam prontos)
         out_dir = settings.parts.place(folder) if settings.parts is not None else settings.output_dir / folder
         try:
             out = write_outputs(source, maps, out_dir,
-                                timing=timing_text(stats, fetched.download_s), readings=stats.readings, alerts=alerts)
+                                timing=timing_text(stats, fetched.download_s), readings=stats.readings, alerts=alerts,
+                                veredito=found)
         except BaseException:
             if settings.parts is not None:
                 settings.parts.forget(out_dir)
@@ -449,7 +461,16 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
     finally:
         # Apaga o vídeo baixado também se a análise der erro (não fica sobrando no PC).
         discard_video(fetched, settings)
-    return JobResult(source, maps, out, kills_note=stats.kills_note, alerts=alerts)
+    if ia is not None:
+        # (nenhuma célula muda: os arquivos são gravados de novo com os mesmos rounds, só com os alertas e o veredito dela)
+        if on_progress is not None:
+            on_progress(99.0, "ia")
+        alerts, found = ia_feed.da_live(out, maps, source, *before, ia, log=log)
+        try:
+            write_outputs(source, maps, out, timing=timing_text(stats, fetched.download_s), alerts=alerts, veredito=found)
+        except Exception:  # noqa: BLE001 - a primeira gravação está lá, inteira
+            log("IA do Google: não consegui gravar os alertas dela na pasta do vídeo (arquivo aberto?).")
+    return JobResult(source, maps, out, kills_note=stats.kills_note, alerts=alerts, veredito=found)
 
 
 def discard_video(fetched: Fetched, settings: JobSettings) -> None:

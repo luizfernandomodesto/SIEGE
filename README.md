@@ -1483,6 +1483,8 @@ Esse token só consegue *ler* este repositório; fica guardado em
    link para aquele momento do vídeo.
 5. A aba **Alertas (N)** mostra o que o programa desconfiou em cada vídeo (veja
    "A aba Alertas" logo abaixo).
+6. Embaixo dos botões de cada vídeo sai o **veredito da live**: "Conferida: pode enviar para a oficial" ou "Olhe N rounds antes
+   de enviar", com a lista dos rounds (veja "O veredito da live").
 
 Os resultados ficam em `Documentos\R6 Rounds\resultados`.
 
@@ -1509,8 +1511,10 @@ Desde a 0.17.63, na live em grade, o programa também **relê o kill feed linha 
 nomes do vídeo e sem olhar o que já tinha decidido, e compara. Onde as duas leituras não dizem o mesmo, sai um "conferir" com as
 duas e o segundo do vídeo: "O programa contou 3 kills do Kason; relendo o feed linha por linha, vejo 2 (...)". Vale para kills,
 mortes, 1º duelo e fogo amigo deles na abertura do round. Quando as duas dizem o mesmo, a kill ou a morte que o programa só tinha
-visto numa tela, ou com a cor estranha, fica "só para saber". Se a live inteira ou algum round não deu para reler, sai um
-"conferir" dizendo isso. Na live de uma tela só a releitura não é feita.
+visto numa tela, ou com a cor estranha, fica "só para saber". Desde a 0.17.66, quando a releitura é firme (os dois nomes certos, em
+mais de uma tela, e o resto do round igual), ele **corrige sozinho** a kill que faltou e o 1º duelo com a ordem trocada, e deixa um
+"só para saber" com o que mudou e o link. Kill a mais e morte continuam só como "conferir". Se a live inteira ou algum round não
+deu para reler, sai um "conferir" dizendo isso. Na live de uma tela só a releitura não é feita.
 
 Clique num alerta para ler por extenso. **Dois cliques** (ou **Abrir no YouTube**) abrem o vídeo naquele ponto. Alerta com setinha
 vale para mais de um round: abra a setinha para ir a cada um. **Já vi** tira o alerta da contagem do título da aba (o "N" conta os
@@ -1519,6 +1523,44 @@ já rodado. Pasta de antes da 0.17.62 não tem alertas gravados: rode o vídeo d
 
 Os alertas ficam no `alertas.json` da pasta do vídeo e no fim do `resultado.txt`; o que você já viu, no `alertas_vistos.json`. A
 `planilha.xlsx` ganhou a última coluna, **Em dúvida**, com o que vai como "?" para a oficial.
+
+### A IA grátis do Google (0.17.66)
+
+No fim de cada análise de grade, a IA do Google (Gemini, plano grátis) lê às cegas os recortes do kill feed de cada mapa. O programa
+compara as kills e as mortes do nosso time, round a round, e a diferença vira alerta: "conferir" quando ela viu um lance a mais (ou quando o lance que
+ela não viu também não aparece na segunda leitura do programa), e "só para saber" quando só falta lance na leitura dela. **A IA nunca muda um valor**, e o "?" do
+programa continua "?" (o alerta mostra o que ela leu).
+
+- **Ligar:** na aba Alertas, embaixo, cole a chave e clique em **Testar chave**, uma vez em cada PC. **Como pegar a chave** ensina e abre
+  a página do Google. Nunca clique em "Set up billing" lá, nem use a chave de um
+  projeto que já tenha cobrança: o programa não tem como saber se a chave é da cota grátis, e nesse caso o Google cobraria.
+- **O que vai para o Google:** os recortes do kill feed, o segundo dentro do round, o número da tela e o número do round. Mais nada.
+  Os nicks dos dois times aparecem nos recortes. No plano grátis, o Google pode usar o que recebe para melhorar os produtos dele, e gente
+  de lá pode ver: os termos dele pedem para não mandar nada confidencial.
+- **A chave** fica só neste PC (`%APPDATA%\R6 Rounds\ia_google.json`), fora da pasta de resultados. Não a mande para ninguém.
+- **Cota:** um pedido por mapa. Quando a de um modelo acaba, o programa passa ao próximo; quando acabam todas, diz quais mapas ficaram sem
+  a IA. Ela volta à meia-noite do horário do Pacífico. O último modelo da lista erra mais: o que ele acusa sai em "só para saber".
+- **Conferir uma pasta...** faz o mesmo em lives já rodadas (ou `python -m r6rounds --conferir-com-ia PASTA`), e tem o botão **Parar**. Mudam
+  o `alertas.json` e o `ia_google.txt` da pasta do vídeo (as respostas ficam em `ia_google_respostas.json`); a `planilha.xlsx` e o
+  `resultado.txt` ficam como estavam. Se a live for analisada de novo no meio, nada é gravado nela.
+- Live de uma tela só fica de fora: ela ainda não foi medida com a IA.
+
+## O veredito da live (desde a 0.17.66)
+
+No fim de cada live o programa diz uma de duas coisas:
+
+- **"Conferida: pode enviar para a oficial"**: nenhum alerta à vista, nenhuma célula "?" ou em branco, e tudo foi conferido.
+- **"Olhe N rounds antes de enviar"**: com a lista curta, um round por linha, e o que olhar em cada um. O clique abre o YouTube no
+  ponto. A lista junta os alertas ("?" e "conferir") e as células que vão "?" para a oficial, sem repetir o round.
+
+O que ele não teve como conferir sai em **"Não conferido: ..."**, e aí ele nunca diz que pode enviar: live de uma tela só, kill feed
+que não foi relido, round que não está no vídeo, personagens, bombs, bans ou relógio das kills que não foram lidos, ou uma conta que deu
+erro. O nome de adversário que ficou "?" na Kill Timings é só um aviso: não segura a live.
+
+O **Já vi** da aba Alertas tira o round da lista. A célula "?" sem alerta não tem "Já vi": continua na lista. O veredito está também
+no alto do `resultado.txt` e na aba "Alertas" da `planilha.xlsx`. O botão **Enviar para a oficial** usa a mesma conta: com round
+para olhar, ele mostra a lista e pergunta antes. **Enviar uma pasta para a oficial** diz quais vídeos ainda não estão prontos. Pasta
+de antes da 0.17.66 não tem veredito: é enviada como antes. O veredito não muda nenhum valor lido.
 
 ## Enviar para a planilha oficial
 

@@ -46,7 +46,7 @@ from .bombsite import MIN_BOTTOM, MIN_TILE_W, RANDOM, last_shown
 from .cause import ATK, DEF, for_decision
 from .donocard import NAMES as PLAYERS
 from .donocard import _plate_top, plate_row
-from .na_acao import MIN_READS, MINUTE_S, MOLDS_NOW, SIDES, ActionWatcher, by_action, low_note, moved
+from .na_acao import GAPS, MIN_READS, MINUTE_S, MOLDS_NOW, SIDES, ActionWatcher, by_action, low_note, moved, neat
 from .na_acao import choices as from_bar
 from .reveal import ATK as ATK_OPS
 from .reveal import DEF as DEF_OPS
@@ -427,8 +427,8 @@ def choices(runs: list[list]) -> dict[str, str]:
     return {who: DOUBT if code == NO_NAME else code for who, code in _by_cards(runs).items()}
 
 
-def _by_cards(runs: list[list]) -> dict[str, str]:
-    """``choices``, com ``NO_NAME`` para quem acabou num nome que não deu para ler."""
+def _by_cards(runs: list[list], playing: frozenset = frozenset()) -> dict[str, str]:
+    """``choices``, com ``NO_NAME`` para quem acabou num nome que não deu para ler. ``playing``: ``_same_person``."""
     seen: dict[str, list] = {}
     notes: dict[str, list] = {}          # as notas do nick de cada um, pelos quadros (sem o card "YOU", que não tem nick)
     for tile in {run[0] for run in runs}:
@@ -443,7 +443,7 @@ def _by_cards(runs: list[list]) -> dict[str, str]:
     for who in PLAYERS:
         if who in seen:
             known = notes.get(who, [])
-            sure = not known or sum(v * n for v, n in known) / sum(n for _, n in known) >= SAME_PERSON
+            sure = not known or who in playing or sum(v * n for v, n in known) / sum(n for _, n in known) >= SAME_PERSON
             out[who] = _last_pick(seen[who]) if sure else DOUBT
     twice = [code for code in out.values() if code not in (DOUBT, NO_NAME) and list(out.values()).count(code) > 1]
     return {who: DOUBT if code in twice else code for who, code in out.items()}     # (dois iguais o jogo não deixa)
@@ -529,17 +529,28 @@ def by_owner(maps, data: dict | None) -> None:
     """Completa e confere os personagens de cada round pelo dono de cada tela (``donos_barra``), que não precisa dos nicks da
     escolha: depois das decisões das kills, que dizem de quem é cada tela (``killfeed.RoundKills.bar``). Quem estava sem personagem
     (ou "?") ganha o dos ícones; quando os dois dizem coisas diferentes, um deles está errado, e sai "?"."""
-    if not _valid(data) or not data.get("acao"):
+    if not _valid(data):
         return
     before = [(ev, ev.picks) for match in maps for ev in match.rounds]
     try:
-        _by_owner(maps, data)
+        _named_in_the_feed(maps, data)
+        if data.get("acao"):
+            _by_owner(maps, data)
+            _left_over(maps, data)
+        for ev, picks in before:            # (para a conferência: o cartão dizia um personagem e a barra pôs outro)
+            now = ev.picks or {}
+            over = {who: (code, now[who]) for who, code in (picks or {}).items()
+                    if code not in (DOUBT, "") and now.get(who, DOUBT) not in (DOUBT, "", code)}
+            if over:
+                ev.picks_over = {**(getattr(ev, "picks_over", None) or {}), **over}
     except Exception:  # noqa: BLE001 - é só mais uma coluna: um erro aqui não para a live, e ficam os da escolha
         for ev, picks in before:
             ev.picks = picks
 
 
-def _by_owner(maps, data: dict) -> None:
+def _spans(maps, data: dict) -> dict[int, tuple[float, float]]:
+    """id(round) -> (começo, fim) das leituras dele: a janela da passada do kill feed, a dos dois rounds em volta de um banner não lido, e a
+    do refeito, no que ficou com os kills dele."""
     from .killfeed import END_PAD_S, _redone_rounds, _windows, redone_start
 
     spans = {id(ev): (lo, hi) for ev, lo, hi, _ in _windows(maps)}
@@ -548,6 +559,64 @@ def _by_owner(maps, data: dict) -> None:
         ev, new = maps[n].rounds[i], maps[n].discarded[k]
         if getattr(ev.kills, "redone", None) == new.t_start:
             spans[id(ev)] = redone_start(maps[n], ev, new), new.t_start + END_PAD_S
+    return spans
+
+
+def _in_the_feed(ev) -> frozenset:
+    """Quem o kill feed mostra matando ou morrendo no round."""
+    return frozenset(e.who for e in getattr(ev.kills, "events", None) or () if e.who in PLAYERS)
+
+
+def _in_the_game(rounds: list, i: int) -> frozenset:
+    """Quem estava jogando no round ``rounds[i]``: o nome dele está no kill feed dele, ou no do round logo antes e no do logo depois (quem
+    não matou nem morreu num round não sai e volta por causa disso)."""
+    around = _in_the_feed(rounds[i - 1]) & _in_the_feed(rounds[i + 1]) if 0 < i < len(rounds) - 1 else frozenset()
+    return _in_the_feed(rounds[i]) | around
+
+
+def _named_in_the_feed(maps, data: dict) -> None:
+    """Quem ficou em dúvida só porque o card dele tinha uma nota de reserva, e o kill feed mostra que ele estava jogando (``_in_the_game``):
+    vale o que os cards e a barra dizem. (Numa live de uma tela só, quatro dos cinco saíam "?" em dois rounds, com o personagem lido a mais
+    de 90 nos cards e na barra.)"""
+    spans = _spans(maps, data)
+    for match in maps:
+        known = None
+        for i, ev in enumerate(match.rounds):
+            if id(ev) in spans and DOUBT in (ev.picks or {}).values() and _in_the_game(match.rounds, i):
+                known = known or _known_orders(data, [spans[id(one)] for one in match.rounds if id(one) in spans])
+                ev.picks = _completed(ev.picks, _between(data, *spans[id(ev)], ev, known, _in_the_game(match.rounds, i)))
+
+
+def _left_over(maps, data: dict) -> None:
+    """O último em dúvida no round: os cinco ícones são os mesmos em todas as telas (``five_of``), e o personagem que sobra depois dos quatro
+    jogadores já sabidos é o dele, se o kill feed mostra que ele estava jogando (``_in_the_game``: o que sobra podia ser de um reserva). Não
+    precisa saber de quem é cada lugar, e resolve quando as duas contas deram personagens diferentes para ele: o que não está na barra é o
+    de antes da troca, e o que já é de outro não pode ser dele."""
+    spans = _spans(maps, data)
+    for match in maps:
+        for i, ev in enumerate(match.rounds):
+            picks = ev.picks or {}
+            doubt = [who for who in PLAYERS if picks.get(who, DOUBT) == DOUBT]
+            if len(doubt) != 1 or id(ev) not in spans or doubt[0] not in _in_the_game(match.rounds, i):
+                continue
+            action, _, later = _the_action(data, *spans[id(ev)])
+            side = for_decision(ev)[1] or _side_of(action)
+            if side is None or later:
+                continue
+            tiles = _by_tile(action, side)
+            five, seen = five_of(tiles)
+            left = five - set(picks.values())
+            if len(left) != 1:
+                continue
+            code, = left
+            icons = [icon for tile in seen for icon in tiles[tile] if icon[0][0] == code]
+            note, gap = (float(np.mean(some)) / 100 for some in zip(*((icon[0][1], icon[0][1] - icon[1][1]) for icon in icons)))
+            if note + GAPS * gap >= low_note(data):
+                ev.picks = {who: code if who == doubt[0] else picks[who] for who in PLAYERS}
+
+
+def _by_owner(maps, data: dict) -> None:
+    spans = _spans(maps, data)
     for match in maps:
         rounds = [(ev, spans[id(ev)]) for ev in match.rounds
                   if id(ev) in spans and getattr(ev.kills, "bar", None) is not None]
@@ -568,6 +637,20 @@ def _by_owner(maps, data: dict) -> None:
                 ev.picks = _completed(ev.picks, from_bar(donos_barra.newcomers(tiles, owners, deaths, playing, i, colors)))
                 ev.picks = _completed(ev.picks, donos_barra.by_color(tiles[i], owners, colors, i))
                 ev.picks = _completed(ev.picks, donos_barra.fallen(tiles[i], ev.kills.bar[1]))
+            _name_planter(ev, tiles[i])
+
+
+def _name_planter(ev, tiles: dict[int, list]) -> None:
+    """O autor do plant nosso que ficou "?", pelo personagem do ícone com o quadradinho (``objective.planter_by_icon``)."""
+    from .objective import PLANT, planter_by_icon
+
+    rk = ev.kills
+    if getattr(rk, "badges", None) is None or rk.objective != (None, PLANT) or rk.redone is not None or rk.abandoned is not None:
+        return
+    found = planter_by_icon(*rk.badges, tiles, ev.picks or {})
+    if found is not None:
+        rk.objective = found[0], PLANT
+        rk.objective_note = f"{rk.objective_note}; {found[1]}" if rk.objective_note else found[1]
 
 
 FIRM_ICONS = 4                  # ícones parecidos com algum personagem (``CLEAR``) para as leituras de uma tela serem da barra
@@ -615,25 +698,25 @@ def _valid(data: dict | None) -> bool:
                     for row in data.get("acao") or []))
 
 
-def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[tuple]]) -> dict[str, str]:
-    """Os personagens de um round. Na defesa valem os cards da escolha (com o nome por escrito); a barra de cima só completa
-    quem eles não deram, e com uma exigência maior. No ataque, só a barra de cima. O lado que o resto do programa não sabe ao
+def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[tuple]], playing: frozenset = frozenset()) -> dict[str, str]:
+    """Os personagens de um round (``playing``: ``_same_person``). Na defesa valem os cards da escolha (com o nome por escrito); a barra de cima
+    só completa quem eles não deram, e com uma exigência maior. No ataque, só a barra de cima. O lado que o resto do programa não sabe ao
     certo sai dos próprios ícones."""
     side = for_decision(ev)[1]
     action, before, later = _the_action(data, lo, hi)
     if side == ATK:
-        return _by_bar(data, lo, hi, ATK, known, action, later)
+        return _by_bar(data, lo, hi, ATK, known, action, later, playing=playing)
     since = before[0][1] if before else lo             # (os cards de antes dela são os do round abandonado)
-    cards_say = _by_cards([run for run in data.get("corridas") or [] if lo <= run[2] < hi and run[3] >= since])
+    cards_say = _by_cards([run for run in data.get("corridas") or [] if lo <= run[2] < hi and run[3] >= since], playing)
     if not cards_say:
         side = side or _side_of(action)
         if side is None:
             return dict.fromkeys(PLAYERS, DOUBT) if action else {}
-        return _by_bar(data, lo, hi, side, known, action, later)
+        return _by_bar(data, lo, hi, side, known, action, later, playing=playing)
     out = {who: DOUBT if code == NO_NAME else code for who, code in cards_say.items()}
     for strict, wanted in ((FILL, [who for who in PLAYERS if cards_say.get(who, DOUBT) == DOUBT]),
                            (FILL_NEW, [who for who in PLAYERS if cards_say.get(who) == NO_NAME])):
-        bar = _by_bar(data, lo, hi, DEF, known, action, later, strict) if wanted else {}
+        bar = _by_bar(data, lo, hi, DEF, known, action, later, strict, playing) if wanted else {}
         taken = {code for code in out.values() if code != DOUBT}
         out |= {who: bar[who] if bar[who] not in taken else DOUBT for who in wanted if who in bar}
     return {who: out[who] for who in PLAYERS if who in out}
@@ -650,6 +733,9 @@ CHOICE_S = 150.0                # a escolha de operador acaba até isso antes do
 # a nota e a folga para a barra completar a defesa: quem os cards não deram, e quem acabou num card com o nome ilegível (pode
 # ser um operador novo, sem molde, e aí a barra daria o mais parecido com ele)
 FILL, FILL_NEW = (0.65, 0.08), (0.75, 0.10)
+# os cinco personagens do round sem saber de quem é cada um (``five_of``): a nota do pior dos cinco ícones da tela (centésimos), quantas
+# telas têm de mostrar os mesmos cinco, e quantas para casar as ordens quando a grade mudou de lugar (``_moved_grid``)
+FIVE_NOTE, MIN_SCREENS, MOVED_TILES, MOVED_GAP = 70, 2, 3, 2
 
 
 def _the_action(data: dict, lo: float, hi: float) -> tuple[list[list], list[list], list[list[list]]]:
@@ -686,9 +772,9 @@ def _side_of(rows: list[list]) -> str | None:
 
 
 def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[tuple]], rows: list[list],
-            later: list[list[list]] = (), strict: tuple[float, float] = (0.0, 0.0)) -> dict[str, str]:
+            later: list[list[list]] = (), strict: tuple[float, float] = (0.0, 0.0), playing: frozenset = frozenset()) -> dict[str, str]:
     """Jogador -> sigla, pelos ícones da barra na fase de ação do round (``rows``). Quem aparece com outro personagem numa fase
-    ``later``, mal lida para valer, fica em dúvida."""
+    ``later``, mal lida para valer, fica em dúvida. ``playing``: ``_same_person``."""
     if not rows:
         return {}
     start = rows[0][1] - (MINUTE_S if rows[0][4] == 1 else 0.0)         # (lida só no "1:xx": a ação começou no minuto anterior)
@@ -704,7 +790,10 @@ def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[t
             lent.append((people, icons, nicks))
             around = around or between
     if not own and len(lent) < 2 and not around:
-        return dict.fromkeys(PLAYERS, DOUBT)    # uma tela só, e nenhum round de um dos lados para dizer que a ordem ainda é a mesma
+        own = _moved_grid(data, rows, side, lo, hi, start)
+        lent = []
+        if not own:
+            return dict.fromkeys(PLAYERS, DOUBT)    # uma tela só, e nenhum round de um dos lados para dizer que a ordem ainda é a mesma
     notes: dict[str, list[float | None]] = {}
     for who, value in ((who, value) for row in own + lent for who, value in row[2].items()):
         notes.setdefault(who, []).append(value)
@@ -718,7 +807,7 @@ def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[t
     out = {}
     for who in PLAYERS:             # (os ícones apareceram: quem não deu para saber sai em dúvida)
         code = got.get(who, DOUBT)
-        out[who] = DOUBT if not _same_person(notes.get(who, [])) else SENS if (side, code) == (ATK, "SEN") else code
+        out[who] = DOUBT if who not in playing and not _same_person(notes.get(who, [])) else SENS if (side, code) == (ATK, "SEN") else code
     for phase in later:
         other = _by_bar(data, lo, hi, side, known, phase)
         out = {who: DOUBT if other.get(who, DOUBT) not in (DOUBT, code) else code for who, code in out.items()}
@@ -727,9 +816,73 @@ def _by_bar(data: dict, lo: float, hi: float, side: str, known: dict[int, list[t
 
 def _same_person(notes: list[float | None]) -> bool:
     """O nick é o do jogador, e não o de um reserva. ``None``: o card dele não apareceu na tela, e o lugar foi dado pelos outros
-    quatro; só isso não diz que é ele que está jogando. (Sem nota nenhuma é o dono da tela, com o "YOU".)"""
+    quatro; só isso não diz que é ele que está jogando. (Sem nota nenhuma é o dono da tela, com o "YOU".)
+
+    Quem o kill feed do próprio round mostra matando ou morrendo (``playing`` nas contas acima) está jogando, tenha o card a nota que
+    tiver: a letra que encolhe nos segundos finais da escolha dá 0,77 a 0,81 a todos (``_named_in_the_feed``)."""
     read = [value for value in notes if value is not None]
     return float(np.mean(read)) >= 100 * SAME_PERSON if read else not notes
+
+
+def _moved_grid(data: dict, rows: list[list], side: str, lo: float, hi: float, start: float) -> list[tuple]:
+    """A grade mudou de lugar entre a escolha e a ação: nenhuma tela com os ícones tem os nicks. A ordem dos nicks em cada tela da escolha
+    e a dos ícones em cada tela da ação são a mesma coisa com nomes diferentes, e casam de um jeito só: a distribuição dos cinco
+    personagens pelos cinco jogadores que ``MOVED_TILES`` telas de cada lado confirmam, cada uma com a sua ordem, com ``MOVED_GAP`` ou mais
+    telas que a segunda. Devolve [(lugar -> jogador, os ícones, jogador -> nota do nick)], ou [] se não dá para saber."""
+    tiles = {row[0]: row[5][SIDES[side == DEF]] for row in sorted(rows, key=lambda row: row[3]) if row[3] >= FIRM_READS}
+    five, seen = five_of(tiles)
+    if len(seen) < MOVED_TILES:
+        return []
+    people = {}                                 # tela da escolha -> ((os cinco jogadores, na ordem dela), a nota dos nicks)
+    for tile in {row[0] for key in ("corridas", "lugares") for row in data.get(key) or []}:
+        order, nicks = _order_in(data, tile, lo, hi, start)
+        if len(order) == CARDS and set(order.values()) == set(PLAYERS):
+            people[tile] = tuple(order[k] for k in range(CARDS)), nicks
+    shown = {tile: tuple(icon[0][0] for icon in tiles[tile]) for tile in seen}
+    fits: dict[tuple, set] = {}                 # os personagens dos cinco -> {(ordem dos ícones, ordem dos nicks)}
+    for codes, names in itertools.product(set(shown.values()), {names for names, _ in people.values()}):
+        ops = dict(zip(names, codes))
+        fits.setdefault(tuple(ops[who] for who in PLAYERS), set()).add((codes, names))
+    ranked = sorted(((_pairs(pairs), ops) for ops, pairs in fits.items()), key=lambda one: -one[0])
+    if not ranked or ranked[0][0] < MOVED_TILES or len(ranked) > 1 and ranked[0][0] - ranked[1][0] < MOVED_GAP:
+        return []
+    out = []
+    for tile, codes in shown.items():
+        card = next((card for card, (names, _) in sorted(people.items()) if (codes, names) in fits[ranked[0][1]]), None)
+        if card is not None:
+            out.append((dict(enumerate(people[card][0])), tiles[tile], people[card][1]))
+    return out
+
+
+def _pairs(fits: set[tuple]) -> int:
+    """Quantos pares (ordem dos ícones, ordem dos nicks) dá para formar sem repetir nenhuma."""
+    of: dict[tuple, tuple] = {}                 # ordem dos nicks -> a dos ícones
+
+    def place(codes: tuple, tried: set) -> bool:
+        for names in sorted(names for one, names in fits if one == codes and names not in tried):
+            tried.add(names)
+            if names not in of or place(of[names], tried):
+                of[names] = codes
+                return True
+        return False
+
+    return sum(place(codes, set()) for codes in sorted({codes for codes, _ in fits}))
+
+
+def five_of(tiles: dict[int, list[list]]) -> tuple[frozenset, list[int]]:
+    """(os cinco personagens do round, as telas que os mostram), pelas telas em que os cinco ícones se veem bem, seja quem for o jogador de
+    cada um; vazios se nenhuma dupla de telas concorda ou se mais de uma em quatro mostra outros cinco."""
+    found: dict[frozenset, list[int]] = {}
+    for tile, icons in tiles.items():
+        if min(icon[0][1] for icon in icons) >= FIVE_NOTE and neat(icons):
+            ops = frozenset(icon[0][0] for icon in icons)
+            if len(ops) == CARDS:
+                found.setdefault(ops, []).append(tile)
+    if not found:
+        return frozenset(), []
+    ops, seen = max(found.items(), key=lambda one: len(one[1]))
+    others = sum(map(len, found.values())) - len(seen)
+    return (ops, seen) if len(seen) >= MIN_SCREENS and 4 * others <= len(seen) + others else (frozenset(), [])
 
 
 def _order_in(data: dict, tile: int, lo: float, hi: float,
@@ -774,7 +927,18 @@ def _known_orders(data: dict, windows: list[tuple[float, float]]) -> dict[int, l
 
 def _same_order(orders: list[tuple], at: float) -> tuple[dict[int, str], dict[str, float | None], bool]:
     """(a ordem da tela no mapa, a nota dos nicks, se ela foi lida antes e depois de ``at``), se todos os rounds lidos
-    concordam (ela só muda se outra transmissão entra no lugar)."""
+    concordam (ela só muda se outra transmissão entra no lugar). Se ela mudou em algum round, valem os dois lidos mais perto, o de
+    antes e o de depois, se são iguais: a transmissão que entrou no lugar no round 7 não diz nada do round 3."""
+    whole = _one_order(orders, at)
+    if whole[0]:
+        return whole
+    near = [max((one for one in orders if one[0] < at), default=None, key=lambda one: one[0]),
+            min((one for one in orders if one[0] > at), default=None, key=lambda one: one[0])]
+    return _one_order(near, at) if None not in near else whole
+
+
+def _one_order(orders: list[tuple], at: float) -> tuple[dict[int, str], dict[str, float | None], bool]:
+    """``_same_order``, só com estes rounds."""
     out: dict[int, str] = {}
     notes: dict[str, list[float | None]] = {}
     for _, people, nicks in orders:

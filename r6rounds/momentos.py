@@ -30,6 +30,7 @@ colunas Kills e Died da planilha.
 
 from __future__ import annotations
 
+import statistics
 from bisect import bisect_left, bisect_right
 from itertools import combinations
 from typing import NamedTuple
@@ -47,6 +48,7 @@ UNREAD = "kills do round"    # o round de kills "?": um aviso só, antes das que
 UNREAD_WHY = "quase nada do feed foi lido"
 DOUBT = "?"
 THEIRS = "Adversário"        # quem plantou, quando foi o outro time
+SO_PELO_RESULTADO = "houve plant"        # (``objective_note``) o começo do motivo do Objetivo "?" que saiu do plant e do resultado
 AGREE_S = 1.0                # as telas que concordam na hora (a passada do feed lê um quadro a cada meio segundo)
 ALONE_S = 0.95               # a tela sozinha tanto tempo antes de todas as outras: seguia a linha de antes no lugar da nova
 LINK_BEFORE_S = 5.0          # o link abre o vídeo um pouco antes
@@ -62,6 +64,9 @@ FOUND_S = 1.0                # a linha perdida é achada de novo até tanto temp
 TRACK_MAX_S = 20.0           # a trilha mais longa que se olha para trás (várias linhas emendadas)
 GLIMPSE_S = 2.0              # o feed que só apareceu por tão pouco tempo: a linha já podia estar nele
 ARRIVED_S = 0.75             # a tela que só passou a mostrar o feed tão pouco antes da linha: ela já podia estar lá
+SOFT_SUPPORT = 15            # o vermelho com um pouco menos de apoio que o ``objective.PLANT_MIN_SUPPORT``, com o relógio sumindo ali (``_stopped``)
+ORDER_S = 1.6                # dois lances até tanto um do outro no relógio: quem diz a ordem é o lugar no feed (``_by_place``)
+REREAD_S = 6.0               # a linha relida é a do lance até tanto da hora dele (``reread_clocks``)
 SAME_TIME_S = 0.3            # a linha vista no mesmo quadro que o plant (um quadro depois já são 0,5 s)
 ENDING_S = 3.0               # tela única: o feed que some tão perto do banner some porque o round acabou
 HIDDEN_S = 0.75              # tela única: a linha que só aparece tanto tempo depois do banner é de antes dele
@@ -153,12 +158,39 @@ def decide(maps, kills: dict | None) -> None:
                     ts = [e.t for e in rk.events]
                     window = windows.get(id(ev)) or (before, max(ts, default=before) + 1.0)
                 rk.moments = _round(clocks, ev, rk, *window, names)
+                _ours_unnamed(ev, rk)
             if not ev.placeholder:
                 before = max(before, ev.t_end)
     try:
         oponente.fill(maps, kills)
     except Exception:  # noqa: BLE001 - é só mais um campo: sem ele o resto dos momentos vale
         pass
+
+
+def _ours_unnamed(ev, rk) -> None:
+    """O Objetivo não sai "ninguém" quando os lances do round dizem que houve plant ou desativação nossa (``RoundKills.objective``
+    vazio -> sem dono, "?"): o plant nosso sem autor, e o plant deles no round que nós ganhamos (depois dele, só se ganha com a
+    desativação). O ``objective.decide`` é mais exigente com o vermelho do relógio do que ``_plant``, e os dois saíam dizendo coisas
+    diferentes. Só põe a dúvida: o nome continua sendo dado por quem viu o plant (ou pelo analista, ``video.OBJECTIVE_FIXES``)."""
+    from .cause import for_decision
+    from .objective import DEFUSE
+
+    if rk.objective != ():
+        return
+    plant = next((m for m in rk.moments or () if m.kind == PLANT), None)
+    if plant is None:
+        return
+    if plant.who == DOUBT:
+        rk.objective, rk.objective_note = (None, PLANT), "o relógio do round parou no plant, e nenhuma tela mostrou o autor"
+    elif plant.who == THEIRS and getattr(ev, "result", None) == WIN and rk.redone is None:
+        # (sem o lado do round, o plant tanto pode ser nosso quanto deles com a nossa desativação: os dois são nossos)
+        known = for_decision(ev)[1] is not None
+        rk.objective = None, DEFUSE if known else ""
+        rk.objective_note = f"{SO_PELO_RESULTADO} deles e nós ganhamos o round, o que só dá com a desativação" if known else \
+            f"{SO_PELO_RESULTADO} e nós ganhamos o round: ou ele é nosso, ou nós desativamos"
+        alive = [w for w in NAMES if w not in rk.died]
+        if known and len(alive) == 1:            # (só diz: quem desativou quem confirma é ele)
+            rk.objective_note += f"; dos nossos, só o {alive[0]} estava vivo"
 
 
 def _opponents(maps, kills: dict) -> list:
@@ -395,7 +427,9 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
             tiles.setdefault(ln.tile, []).append((ln.birth, ln.obs[0].pos, ln.seen, ln.obs[0].t if clocks.single else None))
     for tile, (t, minus) in fe.order.items():
         tiles.setdefault(tile, [(t, -minus, 0, None)])
-    out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count))]
+    if fe.kind != "kill" and fe.count > 1:
+        tiles = _one_death(tiles, clocks)        # (uma morte é uma só: com a conta de 2, só votavam as telas com duas linhas)
+    out: list[list[tuple[int, float, bool]]] = [[] for _ in range(max(1, fe.count) if fe.kind == "kill" else 1)]
     if len(out) == 1:
         # a linha que a tela perdeu e achou de novo no fim (``killfeed._rest_of``): entrou uma vida antes de sumir. A trilha do
         # começo pode ser a da linha de antes (Tryout 5/5 Chalet round 12: a kill do Atom é 1:16, e saía 1:17, na hora da morte de
@@ -426,6 +460,31 @@ def _hits(fe, clocks: _Clocks, over: float | None = None) -> list[list[tuple[int
     if fe.piled and all(out):
         _place(out, short, clocks)
     return out
+
+
+def _one_death(tiles: dict[int, list[tuple]], clocks: _Clocks) -> dict[int, list[tuple]]:
+    """A linha da morte lida duas vezes no round (``FeedEvent.count`` de 2), uma por tela: {tela: [(nascimento, fileira, quadros,
+    1ª vez)]}. A que nasce já em cima de outra, na tela que já tinha a dele, é a mesma linha achada de novo quando a de baixo a
+    empurrou. Sobrando duas que entraram embaixo, uma é de outro lance com o nome dele: vale a que as telas de uma linha só viram,
+    pelo relógio de cada uma; no empate, a 1ª."""
+    out = {}
+    for tile, found in tiles.items():
+        first = min(x[0] for x in found)
+        out[tile] = sorted(x for x in found if x[1] <= 0 or x[0] == first)
+
+    def left(tile: int, x: tuple) -> float | None:
+        end = clocks.end(tile, x[0], None)
+        return None if end is None else end - x[0]
+
+    two = [(a, b) for tile, found in out.items() if len(found) > 1
+           if (a := left(tile, found[0])) is not None and (b := left(tile, found[-1])) is not None]
+    second = 0
+    if two:
+        a, b = (statistics.median(x[k] for x in two) for k in (0, 1))
+        for tile, found in out.items():
+            if len(found) == 1 and (at := left(tile, found[0])) is not None:
+                second += 1 if abs(at - b) < abs(at - a) else -1
+    return {tile: found[-1:] if second > 0 else found[:1] for tile, found in out.items()}
 
 
 def _place(out: list[list[tuple[int, float, bool]]], short: list[tuple[int, list[tuple[float, bool]]]], clocks: _Clocks) -> None:
@@ -570,18 +629,114 @@ def _round(clocks: _Clocks, ev, rk, lo: float, hi: float, names=None) -> list[Mo
         return 0, -left if left is not None else m.t - ref, m.kind == PLANT
 
     rows.sort(key=when)
-    # com o mesmo relógio, a linha de cima do feed é a primeira, como no primeiro duelo (SSG 8/30 Chalet round 5: a kill do
-    # Kason e a do GMZ, as duas em 1:53)
-    for _ in range(len(rows) ** 2):
-        for i, ((_, a, x), (_, b, y)) in enumerate(zip(rows, rows[1:])):
-            if a.clock == b.clock and x is not None and y is not None and x is not y and _came_first(y, x):
-                rows[i:i + 2] = rows[i + 1], rows[i]
-                break
-        else:
-            break
-    out = [m for _, m, _ in rows]
+    out = [m for _, m, _ in _by_place(rows)]
     once = iter(oponente.once([m.opponent for m in out if m.kind == KILL]))
     return [m._replace(opponent=next(once)) if m.kind == KILL else m for m in out]
+
+
+def _by_place(rows: list[tuple]) -> list[tuple]:
+    """[(o que o relógio marcaria, o campo, o evento do feed)] na ordem do feed: com o mesmo relógio, ou quase (``ORDER_S``: cada
+    linha é vista num quadro de meio em meio segundo e tira a hora das telas dela), a linha de cima é a primeira, como no primeiro
+    duelo (SSG 8/30 Chalet round 5: a kill do Kason e a do GMZ, as duas em 1:53). A que estava com a hora de depois fica com a de
+    antes, e a outra com a dela: quem está em cima não entrou depois."""
+    for _ in range(len(rows) ** 2):
+        for i, ((p, a, x), (q, b, y)) in enumerate(zip(rows, rows[1:])):
+            if x is None or y is None or x is y or not _came_first(y, x):
+                continue
+            if a.clock == b.clock:
+                rows[i:i + 2] = rows[i + 1], rows[i]
+            elif p - q <= ORDER_S:
+                rows[i:i + 2] = (p, b._replace(clock=a.clock, t=a.t), y), (q, a._replace(clock=b.clock, t=b.t), x)
+            else:
+                continue
+            break
+        else:
+            break
+    return rows
+
+
+def reread_clocks(maps, kills: dict | None) -> int:
+    """A hora do lance que ficou sem ela, pela linha dele no feed relido (``releitura.Row``): a morte que só a conta do time eliminado
+    deu (a linha dela entrou no lugar de outra, e o rastreio seguiu as duas como uma só). Só com a linha certa: os dois nomes lidos
+    (na morte, basta o morto), uma só para o lance, e o relógio ainda na tela, ou o plant com a hora. O lance volta para o lugar dele
+    na ordem do relógio. Devolve quantos ganharam a hora."""
+    kills = kills or {}
+    if not kills.get("relogio"):
+        return 0
+    clocks, lines, done = _Clocks(kills), kills.get("linhas") or [], 0
+    for match in maps:
+        for ev in match.rounds:
+            rk = getattr(ev, "kills", None)
+            if rk is None or not rk.reread or not rk.moments or rk.abandoned is not None or rk.redone is not None:
+                continue
+            for m in [m for m in rk.moments if m.kind in VERBS and m.clock == DOUBT]:
+                got = _reread_time(clocks, lines, ev, rk, m)
+                if got is None:
+                    continue
+                left, new = got
+                rest = [x for x in rk.moments if x is not m]
+                plant = next((x for x in rest if x.kind == PLANT), None)
+                at = next((i for i, x in enumerate(rest) if (was := _left(x, plant)) is not None and was < left), len(rest))
+                rk.moments, done = [*rest[:at], new, *rest[at:]], done + 1
+    return done
+
+
+def _left(m: Moment, plant: Moment | None) -> float | None:
+    """O que o relógio marcava no lance, em segundos (depois do plant, o que ele marcaria); None no "?"."""
+    text, after = m.clock, 0.0
+    if text.startswith("plant +"):
+        if plant is None or plant.clock == DOUBT:
+            return None
+        text, after = plant.clock, _seconds(text[len("plant +"):])
+    return None if text == DOUBT else _seconds(text) - after
+
+
+def _seconds(text: str) -> float:
+    minutes, seconds = text.split(":")
+    return 60.0 * int(minutes) + int(seconds)
+
+
+def _reread_time(clocks: _Clocks, lines: list, ev, rk, m: Moment) -> tuple[float, Moment] | None:
+    """(o que o relógio marcaria, o lance com a hora) pela linha relida dele; None sem a certeza."""
+    kill = m.kind == KILL
+    mine = [x for x in rk.reread if x.seen and (x.sure and x.killer == m.who if kill else x.dead and x.victim == m.who)]
+    told = [x.t for x in rk.moments if x is not m and (x.who, x.kind) == (m.who, m.kind) and x.t is not None]
+    if len(mine) != rk.kills_of(m.who) if kill else len(mine) != 1:
+        return None
+    mine = [x for x in mine if not any(abs(x.t - t) <= REREAD_S for t in told) and (m.t is None or abs(x.t - m.t) <= REREAD_S)]
+    if len(mine) != 1:
+        return None
+    plant = next((x for x in rk.moments if x.kind == PLANT), None)
+    if plant is not None and plant.clock == DOUBT:
+        return None
+    plant_t = None if plant is None else plant.t
+    found = []
+    for tile, line, part in mine[0].lines:
+        t = mine[0].t if part else lines[line]["t"]
+        end = clocks.end(tile, t, plant_t)
+        if end is not None and end - t <= relogio.ACTION_S + 1.0:
+            found.append((end - t, t, True))
+    got = _agreed(found)
+    if got is None:
+        return None
+    left, t = got
+    if plant is not None and left < _seconds(plant.clock):
+        gone = _seconds(plant.clock) - left
+        return (left, m._replace(clock=after_plant(gone), t=t)) if gone <= PLANT_MAX_S else None
+    # (sem plant, o relógio tem de ter sido lido perto dali: bem depois da última leitura, a tela já podia estar sem ele)
+    if left < 0 or not any(s[relogio.T0] <= t <= s[relogio.T1] + relogio.SLACK_S for s in clocks.spans):
+        return None
+    return left, m._replace(clock=relogio.text(left), t=t)
+
+
+def _stopped(rec: dict, action: list, end: float) -> bool:
+    """O relógio da ação sumiu no vermelho ``rec``, em todas as telas, e não voltou até o round acabar (``end``), com o round
+    durando mais que o tempo entre duas leituras: foi um plant de verdade, mesmo com o apoio um pouco abaixo do mínimo (os
+    quadros em que a tela piscou não contam)."""
+    t = rec["t"]
+    last = [s[relogio.T1] for s in action if s[relogio.N] > 1]
+    return (rec["apoio"] >= SOFT_SUPPORT and end - t >= 2 * relogio.STEADY_S and len({s[relogio.TILE] for s in action}) > 1
+            and bool(last) and max(last) <= t + AGREE_S and max(last) >= t - AGREE_S and min(last) >= t - relogio.LAG_MAX_S)
 
 
 def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple[str, str, float | None, float | None] | None:
@@ -604,7 +759,8 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
     who = (rk.objective[0] or DOUBT) if mine else DOUBT if side == ATK else THEIRS
     for rec in clocks.plants:
         t = rec["t"]
-        if not lo <= t < hi or not (known or ours(rec) or rec["apoio"] >= PLANT_MIN_SUPPORT):
+        if not lo <= t < hi or not (known or ours(rec) or rec["apoio"] >= PLANT_MIN_SUPPORT
+                                    or rk.redone is None and not ev.placeholder and _stopped(rec, action, ev.t_start)):
             continue
         # (a ação lida só bem depois do vermelho, com mais de um minuto no relógio: ele é de antes dela, do round anterior sem o
         # banner ou da partida que não valeu. WC 14/9 Border round 7: o vermelho 1 min 15 s antes do 1º lance saía o plant, em 0:46)
@@ -652,4 +808,12 @@ def _plant(clocks: _Clocks, ev, rk, action: list, lo: float, hi: float) -> tuple
             if (abs(ev.t_start - s[relogio.T1]) <= AGREE_S and s[relogio.END] - read[0][relogio.END] <= AGREE_S
                     and 0 <= left <= relogio.ACTION_S):
                 return who, relogio.text(left), left, s[relogio.T1]
+        # (com a reta firme o relógio só é lido a cada ``STEADY_S``: a última leitura pode ficar até isso antes do banner, e o
+        # plant está entre as duas: vale o meio)
+        near = max((s for s in read if s[relogio.END] - read[0][relogio.END] <= AGREE_S), key=lambda s: s[relogio.T1], default=None)
+        if near is not None and 0 <= ev.t_start - near[relogio.T1] <= relogio.STEADY_S:
+            t = (near[relogio.T1] + ev.t_start) / 2
+            left = near[relogio.END] - t
+            if 0 <= left <= relogio.ACTION_S:
+                return who, relogio.text(left), left, t
     return who, DOUBT, None, None

@@ -386,8 +386,10 @@ def test_the_first_round_of_a_map_on_new_screens():
 
 
 def test_the_analysis_and_the_replay_send_the_colors():
-    for module in (analyze, readings):
-        assert re.search(r"by_owner\(maps, (personagens\.)?with_colors\(\w+\)\)", inspect.getsource(module))
+    """As duas passam por ``readings.after_kills``, que manda as cores (0.17.65)."""
+    assert re.search(r"by_owner\(maps, with_colors\(kills\)\)", inspect.getsource(readings.after_kills))
+    for function in (analyze.read_kills, readings.replay):
+        assert re.search(r"after_kills\(maps, \w+\)", inspect.getsource(function))
 
 
 # ------------------------------------------------------------------ o placar de dois algarismos

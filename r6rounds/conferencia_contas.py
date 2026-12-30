@@ -19,9 +19,11 @@ import re
 from collections import Counter
 from statistics import median_low
 
-from .conferencia import NOTA_KILLS_DADAS, SABER, Ponto, Round, Video, _nos_rounds, conta, tem_relogio
+from .conferencia import (NOTA_KILLS_DADAS, SABER, TIME, Ponto, Round, Video, _e, _nos_rounds, conta, eliminacao,
+                          tem_relogio)
 
 KILL_DEPOIS_S = 2.0             # kill_depois_de_morto: a kill mais do que isto depois da morte de quem matou
+ARMADILHA = frozenset({"FRO", "GRID", "KAP", "LES", "THO"})     # ... e os personagens com armadilha, que mata sem ele
 ANTES_DO_ROUND_S = 5.0          # relogio_impossivel: o lance mais do que isto antes do começo do round
 FORA_DO_RITMO_S = 5.0           # relogio_contra_o_video: o relógio e a hora do vídeo de um lance fora dos outros por isto ou mais
 DEPOIS_DO_LANCE_S = 4.0         # link_no_round_de_antes: o começo do round a menos disto do último lance do round anterior
@@ -32,6 +34,7 @@ PLANT_CEDO_S = 155              # plant_cedo: o plant com o relógio acima de 2:
 AUTOR_MORTO_S = 8.0             # autor_morto_antes: a morte de quem plantou mais do que isto antes do plant
 TERCEIRO_BAN = 4                # personagem_banido: o 3º ban de cada tempo é feito no 4º round dele (o 4 e o 10)
 RELIDA_PERTO_S = 6.0            # releitura_*: a linha relida é a do lance do programa até esta distância (o atraso entre as telas)
+PLANT_ATE_O_FIM_S = 60.0        # plant_longe_do_fim: do plant à explosão passam 45 s; a folga é a do banner lido com atraso
 MORTE_DELES = "morte"           # em ``RoundKills.theirs``: a linha de fogo amigo ou suicídio deles (a outra é "saiu")
 
 _RELOGIO = re.compile(r"(\d+):(\d\d)")
@@ -167,6 +170,21 @@ def _confirmada(r: Round, who: str, kind: str, t: float | None):
     return next((x for x in dele if abs(x.t - t) <= RELIDA_PERTO_S), None)
 
 
+def _dele_na_releitura(r: Round, who: str, t: float):
+    """A linha relida perto dessa hora em que quem matou é ``who`` com sobra (``releitura.CLEAR_GAP``), em 3 telas ou mais, e quem
+    morreu não é um dos nossos, mesmo sem dizer qual adversário é: a linha é uma kill nossa, e não de um adversário matando outro.
+    Como em ``_confirmada``, as linhas relidas dele são tantas quantas as kills do programa (fora a que certamente é fogo amigo).
+    None sem ela."""
+    from .releitura import CLEAR_GAP, YOU
+
+    nossos = {*_nossos(), YOU}
+    dele = [x for x in _relidas(r) or () if x.killer == who and not (x.sure and x.victim in nossos)]
+    if len(dele) != r.rk.kills_of(who):
+        return None
+    return next((x for x in dele if x.gaps[0] >= CLEAR_GAP and x.seen >= 3 and x.victim not in nossos
+                 and abs(x.t - t) <= RELIDA_PERTO_S), None)
+
+
 def _duelos(r: Round) -> list:
     """As kills e as mortes do round com a hora do vídeo, na ordem dela, sem a de quem saiu da partida (não é duelo)."""
     from .momentos import DEATH, KILL
@@ -180,11 +198,30 @@ def _duelos(r: Round) -> list:
 # Kills
 # --------------------------------------------------------------------------
 
-def _bem_lida(rk, kill) -> bool:
-    """A kill foi lida nítida numa tela, vista em duas ou mais, e o nome do adversário saiu."""
-    return kill.opponent not in ("", "?") and any(
-        e.kind == "kill" and e.who == kill.who and abs(e.t - kill.t) < MESMO_SEGUNDO_S and e.clear and e.tiles >= 2
-        for e in rk.events)
+def _tab_igual(r: Round) -> bool:
+    """O TAB do round (``killfeed.RoundKills.tab``) dá as mesmas kills e as mesmas mortes de cada um dos nossos."""
+    tab = r.rk.tab
+    return bool(tab) and set(tab["died"]) == set(r.rk.died) and all(tab["kills"].get(who, 0) == r.rk.kills_of(who) for who in _nossos())
+
+
+def _bem_lida(r: Round, kill, grade: bool) -> bool:
+    """A kill foi lida nítida numa tela, vista em duas ou mais, e o nome do adversário saiu. Sem o nome dele, ou na live de uma tela
+    só (onde toda linha é de uma tela), quem prova é a conta: o round ganho por eliminação com as kills nossas fechando em 5
+    (``conferencia.eliminacao``). Ela não diz de quem é a kill nem quem morreu: na grade isso vem da linha relida, dele contra um
+    adversário (``_confirmada`` ou ``_dele_na_releitura``); na live de uma tela só, que não é relida, do TAB do round (``_tab_igual``)
+    ou do personagem dele, que é de armadilha (``ARMADILHA``)."""
+    from .momentos import KILL
+
+    dela = [e for e in r.rk.events if e.kind == "kill" and e.who == kill.who and abs(e.t - kill.t) < MESMO_SEGUNDO_S and e.clear]
+    if grade and not any(e.tiles >= 2 for e in dela):
+        return False
+    if grade and kill.opponent not in ("", "?"):
+        return True
+    if not dela or not r.ev.result == eliminacao(r) == "W":
+        return False
+    if not grade:
+        return _tab_igual(r) or (r.ev.picks or {}).get(kill.who) in ARMADILHA
+    return (_confirmada(r, kill.who, KILL, kill.t) or _dele_na_releitura(r, kill.who, kill.t)) is not None
 
 
 @conta("kill_depois_de_morto")
@@ -194,6 +231,7 @@ def _kill_depois_de_morto(v: Video):
     analista): se todas essas kills foram bem lidas (``_bem_lida``), o alerta desce para "só para saber"."""
     from .momentos import DEATH, KILL
 
+    grade = _grade(v)
     for r in v.rounds():
         lances = r.lances
         for morte in lances:
@@ -204,7 +242,7 @@ def _kill_depois_de_morto(v: Video):
             if not depois:
                 continue
             kill = max(depois, key=lambda k: k.t)
-            certa = all(_bem_lida(r.rk, k) for k in depois)
+            certa = all(_bem_lida(r, k, grade) for k in depois)
             porque = ("quem morreu ainda pode matar com um gadget que deixou, e a linha foi bem lida." if certa else
                       "pode ser um gadget que ficou, mas a linha foi mal lida: a kill pode ser de outro ou a morte ser falsa.")
             yield v.alerta(
@@ -270,7 +308,9 @@ def _linha_do_mesmo_time(v: Video):
     (``abs(Line.side_apart)`` abaixo de ``killfeed.SAME_TEAM_CUT``) e nenhuma tela com a cor de kill nossa (acima de
     ``killfeed.SIDE_CUT``). O programa só derruba a kill com 2 telas ou mais assim (``killfeed._same_team``). O lado de
     cada tela é o da linha do evento (``killfeed._event_sides``, só com as linhas dele). Fora o fogo amigo nosso.
-    A kill que o feed relido confirma (``_confirmada``) é só para saber (medida em 29/12: 11 rounds de treino, nenhum errado)."""
+    A kill que o feed relido confirma (``_confirmada``) é só para saber (medida em 29/12: 11 rounds de treino, nenhum errado), e
+    também a de quem matou lido com sobra em 3 telas ou mais, com o nome do morto por ler (``_dele_na_releitura``): a cor de uma
+    tela só perde para elas."""
     from . import oponente
     from .killfeed import SAME_TEAM_CUT, SIDE_CUT, _event_sides
     from .momentos import KILL
@@ -290,7 +330,7 @@ def _linha_do_mesmo_time(v: Video):
             if iguais and not any(x > SIDE_CUT for x in lados):
                 achados.setdefault(e.who, []).append((e, iguais))
         for who, deles in achados.items():
-            relidas = [_confirmada(r, who, KILL, e.t) for e, _ in deles]
+            relidas = [_confirmada(r, who, KILL, e.t) or n == 1 and _dele_na_releitura(r, who, e.t) or None for e, n in deles]
             certa = None not in relidas
             e, iguais = deles[0]
             yield v.alerta(
@@ -705,7 +745,7 @@ def _linha(x, com_hora: bool = True) -> str:
     from .video import format_time
 
     quem = {YOU: "YOU (o dono da tela)", UNKNOWN: "alguém"}
-    matou, morreu = (quem.get(nome, nome) for nome in (x.killer, x.victim))
+    matou, morreu = quem.get(x.killer, x.killer), quem.get(x.victim, x.victim) or "alguém"
     return (f"{matou} > {morreu}" if x.killer != NONE else f"{morreu}, sem ninguém no lugar de quem matou") + (
         f" ({format_time(x.t)})" if com_hora else "")
 
@@ -728,9 +768,10 @@ def quem_faltou(r: Round, n: int) -> str:
 
 def _mortos(linhas) -> str:
     """"Fulano.XYZ em 1:02:30 e Beltrano.XYZ em 1:02:41 do vídeo": quem morreu em cada linha relida, e a hora do vídeo."""
+    from .releitura import UNKNOWN
     from .video import format_time
 
-    return _lista(f"{x.victim} em {format_time(x.t)}" for x in linhas) + " do vídeo"
+    return _lista(f"{'alguém' if x.victim == UNKNOWN else x.victim} em {format_time(x.t)}" for x in linhas) + " do vídeo"
 
 
 def _sem_par(horas: list[float], linhas: list) -> tuple[list[float], list]:
@@ -787,6 +828,7 @@ def _releitura_kills(v: Video):
             dele = [x for x in certas if x.killer == who]
             talvez = [x for x in linhas if not x.sure and x.killer in (who, UNKNOWN, YOU) and (x.victim or x.seen > 1)
                       and (x.victim not in mortos or x.killer == who and x.gaps[0] >= CLEAR_GAP)]
+            talvez += [x for x in dele if x.either]                       # (a linha que duas telas leram com mortos diferentes)
             talvez += [x for x in certas if x.killer == YOU]              # (a tela de alguém, e nenhuma outra que diga quem é)
             n = r.rk.kills_of(who)
             if len(dele) <= n <= len(dele) + len(talvez) + _no_escuro(r, who, KILL):
@@ -807,13 +849,21 @@ def _releitura_kills(v: Video):
                            motivo=f"O programa {contou} do {who}; relendo o feed linha por linha, {vejo}{resto}")
 
 
+def _barra_sem_morte(r: Round, t: float) -> bool:
+    """Os ícones da barra de cima (``killfeed.RoundKills.bar``) foram lidos e nenhum dos nossos apagou perto dessa hora. Só no round
+    ganho: no perdido, uma morte em cada quatro não tem o ícone (a barra some com o time), e aí isso não diz nada."""
+    return r.ev.result == "W" and r.rk.bar is not None and all(abs(apagou - t) > RELIDA_PERTO_S for apagou, *_ in r.rk.bar[1])
+
+
 @conta("releitura_morte")
 def _releitura_morte(v: Video):
     """A morte de um dos nossos que o programa deu e o feed relido não mostra, ou o contrário. A que veio só dos ícones da barra
     (``morte_so_pelos_icones``) também: a linha dela é o que falta (nas lives de treino, as 3 sem linha relida eram falsas). A linha
-    sem quem matou e numa tela só não acusa a falta de uma morte: é treino contra bots, de antes do round 1 (DZ Acad 6/11 Labs r1)."""
+    sem quem matou e numa tela só não acusa a falta de uma morte: é treino contra bots, de antes do round 1 (DZ Acad 6/11 Labs r1). A
+    de uma tela só com quem matou ilegível, sem o morto lido com sobra, pode ser uma mensagem do jogo apagada: é só para saber quando
+    os ícones da barra dizem que ninguém morreu ali (``_barra_sem_morte``)."""
     from .momentos import DEATH
-    from .releitura import NONE, UNKNOWN, YOU
+    from .releitura import CLEAR_GAP, NONE, UNKNOWN, YOU
 
     for r in v.rounds():
         linhas = _relidas(r)
@@ -822,10 +872,14 @@ def _releitura_morte(v: Video):
         sem_linha = {*r.rk.wiped, *_saidas(r.rk)}          # (o time eliminado e quem saiu: ninguém espera a linha)
         for who in sorted(_nossos()):
             dele = [x for x in linhas if x.dead and x.victim == who]
-            prova = next((x for x in dele if x.killer != NONE or x.seen > 1), None)
+            provas = [x for x in dele if x.seen > 1 or x.killer != NONE]
+            boas = [x for x in provas if x.seen > 1 or x.killer != UNKNOWN or x.gaps[1] >= CLEAR_GAP or not _barra_sem_morte(r, x.t)]
+            prova = next(iter(boas or provas), None)
             if prova is not None and who not in r.rk.died:
-                yield v.alerta("releitura_morte", r, jogador=who, leu="vivo", em=v.lance(prova.t),
-                               motivo=f"O programa não contou a morte do {who}; relendo o feed linha por linha, ela está lá: {_linha(prova)}.")
+                yield v.alerta("releitura_morte", r, jogador=who, leu="vivo", em=v.lance(prova.t), nivel=None if boas else SABER,
+                               motivo=f"O programa não contou a morte do {who}; relendo o feed linha por linha, " + (
+                                   f"ela está lá: {_linha(prova)}." if boas else
+                                   f"uma tela só mostra o que pode ser ela, e nos ícones da barra ninguém morreu ali: {_linha(prova)}."))
             if dele or who not in r.rk.died or who in sem_linha or _no_escuro(r, who, DEATH) or any(
                     x.victim == who or x.seen and x.victim in (UNKNOWN, YOU) for x in linhas):
                 continue
@@ -835,30 +889,12 @@ def _releitura_morte(v: Video):
                                   f"{_nessa_hora(t, linhas, '')}")
 
 
-def _duelo(x, nossos) -> tuple[str, str] | None:
-    """O 1º duelo que a linha relida daria."""
-    from .killfeed import OPD, OPENING_NAMES, OPK
-
-    kill = x.killer in nossos and x.victim not in nossos
-    who = x.killer if kill else x.victim
-    return (OPENING_NAMES.get(who, who), OPK if kill else OPD) if who in nossos else None
-
-
 def _duelo_relido(r: Round) -> tuple | None:
     """(a 1ª linha do feed relido com um dos nossos, o 1º duelo que ela dá) do round em que ele não é o do programa; None se é, ou se
-    a releitura não diz. A linha de antes dela em que a releitura não tem certeza dos dois nomes, com o do programa no lugar certo e
-    em mais de uma tela, fica a favor dele (FearX 11/3 Chalet r4)."""
-    from .releitura import YOU
+    a releitura não diz (``releitura.first_duel``)."""
+    from .releitura import first_duel
 
-    nossos, linhas = _nossos(), _relidas(r)
-    duelo = r.rk.opening if linhas else None
-    if duelo is None or r.rk.fixed_opening is not None or r.rk.start_cut or r.rk.start_missing:
-        return None
-    x = next((x for x in linhas if not x.seen or x.sure and {x.killer, x.victim} & {*nossos, YOU}), None)
-    if x is None or not x.seen or YOU in (x.killer, x.victim):          # (sem ``seen``: antes dele há um lance só em telas não lidas)
-        return None
-    lados = [_duelo(x, nossos), *(_duelo(y, nossos) for y in linhas[:linhas.index(x)] if y.seen > 1)]
-    return None if tuple(duelo) in lados else (x, lados[0])
+    return first_duel(r.rk, _nossos()) if _relidas(r) else None
 
 
 @conta("releitura_duelo")
@@ -891,6 +927,25 @@ def _releitura_tk(v: Video):
         yield v.alerta("releitura_tk", r, em=v.lance(x.t),
                        motivo=f"Relendo o feed linha por linha, a 1ª linha do round é {'fogo amigo' if x.killer else 'suicídio'} deles: "
                               f"{_linha(x)}. O programa não viu. O 1º duelo é o da 1ª linha com um dos nossos.")
+
+
+@conta("releitura_corrigiu")
+def _releitura_corrigiu(v: Video):
+    """O que a releitura consertou sozinha (``releitura.correct``), só para o analista saber: um por round, com o que mudou e a linha
+    que provou. O que ele mesmo deu depois (as kills ou o 1º duelo da lista) não entra."""
+    for r in v.rounds():
+        dadas = {"kill"} if any(n.startswith(NOTA_KILLS_DADAS) for n in r.ev.notes) else set()
+        dadas |= {"duelo"} if r.rk is not None and r.rk.fixed_opening is not None else set()
+        feitos = [x for x in (r.rk.reread_fixes if r.rk is not None else ()) if x.kind not in dadas]
+        if not feitos:
+            continue
+        mudou = _e(f"as kills do {x.who} de {x.was} para {int(x.was) + 1}" if x.kind == "kill" else
+                   f"o 1º duelo de {x.was or 'nenhum'} para {' '.join(reversed(r.rk.opening))}" for x in feitos)
+        linha = feitos[0].row                  # (uma kill que falta, no máximo, e o 1º duelo é o dela ou o do round sem ela)
+        provas = [x.row for x in feitos if x.row is not linha]
+        yield v.alerta("releitura_corrigiu", r, jogador=feitos[0].who, em=v.lance(linha.t),
+                       motivo=f"Olhei o kill feed de novo e corrigi {mudou}. O que prova: "
+                              f"{_e(f'{_linha(x)}, em {x.seen} telas' for x in [linha, *provas])}.")
 
 
 @conta("releitura_nao_feita")
@@ -1042,6 +1097,71 @@ def _plant_sem_hora(v: Video):
         for m in r.lances:
             if m.kind == PLANT and m.clock == DOUBT:
                 yield v.alerta("plant_sem_hora", r, leu=DOUBT, motivo=f"{_lance(m)} sem a hora lida.", nivel=nivel)
+
+
+@conta("plant_longe_do_fim")
+def _plant_longe_do_fim(v: Video):
+    """O plant mais de ``PLANT_ATE_O_FIM_S`` antes do banner do fim do round: a bomba explode em 45 s, então a hora do plant
+    (ou o próprio plant) está errada. Vale mesmo sem relógio lido: o link do plant sai da hora do vídeo. No treino (30/12), os
+    plants certos vão até 45,5 s, e os 4 mais longe que isso estavam 177 s ou mais antes do fim."""
+    from .momentos import PLANT
+
+    for r in v.rounds():
+        if r.ev.placeholder or not r.no_video:
+            continue
+        for m in r.lances:
+            if m.kind == PLANT and m.t is not None and r.ev.t_start - m.t > PLANT_ATE_O_FIM_S:
+                yield v.alerta("plant_longe_do_fim", r, leu=m.clock, em=v.plant(r, m.t),
+                               motivo=f"{_lance(m)} {_no_video(m.t)}, {r.ev.t_start - m.t:.0f} s antes do fim do round, e a bomba "
+                                      f"explode em 45 s: a hora do plant está errada, ou não foi um plant.")
+
+
+@conta("wl_contra_as_mortes")
+def _wl_contra_as_mortes(v: Video):
+    """O resultado do round que as mortes e o plant lidos não deixam acontecer (as kills de vitória que faltam e as que sobram
+    já têm a regra delas, ``kills_faltam`` e ``kills_sobram``):
+
+    - derrota na defesa sem plant deles e com um dos nossos vivo: na defesa só se perde eliminado ou com a bomba deles;
+    - derrota com os 5 deles mortos, algum nosso vivo e nenhum plant deles;
+    - vitória com os 5 nossos mortos, algum deles vivo e nenhum plant nosso.
+
+    Com os dois times eliminados não se sabe quem ficou por último. Fora o round refeito, o abandonado, o de kills "?" e o
+    de resultado fixado pelo analista. No treino (30/12), nenhum dos 2.479 rounds com as kills lidas acende."""
+    from .momentos import PLANT, THEIRS
+    from .banner import LOSS, WIN
+
+    for r in v.rounds():
+        ev, rk = r.ev, r.rk
+        if (ev.placeholder or not r.no_video or rk is None or rk.not_read or rk.redone is not None or rk.abandoned is not None
+                or getattr(ev, "fixed_from", None) or ev.result not in (WIN, LOSS)):
+            continue
+        plants = {m.who == THEIRS for m in r.lances if m.kind == PLANT}
+        nossos, deles = len(rk.died), sum(rk.kills.values()) + len(rk.theirs)
+        vivo = nossos < TIME
+        if ev.result == LOSS and True not in plants and vivo and (ev.side == "DEF" or deles >= TIME):
+            por_que = ("com os 5 deles mortos" if deles >= TIME else f"na defesa, com {nossos} dos 5 nossos mortos") + " e sem plant deles"
+        elif ev.result == WIN and False not in plants and not vivo and deles < TIME:
+            por_que = f"com os 5 nossos mortos, {deles} deles e sem plant nosso"
+        else:
+            continue
+        yield v.alerta("wl_contra_as_mortes", r, leu=ev.result, em=v.fim(r),
+                       motivo=f'"{ev.result}" {por_que}: o resultado está errado, ou falta uma morte ou um plant.')
+
+
+@conta("personagem_contra_o_cartao")
+def _personagem_contra_o_cartao(v: Video):
+    """O cartão da escolha de operador, com o nome por escrito, dizia um personagem, e o round saiu com outro, o que o ícone da
+    barra de cima mostrou (``RoundEvent.picks_over``). Quase sempre é o ícone que o programa leu errado; às vezes ele trocou
+    depois do cartão."""
+    from .personagens import sigla
+
+    for r in v.rounds():
+        picks = getattr(r.ev, "picks", None) or {}
+        for who, (cartao, barra) in (getattr(r.ev, "picks_over", None) or {}).items():
+            if picks.get(who) == barra:              # (o corrigido à mão para esta live não é mais dúvida)
+                yield v.alerta("personagem_contra_o_cartao", r, jogador=who, leu=sigla(barra),
+                               motivo=f'{who} com "{sigla(barra)}" pelo ícone da barra de cima, e o cartão da escolha dele dizia '
+                                      f'"{sigla(cartao)}".')
 
 
 @conta("personagem_banido")

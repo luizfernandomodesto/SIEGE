@@ -10,8 +10,8 @@ import pytest
 from r6rounds import killfeed as KF
 from r6rounds import momentos as M
 from r6rounds.answers import read_tables
-from r6rounds.report import (CLOCK_COLUMNS, CLOCK_TAB, combined_rows, clock_rows, read_sheet, sheet_rows, sheet_text, summary_text,
-                             write_clock_sheet, write_combined_sheet, write_outputs, write_sheet)
+from r6rounds.report import (CLOCK_COLUMNS, CLOCK_TAB, combined_rows, clock_rows, objective_values, read_sheet, sheet_rows, sheet_text,
+                             summary_text, write_clock_sheet, write_combined_sheet, write_outputs, write_sheet)
 from r6rounds.rounds import MatchMap, RoundEvent
 from r6rounds.video import VideoSource
 
@@ -128,11 +128,11 @@ def test_no_clock_when_the_screen_may_not_show_it():
 
 def test_the_scoreboard_says_nobody_planted():
     spans = [[0, 1001.0, 1139.5, 70, 1180.0, 179.0]]
-    rk = _rk([_event("kill", "GMZ", {0: [(1100.0, 0, 11)]})], objective=())
-    assert _decided(rk, spans, [_plant(1140.0, (0,))], cause="kills") == ["GMZ kill 1:20"]
-    assert _decided(rk, spans, [_plant(1140.0, (0,), support=5)], cause="objetivo", side="DEF") == [
+    rk = lambda: _rk([_event("kill", "GMZ", {0: [(1100.0, 0, 11)]})], objective=())
+    assert _decided(rk(), spans, [_plant(1140.0, (0,))], cause="kills") == ["GMZ kill 1:20"]
+    assert _decided(rk(), spans, [_plant(1140.0, (0,), support=5)], cause="objetivo", side="DEF") == [
         "GMZ kill 1:20", "Adversário plant 0:40"]
-    assert _decided(rk, spans, [_plant(1140.0, (0,), support=5)]) == ["GMZ kill 1:20"]     # solto, sem mais nada que diga
+    assert _decided(rk(), spans, [_plant(1140.0, (0,), support=5)]) == ["GMZ kill 1:20"]     # solto, sem mais nada que diga
 
 
 def test_the_plant_after_the_clock_reached_zero():
@@ -150,6 +150,52 @@ def test_who_planted(objective, side, shown):
     spans = [[0, 1001.0, 1139.5, 70, 1180.0, 179.0]]
     rk = _rk([_event("kill", "GMZ", {0: [(1100.0, 0, 11)]})], objective=objective)
     assert _decided(rk, spans, [_plant(1140.0, (0,))], side={"ataque": ATK, "defesa": DEF}[side]) == ["GMZ kill 1:20", shown]
+
+
+def _objective(rk, plants=(), **ev):
+    """O Objetivo do round depois dos lances (``momentos._ours_unnamed``), e os campos."""
+    match = MatchMap(1, [_round(rk, **ev)], name="Lair")
+    M.decide([match], {"linhas": [], "relogio": [[0, 1001.0, 1139.5, 70, 1180.0, 179.0]], "objetivo": list(plants)})
+    return rk.objective, [m.text() for m in M.round_fields(match.rounds[0])], match
+
+
+@pytest.mark.parametrize("ev, was, shown", [
+    ({"side": "ATK"}, (), (None, "plant")),                             # o plant é nosso e ninguém sabe de quem: nunca "ninguém"
+    ({"side": "ATK", "result": "L"}, (), (None, "plant")),              # (também no round perdido)
+    ({"side": "DEF"}, (), (None, "defuse")),                            # plant deles e o round é nosso: nós desativamos
+    ({}, (), (None, "")),                                               # sem o lado: plant nosso ou desativação nossa
+    ({"side": "DEF", "result": "L"}, (), ()),                           # eles plantaram e ganharam: nada nosso
+    ({"side": "ATK"}, ("Atom", "plant"), ("Atom", "plant")),            # o que tem nome não muda
+    ({"side": "DEF"}, ("Kason", "defuse"), ("Kason", "defuse")),
+    ({"side": "DEF"}, None, None),                                      # Objetivo não lido
+])
+def test_the_objective_agrees_with_the_moments(ev, was, shown):
+    objective, fields, match = _objective(_rk([], objective=was), [_plant(1140.0, (0,))], **ev)
+    assert [f.split()[1] for f in fields] == ["plant"] and objective == shown
+    values = objective_values(match.rounds[0])
+    assert values == (() if shown is None else ("?",) * 5 if shown[:1] == (None,) else tuple(
+        "TRUE" if shown and who == shown[0] else "FALSE" for who in KF.NAMES))
+
+
+def test_the_text_of_the_objective_without_the_side():
+    """Sem o lado do round não se sabe se foi plant ou desativação, e o resultado.txt diz isso."""
+    for ev, said in ({}, "plantou ou desativou: ?"), ({"side": "ATK"}, "; plantou: ?"), ({"side": "DEF"}, "; desativou: ?"):
+        rk = _rk([], objective=())
+        _objective(rk, [_plant(1140.0, (0,))], **ev)
+        assert said in rk.text()
+
+
+def test_the_objective_stays_empty_without_a_plant():
+    assert _objective(_rk([], objective=()), side="ATK")[0] == ()
+    # o ícone firme do placar diz que ninguém plantou: o vermelho solto não vale
+    assert _objective(_rk([], objective=()), [_plant(1140.0, (0,))], side="ATK", cause="kills")[0] == ()
+
+
+def test_why_the_objective_is_in_doubt():
+    rk = _rk([], died=set(KF.NAMES) - {"Kason"}, objective=())
+    _objective(rk, [_plant(1140.0, (0,))], side="DEF")
+    assert rk.objective_note == ("houve plant deles e nós ganhamos o round, o que só dá com a desativação; "
+                                 "dos nossos, só o Kason estava vivo")
 
 
 def test_the_death_seen_only_in_the_icons():
@@ -793,3 +839,123 @@ def test_the_links_of_the_sheet_open_with_a_click(tmp_path):
     write_sheet([_match()], tmp_path / "b.xlsx", VideoSource(Path("v.mp4"), "vs DZ 7/13"))
     assert not [n for n in zipfile.ZipFile(tmp_path / "b.xlsx").namelist() if "worksheets/_rels" in n]
     assert openpyxl.load_workbook(tmp_path / "b.xlsx")[CLOCK_TAB].cell(2, 7).value == "Spiritz"
+
+
+# --- A ordem do feed, a morte lida duas vezes, o plant fraco e a hora pela releitura (0.17.65) -------------------------------
+def test_the_line_above_comes_first_even_a_second_apart():
+    """Cada linha é vista num quadro de meio em meio segundo, e tira a hora das telas dela: a de cima no feed pode sair com 1 s a menos
+    no relógio. Quem está em cima não entrou depois: as duas trocam de lugar e de hora."""
+    def rounds(gap):
+        above = _event("kill", "Kason", {0: [(1100.0, 1, 9)], 2: [(1100.0, 1, 9)], 1: [(1102.0 + gap, 0, 9)], 3: [(1100.0 + gap, 0, 9)],
+                                         4: [(1100.0 + gap, 0, 9)]})
+        below = _event("kill", "Atom", {0: [(1100.0, 0, 9)], 2: [(1100.0, 0, 9)]})
+        return _decided(_rk([below, above]), SPANS + [[k, 1001.0, 1170.0, 90, 1180.0, 179.0] for k in (3, 4)])
+
+    assert rounds(1.25) == ["Kason kill 1:20", "Atom kill 1:18"]
+    assert rounds(2.5) == ["Atom kill 1:20", "Kason kill 1:17"]            # longe demais: a hora manda
+
+
+def test_two_moments_out_of_the_feed_order_swap_clock_and_time():
+    a, b = M.Moment("Atom", M.KILL, "1:20", 1100.0), M.Moment("Kason", M.KILL, "1:19", 1101.0)
+    under, over = (_event("kill", who, {0: [(1100.0, row, 9)]}) for who, row in (("Atom", 0), ("Kason", 1)))
+    got = M._by_place([(80.0, a, under), (79.0, b, over)])
+    assert [(p, m.who, m.clock, m.t) for p, m, _ in got] == [(80.0, "Kason", "1:20", 1100.0), (79.0, "Atom", "1:19", 1101.0)]
+    for rows in ([(80.0, a, over), (79.0, b, under)],                      # já na ordem do feed
+                 [(80.0, a, under), (78.0, b, over)],                      # a mais de ``ORDER_S``
+                 [(80.0, a, None), (79.0, b, over)]):                      # sem a linha no feed (o plant, o ícone)
+        assert M._by_place(list(rows)) == rows
+
+
+def test_a_death_read_twice_is_only_one():
+    """O nome de quem morreu lido em duas linhas do round: a achada de novo em cima não é outra, e entre duas que entraram embaixo
+    valem as telas que só viram uma."""
+    spans = [[k, 1001.0, 1170.0, 90, 1180.0, 179.0] for k in range(4)]
+
+    def death(rows):
+        return _decided(_rk([_event("morte", "Atom", rows, count=2)], died={"Atom"}), spans)
+
+    assert death({0: [(1100.0, 0, 11), (1106.0, 2, 4)], 1: [(1100.0, 0, 11)]}) == ["Atom morreu 1:20"]
+    second = {0: [(1100.0, 0, 11), (1120.0, 0, 11)], 1: [(1100.0, 0, 11), (1120.0, 0, 11)]}
+    assert death({**second, 2: [(1120.0, 0, 11)], 3: [(1120.0, 0, 11)]}) == ["Atom morreu 1:00"]
+    assert death({**second, 2: [(1100.0, 0, 11)]}) == ["Atom morreu 1:20"]
+    assert death(second) == ["Atom morreu 1:20"]                           # sem ninguém para desempatar, a 1ª
+
+
+def test_the_weak_red_with_the_clock_gone_in_every_screen_is_the_plant():
+    """O vermelho com o apoio um pouco abaixo do mínimo, sem o ícone do placar: vale o plant se o relógio some ali em todas as telas e não
+    volta até o round acabar."""
+    stop = [[0, 1001.0, 1099.5, 60, 1180.0, 179.0], [1, 1003.0, 1101.0, 60, 1182.0, 179.0]]
+    kill = lambda: _rk([_event("kill", "GMZ", {0: [(1050.0, 0, 11)]})])
+
+    def plant(spans=stop, support=17, t=1130.0):
+        return [x for x in _decided(kill(), spans, [_plant(1100.0, (0, 1), support=support)], t=t) if "plant" in x]
+
+    (said,) = plant()
+    assert said.endswith("plant 1:20")
+    assert plant(support=14) == []                                         # fraco demais
+    assert plant(spans=stop[:1]) == []                                     # uma tela só não prova
+    assert plant(spans=[stop[0], [1, 1003.0, 1125.0, 80, 1182.0, 179.0]]) == []      # o relógio andou depois dele
+    assert plant(t=1103.0) == []                                           # o round acabou logo: o relógio sumiu por isso
+
+
+def test_the_plant_that_ends_the_round_between_two_reads_of_the_clock():
+    """Com a reta firme o relógio só é lido de tempos em tempos: o plant que acaba o round fica entre a última leitura e o banner."""
+    gap = M.relogio.STEADY_S
+
+    def plant(late):
+        spans = [[k, 1001.0, 1100.0, 60, 1180.0, 179.0] for k in range(2)]
+        rk = _rk([_event("kill", "GMZ", {0: [(1050.0, 0, 11)]})], objective=("GMZ", "plant"))
+        return [x for x in _decided(rk, spans, t=1100.0 + late, cause="objetivo", side="ATK") if "plant" in x]
+
+    left = 80.0 - gap / 2
+    assert plant(gap) == [f"GMZ plant {M.relogio.text(left)}"]
+    assert plant(gap + 1.0) == ["GMZ plant ?"]
+
+
+def _reread(rows, moments, died=(), spans=SPANS, redone=None):
+    """Um round já com os lances (``moments``), relido: ``rows``: [(quem matou, quem morreu, {tela: hora da linha}, folgas)]."""
+    from r6rounds.releitura import Row
+
+    lines, read = [], []
+    for killer, victim, seen, *gaps in rows:
+        mine = []
+        for tile, t in seen.items():
+            mine.append((tile, len(lines), 0))
+            lines.append({"tela": tile, "t": t, "n": 9, "obs": [[t, 0]]})
+        read.append(Row(min(seen.values()), killer, victim, len(seen), len(seen), *(gaps or [(300.0, 300.0)]), lines=mine))
+    kills = {}
+    for m in moments:
+        if m.kind == M.KILL:
+            kills[m.who] = kills.get(m.who, 0) + 1
+    rk = KF.RoundKills(kills, set(died), [], moments=list(moments), reread=read, redone=redone)
+    match = MatchMap(1, [_round(rk)], name="Lair")
+    n = M.reread_clocks([match], {"linhas": lines, "relogio": [list(s) for s in spans]})
+    return n, [m.text() for m in rk.moments]
+
+
+def test_the_moment_without_a_clock_takes_the_one_of_its_reread_line():
+    """A morte que só a conta do time eliminado deu tem a linha dela no feed relido: ganha a hora e o lugar na ordem."""
+    first, last = M.Moment("GMZ", M.KILL, "2:20", 1040.0), M.Moment("Kason", M.DEATH, "0:40", 1140.0)
+    dead = M.Moment("Atom", M.DEATH, "?", None)
+    line = ("Fulano.XYZ", "Atom", {0: 1100.0, 1: 1102.0})
+    assert _reread([line], [first, last, dead], died={"Atom", "Kason"}) == (1, ["GMZ kill 2:20", "Atom morreu 1:20", "Kason morreu 0:40"])
+    same = (0, ["GMZ kill 2:20", "Kason morreu 0:40", "Atom morreu ?"])
+    for rows in ([], [line, ("Outro.XYZ", "Atom", {0: 1120.0, 1: 1122.0})],                     # nenhuma, ou duas linhas da morte dele
+                 [("?", "Atom", {0: 1100.0, 1: 1102.0}, (0.0, 0.0))],                           # o nome dele não é certo
+                 [("Fulano.XYZ", "Atom", {0: 1178.5, 1: 1180.5})]):                             # o relógio já não era lido ali
+        assert _reread(rows, [first, last, dead], died={"Atom", "Kason"}) == same
+    assert _reread([line], [first, last, dead], died={"Atom", "Kason"}, redone=2000.0) == same  # as kills são de outro jogo
+    assert _reread([line], [first, last, dead], died={"Atom", "Kason"}, spans=()) == same
+
+
+def test_the_kill_without_a_clock_after_the_plant():
+    """A kill sem hora ganha a da linha dela se as linhas relidas dele são tantas quantas as kills; depois do plant, conta do plant."""
+    plant = M.Moment("Kason", M.PLANT, "1:00", 1120.0)
+    told, lost = M.Moment("Atom", M.KILL, "2:20", 1040.0), M.Moment("Atom", M.KILL, "?", None)
+    one, two = ("Atom", "Um.XYZ", {0: 1040.0, 2: 1040.0}), ("Atom", "Dois.XYZ", {0: 1130.5, 2: 1130.5})
+    assert _reread([one, two], [told, plant, lost]) == (1, ["Atom kill 2:20", "Kason plant 1:00", "Atom kill plant +0:10"])
+    doubt = (0, ["Atom kill 2:20", "Kason plant 1:00", "Atom kill ?"])
+    assert _reread([two], [told, plant, lost]) == doubt
+    assert _reread([one, two, ("Atom", "Tres.XYZ", {0: 1135.0})], [told, plant, lost]) == doubt
+    unknown = plant._replace(clock="?", t=None)                            # sem a hora do plant não se sabe de quando contar
+    assert _reread([one, two], [told, unknown, lost])[0] == 0

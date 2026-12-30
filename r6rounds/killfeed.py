@@ -4466,6 +4466,9 @@ class RoundKills:
     # grade: de quem é cada tela, e as mortes nossas nos ícones [(hora, {tela: lugar que apagou}, os nomes das mortes do feed perto
     # dela)]: é o que diz de quem é cada ícone da barra (``personagens.by_owner``); None sem os ícones
     bar: tuple | None = None
+    # grade: no plant nosso que ficou sem nome, em cada tela, o lugar do ícone com o quadradinho que some nele e quem já tinha morrido
+    # (``objective.badge_slots``): o nome sai do personagem desse ícone (``personagens.by_owner``); None nos outros
+    badges: tuple | None = None
     # as kills lidas a mais que as 5 possíveis no round, que saíram no fim (``cap_kills``): (jogador, hora ou None)
     over: list = field(default_factory=list)
     # as kills são as do round refeito no jogo recriado (``_from_redone``): a hora do banner dele; None = do próprio round
@@ -4496,7 +4499,10 @@ class RoundKills:
     # o que o relógio do round marcava em cada kill, em cada morte e no plant (``momentos.decide``, a última conta da
     # análise); None = não procurado. Quem mostra é ``momentos.round_fields``: um campo por kill e por morte, sempre
     moments: list | None = None
-    # as linhas do feed do round relidas uma a uma (``releitura.fill``), só para a conferência comparar; None = não relido
+    # o 1º duelo e as kills que a releitura consertou (``releitura.correct``): o duelo certo, e o que mudou em cada caso
+    reread_opening: tuple | None = None
+    reread_fixes: list = field(default_factory=list)
+    # as linhas do feed do round relidas uma a uma (``releitura.fill``), para a conferência comparar; None = não relido
     reread: list | None = None
     # ... e por que não foi, na live em que devia ("" na de uma tela só e na leitura de antes da 0.17.63)
     reread_why: str = ""
@@ -4520,6 +4526,8 @@ class RoundKills:
         antes da 1ª linha do feed (``_icon_rules``)."""
         if self.fixed_opening is not None:
             return self.fixed_opening
+        if self.reread_opening is not None:
+            return self.reread_opening
         if self.icon_opening is not None:
             return self.icon_opening
         if self.start_cut:
@@ -4598,12 +4606,12 @@ class RoundKills:
         text = ", ".join(parts) + (f"; primeiro duelo: {' '.join(opening)}" if opening else "")
         if self.objective:
             who, kind = self.objective
-            text += f"; {'plantou' if kind == 'plant' else 'desativou'}: {who or '? (não deu para saber quem)'}"
+            text += f"; { {'plant': 'plantou', '': 'plantou ou desativou'}.get(kind, 'desativou')}: {who or '? (não deu para saber quem)'}"
             if self.objective_note:
                 text += f" ({self.objective_note})"
         if self.wiped:
             text += f"; mortes só pelo {self.wiped_by} (time eliminado): {', '.join(self.wiped)}"
-        by_icons = self.icon_opening is not None and self.fixed_opening is None
+        by_icons = self.icon_opening is not None and self.fixed_opening is None and self.reread_opening is None
         if self.icon_deaths or by_icons:
             bits = (["mortes de " + ", ".join(w for w, _t in self.icon_deaths)] if self.icon_deaths else []) + (
                 ["o primeiro duelo"] if by_icons else [])
@@ -5759,7 +5767,7 @@ def _add_extra(rk: RoundKills, extra: list[FeedEvent], index: dict | None = None
             if index is not None and (_net_denies(fe, index)
                                       or _kill_colored([index[_line_key(x)] for x in fe.lines if _line_key(x) in index])):
                 continue
-            if _own_kill(fe, rk, opener):
+            if _own_kill(fe, rk, opener) or _his_death(fe, rk):
                 continue
             rk.events.append(replace(fe, late=True, extra=True))
             rk.died.add(fe.who)
@@ -5828,6 +5836,15 @@ def _own_kill(fe: FeedEvent, rk: RoundKills, opener: FeedEvent | None = None) ->
     mine = {_line_key(x) for x in fe.lines or ()}
     kills = [e for e in (*rk.events, *((opener,) if opener is not None else ())) if e.kind == "kill" and e.who == fe.who]
     return bool(mine) and any(2 * len(mine & {_line_key(x) for x in e.lines or ()}) >= len(mine) for e in kills)
+
+
+def _his_death(fe: FeedEvent, rk: RoundKills) -> bool:
+    """(0.17.65) Todas as linhas da morte ``fe`` da leitura com os nicks aprendidos já são as da morte contada de outro dos nossos, que
+    mais telas ainda dão? A linha tem um morto só: é a morte dele, com o nome trocado em algumas telas. "[um deles] -> Kason" em 4 telas,
+    com o nick aprendido lendo "Atom" em 2 delas, matava os dois."""
+    mine = {_line_key(x) for x in fe.lines or ()}
+    return bool(mine) and any(e.kind == "morte" and e.who != fe.who and e.tiles > fe.tiles
+                              and mine <= {_line_key(x) for x in e.lines or ()} for e in rk.events)
 
 
 def _line_key(ln: Line) -> tuple:
@@ -6096,11 +6113,30 @@ def _net_teamkill(fe: FeedEvent, inside: list[FeedEvent], index: tuple[list[floa
                         and (e.kind == "kill" and e.t > fe.t + LINE_GAP_S or e.kind == "morte" and not any(
                             ln is x or _same_row(ln, x) for ln in lines_ for x in e.lines)) for e in inside)):
         return NAMES[v], hit
+    # (0.17.65) a tela que perdeu a linha da kill e a achou de novo (``_woven``) lê nela a vítima nossa com certeza: a linha é uma só e
+    # tem um morto só. Aí nem a nota das outras telas precisa ser alta (TK_CLEAR), nem os dois nomes na tela da kill (TK_BOTH)
+    again = [m for m in seen[bisect_left(births, fe.t):bisect_right(births, max(ln.birth for ln in lines_) + REBORN_WINDOW_S)]
+             if m.net_all[size + v] >= TK_CLEAR and m.seen >= MIN_OBS and any(_woven(ln, m) for ln in lines_)]
+    if (again and mean[size + v] >= TK_VICTIM and len(hit) >= 2
+            and not any(e.who == NAMES[v] and not e.order_only and not e.wiped_only
+                        and (e.kind == "kill" and e.t > fe.t + LINE_GAP_S or e.kind == "morte" and not all(
+                            any(x is m for m in (*lines_, *again)) for x in e.lines)) for e in inside)):
+        return NAMES[v], [*hit, *again]
     rival = max(mean[i] for i in range(size) if i != w)
     if (max(max(ln.net_all[:size]) for ln in lines_) < TK_HALF and rival >= max(TK_TRACE, TK_RIVAL * mean[w])
             and _reads_well(fe.t, rows, {id(ln) for ln in lines_}, seen)):
         return None, []
     return None
+
+
+def _woven(a: Line, b: Line) -> bool:
+    """(0.17.65) ``a`` e ``b`` são a mesma linha física de uma tela, com o rastreio pulando de uma para a outra: a ``b``, que nasceu
+    depois, está numa fileira em que a ``a`` foi vista antes e depois, sem nenhum quadro com as duas. A linha do feed só sobe: quem está na
+    mesma fileira antes e depois estava nela no meio."""
+    if a.tile != b.tile or not a.birth < b.birth or {o.t for o in a.obs} & {o.t for o in b.obs}:
+        return False
+    return any(any(o.t < x.t and o.pos == x.pos for o in a.obs) and any(o.t > x.t and o.pos == x.pos for o in a.obs)
+               for x in b.obs)
 
 
 # a linha da kill tirada é a morte de um deles (``_foe_died``): a média da rede entre as telas num nome nosso, no máximo isto,
@@ -6278,6 +6314,22 @@ JOIN_LIFE, JOIN_STEP_S = 11, 0.5     # a linha fica 11 quadros no feed, um a cad
 # mesmo jogador matando nas duas metades, a linha tem de ter durado as duas vidas inteiras
 JOIN_SAME = 0.93
 JOIN_TWICE = 2 * JOIN_LIFE - 1
+
+
+def _unteach(lines) -> None:
+    """(0.17.65) As linhas do lance que só as regras novas acham não ajudam a descobrir os nicks dos adversários
+    (``nomegrade.Event.teaches``): o lance recebe o nome no fim, e os nomes do vídeo são os mesmos de antes."""
+    for ln in lines:
+        ln.unteaching = True
+
+
+def _over_death(fe: FeedEvent, rk: RoundKills) -> bool:
+    """(0.17.65) TRADE_TILES telas ou mais mostram juntas a linha da kill ``fe`` e a da morte de quem matou, a da kill em cima
+    (``_above``)? Então ele matou antes de morrer. As duas entram no mesmo instante, e a hora da morte, a da tela mais adiantada, sai às
+    vezes antes da hora da kill. Na 1ª live em que apareceu, "[Kason] -> [um deles]" em cima de "[outro deles] -> [Kason]" em 4 telas, com
+    a kill lida só pela rede: ela não contava, e o round ganho por eliminação saía com 4 kills."""
+    return any(len({ln.tile for ln in fe.lines for o in e.lines if (_above(ln, o) or 0) > 0}) >= TRADE_TILES
+               for e in rk.events if e.kind == "morte" and e.who == fe.who)
 
 
 def _joined_halves(lines_: list[Line], joined: dict, messages: set[int],
@@ -6560,6 +6612,17 @@ def _first_piece(ln: Line, tile_lines: list[Line]) -> Line:
     return ln
 
 
+def _floating(m: Line, ln: Line, feed: list[Line]) -> bool:
+    """(0.17.65) A linha ``m`` não é do feed: ela nasce em cima da fileira em que ``ln`` nasceu em outra tela, e a tela dela não mostra
+    nenhuma linha nas fileiras de baixo em nenhum quadro seu. A linha nova entra embaixo e empurra as outras: sem nada embaixo, o que o
+    detector pegou é o cenário (ou um texto da imagem). Numa tela em que nenhum nome é lido, um pedaço assim, a "morte do Atom" para a
+    rede, tirava a última kill do Atom do round."""
+    if not m.obs or not ln.obs or m.obs[0].pos <= ln.obs[0].pos:
+        return False
+    row = {o.t: o.pos for o in m.obs}
+    return not any(x is not m and x.tile == m.tile and any(o.t in row and o.pos < row[o.t] for o in x.obs) for x in feed)
+
+
 def _outlived(ln: Line, e: FeedEvent) -> bool:
     """(0.17.49) A trilha ``ln`` mostra duas linhas do feed, a dela e a da kill ``e`` do mesmo jogador, contada em outras
     telas: ela durou mais que a vida de uma linha (REBORN_LIFE quadros, mesmo tapada em parte deles) e acaba junto
@@ -6570,6 +6633,13 @@ def _outlived(ln: Line, e: FeedEvent) -> bool:
     return (end - ln.birth) * FPS >= REBORN_LIFE and any(
         m.tile != ln.tile and m.obs and m.obs[0].pos == 0 and ANOTHER_LIFE <= m.seen <= REBORN_LIFE
         and m.birth - ln.birth > GROUP_GAP_S and abs(_last_seen(m) - end) <= PUSHED_S for m in e.lines)
+
+
+# (0.17.65) a trilha que passou da linha de uma kill nossa para a da seguinte (``_swapped_halves``): a rede em cada foto, a da linha que
+# subiu, e até quando ela sobe
+SWAP_NET = 0.90
+SWAP_ABOVE = 0.95
+SWAP_S = 2.0
 
 
 def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, str, str, Line]]:
@@ -6593,6 +6663,47 @@ def _solo_lines(feed: list[Line], owners: dict[int, str]) -> list[tuple[Line, st
         if _key_of(*label(ln, owners.get(ln.tile))[:2]) == (kind, who):
             out.append((ln, kind, who, _first_piece(ln, by_tile[ln.tile])))
     return sorted(out, key=lambda x: (x[0].birth, x[0].tile))
+
+
+def _swapped_halves(feed: list[Line]) -> list[tuple[Line, str, str, Line]]:
+    """(0.17.65) A kill que entrou no lugar de outra com o rastreio parado na fileira: a trilha começa na linha de uma kill nossa ("A
+    -> X"), a linha sobe, e a trilha fica embaixo, agora na linha nova ("B -> Y"). A média da rede da trilha se divide entre os dois nomes
+    (0,49 e 0,49) e nenhum valia. É assim quando a mesma tela mostra logo em cima, a partir de um quadro, a linha do A que subiu
+    (SWAP_ABOVE), e nas fotos da trilha a rede lê o A em todas as de antes desse quadro e o B, outro dos nossos, em todas as de depois
+    (SWAP_NET), sem um nosso como vítima. Devolve a segunda metade, no formato de ``_solo_lines``: ela passa pelas regras da linha de
+    uma tela só (``_net_solo``)."""
+    size, out = len(NAMES), []
+    by_tile: dict[int, list[Line]] = {}
+    for ln in feed:
+        if getattr(ln, "net_all", None) is not None and ln.obs:
+            by_tile.setdefault(ln.tile, []).append(ln)
+    for ln in feed:
+        if not getattr(ln, "alt_net", False) or getattr(ln, "net_all", None) is None or not ln.obs:
+            continue
+        if max(ln.net_all[:size]) >= SOLO_NET or sum(ln.net_all[:size]) < SOLO_NET:
+            continue                                # um nome só na trilha, ou nenhum
+        for up in by_tile[ln.tile]:
+            a = max(range(size), key=lambda i: up.net_all[i])
+            if (up is ln or not 0 < up.birth - ln.birth <= SWAP_S or up.net_all[a] < SWAP_ABOVE or up.obs[0].pos != ln.obs[0].pos + 1
+                    or _above(up, ln) != 1):
+                continue
+            old, new = ([o for o in ln.alt if (o.t < up.birth) is first] for first in (True, False))
+            seen = ln.seen - round((up.birth - ln.birth) * FPS)
+            if not old or not new or seen < SOLO_SEEN or any(o.names[a][2] < SWAP_NET for o in old):
+                continue
+            net = [float(np.mean([o.names[i][k] for o in new])) for k in (2, 0) for i in range(size)]
+            b = max(range(size), key=lambda i: net[i])
+            if b == a or any(o.names[b][2] < SWAP_NET for o in new) or 1 - sum(net[size:]) < SOLO_OTHER:
+                continue
+            obs = [o for o in ln.obs if o.t >= up.birth]
+            if not obs:
+                continue
+            half = replace(ln, birth=up.birth, seen=seen, obs=obs, alt=new)
+            half.net_all, half.alt_net = net, True
+            _unteach([half])
+            out.append((half, "kill", NAMES[b], half))
+            break
+    return out
 
 
 def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str, Line]], feed: list[Line],
@@ -6645,13 +6756,16 @@ def _net_solo(ev, rk: RoundKills, solo: list[tuple[Line, str, str, Line]], feed:
             continue
         near = [m for m in feed if m.tile != ln.tile and abs(m.birth - ln.birth) <= LINE_GAP_S]
         at = NAMES.index(who) + (len(NAMES) if kind == "kill" else 0)
-        if any((getattr(m, "net_all", None) or (0.0,) * (2 * len(NAMES)))[at] >= OTHER_ROLE
-               and not (kind == "morte" and _older_kill(m, ln, who, rk)) for m in near):
+        other = [m for m in near if (getattr(m, "net_all", None) or (0.0,) * (2 * len(NAMES)))[at] >= OTHER_ROLE
+                 and not (kind == "morte" and _older_kill(m, ln, who, rk))]
+        if any(not _floating(m, ln, feed) for m in other):
             continue
         if any(_same_line(ln, e) for e in rk.events):
             continue
         if _unseen(ln, feed, spans) or kind == "kill" and _friendly(ln, who, rk, near, owners):
             continue
+        if other:
+            _unteach([piece])
         rk.events.append(fe)
         if kind == "kill":
             rk.kills[who] = rk.kills.get(who, 0) + 1
@@ -7752,7 +7866,7 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
     late = {} if single else _late_events(evs, windows)
     fresh = {} if single else _fresh_late_events(evs, windows)
     back = {} if single else _back_events(evs, windows, _read_presence(presence, lent or {}), {ln.tile for ln in feed})
-    solo = [] if single else _solo_lines(feed, owners)
+    solo = [] if single else sorted(_solo_lines(feed, owners) + _swapped_halves(feed), key=lambda x: (x[0].birth, x[0].tile))
     spans = _tile_spans(presence) if solo else {}
     joint = [] if single else _joint_reads(feed, presence)
     pushed = [] if single else _pushed_reads(feed)
@@ -7780,9 +7894,12 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             inside = sorted(inside + _joined_deaths([h for h in dying if start <= h[0] < hi], inside, won, feed),
                             key=lambda e: (e.t, e.kind, e.who))
         weak: list[FeedEvent] = []
+        again: list[FeedEvent] = []                 # (0.17.65) a morte do nosso fogo amigo achada de novo (``_woven``)
         need = [fe for fe in needed if start <= fe.t < hi]
         reborn: list[FeedEvent] = []
         for fe in inside:
+            if any(fe is e for e in again):
+                continue
             if fe.reborn or fe.copies:
                 reborn.append(fe)
                 if fe.reborn:
@@ -7796,10 +7913,13 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
             if fe.by_line and fe.who in rk.died:
                 continue
             if (fe.kind == "kill" and fe.who in rk.died and fe.lines
-                    and all(getattr(x, "net_only", False) for x in fe.lines)):
+                    and all(getattr(x, "net_only", False) for x in fe.lines) and not _over_death(fe, rk)):
                 # a kill que só a rede leu, de quem já morreu no round (vs JJ 12/9 Villa round 6: a
-                # linha de 1336,5 lida "Hotancold" 0,71 pela rede, com ele morto desde 1294,5)
+                # linha de 1336,5 lida "Hotancold" 0,71 pela rede, com ele morto desde 1294,5). (0.17.65) Menos a que as telas
+                # mostram em cima da linha da morte dele (``_over_death``): ele matou antes de morrer
                 continue
+            if fe.kind == "kill" and fe.who in rk.died and fe.lines and all(getattr(x, "net_only", False) for x in fe.lines):
+                _unteach(fe.lines)
             if fe.kind == "kill" and fe.lines:
                 # a linha com as duas caixinhas da mesma cor (o lado pela cor perto de 0, em SAME_TEAM_TILES telas ou
                 # mais) não é kill nossa: é fogo amigo nosso ou o adversário matando o adversário (DZ Acad 6/11 Bank
@@ -7823,10 +7943,17 @@ def _decide(maps, lines_: list[Line], objective, devices, slots, single: bool, p
                         victim, hit = shot
                         if victim is None:
                             foes.append(fe)
+                        same = [e for e in inside if e.kind == "morte" and e.who == victim and e.lines
+                                and all(any(x is ln for ln in hit) for x in e.lines)]
+                        if same:
+                            _unteach(hit)
+                            again += same
                         if victim is not None and victim not in rk.died and not any(
-                                e.kind == "morte" and e.who == victim and not (e.order_only or e.wiped_only) for e in inside):
-                            rk.events.append(FeedEvent(min(ln.birth for ln in hit), "morte", victim, 1, len(hit),
-                                                       {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in hit}, lines=tuple(hit)))
+                                e.kind == "morte" and e.who == victim and not (e.order_only or e.wiped_only)
+                                and not any(e is x for x in again) for e in inside):
+                            rk.events.append(FeedEvent(min(ln.birth for ln in hit), "morte", victim, 1, len({ln.tile for ln in hit}),
+                                                       {ln.tile: (ln.birth, -ln.obs[0].pos) for ln in reversed(hit)},
+                                                       lines=tuple(hit)))
                             rk.events.sort(key=lambda e: (e.t, e.kind, e.who))
                             rk.died.add(victim)
                         continue
@@ -8493,6 +8620,30 @@ def _whose_deaths(rk: RoundKills, ours: list, told: dict, by_order: dict[int, st
     return whose
 
 
+def _fifth_kill(ev, rk: RoundKills) -> float | None:
+    """(0.17.65) A hora da kill nossa que matou o último dos 5 adversários, no round ganho em que o feed deu as 5 (sem as de hora
+    estimada); None se não deu, ou se um evento de duas kills não diz a hora da 2ª (``_kill_times``). O round acaba nela: a barra some
+    de todas as telas de uma vez, e parecia a morte de quem ainda estava vivo (a 5ª kill e a "morte" do próprio jogador que a fez, no
+    mesmo instante). A morte de verdade nessa hora é a da troca de tiros, e essa está no feed."""
+    result = getattr(ev, "fixed_from", None) or getattr(ev, "result", None)
+    kills = [_kill_times(e) for e in rk.events if e.kind == "kill" and not e.spliced]
+    if result != WIN or None in kills or sum(map(len, kills)) < ROUND_KILLS:
+        return None
+    return sorted(t for times in kills for t in times)[ROUND_KILLS - 1]
+
+
+def _kill_times(e: FeedEvent) -> list[float] | None:
+    """A hora de cada kill do evento. As kills juntas (``FeedEvent.count``) têm uma linha cada: a hora da 1ª, da 2ª... é a do meio entre
+    as telas que mostram todas elas. None se nenhuma tela mostra: só se sabe a hora da 1ª."""
+    if e.count == 1:
+        return [e.t]
+    births: dict[int, list[float]] = {}
+    for ln in e.lines:
+        births.setdefault(ln.tile, []).append(ln.birth)
+    full = [sorted(some) for some in births.values() if len(some) == e.count]
+    return [float(np.median(times)) for times in zip(*full)] if full else None
+
+
 def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | None = None,
                 feed: list[Line] | None = None) -> dict:
     """Os 10 ícones da barra de cima (``icones.IconWatcher``, leituras da 0.17.39 em diante; ideia do analista): o
@@ -8614,8 +8765,12 @@ def _icon_rules(windows, icons: dict, owners: dict[int, str], maps: list[int] | 
         at = {id(d): d.times for d in ours}
         rk.icon_times = {who: dict(at[i]) for who, i in whose.items() if i in at}
 
+        over = _fifth_kill(ev, rk)
+
         def icon_death(who: str, d) -> None:
             """A morte que só os ícones deram."""
+            if over is not None and d.t >= over:        # (0.17.65: com os 5 deles mortos, quem some é a barra)
+                return
             rk.died.add(who)
             rk.icon_deaths.append((who, d.t))
             rk.icon_times[who] = dict(d.times)

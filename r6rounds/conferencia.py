@@ -159,6 +159,7 @@ _GRUPO_4 = (
     ("releitura_morte", CONFERIR, (KILLS,), True, "Morte"),
     ("releitura_duelo", CONFERIR, (), False, "1º duelo"),
     ("releitura_tk", CONFERIR, (), False, "1º duelo"),
+    ("releitura_corrigiu", SABER, (), False, "Releitura"),        # (o que ``releitura.correct`` consertou sozinho)
     ("releitura_nao_feita", CONFERIR, (), False, "Kills"),        # (um da live inteira, ou um por mapa)
     # objetivo, personagem, bomb
     ("objetivo_contra_o_icone", CONFERIR, (OBJ,), True, "Objetivo"),
@@ -166,7 +167,13 @@ _GRUPO_4 = (
     ("plant_cedo", CONFERIR, (), False, "Objetivo"),
     ("autor_morto_antes", CONFERIR, (OBJ,), True, "Objetivo"),
     ("plant_sem_hora", CONFERIR, (), False, "Objetivo"),          # (medida em 29/12: 4 rounds, os 4 acertados à mão)
+    # (medida em 30/12, 77 lives de treino: só com relógio "?", 4 rounds, os 4 com a hora do plant errada)
+    ("plant_longe_do_fim", CONFERIR, (), False, "Objetivo"),
     ("personagem_banido", CONFERIR, (PICK,), True, "Personagem"),
+    # (medida em 30/12: 6 rounds em 3.058 de treino, 4 deles errados)
+    ("personagem_contra_o_cartao", CONFERIR, (PICK,), True, "Personagem"),
+    # W/L: nunca sobe (medida em 30/12: nenhum round certo aceso em 3.058 de treino; com o W/L trocado de propósito, 395 de 435)
+    ("wl_contra_as_mortes", CONFERIR, (), False, "W/L"),
     ("cadeado_das_bombs", CONFERIR, (), False, "Bomb"),           # (nunca sobe: o cadeado não troca nem apaga)
     ("ban_revelacao_discorda", CONFERIR, (), False, "Bans"),      # (um por mapa)
 )
@@ -378,7 +385,7 @@ class Video:
 # --------------------------------------------------------------------------
 
 def conferir(maps, source=None, *, kills_note: str | None = None, regras=None, estrito: bool = False,
-             log=None) -> list[Alerta]:
+             log=None, falhas: list | None = None) -> list[Alerta]:
     """Os alertas do vídeo, na ordem em que o analista preenche: primeiro os do vídeo inteiro, depois os mapas na ordem
     do vídeo, em cada mapa primeiro os alertas do mapa inteiro e depois os rounds de 1 a 12, e em cada round "?" antes
     de conferir antes de só para saber.
@@ -386,7 +393,8 @@ def conferir(maps, source=None, *, kills_note: str | None = None, regras=None, e
     Só lê ``maps`` (pode ser chamada mais de uma vez: dá a mesma lista). ``kills_note``: o aviso do vídeo inteiro que
     só a análise tem (``job.analyze_video``). ``regras``: só essas (os ids), para o teste e a medição. A conta que dá
     erro, ou que devolve um alerta com um campo de outro tipo (``_arrumado``), não derruba a análise: a regra dela não
-    acende, e ``log`` (o da análise) recebe uma linha dizendo qual foi; e o alerta com o nível acima do da tabela desce
+    acende, ``log`` (o da análise) recebe uma linha dizendo qual foi, e ``falhas`` (uma lista de quem chamou) recebe os ids
+    dela, para o veredito da live não dizer que tudo foi conferido (``veredito.dar``); e o alerta com o nível acima do da tabela desce
     para o da tabela (subir é só lá). ``estrito`` (os testes): em vez disso, o erro aparece."""
     so = None if regras is None else set(regras)
     v = Video(maps, source, kills_note)
@@ -402,6 +410,8 @@ def conferir(maps, source=None, *, kills_note: str | None = None, regras=None, e
         except Exception as erro:      # noqa: BLE001 - é só um aviso a mais: a análise e os arquivos não dependem dele
             if estrito:
                 raise
+            if falhas is not None:
+                falhas += sorted(dela, key=ORDEM.get)
             if log is not None:
                 with contextlib.suppress(Exception):
                     log(f"Alertas: a conta de {_e(sorted(dela, key=ORDEM.get))} deu erro e os alertas dela não saíram "
@@ -477,15 +487,19 @@ def chave(alerta: Alerta) -> str:
 # alertas.json e o bloco do resultado.txt
 # --------------------------------------------------------------------------
 
-def gravar(pasta, alertas, source=None) -> Path:
-    """Grava os alertas na pasta do vídeo (``ARQUIVO``). É saída pura da análise: o "Já vi" fica em outro arquivo.
-    Do vídeo só vão o id do YouTube e o título."""
+def gravar(pasta, alertas, source=None, veredito=None) -> Path:
+    """Grava os alertas na pasta do vídeo (``ARQUIVO``), com o veredito da live (``veredito.Veredito``, 0.17.66) se houver.
+    É saída pura da análise: o "Já vi" fica em outro arquivo. Do vídeo só vão o id do YouTube e o título."""
     from . import __version__
 
     path = Path(pasta) / ARQUIVO
     data = {"formato": FORMATO, "versao": __version__,
             "video": {"id": getattr(source, "video_id", None) or "", "titulo": getattr(source, "title", None) or ""},
             "alertas": [asdict(a) for a in alertas or ()]}
+    if veredito is not None:
+        from .veredito import para_json
+
+        data["veredito"] = para_json(veredito)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".tmp")
     partial.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -584,6 +598,9 @@ NOTA_BAN_DADO = "ban dado pelo analista para esta live"
 # round 6 (as duas metades do placar); a prorrogação fica sem lado.
 NOME_DO_LADO = {"ATK": "Ataque", "DEF": "Defesa"}
 METADE = 6
+TIME = 5                                # os jogadores de cada time
+ACAO_ATE_S = 600.0                      # comeco_da_acao: até onde, antes do banner, se procura o começo da ação do round
+SOZINHO_S = 3.0                         # sozinho_na_abertura: a linha relida é a da abertura até esta distância
 # Sem o lado do placar, vale o da fase de bans se pelo menos tantos bans dizem o lado (e nenhum diz o contrário). De
 # junho a dezembro esse lado bateu com a coluna Side do analista em todos os mapas em que ela está preenchida, sempre
 # com 6 bans ou mais.
@@ -633,6 +650,27 @@ def so_remake(notas) -> bool:
     return bool(notas) and all(n.startswith("REMAKE") and "conferir" not in n for n in notas)
 
 
+_PLACAR_CONTRA = re.compile(r"linha do tempo indica [WL], mas (\d+) telas leram [WL]: conferir")
+
+
+def so_placar_contra(notas) -> bool:
+    """As observações do round só dizem que um placar visto de relance indicava o contrário do banner lido em 2 telas ou mais
+    (``rounds.apply_timeline``), fora a de partida recriada."""
+    contra = [_PLACAR_CONTRA.fullmatch(n) for n in notas if not so_remake([n])]
+    return bool(contra) and all(m is not None and int(m[1]) >= 2 for m in contra)
+
+
+def eliminacao(r: Round) -> str | None:
+    """Quem ganhou o round pela conta das mortes: "L" com os nossos 5 mortos, "W" com os 5 deles (as kills nossas e as mortes
+    deles sem kill nossa); None se nenhum time foi eliminado, se os dois foram, ou com as kills "?"."""
+    rk = r.rk
+    if rk is None or rk.not_read:
+        return None
+    nossos = len(rk.died) >= TIME
+    deles = sum(rk.kills.values()) + sum(tipo == "morte" for _, tipo in rk.theirs) == TIME
+    return None if nossos == deles else "L" if nossos else "W"
+
+
 def votos_dos_bans(values) -> tuple[int, int]:
     """Quantos bans (na ordem dos tempos, ``MapBans.values``) dizem que começamos defendendo e quantos que começamos
     atacando: no tempo em que defendemos, os nossos bans são atacantes e os deles, defensores. "-", "?" e sigla dos
@@ -647,6 +685,39 @@ def votos_dos_bans(values) -> tuple[int, int]:
             attackers_here = i // 3 in (0, 3)     # nossos do 1º tempo e deles do 2º, se defendemos primeiro
             votes[(ATTACKER in side) != attackers_here] += 1
     return votes[0], votes[1]
+
+
+def bans_do_tempo(bans, tempo: int) -> list[str]:
+    """Os títulos da planilha (``bans.SHEET_TITLES``) dos 6 bans de um tempo do mapa; [] sem saber em que lado começamos."""
+    from .bans import _group_label
+
+    if bans.we_defended_first is None:
+        return []
+    return [f"{_group_label(tempo, fileira, bans.we_defended_first)} {n}" for fileira in (0, 1) for n in (1, 2, 3)]
+
+
+def comeco_da_acao(v: Video, r: Round) -> float:
+    """O segundo do vídeo em que a ação do round pode ter começado, pelo relógio das telas (``killfeed._action_start``); 0 sem
+    esse relógio, ou no round refeito (a ação que valeu é a outra)."""
+    from .killfeed import _action_start
+
+    if r.rk is None or r.rk.redone is not None or r.ev.placeholder:
+        return 0.0
+    desde = max([r.ev.t_start - ACAO_ATE_S] + [o.ev.t_end for o in v.rounds() if not o.ev.placeholder and o.ev.t_end < r.ev.t_start])
+    comeco = _action_start(r.match.clocks, desde, r.ev.t_start)
+    return comeco if comeco > desde else 0.0
+
+
+def sozinho_na_abertura(r: Round, t: float) -> str | None:
+    """O adversário que morreu sozinho na 1ª linha do feed (``t``): a linha relida tem um nome só (``releitura.NONE`` no lugar de
+    quem matou), vista em 2 telas ou mais, e com essa morte as deles fecham em 5 no round ganho por eliminação. None senão."""
+    from .killfeed import NAMES
+    from .releitura import NONE
+
+    if not r.ev.result == eliminacao(r) == "W" or sum(tipo == "morte" for _, tipo in r.rk.theirs) != 1:
+        return None
+    linhas = [x for x in getattr(r.rk, "reread", None) or () if x.killer == NONE and x.dead and x.seen >= 2 and abs(x.t - t) <= SOZINHO_S]
+    return linhas[0].victim if len(linhas) == 1 and linhas[0].victim not in NAMES else None
 
 
 def lado_pelos_bans(bans) -> str | None:
@@ -777,15 +848,21 @@ def _wl_a_conferir(v: Video):
     """O round com o W/L lido que o relatório pinta de amarelo (``a_conferir``): a observação dele, como foi escrita.
 
     A que é só o aviso de que a partida foi recriada ali (``so_remake``) é só para saber (palavra do analista, 29/12), com o
-    W/L confirmado pelo placar: sem ele, o banner que valeu depois do remake pode não ser o do round."""
+    W/L confirmado pelo placar: sem ele, o banner que valeu depois do remake pode não ser o do round. E também a de que o placar
+    do fim de um round, visto de relance, dizia outra coisa que o banner lido em várias telas (``so_placar_contra``), quando as
+    outras duas provas do vídeo dão o W/L do banner: o placar dos rounds de perto (``score_checked``) e a eliminação
+    (``eliminacao``)."""
     for r in v.rounds():
         ev = r.ev
         if ev.result == NAO_LIDO or not a_conferir(ev):
             continue
         notas = duvidas_do_round(ev) or [n for n in ev.notes if "conferir" in n or "REMAKE" in n]
         remake = ev.score_checked and so_remake(notas)
-        yield v.alerta("wl_a_conferir", r, leu=ev.result, em=v.fim(r), nivel=SABER if remake else None,
-                       motivo=f"W/L lido {ev.result}" + (". " if remake else ", a conferir: ") + _ponto("; ".join(notas)))
+        provado = ev.score_checked and so_placar_contra(notas) and eliminacao(r) == ev.result
+        yield v.alerta("wl_a_conferir", r, leu=ev.result, em=v.fim(r), nivel=SABER if remake or provado else None,
+                       motivo=f"W/L lido {ev.result}" + (". " if remake or provado else ", a conferir: ")
+                              + _ponto("; ".join(notas))
+                              + (" O placar dos outros rounds e a eliminação confirmam o banner." if provado else ""))
 
 
 # --- a bomb ---------------------------------------------------------------------------------------
@@ -933,8 +1010,11 @@ def _sem_leitura(v: Video):
         elif rk.start_cut:
             yield v.alerta("comeco_nao_visto", r, motivo="O 1º duelo foi antes do começo do vídeo: o TAB mostra kills que o "
                            "feed não tem, as do começo do round.")
-        fora = list(dict.fromkeys(tuple(s) for s in rk.elsewhere))
-        sem = [s for s in dict.fromkeys(tuple(s) for s in [*rk.unread, *rk.unseen]) if s not in fora]
+        # (antes do começo da ação, pelo relógio das telas, ninguém mata nem morre: é a espera ou o treino antes do round)
+        acao = comeco_da_acao(v, r)
+        fora, sem = ([(max(a, acao), b) for a, b in dict.fromkeys(tuple(s) for s in vazios) if b > acao]
+                     for vazios in (rk.elsewhere, [*rk.unread, *rk.unseen]))
+        sem = [s for s in dict.fromkeys(sem) if s not in fora]
         partes = ([f"{_trechos(fora)} a live mostrava outra coisa"] if fora else []) + (
             [f"{_trechos(sem)} nenhuma tela mostrava o feed"] if sem else [])
         if partes:
@@ -944,10 +1024,17 @@ def _sem_leitura(v: Video):
 
 @conta("tk_deles_na_abertura")
 def _tk_deles_na_abertura(v: Video):
-    """A 1ª linha do feed do round foi fogo amigo deles: o 1º duelo continua o da 1ª linha com um dos nossos."""
+    """A 1ª linha do feed do round foi fogo amigo deles: o 1º duelo continua o da 1ª linha com um dos nossos. A de quem morreu
+    sozinho (``sozinho_na_abertura``) não é fogo amigo, e fica só para saber."""
     for r in v.rounds():
         t = getattr(r.rk, "their_teamkill", None)
         if t is None:
+            continue
+        sozinho = sozinho_na_abertura(r, t)
+        if sozinho is not None:
+            yield v.alerta("tk_deles_na_abertura", r, em=v.lance(t), nivel=SABER,
+                           motivo=f"A 1ª linha do feed do round é a morte de {sozinho} sem ninguém no lugar de quem matou, em "
+                                  f"{_hora(t)}: ele morreu sozinho, e as mortes deles fecham em {TIME}.")
             continue
         o_que = ("a morte de um adversário sem kill nossa (fogo amigo ou suicídio deles)"
                  if any(kind == "morte" for _, kind in r.rk.theirs) else "fogo amigo deles (um adversário matou outro)")
@@ -1037,6 +1124,7 @@ def _lances(v: Video):
 @conta("objetivo_sem_autor", "objetivo_replay_discorda")
 def _objetivo(v: Video):
     """O plant ou a desativação nossa sem dono (o envio já manda "?") e o que tem dono com o replay dando outro jogador."""
+    from .momentos import SO_PELO_RESULTADO
     from .objective import DEFUSE, PLANT
     from .replaycard import DISAGREES
 
@@ -1048,6 +1136,8 @@ def _objetivo(v: Video):
         nota = (rk.objective_note or "").strip()
         if quem is None:
             visto = {PLANT: "Plant nosso visto", DEFUSE: "Desativação nossa vista"}.get(tipo, "Plant ou desativação nossa vista")
+            if nota.startswith(SO_PELO_RESULTADO):
+                visto = "Plant ou desativação nossa"          # (nenhuma tela a mostrou: ela sai do plant e do resultado)
             yield v.alerta("objetivo_sem_autor", r, leu=NAO_LIDO, em=v.plant(r),
                            motivo=_frase(f"{visto}, sem dar para saber de quem" + (f": {nota}" if nota else "")))
         elif DISAGREES in nota:
@@ -1073,7 +1163,9 @@ def _personagem_nao_lido(v: Video):
 
 @conta("ban_nao_lido", "ban_poucas_leituras")
 def _bans(v: Video):
-    """Os bans do mapa que ficaram "?" e os que foram vistos em menos da metade das leituras da vaga."""
+    """Os bans do mapa que ficaram "?" e os que foram vistos em menos da metade das leituras da vaga. Os de um tempo sem nenhum
+    round no vídeo (a gravação começou depois dele, ou parou antes) foram feitos fora do vídeo: o alerta diz que não há o que olhar
+    nele, mas a célula continua sem resposta, e ele continua à vista."""
     from .bans import SHEET_TITLES, UNKNOWN
 
     for m in v.maps:
@@ -1081,6 +1173,9 @@ def _bans(v: Video):
         if bans is None:
             continue
         valores = bans.sheet_values()
+        rs = v.rounds(m)
+        fora = {titulo for tempo in (1, 2) if not any(r.no_video for r in rs[METADE * (tempo - 1):METADE * tempo])
+                for titulo in bans_do_tempo(bans, tempo)}
         sem = [titulo for titulo, valor in zip(SHEET_TITLES, valores) if valor == UNKNOWN]
         if sem and len(sem) == len(valores):
             motivo = (f'Bans não lidos: os {len(valores)} ficaram "?" porque não deu para saber em que lado começamos.'
@@ -1089,7 +1184,9 @@ def _bans(v: Video):
         elif sem:
             quase = [n for n in bans.notes if ", fica ?" in n]
             yield v.alerta("ban_nao_lido", match=m, leu=NAO_LIDO,
-                           motivo=f"Ban não lido: {len(sem)} de {len(valores)} ({_e(sem)})."
+                           motivo=(f"Os bans de {_e(list(dict.fromkeys(t.rsplit(' ', 1)[0] for t in sem)))} não estão no vídeo: "
+                                   "nenhum round desse tempo do mapa foi gravado. " if fora.issuperset(sem) else "") +
+                                  f"Ban não lido: {len(sem)} de {len(valores)} ({_e(sem)})."
                                   + (f" {_frase('; '.join(quase))}" if quase else ""))
         poucas = [n for n in bans.notes if " em só " in n]
         if poucas:

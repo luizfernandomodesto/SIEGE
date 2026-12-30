@@ -1,0 +1,698 @@
+"""A IA grátis do Google (0.17.66): a folha, a comparação, os alertas, a cota e a chave. A rede é sempre falsa, a chave é inventada
+e os nomes dos adversários também."""
+
+import gzip
+import json
+import time
+import urllib.error
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from r6rounds import conferencia as C
+from r6rounds import ia_feed, ia_google, veredito
+from r6rounds.killfeed import NAMES
+
+CHAVE = "chave-INVENTADA-para-teste-0000"
+RUIM = '{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}}'
+DO_DIA = '{"error": {"message": "Quota exceeded for metric: generate_requests_per_model_per_day, limit: 20"}}'
+POR_MINUTO = '{"error": {"message": "Quota exceeded for metric: generate_requests_per_minute, limit: 5"}}'
+
+
+@pytest.fixture(autouse=True)
+def _pc_limpo(tmp_path, monkeypatch):
+    """Uma pasta de configuração só do teste, e a rede de verdade proibida."""
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
+    monkeypatch.setattr(ia_google.Cliente, "_descanso", {})
+    monkeypatch.setattr(ia_feed, "POUCAS", 1)            # (as folhas daqui têm uma linha por round)
+    monkeypatch.setattr(ia_google.urllib.request, "build_opener", lambda *_: pytest.fail("o teste foi à internet"))
+
+
+def certo(*rounds):
+    """A resposta do Google: ``rounds`` = {round: [(quem matou, quem morreu)]}."""
+    dados = {"rounds": [{"round": n, "kills": [{"second": 60.0 + i, "killer": a, "victim": b, "sure": True}
+                                               for i, (a, b) in enumerate(linhas)]} for r in rounds for n, linhas in r.items()]}
+    return 200, json.dumps({"choices": [{"message": {"content": json.dumps(dados)}}]})
+
+
+class Google:
+    """O Google de mentira: ``respostas`` na ordem (a última se repete); exceção é levantada. Guarda o que foi pedido."""
+
+    def __init__(self, *respostas):
+        self.respostas, self.modelos, self.corpos, self.dormiu, self.hora = list(respostas), [], [], [], time.time()
+
+    def __call__(self, caminho, corpo, chave, prazo):
+        assert chave == CHAVE and 0 < prazo <= ia_google.TEMPO_S
+        self.corpos.append(corpo)
+        self.modelos.append(json.loads(corpo)["model"] if corpo else caminho)
+        resposta = self.respostas.pop(0) if len(self.respostas) > 1 else self.respostas[0]
+        if isinstance(resposta, Exception):
+            raise resposta
+        return resposta
+
+    def _dormir(self, s):
+        self.dormiu.append(s)
+        self.hora += s
+
+    def cliente(self, chave=CHAVE):
+        return ia_google.Cliente(chave, enviar=self, dormir=self._dormir, agora=lambda: self.hora)
+
+
+def pasta_com_recortes(tmp_path, rounds=2, forma=ia_feed.LINHA):
+    """Uma pasta de vídeo com uma linha do feed por round: o round n começa em 100 n."""
+    pasta = tmp_path / "video"
+    pasta.mkdir(exist_ok=True)
+    linhas = [{"t": 100.0 * n + 50, "tela": 6, "n": 9} for n in range(1, rounds + 1)]
+    with gzip.open(pasta / "leituras.json.gz", "wt", encoding="utf-8") as fh:
+        json.dump({"kills": {"linhas": linhas}}, fh)
+    rng = np.random.default_rng(3)
+    recortes = np.where(rng.random((rounds, *forma)) < .5, 30, 220).astype(np.uint8)
+    np.savez_compressed(pasta / "kills_linhas.npz", recortes=recortes, linha=np.arange(rounds), obs=np.zeros(rounds, int),
+                        t=np.array([x["t"] for x in linhas]), tela=np.full(rounds, 6), pos=np.zeros(rounds, int))
+    return pasta
+
+
+def rodada(n, kills=None, morreu=(), mapa=1, nome="Bank", t0=0):
+    return ia_feed.Rodada(mapa, nome, n, 100 * n if t0 == 0 else t0, f"https://www.youtube.com/watch?v=INVENTADO&t={100 * n}s",
+                          {w: (kills or {}).get(w, 0) for w in NAMES}, frozenset(morreu))
+
+
+BATE = [("Kason", "fulano"), ("beltrano", "GMZ")]
+RODADAS = [rodada(1, {"Kason": 1}, ["GMZ"]), rodada(2, {"Kason": 1}, ["GMZ"])]
+
+
+# --------------------------------------------------------------------------
+# A folha e a conta
+# --------------------------------------------------------------------------
+
+def test_the_sheet_has_the_measured_layout(tmp_path):
+    folhas = ia_feed.Folhas(pasta_com_recortes(tmp_path))
+    folha = folhas.folha(100, 200)
+    assert folha.shape == (41, 496, 3) and (folha[:2] == (255, 0, 0)).all()       # (a linha vermelha do momento novo)
+    assert (folha[11:30, 2:84] < 128).any() and folha[2:40, 92:].std() > 40       # o rótulo e o texto da linha
+    assert folhas.folha(300, 400) is None
+    dados = ia_feed.pedido({1: folha})["messages"][0]["content"]
+    assert [p["type"] for p in dados] == ["text", "text", "image_url"] and dados[1]["text"] == "Round 1:"
+
+
+def test_a_long_round_is_read_to_its_end():
+    rounds = [rodada(1, t0=1000), rodada(2, t0=1900), rodada(3, t0=2100), rodada(4, t0=None), rodada(5, t0=2900)]
+    comecos = sorted(r.t0 for r in rounds if r.t0) + [5000]
+    ate = [ia_feed.ate_quando(r, rounds, comecos) for r in rounds if r.t0]
+    assert ate == [1904, 2104, 2520, 3320]              # (o 3 não sabe onde acaba, e o 5 é o último do mapa)
+    assert ia_feed.ate_quando(rounds[0], rounds, [1000, 9000]) == 1420
+
+
+def test_only_the_crops_leave_the_pc(tmp_path):
+    """Nem o mapa, nem o link, nem o nome da pasta vão no pedido."""
+    google = Google(certo({1: BATE, 2: BATE}))
+    ia_feed.ler(pasta_com_recortes(tmp_path), RODADAS, google.cliente(), log=lambda *_: None)
+    corpo = google.corpos[0].decode()
+    assert not any(x in corpo for x in ("Bank", "INVENTADO&t", "youtube", "video", str(tmp_path), CHAVE))
+    textos = [p["text"] for p in json.loads(corpo)["messages"][0]["content"] if p["type"] == "text"]
+    assert textos == [ia_feed.PEDIDO, "Round 1:", "Round 2:"]
+
+
+def test_the_count_of_a_round():
+    ia = ia_feed.leitura([[1, "Kasonn.100T", "fulano"], [1.5, "Kason", "Fulano"], [2, "GMZ", "Atom"], [3, "", "Spiritz"],
+                          [4, "cicrano", "beltrano"]])
+    assert {n: k for n, k in ia.kills.items() if k} == {"Kason": 1}               # repetida uma vez; fogo amigo não é kill
+    assert ia.morreu == {"Atom", "Spiritz"} and len(ia.linhas) == 4
+
+
+def test_equal_different_and_unread_rounds():
+    certa = ia_feed.leitura([[60, a, b] for a, b in BATE])
+    assert ia_feed.comparar(RODADAS[0], certa) is None
+    a = ia_feed.comparar(rodada(1, {"Kason": 2}, ["GMZ"]), certa)
+    assert (a.nivel, a.round, a.celula, a.campos, a.link) == (C.SABER, 1, "Kills (IA)", (), RODADAS[0].link)
+    assert "Kason com 1 kill para a IA e 2 kills para o programa" in a.motivo and "deixou de ver" in a.motivo and "Kason > fulano" in a.motivo
+    a = ia_feed.comparar(rodada(1, {"Kason": 1}), certa)
+    assert "GMZ morreu para a IA e ficou vivo para o programa" in a.motivo and "deixou de ver" not in a.motivo and a.nivel == C.CONFERIR
+    # o "?" continua "?", e o alerta diz o que ela leu (mesmo que seja igual à conta do programa)
+    sem = ia_feed.Rodada(1, "Bank", 1, 100)
+    a = ia_feed.comparar(sem, certa)
+    assert a.leu == "?" and "Kason 1 kill; morreu GMZ" in a.motivo and a.campos == ()
+    assert "É igual" in ia_feed.comparar(RODADAS[0], certa, em_duvida=True).motivo
+    # 6 kills nossas é impossível, e ninguém morre duas vezes: quem errou foi ela
+    assert ia_feed.comparar(RODADAS[0], ia_feed.leitura([[60, "Atom", f"x{i}"] for i in range(6)])) is None
+    assert ia_feed.comparar(RODADAS[0], ia_feed.leitura([[60, "Atom", "x"], [400, "Kason", "X.ABC"]])) is None
+
+
+def test_a_line_she_missed_is_only_for_checking_when_the_second_reading_missed_it_too():
+    ia = ia_feed.leitura([[60, "Kason", "fulano"]])
+    r = rodada(1, {"Kason": 1}, ["GMZ"])
+    assert ia_feed.comparar(r, ia).nivel == C.SABER and "sai da partida" in ia_feed.comparar(r, ia).motivo
+    assert ia_feed.comparar(replace(r, relidos=frozenset({("GMZ", "morte")})), ia).nivel == C.SABER
+    a = ia_feed.comparar(replace(r, relidos=frozenset({("Kason", "kill")})), ia)
+    assert a.nivel == C.CONFERIR and "segunda leitura" in a.motivo
+    # uma linha a mais e outra a menos: conferir
+    assert ia_feed.comparar(r, ia_feed.leitura([[60, "Atom", "fulano"]])).nivel == C.CONFERIR
+
+
+def test_a_death_without_a_line_in_the_feed_is_not_a_difference():
+    """Quem sai da partida conta como morto, e o feed não tem linha: a IA não tem como ver."""
+    r = replace(rodada(1, {"Kason": 1}, ["GMZ"]), sem_linha=frozenset({"GMZ"}))
+    assert ia_feed.comparar(r, ia_feed.leitura([[60, "Kason", "fulano"]])) is None
+    a = ia_feed.comparar(r, ia_feed.leitura([[60, "Atom", "fulano"]]))
+    assert "GMZ" not in a.motivo.split("Linhas")[0]
+
+
+def test_a_kill_from_before_the_round_does_not_count():
+    linhas = [[60, a, b] for a, b in BATE]
+    assert ia_feed.comparar(RODADAS[0], ia_feed.leitura([[16.5, "Atom", "cicrano"], *linhas])) is None
+    assert ia_feed.comparar(RODADAS[0], ia_feed.leitura([[50, "Atom", "cicrano"], *linhas])).nivel == C.CONFERIR
+
+
+def test_an_opponent_with_a_similar_name_is_not_ours():
+    assert [ia_feed.nosso(n) for n in ("Jason", "Mason", "Atomic", "Tom", "Karson.XYZ", "Spirit.ABC", "Atos", "?", "")] == [None] * 9
+    assert [ia_feed.nosso(n) for n in ("KASON", "Kasonn.100T", "SpiriTz", "Hotanc0ld", "GMZ.xyz")] == [
+        "Kason", "Kason", "Spiritz", "Hotancold", "GMZ"]
+
+
+def test_the_weak_model_only_informs():
+    a = ia_feed.comparar(rodada(1), ia_feed.leitura([[60, "Atom", "fulano"]]), modelo="gemini-3.5-flash-lite")
+    assert a.nivel == C.SABER and "mais fraco" in a.motivo
+
+
+# --------------------------------------------------------------------------
+# O Google: certo, diferente, cota, ocupado, resposta quebrada, chave
+# --------------------------------------------------------------------------
+
+def _ler(tmp_path, google, rodadas=RODADAS, **mais):
+    return ia_feed.ler(pasta_com_recortes(tmp_path, len(rodadas)), rodadas, google.cliente(), log=lambda *_: None, **mais)
+
+
+def test_a_map_that_matches_and_the_saved_answer(tmp_path):
+    google = Google(certo({1: BATE, 2: BATE}))
+    feito = _ler(tmp_path, google)
+    assert feito.alertas == [] and not feito.faltou and google.modelos == [ia_google.MODELOS[0]]
+    assert feito.resumo() == "IA do Google: conferiu Bank (2 rounds), e bateu com o programa."
+    assert _ler(tmp_path, google).leram == feito.leram and len(google.modelos) == 1      # a mesma folha não é perguntada de novo
+    assert not any(CHAVE in p.read_text(encoding="utf-8", errors="replace") for p in (tmp_path / "video").iterdir())
+
+
+def test_a_different_round_and_one_the_ai_skipped(tmp_path):
+    feito = _ler(tmp_path, Google(certo({1: [*BATE, ("Atom", "cicrano")], 2: []})))
+    assert [a.round for a in feito.alertas] == [1] and feito.pedacos == [("Bank round 2", ia_feed.SEM_LINHA)] and not feito.faltou
+    assert "com 1 round para olhar. Não conferiu Bank round 2" in feito.resumo()
+
+
+def test_a_reading_that_does_not_add_up_is_not_called_checked(tmp_path):
+    feito = _ler(tmp_path, Google(certo({1: [("Atom", f"x{i}") for i in range(6)], 2: BATE})))
+    assert feito.resumo() == f"IA do Google: conferiu Bank (1 round), e bateu com o programa. Não conferiu Bank round 1: {ia_feed.DEMAIS}."
+
+
+def test_half_an_answer_asks_only_for_the_rest(tmp_path):
+    google = Google(certo({1: BATE}), (503, ""), (503, ""), (503, ""), (503, ""), (503, ""), (503, ""), (503, ""), (503, ""), (503, ""),
+                    (503, ""), certo({2: BATE}))
+    feito = _ler(tmp_path, google)
+    assert "Não conferiu Bank round 2: " + ia_feed.PARCIAL in feito.resumo() and len(google.modelos) == 1
+    assert _ler(tmp_path, google).resumo() == feito.resumo()                       # (ocupado: fica o que já tinha)
+    ia_google.Cliente._descanso.clear()
+    assert _ler(tmp_path, google).resumo() == "IA do Google: conferiu Bank (2 rounds), e bateu com o programa."
+    assert [p["text"] for p in json.loads(google.corpos[-1])["messages"][0]["content"] if p["type"] == "text"][1:] == ["Round 2:"]
+    pedidos = len(google.modelos)
+    assert not _ler(tmp_path, google).pedacos and len(google.modelos) == pedidos
+
+
+def test_a_sheet_with_almost_nothing_is_not_sent(tmp_path, monkeypatch):
+    monkeypatch.setattr(ia_feed, "POUCAS", 20)
+    google = Google(certo({1: BATE}))
+    assert not _ler(tmp_path, google).leram and google.modelos == []
+
+
+def test_quota_goes_to_the_next_model_and_never_insists(tmp_path):
+    google = Google((429, DO_DIA), certo({1: BATE, 2: BATE}))
+    assert _ler(tmp_path, google).leram[1][2] == ia_google.MODELOS[1]
+    assert google.modelos == list(ia_google.MODELOS[:2]) and google.dormiu == []
+    # no mesmo dia o que acabou nem é tentado; no dia seguinte, sim
+    google.modelos.clear()
+    google.cliente().perguntar({}, lambda d: d)
+    assert google.modelos == [ia_google.MODELOS[1]]
+    google.hora += 26 * 3600
+    google.modelos.clear()
+    google.cliente().perguntar({}, lambda d: d)
+    assert google.modelos == [ia_google.MODELOS[0]]
+
+
+def test_no_quota_in_any_model_stops_the_live(tmp_path):
+    google = Google((429, DO_DIA))
+    feito = _ler(tmp_path, google, [RODADAS[0], rodada(2, mapa=2, nome="Border")])
+    assert google.modelos == list(ia_google.MODELOS) and not feito.leram                # (o 2º mapa nem é tentado)
+    assert feito.resumo() == "IA do Google: não conferiu Bank e Border: a cota grátis de hoje acabou."
+
+
+def test_per_minute_limit_is_not_the_end_of_the_day():
+    google = Google((429, POR_MINUTO), certo({1: BATE}))
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1]
+    google.hora += ia_google.DESCANSO_S + 1
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[0]
+
+
+def test_busy_google_few_tries_with_a_wait():
+    google = Google((503, ""), certo({1: BATE}))
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[0] and google.dormiu == list(ia_google.ESPERAS_S)
+    ia_google.Cliente._descanso.clear()
+    google = Google((503, ""))
+    comeco = google.hora
+    with pytest.raises(ia_google.SemResposta) as erro:
+        google.cliente().perguntar({}, lambda d: d)
+    assert erro.value.motivo == ia_google.OCUPADO and google.hora - comeco <= ia_google.PRAZO_S
+    assert len(google.modelos) == 2 * len(ia_google.MODELOS)
+    google.modelos.clear()                                          # (e os outros mapas não esperam tudo de novo)
+    with pytest.raises(ia_google.SemResposta):
+        google.cliente().perguntar({}, lambda d: d)
+    assert google.modelos == []
+
+
+@pytest.mark.parametrize("quebrada", ["", "<html>", '{"choices": []}', json.dumps({"choices": [{"message": {"content": '{"rounds": [{"rou'}}]}),
+                                      certo({7: BATE})[1], json.dumps({"choices": [{"message": {"content": '{"rounds": [{"round": 1}]}'}}]})])
+def test_a_broken_answer(tmp_path, quebrada):
+    google = Google((200, quebrada))
+    feito = _ler(tmp_path, google)
+    assert not feito.leram and not feito.alertas and feito.faltou[1] == ("Bank", ia_google.QUEBRADA)
+    assert google.modelos == list(ia_google.MODELOS[:2])           # (não gasta a cota de todos)
+
+
+def test_broken_answers_stop_the_live(tmp_path):
+    google = Google((200, "x"))
+    feito = _ler(tmp_path, google, [rodada(n, mapa=n, nome=f"M{n}") for n in range(1, 5)])
+    assert len(google.modelos) == 4 and len(feito.faltou) == 4
+
+
+def test_a_model_that_is_gone():
+    google = Google((404, "not found"), certo({1: BATE}))
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1]
+
+
+@pytest.mark.parametrize("codigo, texto", [(400, RUIM), (401, ""), (403, "")])
+def test_a_refused_key_stops_right_away(tmp_path, codigo, texto):
+    google = Google((codigo, texto))
+    feito = _ler(tmp_path, google, [RODADAS[0], rodada(2, mapa=2, nome="Border")])
+    assert len(google.modelos) == 1 and {m for _, m in feito.faltou.values()} == {ia_google.RECUSADA}
+    assert google.cliente().testar()[0] is False
+
+
+def test_no_internet(tmp_path):
+    google = Google(ia_google._Rede())
+    feito = _ler(tmp_path, google, [RODADAS[0], rodada(2, mapa=2, nome="Border")])
+    assert len(google.modelos) == 2 and {m for _, m in feito.faltou.values()} == {ia_google.SEM_REDE}
+    assert "internet" in google.cliente().testar()[1]
+
+
+def test_a_slow_google_is_not_asked_twice_the_same():
+    google = Google(ia_google._Demorou(), certo({1: BATE}))
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1] and len(google.modelos) == 2
+    google.hora += ia_google.DESCANSO_S + 1              # (ele fica de fora por mais tempo que o ocupado)
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1] and len(google.modelos) == 3
+
+
+def test_the_queue_does_not_wait_forever(tmp_path, monkeypatch):
+    """Só conta o tempo dos pedidos, e o motivo é o dela."""
+    google = Google(certo({n: BATE for n in range(1, 7)}))
+    responde = google.__call__
+
+    def lento(*a):
+        google.hora += 260
+        return responde(*a)
+
+    cliente = ia_google.Cliente(CHAVE, enviar=lento, dormir=google._dormir, agora=lambda: google.hora)
+    rodadas = [rodada(n, {"Kason": 1}, ["GMZ"], mapa=n, nome=f"M{n}") for n in range(1, 7)]
+    feito = ia_feed.ler(pasta_com_recortes(tmp_path, 6), rodadas, cliente, log=lambda *_: None)
+    assert len(feito.leram) == 3 and feito.faltou == {m: (f"M{m}", ia_feed.PASSOU) for m in (4, 5, 6)}
+
+
+@pytest.mark.parametrize("problema", ["sem rede", "sem cota", "parar"])
+def test_what_was_already_read_never_leaves_the_verdict(tmp_path, monkeypatch, problema):
+    """Conferir de novo e parar (ou ficar sem internet) num mapa não apaga o alerta do mapa seguinte, lido da outra vez."""
+    pasta = pasta_com_recortes(tmp_path, 3)
+    monkeypatch.setattr(ia_feed, "da_pasta", lambda _: [rodada(n, {"Kason": 1}, ["GMZ"], mapa=n, nome=f"M{n}") for n in (1, 2, 3)])
+    C.gravar(pasta, [], None, veredito.Veredito())
+    quebrada = (200, "quebrada")
+    ia_feed.de_uma_pasta(pasta, Google(certo({1: BATE}), quebrada, quebrada, certo({3: [*BATE, ("Atom", "sicrano")]})).cliente())
+    antes = veredito.da_pasta(pasta)
+    assert [(o.mapa, o.round) for o in antes.olhar] == [(3, 3)] and not antes.pode()
+    google = Google({"sem rede": ia_google._Rede(), "sem cota": (429, DO_DIA), "parar": quebrada}[problema])
+    voltas = []
+    ia_feed.de_uma_pasta(pasta, google.cliente(), parar=lambda: problema == "parar" and (voltas.append(1) or len(voltas) > 1))
+    assert veredito.da_pasta(pasta).olhar == antes.olhar and [a.mapa for a in C.ler(pasta) if a.regra == "ia_kills"] == [3]
+    assert len(google.modelos) == {"sem rede": 2, "sem cota": 5, "parar": 0}[problema]
+
+
+def test_the_folder_does_not_lose_the_proof_of_the_analysis(tmp_path, monkeypatch):
+    """O lance que nem a IA nem a releitura viram é "conferir" na análise. A pasta não guarda a releitura: com a mesma resposta,
+    conferir de novo não pode rebaixar o alerta e soltar o "pode enviar"."""
+    pasta = pasta_com_recortes(tmp_path, 1)
+    google = Google(certo({1: [("beltrano", "GMZ")]}))
+    da_analise = replace(RODADAS[0], relidos=frozenset({("GMZ", "morte")}))
+    feito = ia_feed.ler(pasta, [da_analise], google.cliente(), log=lambda *_: None)
+    assert [a.nivel for a in feito.alertas] == [C.CONFERIR]
+    C.gravar(pasta, *[(x, None, v) for x, v in [ia_feed.juntar([], veredito.Veredito(), feito.alertas, feito.resumo())]][0])
+    antes = veredito.da_pasta(pasta)
+    monkeypatch.setattr(ia_feed, "da_pasta", lambda _: [RODADAS[0]])
+    assert ia_feed.de_uma_pasta(pasta, google.cliente()).diferentes == 1 and len(google.modelos) == 1
+    assert veredito.da_pasta(pasta) == antes and not antes.pode()
+
+
+def test_stopping_in_the_middle(tmp_path):
+    google = Google(certo({1: BATE, 2: BATE}))
+    feito = _ler(tmp_path, google, [RODADAS[0], rodada(2, mapa=2, nome="Border")], parar=lambda: bool(google.modelos))
+    assert list(feito.leram) == [1] and feito.faltou == {2: ("Border", ia_feed.PARADA)}
+
+
+def test_a_dripping_answer_has_a_deadline(monkeypatch):
+    class Pinga:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read1(self, n):
+            time.sleep(.02)
+            return b"x"
+
+    monkeypatch.setattr(ia_google.urllib.request, "build_opener", lambda *_: type("A", (), {"open": lambda s, p, timeout: Pinga()})())
+    comeco = time.monotonic()
+    with pytest.raises(ia_google._Demorou):
+        ia_google.enviar("/x", b"{}", CHAVE, .2)
+    assert time.monotonic() - comeco < 5
+
+
+def test_the_key_survives_a_file_that_did_not_open(monkeypatch):
+    ia_google.guardar_chave(CHAVE)
+    le = ia_google.Path.read_text
+    with monkeypatch.context() as m:
+        m.setattr(ia_google.Path, "read_text", lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+        assert ia_google._gravar(parados={}) is False and ia_google.chave() == ""
+    assert ia_google.Path.read_text is le and ia_google.chave() == CHAVE
+
+
+def test_one_screen_live_and_missing_files(tmp_path):
+    google = Google(certo({1: BATE}))
+    feito = ia_feed.ler(pasta_com_recortes(tmp_path, 2, (58, 875)), RODADAS, google.cliente(), log=lambda *_: None)
+    assert "uma tela só" in feito.resumo() and google.modelos == []
+    feito = ia_feed.ler(tmp_path / "nada", RODADAS, google.cliente(), log=lambda *_: None)
+    assert ia_feed.SEM_FEED in feito.resumo()
+
+
+def test_the_key_stays_in_this_pc_and_is_never_shown(tmp_path, monkeypatch):
+    assert ia_google.chave() == "" and ia_feed.cliente_deste_pc() is None
+    assert ia_google.guardar_chave(CHAVE) and ia_google.chave() == CHAVE
+    assert (tmp_path / "config" / "R6 Rounds" / ia_google.ARQUIVO).exists()
+    assert CHAVE not in repr(ia_feed.cliente_deste_pc())
+    ia_google.guardar_chave("")
+    assert ia_google.chave() == ""
+    assert ia_google.limpar(f' "{CHAVE}"\n') == CHAVE and not ia_google.parece_chave("com espaço e acentuação aqui")
+
+    class Aberto:
+        def open(self, pedido, timeout):
+            raise urllib.error.URLError(f"erro com {pedido.get_header('Authorization')}")
+
+    monkeypatch.setattr(ia_google.urllib.request, "build_opener", lambda *_: Aberto())
+    with pytest.raises(ia_google._Rede) as erro:
+        ia_google.enviar("/models", None, CHAVE, 1)
+    assert CHAVE not in str(erro.value) and erro.value.__context__ is None and erro.value.__cause__ is None
+
+
+@pytest.mark.parametrize("utc, dia", [("2026-12-30T07:59", "2026-12-29"), ("2026-12-30T08:00", "2026-12-30"),
+                                      ("2026-07-01T06:59", "2026-06-30"), ("2026-07-01T07:00", "2026-07-01"),
+                                      ("2026-03-08T09:59", "2026-03-08"), ("2026-11-02T07:30", "2026-11-01")])
+def test_the_quota_day_is_the_pacific_one(utc, dia):
+    import datetime as dt
+
+    assert ia_google.dia_do_pacifico(dt.datetime.fromisoformat(utc + "+00:00").timestamp()) == dia
+
+
+# --------------------------------------------------------------------------
+# Os alertas, o veredito e a análise
+# --------------------------------------------------------------------------
+
+def _alerta(mapa, n, nivel=C.CONFERIR, regra="releitura_kills"):
+    return C.Alerta(regra, nivel, mapa, "Bank", n, "Kills", motivo="outra dúvida")
+
+
+def test_joining_changes_only_what_is_hers():
+    antes = [_alerta(1, 2), _alerta(1, 5, C.SABER)]
+    v = veredito.Veredito((veredito.Olhar(1, "Bank", 2, ("Kills",), ("outra dúvida",), chaves=(C.chave(antes[0]),)),), (), ("um aviso",))
+    dela = [ia_feed.comparar(rodada(n), ia_feed.leitura([[60, "Atom", "x"]])) for n in (1, 2)]
+    todos, novo = ia_feed.juntar(antes, v, dela, "IA do Google: resumo.")
+    assert [(a.regra, a.round) for a in todos] == [("ia_resumo", 0), ("ia_kills", 1), ("releitura_kills", 2), ("ia_kills", 2),
+                                                   ("releitura_kills", 5)]
+    assert [(o.round, o.o_que) for o in novo.olhar] == [(1, ("Kills (IA)",)), (2, ("Kills", "Kills (IA)"))]
+    assert novo.titulo() == "Olhe 2 rounds antes de enviar." and novo.avisos == ("um aviso", "IA do Google: resumo.")
+    assert C.marcas(todos) == C.marcas(antes) == {}                 # (nada vira "?")
+    assert novo.falta_olhar({C.chave(a) for a in todos}) == ()      # ("Já vi" vale para os dela)
+    # de novo, sem nada diferente: volta a ser o que era
+    todos, novo = ia_feed.juntar(todos, novo, [], "IA do Google: outro.")
+    assert [a for a in todos if a.regra != "ia_resumo"] == antes and novo.olhar == v.olhar
+    assert novo.avisos == ("um aviso", "IA do Google: outro.")
+    assert ia_feed.juntar(None, None, [], "x")[1] is None
+
+
+def _analise(tmp_path, monkeypatch, google):
+    """``job.analyze_video`` de uma varredura inventada, com as kills de cada round e os recortes dele."""
+    from test_rounds import _video
+
+    from r6rounds import job
+    from r6rounds.killfeed import RoundKills
+    from r6rounds.rounds import build_rounds
+
+    maps = build_rounds(_video("WLWLWLWLWLWL"))
+    maps[0].name = "Bank"
+    for ev in maps[0].rounds:
+        ev.kills = RoundKills({})
+    modelo = pasta_com_recortes(tmp_path, 1)
+    crops = dict(np.load(modelo / "kills_linhas.npz"))
+    from r6rounds.inicio_round import _all_starts
+
+    comecos = sorted(dict(_all_starts(maps)[0][1]).values())
+    linhas = [{"t": t + 30, "tela": 6, "n": 9} for t in comecos]
+    n = len(linhas)
+    crops |= {"recortes": np.repeat(crops["recortes"], n, 0), "linha": np.arange(n), "obs": np.zeros(n, int),
+              "t": np.array([x["t"] for x in linhas]), "tela": np.full(n, 6), "pos": np.zeros(n, int)}
+
+    def scan(source, reader, options, *, log, on_progress, stats):
+        stats.readings = {"kills": {"linhas": linhas}, "kills_linhas": crops}
+        return maps
+
+    monkeypatch.setattr(job, "scan", scan)
+    if google is not None:
+        monkeypatch.setattr(ia_feed, "cliente_deste_pc", google.cliente)
+    video = tmp_path / "vs Inventados.mp4"
+    video.write_bytes(b"")
+    ditos = []
+    settings = job.JobSettings(output_dir=tmp_path / "saida")
+    return job.run_job(str(video), None, settings, log=ditos.append), "\n".join(ditos)
+
+
+def test_the_analysis_with_the_ai(tmp_path, monkeypatch):
+    sem, _ = _analise(tmp_path, monkeypatch, None)
+    antes = _planilha(sem.out_dir)
+    assert "não há chave neste PC" in next(a for a in sem.alerts if a.regra == "ia_resumo").motivo and not any(
+        ia_feed.NOME in a for a in sem.veredito.avisos)
+    com, ditos = _analise(tmp_path, monkeypatch, Google(certo({n: [("Atom", "fulano")] for n in range(1, 13)})))
+    assert _planilha(com.out_dir) == antes                          # nenhuma célula muda
+    dela = [a for a in com.alerts if a.regra == "ia_kills"]
+    assert len(dela) == 12 and {a.nivel for a in dela} == {C.CONFERIR}
+    assert "conferiu Bank (12 rounds), com 12 rounds para olhar" in ditos and CHAVE not in ditos
+    assert C.ler(com.out_dir) == com.alerts and "Atom com 1 kill para a IA" in (com.out_dir / "resultado.txt").read_text(encoding="utf-8")
+    assert (com.out_dir / ia_feed.RELATO).exists()
+
+
+@pytest.mark.parametrize("problema", [(429, DO_DIA), (400, RUIM), (200, "quebrada"), ia_google._Rede(), ValueError(CHAVE)])
+def test_the_analysis_ends_whatever_happens_to_the_ai(tmp_path, monkeypatch, problema):
+    sem, _ = _analise(tmp_path, monkeypatch, None)
+    com, ditos = _analise(tmp_path, monkeypatch, Google(problema))
+    assert _planilha(com.out_dir) == _planilha(sem.out_dir) and com.veredito.olhar == sem.veredito.olhar
+    assert "IA do Google: não conferiu Bank" in ditos and CHAVE not in ditos
+    assert "não conferiu Bank" in (com.out_dir / "resultado.txt").read_text(encoding="utf-8")
+
+
+def test_who_left_the_match_is_not_an_alert(tmp_path, monkeypatch):
+    from r6rounds import job, killfeed
+
+    conferir = job.conferencia.conferir
+
+    def com_saida(maps, *a, **k):
+        ev = maps[0].rounds[2]
+        if "GMZ" not in ev.kills.died:
+            assert killfeed.apply_left(maps, [[ev.t_start - 20, "GMZ", "x"]])
+        return conferir(maps, *a, **k)
+
+    monkeypatch.setattr(job.conferencia, "conferir", com_saida)
+    com, _ = _analise(tmp_path, monkeypatch, Google(certo({n: [("fulano", "beltrano")] for n in range(1, 13)})))
+    assert "GMZ" in com.maps[0].rounds[2].kills.died and not [a for a in com.alerts if a.regra == "ia_kills"]
+
+
+def _planilha(pasta):
+    from r6rounds.report import SHEET_FILE, read_sheet
+
+    return read_sheet(pasta / SHEET_FILE)
+
+
+def test_a_folder_already_done(tmp_path):
+    from r6rounds import report
+    from r6rounds.killfeed import RoundKills
+    from r6rounds.rounds import build_rounds
+    from r6rounds.video import VideoSource
+    from test_rounds import _video
+
+    maps = build_rounds(_video("WLWLWLWLWLWL"))
+    maps[0].name = "Nighthaven Labs"
+    for ev in maps[0].rounds:
+        ev.kills = RoundKills({})
+    pasta = pasta_com_recortes(tmp_path, 1)
+    source = VideoSource(path=tmp_path / "x.mp4", title="vs Inventados", video_id="INVENTADO00")
+    report.write_outputs(source, maps, pasta)
+    rodadas = ia_feed.da_pasta(pasta)
+    # (a planilha não diz o que a releitura viu nem quem morreu sem linha no feed)
+    assert rodadas == [replace(r, relidos=None, sem_linha=frozenset()) for r in ia_feed.da_analise(maps, source)]
+    assert rodadas[0].t0 is not None and rodadas[1].link == f"https://www.youtube.com/watch?v=INVENTADO00&t={rodadas[1].t0}s"
+    linhas = [{"t": r.t0 + 30, "tela": 6, "n": 9} for r in rodadas]
+    with gzip.open(pasta / "leituras.json.gz", "wt", encoding="utf-8") as fh:
+        json.dump({"kills": {"linhas": linhas}}, fh)
+    z = dict(np.load(pasta / "kills_linhas.npz"))
+    z |= {"recortes": np.repeat(z["recortes"], 12, 0), "linha": np.arange(12), "t": np.array([x["t"] for x in linhas])}
+    np.savez_compressed(pasta / "kills_linhas.npz", **z)
+    antes = _planilha(pasta)
+    feito = ia_feed.de_uma_pasta(pasta, Google(certo({n: [("Atom", "fulano")] for n in range(1, 13)})).cliente(), log=lambda *_: None)
+    assert feito.diferentes == 12 and _planilha(pasta) == antes
+    assert sum(a.regra == "ia_kills" for a in C.ler(pasta)) == 12 and C.video_gravado(pasta)["titulo"] == "vs Inventados"
+    assert veredito.da_pasta(pasta).olhar[0].mapa_nome == "Labs"
+
+
+# --------------------------------------------------------------------------
+# A janela
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    from r6rounds import gui
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("sem tela")
+    janela = gui.build(root)
+    janela.tabs.select(janela.alerts.page)
+    root.update()
+    yield janela
+    root.destroy()
+
+
+def _esperar(app):
+    fim = time.monotonic() + 20
+    while app.ia.trabalhando:
+        app.root.update()
+        assert time.monotonic() < fim
+        time.sleep(.01)
+
+
+def _estado(app):
+    return app.ia.estado.cget("text")
+
+
+def test_the_key_in_the_window(app, monkeypatch):
+    google = Google((400, RUIM), (200, json.dumps({"data": [{"id": f"models/{m}"} for m in ia_google.MODELOS]})))
+    monkeypatch.setattr(ia_google, "Cliente", lambda chave, de_verdade=ia_google.Cliente: de_verdade(chave, enviar=google))
+    painel = app.ia
+    assert "Sem chave" in _estado(app) and painel.botoes["pasta"].instate(["disabled"]) and painel.caixa.cget("show") == "•"
+    painel.testar()
+    assert "Cole a chave" in _estado(app)
+    painel.texto.set("curta")
+    painel.testar()
+    assert "não parece" in _estado(app) and not google.modelos
+    painel.texto.set(f" {CHAVE}\n")
+    painel.testar()
+    _esperar(app)
+    assert "não aceitou" in _estado(app) and ia_google.chave() == ""
+    painel.testar()
+    _esperar(app)
+    assert "funciona" in _estado(app) and ia_google.chave() == CHAVE and painel.texto.get() == ""
+    assert painel.botoes["apagar"].instate(["!disabled"]) and CHAVE not in app.log_box.get("1.0", "end")
+    from r6rounds import gui_ia
+
+    monkeypatch.setattr(gui_ia.messagebox, "askyesno", lambda *a, **k: True)
+    painel.apagar()
+    assert ia_google.chave() == "" and "Sem chave" in _estado(app)
+    assert "Nunca clique em \"Set up billing\"" in gui_ia.AJUDA
+
+
+def test_the_stop_button(app, tmp_path, monkeypatch):
+    from r6rounds import gui_ia
+
+    ia_google.guardar_chave(CHAVE)
+    for nome in "ab":
+        (tmp_path / "c" / nome).mkdir(parents=True)
+        (tmp_path / "c" / nome / "planilha.xlsx").write_bytes(b"")
+    vistos = []
+
+    def lento(video, cliente, log, parar):
+        vistos.append(video)
+        fim = time.monotonic() + 20
+        while not parar() and time.monotonic() < fim:
+            time.sleep(.01)
+        return ia_feed.Conferido(leram={1: ("Bank", 12, "m")})
+
+    monkeypatch.setattr(ia_feed, "de_uma_pasta", lento)
+    app.ia.conferir_pasta(tmp_path / "c")
+    while not vistos:
+        app.root.update()
+    botao = app.ia.botoes["pasta"]
+    assert app.ia.conferindo and botao.cget("text") == "Parar" and botao.instate(["!disabled"])
+    botao.invoke()
+    assert _estado(app) == gui_ia.PARANDO and botao.instate(["disabled"])
+    _esperar(app)
+    assert len(vistos) == 1 and _estado(app).startswith("Parei.") and botao.cget("text") == gui_ia.PASTA
+
+
+def test_a_folder_in_the_window(app, tmp_path, monkeypatch):
+    from r6rounds import gui_ia
+
+    ia_google.guardar_chave(CHAVE)
+    pasta = tmp_path / "conjunto" / "video"
+    pasta.mkdir(parents=True)
+    (pasta / "planilha.xlsx").write_bytes(b"")
+    feito = ia_feed.Conferido(leram={1: ("Bank", 12, "m")}, faltou={2: ("Border", ia_google.COTA)})
+    monkeypatch.setattr(ia_feed, "de_uma_pasta", lambda video, cliente, log, parar: feito)
+    app.ia.conferir_pasta(tmp_path / "conjunto")
+    _esperar(app)
+    assert not app.ia.conferindo and app.ia.botoes["pasta"].cget("text") == gui_ia.PASTA
+    assert "conferiu 1 mapa, com 0 rounds para olhar" in _estado(app) and ia_google.COTA in _estado(app)
+
+
+def test_the_long_status_is_never_cut(app, monkeypatch):
+    """Com "Parar" no lugar de "Conferir uma pasta...", a frase comprida continua inteira ao lado do botão."""
+    from r6rounds import gui_ia
+
+    monkeypatch.setattr(app.ia, "_mostrar", lambda texto, m=app.ia._mostrar: (m(texto), app.root.update(), app.root.update()))
+    for largura in (900, 1100, 1366):
+        app.root.geometry(f"{largura}x700")
+        app.root.update()
+        for conferindo in (False, True, False):
+            app.ia.conferindo = conferindo
+            app.ia._mostrar("curta")
+            app.ia._mostrar("uma frase comprida de verdade " * 12)
+            estado = app.ia.estado
+            assert estado.winfo_reqwidth() <= estado.winfo_width() and estado.winfo_reqheight() <= estado.winfo_height()
+            assert app.ia.botoes["pasta"].cget("text") == ("Parar" if conferindo else gui_ia.PASTA)
+
+
+def test_the_update_waits_for_the_folder(app, monkeypatch):
+    """A conferência de uma pasta pode começar durante o download da atualização: o programa não fecha no meio dela."""
+    from r6rounds import updater
+
+    instalou, depois = [], []
+    monkeypatch.setattr(updater, "install", instalou.append)
+    monkeypatch.setattr(app.root, "after", lambda ms, chamar=None: depois.append(chamar))
+    app.ia.conferindo = True
+    app.on_update_event("update_ready", "instalador.exe")
+    assert not instalou and len(depois) == 1 and "conferência da IA" in app.status.get()
+    app.ia.conferindo = False
+    depois.pop()()
+    assert instalou == ["instalador.exe"]

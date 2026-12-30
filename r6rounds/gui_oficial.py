@@ -28,7 +28,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
-from . import oficial_rede, theme
+from . import oficial_rede, theme, veredito
 from .homepage import BANS_SEEN, Home
 from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem, _rounds_text
 from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
@@ -344,7 +344,17 @@ class OficialPanel:
     # ---------------------------------------------------------------- pedidos dele
 
     def send_result(self, key, result, target: Target = TO_DADOS, match=None) -> None:
-        """Os botões de um vídeo pronto. ``match``: só este mapa dele."""
+        """Os botões de um vídeo pronto. ``match``: só este mapa dele. Antes de enviar para a "Dados das Taticas" um vídeo que ainda
+        tem round para olhar, ou que não foi conferido por inteiro, pergunta (0.17.66): é a conta do veredito da janela."""
+        if self.running or not self._ready():
+            return
+        if target is TO_DADOS:
+            verdict = veredito.do_resultado(result)
+            if verdict is not None and match is not None:
+                verdict = verdict.do_mapa(match.number)
+            text = veredito.pergunta(verdict, self.app.alerts.seen(key)) if verdict is not None else ""
+            if text and not messagebox.askyesno(target.title, text, icon="warning", default="no", parent=self.app.root):
+                return
         name, only = result.source.title or Path(result.out_dir).name, None
         if match is not None:
             only = [m.number for m in result.maps if m.rounds].index(match.number)       # (como em ``result_items``)
@@ -890,25 +900,36 @@ class SendWindow(_Window):
             self.refresh()
             return
         videos = len({item.folder for item in items})
-        if self.folder and not self.choose and videos >= ASK_FROM:
+        doubts = self._doubts(items) if self.folder and not self.choose else ""
+        if doubts or self.folder and not self.choose and videos >= ASK_FROM:
             # A pergunta espera o App.poll terminar esta volta: aberta de dentro dele, a fila de vídeos ficaria parada
             # até ele responder. Enquanto isso, nenhum outro envio começa.
             self.working = True
             self.panel.set_running(True)
             self.step.configure(text="Esperando a sua resposta...")
-            self.win.after(1, lambda: self._ask(items, videos))
+            self.win.after(1, lambda: self._ask(items, videos, doubts))
             return
         if not items:
             self.problem = "não achei nenhum vídeo analisado (planilha.xlsx) nessa pasta" if self.folder else ""
         self._send(items)
 
-    def _ask(self, items, videos: int) -> None:
-        """Pasta com muitos vídeos: pergunta antes de enviar."""
+    @staticmethod
+    def _doubts(items) -> str:
+        """Os vídeos da pasta que o veredito gravado não deixa enviar sem olhar; "" sem nenhum."""
+        from .gui_alertas import read_seen
+
+        folders = dict.fromkeys(item.folder for item in items if item.folder is not None)
+        return veredito.pergunta_da_pasta([(folder, read_seen(folder)) for folder in folders])
+
+    def _ask(self, items, videos: int, doubts: str = "") -> None:
+        """Pasta com muitos vídeos, ou com vídeo que ainda tem round para olhar (``doubts``): pergunta antes de enviar."""
         try:
             yes = messagebox.askyesno(
                 self.target.title,
-                f"A {self.name} tem {videos} vídeos analisados ({len(items)} mapas).\n\nEnviar todos para "
-                f"{self.target.where}? O que estiver vazio é preenchido sozinho.", parent=self.win)
+                f"A {self.name} tem {count(videos, 'vídeo analisado', 'vídeos analisados')} "
+                f"({count(len(items), 'mapa', 'mapas')}).\n\n" + (f"{doubts}\n\n" if doubts else "")
+                + f"Enviar {'todos' if videos > 1 else 'mesmo assim'} para {self.target.where}? O que estiver vazio é preenchido "
+                "sozinho.", parent=self.win, **({"icon": "warning", "default": "no"} if doubts else {}))
         finally:
             self.working = False
             self.panel.set_running(False)

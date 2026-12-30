@@ -1760,7 +1760,7 @@ def test_marked_video_goes_through_the_real_queue_to_the_folder_and_the_alerts_t
     monkeypatch.chdir(tmp_path)
     from test_rounds import _video
 
-    from r6rounds import banner, conferencia, gui, scrim_nova
+    from r6rounds import banner, conferencia, gui, scrim_nova, veredito
     from r6rounds.job import Fetched, JobResult
     from r6rounds.report import write_outputs
     from r6rounds.rounds import build_rounds
@@ -1825,7 +1825,11 @@ def test_marked_video_goes_through_the_real_queue_to_the_folder_and_the_alerts_t
             counted = [a for a in found if a.nivel in (conferencia.DUVIDA, conferencia.CONFERIR)]
             assert sorted(shown, key=found.index) == counted            # (os "só para saber" ficam escondidos)
             assert panel.pending(row.id) == len(counted)
-            assert f"{len(counted)} alerta(s): veja a aba Alertas" in _texts(row.result_frame)
+            # o veredito: o mesmo na janela, na pasta e no resultado.txt; com "?" e sem kill feed, nunca "pode enviar"
+            verdict = veredito.do_resultado(row.result)
+            assert verdict.olhar and not verdict.pode() and verdict.titulo() in _texts(row.result_frame)
+            assert veredito.da_pasta(out) == verdict
+            assert f"Veredito: {verdict.titulo()}" in (out / "resultado.txt").read_text(encoding="utf-8")
             # o W/L não lido do round 4 está lá como dúvida, com o link do vídeo dele no ponto
             doubts = [a for a in found if a.nivel == conferencia.DUVIDA and a.round == 4]
             assert doubts and all(a.link.startswith(f"https://www.youtube.com/watch?v={row.result.source.video_id}&t=")

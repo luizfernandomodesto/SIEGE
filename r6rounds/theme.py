@@ -160,6 +160,7 @@ def _own_styles(style, pal: Palette) -> None:
     style.configure("Run.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 6))
     style.configure("Ok.TLabel", foreground=pal.ok)
     style.configure("Err.TLabel", foreground=pal.err)
+    style.configure("Link.TLabel", foreground=pal.accent or "#0067c0")
     style.configure("Hit.TLabel", foreground=pal.ok, font=("Segoe UI", 10, "bold"))
     style.configure("Miss.TLabel", foreground=pal.err, font=("Segoe UI", 10, "bold"))
     style.configure("Warn.TLabel", foreground=pal.warn, font=("Segoe UI", 10, "bold"))

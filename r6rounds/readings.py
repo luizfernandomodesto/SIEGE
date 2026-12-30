@@ -274,6 +274,21 @@ def inputs(data: dict) -> tuple[list[Detection], list[ScoreObs]]:
     return detections, scores
 
 
+def after_kills(maps: list[MatchMap], kills: dict) -> None:
+    """O que depende das kills já decididas, em toda live (grade ou uma tela só), igual na análise (``analyze.read_kills``) e na
+    refação: a bomb e os personagens do round com os kills do refeito no remake, que também são os do refeito, e os personagens pelo
+    dono de cada tela e pelo kill feed (``personagens.by_owner``)."""
+    if kills.get("bomba"):
+        from .bombsite import decide_redone, message_times
+
+        decide_redone(maps, kills["bomba"], message_times(kills))
+    if kills.get("personagens"):
+        from .personagens import by_owner, decide_redone as redone_picks, with_colors
+
+        redone_picks(maps, kills["personagens"])
+        by_owner(maps, with_colors(kills))
+
+
 def replay(data: dict) -> list[MatchMap]:
     """Monta os rounds de novo a partir das leituras gravadas (e os bans, se a análise os leu)."""
     from .bans import BanObs, decide_all
@@ -290,6 +305,11 @@ def replay(data: dict) -> list[MatchMap]:
                    [Reveal.from_dict(d) for d in data.get("revelacoes", [])])
     # "kills" (notas das linhas do kill feed) só existe a partir da 0.15.0, e só com os kills pedidos
     kills = data.get("kills")
+    # o lado do mapa pela mensagem "X has found the bombs" (live de uma tela só, a partir da 0.17.65), antes de tudo o que usa o lado
+    if kills and kills.get("ocr"):
+        from .feedocr import sides_by_message
+
+        sides_by_message(maps, kills)
     # "bomba" (a bomb do round lida nas telas, bombsite), a partir da 0.17.48; vale mesmo sem nenhuma linha do feed. A
     # segunda olhada nos segundos da mensagem do feed ("perto") e a hora dela ("mensagem"), a partir da 0.17.53.
     # Antes das decisões dos kills, como na análise (as janelas dos rounds são as mesmas dela)
@@ -392,22 +412,13 @@ def replay(data: dict) -> list[MatchMap]:
 
         cap_kills(maps)
         mark_unread(maps, kills)
-        # o round com os kills do refeito no remake: a bomb também é a do refeito, como na análise
-        if kills.get("bomba"):
-            from .bombsite import decide_redone, message_times
-
-            decide_redone(maps, kills["bomba"], message_times(kills))
-        if kills.get("personagens"):
-            from .personagens import by_owner, decide_redone as redone_picks, with_colors
-
-            redone_picks(maps, kills["personagens"])
-            by_owner(maps, with_colors(kills))
+        after_kills(maps, kills)
         # "relogio" (o relógio do round em cada tela, relogio), a partir da 0.17.53: o que ele marcava em cada kill e em cada
         # morte nossa. Por último: só olha o que as decisões acima deixaram
         from .momentos import decide as decide_moments
 
         decide_moments(maps, kills)
-        # "releitura" (o feed relido linha por linha), a partir da 0.17.63: só para a conferência comparar
+        # "releitura" (o feed relido linha por linha), a partir da 0.17.63: a conferência compara, e ``releitura.correct`` conserta
         from .releitura import fill as fill_reread
 
         fill_reread(maps, kills)

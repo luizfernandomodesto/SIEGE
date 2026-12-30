@@ -19,7 +19,7 @@ from r6rounds import killfeed as KF
 from r6rounds.bans import MapBans
 from r6rounds.conferencia import CONFERIR, DUVIDA, SABER
 from r6rounds.momentos import DEATH, KILL, PLANT, THEIRS, Moment
-from r6rounds.releitura import Row
+from r6rounds.releitura import Fix, Row
 from r6rounds.rounds import MatchMap, RoundEvent, ScoreObs
 from r6rounds.video import VideoSource
 
@@ -103,7 +103,7 @@ def _motivos(regra, maps):
 # --------------------------------------------------------------------------
 
 def test_every_rule_of_group_4_has_a_count():
-    assert len(GRUPO_4) == 33 and set(GRUPO_4) <= set(C.registradas())
+    assert len(GRUPO_4) == 37 and set(GRUPO_4) <= set(C.registradas())
     for regra in GRUPO_4:
         assert C._CONTAS[regra].__module__ == CC.__name__, regra
     assert [regra for regra in GRUPO_4 if C.REGRAS[regra].nivel == DUVIDA] == []
@@ -149,6 +149,49 @@ def test_kill_after_death_well_read_is_only_for_information():
     (a,) = _acha("kill_depois_de_morto", _um(_rk(_morte("GMZ", 400.0, "2:10"), _kill("GMZ", 409.0, "2:01"),
                                                  events=[_feed("kill", "GMZ", 409.0, clear=True)])))
     assert a.motivo.endswith("quem morreu ainda pode matar com um gadget que deixou, e a linha foi bem lida.")
+
+
+def test_kill_after_death_that_the_count_of_the_round_proves():
+    """Sem o nome do adversário, ou na live de uma tela só, quem prova a kill do gadget é a conta: as nossas fecham em 5 no round ganho,
+    e na grade também a linha relida."""
+    outros = [_kill(who, 380.0 + k, opp=f"Nome{k}.XYZ") for k, who in enumerate(("Atom", "Atom", "Kason", "Hotancold"))]
+
+    def nivel(opp="?", tiles=3, grade=True, clear=True, relida=(409.0, "GMZ", "Fulano.XYZ"), result="W", mais=(), tab=None, pick="?"):
+        rk = _rk(*outros[:4 - len(mais)], _morte("GMZ", 400.0, "2:10"), _kill("GMZ", 409.0, "2:01", opp),
+                 events=[_feed("kill", "GMZ", 409.0, tiles=tiles, clear=clear), _feed("kill", "Atom", 380.0, tiles=3 if grade else 1)],
+                 theirs=list(mais))
+        if relida:
+            t, a, b = relida
+            rk.reread = [Row(t, a, b, 3, 3, (300.0, 300.0))]
+        rk.tab = tab
+        (a,) = _acha("kill_depois_de_morto", _um(rk, result=result, picks={"GMZ": pick, "Atom": "THO"}))
+        return a.nivel
+
+    assert nivel() == SABER
+    assert nivel(mais=[(390.0, "morte")]) == SABER                               # uma das 5 foi fogo amigo deles
+    assert nivel(relida=None) == nivel(relida=(409.0, "Atom", "Fulano.XYZ")) == CONFERIR
+    assert nivel(result="L") == nivel(clear=False) == nivel(tiles=1) == CONFERIR
+    # a linha dela relida com o morto por dizer: basta quem matou com sobra em 3 telas (e as linhas dele fechando com as kills)
+    maps = _um(_rk(*outros[:3], _kill("GMZ", 390.0, "2:20", "Nome9.XYZ"), _morte("GMZ", 400.0, "2:10"), _kill("GMZ", 409.0, "2:01", "?"),
+                   events=[_feed("kill", "GMZ", 409.0, clear=True)]))
+    rk = maps[0].rounds[1].kills
+    for morto, folga, certo in (("YOU", 30.0, True), ("YOU", 300.0, False)):               # (o morto da outra: por ler, ou fogo amigo)
+        rk.reread = [Row(390.0, "GMZ", morto, 0, 4, (900.0, folga)), Row(409.0, "GMZ", "?", 0, 4, (900.0, 0.0))]
+        (a,) = _acha("kill_depois_de_morto", maps)
+        assert a.nivel == (SABER if certo else CONFERIR)
+    # na live de uma tela só toda linha é de uma tela, e a conta não diz quem matou nem quem morreu: precisa também do TAB do round
+    # com as mesmas kills e mortes, ou do personagem dele, com armadilha (os dois com o nome do adversário lido ou não)
+    uma = {"tiles": 1, "grade": False, "relida": None}
+    contas = {"Atom": 2, "Kason": 1, "Hotancold": 1, "GMZ": 1}
+    tab = {"kills": contas, "died": ["GMZ"], "mortes_deles": 5, "t": 510.0}
+    assert nivel(**uma) == nivel(**uma, opp="Fulano.XYZ") == nivel(**uma, pick="WAM") == CONFERIR
+    assert nivel(**uma, tab=tab) == nivel(**uma, pick="THO") == nivel(**uma, pick="KAP", opp="Fulano.XYZ") == SABER
+    assert nivel(**uma, tab={**tab, "kills": {**contas, "Atom": 3, "GMZ": 0}}) == nivel(**uma, tab={**tab, "died": ["Atom"]}) == CONFERIR
+    for mudar in ({"result": "L"}, {"clear": False}):
+        assert nivel(**uma, tab=tab, pick="THO", **mudar) == CONFERIR
+    maps = _um(_rk(*outros[:3], _morte("GMZ", 400.0), _kill("GMZ", 409.0, opp="?"), events=[_feed("kill", "GMZ", 409.0, tiles=1, clear=True)]),
+               picks={"GMZ": "THO"})
+    assert [a.nivel for a in _acha("kill_depois_de_morto", maps)] == [CONFERIR]            # 4 kills: a conta não fecha
 
 
 def test_kill_after_death_border_is_two_seconds():
@@ -267,6 +310,20 @@ def test_same_team_line_that_the_second_reading_confirms_is_only_for_information
                    [(4360.0, "Atom", "GMZ")]):                                                  # fogo amigo não é kill
         (a,) = _acha("linha_do_mesmo_time", _relido(_cores(0.1), *linhas))
         assert a.nivel == CONFERIR and a.motivo.endswith("(pode ser adversário matando adversário)."), linhas
+
+
+def test_same_team_line_with_the_killer_read_in_three_tiles():
+    """A cor de uma tela perde para o nome de quem matou, lido com sobra em 3 telas ou mais, mesmo sem o nome do morto: a linha é dele."""
+    def alerta(cores=(0.1, None, None), t=4361.0, who="Atom", victim="", seen=3, gap=300.0):
+        maps = _cores(*cores)
+        maps[0].rounds[1].kills.reread = [Row(t, who, victim, 0, seen, (gap, 0.0))]
+        (a,) = _acha("linha_do_mesmo_time", maps)
+        return a
+
+    assert alerta().nivel == alerta(victim="?").nivel == SABER
+    assert alerta().motivo.endswith("mas relendo o feed linha por linha é dele mesmo: Atom > alguém (1:12:41).")
+    for mudar in ({"who": "Um.XYZ"}, {"who": "?"}, {"victim": "GMZ"}, {"seen": 2}, {"gap": 99.0}, {"t": 4367.0}, {"cores": (0.1, 0.1)}):
+        assert alerta(**mudar).nivel == CONFERIR, mudar
 
 
 def test_same_team_line_borders_are_a_quarter_and_a_half():
@@ -837,6 +894,89 @@ def test_plant_without_the_time():
     assert _acha("plant_sem_hora", _um(_rk(_kill("Atom", 470.0, "?")))) == []
 
 
+# --- plant_longe_do_fim ---
+
+def test_the_bomb_explodes_45_s_after_the_plant():
+    maps = _um(_rk(_kill("GMZ", 450.0, "1:10"), _plant("Atom", 439.9, "1:20"), objective=("Atom", "plant")))
+    (a,) = _acha("plant_longe_do_fim", maps)
+    assert a.motivo == ("Plant do Atom em 7:19 do vídeo, 60 s antes do fim do round, e a bomba explode em 45 s: a hora do plant está "
+                        "errada, ou não foi um plant.")
+    assert (a.nivel, a.campos, a.celula, a.leu, a.round) == (CONFERIR, (), "Objetivo", "1:20", 2)
+    assert (a.t, a.link) == (439.9, URL % 429)                                      # 10 s antes do plant
+    # vale sem relógio nenhum no vídeo, e para o plant deles e o sem autor
+    assert [a.nivel for a in _acha("plant_longe_do_fim", _um(_rk(_plant(THEIRS, 300.0)), result="L"))] == [CONFERIR]
+    assert len(_acha("plant_longe_do_fim", _um(_rk(_plant("?", 300.0))))) == 1
+
+
+def test_a_plant_near_the_end_or_of_a_round_without_banner_does_not_light_up():
+    assert _acha("plant_longe_do_fim", _um(_rk(_plant("Atom", 454.5)))) == []        # a explosão: 45,5 s
+    assert _acha("plant_longe_do_fim", _um(_rk(_plant("Atom", 440.0)))) == []        # a borda: 60 s
+    assert _acha("plant_longe_do_fim", _um(_rk(_plant("Atom", None)))) == []         # sem a hora do vídeo
+    assert _acha("plant_longe_do_fim", _um(_rk(_plant("Atom", 300.0)), placeholder=True)) == []
+    assert _acha("plant_longe_do_fim", _um(_rk(_kill("Atom", 300.0)))) == []
+
+
+# --- wl_contra_as_mortes ---
+
+CINCO = ["Um.XYZ", "Dois.XYZ", "Tres.XYZ", "Quatro.XYZ", "Seis.XYZ"]
+NOSSOS = ["Atom", "GMZ", "Hotancold", "Spiritz", "Kason"]
+
+
+def _placar(deles, nossos, *mais, **more):
+    """As kills de um round com tantos deles e tantos nossos mortos."""
+    return _rk(*[_kill("Atom", 440.0 + i, opp=CINCO[i]) for i in range(deles)], *[_morte(NOSSOS[i], 450.0 + i) for i in range(nossos)],
+               *mais, **more)
+
+
+def test_the_result_that_the_deaths_do_not_allow():
+    regra = "wl_contra_as_mortes"
+    (a,) = _acha(regra, _um(_placar(2, 4), result="L", side="DEF"))
+    assert a.motivo == ('"L" na defesa, com 4 dos 5 nossos mortos e sem plant deles: o resultado está errado, ou falta uma morte ou '
+                        'um plant.')
+    assert (a.nivel, a.campos, a.celula, a.leu, a.round) == (CONFERIR, (), "W/L", "L", 2)
+    assert (a.t, a.link) == (500.0, URL % 497)                                      # o fim do round
+    assert _motivos(regra, _um(_placar(5, 3), result="L", side="ATK")) == [
+        '"L" com os 5 deles mortos e sem plant deles: o resultado está errado, ou falta uma morte ou um plant.']
+    assert _motivos(regra, _um(_placar(4, 5), side="DEF")) == [
+        '"W" com os 5 nossos mortos, 4 deles e sem plant nosso: o resultado está errado, ou falta uma morte ou um plant.']
+    # quem saiu da partida também não está vivo
+    assert len(_acha(regra, _um(_placar(4, 3, theirs=[(445.0, "saiu")]), result="L", side="ATK"))) == 1
+
+
+def test_the_result_that_the_deaths_allow_does_not_light_up():
+    regra = "wl_contra_as_mortes"
+    deles, nosso = _plant(THEIRS, 455.0), _plant("Kason", 455.0)
+    for rk, result, side in ((_placar(2, 5), "L", "DEF"), (_placar(2, 3, deles), "L", "DEF"),      # eliminados; a bomba deles
+                             (_placar(2, 3), "L", "ATK"),                                          # o tempo acabou
+                             (_placar(2, 3), "L", None),                                           # sem o lado, não se sabe
+                             (_placar(5, 3, deles), "L", "DEF"),                                   # a bomba explodiu depois
+                             (_placar(5, 5), "L", "DEF"), (_placar(5, 5), "W", "DEF"),             # os dois times: quem foi o último?
+                             (_placar(3, 5, nosso), "W", "ATK"),                                   # a nossa bomba
+                             (_placar(5, 2), "W", "DEF"), (_placar(3, 2), "?", "DEF")):
+        assert _acha(regra, _um(rk, result=result, side=side)) == [], (result, side)
+
+
+def test_the_result_is_not_judged_without_all_the_deaths():
+    regra = "wl_contra_as_mortes"
+    assert _acha(regra, _um(None, result="L", side="DEF")) == []
+    assert _acha(regra, _um(_placar(2, 4, not_read=True), result="L", side="DEF")) == []
+    assert _acha(regra, _um(_placar(2, 4), result="L", side="DEF", placeholder=True)) == []
+    assert _acha(regra, _um(_placar(2, 4), result="L", side="DEF", before_recording=True)) == []
+    assert _acha(regra, _um(_placar(2, 4), result="L", side="DEF", fixed_from="W")) == []          # o analista já disse
+
+
+# --- personagem_contra_o_cartao ---
+
+def test_the_written_card_against_the_icon():
+    maps = _um(_rk(), picks={"Atom": "MIR", "GMZ": "ROO"}, picks_over={"Atom": ("JAG", "MIR")})
+    (a,) = _acha("personagem_contra_o_cartao", maps)
+    assert a.motivo == 'Atom com "mir" pelo ícone da barra de cima, e o cartão da escolha dele dizia "jag".'
+    assert (a.nivel, a.campos, a.celula, a.jogador, a.leu, a.round) == (CONFERIR, ("pick:Atom",), "Personagem", "Atom", "mir", 2)
+    # o que ficou já não é o da barra (corrigido para esta live), e o round de antes deste campo
+    assert _acha("personagem_contra_o_cartao", _um(_rk(), picks={"Atom": "JAG"}, picks_over={"Atom": ("JAG", "MIR")})) == []
+    assert _acha("personagem_contra_o_cartao", _um(_rk(), picks={"Atom": "MIR"})) == []
+
+
 BANS = ["WAM", "PUL", "SOL", "MIR", "SEN", "KAI",       # 1º tempo: nossos 1-3, deles 1-3
         "ACE", "THA", "IQ", "JAG", "?", "-"]            # 2º tempo
 
@@ -978,6 +1118,7 @@ def _video():
                                                                 lines=(_linha(0, 1010.0, 0.1), _linha(1, 1010.0, None)))],
              objective=("Atom", "plant"))
     r1.reread_why = "o trecho dele não foi relido"
+    r1.reread_fixes = [Fix("kill", "GMZ", "0", Row(400.0, "GMZ", "Lontra.XYZ", 3, 3, (300.0, 300.0)))]
     r3.reread = [Row(1004.0, "Lontra.XYZ", "Kason", 3, 3, (300.0, 300.0)), Row(1006.0, "GMZ", "Lontra.XYZ", 3, 3, (300.0, 300.0)),
                  Row(1010.0, "Atom", "Um.XYZ", 3, 3, (300.0, 300.0)), Row(1011.0, "Atom", "Tres.XYZ", 3, 3, (300.0, 300.0)),
                  Row(1012.0, "Dois.XYZ", "Spiritz", 3, 3, (300.0, 300.0))]
@@ -987,7 +1128,8 @@ def _video():
              objective=())                                                   # (o link dele abre 2 s depois da última kill do r4)
     villa = _match([_round(1, 500.0, kills=r1, side="DEF", bomb=SALA, picks={"GMZ": "MIR", "Atom": "?"}),
                     _round(2, 760.0, kills=r2, side="DEF", bomb=SALA, cause="kills", notes=["observação do round"]),
-                    _round(3, 1060.0, "L", kills=r3, side="DEF", bomb=OUTRA_SALA),
+                    _round(3, 1101.0, "L", kills=r3, side="DEF", bomb=OUTRA_SALA, picks={"Atom": "MIR"},
+                           picks_over={"Atom": ("ROO", "MIR")}),
                     _round(4, 1330.0, kills=r4, side="DEF", bomb="?"), _round(5, 1500.0, kills=r5, side="ATK", bomb="?")],
                    screens=[(2, 600.0), (3, 900.0), (4, 1200.0), (5, 1332.0)],
                    bans=MapBans(list(BANS), True, notes=["Nosso ATK 3: DOK pela tela de revelação (os ícones davam BRA)"]))

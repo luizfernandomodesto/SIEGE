@@ -475,51 +475,96 @@ def test_a_video_analyzed_again_replaces_its_alerts(app, tmp_path):
     assert not panel.videos
 
 
-def test_the_video_block_points_to_the_alerts_tab(app, tmp_path):
-    """No bloco do vídeo, nos resultados: "N alerta(s): veja a aba Alertas" (os "?" e os de conferir que ele ainda não
-    viu), no lugar do aviso antigo do "?". O clique no aviso leva para a aba, no vídeo. Vídeo sem a conferência
-    (``alerts`` None) continua com o aviso de antes."""
+def _texts(widget):
+    out = []
+    for w in widget.winfo_children():
+        if "text" in w.keys():
+            out.append(str(w.cget("text")))
+        out += _texts(w)
+    return out
+
+
+def _label(widget, start):
+    """A etiqueta cujo texto começa assim."""
+    found = [w for w in widget.winfo_children() if "text" in w.keys() and str(w.cget("text")).startswith(start)]
+    return found[0] if found else next((x for w in widget.winfo_children() if (x := _label(w, start)) is not None), None)
+
+
+def _verdict(alerts, falta=()):
+    """O veredito com os alertas que pedem para olhar, um por round."""
+    from r6rounds.veredito import Olhar, Veredito
+
+    return Veredito(tuple(Olhar(a.mapa, a.mapa_nome, a.round, (a.celula,), (a.motivo,), a.t, a.link, (C.chave(a),))
+                          for a in alerts if a.nivel != C.SABER), falta)
+
+
+def test_the_video_block_shows_the_verdict_of_the_live(app, tmp_path):
+    """No bloco do vídeo, nos resultados (0.17.66): "pode enviar" ou "Olhe N rounds", com a lista curta (o clique abre o vídeo no
+    ponto) e o que não foi conferido. O clique na frase leva para a aba, no vídeo, e a lista acompanha o "Já vi". Vídeo sem a
+    conferência (``alerts`` None) continua com o aviso de antes."""
     panel = app.alerts
     first, second, third = app.rows[0], app.add_row("https://www.youtube.com/watch?v=INVENTADO02"), app.add_row(
         "https://www.youtube.com/watch?v=INVENTADO03")
     alerts = [_alert(C.DUVIDA, 1, 4, "Bomb", read="?"), _alert(C.CONFERIR, 1, 5, "Kills"), _alert(C.SABER, 1, 6, "Obj")]
-    with_alerts, without, old = (_with_maps(tmp_path, "video1", alerts), _with_maps(tmp_path, "video2", []),
-                                 _with_maps(tmp_path, "video3", None))
+    with_alerts, clean, old = (_with_maps(tmp_path, "video1", alerts), _with_maps(tmp_path, "video2", []),
+                               _with_maps(tmp_path, "video3", None))
+    with_alerts.veredito, clean.veredito = _verdict(alerts), _verdict([])
     old.maps[0].rounds[3].result = "?"
-    for row, result in ((first, with_alerts), (second, without), (third, old)):
+    for row, result in ((first, with_alerts), (second, clean), (third, old)):
         app.queue.put(("row_done", (row.id, result)))
     app.poll()
     app.root.update()
-
-    def texts(widget):
-        out = []
-        for w in widget.winfo_children():
-            if "text" in w.keys():
-                out.append(str(w.cget("text")))
-            out += texts(w)
-        return out
-
-    assert "2 alerta(s): veja a aba Alertas" in texts(first.result_frame)
-    assert not [t for t in texts(second.result_frame) if "alerta" in t or "confira no relatório" in t]
-    assert "1 round(s) com '?': confira no relatório" in texts(third.result_frame)
-    assert not [t for t in texts(third.result_frame) if "aba Alertas" in t]
+    texts = _texts(first.result_frame)
+    assert "Olhe 2 rounds antes de enviar." in texts
+    listed = [t for t in texts if t.startswith("• ")]
+    assert len(listed) == 2 and "round 4: Bomb" in listed[0] and "round 5: Kills" in listed[1]
+    assert "Conferida: pode enviar para a oficial." in _texts(second.result_frame)
+    assert not [t for t in _texts(second.result_frame) if t.startswith("• ") or "Não conferido" in t]
+    assert "1 round(s) com '?': confira no relatório" in _texts(third.result_frame)
+    assert not [t for t in _texts(third.result_frame) if "enviar para a oficial." in t or "Olhe" in t]
     assert app.tabs.tab(panel.page, "text") == "Alertas (2)" and not panel.has(third.id)
-    # o clique no aviso: a aba, com o vídeo escolhido
-    [notes] = [w for w in first.result_frame.winfo_children() if "2 alerta(s): veja a aba Alertas" in texts(w)]
-    [label] = [w for w in notes.winfo_children() if "aba Alertas" in str(w.cget("text"))]
-    label.event_generate("<Button-1>", x=2, y=2)
+    # o clique no round: o vídeo, no ponto do alerta
+    _label(first.result_frame, "• ").event_generate("<Button-1>", x=2, y=2)
+    app.root.update()
+    assert app.opened == [alerts[0].link]
+    # o clique na frase: a aba, com o vídeo escolhido, e o veredito na linha dele
+    _label(first.result_frame, "Olhe 2").event_generate("<Button-1>", x=2, y=2)
     app.root.update()
     assert app.tabs.select() == str(panel.page)
-    assert panel.tree.selection() == (_video_item(panel, first.id),)
-    # o aviso acompanha o "Já vi": um visto, 1 alerta; os dois, o aviso some
+    top = _video_item(panel, first.id)
+    assert panel.tree.selection() == (top,) and "Olhe 2 rounds antes de enviar." in panel.tree.item(top, "values")
+    # o "Já vi": um visto, falta 1; os dois, pode enviar
     panel.tree.selection_set(_item(panel, round=4))
     app.root.update()
     panel.seen_button.invoke()
-    assert "1 alerta(s): veja a aba Alertas" in texts(first.result_frame)
+    assert "Olhe 1 round antes de enviar." in _texts(first.result_frame)
     panel.tree.selection_set(_item(panel, round=5))
     app.root.update()
     panel.seen_button.invoke()
-    assert not [t for t in texts(first.result_frame) if "aba Alertas" in t]
+    assert "Você já viu 2 rounds: pode enviar para a oficial." in _texts(first.result_frame)
+    assert not [t for t in _texts(first.result_frame) if t.startswith("• ")]
+
+
+def test_a_long_list_is_cut_and_what_was_not_checked_is_said(app, tmp_path):
+    """Muitos rounds: o bloco mostra só os primeiros e diz quantos faltam. O que não foi conferido fica por escrito, e nem com tudo
+    visto a live sai como "pode enviar"."""
+    from r6rounds import gui
+
+    alerts = [_alert(C.CONFERIR, 1, n, "Kills") for n in range(1, 10)]
+    result = _with_maps(tmp_path, "video1", alerts)
+    result.veredito = _verdict(alerts, ("live de uma tela só",))
+    app.queue.put(("row_done", (app.rows[0].id, result)))
+    app.poll()
+    app.root.update()
+    texts = _texts(app.rows[0].result_frame)
+    assert "Olhe 9 rounds antes de enviar." in texts and "Não conferido: live de uma tela só." in texts
+    assert len([t for t in texts if t.startswith("• ")]) == gui.VERDICT_LINES
+    assert f"e mais {9 - gui.VERDICT_LINES}: veja a aba Alertas" in texts
+    app.alerts.videos["fila", app.rows[0].id].seen = {C.chave(a) for a in alerts}
+    app._alerts_changed()
+    texts = _texts(app.rows[0].result_frame)
+    assert "Você já viu 9 rounds, mas o programa não conferiu esta live inteira: olhe antes de enviar." in texts
+    assert "Não conferido: live de uma tela só." in texts and not [t for t in texts if "pode enviar" in t]
 
 
 def test_two_thousand_alerts_fill_the_table_in_under_a_second(app, tmp_path):

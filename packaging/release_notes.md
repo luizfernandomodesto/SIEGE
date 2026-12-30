@@ -1,5 +1,37 @@
 ## Novidades nesta versão
 
+- **O programa diz se a live pode ser enviada (pedido seu).** No fim de cada live sai "Conferida: pode enviar para a oficial" ou "Olhe N rounds antes de enviar", com a lista curta: mapa, round, o que olhar e o clique que abre o YouTube no ponto.
+- **Onde aparece:** embaixo dos botões do vídeo, na aba Alertas, numa aba "Alertas" nova da planilha do vídeo e no alto do resultado.txt. "Já vi" tira o round da lista.
+- **O botão "Enviar para a oficial" usa a mesma conta.** Com round para olhar, ele mostra a lista e pergunta antes. Pasta de versão antiga vai como antes.
+- **O que ele não teve como conferir sai escrito,** e aí ele nunca diz que pode enviar: live de uma tela só, round que não está no vídeo, personagens, bombs, bans ou relógio das kills que não foram lidos.
+- **Ele conserta sozinho dois erros.** Depois de reler o kill feed, ele põe a kill que tinha faltado e acerta o 1º duelo que estava trocado. Só faz isso com prova forte: a linha lida em mais de uma tela e a conta do round fechando. O que mudou fica em "só para saber", com o link.
+- **Nome do adversário que ficava "?":** quando a conta do round fecha e só sobra um nome possível, ele preenche. No último lote, 52 dos 94 "?" de nome saem preenchidos, e os 52 estão certos. Na dúvida continua "?".
+- **"Ninguém plantou" errado:** se a lista de lances tem um plant ou um defuse nosso sem o nome de quem fez, o objetivo agora sai "?" com aviso, e não "ninguém".
+- **Amaru** é reconhecida em mais rounds.
+- **Três avisos novos:** personagem diferente do que estava escrito no cartão da escolha, W ou L que as mortes e o plant não permitem, e plant com hora impossível.
+- **A IA grátis do Google confere as kills.** No fim da análise ela lê o kill feed de cada mapa sem saber o que o programa leu. Se ela vir uma kill ou uma morte nossa a mais, o round vira alerta "conferir", com o que cada um leu e o link. Se ela só deixou de ver uma linha, fica em "só para saber". Ela nunca muda valor nenhum.
+- **Para ligar:** na aba Alertas, embaixo, cole a sua chave do Google e clique em "Testar chave" (uma vez em cada PC; o botão "Como pegar a chave" ensina). Sem a chave, tudo funciona como antes e nada sai do seu PC.
+- **De graça, com um porém.** A cota grátis é por dia: quando acaba, o programa diz quais mapas ficaram sem a IA. Nunca clique em "Set up billing" no Google, nem use a chave de um projeto que já tenha cobrança. Só vão para o Google os recortes do kill feed, com os nicks dos dois times, nunca data, link ou planilha. No plano grátis o Google pode usar o que recebe, e gente de lá pode ver. Se não quiser isso, não ponha a chave.
+- **Quanto ela acerta:** com os modelos bons do Google, em lives que ela nunca tinha visto, apontou os rounds errados que havia e não pôs "conferir" em nenhum round certo. Eram só 4 errados, pouco para ter certeza. Quando a cota dos modelos bons acaba, entra um mais fraco, e o que ele acusa fica em "só para saber". Live de uma tela só ainda não entra.
+- **Demora:** cerca de 1 a 5 minutos por mapa, depois que a planilha já está gravada. Com o Google lento, a live espera uns 10 minutos, no máximo 17, e segue sem ela.
+
+- **Nada piorou.** Refiz 98 lives antigas e comparei com a planilha: 5 rounds que saíam errados ou com "?" agora saem certos, e nenhum valor certo ficou errado. Em outros 5 rounds, o objetivo que saía "ninguém", errado, agora sai "?". Nas 21 lives da prova cega, que ficam só para medir, foram 2 rounds acertados e nenhum piorou.
+- **"Pode enviar" foi testado.** Dessas 98 lives, 10 saíram com "pode enviar", e nenhuma tinha erro. Nas outras, mais da metade tinha no máximo 2 rounds para olhar.
+- **O que ainda pede você.** Bomb que não aparece na live continua "?" e vira pergunta: ele nunca chuta. Por isso muita live ainda sai com 1 ou 2 rounds para olhar. E alguns erros podem passar sem aviso, como dois personagens trocados entre si.
+- **Live já rodada:** o veredito e os consertos só saem rodando o vídeo de novo.
+- **Não precisa colar o código no Google de novo** por causa desta versão.
+
+### Versão 0.17.65
+
+- **Muito menos alerta à toa (pedido seu).** Nas 16 lives do último lote, os alertas à vista caem de 71 para 12. Nenhum tipo de alerta foi desligado: o programa passou a ler melhor.
+- **Personagens:** os 20 "?" de personagem desse lote agora saem com o nome certo.
+- **Nomes dos adversários:** muito menos "?" na Kill Timings. O nome escrito na sala ajuda a ler o do kill feed.
+- **Kills e mortes:** 4 rounds desse lote que saíam errados agora saem certos.
+- **Relógio e plant:** a hora de lances e plants que ficava "?" agora é lida em mais rounds, e mais plants saem com o nome de quem plantou.
+- **Live de uma tela só:** o lado (ataque ou defesa) também sai da mensagem de quem achou as bombs.
+
+### Versão 0.17.64
+
 - **Menos alerta à toa: remake (com o seu ok).** O round que só acendia porque a partida foi recriada ali passa para "só para saber". Se ele tiver qualquer outra dúvida, ou se o placar não confirmou o W/L, continua em "conferir". Nas 73 lives em que medi, 28 alertas descem, e o W/L estava certo nos 28. O amarelo do relatório e a lista "Conferir manualmente" não mudam.
 - **Outlast 7/9 Lair fica com Kaid (decisão sua).** A sala foi recriada com a Mira no lugar dele. Se essa live for rodada de novo, sai Kaid e sem alerta. É uma exceção só desse mapa: nas outras lives, o ban lido de dois jeitos continua em "conferir".
 - **Nenhum valor lido muda.** Esta versão só mexe em avisos.
@@ -577,51 +609,6 @@ O vídeo novo em grade leva uns 2 minutos a mais, no fim da análise (num comput
 - Agora, enquanto o kill feed de uma tela ainda não foi medido, ela pode mudar uma vez para uma caixa até 10 px maior, nos primeiros 40 quadros desde que apareceu (ou desde a última mudança), se andou inteira para um lado (as duas bordas juntas) e o outro lado ficou parado. No trecho que você mandou, as 5 telas vão para o lugar certo aos 35–40 s e o feed das de baixo fica medido na altura normal.
 - Os quadros vistos na caixa errada antes dessa mudança saem da medida. Esse conserto é na leitura do vídeo: só aparece rodando a live de novo. Depois de o feed ser medido, a regra é a de antes. As lives já lidas não mudam.
 
-### Versão 0.17.21
-
-- **Bans depois de um remake que refaz um round já jogado:** no DZ Acad 7/13, Chalet, o round 9 foi jogado, a partida foi recriada só com a 2ª metade e o jogo novo refez o round 9 (o "ROUND 3" dele). A fase de ban do começo do jogo novo agora termina no 1º banner do jogo novo, mesmo o de um round refeito.
-- Antes, ela ia até o round 10 e pegava a revelação do round 10 (DEIMOS | CLASH), achava que o jogo novo tinha refeito os bans e jogava fora a revelação do round 7 de antes do remake: "Nosso ATK 1" saía GLA (pelos ícones). Agora sai MONTAGNE, como no gabarito.
-- Só aparecia quando o banner do round 9 de antes do remake é lido (a leitura nova da parte 3 do kf_jun_nov leu; a antiga não). **Nenhuma célula saiu de certa para errada** em todos os lotes que você já rodou e nas partes 1, 2 e 3 do kf_jun_nov. **Prova cega:** nada mudou.
-
-### Versão 0.17.20
-
-- **Grade de 4 telas com as letras da live (o nome do jogador escrito grande na borda da tela):** as letras penduradas embaixo (ou em cima) de uma tela deixavam a caixa dela fora de 16:9, e o kill feed dessa tela nunca era lido. Agora o programa tira as fileiras de letra e lê a tela.
-- Isso acontecia em pelo menos 9 lives de junho com 4 telas (5F 6/3, Packer 6/1, M80 6/21, CAG 6/28, SSG 6/3, DZ 6/8, 5F 6/8, WC 6/14, CAG 6/14) e no mapa 3 do 5F 10/28.
-- Esse conserto é na leitura do vídeo: só aparece rodando a live de novo. A caixa que já era 16:9 não muda, então as lives de 5 telas e de uma tela só são lidas igual.
-- **Primeiro duelo (grade):** uma linha que aparece só 1 segundo na tela (um "relâmpago"; a linha de verdade fica uns 5 s) não vira o primeiro duelo quando o round tem outra kill ou morte. Ela continua contando como kill ou morte. WC 7/1 Bank round 11: antes "Spiritz OPK" (uma linha de 1 s, 40 s antes), agora "Hotancold OPK", como no gabarito.
-- **Nenhuma célula saiu de certa para errada** em todos os lotes que você já rodou (inclusive as partes 1 e 2 do kf_jun_nov). Só mudou o WC 7/1 Bank r11. **Prova cega:** nada mudou.
-- Live de uma tela só: nada muda.
-
-### Versão 0.17.19
-
-- **Kill feed na grade de 5 telas: nomes calibrados na própria live.** Em live borrada, o nick de um jogador pode pontuar mais baixo numa tela do que nas outras (no Outlast 6/4, o Kason era lido "Atom" nas telas borradas). Agora o programa aprende, em cada live e em cada tela, quanto cada nome fica abaixo dos outros e compensa (no máximo 0,10).
-- A compensação só vale nas linhas do feed em que as telas leram nomes diferentes. Ela troca ou acrescenta um nome, mas nunca apaga uma leitura que havia e nunca cria um fogo amigo (TK) que as telas não leram. Onde as telas concordam, nada muda.
-- **Primeiro duelo:** 6 rounds de treino passaram de errado para certo (Outlast 6/4 Kafe r8, Chalet r9 e r10, Consulate r12; Packer 6/5 Border r10; SSG 6/16 parte 2 Bank r1).
-- **Nenhuma célula saiu de certa para errada** (W/L, placar, bans, kills, mortes, primeiro duelo e objetivo) em todos os lotes que você já rodou, inclusive na parte 1 do conjunto kf_jun_nov.
-- **Prova cega:** nenhuma célula com gabarito mudou (primeiro duelo 228 de 258, igual à 0.17.18). Mudaram 6 rounds sem gabarito: 1 com a conta do round agora fechando (OL 6/23 Kafe r2, que tinha 6 kills do time), 3 com a mesma conta e 2 só na hora de uma linha.
-- Live de uma tela só: nada muda.
-
-### Versão 0.17.18
-
-- **Recortes do kill feed guardados em toda live de grade:** o `kills_linhas.npz` (as linhas do feed recortadas) agora sai em toda live de 5 telas, e não só quando um jogador fica quase sem kill nem morte. É com ele que eu monto e confiro, sem o vídeo, a leitura nova dos nomes nas lives borradas (como Shopify 6/4 e Outlast 6/4). Cada live de grade fica uns 10 a 15 MB maior.
-- Nenhuma decisão muda: a análise é igual à da 0.17.17.
-
-### Versão 0.17.17
-
-- **Leitura do kill feed mais leve, com o mesmo resultado:** duas contas do programa trocadas por outras exatas e mais rápidas (o menor/maior canal de cor de cada pixel e a comparação dos nicks na live de uma tela só). Nenhuma decisão muda: conferido round a round em todas as lives com gabarito.
-- **Registro com o tempo de cada etapa:** o `registro.txt` ganha a linha "etapas (leitura do vídeo)": quanto cada etapa levou, se o vídeo foi lido pela placa de vídeo (GPU) ou pelo processador, a espera por quadro e a CPU. Continue mandando o `registro.txt` com as subpastas: é com ele que dá para ver onde o tempo vai no seu PC.
-- **Versões novas saem mais rápido:** os testes do GitHub rodam em mais máquinas ao mesmo tempo (a publicação deve levar perto de metade do tempo de antes), e 2 testes que não rodavam lá passaram a rodar.
-- O resto da análise é igual ao da 0.17.16.
-
-### Versão 0.17.16
-
-- **Nome do conjunto obrigatório:** sem ele a fila não começa (o campo fica em cima da fila de vídeos).
-- **Conjunto em subpastas de 4 em 4 vídeos** (`junho_parte_1`, `junho_parte_2`...): cada vídeo entra na subpasta da vez quando a análise dele termina, na ordem em que os vídeos ficam prontos (não na ordem da fila). Vídeo que dá erro antes de gravar os arquivos não ocupa lugar: a vaga fica para o próximo que terminar.
-- **Parte pronta:** quando os 4 vídeos de uma subpasta terminam, o log avisa "Parte 1 do conjunto pronta (4 vídeos): ... Pode mandar essa pasta." e a subpasta ganha uma cópia do `registro.txt` (com o log e os erros dos vídeos dela). É só zipar e mandar a subpasta.
-- No fim da fila, a última subpasta fica pronta mesmo com menos de 4 vídeos. Rodando a fila de novo no mesmo conjunto, os vídeos novos vão para uma subpasta nova; um vídeo analisado de novo volta para a subpasta dele, que no fim da fila é avisada "pronta de novo".
-- A planilha geral do conjunto continua na pasta do conjunto, com os vídeos de todas as subpastas, na mesma ordem de antes.
-- **Plant junto com a última kill (grade):** quando o round acaba no mesmo instante do plant, o nome sai do aviso "(F) DEFUSE" que ficou na tela de quem plantou até o fim do round (WC 6/14 Consulate round 9: Spiritz, antes "?"). O resto da análise é igual ao da 0.17.15.
-
 ### Versões anteriores
 
-As notas das versões até a 0.17.15 estão na página de cada versão (Releases do GitHub).
+As notas das versões até a 0.17.21 estão na página de cada versão (Releases do GitHub).

@@ -163,8 +163,8 @@ def test_the_round_whose_kills_are_unknown_has_its_line_in_the_tab(tmp_path):
     também."""
     folder = tmp_path / "vs_DZ_7_13_STATS_abcdefghijk"
     write_outputs(SOURCE, [_unread()], folder)
-    first, clock = read_tables(folder / "planilha.xlsx")
-    assert first[1].count("?") >= 5
+    first, clock, alerts = read_tables(folder / "planilha.xlsx")          # (a última é a "Alertas", do veredito da live)
+    assert first[1].count("?") >= 5 and alerts[0][0].startswith("Olhe ")
     want = [["1", "?", "Kills do round", "?"], ["1", "Atom", "Kill", "0:20"], ["1", "GMZ", "Morreu", "0:15"],
             ["2", "?", "Kills do round", "?"]]
     assert [[r[3], r[6], r[7], r[9]] for r in clock[1:]] == want

@@ -27,7 +27,7 @@ from tkinter import filedialog, ttk
 from tkinter import font as tkfont
 
 from . import conferencia as C
-from . import theme
+from . import theme, veredito
 
 TAB_TEXT = "Alertas"
 EMPTY = "Nenhum alerta até agora. O que o programa ler sem ter certeza aparece aqui, com o link do vídeo no ponto da dúvida."
@@ -59,6 +59,7 @@ class Video:
     alerts: list | None                   # None = pasta rodada antes da 0.17.62 (sem ``alertas.json``)
     seen: set = field(default_factory=set)
     row_id: int | None = None             # a linha da fila; None = veio de uma pasta
+    verdict: object | None = None         # ``veredito.Veredito`` (0.17.66); None = a pasta não tem
 
 
 @dataclass(frozen=True)
@@ -132,7 +133,8 @@ def folder_videos(folder) -> list[Video]:
     for sheet in folder_sheets(folder):
         place = sheet.parent
         title = C.video_gravado(place).get("titulo") or place.name
-        found.append(Video(_same(place), title, place, C.ler(place), read_seen(place)))
+        found.append(Video(_same(place), title, place, C.ler(place), read_seen(place),
+                           verdict=veredito.da_pasta(place)))
     return found
 
 
@@ -290,7 +292,7 @@ class AlertsPanel:
             title = getattr(result.source, "title", None) or (folder.name if folder is not None else "vídeo")
             key = ("fila", row.id)
             self.videos[key] = Video(key, title, folder, alerts, read_seen(folder) if folder is not None else set(),
-                                     row.id)
+                                     row.id, veredito.do_resultado(result))
             if folder is not None:                     # a mesma pasta, aberta antes pelo "Abrir uma pasta...": fica a da fila
                 self.videos.pop(_same(folder), None)
             self.refresh()
@@ -344,6 +346,11 @@ class AlertsPanel:
         do vídeo de uma linha da fila (o aviso do bloco dele)."""
         videos = self.videos.values() if row_id is None else [v for v in self.videos.values() if v.row_id == row_id]
         return sum(a.nivel in COUNTED and C.chave(a) not in v.seen for v in videos for a in v.alerts or ())
+
+    def seen(self, row_id: int) -> set[str]:
+        """O que ele já marcou como visto no vídeo de uma linha da fila."""
+        video = self.videos.get(("fila", row_id))
+        return set(video.seen) if video is not None else set()
 
     def focus(self, row_id: int) -> None:
         """Vai para a aba e escolhe o vídeo dessa linha da fila (o clique no aviso do bloco dele)."""
@@ -429,7 +436,9 @@ class AlertsPanel:
         amount = _n(len(video.alerts), "alerta", "alertas") if video.alerts else NO_ALERTS
         if len(shown) != len(video.alerts):
             amount = f"{len(shown)} de {amount}"
-        top = self._add("", Node(video, (video.key,)), title, ("", amount, "", "", "", ""), open=True,
+        # (e, na mesma linha, o veredito da live: "pode enviar" ou quantos rounds olhar antes)
+        verdict = f"{video.verdict.titulo(video.seen)} {video.verdict.nao_conferido()}".strip() if video.verdict is not None else ""
+        top = self._add("", Node(video, (video.key,)), title, ("", amount, "", "", verdict, ""), open=True,
                         tags=("group",) if video.alerts else ("old",))
         by_map: dict[int, list] = {}
         for n, alert in shown:
@@ -533,7 +542,10 @@ class AlertsPanel:
             found = video.alerts
             seen = sum(C.chave(a) in video.seen for a in found)
             count = (f"{_n(len(found), 'alerta', 'alertas')}: {C.resumo(found)}" if found else NO_ALERTS.capitalize())
-            return [(title, "title"), (count + (f" ({_n(seen, 'já visto', 'já vistos')})" if seen else "") + ".", ""),
+            verdict = [] if video.verdict is None else [(video.verdict.titulo(video.seen), "title"), *(
+                (text, "") for text in (video.verdict.nao_conferido(), *video.verdict.avisos) if text)]
+            return [(title, "title"), *verdict,
+                    (count + (f" ({_n(seen, 'já visto', 'já vistos')})" if seen else "") + ".", ""),
                     (f"Pasta: {video.folder}" if video.folder is not None else "", "muted")]
         if alert is None:
             found = [a for a in video.alerts or () if a.mapa == node.key[1]]

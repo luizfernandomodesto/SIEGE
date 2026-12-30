@@ -1257,3 +1257,73 @@ def test_a_question_that_changed_comes_back_unmarked(app, monkeypatch, tmp_path)
     assert len(script.home["linhas"]) == 2 and not window.yes[0].get() and off(window.confirm_button)
     assert "A pergunta de 1 mapa marcado mudou" in window.trouble.cget("text")
     assert "um dia de diferença: é outra partida?" in text_of(window)
+
+
+# ------------------------------------------------------------------ o veredito da live antes de enviar (0.17.66)
+
+def _doubtful(falta=()):
+    from r6rounds.veredito import Olhar, Veredito
+
+    return Veredito((Olhar(1, "Bank", 4, ("Kills do Kason",), ("motivo",), 100.0, "", ("chave1",)),
+                     Olhar(2, "Border", 7, ('Bomb ("?")',), ("motivo",), 200.0, "", ("chave2",))), falta)
+
+
+def test_the_send_button_asks_when_the_live_has_rounds_to_look_at(app, monkeypatch, tmp_path):
+    """O botão usa a mesma conta da janela: com round para olhar, ou com algo que não foi conferido, pergunta antes; o "não"
+    não manda nada. O que ele já marcou como visto não é perguntado, e a live conferida vai direto."""
+    from r6rounds.veredito import Veredito
+
+    asked, sent, answer = [], [], [False]
+    monkeypatch.setattr(gui_oficial.messagebox, "askyesno", lambda title, text, **kw: asked.append(text) or answer[0])
+    connect(monkeypatch, FakeScript(known_team()))
+    result = show_video(app, tmp_path / "live 1")
+    monkeypatch.setattr(app.oficial, "_open", lambda *a, **kw: sent.append(kw.get("only")))
+    result.veredito = _doubtful()
+    app.oficial.send_result("video", result)
+    assert not sent and asked == ['Olhe 2 rounds antes de enviar.\n- Bank round 4: Kills do Kason\n- Border round 7: Bomb ("?")\n\n'
+                                  "Enviar mesmo assim?"]
+    answer[0] = True                                          # ele sabe o que está mandando
+    app.oficial.send_result("video", result)
+    assert sent == [None] and len(asked) == 2
+    app.oficial.send_result("video", result, match=result.maps[1])          # um mapa só: só os rounds dele
+    assert "Olhe 1 round antes" in asked[2] and "Bank" not in asked[2]
+    app.oficial.send_result("video", result, gui_oficial.TO_HOME)           # a Homepage não leva célula de round
+    assert len(asked) == 3 and len(sent) == 3
+    seen = {"chave1", "chave2"}
+    monkeypatch.setattr(app.alerts, "seen", lambda key: seen)
+    app.oficial.send_result("video", result)
+    assert len(asked) == 3 and len(sent) == 4                 # tudo visto: vai direto
+    result.veredito = _doubtful(("live de uma tela só",))     # ... menos o que o programa não conferiu
+    app.oficial.send_result("video", result)
+    assert "Não conferido: live de uma tela só." in asked[3]
+    result.veredito = Veredito()
+    app.oficial.send_result("video", result)
+    result.veredito = None                                    # (sem a conferência: como sempre foi)
+    app.oficial.send_result("video", result)
+    assert len(asked) == 4 and len(sent) == 7
+
+
+def test_a_folder_says_which_videos_are_not_ready(app, monkeypatch, tmp_path):
+    """A pasta: a conta gravada em cada vídeo, com o "Já vi" dele. Vídeo sem veredito gravado vai como sempre foi."""
+    from r6rounds import conferencia
+    from r6rounds.veredito import Veredito
+
+    results = tmp_path / "resultados"
+    for n in range(3):
+        video_result(results / f"live {n}", date=f"2027-03-0{n + 3}", maps=((WLS, "Bank"),))
+        scrim_nova.gravar(results / f"live {n}", True)
+    conferencia.gravar(results / "live 0", [], None, _doubtful())
+    conferencia.gravar(results / "live 1", [], None, Veredito())
+    script = FakeScript(known_team(), spare=70)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    monkeypatch.setattr(gui_oficial.filedialog, "askdirectory", lambda **kw: str(results))
+    asked = []
+    options = []
+    monkeypatch.setattr(gui_oficial.messagebox, "askyesno",
+                        lambda title, text, **kw: options.append(kw) or asked.append(text) and False)
+    app.oficial.send_folder()
+    pump(app)
+    assert len(asked) == 1 and "1 vídeo ainda não está pronto para enviar:\n- live 0: Olhe 2 rounds antes de enviar." in asked[0]
+    assert "live 1" not in asked[0] and "live 2" not in asked[0] and not app.oficial.windows
+    assert options[0]["default"] == "no" and options[0]["icon"] == "warning"          # (um Enter não envia: como no de um vídeo só)

@@ -660,9 +660,14 @@ def sheet_tsv(maps: list[MatchMap], source: VideoSource | None = None, checks: l
 
 
 def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = None, checks: list | None = None,
-                alerts: list | None = None) -> None:
-    """Planilha do Excel (.xlsx), uma linha por round (colunas em SHEET_COLUMNS), sem biblioteca extra."""
-    _write_xlsx(sheet_rows(maps, source, checks, alerts), path)
+                alerts: list | None = None, veredito=None) -> None:
+    """Planilha do Excel (.xlsx), uma linha por round (colunas em SHEET_COLUMNS), sem biblioteca extra. ``veredito`` (0.17.66,
+    ``veredito.Veredito``): com ele, a planilha ganha a aba "Alertas", com o veredito no alto."""
+    last = None
+    if veredito is not None:
+        with contextlib.suppress(Exception):     # (como na "Relógio das kills": a aba a mais não derruba a planilha)
+            last = _verdict_tab(veredito)
+    _write_xlsx(sheet_rows(maps, source, checks, alerts), path, last)
 
 
 COMBINED_SHEET_FILE = "planilha_geral.xlsx"
@@ -1174,8 +1179,9 @@ def _links_xml(cells: list[tuple[str, str]]) -> str:
         + "</hyperlinks>")
 
 
-def _write_xlsx(data: list[SheetRow], path: Path) -> None:
-    """A planilha de resultados: a aba dos rounds e, com algum round de kills lidos, a "Relógio das kills"."""
+def _write_xlsx(data: list[SheetRow], path: Path, last: tuple | None = None) -> None:
+    """A planilha de resultados: a aba dos rounds e, com algum round de kills lidos, a "Relógio das kills". ``last``: mais uma
+    aba, no fim (a "Alertas", só na planilha de um vídeo)."""
     tabs = [(FIRST_TAB, _rounds_tab(data), None)]
     try:
         clock = clock_rows(data)
@@ -1183,7 +1189,32 @@ def _write_xlsx(data: list[SheetRow], path: Path) -> None:
             tabs.append(_clock_tab(clock))
     except Exception:      # noqa: BLE001 - um erro na 2ª aba não pode deixar o analista sem a planilha
         pass
-    _save_xlsx(tabs, path)
+    _save_xlsx(tabs + ([last] if last is not None else []), path)
+
+
+ALERTS_TAB = "Alertas"
+ALERTS_COLUMNS = (("Mapa", 20), ("Round", 8), ("O que olhar", 44), ("Por quê", 110), ("Link", 52))
+
+
+def _verdict_tab(veredito) -> tuple[str, str, None]:
+    """(nome, conteúdo, sem filtro) da aba "Alertas" (0.17.66): no alto, o veredito da live e o que não foi conferido; embaixo,
+    um round por linha, com o link no ponto do vídeo. É a lista da janela, como a análise a deixou (o "Já vi" não mexe nela)."""
+    letters = [_column_letter(n) for n in range(len(ALERTS_COLUMNS))]
+    # verde com nada para olhar, vermelho com algo (a de cima fica fixa, como nas outras abas)
+    top = [(veredito.titulo(), 3 if veredito.pode() else 4)]
+    top += [(text, 0) for text in (veredito.nao_conferido(), *veredito.avisos) if text]
+    out = [f'<row r="{n}">{_cell(f"A{n}", text, style)}</row>' for n, (text, style) in enumerate(top, start=1)]
+    links, n = [], len(top) + 1
+    if veredito.olhar:
+        n += 1                               # (uma linha em branco entre o veredito e a lista)
+        out.append(f'<row r="{n}">{"".join(_cell(f"{c}{n}", title, 1) for c, (title, _) in zip(letters, ALERTS_COLUMNS))}</row>')
+        for o in veredito.olhar:
+            n += 1
+            values = (o.mapa_nome, o.round or "todos", ", ".join(o.o_que), " ".join(o.porque), o.quando)
+            styles = (0, 5, 0, 0, 9 if o.link else 0)
+            out.append(f'<row r="{n}">{"".join(_cell(f"{c}{n}", x, s) for c, x, s in zip(letters, values, styles))}</row>')
+            links.append((f"{letters[-1]}{n}", o.link))
+    return ALERTS_TAB, _sheet_xml(out, [w for _, w in ALERTS_COLUMNS], _links_xml(links)), None
 
 
 def write_clock_sheet(rows: list[SheetRow], path: Path) -> None:
@@ -1501,13 +1532,19 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
 
 
 def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timing: str | None = None,
-                  readings: dict | None = None, alerts: list | None = None) -> Path:
+                  readings: dict | None = None, alerts: list | None = None, veredito=None) -> Path:
     """Grava os arquivos da pasta do vídeo. ``alerts`` (0.17.62): os alertas da conferência (``conferencia.conferir``),
     que vão para o ``alertas.json``, para o bloco "Alertas" do fim do ``resultado.txt`` e para a coluna "Em dúvida" da
-    planilha; sem eles (quem refaz uma pasta), a conferência é feita aqui."""
+    planilha; sem eles (quem refaz uma pasta), a conferência é feita aqui. ``veredito`` (0.17.66): o da live
+    (``veredito.dar``), que vai para o alto do ``resultado.txt``, para a aba "Alertas" da planilha e para o ``alertas.json``."""
+    from .veredito import dar
+
     out_dir.mkdir(parents=True, exist_ok=True)
+    falhas: list[str] = []
     if alerts is None:
-        alerts = conferencia.conferir(maps, source)
+        alerts, veredito = conferencia.conferir(maps, source, falhas=falhas), None
+    if veredito is None:
+        veredito = dar(maps, source, alerts, falhas)
     if readings is not None:
         # leituras da análise: com elas, uma live conferida vira teste para as próximas versões
         from .readings import save
@@ -1530,13 +1567,14 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
             cv2.imwrite(str(banners / _lobby_file(match, t)), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
     _write_ban_shots(maps, out_dir / BAN_SHOTS_DIR)
 
-    summary = summary_text(source, maps)
+    title, _, rest = summary_text(source, maps).partition("\n")
+    summary = "\n".join([title, "", *veredito.linhas(), rest])
     if timing:
         summary += f"\n\nTempo: {timing}"
     summary += f"\n\n{conferencia.texto(alerts)}"
     (out_dir / "resultado.txt").write_text(summary + "\n", encoding="utf-8")
     with contextlib.suppress(OSError):          # (é saída a mais: os outros arquivos ficam)
-        conferencia.gravar(out_dir, alerts, source)
+        conferencia.gravar(out_dir, alerts, source, veredito)
 
     # ';' + BOM: abre direto no Excel em português.
     with open(out_dir / "rounds.csv", "w", newline="", encoding="utf-8-sig") as fh:
@@ -1562,7 +1600,7 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                 ])
 
     try:
-        write_sheet(maps, out_dir / SHEET_FILE, source, alerts=alerts)
+        write_sheet(maps, out_dir / SHEET_FILE, source, alerts=alerts, veredito=veredito)
     except OSError:
         pass   # planilha aberta no Excel (arquivo travado): os outros arquivos ficam
     _write_html(source, maps, out_dir / "relatorio.html")

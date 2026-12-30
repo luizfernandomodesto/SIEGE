@@ -40,16 +40,17 @@ NASCEM = {
                "objetivo_contra_o_icone plant_cedo autor_morto_antes personagem_banido cadeado_das_bombs "
                "lance_sem_hora plant_sem_hora relogio_contra_o_video link_no_round_de_antes duelo_de_prova_fraca "
                "objetivo_contra_os_lances ban_revelacao_discorda kill_fraca_fileira_vaga "
-               "releitura_kills releitura_morte releitura_duelo releitura_tk releitura_nao_feita"),
+               "releitura_kills releitura_morte releitura_duelo releitura_tk releitura_nao_feita "
+               "plant_longe_do_fim wl_contra_as_mortes personagem_contra_o_cartao"),
     SABER: ("lance_sem_adversario mortes_pela_conta round_refeito bomb_pelo_cadeado "
             "kill_fraca_completada kill_fraca_emendada kill_fraca_uma_tela kill_fraca_pela_linha kill_fraca_renascida "
-            "nick_de_outro_time"),
+            "nick_de_outro_time releitura_corrigiu"),
 }
 CANDIDATAS = ("kill_depois_de_morto mesmo_adversario_2x seis_mortes_deles linha_do_mesmo_time relogio_impossivel "
               "morte_so_pelos_icones releitura_kills releitura_morte "
               "kill_fraca_completada kill_fraca_emendada kill_fraca_uma_tela kill_fraca_pela_linha "
               "kill_fraca_renascida kill_fraca_fileira_vaga objetivo_contra_o_icone objetivo_contra_os_lances autor_morto_antes "
-              "personagem_banido").split()
+              "personagem_banido personagem_contra_o_cartao").split()
 
 
 def _round(n, t, result="W", **more):
@@ -96,7 +97,7 @@ def _video():
 
 def test_the_table_has_every_rule_of_the_design_with_its_birth_level():
     wanted = {regra: nivel for nivel, ids in NASCEM.items() for regra in ids.split()}
-    assert len(wanted) == 58 and set(C.REGRAS) == set(wanted)
+    assert len(wanted) == 62 and set(C.REGRAS) == set(wanted)
     assert {regra: r.nivel for regra, r in C.REGRAS.items()} == wanted
     assert sorted(regra for regra, r in C.REGRAS.items() if r.pode_subir) == sorted(CANDIDATAS)
 
@@ -587,8 +588,8 @@ def test_the_new_fields_of_the_contract_have_defaults_and_come_last():
 
     assert SheetRow._fields[-1] == "doubts" and SheetRow._field_defaults["doubts"] == ()
     assert SheetRow(1, "Bank", "W", "Fulanos", None).doubts == ()
-    assert dataclasses.fields(JobResult)[-1].name == "alerts"
-    assert JobResult(_source(), [], Path("saida")).alerts is None
+    assert [f.name for f in dataclasses.fields(JobResult)][-2:] == ["alerts", "veredito"]
+    assert JobResult(_source(), [], Path("saida")).alerts is None and JobResult(_source(), [], Path("saida")).veredito is None
     assert dataclasses.fields(Item)[-1].name == "new_scrim" and Item(None).new_scrim is False
     assert dataclasses.fields(oficial.MapPlan)[-1].name == "fresh"
     assert oficial.MapPlan(None, "Fulanos 07/01 Border", None, "fora").fresh == ""
@@ -657,6 +658,31 @@ def test_wl_to_check_is_the_yellow_round_with_the_result_read():
     assert [C.a_conferir(ev) for ev in rounds] == [needs_review(ev) for ev in rounds] == [
         True, True, True, False, False, True, False]
     assert [a.round for a in _so("wl_nao_lido", [_match(rounds)])] == [2]
+
+
+def test_wl_against_one_scoreboard_that_everything_else_confirms():
+    """Um placar visto de relance disse o contrário do banner lido em várias telas: com o placar dos outros rounds e a eliminação
+    dizendo o mesmo que o banner, é só para saber. Faltando uma das provas, continua para conferir."""
+    nota = "linha do tempo indica W, mas 3 telas leram L: conferir"
+    cinco = {"Atom", "GMZ", "Hotancold", "Spiritz", "Kason"}
+
+    def nivel(result="L", notas=(nota,), placar=True, **rk):
+        (a,) = _so("wl_a_conferir", _com(_round(2, 300.0, result, notes=list(notas), score_checked=placar,
+                                                kills=KF.RoundKills(**{"kills": {}, "died": set(cinco), **rk}))))
+        return a.nivel, a.motivo
+
+    assert nivel() == (SABER, f"W/L lido L. {nota}. O placar dos outros rounds e a eliminação confirmam o banner.")
+    assert nivel(notas=(nota, "REMAKE: partida recriada com o placar"))[0] == SABER
+    ganho = "linha do tempo indica L, mas 2 telas leram W: conferir"
+    assert nivel("W", (ganho,), kills={"Atom": 4}, died={"GMZ"}, theirs=[(250.0, "morte")])[0] == SABER
+    assert nivel("W", (ganho,), kills={"Atom": 4}, died={"GMZ"})[0] == CONFERIR                    # 4 kills: sem eliminação
+    for mudar in ({"placar": False}, {"died": cinco - {"Atom"}}, {"not_read": True}, {"kills": {"Atom": 5}}, {"result": "W"},
+                  {"notas": ("linha do tempo indica W, mas 1 telas leram L: conferir",)},
+                  {"notas": (nota, "banner lido como L, mas a linha do tempo do placar indica W: conferir")}):
+        got = nivel(**mudar)
+        assert got[0] == CONFERIR and ", a conferir: " in got[1], mudar
+    ev = _round(2, 300.0, "L", notes=[nota], score_checked=True)
+    assert C.a_conferir(ev) and not C.so_placar_contra([])               # (o amarelo do relatório não muda)
 
 
 def test_wl_with_only_the_remake_notice_is_just_to_know():
@@ -832,6 +858,42 @@ def test_the_start_not_seen_and_the_stretch_without_reading():
     assert _so("trecho_sem_leitura", rounds(unread=[(120.0, 150.0)], not_read=True)) == []
 
 
+def test_the_stretch_before_the_action_is_not_a_gap():
+    """Antes de a ação começar, pelo relógio das telas, ninguém mata: a espera de antes do round 1 sem o feed não é um buraco."""
+    def maps(*spans, relogio=((0, 180.0), (1, 180.5))):
+        out = _com(_round(2, 300.0, kills=KF.RoundKills({"Atom": 1}, unread=list(spans))))
+        out[0].clocks = [[tile, t, 290.0, 30, t + 180.0, 179.0] for tile, t in relogio]
+        return out
+
+    assert _so("trecho_sem_leitura", maps((100.0, 150.0), (155.0, 169.0))) == []
+    (a,) = _so("trecho_sem_leitura", maps((100.0, 150.0), (200.0, 230.0)))
+    assert a.motivo == "De 3:20 a 3:50 nenhuma tela mostrava o feed: pode faltar kill."
+    (a,) = _so("trecho_sem_leitura", maps((100.0, 230.0)))                      # o que entra pela ação continua, só com essa parte
+    assert a.t == 170.0 and a.motivo.startswith("De 2:50 a 3:50")
+    # sem o relógio, ou com ele numa tela só (pode ser um replay), tudo como antes
+    for relogio in ((), ((0, 180.0),)):
+        assert _so("trecho_sem_leitura", maps((100.0, 150.0), relogio=relogio))[0].t == 100.0
+
+
+def test_the_opponent_that_died_alone_is_not_a_teamkill():
+    """A 1ª linha com um nome só (ninguém no lugar de quem matou) é de quem morreu sozinho, se com ela as mortes deles fecham em 5."""
+    from r6rounds.releitura import Row
+
+    def nivel(row=(130.5, "", "Fulano.XYZ", 4), result="W", kills=4, gaps=(0.0, 400.0)):
+        t, a, b, seen = row
+        rk = KF.RoundKills({"Atom": kills}, {"GMZ"}, their_teamkill=130.0, theirs=[(130.0, "morte")])
+        rk.reread = [Row(t, a, b, seen, seen, gaps)]
+        (a,) = _so("tk_deles_na_abertura", _com(_round(2, 300.0, result, kills=rk)))
+        return a.nivel, a.motivo
+
+    assert nivel() == (SABER, "A 1ª linha do feed do round é a morte de Fulano.XYZ sem ninguém no lugar de quem matou, em 2:10: ele "
+                              "morreu sozinho, e as mortes deles fecham em 5.")
+    for mudar in ({"row": (130.5, "Beltrano.XYZ", "Fulano.XYZ", 4)}, {"row": (130.5, "?", "Fulano.XYZ", 4)}, {"kills": 3},
+                  {"row": (130.5, "", "Fulano.XYZ", 1)}, {"row": (140.0, "", "Fulano.XYZ", 4)}, {"row": (130.5, "", "Atom", 4)},
+                  {"result": "L", "kills": 3}, {"gaps": (0.0, 0.0)}):
+        assert nivel(**mudar)[0] == CONFERIR, mudar
+
+
 def test_their_teamkill_the_deaths_by_the_count_and_the_round_played_again():
     tk = _so("tk_deles_na_abertura", _com(_round(2, 300.0, kills=KF.RoundKills({"Atom": 1}, their_teamkill=130.0))))
     assert [(a.round, a.nivel, a.celula, a.campos, a.t) for a in tk] == [(2, CONFERIR, "1º duelo", (), 130.0)]
@@ -922,6 +984,11 @@ def test_the_objective_without_the_author_and_the_replay_that_disagrees():
         (2, "?", DUVIDA, "Objetivo", ("obj",)), (3, "?", DUVIDA, "Objetivo", ("obj",))]
     assert found[0].motivo == "Plant nosso visto, sem dar para saber de quem: a barra de cima não mostrou o nome."
     assert found[1].motivo == "Desativação nossa vista, sem dar para saber de quem."
+    # a que nenhuma tela mostrou (``momentos._ours_unnamed``) não é "vista"
+    told = KF.RoundKills({}, objective=(None, "defuse"), objective_note="houve plant deles e nós ganhamos o round, o que só dá com a desativação")
+    (only,) = _so("objetivo_sem_autor", _com(_round(2, 500.0, kills=told)))
+    assert only.motivo == ("Plant ou desativação nossa, sem dar para saber de quem: houve plant deles e nós ganhamos o round, o que só dá "
+                           "com a desativação.")
     # o plant: 10 s antes dele; a desativação: 25 s antes do fim do round
     assert [(a.t, a.link[-6:]) for a in found] == [(470.0, "t=460s"), (720.0, "t=695s")]
     replay = _so("objetivo_replay_discorda", maps)
@@ -974,6 +1041,31 @@ def test_the_bans_not_read_and_the_ones_seen_in_few_readings():
     assert [(a.mapa, a.round, a.nivel, a.celula, a.campos) for a in few] == [(1, 0, CONFERIR, "Bans", ())]
     assert few[0].motivo == "Ban visto em poucas leituras: Nosso DEF 2: KAI em só 3 de 11 leituras."
     assert _so("ban_poucas_leituras", bans(values, True, notes=["pela tela de revelação (os ícones davam GRIM)"])) == []
+
+
+def test_the_bans_of_a_half_that_is_not_in_the_video():
+    """A gravação começou no 2º tempo: os bans do 1º foram feitos antes dela, e o alerta diz que não há o que olhar no vídeo. Ele
+    continua à vista: a célula está sem resposta."""
+    from r6rounds.bans import MapBans
+
+    values = ["SNA", "YIN", "GLA", "AZA", "SMO", "MIR", "WAM", "NOO", "KAI", "MON", "GRIM", "ACE"]
+
+    def alerta(lidos, fora=range(1, 7), first=True):
+        maps = [_doze({n: {"before_recording": True} for n in fora})]
+        maps[0].bans = MapBans(lidos, first)
+        (a,) = _so("ban_nao_lido", maps)
+        return a
+
+    a = alerta(["?"] * 6 + values[6:])
+    assert (a.nivel, a.leu) == (DUVIDA, "?")
+    assert a.motivo == ("Os bans de Nosso ATK e Deles DEF não estão no vídeo: nenhum round desse tempo do mapa foi gravado. Ban não "
+                        "lido: 6 de 12 (Nosso ATK 1, Nosso ATK 2, Nosso ATK 3, Deles DEF 1, Deles DEF 2 e Deles DEF 3).")
+    assert alerta(["?"] * 6 + values[6:], first=False).motivo.startswith("Os bans de Nosso DEF e Deles ATK não estão")
+    assert alerta(values[:6] + ["?"] * 6, fora=range(7, 13)).motivo.startswith("Os bans de Nosso DEF e Deles ATK não estão")
+    # um round do tempo está no vídeo, falta também um ban do tempo gravado, ou não se sabe o lado
+    assert alerta(["?"] * 6 + values[6:], fora=range(1, 6)).motivo.startswith("Ban não lido: 6 de 12")
+    assert alerta(["?"] * 6 + values[6:11] + ["?"]).motivo.startswith("Ban não lido: 7 de 12")
+    assert alerta(["?"] * 6 + values[6:], first=None).nivel == DUVIDA
 
 
 def test_the_note_format_of_the_bans_still_has_the_words_the_check_looks_for():
@@ -1417,13 +1509,17 @@ def test_the_analysis_survives_a_count_with_a_defect_and_says_so_in_its_log(tmp_
     source = VideoSource(path=tmp_path / "v.mp4", title="Fulanos 6/22", video_id=VIDEO, date="2025-06-22")
     logs: list[str] = []
     result = job.analyze_video(job.Fetched(f"https://youtu.be/{VIDEO}", source, 1.0), None, settings, log=logs.append)
-    assert [a.regra for a in result.alerts] == ["plant_sem_hora"]
+    assert [a.regra for a in result.alerts] == ["ia_resumo", "plant_sem_hora"]       # (a 1ª diz que não há chave da IA do Google)
     assert [line for line in logs if line.startswith("Alertas:")] == [
         "Alertas: a conta de plant_cedo deu erro e os alertas dela não saíram (ValueError: plant_cedo: None no lugar de um "
         "número inteiro). O resto da análise não muda."]
     out = result.out_dir
     assert C.ler(out) == result.alerts and (out / "planilha.xlsx").exists() and (out / "rounds.csv").exists()
-    assert "Alertas (1 para conferir):" in (out / "resultado.txt").read_text(encoding="utf-8")
+    text = (out / "resultado.txt").read_text(encoding="utf-8")
+    assert "Alertas (1 para conferir, 1 só para saber):" in text
+    # a conta que deu erro não foi feita: a live não pode sair como conferida
+    assert not result.veredito.pode() and "uma conta da conferência deu erro (plant_cedo)" in result.veredito.falta
+    assert "uma conta da conferência deu erro (plant_cedo)" in text and "pode enviar" not in text
 
 
 def test_the_job_checks_after_the_fixes_and_before_writing():
@@ -1434,7 +1530,9 @@ def test_the_job_checks_after_the_fixes_and_before_writing():
     source = inspect.getsource(job.analyze_video)
     fixes, check, write, result = (source.index(text) for text in (
         "for fix in (apply_round_fixes, apply_opening_fixes, apply_kill_fixes, apply_objective_fixes)",
-        "alerts = conferencia.conferir(maps, source, kills_note=stats.kills_note, log=log)",
-        "write_outputs(source, maps, out_dir,", "JobResult(source, maps, out, kills_note=stats.kills_note, alerts=alerts)"))
-    assert fixes < check < write < result and "alerts=alerts)" in source[write:result]
-    assert "alerts=result.alerts" in inspect.getsource(job.finish_video)
+        "alerts = conferencia.conferir(maps, source, kills_note=stats.kills_note, log=log, falhas=falhas)",
+        "write_outputs(source, maps, out_dir,", "JobResult(source, maps, out, kills_note=stats.kills_note, alerts=alerts, veredito=found)"))
+    assert fixes < check < write < result and "alerts=alerts," in source[write:result]
+    # o veredito da live: a mesma conta para a pasta, a planilha e a janela
+    assert check < source.index("found = veredito.dar(maps, source, alerts, falhas)") < write and "veredito=found)" in source[write:result]
+    assert "alerts=result.alerts, veredito=result.veredito" in inspect.getsource(job.finish_video)

@@ -8,6 +8,7 @@ código 0 se tudo passou.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 import traceback
@@ -249,6 +250,26 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
         assert got is not None and (got.killer, got.victim) == ("Kason", None), (text, got)
         return f"\"{text}\": Kason matou"
 
+    def ai_sheet():
+        # a folha do kill feed para a IA do Google (sem rede): os recortes, as letras do rótulo e o JPEG
+        import gzip
+
+        import numpy as np
+
+        from . import ia_feed
+
+        rng = np.random.default_rng(5)
+        with tempfile.TemporaryDirectory() as tmp:
+            with gzip.open(Path(tmp) / "leituras.json.gz", "wt", encoding="utf-8") as fh:
+                json.dump({"kills": {"linhas": [{"t": 110.0, "tela": 6, "n": 9}]}}, fh)
+            crops = np.where(rng.random((1, *ia_feed.LINHA)) < .5, 30, 220).astype(np.uint8)
+            np.savez_compressed(Path(tmp) / "kills_linhas.npz", recortes=crops, linha=[0], obs=[0], t=[110.0], tela=[6], pos=[0])
+            sheets = ia_feed.Folhas(tmp)
+            assert not sheets.porque, sheets.porque
+            images = ia_feed.imagens(sheets.folha(100, 200))
+        assert len(images) == 1 and images[0][:2] == b"\xff\xd8", "imagem errada"
+        return f"folha de {len(images[0]) // 1024} KB"
+
     def black_box():
         # a caixa-preta (caixa_preta.zip): grava com o ffmpeg do pacote, guarda na pasta e abre de volta
         import numpy as np
@@ -286,6 +307,7 @@ def run(report_path: str | None = None, *, gui: bool = True) -> int:
     check("kill feed", kill_feed)
     check("kill feed de uma tela só (OCR)", full_screen_feed)
     check("nome do adversário e personagens", enemy_names)
+    check("folha do kill feed para a IA", ai_sheet)
     check("caixa-preta do vídeo", black_box)
     check("script da planilha oficial", sheet_script)
     check("vídeo de ponta a ponta", end_to_end)

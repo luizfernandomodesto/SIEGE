@@ -18,7 +18,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
-from . import __version__, effort, gui_alertas, gui_oficial, gui_relogio, scrim_nova, theme
+from . import __version__, effort, gui_alertas, gui_ia, gui_oficial, gui_relogio, scrim_nova, theme, veredito
 from .tools import FROZEN, IS_WINDOWS
 
 # Fixos desde a 0.17.40 (pedido do analista): sem as opções "Vídeo privado?" (o login é tentado sozinho,
@@ -53,6 +53,7 @@ SCRIM_TIP = ("Marque se a partida ainda não está na Homepage da planilha.\n"
              "Ao enviar para a oficial, o programa também põe os mapas na Homepage.\n"
              "Na Dados das Taticas ele procura as linhas deste mapa, dia e adversário:\n"
              "se você já digitou as strats, completa só o que está vazio; se não achar, usa um espaço novo.")
+VERDICT_LINES = 6        # quantos rounds para olhar o bloco do vídeo mostra (todos estão na aba Alertas)
 SCRIM_NOTE = "scrim nova (ao enviar para a oficial, os mapas também vão para a Homepage)"
 
 
@@ -171,6 +172,7 @@ class App:
         self.oficial = gui_oficial.OficialPanel(self)   # os botões e as janelas da planilha oficial
         self.clock = gui_relogio.ClockPanel(self)       # o botão "Relógio das kills" e a janela dele
         self.alerts = gui_alertas.AlertsPanel(self)     # a aba "Alertas"
+        self.ia = gui_ia.IaPanel(self)                  # ... e, embaixo dela, a chave da IA grátis do Google
         cfg = _load_config()
 
         root.title(f"R6 Rounds {__version__}")
@@ -385,6 +387,7 @@ class App:
 
         self.alerts.build(self.tabs)
         self.alerts.on_change = self._alerts_changed
+        self.ia.build(self.alerts.page, row=5)
         self.apply_theme(self.dark)
         for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             root.bind_all(sequence, self._on_wheel, add="+")
@@ -793,7 +796,7 @@ class App:
             if row.result.checks:
                 try:
                     write_sheet(row.result.maps, row.result.out_dir / SHEET_FILE, row.result.source,
-                                row.result.checks)
+                                row.result.checks, getattr(row.result, "alerts", None), veredito.do_resultado(row.result))
                 except OSError:
                     self.log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
             self.show_result(row, row.result)
@@ -1232,7 +1235,7 @@ class App:
                     row_id, pct, label = data
                     row = self._row(row_id)
                     word = {"varredura": "Analisando", "lobby": "Procurando lobby",
-                            "nomes dos adversários": "Lendo os nomes"}.get(label, "Reanalisando")
+                            "nomes dos adversários": "Lendo os nomes", "ia": "Conferindo com a IA"}.get(label, "Reanalisando")
                     if row is not None:
                         row.status.set(f"{word} {pct:.0f}%")
                         self.analyzing[row_id] = (pct, word)
@@ -1295,6 +1298,8 @@ class App:
                     self._scrim_from_folder()
                 elif kind.startswith("relogio"):
                     self.clock.on_event(kind, data)
+                elif kind.startswith("ia_"):
+                    self.ia.on_event(kind, data)
                 elif kind.startswith("update"):
                     self.on_update_event(kind, data)
         except queue.Empty:
@@ -1334,9 +1339,10 @@ class App:
                 if manual:
                     messagebox.showinfo("R6 Rounds", f"Você já está com a versão mais nova ({__version__}).")
                 return
-            if self.busy() or self.oficial.running:
+            if self.busy() or self.oficial.running or self.ia.conferindo:
                 if manual:
-                    waiting = "a fila" if self.busy() else "o envio para a planilha oficial"
+                    waiting = ("a fila" if self.busy() else "o envio para a planilha oficial" if self.oficial.running
+                               else "a conferência da IA")
                     messagebox.showinfo("R6 Rounds", f"Há uma versão nova ({update.version}). Espere {waiting} "
                                                      "terminar e clique em 'Verificar atualização' de novo.")
                 return
@@ -1368,6 +1374,10 @@ class App:
                 self.status.set(f"Baixando a atualização... {100 * done / total:.0f}% de {total / 1e6:.0f} MB")
         elif kind == "update_ready":
             if self.oficial.running:        # não fecha o programa no meio de uma gravação na planilha
+                self.root.after(1000, lambda: self.on_update_event(kind, data))
+                return
+            if self.ia.conferindo:          # (começada durante o download: o programa fecharia no meio de uma pasta)
+                self.status.set("Atualização baixada: espera a conferência da IA terminar (o botão \"Parar\" fica na aba Alertas).")
                 self.root.after(1000, lambda: self.on_update_event(kind, data))
                 return
             self.status.set("Instalando a atualização...")
@@ -1548,9 +1558,9 @@ class App:
         self.log(f"Arquivos salvos em: {result.out_dir}")
 
     def _video_notes(self, row: QueueRow) -> None:
-        """As duas linhas do bloco de um vídeo pronto que mudam depois: "scrim nova", como a caixinha da fila está
-        (ao lado dos botões de enviar, que é onde ela vale), e os avisos: o "*" e quantos alertas ele ainda não viu na
-        aba Alertas. Refeitas quando a caixinha muda e quando ele marca um "Já vi"."""
+        """O que muda depois no bloco de um vídeo pronto: "scrim nova", como a caixinha da fila está (ao lado dos botões de
+        enviar, que é onde ela vale), o "*" e o veredito da live (0.17.66): "pode enviar" ou os rounds para olhar antes.
+        Refeitos quando a caixinha muda e quando ele marca um "Já vi"."""
         if row.notes is None:
             return
         box, result, first, whole_row = row.notes
@@ -1574,25 +1584,47 @@ class App:
             # (vídeo sem a conferência: o aviso de até a 0.17.61, só do W/L)
             review = sum(ev.result == "?" for m in result.maps for ev in m.rounds)
             warning = f"{review} round(s) com '?': confira no relatório" if review else ""
+            verdict = None
         else:
-            listed = self.alerts.has(row.id)
-            pending = self.alerts.pending(row.id) if listed else sum(a.nivel in gui_alertas.COUNTED for a in found)
-            warning = f"{pending} alerta(s): veja a aba Alertas" if pending else ""
-        if not (before or warning):
+            warning, verdict = "", veredito.do_resultado(result)
+        if not (before or warning or verdict):
             return
         # (numa linha só deles: ao lado dos botões, saíam cortados)
         notes = ttk.Frame(box)
         notes.grid(row=first + 1, column=0, columnspan=whole_row, sticky="w", pady=(4, 0))
         row.note_widgets.append(notes)
+        if verdict is not None:
+            self._show_verdict(row, notes, verdict)
         if before:
             ttk.Label(notes, text="* = antes do começo do vídeo (o Copiar W/L leva \"NOT IN THE VOD\")",
-                      style="Muted.TLabel").pack(side="left", padx=(0, 12))
+                      style="Muted.TLabel").pack(anchor="w")
         if warning:
-            label = ttk.Label(notes, text=warning, style="Err.TLabel")
-            label.pack(side="left")
-            if found is not None and self.alerts.has(row.id):
+            ttk.Label(notes, text=warning, style="Err.TLabel").pack(anchor="w")
+
+    def _show_verdict(self, row: QueueRow, notes, verdict) -> None:
+        """O veredito da live embaixo dos botões: a frase (o clique nela vai para a aba Alertas), até ``VERDICT_LINES`` rounds
+        para olhar (o clique abre o vídeo no ponto) e o que não foi conferido."""
+        seen = self.alerts.seen(row.id)
+
+        def say(text: str, style: str, click=None) -> None:
+            label = ttk.Label(notes, text=text, style=style, wraplength=self._px(760), justify="left")
+            label.pack(anchor="w")
+            if click is not None:
                 label.configure(cursor="hand2")
-                label.bind("<Button-1>", lambda _e: self.alerts.focus(row.id))
+                label.bind("<Button-1>", lambda _e: click())
+
+        to_tab = (lambda: self.alerts.focus(row.id)) if self.alerts.has(row.id) else None
+        say(verdict.titulo(seen), "Hit.TLabel" if verdict.pode(seen) else "Miss.TLabel", to_tab)
+        left = verdict.falta_olhar(seen)
+        for look in left[:VERDICT_LINES]:
+            url = look.link.startswith("https://")
+            say(f"• {look.texto}" + ("" if url or not look.quando else f" ({look.quando})"), "Link.TLabel" if url else "TLabel",
+                (lambda link=look.link: webbrowser.open(link)) if url else None)
+        if len(left) > VERDICT_LINES:
+            say(f"e mais {len(left) - VERDICT_LINES}: veja a aba Alertas", "Muted.TLabel", to_tab)
+        for text in (verdict.nao_conferido(), *verdict.avisos):
+            if text:
+                say(text, "Muted.TLabel")
 
     def _alerts_changed(self) -> None:
         """O que falta ver na aba Alertas mudou (um vídeo novo, um "Já vi"): o aviso do bloco de cada vídeo acompanha."""

@@ -72,21 +72,33 @@ MARK_HIDES = (11, 12)                   # as linhas a partir desta e as colunas 
 MARK_HSV = (6, 110, 130), (36, 255, 255)       # a cor da marca (matiz, saturação e brilho)
 MARK_AT, MARK_REST = (12, 19, 18, 30), (2, 11, 4, 28)       # y0, y1, x0, x1 no recorte: o canto dela, e o alto do ícone
 MARK_MIN, MARK_MORE = 0.12, 0.08        # a parte do canto com essa cor, e quanto ela passa da do alto (o Lion, LIO, é amarelo)
+# A Amaru (AMA) só tinha o desenho oficial, e o ícone dela na barra dava 25 a 50 (e na tela da própria jogadora, 77 a 87): saía "?".
+# Os moldes dela vieram dos recortes de 4 lives de treino. Ficam à parte porque as leituras gravadas têm as notas de antes deles, e o
+# ``_always_first`` compara essas notas com os moldes que as fizeram (``_leads``)
+NEWER = "_novo"
 OWNER = "_dono"                         # os moldes que só valem para o ícone do dono da tela (``OWNER_SLOT``, o último)
 
 
 @lru_cache(maxsize=1)
 def molds() -> tuple[dict[str, np.ndarray], dict[str, tuple[list[str], np.ndarray, np.ndarray]]]:
     """(algarismo -> molde do relógio, lado -> (sigla de cada molde, os moldes normalizados, e sem o canto do defuser)). Os do
-    lado mais ``OWNER`` são os do ícone do dono da tela: os de sempre e, depois deles, os que têm o destaque."""
+    lado mais ``OWNER`` são os do ícone do dono da tela: os de sempre e, depois deles, os que têm o destaque; no fim de cada
+    parte, os do personagem que só ganhou recortes depois (``NEWER``)."""
     with np.load(MOLDS_FILE) as z:
         digits = {str(d): m.astype(np.float32) for d, m in zip(z["algarismos"], z["relogio"])}
         icons = {}
         for side in SIDES:
             for names in ((side,), (side, side + OWNER)):
+                key, names = names[-1], [part for name in names for part in (name, name + NEWER) if part in z.files]
                 rows = np.concatenate([z[name].reshape(len(z[name]), -1) for name in names]).astype(np.float32)
-                icons[names[-1]] = ([str(c) for name in names for c in z[f"{name}_de"]], _norm(rows), _norm(rows[:, _uncovered()]))
+                icons[key] = ([str(c) for name in names for c in z[f"{name}_de"]], _norm(rows), _norm(rows[:, _uncovered()]))
     return digits, icons
+
+
+def _newer(side: str) -> int:
+    """Quantos dos moldes do lado (os últimos) são os que chegaram depois (``NEWER``)."""
+    with np.load(MOLDS_FILE) as z:
+        return len(z[f"{side}{NEWER}_de"]) if f"{side}{NEWER}_de" in z.files else 0
 
 
 @lru_cache(maxsize=2)
@@ -312,6 +324,15 @@ ORDER_GAP = 0.10                        # a tela está noutra ordem: quanto a me
 CANDIDATES = 6                          # personagens testados por jogador
 CLEAR, MIN_CLEAR = 60, 2                # quem ficou em dúvida: a tela em que o ícone dele não chega a ``CLEAR`` (centésimos) com nenhum
                                         # personagem sai da conta dele, se sobram ``MIN_CLEAR`` ou mais (``_seen_well``)
+NEAT = 80                                # a tela nítida: a nota do 1º personagem do ícone do meio dela (a mediana dos cinco, em centésimos). Nas
+                                        # lives de treino o 1º personagem do ícone está certo em 99,9% dos que passam de 80 e em 40% a 65% dos
+                                        # que não chegam a 70: a tela apagada, ou com a barra fora do lugar, erra os cinco e não pode desmentir
+                                        # duas nítidas (``_neat_only``)
+# O personagem que só tem o molde do ícone oficial (``DRAWN`` moldes ou menos: nunca apareceu nas lives em que os moldes foram feitos)
+# tira nota baixa mesmo quando é ele, uns 50 a 60, e a folga para os parecidos some: ver ``_always_first``
+DRAWN = 2
+FIRST_NEAR, FIRST_SEEN, FIRST_BEST = 2, 40, 60          # (centésimos) a distância do 1º lugar, a nota do 1º para a tela contar, e a da melhor tela
+FIRST_TILES, FIRST_GAP = 3, 0.10
 DOUBT = "?"
 
 
@@ -341,7 +362,70 @@ def choices(tiles: list[tuple[dict[int, str], list[list]]], strict: tuple[float,
         code = _seen_well(tiles, who, strict)
         if code not in out.values():
             out[who] = code
+    out = _neat_only(tiles, out, strict, low) if DOUBT in out.values() else out
+    for who in [who for who, code in out.items() if code == DOUBT and who not in lost and strict == (0.0, 0.0)]:
+        code = _always_first(tiles, who)
+        if code not in out.values():
+            out[who] = code
     return out
+
+
+def neat(icons: list[list]) -> bool:
+    """A tela se vê bem: o ícone do meio dela (pela nota) se parece mesmo com um personagem."""
+    return float(np.median([icon[0][1] for icon in icons])) >= NEAT
+
+
+def _neat_only(tiles, out: dict[str, str], strict: tuple[float, float], low: float) -> dict[str, str]:
+    """Quem ficou em dúvida, só pelas telas nítidas (``neat``): a apagada e a que teve a barra achada fora do lugar dão uns 60 a 75 para o
+    personagem errado nos cinco ícones, e uma só derrubava a conta de duas ou três telas boas que diziam o mesmo. As nítidas têm de ser
+    ``MIN_CLEAR`` ou mais, com a exigência de sempre, e não podem desmentir ninguém que a conta de todas já sabia."""
+    good = [tile for tile in tiles if neat(tile[1])]
+    if not MIN_CLEAR <= len(good) < len(tiles):
+        return out
+    again = choices(good, strict, low)
+    if any(DOUBT not in (code, again.get(who, DOUBT)) and again[who] != code for who, code in out.items()):
+        return out
+    return {who: again.get(who, DOUBT) if code == DOUBT else code for who, code in out.items()}
+
+
+@lru_cache(maxsize=1)
+def _leads() -> tuple[set[str], dict[tuple[str, str], float]]:
+    """(os personagens que só têm o molde do ícone oficial, {(de verdade, outro): a parte da nota que o molde do personagem de verdade tem a mais
+    que o do outro, no recorte dele}), pelos próprios moldes."""
+    drawn, lead = set(), {}
+    for side in SIDES:
+        names, molds_of, _ = molds()[1][side]
+        names = names[:len(names) - _newer(side)]
+        at = {code: [i for i, name in enumerate(names) if name == code] for code in names}
+        drawn |= {code for code, rows in at.items() if len(rows) <= DRAWN}
+        for true, rows in at.items():
+            for other, columns in at.items():
+                if other != true:
+                    alike = cv2.gemm(molds_of[rows], molds_of[columns], 1, None, 0, flags=cv2.GEMM_2_T)
+                    lead[true, other] = 1.0 - float(alike.max(axis=1).mean())
+    return drawn, lead
+
+
+def _always_first(tiles, who: str) -> str:
+    """O personagem sem recorte de live nos moldes (``_leads``), quando ele é o 1º, ou empata com o 1º, em todas as ``FIRST_TILES`` ou mais
+    telas que mostram o ícone, e ninguém mais é.
+
+    A Amaru (AMA) de verdade dá 50 no molde dela e 49 no do Capitão (CAP): parecia empate, e saía "?". Mas o Capitão de verdade passa a
+    Amaru por 6 a 20 centésimos em toda tela: se fosse ele, o molde dele, que tem recortes de lives, estaria bem na frente. Então a folga é
+    contada até o meio do caminho entre o que se vê e o que se veria se fosse o outro. Medido nas lives de treino (9.927 jogadores em rounds
+    conferidos): sem o corte de ``DRAWN``, 8.173 respostas e nenhuma errada; com o personagem certo tirado das notas, ele responderia
+    19% das vezes, e por isso só vale para quem não tem recorte (aí, 1%)."""
+    seen = [dict(icons[k]) for people, icons in tiles for k, player in people.items() if player == who and icons[k][0][1] >= FIRST_SEEN]
+    if len(seen) < FIRST_TILES or max(max(one.values()) for one in seen) < FIRST_BEST:
+        return DOUBT
+    drawn, lead = _leads()
+    near = [code for code in seen[0] if all(one.get(code, -1) >= max(one.values()) - FIRST_NEAR for one in seen)]
+    if len(near) != 1 or near[0] not in drawn:
+        return DOUBT
+    code = near[0]
+    gaps = [np.mean([one[code] - one.get(other, min(one.values())) + lead.get((other, code), 0.0) * one[code] / 2 for one in seen])
+            for other in {other for one in seen for other in one} - {code}]
+    return code if min(gaps, default=0.0) >= 100 * FIRST_GAP else DOUBT
 
 
 def _seen_well(tiles, who: str, strict: tuple[float, float]) -> str:

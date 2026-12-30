@@ -697,6 +697,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     from .killfeed import (GRID_TAIL_S, SINGLE_TAIL_S, KillFeedSearch, _windows, apply_left, cap_kills, close_counts,
                            decide, from_readings, lent_spans, line_crops, mark_unread, photo_opening, reading_windows,
                            scratch_maps, segments, silent_players, silent_text, single_screen, tile_profiles, to_readings)
+    from .readings import after_kills
 
     _, height, _ = probe(source.path)
     if height < KILLS_MIN_HEIGHT:
@@ -772,7 +773,7 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             log(f"Kill feed: {stats.kills_note}")
         else:
             from .feedocr import (entries, feed_lines, keep_read, read as read_texts, read_joined, read_neighbors,
-                                  their_teamkills)
+                                  sides_by_message, their_teamkills)
             from .rounds import match_entries
 
             log(f"Kill feed: live de uma tela só: lendo {len(crops['recortes'])} recortes das linhas pelo OCR...")
@@ -785,6 +786,11 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
                 data["ocr_emendas"] = joined
             stats.t_kills += time.time() - t0
             add_stage(stats.stages, "kills (OCR das linhas)", mark)
+            # o lado do mapa em que o placar não o deu, por quem achou a bomb; os personagens também dependem dele
+            for match in sides_by_message(maps, data):
+                log(f"  Mapa {match.number}: lado pela mensagem \"has found the bombs\" (começamos: {match.rounds[0].side})")
+                if data.get("personagens"):
+                    personagens.decide(maps, data["personagens"])
             bombs_with_message(source, opts, maps, data, stats, log=log)
             # o jogador entrou na partida pouco antes da tela "ROUND N+1": o round N não passou no
             # vídeo (NOT IN THE VOD), mesmo com a tela vista bem depois do começo dele
@@ -880,12 +886,6 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
         close_counts(maps, data)
         cap_kills(maps)
         mark_unread(maps, data)
-        # o round com os kills do refeito no remake: a bomb também é a do refeito
-        bombsite.decide_redone(maps, data.get("bomba"), bombsite.message_times(data))
-        personagens.decide_redone(maps, data.get("personagens"))
-        if data.get("personagens"):
-            personagens.by_owner(maps, personagens.with_colors(data))
-            log(f"  Personagens, com o dono de cada tela: {personagens.summary(maps)}")
         for match in maps:
             read = sum(ev.kills is not None and not ev.kills.not_read for ev in match.rounds)
             log(f"  Mapa {match.number}: kills lidos em {read} de {len(match.rounds)} rounds")
@@ -904,6 +904,10 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             stats.kills_note = silent_text(silent)
             data["aviso"] = stats.kills_note
             log(f"Kill feed: aviso: {stats.kills_note} ({0 if crops is None else len(crops['recortes'])} recortes)")
+    # a bomb e os personagens que dependem das kills, em toda live (grade ou uma tela só), como na refação
+    after_kills(maps, data)
+    if data.get("personagens"):
+        log(f"  Personagens, depois das kills: {personagens.summary(maps)}")
     # o que o relógio do round marcava em cada kill e em cada morte nossa, por último: só olha o que já foi decidido
     from . import inicio_round, momentos
 

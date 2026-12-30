@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from itertools import combinations
 
 import cv2
 import numpy as np
@@ -60,6 +61,7 @@ SWITCH, FAR_BETTER = 3., 2.5        # morto que mata depois de tantos segundos; 
 TWICE, TWICE_SHARE = 4, .2          # rounds em que o mesmo nome morre 2 vezes: são dois jogadores
 REPEAT = 1., 3.5                    # a mesma linha contada duas vezes pelo programa: de tanto a tanto tempo
 REPEAT_GAP, REPEAT_AGREE = 75., .99
+AFTER_GAP = 50.                        # com os dois nomes lidos assim, ele morreu e matou depois: uma armadilha ou uma granada dele
 TEAM = 5
 
 WEAK, VOID, FIRM = .35, .15, .5     # a letra que ganha da 2ª opção por menos que isto é fraca; quase nada; firme
@@ -72,6 +74,9 @@ SAME_DRAWING = {*"Il"}              # (estas têm o mesmo desenho: ``written``)
 MOST_DOUBTS = 2                     # letras em dúvida num nome que ainda sai
 
 LIST_COST, LIST_TIMES, LIST_GAP = 40., 4., 150.  # a grafia de fora só entra se a imagem a aceita, e só a ela
+KNOWN = 2                           # ``closed``: tantos nomes do lobby reconhecidos no feed dizem que ele é o deste time
+NEARLY = .75                        # ... e a grafia dele que explica a imagem quase tanto assim quanto a lida é a do mesmo jogador
+MOST_CROPS = 4                      # ... e tantos recortes de cada kill dizem quem morreu nela
 DEATH_REACH, ROUND_REACH, SAME_LINES = 4., 3., 3.            # a morte sem linha é procurada até tantos segundos
 VICTIM_LIKE = .8
 
@@ -86,6 +91,7 @@ class Event:
     round_no: int
     t: float | None = None
     lines: list[tuple[int, int]] = field(default_factory=list)       # [(tela, índice da linha)]
+    teaches: bool = True             # (0.17.65) False: recebe o nome no fim, mas não ajuda a descobrir os nomes (``read``)
 
 
 @dataclass
@@ -711,7 +717,8 @@ def game_rules(events: list[Event], reads: list[Read]) -> tuple[list[str], dict[
             for j in g:
                 if events[j].kind == DEATH and names[j] == names[i]:
                     a, b = events[i].t, events[j].t
-                    if a is not None and b is not None and b > a + SWITCH:
+                    sure = min(gap[i], gap[j]) >= AFTER_GAP and min(reads[i].agree, reads[j].agree) >= REPEAT_AGREE
+                    if a is not None and b is not None and b > a + SWITCH and not sure:      # (a armadilha dele mata depois dele)
                         worse = i if gap[i] < gap[j] else j
                         drop(worse, "morto matou")
                         if worse == i:
@@ -811,6 +818,109 @@ def with_list(reader: Reader, names: list[str], found: dict[str, Name], others: 
         if t not in out.values():
             out[u] = t
     return out
+
+
+def _alike(a: str, b: str) -> bool:
+    """Duas grafias do mesmo jogador: uma é o começo da outra ("Fulano" e "Fulano."), ou mudam poucas letras."""
+    return a.startswith(b) or b.startswith(a) or _changed(a, b) <= CHANGED
+
+
+def _explained(reader: Reader, feed: Feed, events: list[Event], pool: list[str]) -> np.ndarray:
+    """(kills nossas, nomes): quanto cada nome explica o morto de cada uma (o peso médio dos recortes dela)."""
+    fits, out = Fits(reader, feed), []
+    for e in events:
+        rows = _legible(reader, feed, e)[:MOST_CROPS] if e.kind == KILL else []
+        if rows:
+            out.append(np.mean([[_weight(*fits.dead(i, n)) for n in pool] for i in rows], 0))
+    return np.array(out).reshape(len(out), len(pool))
+
+
+def _tail(read: str, his: str) -> str:
+    """O nome do lobby com o sinal do fim do que foi lido no feed ("-", "."), que o OCR do lobby perde."""
+    end = re.search(r"[^0-9A-Za-z]*$", read)[0]
+    return his if his.endswith(end) else his + end
+
+
+def _his(read: str, out: list[str], others: list[str], index_of: dict[str, int], gain: np.ndarray) -> str | None:
+    """Quem é, dos que sobraram do lobby (``out``), o nome lido no feed que não casou com nenhum: o que explica as kills dele melhor que
+    todos os outros da partida (``others``) e quase tanto quanto o lido (``NEARLY``). None na dúvida."""
+    his = gain[gain.argmax(1) == index_of[read]]
+    if len(his) < GROUP:
+        return None
+    mean = his.mean(0)
+    likes = {n: max((x for x in (n, _tail(read, n)) if x in index_of), key=lambda x: mean[index_of[x]], default=None) for n in out}
+    likes = {n: x for n, x in likes.items() if x}
+    n = max(likes, key=lambda n: mean[index_of[likes[n]]], default=None)
+    rest = [mean[index_of[x]] for x in (*others, *(x for m, x in likes.items() if m != n))]
+    ok = n is not None and mean[index_of[likes[n]]] >= max(NEARLY * mean[index_of[read]], *rest)
+    return likes[n] if ok else None
+
+
+def _drawn(names: list[str], same: dict[str, str], pool: list[str], gain: np.ndarray) -> list[str]:
+    """Os nomes com a grafia do lobby no lugar da lida quando é ela que explica melhor as linhas do jogador: no feed borrado o "oL"
+    sai "cL", e o desenho da letra trocada casa pior."""
+    out = []
+    for n in names:
+        his = same.get(n, n)
+        if his != n and his in pool and his not in names:
+            mine = gain[:, [pool.index(n), pool.index(his)]]
+            others = gain[:, [pool.index(x) for x in names if x != n]].max(1)
+            mine = mine[mine.max(1) > others]
+            n = his if len(mine) >= GROUP and mine[:, 1].sum() > mine[:, 0].sum() else n
+        out.append(n)
+    return out
+
+
+def closed(got: "Reading", feed: Feed, lobby: list[str], same: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    """(os adversários da partida, {lido no feed: a grafia do lobby}). ``got.names`` são os que o kill feed deixou descobrir, e um
+    deles pode ser lixo (uma mensagem do jogo, dois adversários misturados num nome) no lugar de um que faltou: num lote de 16
+    lives, dois vídeos assim deram 15 alertas à toa e 250 lances sem o nome. A partida tem 5 adversários, e com os 5 no lobby DESTE
+    vídeo (``lobby``) a lista fecha. ``same``: {lido no feed: o do lobby que é ele} (``with_list``). Os que não casaram, do feed e
+    do lobby, disputam os lugares que sobram, e ficam os que juntos mais explicam as nossas kills. O bem lido no feed que não é de
+    nenhum dos 5 continua (o time pode ter trocado alguém num mapa sem o lobby). E os que sobram dos dois lados, em número igual, são os
+    mesmos jogadores (``_his``): fica a grafia do lobby, de letra bem maior, menos no que o OCR dele troca (a maiúscula, o ponto, o q
+    pelo g)."""
+    from .lobbynomes import key
+
+    def plain(name: str) -> str:
+        return key(name).replace("q", "g")
+
+    names, index, same = list(got.names), got.reader.font.index, dict(same)
+    if len(lobby) != TEAM or len(same) < KNOWN:
+        return names, same
+    kept = [n for n in names if n in same]
+    loose = [n for n in names if n not in same]
+    fresh = [n for n in lobby if n not in same.values() and n not in loose]
+    room = TEAM - len(kept)
+    pool = [*kept, *loose, *(n for n in lobby if n not in names and all(c in index for c in n))]
+    pool += [x for x in dict.fromkeys(_tail(a, b) for a in loose for b in fresh if b in pool) if x not in pool]
+    index_of = {n: i for i, n in enumerate(pool)}
+    gain = _explained(got.reader, feed, got.events, pool)
+    if not len(gain):
+        return names, same
+    if len(loose) + len(fresh) <= room:
+        return _drawn(names, same, pool, gain), same
+
+    def worth(chosen) -> float:
+        return float(gain[:, [index_of[n] for n in (*kept, *chosen)]].max(1).sum())
+
+    sets = [c for c in combinations([n for n in pool if n in loose or n in fresh], room)
+            if not any(_alike(a, b) for a, b in combinations(c, 2))]
+    if not sets:
+        return names, same
+    best = max(sets, key=worth)
+    # (quem ficou do feed e quem ficou de fora do lobby)
+    mine, out = [n for n in best if n in loose], [n for n in fresh if n not in best]
+    for n in list(mine):
+        twin = next((x for x in out if plain(x) == plain(n)), None)
+        if twin is not None:
+            mine.remove(n)
+            out.remove(twin)
+    if len(mine) == len(out):               # (cada um que sobrou no feed é um dos que sobraram no lobby: o que a imagem diz)
+        lefts = {n: _his(n, out, [n for n in lobby if n not in out and n in index_of], index_of, gain) for n in mine}
+        same |= {n: x for n, x in lefts.items() if x and list(lefts.values()).count(x) == 1}
+    best += tuple(n for n in loose if got.ok.get(n) and n not in best and not any(_alike(n, x) for x in (*kept, *best, *fresh)))
+    return _drawn([n for n in names if n in kept or n in best] + [n for n in fresh if n in best], same, pool, gain), same
 
 
 def _lost_deaths(fits: Fits, events: list[Event], ours: dict[str, str]) -> dict[int, list[tuple[int, int]]]:
@@ -973,6 +1083,29 @@ class Reading:
             self.few = []
             self.short = _short_screens(self.reader, feed, self.events, [n for n in self.names if good[n]], self.ours, self.bad, self.few)
 
+    def read_left(self, feed: Feed, names: list[str], good: dict[str, bool], same: dict[str, str]) -> None:
+        """Os lances que ficaram sem nome, agora com a lista fechada (``closed``), em que o nome lido pode ter dado lugar à grafia do
+        lobby (``same``). Os nomes novos ganham antes o encaixe das letras, com as kills que são deles. Os que tinham o nome que deu lugar
+        são lidos de novo também: um nome mal lido junta às vezes os lances de dois adversários, e quem casava com ele pode ser o outro
+        (numa live, dois pares de kills do mesmo round saíam no mesmo adversário). Sem nome na lista fechada, vale a troca da grafia."""
+        drawn = [i for i, x in enumerate(self.reads) if x.name not in names and same.get(x.name) in names]
+        self.reads, self.short = ([replace(x, name=same[x.name]) if x.name not in names and same.get(x.name) in names else x for x in reads]
+                                  for reads in (self.reads, self.short))
+        left = [i for i, x in enumerate(self.reads) if x.name == UNKNOWN or not good.get(x.name)]
+        first = assign(Fits(self.reader, feed), [e for e in self.events if e.kind == KILL], names, self.ours)
+        for n in (n for n in names if n not in self.names):
+            shots = shots_right(self.reader, feed, [i for x in first if x.name == n for i in x.rows], 1)
+            if shots:
+                self.reader.fit(shots, n)
+        self.short = self.short or [Read() for _ in self.events]
+        fits = Fits(self.reader, feed)
+        for i, x in zip(left, assign(fits, [self.events[i] for i in left], names, self.ours, strict=True)):
+            if x.name != UNKNOWN:
+                self.short[i] = x
+        for i, x in zip(drawn, assign(fits, [self.events[i] for i in drawn], names, self.ours, strict=True)):
+            if x.name != UNKNOWN:
+                self.reads[i] = x
+
     def lines(self, good: dict[str, bool] | None = None) -> tuple[list[str], dict[str, int]]:
         """(o nome de cada lance, ou "?"; quantos cada regra do jogo tirou), só com os nomes ``good`` (os ``ok``)."""
         good = self.ok if good is None else good
@@ -994,17 +1127,21 @@ class Reading:
 
 
 def read(feed: Feed, events: list[Event], ours: dict[str, str] | None = None, tell=None) -> Reading:
-    """Os adversários do vídeo e o nome de cada lance. ``tell()``: chamado a cada passo demorado; uma exceção dele para a leitura."""
+    """Os adversários do vídeo e o nome de cada lance. ``tell()``: chamado a cada passo demorado; uma exceção dele para a leitura.
+
+    (0.17.65) O lance que não ensina (``Event.teaches``) só entra na hora de dar o nome: a busca é sensível, e dois lances certos a mais,
+    com a linha repartida ou apagada, já trocavam letras do nick de um adversário no vídeo inteiro."""
     tell = tell or (lambda: None)
-    ours = dict(ours or OURS)
+    ours, everyone = dict(ours or OURS), list(events)
+    events = [e for e in everyone if e.teaches]
     lines = [(tile, feed.by_line[line][0]) for e in events for tile, line in e.lines if feed.by_line.get(line)]
     if sum(int(feed.tile_of[i]) == tile for tile, i in lines) < .98 * max(1, len(lines)):
-        return Reading(events, "os recortes são de outra leitura do vídeo")
+        return Reading(everyone, "os recortes são de outra leitura do vídeo")
     font, table = Font(), letters()
     screens = rulers(feed.crops, _own_rows(feed, events), ours, table)
     tell()
     if not screens:
-        return Reading(events, "nenhuma tela com os nossos nicks")
+        return Reading(everyone, "nenhuma tela com os nossos nicks")
     fixed = notices(font, feed.crops, feed.tile_of, feed.pos_of, screens)
     prices = writing_prices(font.chars)
     for again in range(2):
@@ -1019,13 +1156,13 @@ def read(feed: Feed, events: list[Event], ours: dict[str, str] | None = None, te
     bad = {k[0] for k, v in likes.items() if k[1] == 0 and v < SCREEN_LIKE}
     reader.screens = {k: v for k, v in reader.screens.items() if k[0] not in bad}
     if not reader.screens:
-        return Reading(events, "nenhuma tela legível")
+        return Reading(everyone, "nenhuma tela legível")
     reader.add_bins()
     finder = _Finder(reader, feed, events, ours, known, tell)
     names, fits = finder.run()
     if not names:
-        return Reading(events, "nenhum nome lido")
-    events = list(events)
+        return Reading(everyone, "nenhum nome lido")
+    events = everyone
     for i, lines in _lost_deaths(fits, events, ours).items():
         e = events[i]
         events[i] = Event(e.kind, e.who, e.game, e.round_no, e.t if e.t is not None else float(feed.born[lines[0][1]]), lines)

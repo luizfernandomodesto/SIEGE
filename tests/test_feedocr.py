@@ -968,3 +968,36 @@ def test_the_crops_of_the_second_half_are_read_and_replayed():
     reader = _FakeReader(JOINED)
     assert FO.read_joined(reader, crops) == [[0, 13, 106.5, JOINED[0], 0.9], [0, 15, 107.5, JOINED[1], 0.9]]
     assert FO.read_joined(reader, {"recortes": crops["recortes"]}) == [] and reader.calls == 2
+
+
+# --- O lado pelo "X has found the bombs" (0.17.65) ----------------------------------------------------------------------------
+def _finders(says, weak=True, sides=None):
+    """Um mapa de 12 rounds, de 200 em 200 s; ``says``: {round: quem achou a bomba}. (se mudou, os lados)."""
+    match = MatchMap(1, [RoundEvent(t_start=200.0 * n, t_end=200.0 * n + 4, round_no=n, result="W", how="", confidence=1.0)
+                         for n in range(1, 13)], name="Bank")
+    for n, side in (sides or {}).items():
+        match.rounds[n - 1].side, match.rounds[n - 1].side_weak = side, weak
+    lines = [{"tela": 0, "t": 200.0 * n - 100.0, "n": 9, "obs": []} for n in says]
+    texts = [[j, k, f"{who} has found the bombs", 0.9] for j, who in enumerate(says.values()) for k in (0, 1)]
+    return bool(FO.sides_by_message([match], {"linhas": lines, "ocr": texts})), [ev.side for ev in match.rounds]
+
+
+def test_who_found_the_bombs_says_the_side_of_the_map():
+    """Quem acha a bomba é o drone do ataque: com um dos nossos atacamos, com outro nome defendemos, e no 7º round os lados trocam."""
+    ours = {1: "Atom.100T", 3: "GMZ.100T", 8: "Fulano.XYZ"}
+    right = ["ATK"] * 6 + ["DEF"] * 6
+    assert _finders(ours) == (True, right)
+    assert _finders(ours, sides={1: "DEF", 2: "DEF"}) == (True, right)       # o placar fraco, ao contrário
+    assert _finders(ours, sides={1: "ATK", 2: "ATK"}) == (True, right)
+    assert _finders(ours, weak=False, sides={2: "DEF"})[0] is False            # um placar firme manda
+    assert _finders({7: "Kason.100T", 8: "Atom.100T", 1: "Fulano.XYZ"}) == (True, right[::-1])
+
+
+@pytest.mark.parametrize("says", [
+    {1: "Atom.100T", 8: "Fulano.XYZ"},                                     # poucos rounds
+    {1: "Atom.100T", 3: "GMZ.100T", 5: "Fulano.XYZ", 8: "Fulano.XYZ"},     # um diz o contrário
+    {7: "Fulano.XYZ", 8: "Fulano.XYZ", 9: "Fulano.XYZ"},                   # nenhum dos nossos lido: podia ser o nosso nick mal lido
+    {1: "Atom.100T", 3: "GMZ.100T", 8: ""},                                # o autor não foi escrito
+])
+def test_the_side_needs_three_rounds_and_one_of_ours(says):
+    assert _finders(says) == (False, [None] * 12)

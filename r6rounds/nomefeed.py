@@ -39,6 +39,15 @@ def lobby_names(data: dict | None) -> list[str]:
     return list(dict.fromkeys(n for number in sorted(found) if found[number].complete for n in found[number].names))
 
 
+def lobby_five(data: dict | None) -> list[str]:
+    """Os 5 adversários que o lobby mostrou, para fechar a lista do kill feed (``nomegrade.closed``); [] sem os 5, ou se eles mudam de
+    um mapa para outro. Também vale o mapa com 4 confirmados e o 5º lido de um jeito só."""
+    found = from_readings(data)
+    sets = [m.names for m in found.values() if m.complete] or [
+        m.names for m in found.values() if len(m.names) == nomegrade.TEAM and sum(m.sure) >= nomegrade.TEAM - 1]
+    return list(sets[0]) if sets and all(set(x) == set(sets[0]) for x in sets) else []
+
+
 def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict | None = None, tell=None, *,
          reread: bool = False) -> dict:
     """Lê os nomes dos lances que esperam por eles (``oponente.asked``). ``crops``: os do kills_linhas.npz; ``tabs``: os do
@@ -62,12 +71,15 @@ def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict |
     for game, ev, i in oponente.asked(maps):
         m = ev.kills.moments[i]
         born = min((line.birth for line in m.opponent.lines), default=m.t)      # (a hora do momento já vem com consertos do relógio)
-        events.append(nomegrade.Event(oponente.KINDS[m.kind], m.who, game, ev.round_no, born, lines.of(m.opponent)))
+        events.append(nomegrade.Event(oponente.KINDS[m.kind], m.who, game, ev.round_no, born, lines.of(m.opponent),
+                                      not any(getattr(line, "unteaching", False) for line in m.opponent.lines)))
     events = [e for e in events if e.who in nomegrade.OURS]
     feed = nomegrade.Feed(*(np.asarray(crops[k]) for k in CROPS), np.array([d["t"] for d in kills["linhas"]], float))
     got = nomegrade.read(feed, events, tell=count)
     # a grafia: a do lobby, se a imagem a aceita; senão a do kill feed, com as letras em dúvida
-    lobby_has = nomegrade.with_list(got.reader, got.names, got.found, lobby_names(lobby))
+    five = lobby_five(lobby)
+    lobby_has = nomegrade.with_list(got.reader, got.names, got.found, lobby_names(lobby) or five)
+    five, lobby_has = nomegrade.closed(got, feed, five, lobby_has) if got.names else ([], lobby_has)
     spelled = {n: (nomegrade.written(lobby_has[n]), []) if n in lobby_has else (nomegrade.written(n), nomegrade.unsure(n, got.found[n].spelled))
                for n in got.names}
     good = {n: got.ok[n] or n in lobby_has for n in got.names}
@@ -82,17 +94,23 @@ def read(maps, kills: dict, crops: dict, lobby: dict | None = None, tabs: dict |
         absent = {(game, n) for game, match in enumerate(maps) for n, (text, _) in spelled.items()
                   if _absent(seen, kills["tab_grade"], match, text)}
     got.read_short(feed, good)              # (depois do TAB: o tempo daqui não conta no limite dele)
-    names, notes = got.lines(good)
     out = {n: nomegrade.with_doubts(text, doubts) for n, (text, doubts) in spelled.items()}
+    if five != got.names:                   # (a lista do lobby fecha a do kill feed: os lances sem nome são lidos de novo com ela)
+        new = [n for n in five if n not in got.names]
+        good, out = good | dict.fromkeys(new, True), out | {n: nomegrade.written(n) for n in new}
+        got.read_left(feed, five, good, lobby_has)
+    names, notes = got.lines(good)
     plays = []
     for e, n in zip(events, names):
         if (e.game, n) in absent:
             n, notes["fora do TAB"] = UNKNOWN, notes.get("fora do TAB", 0) + 1
         plays.append([e.game, e.round_no, e.kind, e.who, [i for _, i in e.lines], out.get(n, n)])
     if reread:
-        kills[releitura.KEY] = releitura.of_video(maps, got, crops, kills["linhas"], out, {i for p in plays for i in p[4]})
-    return {"leitor": READER, "nomes": [out[n] for n in got.names if good[n]], "mal_lidos": [out[n] for n in got.names if not good[n]],
-            "lances": plays, "regras": notes, "lobby": sorted(out[n] for n in lobby_has), "motivo": got.why,
+        kills[releitura.KEY] = releitura.of_video(maps, got, crops, kills["linhas"], out, {i for p in plays for i in p[4]},
+                                                  five)
+    return {"leitor": READER, "nomes": list(dict.fromkeys(out[n] for n in out if good[n])),
+            "mal_lidos": [out[n] for n in got.names if not good[n] and n in five], "lances": plays,
+            "regras": notes, "lobby": sorted(out[n] for n in lobby_has), "motivo": got.why,
             "tempo": round(time.time() - t0, 1)}
 
 

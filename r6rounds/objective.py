@@ -208,6 +208,7 @@ WEAK_PROMPT_FRAMES = 3
 #   que têm que dar o mesmo nome
 BADGE_MIN_FRAMES = 2
 BADGE_MIN_TILES = 2
+ICON_NOTE, ICON_GAP = 60, 3       # ``planter_by_icon``: a nota do personagem do ícone com o quadradinho (centésimos) e a folga para o 2º
 # - quem morreu no kill feed até o retângulo vermelho não plantou (não só DEAD_BEFORE_S antes, como
 #   na barra: o aviso de quem começou a plantar e morreu continua nos quadros de antes). Nos 57
 #   plants do treino em que a barra deu o nome, quem plantou nunca morreu nos 3 s antes do
@@ -1350,6 +1351,8 @@ def name_planters(plants: list[OurPlant], prompts: list | None, bars: dict[int, 
             continue
         found = name_planter(plant, prompts, bars.get(id(plant.ev), BarOrder()), geometry, names)
         if found is None:
+            if rk.objective[0] is None:         # (quem tem o personagem do ícone com o quadradinho: ``planter_by_icon``, mais tarde)
+                rk.badges = badge_slots(plant.rec, geometry), plant.dead
             continue
         who, note, sure = found
         before = rk.objective[0]
@@ -1359,6 +1362,24 @@ def name_planters(plants: list[OurPlant], prompts: list | None, bars: dict[int, 
             note += f"; sem isso saía {before}"
         rk.objective = (who, PLANT)
         rk.objective_note = f"{rk.objective_note}; {note}" if rk.objective_note else note
+
+
+def planter_by_icon(slots: dict[int, int], dead, tiles: dict[int, list], picks: dict[str, str]) -> tuple[str, str] | None:
+    """Quem fez o plant nosso que a tela de ninguém deu (``RoundKills.badges``: ``slots``, de ``badge_slots``, e ``dead``, quem já tinha
+    morrido), pelo personagem: o ícone com o quadradinho que some no plant é do mesmo personagem em ``BADGE_MIN_TILES`` telas ou mais,
+    e de outro em nenhuma, e só um dos nossos o usou no round (``picks``). ``tiles``: tela -> os cinco ícones dela na ação, cada um
+    com os personagens mais parecidos e as notas em centésimos (``na_acao``). A ordem dos ícones muda de tela para tela, e o dono de
+    uma delas pode não ser conhecido; o personagem é o mesmo em todas, e não depende de nenhum dos dois. (jogador, motivo) ou None."""
+    seen = {}
+    for tile, slot in slots.items():
+        if tile in tiles:
+            (code, note), (_, second), *_ = tiles[tile][slot]
+            if note >= ICON_NOTE and note - second >= ICON_GAP:
+                seen[tile] = code
+    his = [who for who, code in picks.items() if code in seen.values()]
+    if len(seen) < BADGE_MIN_TILES or len(set(seen.values())) != 1 or len(his) != 1 or his[0] in dead:
+        return None
+    return his[0], f"pelo quadradinho no ícone do personagem dele ({next(iter(seen.values()))}) na barra de cima ({len(seen)} telas)"
 
 
 def _checked(rk, t: float, owners: dict[int, str], table: list[dict], decide_with, since: float,

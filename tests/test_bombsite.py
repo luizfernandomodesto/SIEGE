@@ -534,11 +534,12 @@ def test_the_kill_feed_pass_reads_every_screen(tmp_path):
 
 # ------------------------------------------------------------------ a análise e a refação chamam tudo isso
 
-def _analysis(monkeypatch, runs, lines, close, kinds=None, texts=None):
+def _analysis(monkeypatch, runs, lines, close, kinds=None, texts=None, picks=None, keep=None):
     """``analyze.read_kills`` com a passada do vídeo trocada pelo que ela leria: as leituras da bomb (``runs``), as linhas do
     feed (``lines``: [(tela, hora)]), as de cada tipo de mensagem (``kinds``) ou, na live de uma tela só, os textos do OCR
     (``texts``); ``close``: o que a segunda olhada lê. Devolve (as bombs da análise, as da refação do que ela gravou, o
-    "bomba" gravado, os trechos pedidos, as mensagens que a decisão do round refeito recebeu, na análise e na refação)."""
+    "bomba" gravado, os trechos pedidos, as mensagens que a decisão do round refeito recebeu, na análise e na refação).
+    ``picks``: as leituras dos personagens; ``keep``: a lista que recebe os mapas da análise e os da refação."""
     import json
     from types import SimpleNamespace
 
@@ -572,7 +573,7 @@ def _analysis(monkeypatch, runs, lines, close, kinds=None, texts=None):
     monkeypatch.setattr(KF, "KillFeedSearch", Search)
     monkeypatch.setattr(KF, "to_readings", lambda search: {
         "telas": tiles, "linhas": [ln.to_dict() for ln in native], "objetivo": [], "desarme": [], "dono": [],
-        "plant_aviso": [], "bomba": {"nomes": NAMES, "corridas": runs}})
+        "plant_aviso": [], "bomba": {"nomes": NAMES, "corridas": runs}, **({"personagens": picks} if picks else {})})
     monkeypatch.setattr(KF, "single_screen", lambda telas, w: single)
     monkeypatch.setattr(KF, "line_crops", lambda search: {"recortes": []})
     monkeypatch.setattr(feedmsg, "message_lines", message_lines)
@@ -590,7 +591,10 @@ def _analysis(monkeypatch, runs, lines, close, kinds=None, texts=None):
                        reader=object())
     saved = json.loads(json.dumps({**live, "kills": stats.readings["kills"]}))
     bombs = lambda maps: [ev.bomb for match in maps for ev in match.rounds]        # noqa: E731
-    return bombs(maps), bombs(readings.replay(saved)), saved["kills"]["bomba"], asked, redone
+    again = readings.replay(saved)
+    if keep is not None:
+        keep += [maps, again]
+    return bombs(maps), bombs(again), saved["kills"]["bomba"], asked, redone
 
 
 def test_the_analysis_of_the_grid_uses_the_message_of_the_feed(monkeypatch):
