@@ -116,12 +116,22 @@ def _times(box, name="feed"):
     return dict(zip(s.index["t"], s.index["motivo"])) if s else {}
 
 
+def _room(box):
+    """Espera a fila esvaziar: na análise há tempo entre os quadros, e aqui eles vêm sem pausa. Sem isto, a ffmpeg que
+    demora a abrir (computador recém-ligado) perde um quadro. Só o ritmo muda: os limites da fila são os do programa."""
+    until = time.monotonic() + 30.0
+    while box._queue.qsize():
+        assert time.monotonic() < until, "a fila não andou"
+        time.sleep(0.005)
+
+
 def test_records_the_moments_that_matter(tmp_path):
     logs = []
     box = _recorder(logs.append)
     frame = np.zeros((1080, 1920, 3), np.uint8)
     for t in np.arange(0.0, 190.0, 0.5):
         lines = [(104.0, int((t - 104) * 2) + 1, t)] if 104 <= t <= 110 else []
+        _room(box)
         box.look(float(t), frame, _boxes(frame), [_feed(i, lines) for i in range(5)])
     assert box.finish() is box and box.error is None and not box.lost
     got = _times(box)
