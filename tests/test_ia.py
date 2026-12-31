@@ -311,6 +311,19 @@ def test_a_live_stops_on_the_second_fall_in_a_row(tmp_path):
     assert list(feito.leram) == [1] and list(feito.faltou) == [2, 3] and len(google.modelos) == 4
 
 
+def test_the_falls_in_a_row_start_from_zero_after_an_answer_and_in_each_try(tmp_path):
+    """O mesmo cliente em várias tentativas: a que parou por 2 quedas não trava a seguinte, e cai, passa, cai não para a live."""
+    google = Google(*[(503, "")] * 7, certo({1: BATE}), (503, ""), certo({2: BATE}), certo({2: BATE}))
+    cliente, pasta = google.cliente(), pasta_com_recortes(tmp_path)
+    live = [RODADAS[0], rodada(2, mapa=2, nome="Border"), rodada(2, mapa=3, nome="Labs")]
+    for espera in (0, 10, 30, 60):                                  # (a análise e as 3 tentativas: só a última anda, e vai até o fim)
+        google.hora += espera * 60
+        assert cliente.quedas == (ia_google.QUEDAS if espera else 0)
+        feito = ia_feed.ler(pasta, live, cliente, log=lambda *_: None)
+        assert espera == 60 or not feito.leram
+    assert list(feito.leram) == [1, 2, 3] and not feito.faltou and cliente.quedas == 0 and ia_feed.pendente(pasta) == ()
+
+
 def test_the_fall_on_the_missing_piece_of_a_map_also_stops_the_live(tmp_path):
     google = Google(certo({1: BATE}), (503, ""))
     live = [*RODADAS, rodada(2, mapa=2, nome="Border"), rodada(2, mapa=3, nome="Labs")]

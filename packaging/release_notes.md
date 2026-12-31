@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **A IA do Google gasta menos cota quando o Google está ocupado.** O pedido que volta com erro também conta na cota grátis. Agora, quando um modelo cai, o programa tenta só mais um. Se ele também cair, a live para de pedir e fica para depois.
+- **Tentar de novo ficou mais espaçado.** Com a fila parada, são até 3 novas tentativas, cerca de 10, 30 e 60 minutos depois da última falha, começando pelos modelos que não caíram. Antes eram 6, a cada 10 minutos. Se um mapa passar, o resto da live segue normal e a espera volta para o começo.
+- **Quanto economiza:** numa simulação com o Google fora o dia todo, os pedidos perdidos caem de 28 para 8 por live.
+- **Pode demorar um pouco mais.** Com o Google falhando de vez em quando, a resposta da IA pode chegar uns minutos depois. Se ele ficar fora por mais de 1h40, a live fica sem a IA: use "Conferir uma pasta...", na aba Alertas.
+- **É só isso que muda.** A leitura das lives, o que a IA recebe e o envio para a planilha continuam iguais aos da 0.17.67. O envio foi testado só numa planilha de mentira: no Google de verdade, comece por uma cópia.
+- **Não precisa colar o código no Google de novo** por causa desta versão.
+
+### Versão 0.17.67
+
 - **Enviar para a oficial ficou seguro (pedido seu).** O clique agora só lê a planilha e mostra a prévia do que vai ser preenchido. Só o botão "Gravar" escreve. Fechar a janela na prévia não grava nada.
 - **Desfazer um envio.** Botão na janela do envio e na janela principal. A planilha volta ao que era nas três abas. O que você mudou depois do envio fica como está, e a janela diz o que ficou.
 - **A ligação com a planilha não se perde mais.** O que você colou fica guardado, mesmo se fechar no meio. Já ligado, o ⚙ não pede nada.
