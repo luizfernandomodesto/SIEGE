@@ -2,7 +2,8 @@
 (gate-rapido.yml) roda só os leves, e nunca publica.
 
 Os testes de vídeo de ponta a ponta são listados um por um nos grupos (cada um numa máquina);
-o grupo "OCR de telas reais" lista arquivos que o "demais testes" deixa de fora com --ignore.
+os outros grupos listam arquivos, que o "demais testes" deixa de fora com --ignore. Ele fica com tudo o que ninguém
+listou: um arquivo de teste novo roda nele sem mexer no workflow.
 Um teste de vídeo novo que ninguém pôs num grupo não rodaria em lugar nenhum do CI (foi o que
 aconteceu com o do modo leve, de 08/12 até a 0.17.17)."""
 
@@ -48,6 +49,10 @@ def test_each_test_file_runs_once_in_the_ci():
     assert ignored == set(files) | {"tests/test_end_to_end.py"}
     for f in files:
         assert (ROOT / f).is_file(), f
+    # a mesma conta, arquivo por arquivo: em quantas máquinas cada um roda
+    every = [p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py")]
+    times = {f: files.count(f) + (f not in ignored) for f in every if f != "tests/test_end_to_end.py"}
+    assert {f: n for f, n in times.items() if n != 1} == {}
 
 
 def _code(path) -> str:
