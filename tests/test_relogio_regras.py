@@ -3,7 +3,6 @@ kills "?", o round jogado de novo no remake, a tela de régua herdada e as morte
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
@@ -13,10 +12,9 @@ from r6rounds import relogio_lives, report, video
 from r6rounds.answers import read_tables
 from r6rounds.report import SheetRow, clock_rows, combined_rows, read_sheet, sheet_rows, summary_text, write_outputs
 from r6rounds.rounds import MatchMap
-from r6rounds.video import VideoSource
 from test_icones import _icon_events, _icon_rows
 from test_momentos import SOURCE, SPANS, _decided, _event, _lines, _rk, _round
-from test_round_refeito import LINK, _again, _chalet, _copy_kill, _data, _one_map, _source
+from test_round_refeito import LINK, _again, _copy_kill, _data, _one_map, _source
 
 NOTICE = "kills do round: ? (quase nada do feed foi lido)"
 

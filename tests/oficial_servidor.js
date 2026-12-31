@@ -33,7 +33,9 @@ function atender(entrada) {
   return '=' + saida;
 }
 
-let rejeitada = null;                    // a promessa que ninguém tratou é erro do pedido que a fez, não do seguinte
+// A promessa que ninguém tratou é erro do pedido que a fez, não do seguinte. Esta variável é uma só para todos os pedidos: só dá
+// certo porque chega um pedido por vez (o node_unico.py espera a resposta, com o cadeado, antes de mandar o próximo).
+let rejeitada = null;
 process.on('unhandledRejection', (erro) => { rejeitada = comoErro(erro); });
 
 let chegando = [];

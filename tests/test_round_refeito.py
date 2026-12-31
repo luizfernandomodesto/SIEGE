@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-from r6rounds import inicio_round
 from r6rounds import killfeed as KF
 from r6rounds import oficial, readings, report
 from r6rounds.answers import round_kills

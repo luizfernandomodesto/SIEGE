@@ -16,7 +16,6 @@ import gzip
 import json
 from pathlib import Path
 
-import pytest
 
 from r6rounds import killfeed as KF
 from r6rounds.feedalt import attach

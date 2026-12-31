@@ -1,0 +1,5 @@
+# Imports sobrando de antes do lint no GitHub: saem quando o arquivo mudar por outro motivo. Não ponha arquivo novo aqui.
+[lint.per-file-ignores]
+"r6rounds/feedleitor.py" = ["F401"]
+"r6rounds/feedletras.py" = ["F401"]
+"r6rounds/gui_relogio.py" = ["F401"]

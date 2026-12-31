@@ -1,5 +1,8 @@
 name: Instalador Windows
 
+# O completo: a suíte inteira, o instalador e a publicação. Roda sozinho enquanto a versão de r6rounds/__init__.py ainda
+# não foi publicada (job "versao"), ou à mão (Actions > Instalador Windows > Run workflow), em qualquer branch.
+# Só a branch padrão publica. Os outros envios passam só pelo gate-rapido.yml.
 on:
   push:
     paths-ignore:
@@ -22,8 +25,39 @@ concurrency:
 # tests/test_ci.py confere que todo teste de vídeo está num grupo e que os arquivos
 # do grupo "OCR de telas reais" ficam fora do "demais testes" (nada roda duas vezes).
 jobs:
+  # Pergunta "já foi publicada?" em vez de "mudou neste envio?": se o completo cai, o conserto com o mesmo número roda de novo.
+  versao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      completo: ${{ steps.decidir.outputs.completo }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decidir se o completo roda
+        id: decidir
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          v=$(sed -n 's/^__version__ = "\([0-9.]*\)"$/\1/p' r6rounds/__init__.py)
+          if [ -z "$v" ]; then echo "::error title=Versão::não achei __version__"; exit 1; fi
+          if [ "$EVENTO" = "workflow_dispatch" ]; then
+            completo=true
+          elif gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$v" > /dev/null 2> erro.txt; then
+            completo=false
+            echo "::notice title=Só o gate rápido::a v$v já foi publicada e não é trocada. Se este envio muda o programa, suba a versão."
+          elif grep -q "HTTP 404" erro.txt; then
+            completo=true
+          else
+            cat erro.txt; echo "::error title=Versão::não consegui ver se a v$v já foi publicada"; exit 1
+          fi
+          echo "completo=$completo" >> "$GITHUB_OUTPUT"
+
   testes:
     name: testes (${{ matrix.grupo.nome }})
+    needs: versao
+    if: needs.versao.outputs.completo == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -62,10 +96,12 @@ jobs:
 
       - name: Testes
         run: |
-          python -m pytest -q -p no:cacheprovider ${{ matrix.grupo.args }} 2>&1 | Tee-Object -FilePath pytest.log
+          python -m pytest -q -p no:cacheprovider --timeout=600 --durations=10 ${{ matrix.grupo.args }} 2>&1 | Tee-Object -FilePath pytest.log
           if ($LASTEXITCODE -ne 0) { ./packaging/ci_error.ps1 "Testes falharam" pytest.log; exit 1 }
 
   instalador:
+    needs: versao
+    if: needs.versao.outputs.completo == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -197,6 +233,11 @@ jobs:
           tag="v$VERSION"
           draft=$(gh release view "$tag" --json isDraft --jq .isDraft)
           if [ "$draft" = "true" ]; then
+            # refazer uma rodada antiga não pode publicar o instalador que outro commit pôs no rascunho
+            alvo=$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)
+            if [ "$alvo" != "$GITHUB_SHA" ]; then
+              echo "::error title=Publicar::o instalador no rascunho é do commit $alvo, e não deste ($GITHUB_SHA)"; exit 1
+            fi
             gh release edit "$tag" --draft=false --latest
           else
             echo "Versão $VERSION já publicada: o instalador publicado não é trocado."

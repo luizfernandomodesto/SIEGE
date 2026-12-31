@@ -1,2 +1,5 @@
 -r requirements.txt
 pytest>=8
+# um teste travado cai sozinho, em vez de segurar a máquina do GitHub até o limite dela
+pytest-timeout>=2.4
+ruff==0.17.8

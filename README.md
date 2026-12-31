@@ -2121,7 +2121,8 @@ planilha.
 ## Desenvolvimento
 
 O instalador é gerado pelo GitHub Actions (`.github/workflows/windows-installer.yml`)
-numa máquina Windows: roda os testes, empacota com PyInstaller
+numa máquina Windows, quando a versão ainda não foi publicada (os outros envios
+passam só pelo `gate-rapido.yml`: lint e testes leves): roda os testes, empacota com PyInstaller
 (`packaging/r6rounds.spec`), roda o autoteste do programa empacotado
 (`R6Rounds.exe --selftest`), cria o instalador com Inno Setup
 (`packaging/installer.iss`), instala, roda o autoteste de novo e publica em

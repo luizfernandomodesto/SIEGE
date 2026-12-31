@@ -23,7 +23,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from r6rounds import feedalt
 from r6rounds import killfeed as KF
 from tests.test_killfeed import _decided
 from tests.test_killfeed_curta import THREE, _round, _tracked

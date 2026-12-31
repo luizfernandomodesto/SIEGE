@@ -1,0 +1,83 @@
+name: Gate rápido
+
+# Roda em todo envio (menos só de .md): o lint e os testes leves, em até 5 minutos. A suíte inteira e o instalador
+# ficam no "Instalador Windows" (windows-installer.yml), que é o único que publica.
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um envio novo cancela o gate do anterior (este grupo é só do gate: nunca para uma publicação).
+concurrency:
+  group: gate-rapido-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lint
+        run: |
+          python -m pip install "$(grep '^ruff==' requirements-dev.txt)"
+          ruff check --select F,E9 --output-format github r6rounds tests
+
+  testes:
+    name: testes rápidos
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      # O que NÃO roda aqui (roda no completo): vídeo, OCR e ffmpeg de verdade, e os arquivos que levam muitos segundos.
+      # Arquivo de teste novo entra sozinho no gate; se for pesado, ponha aqui. tests/test_ci.py confere a lista.
+      PESADOS: >-
+        tests/test_banner.py tests/test_desfazer_dois_envios.py tests/test_end_to_end.py tests/test_envio_duvidas.py
+        tests/test_envio_outra_planilha.py tests/test_gui_desfazer.py tests/test_gui_oficial.py tests/test_homepage.py
+        tests/test_homepage_ordem.py tests/test_janelas_firmes.py tests/test_layout_scoreboard.py tests/test_ligacao.py
+        tests/test_lobby.py tests/test_oficial.py tests/test_oficial_bomb.py tests/test_oficial_desfazer.py
+        tests/test_oficial_envio.py tests/test_oficial_rede.py tests/test_oficial_relogio.py
+        tests/test_oficial_relogio_script.py tests/test_real_run.py tests/test_scan_real.py tests/test_tabkd.py
+        tests/test_bans.py tests/test_bombsite.py tests/test_caixapreta.py tests/test_conferencia.py
+        tests/test_donocard.py tests/test_download.py tests/test_feedmsg.py tests/test_feedocr.py
+        tests/test_gui_relogio.py tests/test_icones.py tests/test_killfeed.py tests/test_killfeed_curta.py
+        tests/test_killfeed_empilhadas.py tests/test_killfeed_mortes.py tests/test_killfeed_rajada.py
+        tests/test_killfeed_tela_pequena.py tests/test_killfeed_troca_de_grade.py tests/test_killfeed_troca_de_lugar.py
+        tests/test_kills_reais.py tests/test_lives_reais.py tests/test_lobbynomes.py tests/test_na_acao.py
+        tests/test_nomefeed.py tests/test_nomefeed_tela_curta.py tests/test_objetivo_reais.py tests/test_personagens.py
+        tests/test_personagens_lives.py tests/test_plant_sem_nome.py tests/test_queue.py tests/test_regua.py
+        tests/test_relogio_lives.py tests/test_replaycard.py tests/test_replaycard_grade.py tests/test_rescan.py
+        tests/test_reveal.py tests/test_tab_grade.py
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install -r requirements-dev.txt
+
+      # --timeout: um teste travado cai em 60 s, com a pilha de onde parou
+      - name: Testes
+        run: |
+          $fora = -split $env:PESADOS | ForEach-Object { "--ignore=$_" }
+          python -m pytest -q -p no:cacheprovider --timeout=60 --durations=10 tests @fora 2>&1 | Tee-Object -FilePath pytest.log
+          if ($LASTEXITCODE -ne 0) { ./packaging/ci_error.ps1 "Testes rápidos falharam" pytest.log; exit 1 }

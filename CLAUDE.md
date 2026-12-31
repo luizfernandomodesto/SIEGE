@@ -19,14 +19,14 @@ Programa Windows (Python, Tkinter) que lê lives de R6 e preenche a planilha do 
 - Instalar: `python -m pip install -r requirements-dev.txt`. Rodar: `python -m r6rounds <link>` (janela: `python -m r6rounds.gui`)
 - Teste da área: `python -m pytest -q tests/test_<area>.py`. Teste de janela: com `xvfb-run -a` na
   frente (sem tela ele é pulado). Suíte completa: GitHub Actions
-- Lint: `ruff check --select F,E9 r6rounds tests` (10 achados antigos; não crie novos)
+- Lint: `ruff check --select F,E9 r6rounds tests` (tem que dar zero)
 - Live perfeita vira teste: `python tests/add_live.py <zip> <nome_do_caso>`
 
 ## Regras que valem sempre
 - **Este repositório é público:** nada da planilha, link, id, gid, gabarito, chave ou dado pessoal, nem em teste.
-- **Publicar versão só com a palavra dele**, e nunca com live conferida mudando de resultado. Envio que não é só `.md` roda o CI
-  e, na branch padrão, publica sozinho se passar; não envie com outra rodada na espera. Versão publicada nunca é trocada:
-  mudou o programa, suba a versão em `r6rounds/__init__.py`.
+- **Publicar versão só com a palavra dele**, e nunca com live conferida mudando de resultado. Envio que não é só `.md` roda o
+  gate rápido; se a versão ainda não saiu, roda também o completo, que na branch padrão publica sozinho se passar; não envie
+  com outra rodada na espera. Versão publicada nunca é trocada: mudou o programa, suba a versão em `r6rounds/__init__.py`.
 - **Planilha oficial só se edita com autorização**, e só no que ele pediu; a espelho se consulta à vontade. O gabarito nunca
   entra na análise. Lugar na planilha: sempre mapa, data e adversário; bateu em parte, pergunte antes de gravar.
 - **Nunca deduza a bomb:** não apareceu, é "?" e pergunta com o link do round no segundo certo.

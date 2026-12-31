@@ -15,7 +15,7 @@ from test_oficial_envio import FakeScript, half_done, sending, shopify
 from test_oficial_rede import COL, Google, day, needs_node, row, sheet, values
 from test_oficial_relogio import BOMB, live, rows_of, sent, timed, twice
 from test_oficial_relogio_script import (CHANGE, DONE, FULL, HEAD, NOTES, ROUNDS, TAB, at, clock_tab, good, line, read, right_side, round_,
-                                         save, swapped, tab, v, written)
+                                         save, tab, v, written)
 
 from r6rounds import homepage as H
 from r6rounds import oficial_envio as E
