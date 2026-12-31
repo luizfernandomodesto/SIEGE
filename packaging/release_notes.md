@@ -1,5 +1,24 @@
 ## Novidades nesta versão
 
+- **Enviar para a oficial ficou seguro (pedido seu).** O clique agora só lê a planilha e mostra a prévia do que vai ser preenchido. Só o botão "Gravar" escreve. Fechar a janela na prévia não grava nada.
+- **Desfazer um envio.** Botão na janela do envio e na janela principal. A planilha volta ao que era nas três abas. O que você mudou depois do envio fica como está, e a janela diz o que ficou.
+- **A ligação com a planilha não se perde mais.** O que você colou fica guardado, mesmo se fechar no meio. Já ligado, o ⚙ não pede nada.
+- **Scrim nova entra no lugar certo da Homepage,** pela data. Na dúvida fica no fim, e a janela diz por quê.
+- **Aba nova "Regiões e Tiers" (pedido seu).** Cada time com o Tier e a região, cada um com a data em que começou a valer, agrupados por região. Dá para adicionar time novo.
+- **O Tier entra sozinho no envio,** e a Region também, se a Homepage tiver a coluna "Region". Vale o do dia do jogo, só em célula vazia. Dá para aproveitar os Tiers que você já escreveu e preencher jogos antigos.
+- **Precisa trocar o código no Google uma vez.** Abra o ⚙, clique em "Copiar o código", cole por cima do antigo no mesmo projeto, salve, e em Implantar > Gerenciar implantações > lápis escolha "Nova versão". O endereço continua o mesmo.
+
+- **Perguntas do envio mais claras.** Time novo ou scrim nova: uma pergunta só por live. Com mais de um lugar possível, você marca qual, vendo uma célula sua de cada um. O mesmo mapa duas vezes no dia tem saída própria.
+- **Defeitos do envio consertados:** linha repetida na Kill Timings quando enviava de novo, kill que o programa viu virando 0, linha que alguém escrevia durante o envio, filtro que sumia se o Google caísse no meio, e a sua Bomb da Kill Timings trocada sem perguntar.
+- **Testado em 284 situações,** numa planilha de mentira: 273 certas. Em 9, alguém digita na planilha no instante exato da gravação, e o que a pessoa digitou pode se perder sem aviso. Em 2, acontece durante a ordenação da Homepage, e a janela avisa. Por isso, não mexa na planilha enquanto a janela estiver gravando.
+- **Leitura: menos dúvida.** Nas 8 lives do seu último lote, 6 personagens errados ou com "?" saem certos, uma morte falsa do Kason some, um 1º duelo e kills são acertados e uma bomb que ficava "?" agora é lida. Os alertas "?" caem de 27 para 18.
+- **Links:** o link do round abre no começo do round em mais casos.
+- **Nada piorou.** Nessas 8 lives e nas 99 lives antigas dos testes, nenhum valor certo ficou errado.
+- **Live já rodada:** os acertos da leitura só saem rodando o vídeo de novo.
+- **Desfazer só vale** para envios feitos a partir desta versão.
+
+### Versão 0.17.66
+
 - **O programa diz se a live pode ser enviada (pedido seu).** No fim de cada live sai "Conferida: pode enviar para a oficial" ou "Olhe N rounds antes de enviar", com a lista curta: mapa, round, o que olhar e o clique que abre o YouTube no ponto.
 - **Onde aparece:** embaixo dos botões do vídeo, na aba Alertas, numa aba "Alertas" nova da planilha do vídeo e no alto do resultado.txt. "Já vi" tira o round da lista.
 - **O botão "Enviar para a oficial" usa a mesma conta.** Com round para olhar, ele mostra a lista e pergunta antes. Pasta de versão antiga vai como antes.
@@ -568,47 +587,6 @@ O vídeo novo em grade leva uns 2 minutos a mais, no fim da análise (num comput
 - Nos lotes que você já rodou, os 6 mapas dessas 2 lives (72 rounds) passaram a ser conferidos: **W/L e placar certos nos 6**. Kills e 1º duelo continuam sem conferência nelas, porque foram lidas por uma versão antiga sem kills; rodando de novo, entram.
 - **Nenhuma célula mudou** em nenhuma outra live (422 vídeos). **Prova cega:** nada mudou.
 
-### Versão 0.17.25
-
-- **Plant de quem tinha a tela piscando (SSG 7/31 Bank r7, o Hotancold, como você disse):** a tela dele piscava e não foi lida de 32 s antes do plant até o fim do round. Na hora do plant só ele e o GMZ estavam vivos, e a tela do GMZ mostrava o desativador no ícone de outro jogador. Antes saía "?" porque a tela de quem sobra precisava estar lida.
-- Agora, quando todos os outros vivos são tirados pela própria tela (o quadradinho do desativador num ícone de outro, sumindo no plant), quem sobra leva o plant mesmo sem a tela dele lida. Com 2 ou mais vivos sem tela, continua "?".
-- **Desativação com o aparelho fraco (faze 11/4 Fortress r11, o Hotancold, como você disse):** nos 9 s finais só a tela dele mostrava o aparelho de desativar, abaixo da nota de certeza, e as telas dos mortos não mostravam nada (não estavam assistindo ele). Antes, sem os mortos vendo junto, saía "?".
-- Agora vale também o aviso amarelo "(F)" na tela dele nos mesmos segundos, em 6 quadros ou mais, e em nenhuma tela de outro vivo. Essas duas regras valem para as lives já lidas: rodar de novo não é preciso, a conta é refeita com as leituras gravadas.
-- **WC 7/30 Labs r10 (o Atom) continua "?":** a tela do Atom ficou com a barra de cima menor, onde o programa quase nunca acha o desativador, e não mostrou o aviso "(F) DEFUSE" em nenhum dos 4 plants nossos daquela live. Fica para o estudo da barra menor.
-- **Nenhuma célula mudou de certa para errada** em todos os lotes que você já rodou (422 vídeos). Só 2 rounds mudaram, os dois acima, de "?" para Hotancold; W/L, placar, bans, kills, primeiro duelo e os outros objetivos ficaram iguais. **Prova cega:** nada mudou.
-- Live de uma tela só: nada muda.
-
-### Versão 0.17.24
-
-- **Tela da grade que muda de lugar (SSG 8/30 e SR 8/31):** quando a grade se rearruma, a caixa que o programa acha para uma tela às vezes fica 2 px fora da imagem (ou só vai atrás dela minutos depois). O recorte do kill feed seguia a caixa, saía da medida do feed e quase nenhum nome era lido.
-- Agora cada tela guarda um pedaço da barra de cima do jogo (o placar), tirado no quadro em que o feed foi medido. Quando a caixa muda, e de tempos em tempos, o programa procura esse pedaço na imagem e põe o recorte onde a imagem está: o recorte segue a imagem, não a caixa.
-- Nos trechos que você mandou, o 1º duelo do SR 8/31 Bank r1 passou de "Atom OPD" para "Hotancold OPK" (o do gabarito), e o do SSG 8/30 Chalet r4 de "Atom OPD" para "Spiritz OPD" e do Chalet r5 de nada para "Kason OPK" (as suas respostas). Esse conserto é na leitura do vídeo: só aparece rodando a live de novo.
-- **Grade de passagem (3 telas grandes ou tela cheia, SR 8/31 Bank r4):** essa grade fica poucos segundos, e o feed das telas dela nunca era medido. Agora a tela nova procura, nas telas que já tinham o feed medido, a que mostra a mesma transmissão (pela barra de cima, em outro tamanho) e usa a medida dela, ajustada ao tamanho novo.
-- A troca de grade também é vista uns 4 s mais cedo: 2 leituras seguidas com a mesma grade nova bastam. No trecho do SR 8/31 Bank r4, a morte do GMZ (772 s) passou a ser lida na tela do Atom da grade de 3. Essa parte também é na leitura do vídeo: só aparece rodando a live de novo.
-- **Round perdido com o time eliminado:** os 5 morreram (pelo motivo no banner ou pela mira no placar), então uma morte de um dos nossos lida numa tela só, com nota abaixo da exigida para uma tela só, agora dá a hora da morte dele. Antes ela ficava de fora e a morte só vinha do ícone do placar, sem hora.
-- Com a hora, essa morte pode ser o primeiro duelo. SR 8/31 Bank r4: passou de "Hotancold OPD" para "Gomez OPD", como você disse. Essa parte vale também para as lives já lidas.
-- **Nenhuma célula saiu de certa para errada** em todos os lotes que você já rodou. Saíram de errado para certo 4 primeiros duelos: SR 8/31 Bank r4, SSG 8/30 Chalet r11, SSG 6/16 parte 2 Bank r2 e WC 6/14 Labs r11.
-- O SSG 8/30 Chalet r7 passou de nada para "Gomez OPD", e continua errado: o gabarito é "Kason OPK", a kill do Kason antes não foi lida. Em 12 rounds de treino sem gabarito só mudou a hora de uma morte (a conta de kills e mortes é a mesma), e no M80 6/23 Bank r9 o 1º duelo foi de "Spiritz OPD" para "Kason OPD", a morte mais cedo.
-- **Prova cega:** nenhuma célula com gabarito mudou. Mudaram 9 rounds sem gabarito (CAG 6/14, M80 6/15, SR 6/22 e SR 6/30): em 7 só a hora de uma morte, e no SR 6/30 o 1º duelo do Fortress r10 (de nada para "Hotancold OPD") e do Border r7 (de "Spiritz OPD" para "Kason OPD").
-- Live de uma tela só: nada muda.
-
-### Versão 0.17.23
-
-- **Janela:** saíram os textos entre parênteses do nome do conjunto ("obrigatório; …"), da caixinha de kills ("baixa o vídeo em 1080…") e de Abrir planilha geral ("todos os vídeos do conjunto…"), e saiu o botão Copiar planilha geral. O botão Tirar de cada gabarito fica alinhado no alto da linha.
-- **Resumo ao lado de Abrir planilha geral:** quantos vídeos estão na fila, quantos já foram analisados (e quantos mapas eles têm), quantos estão na espera e quantos deram erro. Os mapas dos vídeos na espera só são conhecidos depois de analisados.
-- Ao lado, para cada coluna conferida (W/L, Placar, Bans, Kills, OP e Obj), quantos mapas saíram ✔ certos e ✘ errados; no Obj, também quantos têm ● bola laranja. Passando o mouse no título da coluna aparece a conta, com os mapas sem gabarito.
-- **Tela que pisca (5F 7/7 Bank r3, WC 7/1 Fortress r8):** a transmissão do Hotancold no Discord alternava 4 quadros de imagem e 2 pretos, e a leitura de 1 a cada 30 quadros caía sempre no preto. A tela sumia da grade por até 1,5 min, com as kills, as mortes e o plant dele.
-- Agora, quando uma tela da grade fica preta, o programa olha também o quadro 0,04 s depois; se ali tem imagem, lê esse. No trecho do 5F 7/7 Bank r3 que você mandou, a tela do Hotancold não some mais e o plant sai com o nome dele. Esse conserto é na leitura do vídeo: só aparece rodando a live de novo.
-- A segunda olhada só gasta tempo enquanto a tela pisca (num Lair de 20 min com 5 telas, 6% a mais de CPU e o mesmo tempo no relógio). Tela preta de verdade (câmera desligada) é olhada de novo cada vez mais espaçado, de 30 s até 4 min. Live de uma tela só: nada muda.
-- **Nenhum round mudou** em todos os lotes que você já rodou (inclusive as partes 1 e 2 do resto), porque a correção só aparece lendo o vídeo de novo. **Prova cega:** nada mudou.
-
-### Versão 0.17.22
-
-- **Grade que aparece no meio da troca de arranjo (ZAKKILLA 7/15):** a grade de 5 telas apareceu aos 29,5 s e, nesse primeiro quadro, as caixas das telas saíram 24 px abaixo do lugar. 5 s depois o programa achou as caixas certas, mas 3 das 5 vieram 4 a 8 px maiores, e só as 2 do mesmo tamanho iam para o lugar novo.
-- As outras 3 ficavam com o recorte errado e o kill feed delas era medido fora do lugar: uma das telas de baixo não teve nenhuma linha lida na live inteira, e a do meio de cima leu nome em só 9% das linhas. O primeiro duelo dessa live saiu certo em só 4 dos 17 rounds; a conta nova sai quando ela for rodada de novo.
-- Agora, enquanto o kill feed de uma tela ainda não foi medido, ela pode mudar uma vez para uma caixa até 10 px maior, nos primeiros 40 quadros desde que apareceu (ou desde a última mudança), se andou inteira para um lado (as duas bordas juntas) e o outro lado ficou parado. No trecho que você mandou, as 5 telas vão para o lugar certo aos 35–40 s e o feed das de baixo fica medido na altura normal.
-- Os quadros vistos na caixa errada antes dessa mudança saem da medida. Esse conserto é na leitura do vídeo: só aparece rodando a live de novo. Depois de o feed ser medido, a regra é a de antes. As lives já lidas não mudam.
-
 ### Versões anteriores
 
-As notas das versões até a 0.17.21 estão na página de cada versão (Releases do GitHub).
+As notas das versões até a 0.17.25 estão na página de cada versão (Releases do GitHub).

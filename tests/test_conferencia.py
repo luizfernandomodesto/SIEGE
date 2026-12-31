@@ -591,10 +591,12 @@ def test_the_new_fields_of_the_contract_have_defaults_and_come_last():
     assert [f.name for f in dataclasses.fields(JobResult)][-2:] == ["alerts", "veredito"]
     assert JobResult(_source(), [], Path("saida")).alerts is None and JobResult(_source(), [], Path("saida")).veredito is None
     assert dataclasses.fields(Item)[-1].name == "new_scrim" and Item(None).new_scrim is False
-    assert dataclasses.fields(oficial.MapPlan)[-1].name == "fresh"
+    # (depois dele, só os da 0.17.67, também no fim e com valor de sempre)
+    assert [(f.name, f.default) for f in dataclasses.fields(oficial.MapPlan)][-3:] == [("fresh", ""), ("options", ()), ("same", "")]
     assert oficial.MapPlan(None, "Fulanos 07/01 Border", None, "fora").fresh == ""
     wanted = inspect.signature(oficial.plan).parameters
-    assert list(wanted)[-2:] == ["marked", "fresh"] and wanted["marked"].default == () and wanted["fresh"].default == ()
+    assert list(wanted)[-5:] == ["marked", "fresh", "times", "places", "at_home"]
+    assert all(wanted[name].default is None for name in ("times", "places", "at_home")) and wanted["marked"].default == () and wanted["fresh"].default == ()
 
 
 def test_the_check_does_not_import_the_report_the_upload_or_the_window():

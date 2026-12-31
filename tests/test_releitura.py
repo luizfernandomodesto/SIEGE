@@ -520,10 +520,11 @@ def test_the_round_whose_banner_was_not_seen_is_read_too():
 
 
 def test_their_teamkill_that_opens_the_round_and_the_program_did_not_see():
-    feed = Feed().line(480., "Fulano.XYZ", "Sicrano.XYZ").line(490., "GMZ", "Fulano.XYZ")
+    # (numa tela só o programa não conta, e quem avisa é a releitura; em mais, ``add_their_teamkills``)
+    feed = Feed().line(480., "Fulano.XYZ", "Sicrano.XYZ", tiles=(0,)).line(490., "GMZ", "Fulano.XYZ")
     maps = video([], [kill("GMZ", 490.)], feed=feed)
     [(regra, n, _, motivo, t)] = alerts(maps)
-    assert (regra, n, t) == ("releitura_tk", 2, 480.5)
+    assert (regra, n, t) == ("releitura_tk", 2, 480.)
     assert motivo == ("Relendo o feed linha por linha, a 1ª linha do round é fogo amigo deles: Fulano.XYZ > Sicrano.XYZ (8:00). O "
                       "programa não viu. O 1º duelo é o da 1ª linha com um dos nossos.")
     maps[0].rounds[1].kills.their_teamkill = 480.                                            # (visto: ``tk_deles_na_abertura``)
@@ -537,6 +538,41 @@ def test_their_teamkill_that_opens_the_round_and_the_program_did_not_see():
     for feed in (Feed().line(480., "GMZ", "Fulano.XYZ").line(490., "Sicrano.XYZ", "Zutano.XYZ"),
                  Feed().line(470., "Sicrano.XYZ", "Sicrano.XYZ").line(480., "GMZ", "Fulano.XYZ")):
         assert alerts(video([], [kill("GMZ", 480.)], feed=feed)) == []
+
+
+def test_their_teamkill_seen_only_by_the_second_reading_closes_the_round():
+    """0.17.67: a vitória por eliminação com 4 kills nossas e a 5ª morte deles por um colega, que só o feed relido mostrou."""
+    def theirs(*lines, plays=((490., "GMZ"),), edit=None):
+        feed = Feed()
+        for line, more in lines:
+            feed.line(*line, **more)
+        maps = video([], [kill(who, t) for t, who in plays], feed=feed, read=False)
+        rk = maps[0].rounds[1].kills
+        if edit:
+            edit(rk)
+        kills, opening = dict(rk.kills), rk.opening
+        R.fill(maps, feed.saved())
+        once = rk.theirs
+        R.fill(maps, feed.saved())                                  # (a refação por cima não conta outra vez)
+        assert rk.theirs == once and (rk.kills, rk.opening) == (kills, opening)
+        return rk.theirs, rk.their_teamkill
+
+    ours = (490., "GMZ", "Fulano.XYZ"), {}
+    foes = (480., "Fulano.XYZ", "Sicrano.XYZ")
+    late = [(510., "morte")], None
+    assert theirs(ours, ((510., *foes[1:]), {"lag": (0., 0., 0.)})) == late
+    assert theirs(ours, (foes, {"lag": (0., 0., 0.)})) == ([(480., "morte")], 480.)          # (abre o round: o aviso de sempre)
+    nada = [], None
+    assert theirs(ours, (foes, {"tiles": (0,)})) == nada                                     # uma tela só
+    assert theirs(ours, (foes, {"gap": (200., 3.)})) == nada                                 # o morto lido sem folga
+    assert theirs(ours, ((480., "Sicrano.XYZ", "Sicrano.XYZ"), {})) == nada                  # leitura torta
+    assert theirs(ours, ((480., "Sicrano.XYZ", "Fulano.XYZ"), {})) == nada                   # o Fulano morre duas vezes
+    assert theirs(ours, (foes, {}), edit=lambda rk: setattr(rk, "theirs", [(478., "morte")])) == ([(478., "morte")], None)     # já visto
+    assert theirs(ours, (foes, {}), edit=lambda rk: setattr(rk, "not_read", "sem feed")) == nada
+    # o programa contou uma kill ali, e a releitura só mostra o fogo amigo: quem avisa é a conferência
+    assert theirs(ours, (foes, {}), plays=((481., "Atom"), (490., "GMZ"))) == nada
+    five = [(490. + n, "GMZ") for n in range(5)]
+    assert theirs(ours, (foes, {}), plays=five) == nada                                      # (passaria de 5 mortos)
 
 
 def test_the_round_of_unread_kills_has_its_own_alert():
@@ -974,3 +1010,24 @@ def test_the_names_left_are_the_same_in_the_redo():
     assert first == [ev.kills.moments for ev in two[0].rounds] and first[-1][0].opponent == "Fulano.XYZ"
     R.fill(one, feed.saved())
     assert first == [ev.kills.moments for ev in one[0].rounds]
+
+
+def test_our_death_read_by_little_on_one_screen_is_the_line_of_the_others():
+    """0.17.67 (Outlast 1/9 Border round 7): 3 telas com o Atom morto, e uma, que não mostra essa linha, com "Kason" borrado no lugar
+    dele, no mesmo segundo e do mesmo matador. O alerta dizia que o Kason morreu, e ele estava vivo."""
+    def feed(tiles=(2,), t=500., gap=28., like=.67, who="Fulano.XYZ", more=(0, 1)):
+        out = Feed().line(500., "Fulano.XYZ", "Atom", tiles=more, pos=1)
+        return out.line(t, who, "Kason", tiles=tiles, like=(.89, like), gap=(210., gap))
+
+    def told(feed):
+        return [(x[0], x[2]) for x in alerts(video([], [death("Atom", 500.)], feed=feed))]
+
+    def rows(feed):
+        return R.transcribe(feed.items, NAMES, {}, feed.lines, OURS)
+
+    [row] = rows(feed())
+    assert (row.killer, row.victim, row.either, row.seen, len(row.lines), row.gaps[1]) == ("Fulano.XYZ", "Atom", "", 3, 3, 400.)
+    assert told(feed()) == []
+    # o nome lido com folga, a tela que mostra as duas linhas, outro segundo, outro matador, ou o Atom também numa tela só: duas mortes
+    for other in (feed(gap=200., like=.95), feed(tiles=(1,)), feed(t=503.), feed(who="Sicrano.XYZ"), feed(more=(0,))):
+        assert len(rows(other)) == 2 and told(other) == [("releitura_morte", "Kason")]

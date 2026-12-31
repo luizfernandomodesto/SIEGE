@@ -1588,7 +1588,7 @@ def test_letters_that_grow_with_the_window_open_do_not_loop(tmp_path, monkeypatc
 
 
 def test_selftest_window_check_passes_with_the_tabs(tmp_path, monkeypatch):
-    """O autoteste do instalador abre a janela com as duas abas, nos dois modos, e mostra na aba Alertas a pasta de um
+    """O autoteste do instalador abre a janela com as três abas, nos dois modos, e mostra na aba Alertas a pasta de um
     vídeo com alertas gravados (as linhas, a marca de cada nível, o contador e o "Já vi"). Se a aba parar de mostrar,
     o autoteste falha: é ele que roda no .exe antes de publicar."""
     tk = pytest.importorskip("tkinter")

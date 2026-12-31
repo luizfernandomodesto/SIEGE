@@ -13,6 +13,9 @@
 //  - a linha inserida embaixo de outra (insertRowsAfter) herda o formato dela, e a inserida em cima (insertRowsBefore), o da
 //    que desceu; inserir ou apagar no meio do filtro ou da formatação condicional muda o tamanho deles, e inserir na beirada,
 //    não. A aba nova tem 1000 linhas e 26 colunas (ou "nova": {linhas, colunas} da planilha);
+//  - a ordenação (Range.sort) leva o valor, a fórmula, o link, a regra e o formato da célula, muda as linhas da fórmula como a
+//    cópia, não garante a ordem de quem empata (aqui, ao contrário), não mexe nas linhas que o filtro ("escondidas") ou alguém
+//    ("escondidas_a_mao") esconde, e recusa célula mesclada ("mescladas": [[l, c, nl, nc]]) ou protegida;
 //  - a fórmula com COUNTIFS (a da Bomb) é calculada de verdade a cada leitura, com o separador do "idioma" da planilha, e o
 //    número das linhas dela anda quando entram, saem ou são ordenadas linhas. As outras mostram o valor que o teste deu.
 'use strict';
@@ -33,6 +36,10 @@ const caida = () => {                  // {chamada, seguidas}: a planilha cai a 
 const contar = (nome) => {
   chamadas[nome] = (chamadas[nome] || 0) + 1;
   ordem.push(nome);
+  if (falhas.morre === ordem.length) {  // o Google corta o script antes da n-ésima chamada: fica o que já foi escrito, sem resposta
+    require('fs').writeFileSync(1, JSON.stringify({ respostas: [], planilha, tocadas, chamadas, ordem, apagadas, abertas }));
+    process.exit(0);
+  }
   if (nome !== 'releaseLock' && caida()) throw new Error('Service error: Spreadsheets');       // (a trava é outro serviço)
   const m = falhas.do_metodo;          // {nome, vez, seguidas}: só esse método cai, da vez-ésima vez em diante
   if (m && !m.feito && m.nome === nome && chamadas[nome] >= m.vez && chamadas[nome] < m.vez + (m.seguidas || 1)) {
@@ -43,11 +50,18 @@ const contar = (nome) => {
     const alvo = planilha.abas[e.aba || 1].linhas[e.l - 1][e.c - 1];
     delete alvo.f;
     alvo.v = e.v;
+    if (e.n) alvo.n = e.n;
   }
   const x = falhas.mexe;               // {antes_da, aba, ordena: coluna} ou {..., insere: linha}: outra pessoa muda as linhas de lugar
-  if (x && x.antes_da === ordem.length) {
+  if (x && x.antes_da === ordem.length) {     // ("insere" com "celulas": {coluna: célula}: a linha entra já escrita, e o filtro cresce)
     const linhas = planilha.abas[x.aba].linhas;
-    if (x.insere) {
+    if (x.insere && x.celulas) {
+      linhas.splice(x.insere - 1, 0, linhas[x.insere - 1].map((c, j) => ({ ...celula(x.celulas[j + 1] || { v: '' }), n: c.n })));
+      mexeram(planilha.abas[x.aba], x.insere - 1, 1);
+    } else if (x.apaga) {
+      linhas.splice(x.apaga - 1, 1);
+      mexeram(planilha.abas[x.aba], x.apaga - 1, -1);
+    } else if (x.insere) {
       linhas.splice(x.insere - 1, 0, linhas[x.insere - 1].map((c) => ({ n: c.n, v: '' })));
       for (const linha of linhas) mudarLinhas(linha, (l) => (l >= x.insere ? l + 1 : l));
     } else {
@@ -327,7 +341,8 @@ const novoRico = () => ({
 });
 
 /** Copiar uma fórmula N linhas para baixo muda as linhas sem "$" dela. */
-const descer = (f, n) => f.replace(/(\$?\b[A-Z]{1,3})(\$?)(\d+)\b/g, (tudo, col, preso, l) => (preso ? tudo : col + (Number(l) + n)));
+const descer = (f, n) => f.replace(/("[^"]*")|(\$?\b[A-Z]{1,3})(\$?)(\d+)\b/g,
+  (tudo, texto, col, preso, l) => (texto || preso ? tudo : col + (Number(l) + n)));
 
 class Filtro {
   constructor(aba) { this.aba = aba; }
@@ -406,6 +421,37 @@ class Intervalo {
         else if (tipo === 'PASTE_FORMULA') { digitar(alvo, de.f ? descer(de.f, l - this.l) : de.v); }
       } });
     });
+  }
+  getMergedRanges() {
+    contar('getMergedRanges'); flush();
+    return (this.aba.mescladas || []).filter(([l, c, nl, nc]) => l < this.l + this.nl && l + nl > this.l && c < this.c + this.nc
+      && c + nc > this.c);
+  }
+  sort({ column, ascending }) {
+    contar('sort');
+    esvaziar();
+    if (column < this.c || column >= this.c + this.nc) throw new Error('The sort column is outside the range.');
+    const presa = (l) => escondida(this.aba, l) || (this.aba.escondidas_a_mao || []).includes(l);
+    const lugares = Array.from({ length: this.nl }, (_, i) => this.l + i).filter((l) => !presa(l));
+    const pedaco = (l) => this.aba.linhas[l - 1].slice(this.c - 1, this.c - 1 + this.nc);
+    if (this.getMergedRanges().length || lugares.some((l) => pedaco(l).some((c) => c.protegida))) {
+      throw new Error('You are trying to edit a protected cell or object.');
+    }
+    const chave = (l) => this.aba.linhas[l - 1][column - 1].v;
+    const compara = (a, b) => {
+      const [x, y] = [chave(a), chave(b)];
+      if (x === '' || y === '') return (x === '') - (y === '') || b - a;              // (a vazia vai para o fim)
+      return (x < y ? -1 : x > y ? 1 : 0) * (ascending ? 1 : -1) || b - a;
+    };
+    let nova = lugares.slice().sort(compara);
+    if (falhas.sort === 'errada') { falhas.sort = null; nova = nova.reverse(); }          // (uma vez: sai em outra ordem)
+    const celulas = nova.map((l) => pedaco(l).map((c) => ({ ...c })));
+    lugares.forEach((l, i) => celulas[i].forEach((c, j) => {
+      if (c.f) c.f = descer(c.f, l - nova[i]);
+      this.aba.linhas[l - 1][this.c - 1 + j] = c;
+    }));
+    if (falhas.sort === 'sem resposta') { falhas.sort = null; throw new Error('Service error: Spreadsheets'); }
+    return this;
   }
   clearContent() {
     contar('clearContent');
@@ -508,11 +554,22 @@ class Intervalo {
 
 const escondida = (aba, l) => !!aba.filtro && (aba.escondidas || []).includes(l);
 
+/** Outra pessoa pôs ou tirou linhas: além do que "andar" muda, as fórmulas da aba (as que o teste não calcula) andam junto. */
+function mexeram(aba, depois, n) {
+  andar(aba, depois, n);
+  const novo = (l) => (l <= depois ? l : n < 0 && l <= depois - n ? 0 : l + n);
+  for (const c of aba.linhas.flat()) {
+    if (!c.f || CALCULADA.test(c.f)) continue;
+    c.f = c.f.replace(/("[^"]*")|(![$A-Z0-9:]+)|(\$?\b[A-Z]{1,3}\$?)(\d+)\b/g, (tudo, texto, fora, col, l) => (
+      texto || fora ? tudo : novo(Number(l)) ? col + novo(Number(l)) : '#REF!'));
+  }
+}
+
 /** Depois da linha dada entram (n > 0) ou saem (n < 0, a partir da seguinte) linhas: o que é preso ao número da linha anda. */
 function andar(aba, depois, n) {
   const novo = (l) => (l <= depois ? l : n < 0 && l <= depois - n ? 0 : l + n);
   for (const linha of aba.linhas) mudarLinhas(linha, novo);
-  if (aba.escondidas) aba.escondidas = aba.escondidas.map(novo).filter((l) => l);
+  for (const quais of ['escondidas', 'escondidas_a_mao']) if (aba[quais]) aba[quais] = aba[quais].map(novo).filter((l) => l);
   if (aba.alturas) {
     aba.alturas = Object.fromEntries(Object.entries(aba.alturas).map(([l, a]) => [novo(Number(l)), a]).filter(([l]) => l));
   }
@@ -590,6 +647,7 @@ const abaFalsa = (aba) => ({
     return aba.filtro ? new Filtro(aba) : null;
   },
   isRowHiddenByFilter: (l) => { contar('isRowHiddenByFilter'); return escondida(aba, l); },
+  isRowHiddenByUser: (l) => { contar('isRowHiddenByUser'); return (aba.escondidas_a_mao || []).includes(l); },
   getRowHeight: (l) => (aba.alturas || {})[l] || 21,
   setRowHeights: (l, n, altura) => {
     contar('setRowHeights');
@@ -613,6 +671,7 @@ const contexto = vm.createContext({
       contar('openById');
       if (falhas.abrir) throw new Error(falhas.abrir.replace('{id}', id));
       return {
+        getName: () => planilha.titulo || '',
         getSheetByName: (nome) => {
           abertas.push(nome);
           const a = planilha.abas.find((x) => x.nome === nome);
@@ -656,6 +715,14 @@ const contexto = vm.createContext({
       PASTE_CONDITIONAL_FORMATTING: 'PASTE_CONDITIONAL_FORMATTING' },
   },
   Utilities: { formatDate: (d, fuso, formato) => { contar('formatDate'); return formatar(d, fuso, formato); } },
+  // (o que o script guarda fica na planilha do teste, para valer no pedido seguinte)
+  PropertiesService: {
+    getScriptProperties: () => ({
+      setProperty: (nome, texto) => { planilha.guardados = { ...planilha.guardados, [nome]: String(texto) }; },
+      getProperty: (nome) => ((planilha.guardados || {})[nome] === undefined ? null : planilha.guardados[nome]),
+      deleteProperty: (nome) => { if (planilha.guardados) delete planilha.guardados[nome]; },
+    }),
+  },
   Session: { getScriptTimeZone: () => 'Etc/GMT' },
   LockService: {
     getScriptLock: () => ({

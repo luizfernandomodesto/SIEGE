@@ -127,7 +127,8 @@ def test_the_window_has_the_two_tabs(app):
     from r6rounds import gui, gui_alertas
 
     tabs = app.tabs
-    assert [tabs.tab(i, "text") for i in range(tabs.index("end"))] == ["Fila e resultados", "Alertas"]
+    assert [tabs.tab(i, "text") for i in range(tabs.index("end"))] == ["Fila e resultados", "Alertas",
+                                                                         "Regiões e Tiers"]       # (0.17.67)
     assert tabs.select() == str(app.main) and tabs.tabs()[1] == str(app.alerts.page)
     for name in ("table", "table_canvas", "results", "results_canvas", "summary", "run_button", "log_box"):
         assert str(getattr(app, name)).startswith(str(app.main)), name
@@ -733,6 +734,8 @@ def test_the_keyboard_reaches_the_tab_and_the_table(app, tmp_path):
     assert app.tabs.select() == str(app.main)
     _press(app, "<Control-Tab>")
     assert app.tabs.select() == str(panel.page)
+    _press(app, "<Control-Tab>")
+    assert app.tabs.select() == str(app.regions.page)
     _press(app, "<Control-Tab>")
     assert app.tabs.select() == str(app.main)
     # a faixa das abas está no caminho do Tab (entre o cabeçalho e o conteúdo), e nela as setas trocam de aba

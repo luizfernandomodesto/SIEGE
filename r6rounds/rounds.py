@@ -594,6 +594,8 @@ class MatchMap:
     # (``lobbynomes``; [] nas de antes da 0.17.56).
     clocks: list = field(default_factory=list, repr=False)
     rooms: list = field(default_factory=list, repr=False)
+    # ... e quando a grade entrou no vídeo (None se não se sabe; 0.17.67)
+    grid_from: float | None = field(default=None, repr=False)
     # Operadores banidos (bans.MapBans), lidos depois da montagem dos rounds; None se não foram procurados.
     bans: object = None
     # Escolhas de operador examinadas atrás dos bans: uma linha por escolha (bans/leitura.txt)

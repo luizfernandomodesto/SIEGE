@@ -4,6 +4,8 @@ Quem monta a folha e compara é o ``ia_feed``; aqui só fica a rede.
 
 - Não custa com a chave de um projeto sem cobrança (a janela avisa; daqui não dá para saber). O 429 quer dizer que a cota acabou:
   passa ao próximo modelo e não insiste. A cota vira à meia-noite do horário do Pacífico, e até lá o modelo que acabou nem é tentado.
+- (0.17.67) O pedido que volta com erro (o 503 do Google ocupado) também gasta a cota: cada modelo é pedido uma vez só, e a live que
+  ficou sem resposta é tentada de novo depois (``gui_ia``).
 - A chave é do analista e fica só neste PC, em ``ia_google.json`` na pasta de configuração do programa, nunca na de resultados.
   Nenhum registro, mensagem, ``repr`` ou erro daqui a mostra: o erro da rede (que poderia trazer o cabeçalho do pedido) nunca vai junto.
 - Uma análise de cada vez fala com o Google (``_FILA``), e quem espera é a thread da análise, nunca a janela.
@@ -23,10 +25,9 @@ from pathlib import Path
 
 ENDERECO = "https://generativelanguage.googleapis.com/v1beta/openai"
 PEGAR_CHAVE = "https://aistudio.google.com/apikey"
-# Do melhor para o pior no que foi medido. O último erra uns 3 rounds em 10: só entra quando os outros acabaram.
-MODELOS = ("gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
-FRACOS = frozenset({"gemini-3.5-flash-lite"})
-ESPERAS_S = (20.0,)                     # a espera antes da 2ª (e última) tentativa do mesmo modelo, com o Google ocupado (503)
+# Do melhor para o pior no que foi medido.
+MODELOS = ("gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash")
+FRACOS = frozenset({"gemini-3.5-flash-lite"})       # erra uns 3 rounds em 10: não é mais pedido, e a resposta guardada dele não vale
 DESCANSO_S = 600.0                      # o modelo ocupado, ou no limite por minuto, fica de fora por este tempo
 DEMOROU_S = 1800.0                      # ... e o que não respondeu no prazo, por mais tempo: cada tentativa dessas custa ``TEMPO_S``
 PRAZO_S = 420.0                         # o máximo que um mapa espera, somando todos os modelos
@@ -207,6 +208,11 @@ class Cliente:
         hoje = dia_do_pacifico(self._agora())
         _gravar(parados={m: [hoje, por] for m, por in (self._parados() | {modelo: motivo}).items()})
 
+    def livre(self) -> bool:
+        """Sobrou algum modelo para pedir agora?"""
+        parados = self._parados()
+        return any(m not in parados and self._descanso.get(m, 0.0) <= self._agora() for m in MODELOS)
+
     # --- o pedido ---------------------------------------------------------------------------------
 
     def perguntar(self, pedido: dict, ler):
@@ -245,18 +251,17 @@ class Cliente:
     def _um_modelo(self, modelo: str, pedido: dict, ler, fim: float):
         """(o que foi lido,), ou o motivo (uma frase) de este modelo não ter servido."""
         corpo = json.dumps({"model": modelo, **pedido}).encode()
-        sem_rede, descanso = 0, DESCANSO_S
-        for espera in (*ESPERAS_S, None):
+        descanso = DESCANSO_S
+        for ultima in (False, True):                         # (só o pedido que nem chegou ao Google vai de novo)
             sobra = fim - self._agora()
             if sobra < 20:
                 return OCUPADO
             try:
                 codigo, texto = self._enviar("/chat/completions", corpo, self._chave, min(TEMPO_S, sobra))
             except _Demorou:
-                codigo, texto, espera, descanso = 504, "", None, DEMOROU_S        # (já esperou demais: não repete no mesmo modelo)
+                codigo, texto, descanso = 504, "", DEMOROU_S
             except _Rede:
-                sem_rede += 1
-                if sem_rede == 2:
+                if ultima:
                     raise SemResposta(SEM_REDE, True) from None
                 self._dormir(5.0)
                 continue
@@ -275,9 +280,7 @@ class Cliente:
                 if codigo == 404:                            # (o modelo sumiu: hoje não é mais tentado)
                     self._parar(modelo, SUMIU)
                 return SUMIU
-            if espera is None or self._agora() + espera + 20 > fim:
-                break
-            self._dormir(espera)
+            break
         self._descanso[modelo] = self._agora() + descanso
         return OCUPADO
 

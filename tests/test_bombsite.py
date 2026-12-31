@@ -325,6 +325,29 @@ def test_the_second_look_has_the_last_word_on_a_bomb_of_one_screen():
     assert look(runs=two) == look(spans=()) == look(spans=[(150.0, 153.0)]) == "(Chalet) Dining"
 
 
+def test_a_brief_message_counts_on_two_screens():
+    """M80 27/8 Fortress round 5: o aviso "BOMBS FOUND" ficou 2 quadros em 4 telas (o round acabou ali), e a segunda olhada
+    pede 3. Duas telas juntas, com a mensagem do feed e a nota de ``ALONE``, bastam; a leitura de 3 quadros vem primeiro."""
+    told = [[90.0, 90.5]]
+
+    def brief(tile, t=90.1, bomb="(Fortress) Kitchen", n=2, note=60, w=626):
+        return _run("A", tile, t, t + 0.03 * (n - 1), bomb, n=n, note=note, w=w)
+
+    def look(*close, told=told):
+        return _decide(_maps("ATK", name="Fortress"), told=told, close=close)[0]
+
+    assert look(brief(0), brief(3), brief(4), brief(2, 90.3)) == look(brief(0), brief(3)) == "(Fortress) Kitchen"
+    # sozinha, a mesma tela duas vezes, longe uma da outra, em dois trechos, num quadro só, com nota baixa ou na tela cheia
+    for pair in ([brief(0)], [brief(0), brief(0, 90.6)], [brief(0, 89.5), brief(3, 91.0)], [brief(0), brief(B.SPAN_IDS + 3)],
+                 [brief(0), brief(3, n=1)], [brief(0), brief(3, note=48)], [brief(0, w=1920), brief(3, w=1920)]):
+        assert look(*pair) == "?", pair
+    assert look(brief(0), brief(3), told=[]) == look(brief(0), brief(3), told=[[80.0, 80.5]]) == "?"
+    # outra bomb em qualquer tela, mesmo por um quadro e com nota baixa: ninguém escolhe
+    assert look(brief(0), brief(3), brief(4, bomb="(Fortress) Office", n=1, note=44)) == "?"
+    # a que ficou mais tempo na tela manda, como sempre
+    assert look(brief(0), brief(3), *(brief(t, bomb="(Fortress) Office", n=9) for t in (4, 5))) == "(Fortress) Office"
+
+
 def test_when_the_message_of_the_feed_was_born():
     """``message_times``: a mensagem em duas telas ou mais da grade; na live de uma tela só, a linha lida pelo OCR."""
     lines = [{"t": t, "tela": tile} for t, tile in ((50, 1), (90, 1), (90.5, 2), (91, 3), (200, 1), (200, 1), (300, 1), (303, 2))]
@@ -344,13 +367,14 @@ def test_the_second_look_only_counts_when_the_first_found_nothing():
     first = [_run("A", t, 100, 104, "(Chalet) Master", n=9) for t in (1, 2)]
     assert _decide(_maps("ATK"), *first, close=close) == ["(Chalet) Master"]
     assert _decide(_maps("DEF"), close=close) == ["?"]
-    # ela lê todos os quadros: um ou dois soltos, mesmo com a mensagem, não bastam
+    # ela lê todos os quadros: um ou dois soltos numa tela, mesmo com a mensagem, não bastam; em duas telas, só com a mensagem
     alone = lambda n: [_run("A", 1, 90, 90.1, "(Chalet) Bar", n=n)]        # noqa: E731
     assert _decide(_maps("ATK"), close=alone(2), told=[[90.0, 90.5]]) == ["?"]
     assert _decide(_maps("ATK"), close=alone(3), told=[[90.0, 90.5]]) == ["(Chalet) Bar"]
     assert _decide(_maps("ATK"), close=alone(9)) == ["?"]
     short = [_run("A", t, 90, 90.1, "(Chalet) Bar", n=2) for t in (1, 2)]
-    assert _decide(_maps("ATK"), close=short, told=[[90.0, 90.5]]) == ["?"]
+    assert _decide(_maps("ATK"), close=short) == ["?"]
+    assert _decide(_maps("ATK"), close=short, told=[[90.0, 90.5]]) == ["(Chalet) Bar"]          # (0.17.67: ``_brief``)
     weak = _run("A", 1, 90, 90.2, "(Chalet) Bar", n=6, note=45)
     assert _decide(_maps("ATK"), close=[weak], told=[[90.0, 90.5]]) == ["?"]
 

@@ -17,11 +17,13 @@ os mapas do programa (``MapOut``) e sai o plano de cada mapa (``plan`` -> ``MapP
   novo". Nada bate: espaço novo (o primeiro bloco em branco depois de tudo o que está preenchido) se o vídeo está
   marcado como scrim nova; se não está, pergunta antes;
 - qualquer outra dúvida sobre QUAL é o bloco (W/L que não batem, mais de um bloco do mapa no dia): ``confirm`` diz o
-  motivo e nada daquele mapa é gravado sem ele dizer sim.
+  motivo e nada daquele mapa é gravado sem ele dizer sim. "Pode ser outra partida" também tem a saída do espaço novo (o mesmo
+  mapa duas vezes no dia contra o mesmo time).
 
 A aba tem um bloco de 12 linhas seguidas por mapa (Round Number de 1 a 12, já digitado). As colunas são
-achadas sempre pelo título, nunca pela letra. O programa nunca escreve o Strat (não lê), o Tier (pedido do
-analista, 22/12), nem as colunas de fórmula (bans, "1vX"). Os bans vão para a outra aba: ``homepage.py``.
+achadas sempre pelo título, nunca pela letra. O programa nunca escreve o Strat (não lê) nem as colunas de fórmula (bans,
+"1vX"). Os bans vão para a outra aba: ``homepage.py``. O Tier (pedido do analista, 30/12) é o que ele disse do time para o dia
+do jogo na aba "Regiões e Tiers" (``regioes_tiers.Times``); sem isso, ou com uma fórmula na coluna, fica como está.
 """
 
 from __future__ import annotations
@@ -70,7 +72,9 @@ for _who in PLAYERS:
     _TITLES[f"{_who.lower()}died"] = f"died:{_who}"
     for _word in ("objetivo", "objetive", "objective"):
         _TITLES[f"{_who.lower()}{_word}"] = f"obj:{_who}"
-FIELDS = tuple(f for f in dict.fromkeys(_TITLES.values()) if f != "tier")      # (o Tier é dele: nem lido, nem escrito)
+FIELDS = tuple(f for f in dict.fromkeys(_TITLES.values()) if f != "tier")      # (o Tier pode faltar: ``_Writer._tier``)
+# (0.17.67) O que vem da aba "Regiões e Tiers", nas duas abas da planilha: é um extra, e nunca segura o resto do envio
+TAGS = {"tier": "Tier", "region": "Region", "regiao": "Region"}
 # O personagem de cada jogador (pedido do analista, 23/12). Estas podem faltar: sem elas, só os personagens não vão
 PICKS = {"pick:Atom": "Atom OP", "pick:GMZ": "Gomez OP", "pick:Hotancold": "Hot OP", "pick:Spiritz": "Spi OP",
          "pick:Kason": "Kas OP"}
@@ -97,9 +101,13 @@ MARKED = "Objetivo já marcado"           # a sobreposição do Objetivo que ele
 FRESH = "Não é: é scrim nova, usar espaço novo"
 # ... e a única saída da pergunta cujo sim é o espaço novo (nada bate e o vídeo não está marcado, ou mais de um bloco pode ser)
 ONLY_FRESH = "É scrim nova: usar espaço novo"
+ON_HOME = ("este mapa já está na Homepage (linha {}), mas não está na Dados das Taticas: é scrim nova, e ele entra num espaço novo "
+           "aqui?")
 NEW_SCRIM = "este mapa não está na planilha: é scrim nova?"      # a pergunta do mapa que não bate com nada, sem a caixinha
 ITS_PLACE = "é o lugar deste mapa?"
 # Os padrões das três perguntas feitas ao analista sobre o lugar do mapa (0.17.62). Para voltar ao que era até a 0.17.61, False:
+RESERVED = f"o espaço reservado ({{}}) tem o time e o dia, mas não o mapa: {ITS_PLACE}"
+ITS = "É o das {}"
 ASK_NEW = True               # mapa que não está na planilha, de vídeo sem a caixinha "Scrim nova": pergunta antes do bloco novo
 ASK_RESERVED = True          # espaço reservado do dia (só time e dia, sem o mapa): pergunta antes de usar
 # ... e True para continuar como é: o bloco do mesmo time e mapa num dia vizinho, com ``WL_SURE`` W/L iguais, é usado sem
@@ -379,6 +387,11 @@ class Cell:
         """O campo, se é o personagem de um jogador ("Atom OP" -> "pick:Atom"); "" se não é."""
         return _PICK_TITLES.get(_plain(self.title), "")
 
+    @property
+    def tag(self) -> str:
+        """"Tier" ou "Region", se é a coluna de um deles; "" se não é."""
+        return TAGS.get(_plain(self.title), "")
+
 
 @dataclass(frozen=True)
 class Clash:
@@ -413,6 +426,9 @@ class MapPlan:
     # (0.17.62) o texto da 2ª saída da pergunta ("Não é: é scrim nova, usar espaço novo"); "" = a pergunta só tem o sim.
     # No plano "novo" é o texto da única saída (``ONLY_FRESH``): o sim dele quer dizer "é scrim nova"
     fresh: str = ""
+    # (0.17.67) mais de um bloco pode ser o do mapa: um botão para cada um ("É o das linhas 26 a 37"), além da saída de ``fresh``
+    options: tuple[str, ...] = ()
+    same: str = ""                           # a pergunta que vale para os outros mapas do vídeo com o mesmo texto aqui ("" = só dele)
 
 
 def titles(cells) -> dict[int, str]:
@@ -587,6 +603,7 @@ class Sheet:
     ``ours``: as células (linha, coluna) que este envio gravou numa gravação cortada no meio: não são dele."""
 
     ours: frozenset = frozenset()
+    book = ""                                # o nome da planilha no Google (só para mostrar)
 
     def __init__(self, header: list, rows: list[list], first: int = 2, max_row: int | None = None, formulas=(),
                  script: int = PICKS_SCRIPT, tab: str = TAB):
@@ -802,7 +819,8 @@ class Sheet:
 # Qual bloco é o do mapa
 # --------------------------------------------------------------------------
 
-def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None, around=(), marked=(), fresh=()) -> list[MapPlan]:
+def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None, around=(), marked=(), fresh=(), times=None, places=None,
+         at_home=None) -> list[MapPlan]:
     """O plano de cada mapa, na ordem de ``maps``.
 
     Os mapas são planejados do dia mais antigo para o mais novo, cada um sobre a planilha já com os
@@ -829,15 +847,22 @@ def plan(sheet: Sheet, maps: list[MapOut], yes=(), hold=None, around=(), marked=
 
     A pergunta de um mapa (``MapPlan.confirm``) tem uma ou duas saídas:
     - ``kind`` "existente" ou "reservado" e ``fresh`` com texto: o programa achou UM bloco que bate em parte (``rows``). O sim
-      (``yes``) é "é este bloco": time, mapa e data só entram em célula vazia. A 2ª saída é o espaço novo (``fresh``);
+      (``yes``) é "é este bloco": time, mapa e data só entram em célula vazia. A 2ª saída é o espaço novo (``fresh``). Também o
+      bloco da trinca certa em que os W/L ou os links dizem que pode ser outra partida;
     - ``kind`` "novo" e ``fresh`` com texto (``ONLY_FRESH``): só há a saída do espaço novo, e o sim quer dizer "é scrim nova"
       (nada bate e o vídeo não está marcado, ou mais de um bloco pode ser o do mapa: a pergunta mostra todos);
     - ``fresh`` vazio: a pergunta de sempre, só com o sim.
 
+    ``places`` (0.17.67): {posição: (a opção que ele marcou, a pergunta que ele leu)}, quando mais de um bloco pode ser o do mapa
+    (``MapPlan.options``). Só vale enquanto o bloco continua como a pergunta dizia. ``at_home``: {posição: a linha da Homepage que
+    já é a do mapa}, para a pergunta dizer.
+
+    ``times``: o Tier e a região de cada time em cada dia (``regioes_tiers.Times``); None = ele não disse nada.
+
     Gravar primeiro os ``fills`` e depois as sobreposições marcadas: o ``before`` delas já conta com os
     ``fills``. ``SheetProblem`` se nenhum mapa coube na planilha; se só alguns não couberam, eles saem
     como "fora"."""
-    return _Planner(sheet, _with_other_video(list(maps)), set(yes), hold, around, marked, fresh).run()
+    return _Planner(sheet, _with_other_video(list(maps)), set(yes), hold, around, marked, fresh, times, places, at_home).run()
 
 
 def _with_other_video(maps: list[MapOut]) -> list[MapOut]:
@@ -881,8 +906,11 @@ class _Planner:
     SAME_PLACE = "no mesmo bloco"
 
     def __init__(self, sheet: Sheet, maps: list[MapOut], yes: set[int], hold: dict[int, str] | None = None, around=(),
-                 marked=(), fresh=()):
+                 marked=(), fresh=(), times=None, places=None, at_home=None):
         self.original = sheet
+        self.answered = places or {}, at_home or {}      # (como vieram, para a cópia de ``_as_shown``)
+        self.places, self.at_home = ({id(maps[i]): x for i, x in at.items() if 0 <= i < len(maps)} for at in self.answered)
+        self.times = times or None                       # (vazio é o mesmo que nada)
         self.sheet = sheet                               # com o que já foi planejado
         self.maps = maps
         self.yes = yes
@@ -936,10 +964,12 @@ class _Planner:
                 continue
             if p.kind != "fora":
                 if p.confirm in ("", NEW_SCRIM):     # (sem outra dúvida: a de antes, ou a do lugar que ficou para outro)
-                    p.confirm = self._still(p.confirm or why, alone, p)
+                    asked, p.confirm = p.confirm, self._still(p.confirm or why, alone, p)
+                    p.same = p.same if p.confirm == asked else ""
                 if p.confirm == CHOOSE and p.rows[0] in self.pending:
                     p.notes.append(f'vai {self.SAME_PLACE} do vídeo "{self.pending[p.rows[0]]}": é a mesma partida')
                 elif p.rows and p.rows[0] in self.pending:
+                    p.same = ""
                     p.confirm += (f'; vai {self.SAME_PLACE} do vídeo "{self.pending[p.rows[0]]}", que também espera a '
                                   f"confirmação: confirme os dois")
             plans[i] = p
@@ -952,7 +982,7 @@ class _Planner:
         """O plano como ele o viu, antes do sim: o mapa confirmado vai para o lugar que a janela mostrava (ou para um
         novo, se era o que ela dizia), e não passa na frente dos que não têm dúvida."""
         hold = {**dict.fromkeys(self.yes, CHOOSE), **self.hold}
-        shown = type(self)(self.original, self.maps, set(), hold, self.around, *self.asked_for).run()
+        shown = type(self)(self.original, self.maps, set(), hold, self.around, *self.asked_for, self.times, *self.answered).run()
         plans = dict(zip((i for i in range(len(self.maps)) if i not in self.around), shown))
         for i in self.yes & plans.keys():
             if rows := plans[i].rows:
@@ -1010,7 +1040,7 @@ class _Planner:
             self.pending.setdefault(p.rows[0], p.out.video)
 
     def _writable(self) -> set[int]:
-        return {self.sheet.columns[f] for f in WRITABLE if f in self.sheet.columns}
+        return {self.sheet.columns[f] for f in (*WRITABLE, *(["tier"] if self.times else [])) if f in self.sheet.columns}
 
     def _group(self, col: int) -> list[int]:
         """As colunas preenchidas junto com esta: um kill (ou uma morte) preenchido agora diz que os 0 e as
@@ -1071,6 +1101,7 @@ class _Planner:
         known = latest is not None
         new = id(out) in self.fresh              # ele respondeu "é scrim nova, usar espaço novo"
         guessed = False                          # o time não é o do título: o bloco bate só em parte
+        self.options, unknown = (), None
         if not out.opponent:
             team, why = self._team_by_day(out)
             if not team:
@@ -1086,6 +1117,7 @@ class _Planner:
             elif alike:
                 team, known, guessed = alike, True, True
                 soft = f'o adversário do título ("{out.opponent}") não está na planilha: parece ser "{alike}"'
+        other_match = False                      # o bloco é do mesmo time, dia e mapa, e pode ser de outra partida
         block, kind, why, partly = self._find(out, team, notes, proof=new and guessed)
         doubts += why
         if kind == "fora":
@@ -1097,6 +1129,7 @@ class _Planner:
                 doubts.append(soft)
             against, same_link = self._against(block, out)
             if against:
+                other_match = True
                 doubts.append(f"a planilha é diferente do programa em {', '.join(against)}: pode ser outra partida")
             elif not doubts and not agree and not wrong and not same_link:
                 notes.append(f"as {block.lines} não tinham nenhum W/L para conferir se é mesmo esta partida")
@@ -1108,8 +1141,8 @@ class _Planner:
             if soft:
                 doubts.append(soft)
             if not known:
-                doubts.append(f'o time "{_safe_text(team)}" nunca apareceu na planilha, e é com esse nome que ele '
-                              f'entra')
+                unknown = f'o time "{_safe_text(team)}" nunca apareceu na planilha, e é com esse nome que ele entra'
+                doubts.append(unknown)
             if not listed:
                 doubts.append(f'o mapa "{name}" não está na lista de mapas da planilha')
             if kind == "reservado":
@@ -1118,19 +1151,30 @@ class _Planner:
         # o bloco novo de um vídeo sem a marca: o sim dele quer dizer "é scrim nova" (e, sem outra dúvida, é essa a pergunta)
         asks = ASK_NEW and kind == "novo" and not new and id(out) not in self.marked
         if asks and not doubts:
-            doubts.append(NEW_SCRIM)
+            doubts.append(ON_HOME.format(self.at_home[id(out)]) if id(out) in self.at_home else NEW_SCRIM)
+        if id(out) in self.places and kind == "existente":       # (o que ele leu antes de marcar o bloco já está respondido)
+            doubts = [d for d in doubts if d not in self.places[id(out)][1]]
         p.confirm = "; ".join(dict.fromkeys(doubts))
+        p.options = self.options if kind == "novo" and partly else ()
+        p.same = self._shared(p, team, unknown)
         day = block.date or dt.date.fromisoformat(out.date)
         _Writer(self.sheet, p, self.origin, {"team": _safe_text(team), "map": _safe_text(name),
-                                             "date": day.isoformat()}).write()
+                                             "date": day.isoformat()}, self.times).write()
         if p.confirm and not p.fills and not p.clashes:
             p.notes.insert(0, p.confirm)         # não há o que gravar: nada a perguntar
             p.confirm = ""
         if p.confirm and kind == "novo":
             p.fresh = ONLY_FRESH if asks or partly else ""
         elif p.confirm:
-            p.fresh = FRESH if partly or guessed else ""
+            p.fresh = FRESH if partly or guessed or other_match else ""
         return p
+
+    def _shared(self, p: MapPlan, team: str, unknown: str | None) -> str:
+        """A pergunta é a mesma para os outros mapas do vídeo (o time novo, a scrim nova, os espaços reservados do dia)?"""
+        doubts = set(p.confirm.split("; ")) if p.confirm else set()
+        if p.kind == "novo" and doubts and doubts <= {unknown, NEW_SCRIM}:
+            return "; ".join([p.kind, _plain(team), *sorted(doubts)])
+        return f"{p.kind}; {_plain(team)}" if p.kind == "reservado" and p.confirm == RESERVED.format(_lines(p.rows)) else ""
 
     def _against(self, block: Block, out: MapOut) -> tuple[list[str], bool]:
         """O que diz que o bloco é de OUTRA partida (dia ou nome de mapa trocado), do mesmo time: W/L, lados,
@@ -1213,7 +1257,8 @@ class _Planner:
         ours = [b for b in same_map if _same(team, b.team)]
         repeated = [b for b in ours if b.date == day and self._other_map_here(b, out)]
         on_day = [b for b in ours if b.date == day and b not in repeated
-                  and (not proof or _sure(*_compare(b, out)) or self._linked(b, out, team))]
+                  and (not proof or _sure(*_compare(b, out)) or self._linked(b, out, team))
+                  and not (id(out) in self.fresh and self._against(b, out)[0])]      # (ele disse que é outra partida)
         if on_day:
             block, doubts = _choose(on_day, out)
             return block, "existente", doubts, False
@@ -1262,7 +1307,7 @@ class _Planner:
             today = [b for b in reserved if b.date == day]
             if today:
                 # (22/12: usar sozinho; 28/12: "as linhas livres podem ser de outras scrims": vale o mais novo, pergunta)
-                ask = [f"o espaço reservado ({today[0].lines}) tem o time e o dia, mas não o mapa: {ITS_PLACE}"]
+                ask = [RESERVED.format(today[0].lines)]
                 return today[0], "reservado", doubts + other_day(open_nearby) + (ask if ASK_RESERVED else []), ASK_RESERVED
             doubts += other_day(nearby)
             if open_nearby:
@@ -1289,13 +1334,17 @@ class _Planner:
         if not new:
             # o que hoje abria um bloco novo sem perguntar: um candidato só é a pergunta do bloco; mais de um, a do espaço novo
             partly = self._partly(out, team, blocks, sent)
+            option, read = self.places.get(id(out), ("", ""))
+            for b, why in partly:                # (o que ele marcou, se o bloco ainda está como a pergunta dizia)
+                if option == ITS.format(b.lines) and why in read:
+                    return b, "existente", doubts, True
             if len(partly) == 1:
                 return partly[0][0], "existente", doubts + [f"{partly[0][1]}: {ITS_PLACE}"], True
             if partly:
                 many = True
+                self.options = tuple(ITS.format(b.lines) for b, _ in partly)
                 doubts.append(f"mais de um bloco da planilha pode ser o deste mapa ({' / '.join(why for _, why in partly)}). "
-                              f"Se for um deles, complete nele o time, o dia e o mapa e envie de novo. Se não for nenhum, é "
-                              f"scrim nova")
+                              f"Marque qual é o dele, ou que é scrim nova")
             # nenhum lugar: um bloco novo, a não ser que a planilha pareça já ter a partida em outro dia
             for b in ours:
                 agree, wrong = _compare(b, out)
@@ -1306,8 +1355,12 @@ class _Planner:
                 # (o bloco que outro mapa deste envio criou ou ocupou: o de antes da planilha já foi perguntado acima)
                 if (b.date == day and b not in ours and b.team and len(_compare(b, out)[1]) < WL_OTHER
                         and all(b is not x for x, _ in partly)):
-                    doubts.append(f"a planilha tem {b.map} em {_day_text(day)} contra {b.team} ({b.lines}), e os W/L não "
-                                  f"dizem que é outra partida: o adversário do título está certo?")
+                    other = (f"a planilha tem {b.map} em {_day_text(day)} contra {b.team} ({b.lines}), e os W/L não dizem que é "
+                             f"outra partida")
+                    if id(out) in self.marked:   # (o bloco de outro time nunca é o lugar, e a scrim nova ele já disse que é)
+                        notes.append(f"{other}: se o jogo é esse, o adversário do título está errado")
+                    else:
+                        doubts.append(f"{other}: o adversário do título está certo?")
         start = self.sheet.next_free()
         if start is None:
             self.no_room = self._room_text()
@@ -1326,11 +1379,10 @@ class _Planner:
         2. o mesmo time e dia (ou o dia vizinho, como no "reservado"), com o mapa em branco e alguma coisa escrita (lado,
            bomb, strat): não é o "reservado", que é o bloco limpo;
         3. o mesmo time e dia com outro mapa, sem W/L (e que não é de nenhum mapa deste envio);
-        4. o mesmo mapa e dia com o time escrito de um jeito que o programa não reconhece (e os W/L não dizem que é outra);
-        5. alguma coisa escrita, sem time, dia nem mapa, abaixo do último mapa da planilha;
-        6. sem o time, com o mesmo dia, ou com o mesmo mapa (sem dia, no dia ou no dia vizinho), e nada que contradiga o vídeo.
+        4. alguma coisa escrita, sem time, dia nem mapa, abaixo do último mapa da planilha;
+        5. sem o time, com o mesmo dia, ou com o mesmo mapa (sem dia, no dia ou no dia vizinho), e nada que contradiga o vídeo.
 
-        Só o que já estava na planilha, e em que nenhum mapa deste envio entrou."""
+        O bloco de outro time nunca é um deles. Só o que já estava na planilha, e em que nenhum mapa deste envio entrou."""
         day = dt.date.fromisoformat(out.date)
         key = canonical_map(out.map)
         last = max((b.end for b in self.original.blocks if b.team), default=0)
@@ -1348,9 +1400,6 @@ class _Planner:
             elif mine and b.date == day and b.key not in ("", key) and b.key not in sent and not b.results:
                 found.append((b, f"as {b.lines} são de {b.team} em {_day_text(day)}, com outro mapa ({b.map}) e sem nenhum "
                                  f"W/L"))
-            elif b.key == key and b.date == day and b.team and not mine:
-                found.append((b, f"as {b.lines} têm {b.map} em {_day_text(day)} contra {b.team}, e os W/L não dizem que é "
-                                 f"outra partida"))
             elif not b.team and b.date is None and not b.key and b.start > last and self.sheet.written(b.start):
                 found.append((b, f"as {b.lines} têm alguma coisa escrita, sem time, dia nem mapa"))
             elif not b.team and b.date == day and not b.key:
@@ -1359,7 +1408,17 @@ class _Planner:
                 found.append((b, f"as {b.lines} têm {b.map}, sem o time e sem o dia"))
             elif not b.team and b.key == key and abs((b.date - day).days) == 1:
                 found.append((b, f"as {b.lines} têm {b.map} em {_day_text(b.date)}, sem o time, e o vídeo é de {_day_text(day)}"))
-        return found
+        return [(b, why + self._sample(b)) for b, why in found]
+
+    def _sample(self, b: Block) -> str:
+        """Alguma coisa que ele escreveu no bloco (o Strat, o que houver), para ele saber qual é: ' (nelas está "Plano A", em Strat)'."""
+        known = {self.sheet.columns.get(name) for name in ("team", "date", "map", "round", "side", "tier", "url")}
+        for row in range(b.start, b.start + BLOCK):
+            for col, title in enumerate(self.sheet.header, 1):
+                value = self.sheet.cell(row, col)
+                if title and col not in known and isinstance(value, str) and _has(value) and not _asked(value):
+                    return f' (nelas está "{_text(value)[:40].replace("; ", ", ")}", em {_text(title)})'
+        return ""
 
     def _linked(self, block: Block, out: MapOut, team: str) -> bool:
         """O bloco já tinha, antes deste envio, o Round URL deste mapa neste vídeo (e nenhum outro)? É a prova de que o lugar é
@@ -1415,6 +1474,10 @@ class _Planner:
                     "mapas")
         return (f'não há mais linhas livres na aba "{self.sheet.tab}": crie mais linhas no fim dela, com o Round Number de 1 a '
                 f"12, e envie de novo")
+
+
+def _lines(rows: tuple[int, int]) -> str:
+    return f"linhas {rows[0]} a {rows[1]}"
 
 
 def _video_key(out: MapOut) -> tuple:
@@ -1490,11 +1553,13 @@ def _choose(blocks: list[Block], out: MapOut) -> tuple[Block, list[str]]:
 class _Writer:
     """Preenche ``fills``, ``clashes`` e ``notes`` de um plano, round a round."""
 
-    def __init__(self, sheet: Sheet, p: MapPlan, origin: dict[tuple[int, int], str], keys: dict[str, object]):
+    def __init__(self, sheet: Sheet, p: MapPlan, origin: dict[tuple[int, int], str], keys: dict[str, object],
+                 times=None):
         self.sheet = sheet
         self.p = p
         self.origin = origin
         self.keys = keys                         # time, mapa e data do bloco, como a planilha escreve
+        self.times = times
         self.unread: dict[str, list[int]] = {}
         self.read: dict[int, list[str]] = {}     # round -> o que o programa leu e foi "?" (a conferência pôs em dúvida)
         self.locked: dict[str, None] = {}        # colunas com fórmula em que o programa teria o que escrever
@@ -1516,6 +1581,7 @@ class _Writer:
             if r is not None:
                 self._round(row, r)
         self._other_video()
+        self._tier()
         self._note_unread()
         for n, read in self.read.items():
             self.p.notes.append(f'round {n}: pus "?" no lugar do que o programa leu e ficou em dúvida ({", ".join(read)}): '
@@ -1528,6 +1594,29 @@ class _Writer:
                                 f"{_rounds_text(missing)}")
         if self.locked:
             self.p.notes.append(f"não escrevi em {', '.join(self.locked)}: a célula tem uma fórmula")
+
+    def _tier(self) -> None:
+        """O Tier do time no dia do jogo, nas linhas do mapa. O diferente que ele escreveu é uma pergunta só para o mapa. Na
+        coluna de fórmula (a que puxa o da Homepage) não há o que escrever."""
+        if not self.times or "tier" not in self.sheet.columns:
+            return
+        col, start = self.sheet.columns["tier"], self.p.rows[0]
+        rows = [row for row in range(start, self.p.rows[1] + 1) if not self.sheet.locked(row, col)
+                and not any(_placeholder(self.sheet.get(row, f)) for f in (*_ROUND_FIELDS, "tier"))]
+        ours = self.times.tier(str(self.keys["team"]), dt.date.fromisoformat(str(self.keys["date"])))
+        blank = [row for row in rows if not _has(self.sheet.cell(row, col))]
+        if ours is None:
+            if blank:
+                self.p.notes.append(tag_unknown("Tier", str(self.keys["team"])))
+            return
+        for row in blank:
+            self._fill(row, "tier", ours)
+        other = [row for row in rows if row not in blank and not _same_tier(self.sheet.cell(row, col), ours)]
+        if other:
+            theirs = " e ".join(dict.fromkeys(_text(self.sheet.cell(row, col)) for row in other))
+            numbers = [row - start + 1 for row in other]
+            self._clash(min(self.p.out.rounds, key=lambda r: r.round), "Tier", theirs, str(ours),
+                        [self._cell(row, "tier", ours) for row in other], TAG_NOTE, _rounds_text(numbers))
 
     # ---------------------------------------------------------------- ajudas
 
@@ -1734,16 +1823,17 @@ class _Writer:
         return bool(locked)
 
     def _kills(self, row: int, r: RoundOut, with_kills: bool) -> bool:
-        """Kills e mortes. Quem não matou leva 0 (pedido do analista, 22/12), também no round que ele preencheu e deixou
-        em branco. As kills de um round são uma pergunta só: trocar a de um jogador sem a do outro deixaria o round com
-        kills demais. No round em que o programa sabe que não viu todos os kills, ter menos do que a planilha não quer
-        dizer nada: isso não vira sobreposição (e o resultado é True). Nesse round, se ele ainda não o preencheu, as 5
-        kills ficam com "?", para ele conferir."""
+        """Kills e mortes. Quem não matou leva 0 (pedido do analista, 22/12), também no round que ele preencheu e deixou em
+        branco; o branco de quem o programa viu matar não é 0: vai na pergunta das kills. As kills de um round são uma pergunta
+        só: trocar a de um jogador sem a do outro deixaria o round com kills demais. No round em que o programa sabe que não viu
+        todos os kills, ter menos do que a planilha não quer dizer nada: isso não vira sobreposição (e o resultado é True).
+        Nesse round, se ele ainda não o preencheu, as 5 kills ficam com "?", para ele conferir."""
         if self._kills_locked(row, r):
             return False
         zeros, unsure = self._zeros(row) if with_kills else [], "kills" in r.unsure
         if unsure and len(zeros) == len(PLAYERS):
             zeros = []       # (só há mortes, e o programa tem dúvida nas kills: a planilha não aceitou o "?", e 0 diria que ninguém matou)
+        zeros = self._not_seen(row, zeros, r)
         self.p.fills += zeros
         blank = {c.col: 0 for c in zeros}
         marks = self._free([self._cell(row, f"kills:{who}", UNSURE) for who in PLAYERS]) if unsure and not with_kills else []
@@ -1792,6 +1882,13 @@ class _Writer:
             return []
         return self._free([self._cell(row, f"kills:{who}", 0) for who in PLAYERS
                            if not _has(self.sheet.get(row, f"kills:{who}"))])
+
+    def _not_seen(self, row: int, zeros: list[Cell], r: RoundOut) -> list[Cell]:
+        """Os zeros sem os de quem o programa viu matar. Com 5 kills já postas por ele, o round está completo: o branco é 0."""
+        if sum(_whole(self.sheet.get(row, f"kills:{who}")) or 0 for who in PLAYERS) >= TEAM_KILLS:
+            return zeros
+        killed = {self.sheet.columns[f"kills:{who}"] for who in PLAYERS if _kills_read(r) and r.kills.get(who, 0) > 0}
+        return [c for c in zeros if c.col not in killed]
 
     def _kill_cells(self, row: int, kills: dict[str, int | None]) -> list[Cell]:
         """As células das kills dos cinco, com o 0 de quem não matou (None: fica como está)."""
@@ -1875,7 +1972,7 @@ class _Writer:
         if not r.in_video or self._kills_locked(row, r):
             pass
         elif self._with_kills(row, r) and (unsure or not read):
-            cells += self._zeros(row)
+            cells += self._not_seen(row, self._zeros(row), r)
         else:
             died = r.died or {} if read else {}
             kills = self._kill_cells(row, {who: UNSURE if unsure else r.kills.get(who, 0) if read else "" for who in PLAYERS})
@@ -1915,6 +2012,18 @@ class _Writer:
         for what, text in texts.items():
             if self.unread.get(what):
                 self.p.notes.append(text.format(_of_rounds(self.unread[what])))
+
+
+TAG_NOTE = 'o da aba "Regiões e Tiers" para o dia do jogo'
+
+
+def tag_unknown(what: str, team: str) -> str:
+    return f'{what} em branco: a aba "Regiões e Tiers" não diz o de {_safe_text(team)} nesse dia'
+
+
+def _same_tier(value, ours: int) -> bool:
+    """"2", 2.0 e "Tier 2" são o mesmo Tier."""
+    return re.sub(r"^t(?:ier)?(?=\d)", "", _plain(_text(value))) == str(ours)
 
 
 def _kills_read(r: RoundOut) -> bool:

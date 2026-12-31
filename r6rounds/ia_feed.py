@@ -8,7 +8,10 @@ as linhas. Depois da análise, com os arquivos já gravados.
 - Ao Google só vão os recortes, o segundo dentro do round, o número da tela e o do round. Nada de data, adversário, mapa, link ou arquivo.
 - Só kills e mortes do nosso time. Bomb, plant, bans e W/L não são perguntados.
 - Sem chave, sem internet, sem cota ou com a resposta quebrada, a análise fica como estava, e sai escrito quais mapas a IA não conferiu.
-- A resposta de cada mapa fica na pasta do vídeo (``ARQUIVO``): a mesma folha nunca é perguntada duas vezes.
+- A resposta de cada mapa fica na pasta do vídeo (``ARQUIVO``): a mesma folha nunca é perguntada duas vezes. A de um modelo que não é
+  mais usado (``ia_google.FRACOS``) não vale: o mapa é perguntado de novo.
+- (0.17.67) A cota do dia é pequena: os mapas com kills em dúvida vão primeiro. O que ficou sem resposta por um motivo que passa
+  (``PASSAM``) fica anotado na pasta (``pendente``), e a janela tenta de novo com a fila parada (``gui_ia``).
 
 Medido em 21 lives de grade, com uma folha por round e um pedido por mapa. Quando ela leu diferente num round que o programa tinha certo,
 quase sempre foi porque deixou de ver uma linha apagada ou colada em outra: por isso a falta sozinha não acende. A live de uma tela só
@@ -46,6 +49,8 @@ SEM_FEED = "o kill feed não foi gravado"
 LIVE_S = 600.0                           # depois disto (só o tempo dos pedidos), os mapas que faltam ficam sem a IA
 PASSOU = f"a conferência já tinha levado {LIVE_S / 60:.0f} minutos nesta live, e a fila não espera mais"
 PARADA = "você parou a conferência"
+PASSAM = (ia_google.OCUPADO, ia_google.COTA, ia_google.SEM_REDE, ia_google.QUEBRADA, PASSOU)     # adianta tentar de novo mais tarde
+FALTA = "falta"                          # em ``ARQUIVO``, junto das respostas: os motivos de ``PASSAM`` que deixaram mapa sem ler
 SEM_LINHA = "a IA não viu nenhuma linha, ou o kill feed quase não foi gravado"
 PARCIAL = "a resposta da IA não trouxe este pedaço"
 DEMAIS = "a leitura da IA não fecha (mais de 5 kills nossas, ou a mesma pessoa morrendo duas vezes)"
@@ -388,9 +393,6 @@ class Conferido:
             frases.append("conferiu " + C._e([f"{nome} ({k} round{'s' if k != 1 else ''})" for nome, k, _ in self.leram.values()])
                           + (f", com {n} round{'s' if n != 1 else ''} para olhar" if n else "")
                           + (f"{' e' if n else ', com'} {saber} só para saber" if saber else "" if n else ", e bateu com o programa"))
-            fracos = [nome for nome, _, modelo in self.leram.values() if modelo in ia_google.FRACOS]
-            if fracos:
-                frases.append(f"em {C._e(fracos)} foi o modelo mais fraco, que erra mais (os outros estavam sem cota ou ocupados)")
         por: dict[str, list] = {}
         for nome, porque in [*self.faltou.values(), *self.pedacos]:
             por.setdefault(porque, []).append(nome)
@@ -424,6 +426,21 @@ def _guardar(pasta, dados: dict) -> None:
         pass                              # (só faz perguntar de novo da próxima vez)
 
 
+def pendente(pasta) -> tuple:
+    """Os motivos, dos que passam, que deixaram mapa deste vídeo sem a IA; vazio se não ficou nenhum."""
+    falta = _guardadas(pasta).get(FALTA)
+    return tuple(m for m in falta if m in PASSAM) if isinstance(falta, list) else ()
+
+
+def _anotar(pasta, feito: Conferido) -> None:
+    if any(porque == PARADA for _, porque in feito.faltou.values()):     # (parou no meio: continua valendo o que estava anotado)
+        return
+    falta = [m for m in PASSAM if any(porque == m for _, porque in feito.faltou.values())]
+    guardadas = _guardadas(pasta)
+    if falta != (guardadas.get(FALTA) or []):
+        _guardar(pasta, {k: v for k, v in guardadas.items() if k != FALTA} | ({FALTA: falta} if falta else {}))
+
+
 def _ler_mapa(pasta, folhas: dict, cliente, fim: str = "") -> tuple[str, dict[int, list]]:
     """(modelo, {round: linhas}) de um mapa: a resposta guardada desta mesma folha, ou a do Google. Com ``fim`` (por que o Google não
     é mais perguntado neste vídeo), só a guardada."""
@@ -432,6 +449,8 @@ def _ler_mapa(pasta, folhas: dict, cliente, fim: str = "") -> tuple[str, dict[in
     try:
         achada = guardadas[marca]
         antes = str(achada["modelo"]), {int(n): [[float(s), str(a), str(b)] for s, a, b in ls] for n, ls in achada["rounds"].items()}
+        if antes[0] in ia_google.FRACOS:
+            antes = "", {}
     except (KeyError, TypeError, ValueError, AttributeError):
         antes = "", {}
     faltam = {n: folha for n, folha in folhas.items() if n not in antes[1]}
@@ -445,8 +464,7 @@ def _ler_mapa(pasta, folhas: dict, cliente, fim: str = "") -> tuple[str, dict[in
         if antes[1]:
             return antes
         raise
-    # (com dois modelos no mesmo mapa, vale o aviso do mais fraco)
-    modelo, lidos = antes[0] if antes[0] in ia_google.FRACOS else modelo, antes[1] | lidos
+    lidos = antes[1] | lidos
     _guardar(pasta, guardadas | {marca: {"modelo": modelo, "rounds": lidos}})
     return modelo, lidos
 
@@ -477,7 +495,7 @@ def _nivel(r: Rodada, ia: Leitura) -> str:
     return C.SABER if r.relidos is None or faltam <= r.relidos else C.CONFERIR
 
 
-def comparar(r: Rodada, ia: Leitura, em_duvida: bool = False, modelo: str = "") -> C.Alerta | None:
+def comparar(r: Rodada, ia: Leitura, em_duvida: bool = False) -> C.Alerta | None:
     """O alerta do round em que a IA leu outra coisa (ou em que o programa ficou no "?"); None se bateu, ou se a leitura dela não
     fecha (``_nao_fecha``)."""
     if _nao_fecha(ia):
@@ -514,19 +532,16 @@ def comparar(r: Rodada, ia: Leitura, em_duvida: bool = False, modelo: str = "") 
               if sem or em_duvida or {nosso(a), nosso(b)} & set(difere)]
     if lances:
         motivo += f" Linhas que ela viu (tempo desde o começo do round): {', '.join(lances)}."
-    fraco = modelo in ia_google.FRACOS
-    if fraco:
-        motivo += " Foi o modelo mais fraco, que erra uns 3 rounds em 10."
-    # (o modelo mais fraco inventa morte nossa: em 2 lives novas acenderia à toa 2 de 34 rounds certos. Fica em "só para saber")
-    nivel = C.SABER if fraco else C.CONFERIR if sem or em_duvida else _nivel(r, ia)
+    nivel = C.CONFERIR if sem or em_duvida else _nivel(r, ia)
     return C.Alerta(REGRA, nivel, r.mapa, r.mapa_nome, r.n, CELULA, (), "",
                     C.NAO_LIDO if sem or em_duvida else _leu(r.kills, r.morreu), motivo,
                     None if r.t0 is None else float(r.t0), r.link)
 
 
 def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print, parar=lambda: False) -> Conferido:
-    """A IA lê os mapas de um vídeo e o programa compara. ``duvidas``: os (mapa, round) que vão com "?" nas kills. ``parar()``:
-    verdadeiro depois do botão "Parar" (o pedido que está no ar termina). Nunca levanta."""
+    """A IA lê os mapas de um vídeo e o programa compara. ``duvidas``: os (mapa, round) que vão com "?" nas kills, e os mapas deles são
+    lidos primeiro, os com mais dúvida antes. ``parar()``: verdadeiro depois do botão "Parar" (o pedido que está no ar termina). Nunca
+    levanta."""
     feito = Conferido()
     mapas: dict[int, list[Rodada]] = {}
     for r in rodadas:
@@ -537,9 +552,10 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
         feito.faltou = {m: (rs[0].mapa_nome, f"erro do programa ({type(erro).__name__})") for m, rs in mapas.items()}
         return feito
     comecos = sorted(r.t0 for r in rodadas if r.t0 is not None)
-    tem = bool(folhas is not None and not folhas.porque and _guardadas(pasta))
+    tem = bool(folhas is not None and not folhas.porque and _guardadas(pasta).keys() - {FALTA})
+    pedacos: dict[int, list] = {}
     fim, quebradas = "", 0                # o motivo que vale para o resto do vídeo; os mapas seguidos com resposta quebrada
-    for mapa, rounds in mapas.items():
+    for mapa, rounds in sorted(mapas.items(), key=lambda x: -sum(m == x[0] for m, _ in duvidas)):
         nome = rounds[0].mapa_nome
         if parar():
             fim = PARADA
@@ -566,7 +582,7 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
             quebradas = 0
             lidas = {n: leitura(linhas) for n, linhas in lidos.items() if linhas}
             boas = {n for n, ia in lidas.items() if not _nao_fecha(ia)}
-            novos = [a for r in rounds if r.n in boas and (a := comparar(r, lidas[r.n], (r.mapa, r.n) in duvidas, modelo)) is not None]
+            novos = [a for r in rounds if r.n in boas and (a := comparar(r, lidas[r.n], (r.mapa, r.n) in duvidas)) is not None]
         except ia_google.SemResposta as erro:
             feito.faltou[mapa] = (nome, erro.motivo)
             quebradas = quebradas + 1 if erro.motivo == ia_google.QUEBRADA else 0
@@ -581,7 +597,12 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
         for porque, quais in ((PARCIAL, set(dele) - set(lidos)), (DEMAIS, set(lidas) - boas),
                               (SEM_LINHA, {r.n for r in rounds} - set(dele) | set(lidos) - set(lidas))):
             if quais:
-                feito.pedacos.append((f"{nome} {C._nos_rounds(sorted(quais)).split(' ', 1)[-1]}", porque))
+                pedacos.setdefault(mapa, []).append((f"{nome} {C._nos_rounds(sorted(quais)).split(' ', 1)[-1]}", porque))
+    # (na ordem do vídeo, e não na de leitura)
+    feito.leram, feito.faltou = ({m: de[m] for m in mapas if m in de} for de in (feito.leram, feito.faltou))
+    feito.pedacos = [p for m in mapas for p in pedacos.get(m, ())]
+    feito.alertas.sort(key=lambda a: list(mapas).index(a.mapa))
+    _anotar(pasta, feito)
     return feito
 
 

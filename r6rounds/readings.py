@@ -407,6 +407,10 @@ def replay(data: dict) -> list[MatchMap]:
             from .killfeed import close_counts
 
             close_counts(maps, kills)
+            # (0.17.67) o round que ainda não fecha as 5 kills, pela soma do que as telas leram (somafeed)
+            from .somafeed import complete
+
+            complete(maps, kills)
         # (o que nunca pode sair: mais de 5 kills do time num round, e o 0 do round em que o feed não foi lido)
         from .killfeed import cap_kills, mark_unread
 

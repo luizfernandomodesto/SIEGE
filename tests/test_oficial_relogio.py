@@ -6,6 +6,8 @@ verdade, no node). Os horários vão depois da "Dados das Taticas", que não mud
 from __future__ import annotations
 
 import csv
+import copy
+import datetime as dt
 from dataclasses import replace
 
 import pytest
@@ -13,6 +15,7 @@ from test_oficial import WLS, block, link, map_out, reply, translated, who
 from test_oficial_envio import FakeScript, half_done, sending, shopify
 from test_oficial_rede import Google, needs_node
 
+from r6rounds import oficial_desfazer as U
 from r6rounds import oficial_envio as E
 from r6rounds import oficial_relogio as C
 from r6rounds.momentos import Moment
@@ -109,7 +112,7 @@ def test_the_rest_of_the_sheet_is_never_a_line_different(sheet):
 def test_the_kills_are_the_ones_of_the_sheet(sheet):
     """Ele corrigiu kills na planilha: jogador e quantidade são os de lá, e o que o programa não viu sai "?"."""
     filled(sheet, 1, GMZ_Kills=2, Atom_Kills=1, Kason_Died=True, Atom_Objetive=True)
-    filled(sheet, 2, Spiritz_Kills=3, GMZ_Died=True, Atom_Objetive=True)
+    filled(sheet, 2, Spiritz_Kills=3, Atom_Kills=0, GMZ_Kills=0, Kason_Kills=0, Hotancold_Kills=0, GMZ_Died=True, Atom_Objetive=True)
     s = sent(sheet)
     # (com 2 kills lidas e 1 na planilha, não se sabe qual das duas é: "?")
     assert rows_of(sheet, 1) == [("GMZ", "Kill", "2:20", ""), ("Kason", "Died", "1:30", ""), ("Atom", "Plant", "0:41", ""),
@@ -161,9 +164,10 @@ def test_the_planter_in_doubt_gets_the_name_when_he_marks_it(sheet):
 
 
 def test_a_round_without_kills_and_deaths_is_not_one_he_did_not_fill():
-    """Tudo em branco espera; o 0 escrito, não: é um round em que só houve o plant."""
+    """Tudo em branco espera, e o branco de quem o programa viu matar também; o 0 escrito, não: é um round em que só houve o plant."""
     zero = {f"{name} Kills": 0 for name in PLAYERS}
-    rows = block("Five Fears", "2027-03-05", "Border", 1, WLS, {2: zero, 3: {"Kason Died": True}, 4: {"GMZ Kills": "?"}})
+    rows = block("Five Fears", "2027-03-05", "Border", 1, WLS, {2: zero, 3: {**zero, "Kason Died": True}, 4: {"GMZ Kills": "?"},
+                                                                     5: {"Kason Died": True}})
     plan = C.wanted(Sheet.from_reply(reply(rows)), [C.MapIn(0, live(), "Border", 2)])
     assert plan.waits == {0: dict.fromkeys((1, *range(4, 13)), C.ASKED)}
     assert [[(r.who, r.event, r.clock, r.after) for r in w.rows] for w in plan.wants] == [
@@ -428,11 +432,46 @@ def test_what_he_wrote_is_a_question_for_each_round(sheet):
     assert "gravar" not in sheet.log[-5:]                      # a "Dados das Taticas" só foi lida
 
 
+def test_a_bomb_of_a_send_to_another_sheet_does_not_count_as_the_program_s(sheet, tmp_path):
+    """Um teste numa cópia da planilha pôs essa bomb no round: na oficial, quem escreveu foi ele, e a pergunta continua."""
+    other = "(Border) Tellers"
+
+    def diary(mark):
+        return U.Diary(mark, "live", lambda: dt.datetime(2027, 3, 6, 21, 30))
+
+    sent(copy.deepcopy(sheet), live(changes={1: {"bomb": other}}), folder=tmp_path, diary=diary("copia"))
+    sent(sheet, folder=tmp_path, diary=diary("folha"))
+    for row in sheet.clock:
+        if row[3] == 1:
+            row[6] = other
+    assert sent(sheet, folder=tmp_path, diary=diary("folha")).clashes
+    assert {r[6] for r in sheet.clock if r[3] == 1} == {other}
+
+
+def test_a_bomb_he_wrote_in_the_tab_is_a_question(sheet, tmp_path):
+    """A que não é a da "Dados das Taticas" nem uma que o programa pôs foi ele que escreveu: só muda se ele marcar. A que o
+    programa pôs (o diário do envio diz) segue a correção dele na outra aba, sem perguntar."""
+    def diary():
+        return U.Diary("folha", "live", lambda: dt.datetime(2027, 3, 6, 21, 30))
+
+    sent(sheet, folder=tmp_path, diary=diary())
+    sheet.clock[1][6] = "(Border) Tellers"
+    before = [list(r) for r in sheet.clock]
+    s = sent(sheet, folder=tmp_path, diary=diary())
+    [(_, x)] = s.clashes
+    assert (x.what, x.round, x.sheet, x.program) == (C.WHAT, 1, "Bomb (Border) Tellers", f"Bomb {BOMB}") and sheet.clock == before
+    s.replace(s.clashes)
+    assert not s.clashes and {r[6] for r in sheet.clock if r[3] == 1} == {BOMB}
+    filled(sheet, 1, Bomb="(Border) Vent")
+    s = sent(sheet, live(changes={1: {"bomb": "(Border) Vent"}}), folder=tmp_path, diary=diary())
+    assert not s.clashes and {r[6] for r in sheet.clock if r[3] == 1} == {"(Border) Vent"}
+
+
 def test_what_is_a_copy_of_the_sheet_follows_it(sheet):
-    """Side, W/L, Bomb e o link do momento não são perguntas, e a linha que falta entra sozinha."""
+    """Side, W/L e o link do momento não são perguntas, e a linha que falta entra sozinha. (A Bomb: ``test_a_bomb_he_wrote...``)"""
     sent(sheet)
     want = [list(r) for r in sheet.clock]
-    sheet.clock[0][4:7], sheet.clock[1][12] = ["Defesa", "?", "(Border) Vent"], link(1)
+    sheet.clock[0][4:7], sheet.clock[1][12] = ["Defesa", "?", "?"], link(1)
     del sheet.clock[7]
     s = sent(sheet)
     assert (s.clashes, sheet.clock) == ([], want) and (s.maps[0].clock_new, s.maps[0].clock_changed) == (1, 1)
@@ -554,6 +593,30 @@ def test_the_same_map_twice_in_a_day():
     script.clock = [r for r in script.clock if r[3] != 4 or r[7] != "GMZ"]
     s = sent(script, *(replace(m, opponent="SHOPIFY") for m in twice()))
     assert not s.clashes and all("não sei de qual das duas partidas" in m.clock_notes[0] for m in s.maps)
+
+
+@pytest.mark.parametrize("where", [0, 1])
+def test_a_block_written_twice_does_not_repeat_the_lines(where):
+    """(0.17.67) O bloco da partida está duas vezes na "Dados das Taticas": cada envio punha as linhas dela outra vez."""
+    blocks = [shopify(), half_done()]
+    script = FakeScript(*blocks)
+    sent(script)
+    assert len(script.clock) == 60
+    block = [list(r) for r in script.rows[12:24]]               # (o bloco do Border, linhas 14 a 25)
+    for i, row in enumerate(block):
+        if where:
+            script.rows[24 + i:24 + i] = [row]
+        else:
+            script.rows[i:i] = [row]
+    before = [list(r) for r in script.clock]
+    for _ in range(3):
+        s = sent(script)
+        assert not s.error and [r[:5] + r[7:] for r in script.clock] == [r[:5] + r[7:] for r in before]
+    # e o round que falta na aba entra uma vez só
+    script.clock = [r for r in script.clock if r[3] != 5]
+    for _ in range(2):
+        s = sent(script)
+        assert len(script.clock) == 60 and len(rows_of(script, 5)) == 5
 
 
 def test_two_videos_of_the_same_match_are_one_set_of_lines(sheet):

@@ -17,6 +17,7 @@ from test_oficial_relogio import BOMB, live, rows_of, sent, timed, twice
 from test_oficial_relogio_script import (CHANGE, DONE, FULL, HEAD, NOTES, ROUNDS, TAB, at, clock_tab, good, line, read, right_side, round_,
                                          save, swapped, tab, v, written)
 
+from r6rounds import homepage as H
 from r6rounds import oficial_envio as E
 from r6rounds import oficial_relogio as C
 from r6rounds.oficial_rede import SCRIPT_FILE, UPDATE_LINK
@@ -248,7 +249,7 @@ def test_the_formula_has_no_word_that_the_code_refuses():
     [refused] = re.findall(r"^const ENCHE_A_COLUNA = /(.+)/i;", code, re.M)
     assert re.search(refused, "=ARRAYFORMULA(A1)", re.I) and not re.search(refused, formula(6), re.I)
     [version] = re.findall(r"^const VERSAO = (\d+);", code, re.M)
-    assert int(version) == C.LINK_SCRIPT == C.SCRIPT + 1
+    assert int(version) == H.TAGS_SCRIPT == C.LINK_SCRIPT + 1 == C.SCRIPT + 2          # (a 6: a ordem, o Tier e a Region da Homepage)
 
 
 # ------------------------------------------------------------------ enviar de novo
@@ -592,6 +593,7 @@ def test_the_bomb_he_fills_while_the_window_waits_is_not_a_question(google):
     """Com uma pergunta das kills aberta, ele preenche a Bomb lá: as linhas daqui vão atrás da troca do mesmo jeito."""
     at_kills = HEADER.index("Atom\nKills")
     google.sheet["abas"][0]["linhas"][13][at_kills] = 3
+    google.sheet["abas"][0]["linhas"][13][HEADER.index("GMZ\nKills")] = 1      # (em branco, as linhas do round esperariam a resposta)
     s = send(google, live(changes={1: {"bomb": ""}}))
     asked = [t for t in s.clashes if t[1].what == "Kills"]
     assert asked and bombs(google, 1)[0] == ("?", True)
@@ -817,7 +819,10 @@ def test_what_he_wrote_over_the_formula_stays_while_the_other_is_a_mark():
     s = sent(script, ours)
     assert {r[6] for r in script.clock if r[3] == 3} == {"Escrita por ele"} and not s.clashes
     script.put(16, "Bomb", VENT)
-    s = sent(script, ours)
+    s = sent(script, ours)                                     # (0.17.67: o que ele escreveu só é trocado se ele marcar)
+    assert {r[6] for r in script.clock if r[3] == 3} == {"Escrita por ele"}
+    assert [(x.round, x.sheet, x.program) for _, x in s.clashes] == [(3, "Bomb Escrita por ele", f"Bomb {VENT}")]
+    s.replace(s.clashes)
     assert {r[6] for r in script.clock if r[3] == 3} == {VENT} and not s.clashes
 
 

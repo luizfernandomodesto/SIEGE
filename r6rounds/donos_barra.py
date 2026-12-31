@@ -15,7 +15,9 @@ caixa-preta tem a barra de cima, ``personagens_lives``), e para completar e conf
 4. As telas novas (``newcomers``): a grade mudou de lugar por um ou dois rounds, e o kill feed não chegou a dar o dono delas. A ordem
    que cada jogador vê é a mesma nos rounds de antes e de depois: só uma distribuição dos donos pelas telas faz todas dizerem os
    mesmos cinco personagens (CAG 11/4 Villa rounds 9 e 10).
-5. Sem isso (o primeiro round de um mapa), só o que é prova de um jogador: a faixa embaixo dos ícones tem a cor que ele pôs na conta
+   (0.17.67) No primeiro round do mapa não há antes: valem os dois rounds seguintes, iguais (``_views_after``), e só com a cor de
+   ``COLORS_SEEN`` donos confirmando a distribuição (``_his_color``). CAG 11/4 Bank round 1, jogado com a grade em outro lugar.
+5. Sem isso, só o que é prova de um jogador: a faixa embaixo dos ícones tem a cor que ele pôs na conta
    (``tints``), igual na live inteira, e diz qual tela é a dele (``by_color``); e o ícone que apaga na morte sozinha dele é o dele, com
    o mesmo personagem em ``FALLEN_TILES`` telas, se o feed tem o nome de todas as mortes do round (``fallen``).
 
@@ -49,6 +51,9 @@ MIN_TILES = 2             # telas do round para ele valer: uma só não tem com 
 # trocados: não vale.
 NEW_GAP = 0.015           # quanto a distribuição tem que ser melhor que a melhor com outros personagens (a nota média dos cinco;
                           # com duas telas, uma errada chega a .008; nas de verdade, .026 e .034)
+COLORS_SEEN = 2           # sem a ordem de antes, em quantas telas a cor, que é só de um jogador, tem de ser a do dono achado: a troca de lugar que
+                          # mexe em um deles aparece. Escondendo os donos de todos os grupos de 2 a 5 telas de cada round de treino, com a
+                          # ordem só dos dois seguintes (2.602): 289 respondidos, 1.443 personagens certos, 2 "?", nenhum errado
 TINT = 20.0               # a mesma cor (a e b do Lab): de um round para o outro a de cada um muda até 21, quase sempre até 8; as que não
                           # são a do jogo ficam a 40 ou mais das outras
 COLOR_NOTE = 75           # a nota (centésimos) do ícone do dono na tela da cor dele (``by_color``: 1.331 certos, nenhum errado)
@@ -172,12 +177,16 @@ def newcomers(rounds: list[dict[int, list]], owners: dict[int, str], deaths: lis
     tiles = rounds[i]
     if len(tiles) < MIN_TILES or all(tile in owners for tile in tiles):
         return []
-    views = _views(orders([one if k != i else {} for k, one in enumerate(rounds)], owners, deaths), i)
+    placed = orders([one if k != i else {} for k, one in enumerate(rounds)], owners, deaths)
+    first = not any(placed[:i])
+    views = _views_after(placed, i) if first else _views(placed, i)
     if len(views) < len(PLAYERS):
         return []
+    tint = colors[i] if colors else {}
+    whose, own = _colors_of(owners, colors, i)
     known = {tile: owners[tile] for tile in tiles if tile in owners}
-    found = _spread(tiles, known, views, _same_dark(tiles, deaths[i]), colors[i] if colors else {}, _colors_of(owners, colors, i)[0])
-    if found is None:
+    found = _spread(tiles, known, views, _same_dark(tiles, deaths[i]), tint, whose)
+    if found is None or first and _his_color(found, tint, whose, own) < COLORS_SEEN:
         return []
     return [({slot: who for slot, who in views[owner].items() if who in playing}, tiles[tile]) for tile, owner in found.items()]
 
@@ -236,6 +245,21 @@ def _views(placed: list[dict[int, tuple[dict[int, str], float]]], i: int) -> dic
         if before is not None and before == after:
             out[who] = before
     return out
+
+
+def _views_after(placed: list[dict[int, tuple[dict[int, str], float]]], i: int) -> dict[str, dict[int, str]]:
+    """``_views`` do primeiro round do mapa: a mesma ordem nos dois rounds mais perto depois do ``i``."""
+    out = {}
+    for who in PLAYERS:
+        after = [people for one in placed[i + 1:] for people, gap in one.values() if people[OWNER_SLOT] == who and gap >= SURE][:2]
+        if len(after) == 2 and after[0] == after[1]:
+            out[who] = after[0]
+    return out
+
+
+def _his_color(found: dict[int, str], tint: dict[int, np.ndarray], whose: dict[str, np.ndarray], own: list[str]) -> int:
+    """Em quantas telas o dono achado é confirmado pela cor, que é só dele (``own``, ``_colors_of``)."""
+    return sum(who in own and tile in tint and not _far(tint[tile], whose[who]) for tile, who in found.items())
 
 
 def _spread(tiles: dict[int, list], known: dict[int, str], views: dict[str, dict[int, str]], deaths: list[tuple[str, dict[int, int]]],

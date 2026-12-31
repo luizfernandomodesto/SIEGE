@@ -7,6 +7,10 @@
  *   "gravar" preenche só as células pedidas, e só se TODAS estiverem como o programa viu na leitura;
  *   "ler_homepage" e "gravar_homepage" fazem o mesmo na tabela da aba "(Scrim) Homepage", uma linha por mapa. A
  *   linha nova ganha o formato, as caixinhas e as fórmulas dos ícones da linha de cima;
+ *   "ordenar_homepage" troca de lugar as linhas da mesma tabela, na ordem que o programa mandar: nenhuma célula fora dela é
+ *   tocada, e nenhuma linha entra nem sai;
+ *   "tirar_homepage" (só ao desfazer um envio) deixa em branco as linhas que o programa tinha posto na mesma tabela, se elas
+ *   ainda estão como ele as deixou;
  *   "ler_relogio" e "gravar_relogio" cuidam só da aba "Kill Timings" (uma linha por kill, morte ou plant), que o
  *   script cria se ela não existe. Não mexem nas outras: da "Dados das Taticas", só olham os títulos, para a fórmula que
  *   mostra a Bomb dela enquanto a daqui é "?".
@@ -17,8 +21,9 @@
 const PLANILHA = '__PLANILHA__';
 const CHAVE = '__CHAVE__';
 
-const VERSAO = 5;                      // (3: os personagens e a aba "Kill Timings"; 4: a coluna "Opponent" dela; 5: a Bomb
-                                       // com "?" nela acompanha a da "Dados das Taticas")
+const VERSAO = 6;                      // (3: os personagens e a aba "Kill Timings"; 4: a coluna "Opponent" dela; 5: a Bomb
+                                       // com "?" nela acompanha a da "Dados das Taticas"; 6: a Homepage em ordem, com o
+                                       // Tier e a Region)
 const ABAS_DOS_ROUNDS = ['Dados das Taticas', 'Round Data'];       // a mesma aba, com o nome velho ou com o novo
 const ABA_HOMEPAGE = '(Scrim) Homepage';
 const ABA_RELOGIO = 'Kill Timings';
@@ -27,7 +32,15 @@ const LINHAS_A_MAIS = 360;     // linhas em branco, depois do último time, que 
 const MAXIMO_DE_CELULAS = 20000;
 const MAXIMO_DE_TEXTO = 300;
 const ESPERA_MS = 20000;       // quanto espera outra gravação terminar
+const FOLGA = 20;              // quantas linhas em volta das do envio são guardadas, para achar de novo cada uma se alguém puser outra
+const GUARDADO = 'filtro da Homepage';      // onde fica escrito como era o filtro, enquanto ele está fora
 const PROCURA_MS = 5000;       // quanto procura uma linha da Homepage que o filtro não esteja escondendo
+const ESCONDIDAS_MS = 60000;   // quanto procura uma linha da Homepage escondida à mão, antes de ordenar
+// A ordem dentro do dia não está escrita em lugar nenhum. Enquanto ordena, o script a põe nos segundos do DAY (a marca), e
+// depois tira. Uma marca nunca é um minuto cheio nem chega a uma hora: não se confunde com uma hora que alguém digitou.
+const MAXIMO_DE_MARCAS = 3540;
+const GRUPO_DE_DIAS = 100000;  // para voltar a ordem de antes, que não é a dos dias: tantos dias a mais em cada grupo de linhas
+const MAXIMO_DE_GRUPOS = 28;
 const FORMATO_DE_DATA = 'mm/dd/yy';
 const FORMATO_DE_RELOGIO = '[h]:mm';   // 2:20 é guardado como duas horas e vinte, igual ao que o analista digita
 
@@ -42,6 +55,9 @@ const COLUNAS_PERMITIDAS = new Set(
 // Na Homepage, os títulos da tabela; os bans têm um título só para cada três ("100T BANS", com o ícone ao lado de cada um).
 const TITULOS_HOMEPAGE = ['day', 'team', 'map', 'atk', 'def', 'result', 'vodlink'];
 const GRUPOS_DE_BANS = ['100tbans', 'enemybans'];
+// Estas podem faltar: sem elas, o resto da linha vai do mesmo jeito. O script nunca cria coluna na Homepage.
+const TITULOS_DA_REGION = ['region', 'regiao'];
+const TIERS = [1, 2, 3];
 // A aba dos horários: as 13 primeiras colunas são do programa, e da 14ª em diante é tudo do analista. "serve" é outro
 // formato que ele pode ter escolhido para a coluna sem atrapalhar; "outros", outros títulos que valem. A aba de antes da
 // versão 4 não tem a "Opponent": ela é lida assim mesmo, e a coluna entra na primeira gravação (criarColuna_).
@@ -116,7 +132,9 @@ function atender_(corpo) {
   if (pedido.acao === 'gravar') return comTrava_(() => gravar_(pedido, abrir_));
   if (pedido.acao === 'ler_homepage') return comTrava_(lerHomepage_);
   if (pedido.acao === 'gravar_homepage') return comTrava_(() => gravar_(pedido, abrirHomepage_));
-  if (pedido.acao === 'ler_relogio') return comTrava_(lerRelogio_);
+  if (pedido.acao === 'ordenar_homepage') return comTrava_(() => ordenarHomepage_(pedido));
+  if (pedido.acao === 'tirar_homepage') return comTrava_(() => tirarDaHomepage_(pedido));
+  if (pedido.acao === 'ler_relogio') return comTrava_(() => lerRelogio_(pedido));
   if (pedido.acao === 'gravar_relogio') return comTrava_(() => gravarRelogio_(pedido));
   throw recusa_('interno', 'este script é de uma versão antiga e não conhece o pedido do programa');
 }
@@ -191,7 +209,7 @@ function abrirAba_(nomes, planilha) {
     throw recusa_('aba', 'a planilha tem as abas "' + achadas.map((s) => s.getName()).join('" e "') + '", e não sei em qual '
       + 'gravar: deixe só a dos rounds com um desses nomes');
   }
-  return { aba: achadas[0], data: datas_(planilha) };
+  return { aba: achadas[0], data: datas_(planilha), livro: planilha };
 }
 
 /** Data no fuso da PLANILHA (o do script pode ser outro). Poucas datas diferentes: guarda as já feitas. */
@@ -226,7 +244,7 @@ function ler_() {
     }));
   }
   return {
-    ok: true, versao: VERSAO, aba: p.aba.getName(), cabecalho: cabecalho, primeira: 2, linhas: linhas,
+    ok: true, versao: VERSAO, planilha: String(p.livro.getName()), aba: p.aba.getName(), cabecalho: cabecalho, primeira: 2, linhas: linhas,
     maximo: maximo, formulas: formulas,
   };
 }
@@ -304,6 +322,10 @@ function abrirHomepage_() {
       || [...permitidas].some((t) => nomes.filter((x) => x === t).length !== 1)) {
     throw recusa_('cabecalho', 'as colunas da tabela da Homepage mudaram: falta uma, ou há duas com o mesmo título');
   }
+  // (duas com o mesmo título: não dá para saber em qual gravar, e nenhuma delas é usada)
+  p.livres = [['tier'], TITULOS_DA_REGION].map((quais) => nomes.map((t, j) => (quais.includes(t) ? j + 1 : 0)).filter((c) => c))
+    .filter((colunasDela) => colunasDela.length === 1).map(([c]) => c);
+  for (const c of p.livres) permitidas.add(nomes[c - 1]);
   Object.assign(p, {
     titulos: titulos, linhaDosTitulos: i + 1, permitidas: permitidas, colunaDeData: 'day', homepage: true,
     link: link + 1, icones: icones, primeiraColuna: primeira + 1, colunas: ultima + 1,
@@ -322,18 +344,49 @@ function lerHomepage_() {
   const linhas = linhasDaTabela_(p);
   const usadas = colunasUsadas_(p);
   const formulas = [];
+  const semIcones = [];                // (o ban gravado ao lado delas ganha a fórmula: é o que o "Desfazer" tira depois)
   p.aba.getRange(p.linhaDosTitulos, 1, linhas.length + 1, p.colunas).getFormulas().forEach((linha, i) => linha.forEach(
     (f, j) => {
       if (f && usadas[j]) formulas.push([p.linhaDosTitulos + (i === 1 && ENCHE_A_COLUNA.test(f) ? 0 : i), j + 1]);
+      if (i && !f && p.icones.includes(j + 1) && linhas[i - 1][j] === '') semIcones.push([p.linhaDosTitulos + i, j + 1]);
     }));
+  // (o Tier e a Region até o fim da aba: uma fórmula copiada para baixo da tabela seguraria a linha nova inteira)
+  for (const c of p.livres) {
+    p.aba.getRange(p.linhaDosTitulos, c, p.aba.getMaxRows() - p.linhaDosTitulos + 1, 1).getFormulas().forEach(([f], i) => {
+      if (f && !(usadas[c - 1] && i <= linhas.length)) {
+        formulas.push([p.linhaDosTitulos + (i === 1 && ENCHE_A_COLUNA.test(f) ? 0 : i), c]);
+      }
+    });
+  }
   return {
-    ok: true, versao: VERSAO, aba: p.aba.getName(), cabecalho: p.titulos, titulo: p.linhaDosTitulos, primeira: primeira,
-    linhas: linhas, maximo: p.aba.getMaxRows(), formulas: formulas,
+    ok: true, versao: VERSAO, planilha: String(p.livro.getName()), aba: p.aba.getName(), cabecalho: p.titulos, titulo: p.linhaDosTitulos, primeira: primeira,
+    linhas: linhas, maximo: p.aba.getMaxRows(), formulas: formulas, sem_icones: semIcones,
+    ...comHora_(p, linhas.length), ...doFiltro_(p),
   };
 }
 
+/** Até que linha o filtro da tabela vai (0: não há), e se ele saiu ou perdeu as escolhas porque o Google parou no meio. */
+function doFiltro_(p) {
+  const r = { filtro_ate: 0, filtro_perdido: false };
+  tentar_(() => {
+    const area = p.aba.getFilter() ? p.aba.getFilter().getRange() : null;
+    if (area && area.getRow() === p.linhaDosTitulos) r.filtro_ate = area.getLastRow();
+    r.filtro_perdido = !!filtroGuardado_();
+  });
+  return r;
+}
+
+/** As linhas com a marca que o script deixou no DAY ("metade": parou no meio de ordenar) e com a hora que alguém pôs nele. */
+function comHora_(p, quantas) {
+  const topo = p.linhaDosTitulos + 1;
+  const dias = quantas ? p.aba.getRange(topo, p.titulos.map(titulo_).indexOf('day') + 1, quantas, 1).getValues() : [];
+  const lidos = dias.map(([v], i) => [diaDe_(serieDe_(p, v)), i + topo]).filter(([d]) => d);
+  return { metade: lidos.filter(([d]) => d.marca).map((x) => x[1]), com_hora: lidos.filter(([d]) => d.hora).map((x) => x[1]) };
+}
+
+/** As colunas que dizem que uma linha é de um mapa. A Region não: ela pode vir de uma fórmula dele, também embaixo da tabela. */
 function colunasUsadas_(p) {
-  return p.titulos.map((t) => p.permitidas.has(titulo_(t)) || titulo_(t) === 'tier');     // (na Homepage ele não é permitido)
+  return p.titulos.map(titulo_).map((t) => t === 'tier' || (p.permitidas.has(t) && !TITULOS_DA_REGION.includes(t)));
 }
 
 function linhasDaTabela_(p) {
@@ -373,7 +426,10 @@ function conferirNovas_(p, novas, celulas) {
   const comDia = new Set(celulas.filter((c) => c.ehData).map((c) => c.linha));
   if (novas.some((linha) => !comDia.has(linha))) throw recusa_('valor', 'uma linha nova da Homepage veio sem o dia');
   const faltam = novas[novas.length - 1] - p.aba.getMaxRows();
-  if (faltam > 0) p.aba.insertRowsAfter(p.aba.getMaxRows(), faltam);
+  if (faltam > 0) {
+    p.aba.insertRowsAfter(p.aba.getMaxRows(), faltam);
+    p.havia += faltam;
+  }
 }
 
 /**
@@ -478,6 +534,56 @@ function avisoDosIcones_(p, novas) {
   return faltam.length ? 'as linhas novas da Homepage entraram ' + faltam.join(' e ') + copie : '';
 }
 
+/** Escreve como o filtro da Homepage era, antes de ele sair (null: já voltou). Se o Google parar no meio, a próxima vez sabe. */
+function guardarFiltro_(como) {
+  tentar_(() => {
+    const guarda = PropertiesService.getScriptProperties();
+    if (como) guarda.setProperty(GUARDADO, JSON.stringify(como));
+    else guarda.deleteProperty(GUARDADO);
+  });
+}
+
+function filtroGuardado_() {
+  let como = null;
+  tentar_(() => { como = JSON.parse(PropertiesService.getScriptProperties().getProperty(GUARDADO) || 'null'); });
+  return como;
+}
+
+function nomeDaColuna_(p, coluna) {
+  return String(p.titulos[coluna - 1] || '').replace(/\s+/g, ' ').trim() || String(coluna);
+}
+
+/** O filtro que saiu e não voltou, porque o Google parou no meio: cria de novo. Devolve o que dizer ("" se não há nada). */
+function refazerFiltro_(p) {
+  const era = filtroGuardado_();
+  if (!era) return '';
+  const quais = (colunas) => ' da coluna ' + colunas.map((c) => nomeDaColuna_(p, c)).join(', ') + ': escolha de novo';
+  const agora = p.aba.getFilter();
+  let aviso = '';
+  if (agora) {
+    const faltam = era.escolhas.filter((c) => !agora.getColumnFilterCriteria(c));
+    if (faltam.length) aviso = 'o filtro da Homepage perdeu a escolha' + quais(faltam) + ' (o Google parou no meio)';
+  } else {
+    const andou = p.linhaDosTitulos - era.linha + Math.max(0, p.aba.getMaxRows() - era.linhas - (p.linhaDosTitulos - era.linha));
+    const ate = Math.min(era.ate + andou, p.aba.getMaxRows());
+    p.aba.getRange(p.linhaDosTitulos, era.coluna, ate - p.linhaDosTitulos + 1, era.largura).createFilter();
+    SpreadsheetApp.flush();
+    aviso = 'o filtro da Homepage tinha saído (o Google parou no meio), e o programa criou de novo'
+      + (era.escolhas.length ? '; falta a escolha' + quais(era.escolhas) : '');
+  }
+  guardarFiltro_(null);
+  return aviso;
+}
+
+/** {"estender": [15, 16]}: as linhas que um envio cortado no meio pôs embaixo do filtro entram nele. */
+function estenderAte_(p, [primeira, ultima]) {
+  const novas = Array.from({ length: Math.max(0, ultima - primeira + 1) }, (_, i) => primeira + i);
+  if (!Number.isInteger(primeira) || !novas.length || ultima !== p.linhaDosTitulos + linhasDaTabela_(p).length) {
+    throw recusa_('mudou', 'a tabela da Homepage mudou depois da leitura');
+  }
+  return { ok: true, ordenadas: 0, aviso: estenderFiltro_(p, novas) };
+}
+
 /**
  * O filtro da tabela acaba na última linha de antes, e as novas ficariam de fora na hora de ordenar pelo dia: refaz o
  * filtro até elas (na aba dos horários, até o fim dela), com as mesmas escolhas. Devolve um aviso se não deu ("" se está
@@ -505,9 +611,15 @@ function estenderFiltro_(p, novas) {
   let tirando = false;
   try {
     escolhas = Array.from({ length: largura }, (_, j) => filtro.getColumnFilterCriteria(coluna + j));
+    if (p.homepage) {
+      guardarFiltro_({ linha: linha, coluna: coluna, largura: largura, ate: ultima, linhas: p.aba.getMaxRows(),
+        escolhas: escolhas.map((e, j) => (e ? coluna + j : 0)).filter((c) => c) });
+    }
     tirando = true;
     filtro.remove();
-    return refazer(p.homepage ? ultima : p.aba.getMaxRows());
+    const falta = refazer(p.homepage ? ultima : p.aba.getMaxRows());
+    if (p.homepage) guardarFiltro_(null);
+    return falta;
   } catch (erro) {
     let perdeu = 'confira se as escolhas dele ainda estão lá';
     tentar_(() => {
@@ -515,6 +627,7 @@ function estenderFiltro_(p, novas) {
       if (meio && meio.getRange().getLastRow() !== ate) meio.remove();
       if (!p.aba.getFilter()) perdeu = refazer(ate);
     });
+    if (p.homepage) guardarFiltro_(null);            // (daqui em diante quem diz é o aviso)
     let ficou = !tirando;
     if (!tentar_(() => { ficou = !!p.aba.getFilter(); }) && tirando) {
       return qual + ' pode ter saído: confira e, se preciso, crie de novo em Dados > Criar um filtro';
@@ -524,10 +637,609 @@ function estenderFiltro_(p, novas) {
   }
 }
 
+// ---------------------------------------------------------------- a Homepage em ordem
+
+/**
+ * {"linhas": [[dia, time, mapa], ...], "ordem": [53, 51, 52, ...]}: as linhas da tabela como o programa as leu, e o número de
+ * hoje da linha que fica em cada lugar, de cima para baixo. Ou {"limpar": true}: só arruma o que ficou de quando o Google parou
+ * no meio (as marcas no DAY e o filtro). Ou {"estender": [15, 16]} (estenderAte_).
+ * Quem troca as linhas de lugar é a ordenação do Google (com a cor, o link, as caixinhas e as fórmulas), só nas colunas da
+ * tabela. O script só escreve no DAY, e sempre relê a tabela antes e confere depois (porDias_): outra pessoa pode pôr uma
+ * linha ou mudar um dia no meio. Se a ordem não sai como o programa pediu, volta tudo.
+ */
+function ordenarHomepage_(pedido) {
+  const p = abrirParaOrdenar_();
+  if (pedido.limpar === true) return limparMarcas_(p);
+  if (Array.isArray(pedido.estender)) return estenderAte_(p, pedido.estender);
+  const topo = p.linhaDosTitulos + 1;
+  const foto = fotoDaTabela_(p);
+  const novo = conferirOrdem_(p, foto, pedido);
+  if (!novo) return { ok: true, ordenadas: 0, aviso: '' };
+  conferirTrecho_(p, foto, novo);
+
+  const antes = novo.linhas.map((n) => foto[n - topo]);           // as linhas do trecho, na ordem em que têm que ficar
+  const aviso = semOFiltro_(p, 'ordenar a Homepage', () => ordenarTrecho_(p, foto, novo, antes));
+  return { ok: true, ordenadas: novo.linhas.length, aviso: aviso };
+}
+
+function abrirParaOrdenar_() {
+  const p = abrirHomepage_();
+  p.colunaDoDia = p.titulos.map(titulo_).indexOf('day') + 1;
+  p.colunaDoTime = p.titulos.map(titulo_).indexOf('team') + 1;
+  p.colunaDoMapa = p.titulos.map(titulo_).indexOf('map') + 1;
+  p.haviaLinhas = p.aba.getMaxRows();
+  return p;
+}
+
+/** Ordena com o filtro fora e, com as marcas já tiradas, faz o "depois". Devolve os avisos; o que falhou vira o erro a mostrar. */
+function semOFiltro_(p, oQue, ordenar, depois) {
+  const porFiltro = tirarFiltro_(p);
+  let falha = null;
+  const fazer = (passo) => {
+    try {
+      passo();
+    } catch (erro) {
+      falha = erro;
+    }
+  };
+  fazer(ordenar);
+  // Daqui em diante é arrumar: nenhuma marca pode sobrar, e o filtro volta, deu certo ou não
+  const limpas = semMarcas_(p);
+  if (depois && limpas && !falha) fazer(depois);
+  const avisos = [porFiltro(), p.mexeram || ''].filter((a) => a);
+  if (!limpas) {
+    throw recusa_('interno', 'o Google parou no meio, e os dias da Homepage ficaram com uns segundos a mais (não aparecem na '
+      + 'tabela): envie de novo, e o programa tira' + avisos.map((a) => '; ' + a).join(''), [], { desfeito: false });
+  }
+  if (falha) {
+    const r = falha.recusa || recusa_('interno', 'o Google não deixou ' + oQue + ' ('  + limpo_(falha) + ')').recusa;
+    throw recusa_(r.erro, r.mensagem + avisos.map((a) => '; ' + a).join(''), r.diferentes, { desfeito: r.desfeito !== false });
+  }
+  return avisos.join('; ');
+}
+
+/** Parou no meio da outra vez: tira as marcas do DAY e põe de volta o filtro que tinha saído. */
+function limparMarcas_(p) {
+  if (!fotoDaTabela_(p).some((l) => l.dia && l.dia.marca)) return { ok: true, ordenadas: 0, aviso: refazerFiltro_(p) };
+  const guardado = !!filtroGuardado_();
+  const perdido = guardado || p.aba.getFilter() ? '' : 'a tabela da Homepage está sem o filtro (ele sai enquanto o programa ordena, e o '
+    + 'Google parou no meio): se você usava, crie de novo em Dados > Criar um filtro';
+  // (o que estava guardado é resolvido depois de tirar as marcas: tirar o filtro de agora escreveria por cima)
+  const porFiltro = guardado ? () => refazerFiltro_(p) : tirarFiltro_(p);
+  const limpas = semMarcas_(p);
+  const aviso = [perdido, porFiltro(), p.mexeram || ''].filter((a) => a).join('; ');
+  if (!limpas) {
+    throw recusa_('interno', 'não consegui tirar os segundos que ficaram nos dias da Homepage: tente de novo daqui a pouco'
+      + (aviso ? '; ' + aviso : ''), [], { desfeito: false });
+  }
+  return { ok: true, ordenadas: 0, aviso: aviso };
+}
+
+/** O número de série de uma célula de data (com a hora); null se não é uma data. */
+function serieDe_(p, valor) {
+  return ehData_(valor) ? deVolta_(p, valor) : null;
+}
+
+/** {dia, grupo, marca (0: nenhuma), hora (de outra pessoa)} de um número de série; null para null. */
+function diaDe_(serie) {
+  if (serie === null) return null;
+  const grupo = Math.floor(serie / GRUPO_DE_DIAS);
+  const dia = Math.floor(serie + 1e-6) - grupo * GRUPO_DE_DIAS;
+  const segundos = Math.round((serie - grupo * GRUPO_DE_DIAS - dia) * 86400);
+  const nossa = segundos > 0 && segundos < 3600 && segundos % 60 !== 0;
+  return { dia: dia, grupo: nossa ? grupo : 0, marca: nossa ? segundos - Math.floor(segundos / 60) : 0, hora: segundos !== 0 && !nossa };
+}
+
+function comAMarca_(dia, marca, grupo) {
+  return (grupo || 0) * GRUPO_DE_DIAS + dia + (marca + Math.floor((marca - 1) / 59)) / 86400;
+}
+
+/**
+ * A tabela inteira, linha por linha, mais umas embaixo (alguém pode pôr linhas no meio): o DAY à parte e o resto num texto só,
+ * com o número da própria linha trocado por "#" nas fórmulas (ele muda com o lugar). A última leitura é a dos valores, duas
+ * vezes iguais: o que alguém digitar durante as outras é visto.
+ */
+function fotoDaTabela_(p) {
+  const topo = p.linhaDosTitulos + 1;
+  for (let vez = 0; vez < 4; vez++) {
+    const quantas = p.aba.getMaxRows() - topo + 1;
+    if (quantas < 1) return [];
+    const area = p.aba.getRange(topo, p.primeiraColuna, quantas, p.colunas - p.primeiraColuna + 1);
+    const valores = area.getValues();
+    const formulas = area.getFormulas();
+    const links = p.aba.getRange(topo, p.link, quantas, 1).getRichTextValues();
+    SpreadsheetApp.flush();
+    const texto = (linhas) => JSON.stringify(linhas.map((l) => l.map((v) => (ehData_(v) ? v.getTime() : String(v)))));
+    if (p.aba.getMaxRows() - topo + 1 !== quantas || texto(area.getValues()) !== texto(valores)) continue;
+    const j = p.colunaDoDia - p.primeiraColuna;
+    return valores.map((linha, i) => {
+      const n = i + topo;
+      const partes = linha.map((v, k) => {
+        if (k === j) return '';
+        if (formulas[i][k]) return semAPropria_(formulas[i][k], n);
+        const lido = lido_(p, v);
+        return k + p.primeiraColuna === p.link ? [lido, enderecoDoLink_(links[i][0], lido)] : lido;
+      });
+      return {
+        linha: n, valores: linha, rico: links[i][0], cru: linha[j], serie: serieDe_(p, linha[j]), dia: diaDe_(serieDe_(p, linha[j])), partes: partes,
+        texto: JSON.stringify(partes), formulas: formulas[i], vazia: emBranco_(partes) && emBranco_(linha[j]),
+        time: lido_(p, linha[p.colunaDoTime - p.primeiraColuna]), mapa: lido_(p, linha[p.colunaDoMapa - p.primeiraColuna]),
+      };
+    });
+  }
+  throw recusa_('mudou', 'a Homepage está mudando agora (alguém está editando?)');
+}
+
+/** Nada escrito (a caixinha desmarcada não conta)? A parte do link é uma lista: [o texto, o endereço]. */
+function emBranco_(v) {
+  return Array.isArray(v) ? v.every(emBranco_) : v === '' || v === false;
+}
+
+/** A fórmula com "#" no número da linha em que ela está ("=IF(I58=..." na linha 58 -> "=IF(I#=..."). */
+function semAPropria_(formula, linha) {
+  return formula.replace(/("[^"]*")|(\$?\b[A-Z]{1,3})(\d+)\b/g,
+    (tudo, texto, coluna, n) => (texto || Number(n) !== linha ? tudo : coluna + '#'));
+}
+
+/** O pedido serve para a tabela de agora? Devolve o trecho que muda: {primeira, linhas (os números de hoje, na ordem nova)}. */
+function conferirOrdem_(p, foto, pedido) {
+  const topo = p.linhaDosTitulos + 1;
+  const { ordem, linhas } = pedido;
+  if (!Array.isArray(ordem) || !Array.isArray(linhas) || ordem.length !== linhas.length || !ordem.length
+      || linhas.some((l) => !Array.isArray(l) || l.length !== 3) || ordem.some((n) => !Number.isInteger(n))
+      || new Set(ordem).size !== ordem.length || ordem.some((n) => n < topo || n >= topo + ordem.length)) {
+    throw recusa_('valor', 'pedido de ordenar torto');
+  }
+  const agora = (l) => (l ? [l.dia ? p.data(l.cru, 'yyyy-MM-dd') : l.cru, l.time, l.mapa] : ['', '', '']);
+  const mudou = linhas.findIndex((l, i) => l.some((v, j) => v !== agora(foto[i])[j]));
+  const total = linhasDaTabela_(p).length;
+  if (mudou >= 0 || total !== linhas.length) {
+    throw recusa_('mudou', 'a tabela da Homepage mudou depois da leitura (linha ' + (topo + (mudou >= 0 ? mudou : linhas.length)) + ')');
+  }
+  const a = ordem.findIndex((n, i) => n !== topo + i);
+  if (a < 0) return null;
+  let b = ordem.length - 1;
+  while (ordem[b] === topo + b) b--;
+  return { primeira: topo + a, linhas: ordem.slice(a, b + 1) };
+}
+
+/** Na dúvida não ordena: o que a ordenação do Google poderia separar, pular ou quebrar. Nada foi escrito ainda. */
+function conferirTrecho_(p, foto, novo, semDias) {
+  const topo = p.linhaDosTitulos + 1;
+  const ultima = novo.primeira + novo.linhas.length - 1;
+  const trecho = foto.slice(novo.primeira - topo, ultima - topo + 1);
+  const nao = (texto) => { throw recusa_('valor', texto); };
+  if (trecho.length > MAXIMO_DE_MARCAS) nao('são linhas demais para ordenar (' + trecho.length + ')');
+  const j = p.colunaDoDia - p.primeiraColuna;
+  if (p.aba.getRange(p.linhaDosTitulos, p.colunaDoDia).getFormulas()[0][0]) nao('o título DAY tem uma fórmula');
+  for (const l of trecho) {
+    if (l.formulas[j]) nao('o DAY da linha ' + l.linha + ' vem de uma fórmula');
+    if (!l.dia) nao('a linha ' + l.linha + (l.cru === '' ? ' está sem o dia' : ' tem no DAY uma coisa que não é uma data'));
+    if (l.dia.hora) nao('o DAY da linha ' + l.linha + ' tem uma hora junto com a data');
+    if (l.dia.marca) throw recusa_('mudou', 'os dias da Homepage ainda têm os segundos de outra vez');
+    l.formulas.forEach((f, k) => {
+      if (!f) return;
+      const onde = endereco_({ linha: l.linha, coluna: k + p.primeiraColuna });
+      if (ENCHE_A_COLUNA.test(f)) nao('a fórmula da célula ' + onde + ' enche a coluna, e mudar a linha dela de lugar a quebraria');
+      // (sobrou o número de uma linha sem "$": a conta passaria a usar a linha errada)
+      if (/\$?\b[A-Z]{1,3}\d+\b/.test(semAPropria_(f, l.linha).replace(/"[^"]*"/g, ''))) {
+        nao('a fórmula da célula ' + onde + ' usa outra linha da planilha, e mudar de lugar a quebraria');
+      }
+    });
+  }
+  const dias = novo.linhas.map((n) => foto[n - topo].dia.dia);
+  if (!semDias && dias.some((d, i) => i && d > dias[i - 1])) nao('a ordem pedida não é da data mais nova para a mais antiga');
+  aoLado_(p, novo.primeira, ultima, nao);
+  if (p.aba.getRange(novo.primeira, p.primeiraColuna, trecho.length, p.colunas - p.primeiraColuna + 1).getMergedRanges().length) {
+    nao('há células mescladas na tabela');
+  }
+  const fim = Date.now() + ESCONDIDAS_MS;
+  for (let n = novo.primeira; n <= ultima; n++) {
+    if (p.aba.isRowHiddenByUser(n)) nao('a linha ' + n + ' está escondida, e a ordenação do Google pularia ela: mostre a linha');
+    if (Date.now() > fim) nao('o Google demorou demais para dizer se há linha escondida');
+  }
+}
+
+/**
+ * Uma anotação ao lado da tabela, na altura de uma linha, ficaria na altura de outra. As listas dos ícones (à direita, com o
+ * título na linha dos títulos, e a coluna seguinte a cada uma) não são de linha nenhuma: ficam onde estão.
+ */
+function aoLado_(p, primeira, ultima, nao) {
+  const colunas = p.aba.getLastColumn();
+  const titulos = p.aba.getRange(p.linhaDosTitulos, 1, 1, colunas).getValues()[0].map((v) => String(v).trim());
+  const valores = p.aba.getRange(primeira, 1, ultima - primeira + 1, colunas).getValues();
+  const lista = (c) => c > p.colunas && (titulos[c - 1] || (c - 1 > p.colunas && titulos[c - 2]));
+  valores.forEach((linha, i) => linha.forEach((v, k) => {
+    const c = k + 1;
+    if (v === '' || v === false || (c >= p.primeiraColuna && c <= p.colunas) || lista(c)) return;
+    nao('há alguma coisa ao lado da tabela, na célula ' + endereco_({ linha: primeira + i, coluna: c })
+      + ', que ficaria na altura de outro mapa');
+  }));
+}
+
+/** Marca, ordena e confere. Deu errado: volta a ordem de antes e avisa. As marcas quem tira é ordenarHomepage_. */
+function ordenarTrecho_(p, foto, novo, antes) {
+  const total = antes.length;
+  const grupos = grupos_(antes.map((l) => l.dia.dia));
+  if (grupos[0] > MAXIMO_DE_GRUPOS) throw recusa_('valor', 'os dias da tabela estão fora de ordem demais para mexer nela');
+  const naOrdem = antes.map((l, i) => Object.assign({}, l, { marca: total - i, grupo: grupos[i] }));      // a de cima tem a maior
+  const mudou = () => recusa_('mudou', 'alguém mexeu na tabela da Homepage enquanto o programa a ordenava');
+  const marcadas = porDias_(p, foto, new Map(naOrdem.map((l) => [l.linha, comAMarca_(l.dia.dia, l.marca, l.grupo)])));
+  // (a linha de cada marca tem que ser a mesma de antes, e nenhuma pode faltar: senão a ordenação levaria a linha errada)
+  if (naOrdem.some((l) => {
+    const agora = marcadas[l.linha - p.linhaDosTitulos - 1];
+    return !agora || !agora.dia || agora.dia.marca !== l.marca || agora.dia.dia !== l.dia.dia;
+  })) throw mudou();
+  const conteudo = new Map(naOrdem.map((l) => [l.marca, marcadas[l.linha - p.linhaDosTitulos - 1]]));
+  let erro = null;
+  try {
+    ordenar_(p, novo.primeira, total);
+  } catch (e) {
+    erro = e;
+  }
+  const depois = fotoDaTabela_(p);
+  const estado = comoOrdenou_(p, depois, novo.primeira, conteudo);
+  if (estado.certa) return;
+  if (estado.mexeram) throw mudou();
+  const deAntes = naOrdem.slice().sort((x, y) => x.linha - y.linha).map((l) => l.marca);
+  if (!igual_(estado.marcas, deAntes)) voltarOrdem_(p, depois, novo.primeira, deAntes, conteudo);
+  throw erro || recusa_('interno', 'a ordenação do Google não saiu como devia, e a tabela voltou a ficar como estava');
+}
+
+function ordenar_(p, primeira, quantas) {
+  p.aba.getRange(primeira, p.primeiraColuna, quantas, p.colunas - p.primeiraColuna + 1)
+    .sort({ column: p.colunaDoDia, ascending: false });
+  SpreadsheetApp.flush();
+}
+
+function igual_(a, b) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/**
+ * Confere linha por linha: cada marca no lugar dela, com o mesmo conteúdo. A linha com uma célula diferente é de quem digitou
+ * nela no meio; muitas, ou uma fórmula diferente, é a ordenação que deu errado. "mexeram": entrou linha, ou uma marca sumiu.
+ */
+function comoOrdenou_(p, foto, primeira, conteudo) {
+  const total = conteudo.size;
+  const topo = p.linhaDosTitulos + 1;
+  const marcadas = foto.filter((l) => l.dia && l.dia.marca);
+  const marcas = marcadas.map((l) => l.dia.marca);
+  let editadas = 0;
+  let quebradas = 0;
+  let semMarca = 0;
+  for (let i = 0; i < total; i++) {
+    const l = foto[primeira - topo + i];
+    const certa = conteudo.get(total - i);
+    if (l && !(l.dia && l.dia.marca)) semMarca += l.texto === certa.texto ? 1 : total;    // (mudaram o dia dela: é ela mesma)
+    if (!l || l.texto === certa.texto) continue;
+    editadas++;
+    if (l.formulas.some((f, k) => (certa.formulas[k] ? semAPropria_(certa.formulas[k], certa.linha) : '') !== semAPropria_(f, l.linha))) {
+      quebradas++;
+    }
+  }
+  const noLugar = marcadas.every((l) => l.linha === primeira + total - l.dia.marca);
+  return {
+    certa: noLugar && marcas.length + semMarca === total && editadas <= 3 && !quebradas,
+    mexeram: marcas.length !== total || marcadas.some((l, i) => l.linha !== primeira + i), marcas: marcas,
+  };
+}
+
+/** O grupo de cada dia (de cima para baixo), para a ordem ficar como está: 0 no trecho de baixo, e mais um onde o dia diminui. */
+function grupos_(dias) {
+  const grupos = dias.map(() => 0);
+  for (let i = dias.length - 2; i >= 0; i--) grupos[i] = grupos[i + 1] + (dias[i] < dias[i + 1] ? 1 : 0);
+  return grupos;
+}
+
+/** Volta a ordem de antes (as marcas de cima para baixo). Ela não é a dos dias: cada trecho em ordem ganha um grupo de dias. */
+function voltarOrdem_(p, foto, primeira, deAntes, conteudo) {
+  const dias = deAntes.map((marca) => conteudo.get(marca).dia.dia);
+  const grupos = grupos_(dias);
+  const chaves = new Map(deAntes.map((marca, i) => [marca, comAMarca_(dias[i], deAntes.length - i, grupos[i])]));
+  const naoDeu = () => recusa_('interno', 'a ordenação do Google não saiu como devia, e não consegui voltar a ordem de antes: '
+    + 'nenhuma linha se perdeu, mas confira a ordem da Homepage', [], { desfeito: false });
+  if (grupos[0] > MAXIMO_DE_GRUPOS) throw naoDeu();
+  porDias_(p, foto, new Map(foto.filter((l) => l.dia && l.dia.marca).map((l) => [l.linha, chaves.get(l.dia.marca)])));
+  ordenar_(p, primeira, deAntes.length);
+  const agora = fotoDaTabela_(p).slice(primeira - p.linhaDosTitulos - 1).slice(0, deAntes.length);
+  if (!igual_(agora.map((l) => l.texto), deAntes.map((m) => conteudo.get(m).texto))) throw naoDeu();
+}
+
+/** Tira as marcas de onde elas estiverem. Devolve se não sobrou nenhuma. */
+function semMarcas_(p) {
+  for (let vez = 0; vez < 4; vez++) {
+    let sobraram = null;
+    tentar_(() => {
+      const foto = fotoDaTabela_(p);
+      sobraram = foto.filter((l) => l.dia && l.dia.marca);
+      if (!sobraram.length) return;
+      sobraram = porDias_(p, foto, new Map(sobraram.map((l) => [l.linha, l.dia.dia]))).filter((l) => l.dia && l.dia.marca);
+    });
+    if (sobraram && !sobraram.length) return true;
+  }
+  return false;
+}
+
+/**
+ * Escreve no DAY das linhas (número -> número de série), logo depois de "foto", e confere: relê a tabela e acha cada linha
+ * pelo conteúdo. Se alguém pôs ou tirou uma linha bem na hora, o dia caiu na linha vizinha: põe cada um no seu lugar. O dia
+ * que outra pessoa mudou depois fica como ela deixou. Devolve a foto de depois.
+ */
+function porDias_(p, foto, dias) {
+  let escrever = dias;
+  let antes = foto;
+  for (let vez = 0; vez < 6; vez++) {
+    const celulas = [...escrever].map(([linha, valor]) => ({ linha: linha, coluna: p.colunaDoDia, valor: valor }));
+    for (const r of retangulos_(celulas)) {
+      p.aba.getRange(r.linha, r.coluna, r.linhas.length, 1).setValues(r.linhas.map((linha) => linha.map((c) => c.valor)));
+    }
+    SpreadsheetApp.flush();
+    const depois = fotoDaTabela_(p);
+    const consertar = new Map();
+    const mesmo = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-6 : a === b);
+    const agora = (l) => (l.serie === null ? l.cru : l.serie);
+    const pares = parear_(antes, depois);
+    let deslocou = false;
+    pares.forEach((j, i) => {
+      if (j < 0) return;
+      const [de, para] = [antes[i], depois[j]];
+      const quero = escrever.has(de.linha) ? escrever.get(de.linha) : agora(de);
+      if (mesmo(agora(para), quero)) return;
+      const naoFoi = escrever.has(de.linha) && mesmo(agora(para), agora(de));
+      const deOutra = para.linha !== de.linha && escrever.has(para.linha) && mesmo(agora(para), escrever.get(para.linha));
+      if (!naoFoi && !deOutra) return;                                // (outra pessoa mudou este dia: é dela)
+      if (para.linha !== de.linha) deslocou = true;
+      consertar.set(para.linha, typeof quero === 'number' || quero === '' ? quero : deVolta_(p, quero));
+    });
+    const casadas = new Set(pares);
+    if (deslocou) {
+      depois.forEach((l, j) => {                                      // (a linha que entrou ficou com o dia da vizinha)
+        if (casadas.has(j) || !escrever.has(l.linha) || !mesmo(agora(l), escrever.get(l.linha))) return;
+        consertar.set(l.linha, '');
+        p.mexeram = 'alguém pôs uma linha na Homepage enquanto o programa a ordenava: confira o dia da linha ' + l.linha;
+      });
+    }
+    if (!consertar.size) return depois;
+    escrever = consertar;
+    antes = depois;
+  }
+  throw recusa_('mudou', 'a Homepage está mudando enquanto o programa a ordena (alguém está editando?)');
+}
+
+/**
+ * Para cada linha de "antes", o lugar dela em "depois" (-1: saiu). Pelo conteúdo, sem o dia; as iguais, na ordem em que estão;
+ * a que não tem igual (alguém digitou nela) é a que está do lado da mesma vizinha, se for parecida.
+ */
+function parear_(antes, depois) {
+  const onde = new Map();
+  depois.forEach((l, j) => (onde.has(l.texto) ? onde.get(l.texto).push(j) : onde.set(l.texto, [j])));
+  const pares = antes.map((l) => (onde.get(l.texto) || []).splice(0, 1).concat(-1)[0]);
+  const usadas = new Set(pares);
+  const parecida = (a, b) => a.partes.filter((v, k) => String(v) !== String(b.partes[k])).length <= 3;
+  const tentar = (i, j) => {
+    if (pares[i] >= 0 || j < 0 || j >= depois.length || usadas.has(j) || !parecida(antes[i], depois[j])) return;
+    pares[i] = j;
+    usadas.add(j);
+  };
+  for (let i = 0; i < antes.length; i++) if (!i || pares[i - 1] >= 0) tentar(i, i ? pares[i - 1] + 1 : 0);
+  for (let i = antes.length - 2; i >= 0; i--) if (pares[i + 1] >= 0) tentar(i, pares[i + 1] - 1);
+  return pares;
+}
+
+/**
+ * Com o filtro ligado o Google só ordena as linhas à vista: guarda as escolhas, tira o filtro e devolve a função que o cria de
+ * novo, igual (ela devolve um aviso se não deu).
+ */
+function tirarFiltro_(p) {
+  const filtro = p.aba.getFilter();
+  if (!filtro) return () => '';
+  const area = filtro.getRange();
+  const [linha, coluna, largura, ate] = [area.getRow(), area.getColumn(), area.getNumColumns(), area.getLastRow()];
+  const escolhas = Array.from({ length: largura }, (_, j) => filtro.getColumnFilterCriteria(coluna + j));
+  const dele = () => {
+    const agora = p.aba.getFilter();
+    return agora && [agora.getRange().getRow(), agora.getRange().getColumn()].join() === [linha, coluna].join() ? agora : null;
+  };
+  const porDeVolta = () => {
+    let faltam = escolhas.map((e, j) => j).filter((j) => escolhas[j]);
+    let novo = null;
+    for (let vez = 0; vez < 4; vez++) {
+      const ok = tentar_(() => {
+        novo = dele();
+        if (!novo && p.aba.getFilter()) throw new Error('há outro filtro na aba');
+        if (!novo) {
+          const mais = Math.max(0, p.aba.getMaxRows() - p.haviaLinhas);      // (as linhas que alguém pôs no meio)
+          const menos = p.sairam && ate === p.fimDaTabela ? p.sairam : 0;      // (as que o "Desfazer" tirou do fim)
+          novo = p.aba.getRange(linha, coluna, ate - linha + 1 + mais - menos, largura).createFilter();
+        }
+        faltam = faltam.filter((j) => !tentar_(() => novo.setColumnFilterCriteria(coluna + j, escolhas[j])));
+        SpreadsheetApp.flush();
+      });
+      if (ok && !faltam.length) {
+        guardarFiltro_(null);
+        return '';
+      }
+    }
+    guardarFiltro_(null);
+    if (!novo) return 'o filtro da Homepage saiu e não consegui pôr de volta: crie de novo em Dados > Criar um filtro';
+    return faltam.length ? 'o filtro da Homepage perdeu a escolha da coluna ' + faltam.map(
+      (j) => String(p.titulos[coluna + j - 1] || '').replace(/\s+/g, ' ').trim() || coluna + j).join(', ') + ': escolha de novo'
+      : 'confira se o filtro da Homepage voltou como estava';
+  };
+  let saiu = false;
+  guardarFiltro_({ linha: linha, coluna: coluna, largura: largura, ate: ate, linhas: p.aba.getMaxRows(),
+    escolhas: escolhas.map((e, j) => (e ? coluna + j : 0)).filter((c) => c) });
+  tentar_(() => {
+    filtro.remove();
+    SpreadsheetApp.flush();
+    saiu = !p.aba.getFilter();
+  });
+  if (saiu) return porDeVolta;
+  const aviso = porDeVolta();                      // (pode ter saído, e só a resposta se perdido)
+  throw recusa_('interno', 'o Google não deixou tirar o filtro da Homepage para ordenar' + (aviso ? '; ' + aviso : ''), [],
+    { desfeito: true });
+}
+
+// ---------------------------------------------------------------- desfazer: tirar da Homepage as linhas que o programa pôs
+
+/**
+ * {"tabela": [[dia, time, mapa], ...], "linhas": [[53, [os valores da linha, como o programa os leu], true], ...]}: as linhas que
+ * saem, e se elas já tinham as fórmulas dos ícones antes do envio. Só sai linha igual à que o programa viu. A ordenação do Google
+ * leva as que saem para o fim da tabela (as outras ficam na ordem em que estão), e lá elas ficam em branco. Nenhuma linha da aba é
+ * apagada. Na dúvida, nada sai.
+ */
+function tirarDaHomepage_(pedido) {
+  const p = abrirParaOrdenar_();
+  const topo = p.linhaDosTitulos + 1;
+  const { tabela, linhas } = pedido;
+  if (!Array.isArray(tabela) || !Array.isArray(linhas) || !linhas.length || linhas.some((l) => !Array.isArray(l)
+      || !Number.isInteger(l[0]) || l[0] < topo || l[0] >= topo + tabela.length || !Array.isArray(l[1]) || l[1].length < p.colunas)
+      || new Set(linhas.map((l) => l[0])).size !== linhas.length) {
+    throw recusa_('valor', 'pedido de tirar linhas torto');
+  }
+  const saem = linhas.slice().sort((a, b) => a[0] - b[0]);
+  const numeros = saem.map((l) => l[0]);
+  const foto = fotoDaTabela_(p);
+  const novo = conferirOrdem_(p, foto, {
+    linhas: tabela, ordem: tabela.map((_, i) => topo + i).filter((n) => !numeros.includes(n)).concat(numeros),
+  });
+  for (const [n, valores] of saem) conferirQueSai_(p, foto[n - topo], valores);
+  if (novo) conferirTrecho_(p, foto, novo, true);
+  p.fimDaTabela = topo + tabela.length - 1;
+  p.comFormulaNoTitulo = new Set(p.aba.getRange(p.linhaDosTitulos, 1, 1, p.colunas).getFormulas()[0]
+    .map((f, j) => (f ? j + 1 : 0)).filter((c) => c));
+  const aviso = semOFiltro_(p, 'tirar as linhas da Homepage',
+    () => { if (novo) ordenarTrecho_(p, foto, novo, novo.linhas.map((n) => foto[n - topo])); },
+    () => limparDoFim_(p, saem.map(([n, , comIcones]) => ({ antes: foto[n - topo], comIcones: comIcones === true })), !!novo));
+  return { ok: true, tiradas: saem.length, aviso: aviso };
+}
+
+/** A linha tem que ser a que o programa viu, sem nada que a leitura dele não mostra (uma fórmula ou uma nota de alguém). */
+function conferirQueSai_(p, linha, valores) {
+  linha.valores.forEach((v, k) => {
+    const c = k + p.primeiraColuna;
+    const onde = endereco_({ linha: linha.linha, coluna: c });
+    if (p.icones.includes(c)) return;
+    if (linha.formulas[k]) throw recusa_('valor', 'a célula ' + onde + ' tem uma fórmula');
+    const agora = c === p.link ? enderecoDoLink_(linha.rico, lido_(p, v)) : lido_(p, v);
+    if (agora !== valores[c - 1]) {
+      throw recusa_('mudou', 'a Homepage mudou depois da leitura (célula ' + onde + ')', [[linha.linha, c, agora]]);
+    }
+  });
+  const notas = p.aba.getRange(linha.linha, p.primeiraColuna, 1, linha.valores.length).getNotes()[0];
+  if (notas.some((n) => n)) throw recusa_('valor', 'a linha ' + linha.linha + ' tem uma nota');
+}
+
+/** As linhas que saem já são as últimas da tabela: confere de novo e deixa em branco. Se outra linha ficou em branco no lugar, volta. */
+function limparDoFim_(p, saem, ordenou) {
+  const topo = p.linhaDosTitulos + 1;
+  const base = fotoDaTabela_(p);
+  const primeira = p.fimDaTabela - saem.length + 1;
+  const mesma = (a, b) => !!a && a.texto === b.texto && !!a.dia && a.dia.dia === b.dia.dia;
+  if (saem.some((l, i) => !mesma(base[primeira - topo + i], l.antes))) {
+    throw recusa_('mudou', 'alguém mexeu na tabela da Homepage agora, e nada foi apagado'
+      + (ordenou ? ' (as linhas do envio foram para o fim da tabela)' : ''));
+  }
+  saem.forEach((l, i) => { l.linha = primeira + i; l.aqui = base[l.linha - topo]; });
+  const ficam = base.filter((l) => !l.vazia && (l.linha < primeira || l.linha > p.fimDaTabela));
+  let faltam = saem.slice();
+  let erro = null;
+  let andou = 0;
+  for (let vez = 0; vez < 4; vez++) {
+    erro = null;
+    try {
+      for (const l of faltam) deixarEmBranco_(p, l);
+      SpreadsheetApp.flush();
+    } catch (e) {
+      erro = e;
+    }
+    let agora = null;
+    if (!tentar_(() => { agora = fotoDaTabela_(p); })) continue;
+    // (alguém pôs ou tirou uma linha bem na hora: ficou em branco a vizinha, e ela volta inteira)
+    andou = agora.length - base.length;
+    const textos = new Set(agora.map((l) => l.texto));
+    // (só as linhas de número que foi apagado: em branco, ou com uma parte só, se foi entre um pedaço e outro)
+    const apagados = new Set([].concat(...saem.map((l) => [l.aqui.linha, l.aqui.linha + andou])));
+    const perdidas = andou ? ficam.filter((l) => !textos.has(l.texto) && apagados.has(l.linha + andou)
+      && sobraDe_(p, agora[l.linha + andou - topo], l)) : [];
+    perdidas.forEach((l) => tentar_(() => porLinhaDeVolta_(p, l, l.linha + andou)));
+    faltam = [].concat(...saem.map((l) => [0, andou].slice(0, andou ? 2 : 1).filter((n) => mesma(agora[l.aqui.linha + n - topo], l.antes))
+      .map((n) => Object.assign({}, l, { linha: l.aqui.linha + n }))));
+    if (!faltam.length && !perdidas.length) {
+      const sobrou = saem.filter((l) => !(agora[l.aqui.linha + andou - topo] || { vazia: true }).vazia);
+      if (!sobrou.length || !erro && !(andou && sobrou.some((l) => sobraDe_(p, agora[l.aqui.linha + andou - topo], l.antes)))) {
+        p.sairam = saem.length;
+        saem.forEach((l) => { l.linha = l.aqui.linha + andou; });
+        tentar_(() => comoAsDeBaixo_(p, saem));
+        return;
+      }
+      faltam = saem.map((l) => Object.assign({}, l, { linha: l.aqui.linha + andou }));      // (ficou pela metade)
+    }
+  }
+  const intactas = erro && faltam.length === saem.length && tentar_(() => {
+    const agora = fotoDaTabela_(p);
+    if (saem.some((l) => !mesma(agora[l.aqui.linha + andou - topo], l.antes))) throw new Error('mudou');
+  });
+  throw recusa_('interno', (intactas ? 'a planilha não deixou apagar as linhas do envio na Homepage'
+    : 'a planilha parou no meio de apagar as linhas do envio, no fim da tabela da Homepage: confira as últimas linhas')
+    + (erro ? ' (' + limpo_(erro) + ')' : ''), [], { desfeito: !!intactas });
+}
+
+/** Na linha só há o que ela tinha antes, com células a menos (ou todas)? */
+function sobraDe_(p, agora, antes) {
+  return !!agora && (!agora.dia || (!!antes.dia && agora.dia.dia === antes.dia.dia)) && agora.partes.every((v, k) =>
+    emBranco_(v) || p.comFormulaNoTitulo.has(k + p.primeiraColuna) || JSON.stringify(v) === JSON.stringify(antes.partes[k]));
+}
+
+/** Apaga o que está escrito na linha (os ícones, só se foi o programa que os pôs). O formato e as caixinhas ficam. */
+function deixarEmBranco_(p, l) {
+  const celulas = l.antes.valores.map((_, k) => ({ linha: l.linha, coluna: k + p.primeiraColuna }))
+    .filter((c) => !p.comFormulaNoTitulo.has(c.coluna) && !(l.comIcones && p.icones.includes(c.coluna)));
+  for (const r of retangulos_(celulas)) p.aba.getRange(r.linha, r.coluna, 1, r.linhas[0].length).clearContent();
+}
+
+/** O formato e as caixinhas da linha em branco: os dela, se ela já era assim antes do envio, ou os da linha em branco de baixo. */
+function comoAsDeBaixo_(p, saem) {
+  const largura = p.colunas - p.primeiraColuna + 1;
+  const tipos = SpreadsheetApp.CopyPasteType;
+  const abaixo = saem[saem.length - 1].linha + 1;
+  const livre = abaixo <= p.aba.getMaxRows()
+    && p.aba.getRange(abaixo, p.primeiraColuna, 1, largura).getValues()[0].every((v) => v === '' || v === false);
+  for (const l of saem) {
+    const area = p.aba.getRange(l.linha, p.primeiraColuna, 1, largura);
+    if (l.comIcones) {
+      area.getDataValidations()[0].forEach((regra, j) => {
+        if (ehCaixinha_(regra)) p.aba.getRange(l.linha, p.primeiraColuna + j).setValues([[false]]);
+      });
+    } else if (livre) {
+      const de = p.aba.getRange(abaixo, p.primeiraColuna, 1, largura);
+      de.copyTo(area, tipos.PASTE_FORMAT, false);
+      de.copyTo(area, tipos.PASTE_DATA_VALIDATION, false);
+    } else {
+      area.clearDataValidations();
+    }
+  }
+  SpreadsheetApp.flush();
+}
+
+/** A linha inteira de volta, como a foto a viu. */
+function porLinhaDeVolta_(p, l, linha) {
+  l.valores.forEach((v, k) => {
+    const c = k + p.primeiraColuna;
+    const celula = p.aba.getRange(linha, c);
+    if (p.comFormulaNoTitulo.has(c)) return;
+    if (l.formulas[k]) celula.setFormula(semAPropria_(l.formulas[k], l.linha).replace(/#/g, String(linha)));
+    else if (c === p.link && l.rico && l.rico.getText()) celula.setRichTextValue(l.rico);
+    else if (v !== '') celula.setValues([[deVolta_(p, v)]]);
+  });
+  SpreadsheetApp.flush();
+}
+
 // ---------------------------------------------------------------- a aba "Kill Timings"
 
 /** A aba dos horários, com os títulos conferidos ("aba" vazio se ela ainda não existe: só aí olha os títulos das outras). */
-function abrirRelogio_() {
+function abrirRelogio_(desfazer) {
   const planilha = abrirPlanilha_();
   const aba = planilha.getSheetByName(ABA_RELOGIO);
   const p = { planilha: planilha, aba: aba, data: datas_(planilha), linhaDosTitulos: 1, homepage: false };
@@ -544,6 +1256,12 @@ function abrirRelogio_() {
       + 'exatamente "' + ABA_RELOGIO + '" no nome dela e envie de novo');
   }
   p.titulos = titulos(aba);
+  if (p.titulos.every((t) => !t.trim()) && aba.getLastRow() === 0) {
+    // (o Google caiu logo depois de criar a aba: para desfazer, é como se ela não existisse)
+    if (desfazer) return { ...p, aba: null, emBranco: true };
+    throw recusa_('cabecalho', 'a aba "' + ABA_RELOGIO + '" está em branco (o Google pode ter parado ao criar): apague essa aba '
+      + 'e envie de novo, que o programa a cria');
+  }
   if (!saoOsDela(p.titulos)) {
     // (a coluna nova sem o título: o Google falhou no meio de criarColuna_)
     if (saoOs(p.titulos.map((t, j) => (j === COL_OPONENTE && !t.trim() ? COLUNAS_DO_RELOGIO[j].titulo : t)),
@@ -627,10 +1345,12 @@ function marcada_(linha) {
 /**
  * São mais de 10 mil linhas, quase iguais às de cima (o mesmo round): o valor que se repete vai como null. "sem_formula": as
  * linhas em que a Bomb é um "?" de texto e podia ser a fórmula (as do código de antes dela): o programa manda regravar.
+ * Para desfazer ({"desfazer": true}) vão também "ligadas" (as linhas em que a Bomb é a fórmula) e "anotadas" (as que têm alguma
+ * coisa do analista ao lado ou numa nota).
  */
-function lerRelogio_() {
-  const p = abrirRelogio_();
-  if (!p.aba) return { ok: true, versao: VERSAO, existe: false };
+function lerRelogio_(pedido) {
+  const p = abrirRelogio_(pedido.desfazer === true);
+  if (!p.aba) return { ok: true, versao: VERSAO, existe: false, ...(p.emBranco ? { em_branco: true } : {}) };
   const foto = fotografar_(p, 2, p.aba.getMaxRows() - 1);
   const linhas = [];
   let acima = LINHA_VAZIA;
@@ -643,6 +1363,9 @@ function lerRelogio_() {
   return {
     ok: true, versao: VERSAO, existe: true, cabecalho: COLUNAS_DO_RELOGIO.map((c) => c.titulo), linhas: linhas,
     livre: livre_(foto), sem_coluna: p.semColuna, sem_formula: soltas.length && ligacao_(p) ? soltas : [],
+    ...(pedido.desfazer === true ? {
+      ligadas: foto.ligadas.map((l, i) => (l ? i + 2 : 0)).filter((n) => n), anotadas: [...anotadas_(p, linhas.map((l) => l[0]))],
+    } : {}),
   };
 }
 
@@ -725,9 +1448,11 @@ function horaLida_(valor, texto) {
  * Tudo ou nada, e nenhuma linha com alguma coisa é apagada: (1) confere tudo; (2) abre as linhas que faltam, em branco, de
  * baixo para cima; (3) lê a aba de novo, e só segue se nada mudou; (4) grava, lê de volta e, se algo falhar, volta tudo;
  * (5) com tudo certo na aba, tira as que sobraram, que a essa altura estão em branco. O que falhar em (5) é só um aviso.
+ * Com "desfazer": true, "depois" pode vir vazio (o envio é que pôs o round) e os valores são os que já estiveram na aba.
  */
 function gravarRelogio_(pedido) {
   const lista = (valor) => (Array.isArray(valor) ? valor : []);
+  const desfazer = pedido.desfazer === true;
   if ((pedido.novas && !Array.isArray(pedido.novas)) || (pedido.trocas && !Array.isArray(pedido.trocas))) throw torto_();
   const blocos = lista(pedido.novas).map(blocoDoPedido_);
   const trocas = lista(pedido.trocas).map((t) => {
@@ -735,7 +1460,7 @@ function gravarRelogio_(pedido) {
     // (o que ele escreveu na "Opponent" deste round fica como está, mesmo que o script não gravasse um valor assim. A Bomb
     // também: com a fórmula, ela é o que ele escreveu na outra aba)
     const dele = new Map([COL_OPONENTE, COL_BOMB].map((j) => [j, antes.map((l) => String(l[1 + j]).trim())]));
-    return { antes: antes, depois: linhasDoPedido_(t && t.depois, false, dele) };
+    return { antes: antes, depois: linhasDoPedido_(t && t.depois, false, dele, desfazer) };
   });
   const antes = [].concat(...trocas.map((t) => t.antes));
   const quantas = antes.length + trocas.concat(blocos).reduce((n, x) => n + (x.depois || x.linhas).length, 0);
@@ -747,7 +1472,7 @@ function gravarRelogio_(pedido) {
   const umRound = (linhas) => linhas.length && linhas.every((l) => iguais_(l.slice(0, 4), linhas[0].slice(0, 4)));
   if (!['nova', 'existe', 'sem_coluna'].includes(pedido.versao_da_aba) || !Number.isInteger(pedido.livre) || pedido.livre < 2
       || (nova && (trocas.length || pedido.livre !== 2)) || blocos.some((b) => b.depoisDe >= pedido.livre)
-      || trocas.some((t) => !umRound(t.antes.map((l) => l.slice(1))) || !umRound(t.depois))
+      || trocas.some((t) => !umRound(t.antes.map((l) => l.slice(1))) || !(umRound(t.depois) || (desfazer && !t.depois.length)))
       || antes.some((l) => vazia_(l.slice(1))) || new Set(antes.map((l) => l[0])).size !== antes.length) {
     throw torto_();
   }
@@ -755,6 +1480,7 @@ function gravarRelogio_(pedido) {
   if (nova === !!p.aba) {
     throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" ' + (nova ? 'já existe' : 'não está mais na planilha'));
   }
+  if (desfazer && (nova || p.semColuna)) throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" não é mais a do envio');
   if (!nova) {
     if ((pedido.versao_da_aba === 'sem_coluna') !== p.semColuna) {
       throw recusa_('mudou', 'a aba "' + ABA_RELOGIO + '" mudou depois da leitura: a coluna "Opponent" '
@@ -829,7 +1555,7 @@ function blocoDoPedido_(bloco) {
  * As linhas do pedido, com cada valor conferido pela regra da coluna dele (nas que o programa viu, só o tipo). "dele": os
  * "Opponent" e as Bomb que já estão nas linhas que saem, e que por isso podem voltar (menos o que começa como fórmula).
  */
-function linhasDoPedido_(linhas, comNumero, dele) {
+function linhasDoPedido_(linhas, comNumero, dele, desfazer) {
   if (linhas === undefined || linhas === null) return [];
   const tamanho = LARGURA_DO_RELOGIO + (comNumero ? 1 : 0);
   if (!Array.isArray(linhas) || linhas.some((l) => !Array.isArray(l) || l.length !== tamanho
@@ -837,6 +1563,10 @@ function linhasDoPedido_(linhas, comNumero, dele) {
     throw torto_();
   }
   if (comNumero) return linhas;
+  if (desfazer) {                      // (o que já esteve na aba volta como era, menos uma fórmula)
+    if (linhas.some((l) => l.some((v) => /^\s*=/.test(v)))) throw recusa_('valor', 'uma fórmula não volta para a aba "' + ABA_RELOGIO + '"');
+    return linhas;
+  }
   for (const linha of linhas) {
     const ruim = linha.findIndex((v, j) => !COLUNAS_DO_RELOGIO[j].vale(v)
       && !(dele && dele.has(j) && dele.get(j).includes(v) && !/^=/.test(v)));
@@ -1251,8 +1981,11 @@ function cru_(valor) {
 }
 
 /** O valor do pedido como vai para a célula: a data e o relógio são números; o texto fica texto pelo formato "@". */
-function paraACelula_(valor, j) {
+function paraACelula_(valor, j, formato) {
   if (valor === '') return '';
+  if (!COLUNAS_DO_RELOGIO[j].vale(valor)) {      // (só o que já estava na aba, ou volta ao desfazer: texto continua texto)
+    return typeof valor !== 'string' || formato === '@' || ehEndereco_(valor) ? valor : "'" + valor;
+  }
   if (j === COL_DATA) return serial_(valor);
   if ((j !== COL_RELOGIO && j !== COL_POS) || valor === '?') return valor;
   const [m, s] = valor.split(':').map(Number);
@@ -1274,7 +2007,7 @@ function escreverLinhas_(p, escritas) {
       area.setNumberFormats(grupo.map((e) => e.formatos));
     }
     area.setValues(grupo.map((e) => e.valores.map((v, j) => (j === COL_BOMB && e.ligada ? formulaDaBomb_(p, e.linha)
-      : paraACelula_(v, j)))));
+      : paraACelula_(v, j, e.formatos[j])))));
   }
   SpreadsheetApp.flush();
   soltarBombas_(p, escritas.filter((e) => e.ligada));
@@ -1419,6 +2152,9 @@ function apagarVazias_(p, linhas) {
  * "conferir" (opcional) são células que têm que estar como o programa viu, mas em que não se escreve: o
  * time, o dia, o mapa e o número do round de cada linha. Pega a linha que mudou de lugar depois da leitura.
  * "novas" (só na Homepage) são as linhas que o programa acrescenta embaixo da última.
+ * "desfazer": true volta células para o que elas tinham antes de um envio: aí "depois" pode ser qualquer coisa que já esteve nelas
+ * (menos uma fórmula). Na Homepage, "icones": [[linha, coluna], ...] são as fórmulas de ícone que aquele envio pôs, e "textos":
+ * {"53": "VOD"}, o que o link mostrava.
  */
 function gravar_(pedido, abrir) {
   const titulos = pedido.titulos || {};
@@ -1434,15 +2170,21 @@ function gravar_(pedido, abrir) {
   if (!Array.isArray(novas) || novas.some((n) => !Number.isInteger(n))) throw recusa_('valor', 'pedido de gravação torto');
   const p = abrir();
   if (novas.length && !p.homepage) throw recusa_('valor', 'linha nova só na Homepage');
+  p.desfazer = pedido.desfazer === true;
+  if (p.desfazer && novas.length) throw recusa_('valor', 'pedido de gravação torto');
+  p.textos = (p.desfazer && pedido.textos) || {};
   conferirLugares_(p, titulos, celulas, conferir, novas);
   conferirValores_(p, titulos, celulas);
+  p.havia = p.aba.getMaxRows();
   conferirNovas_(p, novas, celulas);
   if (p.homepage) lerModelo_(p, novas, celulas);
+  if (p.desfazer) p.semIcone = [];
   conferirPlanilha_(p, celulas, conferir, novas);
 
   // Daqui para baixo grava. O Google guarda as gravações e só recusa um valor (lista fechada, célula
   // protegida) no flush: por isso ele fica dentro do try.
   let naoConferidas;
+  let falha = null;
   try {
     if (p.homepage) {
       prepararNovas_(p, novas);
@@ -1452,7 +2194,11 @@ function gravar_(pedido, abrir) {
     acertarDatas_(p, celulas);
     naoConferidas = diferentes_(p, celulas, 'depois');
   } catch (erro) {
-    const resposta = desfazer_(p, celulas, erro);
+    falha = erro;
+  }
+  semTropeco_(() => desfazerSeMexeram_(p, celulas, conferir, novas));
+  if (falha) {
+    const resposta = desfazer_(p, celulas, falha);
     if (p.homepage) {
       if (p.modelo) p.semIcone.forEach((c) => tentar_(() => p.aba.getRange(c.linha, c.coluna).clearContent()));
       tentar_(() => SpreadsheetApp.flush());
@@ -1464,11 +2210,241 @@ function gravar_(pedido, abrir) {
   if (p.homepage) {                        // (já está tudo gravado: daqui em diante nada pode virar erro)
     const avisos = [novas.length ? 'não consegui ver se o filtro da Homepage chega até a linha ' + novas[novas.length - 1]
       : '', ''];
-    tentar_(() => { avisos[0] = estenderFiltro_(p, novas); });
+    tentar_(() => {
+      avisos[0] = estenderFiltro_(p, novas);
+      // (alguém pôs uma linha bem agora: as novas desceram, e a última ficaria de fora)
+      const andaram = novas.length ? p.aba.getMaxRows() - p.havia : 0;
+      const filtro = andaram && p.aba.getFilter();
+      const ate = filtro ? filtro.getRange().getLastRow() : 0;
+      const ultima = novas[novas.length - 1] + andaram;
+      if (andaram > 0 && ate && ate < ultima && ate >= novas[0] - 1) {
+        avisos[0] = estenderFiltro_(p, Array.from({ length: ultima - ate }, (_, i) => ate + 1 + i));
+      }
+    });
     tentar_(() => { avisos[1] = avisoDosIcones_(p, novas); });
+    if (p.desfazer) tentar_(() => { avisos[1] = tirarIcones_(p, pedido.icones); });
     feito.aviso = avisos.filter((a) => a).join('; ');
+    // (para o "Desfazer" do programa: o que o script pôs ou trocou sem estar no pedido)
+    feito.icones = p.modelo ? p.semIcone.map((c) => [c.linha, c.coluna]) : [];
+    feito.novas_com_icones = novas.filter((n, i) => p.icones.some((c) => p.formulas[i][c - 1]));
+    feito.textos = celulas.filter((c) => c.ehLink && c.rico && c.antes !== '' && c.rico.getText() !== 'Link')
+      .map((c) => [c.linha, c.rico.getText()]);
   }
   return feito;
+}
+
+/**
+ * A conferência de uma gravação que já está na planilha. O tropeço do Google numa leitura dela não quer dizer que nada foi gravado:
+ * confere de novo e, se não dá, responde que não sabe ("desfeito": false). O programa lê a planilha e vê o que ficou.
+ */
+function semTropeco_(conferir) {
+  for (let vez = 1; ; vez++) {
+    try {
+      return conferir();
+    } catch (erro) {
+      if (erro && erro.recusa) throw erro;
+      if (vez === 3) {
+        throw recusa_('interno', 'o Google parou depois de o programa gravar, na conferência: pode ter ficado tudo ou uma parte na '
+          + 'planilha (' + limpo_(erro) + ')', [], { desfeito: false });
+      }
+    }
+  }
+}
+
+// ---- alguém pôs ou tirou linhas no meio da gravação
+
+/**
+ * O script grava pelo número da linha. Se outra pessoa põe ou tira uma linha entre a última leitura e a gravação, o que ele grava
+ * cai na linha vizinha, por cima do que há nela. Aqui, com a gravação terminada (ou parada por um erro), ele confere: se as linhas
+ * andaram, volta tudo ao que era, pela foto de antes (p.foto), e recusa com "mudou" (o programa lê e manda de novo). Sem
+ * conseguir, recusa com "mexeram", e diz quais linhas conferir.
+ */
+function desfazerSeMexeram_(p, celulas, conferir, novas) {
+  const linhas = celulas.map((c) => c.linha).concat(novas);
+  const naoDeu = (motivo) => recusa_('mexeram', 'alguém ' + motivo + ' da aba "' + p.aba.getName() + '" enquanto o programa '
+    + 'gravava, e não consegui desfazer: confira as linhas ' + Math.min(...linhas) + ' a ' + (Math.max(...linhas)
+    + Math.abs(p.aba.getMaxRows() - p.havia)) + ', que podem ter ficado com valores de outra');
+  let mexeram = false;
+  for (let vez = 0; vez < 4; vez++) {
+    SpreadsheetApp.flush();
+    const andaram = p.aba.getMaxRows() - p.havia;
+    if (!andaram) {
+      if (mexeram) break;                   // (a linha entrou e saiu: o que está gravado é visto logo abaixo)
+      const comAlgo = conferir.filter((c) => c.antes !== '');
+      const fora = comAlgo.length ? diferentes_(p, comAlgo, 'antes') : [];
+      // (uma célula só é ele escrevendo nela; mais de uma é a aba ordenada, ou uma linha arrastada)
+      if (fora.length < 2) return;
+      throw naoDeu('mudou de lugar linhas');
+    }
+    const agora = fotoAgora_(p, andaram);
+    if (!agora) continue;
+    const certas = porCimaDeQuem_(p, celulas, novas, agora, andaram);
+    if (!certas) throw naoDeu('pôs ou tirou linhas');
+    if (!certas.andou) {
+      if (!mexeram) return;                 // (foi embaixo de tudo: não atrapalhou)
+      break;
+    }
+    mexeram = true;
+    if (!certas.voltar.length) break;
+    tentar_(() => voltarCelulas_(p, certas.voltar));
+    tentar_(() => voltarRegras_(p, novas, certas));
+  }
+  if (!mexeram) throw naoDeu('pôs ou tirou linhas');            // (não param de mexer)
+  SpreadsheetApp.flush();
+  const andaram = p.aba.getMaxRows() - p.havia;
+  const agora = fotoAgora_(p, andaram);
+  const certas = agora && porCimaDeQuem_(p, celulas, novas, agora, andaram);
+  if (!certas || certas.voltar.length) throw naoDeu('pôs ou tirou linhas');
+  throw recusa_('mudou', 'alguém pôs ou tirou linhas da planilha enquanto o programa gravava, e nada ficou gravado');
+}
+
+/** As linhas da foto (e as que entraram) como estão agora; null se mudaram durante a leitura. */
+function fotoAgora_(p, andaram) {
+  const quantas = Math.min(p.foto.valores.length + Math.max(andaram, 0), p.aba.getMaxRows() - p.foto.linha + 1);
+  const foto = fotoDasLinhas_(p, p.foto.linha, quantas);
+  return p.aba.getMaxRows() - p.havia === andaram ? foto : null;
+}
+
+/** Os valores, as fórmulas e os links de linhas inteiras (só as colunas da tabela). Os valores são os últimos a ser lidos. */
+function fotoDasLinhas_(p, linha, quantas) {
+  const coluna = p.primeiraColuna || 1;
+  const area = p.aba.getRange(linha, coluna, quantas, (p.colunas || p.titulos.length) - coluna + 1);
+  const formulas = area.getFormulas();
+  const links = p.link ? p.aba.getRange(linha, p.link, quantas, 1).getRichTextValues().map((l) => l[0]) : [];
+  SpreadsheetApp.flush();
+  return { linha: linha, coluna: coluna, formulas: formulas, links: links, valores: area.getValues() };
+}
+
+/** O que há na célula "i" (linha, a partir de 0) e "j" (coluna) da foto, para comparar: a fórmula, o endereço do link ou o valor. */
+function naFoto_(p, foto, i, j) {
+  const f = foto.formulas[i][j];
+  if (f) return semAPropria_(f, foto.linha + i);
+  const v = lido_(p, foto.valores[i][j]);
+  return foto.coluna + j === p.link ? enderecoDoLink_(foto.links[i], v) : v;
+}
+
+/**
+ * Acha em que lugar as linhas entraram (ou saíram), comparando a foto de antes com a de agora: a que explica melhor o que há em
+ * cada linha, contando que o que o script gravou pode estar nela. Devolve {andou, voltar: [{linha, coluna, i, j}]}, com as
+ * células que ficaram com um valor do script e a célula da foto que volta para cada uma (i: -1, em branco); null se não dá para
+ * saber.
+ */
+function porCimaDeQuem_(p, celulas, novas, agora, andaram) {
+  const antes = p.foto;
+  const [n, largura] = [antes.valores.length, antes.valores[0].length];
+  const nossas = new Map();
+  for (const c of celulas) nossas.set(c.linha + ':' + c.coluna, c);
+  const poeIcone = new Set((p.semIcone || []).map((c) => c.linha + ':' + c.coluna));
+  const nova = new Set(novas);
+  // (o que o script pode ter posto na célula: o valor do pedido, o ícone ou a caixinha da linha nova)
+  const eDoScript = (linha, j, valor, formula) => {
+    const coluna = antes.coluna + j;
+    const c = nossas.get(linha + ':' + coluna);
+    if (c && (valor === c.depois || valor === c.gravar)) return true;
+    if (p.homepage && formula && p.icones.includes(coluna)) return nova.has(linha) || poeIcone.has(linha + ':' + coluna);
+    return nova.has(linha) && valor === false && (p.caixinhas || []).includes(coluna);
+  };
+  // (quanto a linha i de antes, estando na i + d de agora, tem de coisa que ninguém explica; e o que devia ter e não tem)
+  const custo = (i, d) => {
+    if (i + d < 0 || i + d >= agora.valores.length) return 0;
+    let [estranhas, faltam] = [0, 0];
+    for (let j = 0; j < largura; j++) {
+      const [era, e] = [naFoto_(p, antes, i, j), naFoto_(p, agora, i + d, j)];
+      const lugares = [antes.linha + i, antes.linha + i + d];
+      if (e === era) {
+        const coluna = antes.coluna + j;
+        const c = nossas.get(lugares[0] + ':' + coluna) || nossas.get(lugares[1] + ':' + coluna);
+        if (c && c.depois !== e) faltam++;
+      } else if (!lugares.some((l) => eDoScript(l, j, e, agora.formulas[i + d][j]))) {
+        estranhas++;
+      }
+    }
+    return estranhas + faltam / 1000;
+  };
+  const saem = Math.max(0, -andaram);
+  const parada = antes.valores.map((_, i) => custo(i, 0));
+  const andou = antes.valores.map((_, i) => custo(i, andaram));
+  // corte k: as linhas de antes de k ficaram; as de k em diante (menos as que saíram) andaram
+  let total = andou.slice(saem).reduce((a, b) => a + b, 0);
+  let [melhor, corte] = [total, 0];
+  for (let k = 1; k <= n; k++) {
+    total += parada[k - 1] - (k - 1 + saem < n ? andou[k - 1 + saem] : 0);
+    if (total <= melhor + 1e-9) [melhor, corte] = [total, k];
+  }
+  if (melhor >= 4) return null;
+  const deQuem = (l) => {                    // o índice, na foto de antes, da linha l de agora (-1: é uma que entrou)
+    const i = l - antes.linha;
+    if (i < corte) return i;
+    return andaram > 0 && i < corte + andaram ? -1 : i - andaram;
+  };
+  const paraOnde = (l) => (l - antes.linha < corte ? l : l + andaram);
+  const linhas = [...new Set(celulas.map((c) => c.linha).concat(novas, (p.semIcone || []).map((c) => c.linha)))];
+  const voltar = [];
+  for (const l of new Set(linhas.concat(linhas.map(paraOnde)))) {
+    const [a, i] = [l - antes.linha, deQuem(l)];
+    if (a < 0 || a >= agora.valores.length || i >= n) continue;
+    for (let j = 0; j < largura; j++) {
+      const e = naFoto_(p, agora, a, j);
+      const era = i < 0 ? '' : naFoto_(p, antes, i, j);
+      if (e === era || i < 0 && e === false) continue;
+      const donas = i < 0 ? [l] : [l, antes.linha + i];
+      if (donas.some((d) => eDoScript(d, j, e, agora.formulas[a][j]))) voltar.push({ linha: l, coluna: antes.coluna + j, i: i, j: j });
+    }
+  }
+  return { andou: linhas.some((l) => paraOnde(l) !== l || deQuem(l) !== l - antes.linha), voltar: voltar, deQuem: deQuem,
+    linhas: linhas.concat(linhas.map(paraOnde)) };
+}
+
+/** Cada célula volta ao que a foto de antes tem, com o mesmo tipo (na fórmula, o número das linhas que andaram acompanha). */
+function voltarCelulas_(p, voltar) {
+  for (const { linha, coluna, i, j } of voltar) {
+    const celula = p.aba.getRange(linha, coluna);
+    if (i < 0) {
+      celula.clearContent();
+    } else if (p.foto.formulas[i][j]) {
+      const anda = linha - (p.foto.linha + i);
+      celula.setFormula(p.foto.formulas[i][j].replace(/("[^"]*")|(![$A-Z0-9:]+)|(\$?\b[A-Z]{1,3}\$?)(\d+)\b/g,
+        (tudo, texto, fora, c, n) => (texto || fora || Number(n) !== p.foto.linha + i ? tudo : c + (Number(n) + anda))));
+    } else if (coluna === p.link && p.foto.links[i] && p.foto.links[i].getText()) {
+      celula.setRichTextValue(p.foto.links[i]);
+    } else {
+      const cru = p.foto.valores[i][j];
+      celula.setValues([[typeof cru === 'string' ? comoEra_(p, { linha: linha, coluna: coluna, depois: cru }) : deVolta_(p, cru)]]);
+    }
+  }
+  SpreadsheetApp.flush();
+}
+
+/** As caixinhas e as listas das linhas em que o script preparou uma linha nova voltam a ser as de cada linha. */
+function voltarRegras_(p, novas, certas) {
+  if (!novas.length || !p.foto.regras) return;
+  for (const l of new Set(certas.linhas)) {
+    const i = certas.deQuem(l);
+    if (i < 0 || i >= p.foto.regras.length) continue;
+    p.aba.getRange(l, p.foto.coluna, 1, p.foto.regras[i].length).setDataValidations([p.foto.regras[i]]);
+  }
+  SpreadsheetApp.flush();
+}
+
+/**
+ * Tira as fórmulas de ícone que o envio pôs. Só sai a que é igual às das outras linhas da coluna, ao lado de um ban em branco: a
+ * que ele escreveu do jeito dele fica. Devolve o que dizer das que não saíram.
+ */
+function tirarIcones_(p, icones) {
+  if (!Array.isArray(icones) || !icones.length) return '';
+  const topo = p.linhaDosTitulos + 1;
+  const area = p.aba.getRange(topo, 1, p.aba.getMaxRows() - topo + 1, p.colunas);
+  const [formulas, valores] = [area.getFormulas(), area.getValues()];
+  const daLinha = (linha, c) => semAPropria_(formulas[linha - topo][c - 1], linha);
+  const saem = icones.filter(([linha, c]) => p.icones.includes(c) && formulas[linha - topo] && formulas[linha - topo][c - 1]
+    && valores[linha - topo][c - 2] === ''
+    && formulas.some((_, i) => i + topo !== linha && daLinha(i + topo, c) === daLinha(linha, c)));
+  const ficaram = saem.filter(([linha, c]) => ![0, 1].some(() => tentar_(() => {
+    p.aba.getRange(linha, c).clearContent();
+    SpreadsheetApp.flush();
+  })));
+  return ficaram.length ? 'não consegui tirar a fórmula do ícone de ' + ficaram.map(
+    ([linha, c]) => endereco_({ linha: linha, coluna: c })).join(', ') : '';
 }
 
 function lista_(valor, tamanho) {
@@ -1506,7 +2482,7 @@ function conferirLugares_(p, titulos, celulas, conferir, novas) {
 /**
  * Só texto curto que não vira fórmula, número, true/false ou ""; data só na coluna da data (e vira número). Na
  * Homepage, o "-" sozinho é o ban que não houve, o placar "3x3" e os bans vão como texto, e na coluna do link só entra
- * um endereço do YouTube.
+ * um endereço do YouTube. O Tier dela é o número 1, 2 ou 3.
  */
 function conferirValores_(p, titulos, celulas) {
   const ruins = [];
@@ -1515,6 +2491,15 @@ function conferirValores_(p, titulos, celulas) {
     c.ehData = titulo_(titulos[c.coluna]) === p.colunaDeData && c.depois !== '';
     c.ehLink = c.coluna === p.link;
     const texto = typeof c.depois === 'string';
+    if (p.desfazer) {
+      if (!texto && typeof c.depois !== 'boolean' && !Number.isFinite(c.depois)) ruins.push(c);
+      else c.gravar = comoEra_(p, c);
+      continue;
+    }
+    if (p.homepage && titulo_(titulos[c.coluna]) === 'tier') {
+      if (!TIERS.includes(c.depois)) ruins.push(c);
+      continue;
+    }
     if (p.homepage && !c.ehData) {
       if (c.ehLink ? !/^https:\/\/(www\.)?youtube\.com\/[^\s"<>]{1,200}$/.test(c.depois)
         : c.depois !== '-' && (!texto || !/^[^\s=+\-@'][^\n]{0,59}$/.test(c.depois) || serial_(c.depois) !== null)) ruins.push(c);
@@ -1534,6 +2519,16 @@ function conferirValores_(p, titulos, celulas) {
   }
 }
 
+/** O valor de antes do envio, pronto para voltar com o mesmo tipo: o texto que o Google entenderia como outra coisa leva a aspa. */
+function comoEra_(p, c) {
+  if (typeof c.depois !== 'string' || c.depois === '') return c.depois;
+  if (c.ehData && serial_(c.depois, true) !== null) return serial_(c.depois, true);
+  if (ehEndereco_(c.depois) || /^\d{1,2}x\d{1,2}$/i.test(c.depois) || !/^[=+\-@']|\d|^(true|false|verdadeiro|falso)$/i.test(c.depois)) {
+    return c.depois;
+  }
+  return p.aba.getRange(c.linha, c.coluna).getNumberFormat() === '@' ? c.depois : "'" + c.depois;
+}
+
 /**
  * Célula sem fórmula, com o valor que o programa viu e, se ela tem uma lista fechada, com valor da lista.
  * Os valores são lidos por último: quem estiver digitando na planilha só passa despercebido no instante entre
@@ -1543,19 +2538,22 @@ function conferirPlanilha_(p, celulas, conferir, novas) {
   const doTopo = p.aba.getRange(p.linhaDosTitulos, 1, 2, p.colunas || p.titulos.length).getFormulas();
   p.comFormulaNoTitulo = new Set(doTopo[0].map((f, j) => (f ? j + 1 : 0)).filter((c) => c));
   if (p.homepage) doTopo[1] = doTopo[1].map((f) => (ENCHE_A_COLUNA.test(f) ? f : ''));       // (as outras são só da célula)
-  // (uma área só, com as linhas novas inteiras: o que alguém digitar é visto na mesma leitura)
-  const pontas = novas.length ? [{ linha: novas[0], coluna: p.primeiraColuna },
-    { linha: novas[novas.length - 1], coluna: p.colunas }] : [];
-  const area = area_(p, celulas.concat(conferir, pontas, p.semIcone || []));
-  const formulas = area.intervalo.getFormulas();
+  // (uma área só, com as linhas inteiras e umas em volta: o que alguém digitar é visto na mesma leitura, e ela é a foto que
+  // desfaz tudo se alguém puser uma linha no meio da gravação)
+  const todas = celulas.concat(conferir, p.semIcone || []).map((c) => c.linha).concat(novas);
+  const topo = Math.max(p.linhaDosTitulos + 1, Math.min(...todas) - FOLGA);
+  const quantas = Math.min(p.aba.getMaxRows(), Math.max(...todas) + FOLGA) - topo + 1;
+  const regras = novas.length ? p.aba.getRange(topo, p.primeiraColuna, quantas, p.colunas - p.primeiraColuna + 1).getDataValidations() : null;
   let foraDaLista = [];                // (lista que não dá para ler, ex.: aba apagada: a planilha é que decide)
   tentar_(() => {
     foraDaLista = foraDaLista_(p, celulas.filter((c) => typeof c.depois === 'string' && c.depois !== '' && !c.ehData
       && !c.ehLink));
   });
-  const ricos = links_(p, celulas);
-  SpreadsheetApp.flush();              // (a leitura de baixo não pode vir da memória do script)
-  const valores = area.intervalo.getValues();
+  p.foto = Object.assign(fotoDasLinhas_(p, topo, quantas), { regras: regras });      // (a última leitura)
+  if (p.aba.getMaxRows() !== p.havia) throw recusa_('mudou', 'alguém pôs ou tirou linhas da planilha depois da leitura');
+  const area = p.foto;
+  const { formulas, valores } = area;
+  const ricos = new Map(area.links.map((rico, i) => [topo + i, rico]));
   p.valores = novas.map((n) => valores[n - area.linha].slice(p.primeiraColuna - area.coluna));
   novasVazias_(p, novas);
   const agora = (c) => valores[c.linha - area.linha][c.coluna - area.coluna];
@@ -1593,12 +2591,13 @@ function conferirPlanilha_(p, celulas, conferir, novas) {
  * já estava lá (a de cima entra no lugar), a coluna que vem de uma fórmula do título e a caixinha desmarcada.
  */
 function novasVazias_(p, novas) {
+  const usadas = colunasUsadas_(p);
   novas.forEach((linha, i) => p.valores[i].forEach((v, j) => {
     const coluna = p.primeiraColuna + j;
     if (v === '' || v === false || p.comFormulaNoTitulo.has(coluna)
         || (p.icones.includes(coluna) && p.formulas[i][coluna - 1])) return;
     const onde = endereco_({ linha: linha, coluna: coluna });
-    if (p.permitidas.has(titulo_(p.titulos[coluna - 1])) && String(v).trim() !== '') {
+    if (usadas[coluna - 1] && String(v).trim() !== '') {
       throw recusa_('mudou', 'alguém escreveu na célula ' + onde + ' da Homepage depois da leitura', [[linha, coluna, '']]);
     }
     throw recusa_('valor', 'a linha ' + linha + ' da Homepage, a primeira livre, tem alguma coisa na célula ' + onde + ': '
@@ -1677,8 +2676,12 @@ function escreverLink_(p, c, url) {
     else celula.setValues([[deVolta_(p, c.cru)]]);
     return;
   }
+  if (p.desfazer && !/^https?:\/\/\S+$/.test(url)) {         // (não era um link: volta o texto, ou nada)
+    celula.setValues([[url]]);
+    return;
+  }
   const modelo = p.modelo ? p.linkModelo : c.rico;
-  const novo = SpreadsheetApp.newRichTextValue().setText('Link').setLinkUrl(url);
+  const novo = SpreadsheetApp.newRichTextValue().setText(String(p.textos[c.linha] || 'Link')).setLinkUrl(url);
   if (modelo && modelo.getText()) novo.setTextStyle(modelo.getTextStyle());
   celula.setRichTextValue(novo.build());
 }

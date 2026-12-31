@@ -16,6 +16,9 @@ Para cada round, na ordem:
 5. Sem ela também: o fim do round menos o que um round dura no máximo, nunca antes do fim do mapa
    anterior nem do lobby do jogo novo.
 
+O começo que cai antes de a grade aparecer no vídeo pela primeira vez vai para lá (``_first_grid``, 0.17.67): o que a gravação mostra
+antes dela é a área de trabalho de quem grava.
+
 A partida que foi abandonada e refeita não conta: do que veio antes do último lobby, ou da ação que começou e não chegou ao
 banner (o relógio do round, desde a 0.17.53: ``_abandoned``), nada vale: nem a tela "ROUND N", nem os bans, nem o começo do vídeo.
 
@@ -83,12 +86,22 @@ BAN_CLOCK_S = 26.0
 
 
 def set_seen(maps, data: dict) -> None:
-    """Põe em cada mapa o que só o link usa das leituras (``readings``): os trechos do relógio do round e quando cada tela
-    mostrou o lobby com os dois times."""
+    """Põe em cada mapa o que só o link usa das leituras (``readings``): os trechos do relógio do round, quando cada tela
+    mostrou o lobby com os dois times e quando a grade apareceu no vídeo."""
     rooms = (data.get("lobby_nomes") or {}).get("mapas") or []
     seen = sorted({(s["t"], s["tela"]) for room in rooms for s in room.get("telas") or []})
+    kills = data.get("kills") or {}
+    grid = _grid_from(kills.get("presenca"))
     for match in maps:
-        match.clocks, match.rooms = (data.get("kills") or {}).get("relogio") or [], seen
+        match.clocks, match.rooms = kills.get("relogio") or [], seen
+        match.grid_from = grid
+
+
+def _grid_from(presence) -> float | None:
+    """A primeira vez que duas telas foram lidas ao mesmo tempo: a grade entrou no vídeo. ``presence``: [tela, de quando, até quando]
+    de cada trecho em que ela foi lida (``kills["presenca"]``). None na live de uma tela só, e na leitura sem isso."""
+    spans = [(t0, t1, tile) for tile, t0, t1 in presence or ()]
+    return min((t for t, _, tile in spans if any(a <= t <= b and other != tile for a, b, other in spans)), default=None)
 
 
 def _real(rounds) -> list:
@@ -193,6 +206,23 @@ def _abandoned(match, lo: float, hi: float) -> float | None:
     return over
 
 
+def _last_play(match, n: int, lo: float, hi: float) -> float | None:
+    """O último lance (kill, morte nossa, plant ou desativação) do round ``n`` entre ``lo`` e ``hi``; None sem os kills lidos."""
+    kills = getattr(match.rounds[n - 1], "kills", None) if n else None
+    return max((m.t for m in getattr(kills, "moments", None) or () if m.t is not None and lo < m.t < hi), default=None)
+
+
+def _first_grid(match, start: float, hi: float | None) -> float:
+    """``start``, ou a hora em que a grade entrou no vídeo, se ele cai antes dela: até ali a gravação mostrava a área de trabalho (os
+    links dos rounds 1 das 4 lives de treino abriam nela, de 20 a 55 s antes do jogo). Só se nada do jogo foi lido antes da grade
+    (uma tela aberta grande, com o jogo nela, já é o round), e ela entrou antes do banner (``hi``)."""
+    grid = match.grid_from
+    if grid is None or not start < grid or hi is not None and grid >= hi:
+        return start
+    seen = [*(s[T0] for s in match.clocks), *(o.t for o in match.scores), *(r.t for r in match.reveals), *(t for t, _ in match.rooms)]
+    return start if any(t < grid for t in seen) else grid
+
+
 def _last_lobby(match, lo: float, hi: float) -> list[float]:
     """[a última vez que o lobby com os dois times foi visto entre ``lo`` e ``hi``, com a folga], ou []. Na grade, em duas telas
     pelo menos: numa só pode ser alguém que ficou nele, ou que caiu e voltou, com o round andando nas outras."""
@@ -244,7 +274,8 @@ def round_starts(match, prev_end: float) -> dict[int, float]:
             previous = "antes da gravação"
             continue
         # (nunca antes do round de antes, quando o começo dele também foi estimado)
-        starts[n] = max(0.0, _start(match, n, ev, end, previous), starts.get(n - 1, 0.0))
+        start = max(0.0, _start(match, n, ev, end, previous), starts.get(n - 1, 0.0))
+        starts[n] = _first_grid(match, start, None if ev.placeholder else ev.t_start)
         if ev.placeholder:
             previous = "sem banner"
         else:
@@ -283,6 +314,10 @@ def _start(match, n: int, ev, end: float, previous: str | None) -> float:
     zeros = [o.t for o in match.scores if first and n == 1 and o.us + o.them == 0 and lo < o.t < hi]
     if zeros:
         guess = min(guess, min(zeros) - REVEAL_NEW_GAME_S)
+    if over is not None and previous == "sem banner":
+        # (o relógio do round anterior parou no plant dele, e as últimas kills vieram depois: Cyclops 4/11 Bank round 8)
+        play = _last_play(match, n - 1, over, hi)
+        lo = lo if play is None else max(lo, min(play + AFTER_BANNER_S, hi))
     return max(guess, lo)
 
 

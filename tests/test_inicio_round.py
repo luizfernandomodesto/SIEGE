@@ -600,3 +600,45 @@ def test_the_csv_of_the_folder_has_the_columns_used_here(tmp_path):
     with open(folder / "rounds.csv", newline="", encoding="utf-8-sig") as fh:
         row = next(csv.DictReader(fh, delimiter=";"))
     assert {"mapa", "nome_mapa", "round", "segundos", "link", "observacoes"} <= set(row)
+
+
+# --------------------------------------------------------------------------
+# 0.17.67: a grade que ainda não estava no vídeo, e o round depois de um sem banner
+# --------------------------------------------------------------------------
+
+def _seen(maps, presence, clocks=()):
+    inicio_round.set_seen(maps, {"kills": {"presenca": presence, "relogio": list(clocks)}})
+    return maps[0]
+
+
+def test_the_link_of_round_1_waits_for_the_grid():
+    """4 lives de treino: a gravação começa na área de trabalho, e as telas dos jogadores só entram segundos depois."""
+    grid = [[0, 0.0, 28.0], *([tile, 29.5, 900.0] for tile in range(1, 6))]
+    assert round_starts(_seen([_match([230.0, 480.0])], grid), 0.0)[1] == 29.5
+    # a tela aberta grande, com o jogo nela (o relógio ou o placar lidos): o link é o do começo do vídeo
+    clock = [[0, 5.0, 20.0, 5, 30.0, 25.0]]
+    assert round_starts(_seen([_match([230.0, 480.0])], grid, clock), 0.0)[1] == 0.0
+    assert round_starts(_seen([_match([230.0, 480.0], zeros=[12.0])], grid), 0.0)[1] == 0.0
+    # sem saber quando cada tela foi lida, na live de uma tela só, ou com a grade só depois do banner: nada muda
+    for presence in (None, [], [[0, 3.0, 900.0]], [[0, 0.0, 240.0], [1, 240.5, 900.0], [2, 240.5, 900.0]]):
+        assert round_starts(_seen([_match([230.0, 480.0])], presence), 0.0)[1] == 0.0
+    # a tela que trocou de número não é outra tela, e o começo achado depois da grade não muda
+    assert _seen([_match([230.0])], [[0, 0.0, 9.0], [1, 9.5, 40.0], [2, 40.5, 90.0], [3, 60.0, 90.0]]).grid_from == 60.0
+    late = _seen([_match([500.0], reveals=[(200.0, "MIR", "ACE"), (222.0, "KAI", "THE")])], grid)
+    assert round_starts(late, 0.0)[1] == 200.0 - REVEAL_NEW_GAME_S
+
+
+def test_the_round_after_one_without_banner_starts_after_its_last_play():
+    """O banner do round 2 não foi visto (quem gravava abriu outra janela). O relógio dele parou no plant, e as últimas kills vieram
+    depois: o link do round 3 abria antes delas, no round errado."""
+    from types import SimpleNamespace
+
+    def starts(*plays):
+        match = _match([300.0, None, 866.0], screens=[(2, 311.0)])
+        match.rounds[1].kills = SimpleNamespace(moments=[SimpleNamespace(t=t) for t in plays])
+        clocks = [[tile, 410.0, 588.0, 40, 590.0, 179.0] for tile in (1, 2)]
+        clocks += [[tile, 735.0, 864.0, 40, 914.0, 179.0] for tile in (1, 2)]
+        return round_starts(_seen([match], [[1, 0.0, 900.0], [2, 0.0, 900.0]], clocks), 0.0)
+
+    assert starts()[3] == 588.0 and starts(500.0, 586.0, None)[3] == 588.0
+    assert starts(586.0, 595.0, 598.5)[3] == 598.5 + AFTER_BANNER_S

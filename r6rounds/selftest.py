@@ -83,9 +83,10 @@ def window() -> str:
 
 
 def _tabs(app, root, when: str) -> None:
-    """As duas abas (0.17.62): a dos alertas abre inteira dentro da janela, e a da fila volta como estava."""
+    """As três abas: a dos alertas (0.17.62) e a "Regiões e Tiers" (0.17.67) abrem inteiras dentro da janela, e a da fila volta
+    como estava."""
     tabs, panel = app.tabs, app.alerts
-    assert tabs.index("end") == 2, f"a janela tem {tabs.index('end')} aba(s), não 2"
+    assert tabs.index("end") == 3, f"a janela tem {tabs.index('end')} aba(s), não 3"
     height = root.winfo_height()
     tabs.select(panel.page)
     root.update()
@@ -93,6 +94,13 @@ def _tabs(app, root, when: str) -> None:
     bottom = last.winfo_rooty() + last.winfo_height()
     assert panel.tree.winfo_ismapped() and last.winfo_ismapped() and bottom <= root.winfo_rooty() + root.winfo_height(), \
         f"a aba Alertas não coube na janela {when}"
+    app.regions.looked = True                    # (no autoteste ela não lê a planilha)
+    tabs.select(app.regions.page)
+    root.update()
+    last = app.regions.new_button
+    bottom = last.winfo_rooty() + last.winfo_height()
+    assert app.regions.canvas.winfo_ismapped() and last.winfo_ismapped() and bottom <= root.winfo_rooty() + root.winfo_height(), \
+        f"a aba Regiões e Tiers não coube na janela {when}"
     tabs.select(app.main)
     root.update()
     assert app.run_button.winfo_ismapped() and root.winfo_height() == height, \

@@ -16,6 +16,8 @@ Taticas" já lida (``oficial.Sheet``), os mapas do programa com a hora de cada k
 - Quem plantou é o do Objetivo de lá: sem ninguém marcado, o plant sai com "?" no jogador, e ganha o nome no envio de depois.
 - Entra sem perguntar: a hora na linha reservada ou com "?", a linha que falta (o plant deles), a ordem do relógio dentro do
   round, e o Side, o W/L, a Bomb e o Link, que são cópia da "Dados das Taticas" e do vídeo.
+- A Bomb que ele escreveu aqui não é trocada sem pergunta (0.17.67): se ela não é a da "Dados das Taticas" nem uma que o programa
+  pôs (``sent``, do diário do envio), vira a pergunta do round.
 - A Bomb com "?" (0.17.58): o código do Google põe nela uma fórmula que mostra a do mesmo round na "Dados das Taticas". Ele preenche
   lá, e a daqui aparece sozinha; o programa a lê pelo valor, como as outras. O código de antes (``LINK_SCRIPT``) a manda como texto
   e não escreve na linha dela: esse round só é mexido depois que ele trocar o código (``Plan.held``). O "?" que ficou como texto
@@ -289,6 +291,13 @@ def _people(sheet: Sheet, line: int) -> tuple[dict[str, int], list[str]] | None:
     return (kills, died) if filled else None
 
 
+def _kills_open(sheet: Sheet, line: int, kills: dict[str, int], r: RoundOut) -> bool:
+    """A planilha está em branco para alguém que o programa viu matar, e o round não está completo? A pergunta das kills ainda
+    espera a resposta dele, e a aba não ganha um "não matou" que ele não disse."""
+    return (sum(kills.values()) < O.TEAM_KILLS and O._kills_read(r)
+            and any(r.kills.get(who, 0) > 0 and not O._has(sheet.get(line, f"kills:{who}")) for who in PLAYERS))
+
+
 def _planter(sheet: Sheet, line: int) -> str:
     """Quem plantou, pela planilha: eles na defesa e, no ataque, o do Objetivo ("?" = ninguém marcado, ou dois: a aba não dá um
     nome que a planilha não dá). Sem o lado, ""."""
@@ -309,6 +318,8 @@ def _want(sheet: Sheet, m: MapIn, r: RoundOut) -> Want | str:
     if people is None:
         return ASKED
     kills, died = people
+    if _kills_open(sheet, line, kills, r):
+        return ASKED
     planter = _planter(sheet, line)
     moments = [k._replace(who=planter) if planter and k.kind == PLANT else k for k in r.moments]
     if planter in PLAYERS and not any(k.kind == PLANT for k in moments):
@@ -673,16 +684,29 @@ def _timed(out: MapOut) -> bool:
     return any(k.clock != DOUBT for r in out.rounds for k in r.moments)
 
 
-def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, follow=()) -> Plan:
+def _his_bombs(now: list[Row], bomb: str, known) -> list[str]:
+    """As Bombs das linhas da aba que não são a da "Dados das Taticas" (``bomb``) nem uma que o programa pôs (``known``)."""
+    ok = {_plain(x) for x in (bomb, *known)}
+    # (a linha só reservada, sem hora, não é ele que escreve; a fórmula de outra pessoa é o script que recusa, e diz)
+    return [] if _unknown(bomb) else list(dict.fromkeys(
+        r.bomb for r in now if (r.clock or r.after) and not _unknown(r.bomb) and r.bomb[0] != "=" and _plain(r.bomb) not in ok))
+
+
+def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, follow=(), sent: dict | None = None) -> Plan:
     """O que falta na aba. ``mine``: as linhas que este envio já viu certas em cada (mapa, round): o que ele apagou depois não
     volta. ``follow``: onde ele acabou de mandar trocar algo na "Dados das Taticas" (primeira linha do bloco, round): se as linhas
-    da aba ainda são as de ``mine``, elas vão atrás sem outra pergunta."""
+    da aba ainda são as de ``mine``, elas vão atrás sem outra pergunta. ``sent``: as Bombs que o programa já pôs em cada (mapa,
+    round), neste envio ou nos de antes."""
     out, mine = wanted(sheet, maps), mine or {}
     blocks = _Blocks(sheet, maps)
     taken: set[int] = set()
     new: list[Want] = []
     found, matches, others = [], {}, {}
+    once: set[tuple[int, int]] = set()
     for want in (w for w in out.wants if w.rows):
+        if (match := (blocks.one(want.start), want.round)) in once:
+            continue                                           # (o bloco repetido na planilha: a partida entra uma vez só)
+        once.add(match)
         lines, doubtful = _lines_of(tab, want, blocks)
         lines = [n for n in lines if n not in taken]
         taken.update(lines)
@@ -707,6 +731,9 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
             continue
         level, rows, theirs, ours = compare(there, want.rows, want.starts)
         level = FILL if level == SAME and there != now else level
+        his = _his_bombs(now, want.rows[0].bomb, (*(sent or {}).get(want.key, ()), *(r.bomb for r in mine.get(want.key, ()))))
+        if his:
+            level, theirs, ours = ASK, [f"Bomb {' e '.join(his)}", *theirs], [f"Bomb {want.rows[0].bomb}", *ours]
         if doubtful and level != SAME:
             _note(out, want, "{} já está na aba, e não sei de qual das duas partidas do dia: não mexi")
             continue
@@ -725,7 +752,7 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
             if loose:
                 out.swaps.append(Swap(want, before, now, names=True, link=True))
         else:
-            follows = (want.start, want.round) in follow and _no_bomb(mine.get(want.key, ())) == _no_bomb(now)
+            follows = not his and (want.start, want.round) in follow and _no_bomb(mine.get(want.key, ())) == _no_bomb(now)
             if level == FILL or follows:
                 out.swaps.append(Swap(want, before, rows, follows))
             else:
@@ -743,7 +770,8 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
                     out.swaps.append(Swap(want, before, now, names=True, link=True))
     for start, first in {start: next(w for w in out.wants if w.start == start and w.rows) for start in others}.items():
         twins = blocks.of(*first.rows[0][:3])
-        for whose in (start, *(b for b in twins if b not in others)):      # (e a outra partida igual do dia, fora deste envio)
+        apart = [b for b in blocks.matches(*first.rows[0][:3]) if b not in {blocks.one(s) for s in others}]
+        for whose in (start, *apart):                          # (e a outra partida igual do dia, fora deste envio)
             if whose not in others:
                 others[whose] = _others(tab, first.rows[0], whose, (), blocks, taken)
             for no, lines in others[whose].items():
@@ -773,7 +801,7 @@ def plan(sheet: Sheet, maps: list[MapIn], tab: Tab, mine: dict | None = None, fo
 def _others(tab: Tab, row: Row, start: int, here, blocks: _Blocks, taken: set[int]) -> dict[int, list[int]]:
     """{round: as linhas da aba} dos rounds da partida ``start`` que não estão neste envio (de outro vídeo dela, ou que esperam; os
     que estão: ``here``): neles só entram o nome do adversário e a Bomb que falta. ``row``: uma linha com a data, o time e o mapa."""
-    out, twins = {}, blocks.of(*row[:3])
+    out, twins, start = {}, blocks.matches(*row[:3]), blocks.one(start)
     for no in range(1, O.BLOCK + 1):
         lines = [n for n in tab.of(row._replace(round=no)) if n not in taken] if no not in here else []
         whose = {n: blocks.owner(tab.rows[n].link, no, twins) if len(twins) > 1 else start for n in lines}
@@ -801,12 +829,13 @@ class _Blocks:
 
     def __init__(self, sheet: Sheet, maps: list[MapIn]):
         self.sheet = sheet
-        self._days = {b.start: b.date.isoformat() for b in sheet.blocks if b.date}
+        self._block = {b.start: b for b in sheet.blocks if b.date}
         self._at: dict[tuple[str, str], list] = {}
         for b in sheet.blocks:
             if b.date:
                 self._at.setdefault((b.date.isoformat(), b.key), []).append(b)
         self._known: dict[tuple[str, str, str], list[int]] = {}
+        self._copy: dict[int, int] = {}
         # onde começa cada round (vídeo, segundo), pelos links do programa: (primeira linha do bloco, round) -> os links
         self._starts: dict[tuple[int, int], set] = {}
         for m in maps:
@@ -820,12 +849,31 @@ class _Blocks:
             self._known[key] = [b.start for b in self._at.get((day, key[2]), ()) if O._same(b.team, team)]
         return self._known[key]
 
+    def matches(self, day: str, team: str, name: str) -> list[int]:
+        """As partidas desta data, time e mapa: como ``of``, com o bloco repetido (a mesma partida duas vezes na planilha) uma vez
+        só, na primeira cópia."""
+        return list(dict.fromkeys(self.one(b) for b in self.of(day, team, name)))
+
+    def one(self, start: int) -> int:
+        """A primeira cópia do bloco na planilha; ele mesmo, se não está repetido."""
+        if start not in self._copy:
+            mine = self._block.get(start)
+            twins = [b.start for b in self._at.get((mine.date.isoformat(), mine.key), ()) if O._same(b.team, mine.team)] if mine else []
+            self._copy[start] = next((b for b in twins if b < start and self._repeats(b, start)), start)
+        return self._copy[start]
+
+    def _repeats(self, a: int, b: int) -> bool:
+        """Os dois blocos são da mesma partida? Todo round com link nos dois começa no mesmo ponto do mesmo vídeo."""
+        both = [(x, y) for n in range(1, O.BLOCK + 1) if (x := self._began(a, n)) and (y := self._began(b, n))]
+        return bool(both) and all(any(p[0] == q[0] and abs(p[1] - q[1]) <= O.URL_SLACK_S for p in x for q in y) for x, y in both)
+
     def owner(self, link: str, no: int, twins: list[int]) -> int | None:
         """De qual dos blocos é a linha com este link: o do último round que começou antes dele, no mesmo vídeo; None = não se
-        sabe."""
+        sabe (nenhum, ou dois ao mesmo tempo)."""
         at = O._link(link)
         found = [(s[1], b) for b in twins for s in self._began(b, no) if at and s[0] == at[0] and s[1] - O.URL_SLACK_S <= at[1]]
-        return max(found)[1] if found else None
+        last = {b for at_s, b in found if at_s == max(found)[0]}
+        return last.pop() if len(last) == 1 else None
 
     def _began(self, start: int, no: int) -> set[tuple[str, int]]:
         return {*self._starts.get((start, no), ()), O._link(self.sheet.get(start + no - 1, "url"))} - {None}
@@ -838,7 +886,7 @@ class _Blocks:
         bomb = _text(self.sheet.get(line, "bomb"))
         if _unknown(bomb) or any(O._placeholder(self.sheet.get(line, f)) for f in (*O._ROUND_FIELDS, "bomb")):
             return ""
-        for other in (b for b in twins if b != start and not self._began(b, no)):
+        for other in (b for b in twins if self.one(b) != self.one(start) and not self._began(b, no)):
             began = [s for n in range(1, O.BLOCK + 1) for s in self._began(other, n)]
             if not began or any(o[0] == s[0] == at[0] and o[1] <= s[1] <= at[1] for s in began for o in self._began(start, no)
                                 for at in map(O._link, links)):
@@ -847,7 +895,8 @@ class _Blocks:
 
     def place(self, start: int, no: int) -> tuple[str, int, int]:
         """A ordem da "Dados das Taticas": o dia e, nele, a ordem dos blocos."""
-        return self._days.get(start, ""), start, no
+        start = self.one(start)
+        return self._block[start].date.isoformat() if start in self._block else "", start, no
 
 
 class _Order:
@@ -858,7 +907,7 @@ class _Order:
         places = []
         for line, values in sorted(tab.raw.items()):
             row, day, no = tab.rows.get(line), O._day(values[1]), O._whole(values[4])
-            twins = blocks.of(row.date if row else day.isoformat() if day else "", O._text(values[2]), O._text(values[3]))
+            twins = blocks.matches(row.date if row else day.isoformat() if day else "", O._text(values[2]), O._text(values[3]))
             start = (twins[0] if len(twins) == 1 else
                      blocks.owner(O._text(values[len(HEADER)]), no, twins) if twins and no else None)     # (a última é o link)
             if start is not None and no:         # (a linha que não se sabe de onde é não conta)
@@ -881,9 +930,9 @@ def _lines_of(tab: Tab, want: Want, blocks: _Blocks) -> tuple[list[int], bool]:
         # (o mesmo ponto do mesmo vídeo com outra data, time ou mapa: ele corrigiu a "Dados das Taticas" depois)
         moved = tab.linked(want)
         return ([] if moved and blocks.of(*tab.rows[moved[0]][:3]) else moved), False
-    twins = blocks.of(*want.rows[0][:3])
+    twins = blocks.matches(*want.rows[0][:3])
     if len(twins) < 2:
         return lines, False
     owner = {n: blocks.owner(tab.rows[n].link, want.round, twins) for n in lines}
-    own, lost = ([n for n in lines if owner[n] == whose] for whose in (want.start, None))
+    own, lost = ([n for n in lines if owner[n] == whose] for whose in (blocks.one(want.start), None))
     return (own, False) if own or not lost else (lost, True)

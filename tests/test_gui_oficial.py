@@ -71,9 +71,22 @@ def items(folder, *maps, new=False):
 
 
 def open_send(app, found, key="video"):
+    """O envio inteiro: a prévia e o "Gravar"."""
     app.oficial._open(key, "vs Five Fears - 3/5", lambda say: found)
     pump(app)
-    return app.oficial.windows[key]
+    window = app.oficial.windows[key]
+    record(app, window)
+    return window
+
+
+def record(app, window=None) -> None:
+    """Clica em "Gravar" na prévia (0.17.67: "Enviar" só mostra o que vai, e nada é gravado sem este clique)."""
+    window = window or list(app.oficial.windows.values())[-1]
+    s = window.sending
+    if s is not None and s.preview and not s.error and window.record_button.instate(["!disabled"]):
+        assert (s.filled, s.replaced) == (0, 0) and "Nada foi gravado ainda. Confira e clique em Gravar." in window.head.cget("text")
+        window.record_button.invoke()
+        pump(app)
 
 
 def show_video(app, folder, new=False):
@@ -128,7 +141,7 @@ HIS = ["2027-01-05", "Shopify", 1, "Kafe", "3x3", "4x2", "7x5", link(1, "outrovi
 
 def homepage(*rows) -> dict:
     """A resposta de "ler_homepage" do script."""
-    return {"ok": True, "versao": 5, "cabecalho": HOME, "titulo": 6, "primeira": 7, "linhas": [list(r) for r in rows],
+    return {"ok": True, "versao": 6, "cabecalho": HOME, "titulo": 6, "primeira": 7, "linhas": [list(r) for r in rows],
             "maximo": 60, "formulas": []}
 
 
@@ -200,11 +213,17 @@ def test_send_without_a_connection_opens_the_steps_and_the_test_only_reads(app, 
     assert 'já funcionam, mas a Bomb com "?" da aba "Kill Timings" ainda não acompanha a que você preenche na "Dados das' in said
     assert "Nova versão" in said and str(w.message.cget("style")) == "Err.TLabel"
     assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
-    script.data["versao"] = 5
+    script.data["versao"] = script.home["versao"] = 5          # o de antes de a Homepage ficar em ordem: só avisa
     w.test()
     pump(app)
     said = w.message.cget("text")
-    assert "A Homepage tem 1 mapa, e o próximo entra na linha 8" in said and "personagens" not in said and "Bomb" not in said
+    assert "as linhas novas dela ainda ficam no fim da tabela" in said and "Nova versão" in said
+    assert w.test_button.winfo_rooty() + w.test_button.winfo_height() <= w.win.winfo_rooty() + w.win.winfo_height()
+    script.data["versao"] = script.home["versao"] = 6
+    w.test()
+    pump(app)
+    said = w.message.cget("text")
+    assert "A Homepage tem 1 mapa, e o próximo entra no lugar dele pela data" in said and "personagens" not in said and "Bomb" not in said
     assert 'A aba "Kill Timings" é criada no primeiro envio que tiver a hora das kills' in said
     script.clock = [["2027-03-05", "Five Fears", "Border", 1, "Ataque", "W", "", who, "Kill", "", clock, "", ""]
                     for who, clock in (("Atom", ""), ("GMZ", ""), ("Kason", "2:20"))]
@@ -264,7 +283,18 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     script.before_write.append(lambda: (hold.set(), go.wait(10)))
     send = button(app.results, gui_oficial.SEND_TEXT)
     send.invoke()
+    pump(app)
     window = app.oficial.windows[app.rows[0].id]
+    # a prévia: nada foi gravado, e a Homepage dos dois mapas está nela
+    assert script.log == ["ler", "ler_homepage"] and script.get(14, "Map") == "" and not homes(app)
+    said = window.head.cget("text").splitlines()
+    assert said[0] == "Nada foi gravado ainda. Confira e clique em Gravar." and "vão ser preenchidas em 2 mapas." in said[1]
+    assert "2 mapas vão para a Homepage (scrim nova)." in said
+    text = text_of(window)
+    assert "Vai para a Homepage (scrim nova)" in text and text.count("linha nova, que vai para o lugar dela pela data: 5 células") == 2
+    assert window.record_button.winfo_ismapped() and not window.undo_button.winfo_ismapped() and not (folder / "desfazer_envio.jsonl").exists()
+    assert "nada gravado ainda" in app.log_box.get("1.0", "end")
+    window.record_button.invoke()
     end = time.monotonic() + 10
     while not hold.is_set() and time.monotonic() < end:
         app.root.update()
@@ -283,7 +313,7 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     pump(app)
     assert window.win.state() == "normal" and not window.bar_box.winfo_ismapped()
     assert not off(button(app.results, gui_oficial.SEND_TEXT))
-    assert script.log[:2] == ["ler", "gravar"] and script.get(14, "Map") == "Bank" and script.get(26, "Map") == "Border"
+    assert script.log[2:4] == ["ler", "gravar"] and script.get(14, "Map") == "Bank" and script.get(26, "Map") == "Border"
     said = window.head.cget("text")
     assert f"{window.sending.filled} células vazias preenchidas em 2 mapas" in said and "esper" not in said
     assert "scrim nova: bloco novo, linhas 14 a 25: " in text_of(window) and not window.table_box.winfo_ismapped()
@@ -293,10 +323,12 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     assert f"{window.sending.filled} célula(s) preenchida(s) em 2 de 2 mapa(s)" in log
     # a "Dados das Taticas" ficou pronta: a Homepage foi em seguida, na janela dela, com os dois mapas
     [home] = homes(app)
-    assert script.log[2:] == ["ler", "ler_homepage", "gravar_homepage"] and script.fresh == [[8, 9]]
+    assert "Na Homepage (scrim nova)" in text_of(window) and "Vai para a Homepage" not in text_of(window)
+    assert text_of(window).count("em ordem pela data: 5 células preenchidas") == 2
+    assert script.log[4:] == ["ler", "ler_homepage", "gravar_homepage", "ordenar_homepage", "ler_homepage"] and script.fresh == [[8, 9]]
     assert "Scrim nova (vs SR - 3/5): a Dados das Taticas ficou pronta, e agora 2 mapas vão para a Homepage." in log
     assert home.win.title() == "Enviar para a Homepage" and home.scrim.cget("text") == "scrim nova"
-    assert "linha nova 8, no fim da tabela: " in text_of(home) and "linha nova 9, no fim da tabela: " in text_of(home)
+    assert "linha nova 7, em ordem pela data: " in text_of(home) and "linha nova 8, em ordem pela data: " in text_of(home)
     assert not home.yes and len(sent_file(folder, "enviado_homepage.csv")) == home.sending.filled
 
     window.close()                                            # de novo: nada a fazer, nem na Homepage
@@ -308,15 +340,15 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
     assert window.head.cget("text").splitlines() == [
         "Tudo o que o programa leu já está na planilha.",
         'O Strat e o Tier ficam para você preencher. A Bomb que o programa não soube vai com "?".']
-    assert text_of(window).count("já estava tudo na planilha") == 2 and script.log[5:] == ["ler", "ler", "ler_homepage"]
+    assert text_of(window).count("já estava tudo na planilha") == 4 and script.log[9:] == [
+        "ler", "ler_homepage", "ler", "ler_homepage"]
     [home] = homes(app)
     assert "Tudo o que o programa leu já está na planilha." in home.head.cget("text") and len(script.home["linhas"]) == 3
 
 
 def test_a_new_map_of_a_video_that_is_not_marked_asks_if_it_is_a_new_scrim(app, monkeypatch, tmp_path):
     """Sem a caixinha "Scrim nova", o mapa que não está na planilha não ganha bloco sozinho: a janela pergunta, com a saída que
-    há (o espaço novo). Respondido, a pasta do vídeo ganha a marca; o mapa que ele não marcou continua esperando, e a Homepage
-    só vai quando nenhum mapa do vídeo espera."""
+    há (o espaço novo), uma vez só para os mapas do vídeo. Respondido, a pasta do vídeo ganha a marca e a Homepage vai em seguida."""
     folder = tmp_path / "vs SR - 3-5"
     show_video(app, folder)
     script = FakeScript(known_team(), spare=30)
@@ -325,25 +357,23 @@ def test_a_new_map_of_a_video_that_is_not_marked_asks_if_it_is_a_new_scrim(app, 
     button(app.results, gui_oficial.SEND_TEXT).invoke()
     pump(app)
     window = app.oficial.windows[app.rows[0].id]
-    assert script.log == ["ler"] and "2 mapas esperam a sua confirmação." in window.head.cget("text")
+    assert script.log == ["ler", "ler_homepage"] and "2 mapas esperam a sua confirmação." in window.head.cget("text")
     text = text_of(window)
     assert "Precisam da sua confirmação (nada deles foi gravado)" in text and "Por quê" not in text
-    assert text.count("não gravei nada: este mapa não está na planilha: é scrim nova?") == 2
-    assert [w.cget("text") for w in window.waiting_widgets] == [ONLY_FRESH] * 2 and not window.no
+    assert text.count("não gravei nada: este mapa não está na planilha: é scrim nova?") == 1
+    assert "A resposta vale também para Border." in text and "vale a resposta do Bank, em cima" in text
+    assert [w.cget("text") for w in window.waiting_widgets] == [ONLY_FRESH] and not window.no
     assert not window.scrim.cget("text") and not homes(app) and not scrim_nova.ler(folder)
     window.waiting_widgets[0].invoke()
-    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (1)"
-    window.confirm_button.invoke()
+    assert not window.confirm_button.winfo_ismapped() and not off(window.record_button)
+    window.record_button.invoke()
     pump(app)
-    assert script.get(14, "Map") == "Bank" and script.get(26, "Map") == "" and len(window.waiting_widgets) == 1
     assert scrim_nova.ler(folder) and window.scrim.cget("text") == "scrim nova"
-    assert "1 mapa espera a sua confirmação." in window.head.cget("text") and not homes(app)
-    window.waiting_widgets[0].invoke()
-    window.confirm_button.invoke()
-    pump(app)
-    assert not window.waiting_widgets and script.get(26, "Map") == "Border"
+    assert not window.waiting_widgets and [script.get(n, "Map") for n in (14, 26)] == ["Bank", "Border"]
     assert text_of(window).count("scrim nova: bloco novo, linhas") == 2
-    [home] = homes(app)
+    [home] = homes(app)                                       # (as respostas vieram depois da prévia: ela tem a dela)
+    assert script.fresh == []
+    record(app, home)
     assert script.fresh == [[8, 9]] and script.log.count("gravar_homepage") == 1
     said = "\n".join([text_of(window), labels(window.win), text_of(home), labels(home.win)])
     assert "http" not in said and "abcdefghijk" not in said         # nenhum texto leva link nem id
@@ -358,34 +388,38 @@ def test_a_place_that_matches_in_part_is_asked_with_two_ways_out(app, monkeypatc
     connect(monkeypatch, script)
     window = open_send(app, items(tmp_path, map_out()))
     text = text_of(window)
-    assert "1 mapa espera a sua confirmação." in window.head.cget("text") and script.log == ["ler"]
+    assert "1 mapa espera a sua confirmação." in window.head.cget("text") and script.log == ["ler", "ler_homepage"]
     assert "Precisam da sua confirmação (nada deles foi gravado)" in text and "Por quê" not in text
     assert ("não gravei nada: o espaço reservado (linhas 14 a 25) tem o time e o dia, mas não o mapa: é o lugar deste "
             "mapa?") in text
     yes, no = window.waiting_widgets
     assert (yes.cget("text"), no.cget("text")) == ("É este bloco (linhas 14 a 25)", FRESH)
-    assert not window.scrim.cget("text") and off(window.confirm_button)
+    assert not window.scrim.cget("text") and off(window.record_button)
     no.invoke()
-    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (1)" and window.no[0].get()
+    assert not off(window.record_button) and window.no[0].get()
     yes.invoke()                                              # uma resposta só: marcar uma desmarca a outra
     assert window.yes[0].get() and not window.no[0].get()
-    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (1)"
-    yes.invoke()                                              # desmarcou: nada a enviar
-    assert off(window.confirm_button) and not window.yes[0].get() and not window.no[0].get()
+    assert not off(window.record_button)
+    yes.invoke()                                              # desmarcou: nada a gravar
+    assert off(window.record_button) and not window.yes[0].get() and not window.no[0].get()
     (no if new else yes).invoke()
-    window.confirm_button.invoke()
+    window.record_button.invoke()
     pump(app)
     assert not window.waiting_widgets and "espera" not in window.head.cget("text") and not window.sending.error
     if new:                                                   # "Não é: é scrim nova, usar espaço novo"
         assert script.get(14, "Map") == "" and script.get(26, "Map") == "Border"
         assert "scrim nova: bloco novo, linhas 26 a 37: " in text_of(window) and window.scrim.cget("text") == "scrim nova"
         assert scrim_nova.ler(tmp_path / "live")
-        [home] = homes(app)                                   # ... e a Homepage vai em seguida
-        assert "linha nova 8, no fim da tabela: " in text_of(home) and script.home["linhas"][1][3] == "Border"
+        [home] = homes(app)                                   # ... e a Homepage vai em seguida, com a prévia dela
+        record(app, home)
+        assert "linha nova 7, em ordem pela data: " in text_of(home) and script.home["linhas"][0][3] == "Border"
     else:                                                     # "É este bloco"
         assert script.get(14, "Map") == "Border" and script.get(26, "Map") == ""
         assert "espaço reservado, linhas 14 a 25: " in text_of(window) and not window.scrim.cget("text")
-        assert not scrim_nova.ler(tmp_path / "live") and not homes(app) and "ler_homepage" not in script.log
+        assert not scrim_nova.ler(tmp_path / "live") and not homes(app)
+        # (a live sem a marca não mexe na Homepage: só olha, e diz o que falta lá)
+        assert script.log.count("ler_homepage") == 1 and "gravar_homepage" not in script.log
+        assert "Na Homepage falta Border. Este envio não mexe na Homepage" in labels(window.win)
 
 
 @pytest.mark.parametrize("new", [False, True])
@@ -401,16 +435,16 @@ def test_two_maps_and_one_block_he_began_never_get_the_same_question(app, monkey
     before = [list(row) for row in script.rows]
     window = open_send(app, items(tmp_path, map_out(), map_out("Kafe", results="LLLLLLWWWWWW"), new=new))
     text = text_of(window)
-    assert "2 mapas esperam a sua confirmação." in window.head.cget("text") and script.log == ["ler"]
-    assert text.count("as linhas 14 a 25 são de Five Fears em 03/05 e estão sem o mapa: é o lugar deste mapa?") == 1
+    assert "2 mapas esperam a sua confirmação." in window.head.cget("text") and script.log == ["ler", *([] if new else ["ler_homepage"])]
+    assert text.count('as linhas 14 a 25 são de Five Fears em 03/05 e estão sem o mapa (nelas está "Tática 1", em Strat): é o '
+                      "lugar deste mapa?") == 1
     assert ("não gravei nada: as linhas 14 a 25 também podem ser deste mapa, e a pergunta delas está no Border. Se forem deste "
             "mapa, responda lá que não é e envie. Se não forem, é scrim nova") in text
     yes, no, only = window.waiting_widgets
     assert [w.cget("text") for w in (yes, no, only)] == ["É este bloco (linhas 14 a 25)", FRESH, ONLY_FRESH]
     no.invoke()
     only.invoke()
-    assert window.confirm_button.cget("text") == "Enviar os mapas marcados (2)"
-    window.confirm_button.invoke()
+    window.record_button.invoke()
     pump(app)
     assert not window.waiting_widgets and not window.sending.error and "espera" not in window.head.cget("text")
     assert script.rows[:24] == before[:24]                    # (as linhas 2 a 25: o bloco dele e o de antes, como estavam)
@@ -445,16 +479,16 @@ def test_the_homepage_does_not_go_after_a_failure_in_the_tactics_tab(app, monkey
     script.before_write.append(down)
     window = open_send(app, items(tmp_path, map_out(team="SHOPIFY"), new=True))
     assert "não consegui falar com o Google" in window.trouble.cget("text") and window.sending.error
-    assert not homes(app) and script.log == ["ler", "gravar"] and script.get(14, "Map") == ""
+    assert not homes(app) and script.log == ["ler", "ler_homepage", "ler", "gravar"] and script.get(14, "Map") == ""
     script.offline = False
     window.again_button.invoke()
     pump(app)
     assert not window.trouble.cget("text") and script.get(14, "Map") == "Border"
     [home] = homes(app)
-    assert script.log.count("gravar_homepage") == 1 and script.home["linhas"][1][3] == "Border"
+    assert script.log.count("gravar_homepage") == 1 and script.home["linhas"][0][3] == "Border"
     window._to_homepage()                                     # (o que já foi não vai outra vez por esta janela)
     pump(app)
-    assert homes(app) == [home] and script.log.count("ler_homepage") == 1
+    assert homes(app) == [home] and script.log.count("ler_homepage") == 3     # (na prévia, antes de gravar e em ordem)
 
 
 def test_in_a_folder_only_the_marked_videos_go_on_to_the_homepage(app, monkeypatch, tmp_path):
@@ -471,21 +505,23 @@ def test_in_a_folder_only_the_marked_videos_go_on_to_the_homepage(app, monkeypat
     button(app.root, gui_oficial.FOLDER_TEXT).invoke()
     pump(app)
     window = app.oficial.windows[root]
+    record(app, window)
     assert window.scrim.cget("text") == "scrim nova em 1 de 2 vídeos" and window.sending.waiting == [1]
     assert script.get(14, "Date") == "2027-03-10" and script.get(26, "Date") == ""
     [home] = homes(app)
-    assert [r[0] for r in script.home["linhas"][1:]] == ["2027-03-10"] and len(home.sending.maps) == 1 and not home.yes
+    assert [r[0] for r in script.home["linhas"][:-1]] == ["2027-03-10"] and len(home.sending.maps) == 1 and not home.yes
     assert "1 mapa vai para a Homepage" in app.log_box.get("1.0", "end")
     window.waiting_widgets[0].invoke()
     window.confirm_button.invoke()
     pump(app)
+    record(app, homes(app)[-1])
     assert window.scrim.cget("text") == "scrim nova em 2 de 2 vídeos" and scrim_nova.ler(other.out_dir)
     assert len(homes(app)) == 2 and home.win.winfo_exists()   # (a janela da primeira continua aberta)
-    assert [r[0] for r in script.home["linhas"][1:]] == ["2027-03-10", "2027-03-12"]
+    assert [r[0] for r in script.home["linhas"][:-1]] == ["2027-03-12", "2027-03-10"]
 
 
 def test_the_homepage_window_says_where_the_line_went_and_if_the_bans_showed_up(app, monkeypatch, tmp_path):
-    """Depois de gravar, a janela da Homepage diz onde a linha nova ficou (o programa não ordena a tabela) e se os bans da
+    """Depois de gravar, a janela da Homepage diz onde a linha nova ficou (em ordem pela data) e se os bans da
     "Dados das Taticas", que puxam os da linha, apareceram. Não apareceram: é um aviso no mapa, e o envio não tem erro."""
     bans = ("grim", "iq", "bb", "ash", "-", "zof", "mira", "jag", "azm", "kai", "ban", "smo")
     script = FakeScript(shopify(), half_done())
@@ -495,22 +531,23 @@ def test_the_homepage_window_says_where_the_line_went_and_if_the_bans_showed_up(
     app.oficial._open("video", "vs Five Fears - 3/5", lambda say: found, gui_oficial.TO_HOME)
     pump(app)
     window = app.oficial.windows["homepage", "video"]
+    record(app, window)
     text = text_of(window)
     # (o time vai escrito como o bloco da "Dados das Taticas" desse dia e mapa: é por ele que os bans de lá puxam os daqui)
-    assert "linha nova 8, no fim da tabela: " in text and script.home["linhas"][1][1] == "Five Fears"
+    assert "linha nova 7, em ordem pela data: " in text and script.home["linhas"][0][1] == "Five Fears"
     assert ("Os bans da Dados ainda não apareceram para Border 03/05: confira se time, dia e mapa estão escritos igual nas "
             'duas abas (na Homepage: "Five Fears", 03/05, "Border"; na Dados das Taticas: "Five Fears", 03/05, "Border")'
             ) in text
     assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped() and not window.sending.error
-    assert script.log == ["ler", "ler_homepage", "gravar_homepage", "ler"]
+    assert script.log[2:] == ["ler", "ler_homepage", "gravar_homepage", "ordenar_homepage", "ler_homepage", "ler"]
     for line in range(14, 26):                                # a planilha refez as contas
         script.put(line, "Ban 1 Nosso", "grim")
     app.oficial._open("video", "vs Five Fears - 3/5", lambda say: found, gui_oficial.TO_HOME)
     pump(app)
     window = app.oficial.windows["homepage", "video"]
     text = text_of(window)
-    assert "Bans da Dados: apareceram" in text and "ainda não apareceram" not in text and "linha 8: " in text
-    assert script.log[4:] == ["ler", "ler_homepage"]
+    assert "Bans da Dados: apareceram" in text and "ainda não apareceram" not in text and "linha 7: " in text
+    assert script.log[8:] == ["ler", "ler_homepage"]
     assert "http" not in text + labels(window.win)
 
 
@@ -612,7 +649,7 @@ def test_the_times_of_the_kills_are_said_and_asked_round_by_round(app, monkeypat
 
     # o que dá errado neles é um aviso, com o "Tentar de novo"; o resto foi
     script = FakeScript(shopify(), half_done())
-    script.clock_plays = [{"erro": "interno", "mensagem": "a planilha não deixou"}] * 3
+    script.clock_plays = [{"erro": "coluna", "mensagem": "a planilha não deixou"}] * 3
     connect(monkeypatch, script)
     window = open_send(app, items(tmp_path, live()), key="recusa")
     assert window.trouble.cget("text") == "Os horários das kills não foram: a planilha não deixou."
@@ -860,8 +897,9 @@ def test_failures_are_said_without_secrets_and_can_be_tried_again(app, monkeypat
     assert window.trouble.cget("text").startswith("Não enviei: não consegui falar com o Google")
     assert not window.head.cget("text") and not window.maps_box.winfo_ismapped()
     script.offline = False
-    window.again_button.invoke()
+    window.again_button.invoke()                              # (nada tinha sido gravado: a prévia de novo)
     pump(app)
+    record(app, window)
     assert "120 células vazias preenchidas em 1 mapa" in window.head.cget("text")
     assert not window.trouble.cget("text") and not window.again_button.winfo_ismapped()
 
@@ -891,15 +929,17 @@ def test_a_video_the_sheet_refuses_is_said_apart(app, monkeypatch, tmp_path):
     assert text.index("A planilha não aceitou") < text.index('A lista da célula H14 não tem "Border"') < text.index("Labs")
     log = app.log_box.get("1.0", "end")
     assert "1 mapa(s) que a planilha não aceitou" in log and "H14" not in log
-    # só o vídeo que ficou pronto foi em seguida para a Homepage
+    # só o vídeo que ficou pronto vai em seguida para a Homepage (não é tudo o que a prévia mostrava: ela aparece de novo)
     [home] = homes(app)
-    assert [r[3] for r in script.home["linhas"][1:]] == ["Labs"] and "1 mapa vai para a Homepage" in log
+    record(app, home)
+    assert [r[3] for r in script.home["linhas"][:-1]] == ["Labs"] and "1 mapa vai para a Homepage" in log
     window.again_button.invoke()
     pump(app)
     assert "não aceitou" not in window.head.cget("text") + text_of(window) and script.get(26, "Map") == "Border"
     # ... e agora o outro, na janela dele (a primeira continua aberta)
+    record(app, homes(app)[-1])
     assert len(homes(app)) == 2 and home.win.winfo_exists()
-    assert [r[3] for r in script.home["linhas"][1:]] == ["Labs", "Border"] and script.log.count("gravar_homepage") == 2
+    assert [r[3] for r in script.home["linhas"][:-1]] == ["Border", "Labs"] and script.log.count("gravar_homepage") == 2
 
 
 # ------------------------------------------------------------------ uma pasta
@@ -927,6 +967,7 @@ def test_a_folder_is_sent_and_many_videos_are_confirmed_first(app, monkeypatch, 
     app.oficial.send_folder()
     pump(app)
     window = app.oficial.windows[results / "conjunto_parte_2"]
+    record(app, window)
     assert not asked and window.sending.filled and len(window.sending.maps) == 1 and not window.sending.error
     assert (results / "conjunto_parte_2" / "live 4" / "enviado_oficial.csv").exists()
     [home] = homes(app)                                       # (a marca foi lida da pasta: a Homepage dele foi em seguida)
@@ -976,6 +1017,7 @@ def test_the_queue_keeps_going_while_the_question_is_open(app, monkeypatch, tmp_
     app.oficial.send_folder()
     pump(app)
     window = app.oficial.windows[results]
+    record(app, window)
     assert seen == [(True, True, 1, True)] and len(window.sending.maps) == 5 and window.sending.filled
     assert not off(button(app.results, gui_oficial.SEND_TEXT))
     # os 5 vídeos estão marcados, e nem todos foram (têm os mesmos W/L, e os de mais de um dia de diferença esperam a resposta,
@@ -1047,8 +1089,10 @@ def test_closing_the_program_finishes_the_write_and_stops(app, monkeypatch, tmp_
     script.before_write.append(lambda: closed.wait(10))
     app.oficial._open("video", "vs Five Fears - 3/5", lambda say: items(
         tmp_path, map_out(video="live 1"), map_out("Kafe", team="SHOPIFY", video="live 2")))
+    pump(app)
+    app.oficial.windows["video"].record_button.invoke()
     end = time.monotonic() + 10
-    while script.log != ["ler", "gravar"] and time.monotonic() < end:
+    while script.log != ["ler", "ler_homepage", "ler", "gravar"] and time.monotonic() < end:
         app.root.update()
         time.sleep(0.005)
     thread, = [t for t in threading.enumerate() if t.name == "oficial"]
@@ -1056,7 +1100,7 @@ def test_closing_the_program_finishes_the_write_and_stops(app, monkeypatch, tmp_
     app.root.destroy()
     closed.set()
     thread.join(10)
-    assert not thread.is_alive() and script.log == ["ler", "gravar"]
+    assert not thread.is_alive() and script.log == ["ler", "ler_homepage", "ler", "gravar"]
     assert len(sent_file(tmp_path / "live 1")) == 120 and script.get(26, "Map") == ""
 
 
@@ -1071,13 +1115,14 @@ def test_the_homepage_button_only_touches_the_homepage(app, monkeypatch, tmp_pat
     button(app.results, gui_oficial.HOME_ALL_TEXT).invoke()
     pump(app)
     [window] = app.oficial.windows.values()
-    assert window.win.title() == "Enviar para a Homepage"
+    assert window.win.title() == "Enviar para a Homepage" and script.log == ["ler", "ler_homepage"]
+    record(app, window)
     # (0.17.62) a "Dados das Taticas" é só lida, antes de planejar: a linha nova leva o time como o bloco de lá o escreve
-    assert script.log == ["ler", "ler_homepage", "gravar_homepage"] and script.fresh == [[8, 9]]
+    assert script.log[2:] == ["ler", "ler_homepage", "gravar_homepage", "ordenar_homepage", "ler_homepage"] and script.fresh == [[8, 9]]
     rows = script.home["linhas"]
-    assert [r[:4] for r in rows[1:]] == [["2027-03-05", "Shopify", "", "Bank"], ["2027-03-05", "Shopify", "", "Border"]]
-    assert all(r[HOME.index("RESULT")] and r[HOME.index("VOD LINK")] and r[HOME.index("OPK & OPD")] == "" for r in rows[1:])
-    assert "linha nova 8, no fim da tabela: " in text_of(window) and "linha nova 9, no fim da tabela: " in text_of(window)
+    assert sorted(r[:4] for r in rows[:-1]) == [["2027-03-05", "Shopify", "", "Bank"], ["2027-03-05", "Shopify", "", "Border"]]
+    assert all(r[HOME.index("RESULT")] and r[HOME.index("VOD LINK")] and r[HOME.index("OPK & OPD")] == "" for r in rows[:-1])
+    assert "linha nova 7, em ordem pela data: " in text_of(window) and "linha nova 8, em ordem pela data: " in text_of(window)
     assert window.head.cget("text").splitlines()[-1] == "O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você."
     assert len(sent_file(folder, "enviado_homepage.csv")) == window.sending.filled
     assert not (folder / "enviado_oficial.csv").exists()
@@ -1086,7 +1131,7 @@ def test_the_homepage_button_only_touches_the_homepage(app, monkeypatch, tmp_pat
     button(app.results, gui_oficial.SEND_TEXT).invoke()
     pump(app)
     # (0.17.62) o vídeo não está marcado como scrim nova: os mapas que não estão na "Dados das Taticas" esperam a resposta
-    assert len(app.oficial.windows) == 2 and script.log[3:] == ["ler"]
+    assert len(app.oficial.windows) == 2 and script.log[7:] == ["ler", "ler_homepage"]
     assert app.oficial.windows[app.rows[0].id].sending.waiting == [0, 1] and len(homes(app)) == 1
 
 
@@ -1102,12 +1147,14 @@ def test_each_map_has_its_own_homepage_button(app, monkeypatch, tmp_path):
     assert all(off(b) for b in ours)
     pump(app)
     [window] = app.oficial.windows.values()
+    record(app, window)
     assert ": Mapa 2 (Border)" in labels(window.win) and "Bank" not in text_of(window)
     rows = script.home["linhas"]
-    assert [r[3] for r in rows] == ["Kafe", "Border"] and script.fresh == [[8]]
-    ours[0].invoke()                                          # depois, o outro: na linha seguinte
+    assert [r[3] for r in rows] == ["Border", "Kafe"] and script.fresh == [[8]]
+    ours[0].invoke()                                          # depois, o outro: embaixo dele, porque veio antes no vídeo
     pump(app)
-    assert [r[3] for r in rows] == ["Kafe", "Border", "Bank"] and len(app.oficial.windows) == 2
+    record(app)
+    assert [r[3] for r in rows] == ["Border", "Bank", "Kafe"] and len(app.oficial.windows) == 2
     # com um mapa só, o botão dele basta
     result = video_result(tmp_path / "vs 5F - 3-6", maps=((WLS, "Bank"),))
     app.rows[0].result = result
@@ -1188,13 +1235,13 @@ def test_a_folder_to_the_homepage_waits_for_his_choice(app, monkeypatch, tmp_pat
     window.confirm_button.invoke()
     pump(app)
     rows = script.home["linhas"]
-    assert [(r[0], r[3]) for r in rows[1:]] == [("2027-03-10", "Border"), ("2027-03-14", "Bank")]
+    assert [(r[0], r[3]) for r in rows[:-1]] == [("2027-03-14", "Bank"), ("2027-03-10", "Border")]
     assert len(window.yes) == 11 and "10 mapas para você escolher" in window.head.cget("text")
     window.yes[0].set(True)                                   # mudou de ideia: mais um, depois
     window._show_yes()
     window.confirm_button.invoke()
     pump(app)
-    assert (rows[-1][0], rows[-1][3], len(rows)) == ("2027-03-10", "Bank", 4)
+    assert (rows[-2][0], rows[-2][3], len(rows)) == ("2027-03-10", "Bank", 4)
 
 
 def test_trying_again_on_the_list_sends_what_is_marked_now(app, monkeypatch, tmp_path):
@@ -1227,7 +1274,7 @@ def test_trying_again_on_the_list_sends_what_is_marked_now(app, monkeypatch, tmp
     window._show_yes()
     window.again_button.invoke()
     pump(app)
-    assert [r[0] for r in script.home["linhas"][1:]] == ["2027-03-12"] and list(window.yes) == [0, 2]
+    assert [r[0] for r in script.home["linhas"][:-1]] == ["2027-03-12"] and list(window.yes) == [0, 2]
 
 
 def test_a_question_that_changed_comes_back_unmarked(app, monkeypatch, tmp_path):
@@ -1256,7 +1303,7 @@ def test_a_question_that_changed_comes_back_unmarked(app, monkeypatch, tmp_path)
     pump(app)
     assert len(script.home["linhas"]) == 2 and not window.yes[0].get() and off(window.confirm_button)
     assert "A pergunta de 1 mapa marcado mudou" in window.trouble.cget("text")
-    assert "um dia de diferença: é outra partida?" in text_of(window)
+    assert "a linha 8 tem Bank contra Shopify em 03/09, e o vídeo é de 03/10: é a deste mapa?" in text_of(window)
 
 
 # ------------------------------------------------------------------ o veredito da live antes de enviar (0.17.66)
@@ -1327,3 +1374,44 @@ def test_a_folder_says_which_videos_are_not_ready(app, monkeypatch, tmp_path):
     assert len(asked) == 1 and "1 vídeo ainda não está pronto para enviar:\n- live 0: Olhe 2 rounds antes de enviar." in asked[0]
     assert "live 1" not in asked[0] and "live 2" not in asked[0] and not app.oficial.windows
     assert options[0]["default"] == "no" and options[0]["icon"] == "warning"          # (um Enter não envia: como no de um vídeo só)
+
+
+# ------------------------------------------------------------------ qual dos blocos, e uma pergunta por live (0.17.67)
+
+@pytest.mark.parametrize("pick, first", [("É o das linhas 14 a 25", 14), ("É o das linhas 26 a 37", 26), (None, 38)])
+def test_he_marks_which_block_it_is(app, monkeypatch, tmp_path, pick, first):
+    """Dois blocos podem ser o do mapa: uma caixinha para cada um e a da scrim nova, e só uma fica marcada."""
+    mine = [block("Five Fears", "2027-03-05", tier=1, rounds={1: {"Strat": f"Plano {n}"}}) for n in (1, 2)]
+    script = FakeScript(known_team(), *mine, spare=30)
+    connect(monkeypatch, script)
+    app.oficial._open("video", "vs Five Fears - 3/5", lambda say: items(tmp_path, map_out(video="live 1")))
+    pump(app)
+    window = app.oficial.windows["video"]
+    boxes = {**window.places[0], None: window.no[0]}
+    assert list(boxes) == ["É o das linhas 14 a 25", "É o das linhas 26 a 37", None] and off(window.confirm_button)
+    for var in (*boxes.values(), boxes[pick]):
+        var.set(True)
+        window._picked(0, var)
+        assert [v.get() for v in boxes.values()].count(True) == 1 and var.get()
+    window.confirm_button.invoke()
+    pump(app)
+    assert not window.sending.waiting and script.get(first, "Map") == "Border"
+    assert [script.get(row, "Map") for row in (14, 26, 38) if row != first] == ["", ""]
+
+
+def test_the_question_of_the_whole_live_has_one_box(app, monkeypatch, tmp_path):
+    """O time que nunca apareceu: a pergunta sai no primeiro mapa, os outros dizem que vale a de cima, e um sim leva todos."""
+    script = FakeScript(known_team(), spare=30)
+    connect(monkeypatch, script)
+    maps = [map_out(name, team="LOBOS", video="live 1") for name in ("Border", "Bank")]
+    app.oficial._open("video", "vs Lobos - 3/5", lambda say: items(tmp_path, *maps))
+    pump(app)
+    window = app.oficial.windows["video"]
+    assert list(window.yes) == [0] and "A resposta vale também para Bank." in text_of(window)
+    assert "vale a resposta do Border, em cima" in text_of(window)
+    window.yes[0].set(True)
+    window._show_yes()
+    assert "(2)" in window.confirm_button.cget("text")
+    window.confirm_button.invoke()
+    pump(app)
+    assert not window.sending.waiting and [script.get(row, "Map") for row in (14, 26)] == ["Border", "Bank"]

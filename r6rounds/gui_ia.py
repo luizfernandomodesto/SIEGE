@@ -1,7 +1,10 @@
 """O quadro "IA do Google (grátis)", embaixo da aba "Alertas": a chave, o teste dela e a conferência de uma pasta já pronta.
 
 A chave é digitada uma vez por PC e fica só nele (``ia_google``): a caixinha a mostra em bolinhas e fica vazia depois de guardada.
-Tudo o que usa a internet roda numa thread, e a resposta chega pela fila de mensagens da janela (``App.poll``)."""
+Tudo o que usa a internet roda numa thread, e a resposta chega pela fila de mensagens da janela (``App.poll``).
+
+(0.17.67) A live da fila em que a IA não respondeu (Google ocupado, cota do dia, sem internet) é tentada de novo sozinha a cada 10
+minutos, com a fila parada: primeiro as que têm kills em dúvida (``IaPanel.de_novo``)."""
 
 from __future__ import annotations
 
@@ -16,6 +19,8 @@ from . import conferencia, ia_feed, ia_google, veredito
 
 TITULO = "IA do Google (grátis)"
 PASTA = "Conferir uma pasta..."
+DE_NOVO_MS = 610_000                     # 10 minutos, e um pouco: o modelo ocupado descansa ``ia_google.DESCANSO_S``
+VEZES = 6                                # as tentativas de cada live: a que volta com erro também gasta a cota (a que só espera a cota não conta)
 PARANDO = "Parando: falta só terminar o mapa que já foi pedido ao Google."
 SEM_CHAVE = "Sem chave neste PC: a análise roda igual, só sem a conferência da IA."
 COM_CHAVE = "Chave guardada neste PC. No fim de cada análise, a IA confere as kills e as mortes de cada mapa."
@@ -45,6 +50,7 @@ class IaPanel:
         self.trabalhando = False
         self.conferindo = False          # uma pasta, e não o teste da chave: o botão dela vira "Parar"
         self._parar = threading.Event()
+        self._vezes: dict[Path, int] = {}      # pasta do vídeo -> quantas vezes já foi tentada de novo
         self.quadro = None
 
     def build(self, page, row: int) -> None:
@@ -69,6 +75,7 @@ class IaPanel:
         self._lado = 0                    # a largura do botão mais largo da ponta (com "Parar" ele encolhe, e a coluna não)
         quadro.bind("<Configure>", lambda e: self._quebrar(e.width), add="+")
         self._mostrar()
+        self._marcar_de_novo()
 
     def _quebrar(self, largura: int) -> None:
         """A frase de estado quebra a linha antes dos botões da ponta."""
@@ -174,6 +181,65 @@ class IaPanel:
 
         self._rodar(f"Conferindo a pasta {pasta.name}...", trabalho)
 
+    # ---------------------------------------------------------------- as lives que ficaram sem resposta
+
+    def _marcar_de_novo(self) -> None:
+        self.app.root.after(DE_NOVO_MS, self._hora_de_novo)
+
+    def _hora_de_novo(self) -> None:
+        try:
+            self.de_novo()
+        except Exception as erro:  # noqa: BLE001 - é só mais uma tentativa: a janela não para
+            self.app.log(f"{ia_feed.NOME}: não consegui tentar de novo ({type(erro).__name__}).")
+        finally:
+            self._marcar_de_novo()
+
+    def _esperando(self) -> list[Path]:
+        """As pastas dos vídeos da fila que ainda vale tentar, as com kills em dúvida na frente."""
+        achadas = {}
+        for linha in self.app.rows:
+            fora = getattr(getattr(linha, "result", None), "out_dir", None)
+            if fora is None or self._vezes.get(Path(fora), 0) >= VEZES or not ia_feed.pendente(fora):
+                continue
+            achadas[Path(fora)] = len(ia_feed.duvidas(conferencia.ler(fora)))
+        return sorted(achadas, key=lambda p: -achadas[p])
+
+    def de_novo(self) -> bool:
+        """Com a fila parada, pergunta de novo o que ficou sem resposta. Verdadeiro se começou."""
+        if self.trabalhando or self.app.busy():
+            return False
+        cliente, pastas = ia_feed.cliente_deste_pc(), self._esperando()
+        if cliente is None or not pastas or not cliente.livre():
+            return False
+        self._parar.clear()
+        self.conferindo = True
+
+        def parar() -> bool:                     # (a fila que começou passa na frente)
+            return self._parar.is_set() or self.app.busy()
+
+        def trabalho():
+            feitas = []
+            for pasta in pastas:
+                if parar():
+                    break
+                feitas.append((pasta, ia_feed.de_uma_pasta(pasta, cliente, log=self.app.log, parar=parar)))
+                if set(ia_feed.pendente(pasta)) & {ia_google.OCUPADO, ia_google.COTA, ia_google.SEM_REDE}:
+                    break                        # (o Google continua sem responder: as outras ficam para a próxima vez)
+            return ("ia_de_novo", feitas)
+
+        self._rodar("Tentando de novo as lives em que a IA não tinha respondido...", trabalho)
+        return True
+
+    def _de_novo_pronto(self, feitas: list) -> None:
+        for pasta, _ in feitas:
+            falta = set(ia_feed.pendente(pasta))
+            if falta and falta != {ia_google.COTA}:
+                self._vezes[pasta] = self._vezes.get(pasta, 0) + 1
+            self._atualizar(lambda fora, pasta=pasta: fora == pasta.resolve())
+        lidas = sum(not ia_feed.pendente(pasta) for pasta, _ in feitas)
+        self._mostrar(f"A IA terminou de conferir {lidas} live{'s' if lidas != 1 else ''} que tinha{'m' if lidas != 1 else ''} ficado sem resposta."
+                      if lidas else None)
+
     # ---------------------------------------------------------------- as respostas
 
     def on_event(self, tipo: str, dados) -> None:
@@ -190,6 +256,8 @@ class IaPanel:
                 self._mostrar(texto)
             elif tipo == "ia_pasta":
                 self._pasta_pronta(*dados)
+            elif tipo == "ia_de_novo":
+                self._de_novo_pronto(dados)
             else:
                 self._mostrar(dados)
         except Exception as erro:  # noqa: BLE001
@@ -203,15 +271,18 @@ class IaPanel:
         if faltou:
             motivos = list(dict.fromkeys(porque for _, porque in faltou))
             texto += f" Ficou sem conferir: {len(faltou)} ({'; '.join(motivos)}). O nome de cada um está no registro."
-        # (os vídeos dessa pasta que estão na fila mostram os alertas de agora, e não os do fim da análise)
+        self._atualizar(lambda fora: fora.is_relative_to(pasta.resolve()))
+        self.app.alerts.open_folder(pasta)
+        self._mostrar(texto)
+
+    def _atualizar(self, vale) -> None:
+        """Os vídeos da fila com a pasta em que ``vale`` mostram os alertas de agora, e não os do fim da análise."""
         for linha in self.app.rows:
             resultado = getattr(linha, "result", None)
             fora = getattr(resultado, "out_dir", None)
-            if fora is None or not Path(fora).resolve().is_relative_to(pasta.resolve()):
+            if fora is None or not vale(Path(fora).resolve()):
                 continue
             achados = conferencia.ler(fora)
             if achados is not None:
                 resultado.alerts, resultado.veredito = achados, veredito.da_pasta(fora) or resultado.veredito
                 self.app.alerts.show(linha, resultado)
-        self.app.alerts.open_folder(pasta)
-        self._mostrar(texto)

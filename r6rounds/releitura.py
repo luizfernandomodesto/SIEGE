@@ -23,7 +23,7 @@ import contextlib
 import re
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import NamedTuple
 
 import cv2
@@ -326,6 +326,7 @@ def fill(maps, kills: dict) -> None:
                 rows += _blind(kills, ev.kills.moments, saved, lo, hi + LATE_S)
                 ev.kills.reread, ev.kills.reread_why = in_order(sorted(rows, key=lambda r: r.t), kills["linhas"]), ""
                 name_teamkills(ev.kills, saved["nossos"])
+                add_their_teamkills(ev.kills, saved["nossos"], saved["deles"])
     except Exception as exc:          # noqa: BLE001 (é só mais uma conferência)
         for ev in rounds:
             ev.kills.reread, ev.kills.reread_why = None, f"erro: {type(exc).__name__}"
@@ -510,6 +511,32 @@ def name_teamkills(rk, ours) -> None:
             moments[at[0]] = moments[at[0]]._replace(opponent=TK)
     if rk.moments:
         rk.moments = moments
+
+
+def add_their_teamkills(rk, ours, theirs) -> None:
+    """(0.17.67) A morte deles sem kill nossa que só o feed relido mostrou: a linha "adversário -> outro adversário", com os dois nomes
+    certos em TK_SCREENS telas ou mais. Entra em ``RoundKills.theirs``, como as que o ``feeddeles`` acha pelo desenho (que pede a linha
+    nascida junto em 3 telas, na fileira de baixo): a conta do round fecha com ela, e a que abre o round ganha o aviso de sempre. Não
+    entra se o morto morre também noutra linha, se passaria de 5 adversários mortos, ou se o programa contou ali uma kill que a releitura
+    não mostra (a kill pode ser esta linha: quem avisa é a conferência). Nenhuma kill, morte nem 1º duelo muda."""
+    from .killfeed import GROUP_GAP_S, ROUND_KILLS
+    from .momentos import KILL
+
+    if rk.not_read or rk.start_missing or rk.abandoned is not None:
+        return
+    rows = list(rk.reread or ())
+    for row in rows:
+        if (not row.sure or row.tiles < TK_SCREENS or row.either or row.killer == row.victim or not {row.killer, row.victim} <= set(theirs)
+                or any(x is not row and x.victim == row.victim and x.dead for x in rows)
+                or any(abs(t - row.t) <= AGAIN_S for t, _ in rk.theirs) or sum(rk.kills.values()) + len(rk.theirs) >= ROUND_KILLS):
+            continue
+        near = sum(m.kind == KILL and m.t is not None and abs(m.t - row.t) <= SAME_LINE_S for m in rk.moments or ())
+        if near > sum(x.killer in ours and x.victim not in ours and abs(x.t - row.t) <= SAME_LINE_S for x in rows):
+            continue
+        rk.theirs = sorted([*rk.theirs, (row.t, "morte")])
+        first = rk.first_event()
+        if rk.their_teamkill is None and (first is None or row.t < first.t - GROUP_GAP_S):
+            rk.their_teamkill = row.t
 
 
 FIX_SCREENS = 2                     # telas da linha que corrige o programa (``correct``)
@@ -831,9 +858,9 @@ def _misread(rows: list[Row], ours=()) -> list[Row]:
     """A mesma linha que telas diferentes leram com mortos diferentes: o mesmo matador no mesmo segundo, e nenhuma tela mostra as duas.
     Duas kills de verdade aparecem as duas nas telas que veem o feed. Fica o morto lido com mais folga, menos o que já tinha
     morrido ou ainda joga depois (os dois assim: "?", e a linha conta do mesmo jeito); o outro fica em ``either``. Os nossos nomes são
-    certos: dois nossos mortos são duas mortes."""
+    certos: dois nossos mortos são duas mortes, menos o que uma tela só leu por pouco (``_blurred``)."""
     out: list[Row] = []
-    for r in rows:
+    for r in _blurred(rows, ours):
         was = next((x for x in reversed(out) if x.sure and r.sure and x.killer == r.killer != YOU and x.victim != r.victim
                     and not {x.victim, r.victim} & {*ours, YOU}
                     and abs(x.t - r.t) <= ONE_LINE_S and not {q[0] for q in x.lines} & {q[0] for q in r.lines}), None)
@@ -848,6 +875,24 @@ def _misread(rows: list[Row], ours=()) -> list[Row]:
         best, other = sorted((was, r), key=lambda x: (lives(x), -x.gaps[1]))
         out[out.index(was)] = Row(min(was.t, r.t), best.killer, UNKNOWN if lives(best) else best.victim, best.tiles, was.seen + r.seen,
                                   (round(was.gaps[0] + r.gaps[0], 1), best.gaps[1]), sorted(was.lines + r.lines), other.victim)
+    return out
+
+
+def _blurred(rows: list[Row], ours) -> list[Row]:
+    """(0.17.67) Sem a morte nossa que é outra linha mal lida: uma tela só a mostrou, com o morto lido por pouco (``FIRM_GAP``), no mesmo
+    segundo em que o mesmo matador mata outro dos nossos com os dois nomes certos em duas telas ou mais, e essa tela não mostra a outra
+    linha (Outlast 1/9 Border round 7: 3 telas com o Atom morto, uma com "Kason" borrado, e o alerta dizia que ele morreu). Duas mortes
+    de verdade aparecem as duas em cada tela que vê o feed. A tela conta para a linha que fica."""
+    out = list(rows)
+    for r in rows:
+        if r.seen != 1 or r.victim not in ours or r.gaps[0] < FIRM_GAP or r.gaps[1] >= FIRM_GAP:
+            continue
+        was = next((x for x in out if x.sure and x.seen > 1 and x.killer == r.killer and x.victim in ours and x.victim != r.victim
+                    and abs(x.t - r.t) <= ONE_LINE_S and not {q[0] for q in x.lines} & {q[0] for q in r.lines}), None)
+        if was is not None:
+            out[next(i for i, x in enumerate(out) if x is was)] = replace(
+                was, t=min(was.t, r.t), seen=was.seen + 1, gaps=(round(was.gaps[0] + r.gaps[0], 1), was.gaps[1]), lines=sorted(was.lines + r.lines))
+            out = [x for x in out if x is not r]
     return out
 
 

@@ -3,12 +3,17 @@
 Pedido do analista (22/12): um botão só dela, separado do que preenche a "Dados das Taticas". Uma linha por mapa,
 escrita como ele escreve: dia, time, mapa, o placar de cada lado ("3x3") e o final ("7x5"), os 12 bans em letras
 minúsculas ("-" = não baniu, "?" = não deu para ver) e o texto "Link" com o vídeo no começo do mapa. O mapa que ainda
-não está lá entra na primeira linha livre, embaixo da última preenchida. O Tier e as caixinhas são dele.
+não está lá entra na primeira linha livre, embaixo da última preenchida. As caixinhas são dele. O Tier e a Region (30/12)
+são os que ele disse do time, para o dia do jogo, na aba "Regiões e Tiers" (``regioes_tiers.Times``): sem isso ficam em
+branco, e sem a coluna Region o resto vai do mesmo jeito (o programa não cria coluna).
 
 Desde a 0.17.62 (a scrim nova): o time da linha nova sai com o mesmo texto do bloco daquele dia e mapa na "Dados das
 Taticas" (``Dados``, uma leitura dela antes de planejar), porque os bans de lá são fórmulas que puxam os daqui pelo time,
 pelo dia e pelo mapa; depois de gravar, a mesma leitura diz se eles apareceram. A linha que ele só começou (o dia, talvez o
 time, sem o mapa) pode ser de outra scrim: não é mais usada sem ele dizer que é a deste mapa.
+
+Desde a 0.17.67 a linha nova não fica no fim: a tabela dele vai do dia mais novo para o mais antigo, e ``order`` diz o lugar de
+cada uma. Só as que o programa pôs mudam de lugar; as dele ficam na ordem em que estão.
 
 Só a lógica, como em ``oficial.py`` (de onde vêm as classes do plano e as ajudas): célula vazia é preenchida, célula
 com outra coisa vira uma sobreposição para ele decidir, e na dúvida sobre QUAL é a linha nada dela é gravado sem ele
@@ -24,7 +29,8 @@ from dataclasses import dataclass
 
 from .answers import _plain, canonical_map
 from .oficial import (BLOCK, CHOOSE, LINK_FAR_S, Cell, Clash, MapOut, MapPlan, SheetProblem, _clock, _day, _day_text, _has,
-                      _label, _link, _of_rounds, _other_match, _outside, _Planner, _safe_text, _same, _same_value, _text)
+                      _label, _link, _of_rounds, _other_match, _outside, _Planner, _safe_text, _same, _same_tier, _same_value, _text, TAG_NOTE, TAGS,
+                      tag_unknown)
 from .oficial import TAB as DADOS_TAB
 
 TAB = "(Scrim) Homepage"
@@ -37,6 +43,9 @@ _TITLES = {"day": "day", "team": "team", "map": "map", "atk": "atk", "def": "def
            "vodlink": "link", **{f"{group}{n}": f"ban:{3 * g + n - 1}"
                                  for g, (group, _) in enumerate(_BAN_GROUPS) for n in (1, 2, 3)}}
 FIELDS = tuple(_TITLES.values())
+# Estas podem faltar, e só vão com o código do Google da 0.17.67 (``TAGS_SCRIPT``): o de antes recusaria o envio inteiro
+_TAG_FIELDS = {title: what.lower() for title, what in TAGS.items()}
+TAGS_SCRIPT = 6
 _NAMES = {"day": "DAY", "team": "TEAM", "map": "MAP", "atk": "ATK", "def": "DEF", "result": "RESULT",
           "link": "VOD LINK", **{f"ban:{3 * g + n - 1}": f"Ban {n} {who}"
                                  for g, (_, who) in enumerate(_BAN_GROUPS) for n in (1, 2, 3)}}
@@ -52,6 +61,7 @@ WRONG_LINK_S = 900
 FIRST_SECOND = 1
 # A 2ª saída da pergunta da linha começada (``MapPlan.fresh``), e o que a janela diz dos bans da outra aba
 NEW_LINE = "Não é: usar uma linha nova"
+_BARE = "a linha {} só tem o dia{}, sem o mapa: é a deste mapa?"
 BANS_SEEN = "bans da Dados: apareceram"
 # Da "Dados das Taticas", só estas colunas e as dos bans ("Ban 1 Nosso", "Ban 1 100T"...), achadas pelo título
 _DADOS_TITLES = {"teamname": "team", "map": "map", "date": "date", "side": "side"}
@@ -147,11 +157,17 @@ class Home:
     ``dados``: a "Dados das Taticas" lida antes de planejar (``Dados``; None = não foi lida), posta por quem envia."""
 
     dados: Dados | None = None
+    filter_lost = False                      # o Google parou no meio com o filtro da tabela fora: o script sabe refazer
+    below: tuple = ()                        # as linhas da tabela, na leitura, que ficaram embaixo do fim do filtro
+    bare: frozenset = frozenset()            # as células de ícone sem a fórmula: o script a põe quando grava o ban ao lado
 
-    def __init__(self, header: list, rows: list[list], first: int, formulas=()):
+    def __init__(self, header: list, rows: list[list], first: int, formulas=(), halfway=(), timed=(), script: int = 0):
+        self.script = script                     # a versão do código colado no Google
         self.header = ["" if h is None else str(h) for h in header]
         self.first = first
         self.rows = rows
+        self.halfway = tuple(halfway)        # as linhas com os segundos que uma ordenação parada no meio deixou no DAY
+        self.timed = tuple(timed)            # as em que alguém pôs uma hora junto com o dia
         self.columns = self._find_columns()
         self._formulas = {(int(r), int(c)) for r, c in formulas}
         self._lines: list[Line] | None = None
@@ -161,7 +177,13 @@ class Home:
         header, rows = (reply or {}).get("cabecalho"), (reply or {}).get("linhas")
         if not isinstance(header, list) or not isinstance(rows, list) or not all(isinstance(r, list) for r in rows):
             raise SheetProblem((reply or {}).get("mensagem") or "a resposta da planilha veio incompleta; tente de novo")
-        return cls(header, rows, int(reply.get("primeira") or 0) or 2, reply.get("formulas") or ())
+        out = cls(header, rows, int(reply.get("primeira") or 0) or 2, reply.get("formulas") or (), reply.get("metade") or (),
+                  reply.get("com_hora") or (), int(reply.get("versao") or 0))
+        out.bare = frozenset((int(r), int(c)) for r, c in reply.get("sem_icones") or ())
+        out.filter_lost = bool(reply.get("filtro_perdido"))
+        if to := int(reply.get("filtro_ate") or 0):
+            out.below = tuple(range(max(to + 1, out.first), out.next_free))
+        return out
 
     def _find_columns(self) -> dict[str, int]:
         found: dict[str, int] = {}
@@ -175,7 +197,13 @@ class Home:
         if missing:
             raise SheetProblem(f'não achei na aba "{TAB}" {"a coluna" if len(missing) == 1 else "as colunas"} '
                                f'{", ".join(missing)}: o título mudou?')
-        return found
+        tags = [_TAG_FIELDS.get(_plain(title)) for title in self.header]
+        return found | {name: tags.index(name) + 1 for name in ("tier", "region") if tags.count(name) == 1}
+
+    @property
+    def takes_tags(self) -> bool:
+        """O código colado no Google grava o Tier e a Region?"""
+        return self.script >= TAGS_SCRIPT
 
     # ---------------------------------------------------------------- leitura
 
@@ -238,18 +266,93 @@ class Home:
                 copied.add(i)
                 rows[i] = list(rows[i]) + [""] * (len(self.header) - len(rows[i]))
             rows[i][c.col - 1] = c.after
-        out = Home(self.header, rows, self.first, self._formulas)
-        out.dados = self.dados
+        out = Home(self.header, rows, self.first, self._formulas, self.halfway, self.timed, self.script)
+        out.dados, out.bare = self.dados, self.bare
+        out.filter_lost, out.below = self.filter_lost, self.below
         return out
 
 
-def plan(home: Home, maps: list[MapOut], yes=(), hold=None, around=(), marked=(), fresh=()) -> list[MapPlan]:
+def plan(home: Home, maps: list[MapOut], yes=(), hold=None, around=(), marked=(), fresh=(), times=None) -> list[MapPlan]:
     """O plano de cada mapa, na ordem de ``maps``: as mesmas regras (e os mesmos argumentos) de ``oficial.plan``.
 
     ``fresh``: as posições dos mapas em que ele respondeu que a linha começada não é a deles (``NEW_LINE``): entram numa
     linha nova. ``marked`` (os de vídeo marcado como scrim nova) não muda nada aqui: a procura pelo link e pelo dia vem
     sempre antes, e o mapa que já está na tabela só completa o que falta."""
-    return _HomePlanner(home, list(maps), set(yes), hold, around, marked, fresh).run()
+    return _HomePlanner(home, list(maps), set(yes), hold, around, marked, fresh, times).run()
+
+
+# --------------------------------------------------------------------------
+# A tabela em ordem
+# --------------------------------------------------------------------------
+
+def order(home: Home, ours=(), new=()) -> tuple[list[int], str]:
+    """(o número de hoje da linha que fica em cada lugar da tabela, de cima para baixo; por que não dá para ordenar, "" se dá).
+
+    ``new``: as linhas que este envio pôs agora; ``ours``: as de um envio de antes (``enviado_homepage.csv``), que podem ter
+    ficado no fim. Só mudam de lugar as do fim da tabela que são de uma dessas duas; a linha que ele digitou, nunca."""
+    lines, ours = home.blocks, {*ours, *new}
+    cut = len(lines)
+    while cut and lines[cut - 1].start in ours:
+        cut -= 1
+    # (a de um envio de antes que já está no lugar fica onde está)
+    while cut < len(lines) and lines[cut].start not in new and (
+            not cut or lines[cut].date and lines[cut - 1].date and lines[cut].date <= lines[cut - 1].date):
+        cut += 1
+    same = [x.start for x in lines]
+    fixed, moving = list(lines[:cut]), lines[cut:]
+    if not moving:
+        down = any(a.date and b.date and a.date < b.date for a, b in zip(lines, lines[1:]))
+        at = next((x for x in lines if x.start in new), None) if down else None
+        return same, f"há linhas suas embaixo da linha {at.start}" if at else ""
+    if bare := next((x for x in lines if x.date is None), None):
+        return same, f"a linha {bare.start} está sem o dia"
+    if wrong := next((b for a, b in zip(fixed, fixed[1:]) if a.date < b.date), None):
+        return same, (f"a tabela já não estava da data mais nova para a mais antiga (veja a linha {wrong.start}). Ordene pelo DAY e "
+                      f"envie de novo")
+    for line in moving:
+        fixed.insert(_place(fixed, line), line)
+    out = [x.start for x in fixed]
+    moved = [row for row, was in zip(out, same) if row != was]
+    if odd := next((row for row in moved if row in home.timed), None):
+        return same, f"o DAY da linha {odd} tem uma hora junto com a data"
+    if odd := next((row for row in moved if home.locked(row, home.columns["day"])), None):
+        return same, f"o DAY da linha {odd} vem de uma fórmula"
+    return out, ""
+
+
+def _place(lines: list[Line], line: Line) -> int:
+    """O lugar da linha entre as outras: junto dos mapas do mesmo vídeo, com o último jogado em cima; senão em cima dos mapas do
+    mesmo time no dia; senão em cima do dia; senão antes do primeiro dia mais antigo."""
+    day = [i for i, x in enumerate(lines) if x.date == line.date]
+    for video, second in line.links:
+        there = [(i, t) for i in day for v, t in lines[i].links if v == video]
+        if there:
+            before = [i for i, t in there if t <= second]
+            return min(before) if before else max(i for i, _ in there) + 1
+    team = [i for i in day if _same(lines[i].team, line.team)]
+    if team or day:
+        return min(team or day)
+    return next((i for i, x in enumerate(lines) if x.date < line.date), len(lines))
+
+
+def sent_before(home: Home, lines) -> set[int]:
+    """As linhas da tabela que um envio de antes pôs inteiras. ``lines``: as do ``enviado_homepage.csv`` (dicionários com os
+    títulos dele). A linha tem que continuar com o dia, o time, o mapa e o link que foram gravados: a que ele mudou é dele. A que
+    saiu num "Desfazer" também não conta."""
+    groups: dict[tuple, dict[str, str]] = {}
+    for x in lines:
+        name = _TITLES.get(_plain(x.get("coluna") or ""))
+        undone = (x.get("situação") or "").startswith("desfeito")
+        was, now = (x.get("depois"), x.get("antes")) if undone else (x.get("antes"), x.get("depois"))
+        if name in ("day", "team", "map", "link") and not (was or ""):
+            groups.setdefault((x.get("quando"), x.get("linha"), undone), {})[name] = (now or "").removeprefix("'")
+    whole = set()
+    for (*_, undone), g in sorted(groups.items(), key=lambda x: str(x[0][0] or "")):
+        if {"day", "team", "map"} <= g.keys():
+            line = (g["day"], _plain(g["team"]), canonical_map(g["map"]), _link(g.get("link", "")))
+            whole = whole - {line} if undone else whole | {line}
+    return {x.start for x in home.blocks if x.date and x.key
+            and (x.date.isoformat(), _plain(x.team), x.key, x.links[0] if x.links else None) in whole}
 
 
 # --------------------------------------------------------------------------
@@ -369,7 +472,7 @@ class _HomePlanner(_Planner):
         team = latest.team if latest else out.opponent
         name, listed = self._map_name(out.map)
         label = _label(team, out.date, name)
-        why = _outside(out)
+        why, self._beside = _outside(out), False
         if why:
             return MapPlan(out, out.video if out.problem else label, None, "fora", notes=[why])
         bans = tuple(_ban(v) for v in out.bans) if out.bans else ("",) * 12
@@ -377,6 +480,7 @@ class _HomePlanner(_Planner):
         line, kind, doubts = self._by_link(out, bans, notes)
         known, soft = latest is not None, ""
         theirs, asked = self._from_dados(out, team)
+        self._sure_team = bool(theirs) and not asked
         if theirs and (line is None or not line.team):
             team, known, soft = theirs, True, asked
         elif line is None or not line.team:
@@ -415,12 +519,19 @@ class _HomePlanner(_Planner):
         day = line.date if line and line.date else dt.date.fromisoformat(out.date)
         p = MapPlan(out, _label(team, day, name), (row, row), kind, notes=notes)
         p.confirm = "; ".join(dict.fromkeys(doubts))
+        spelled = line and theirs and line.team and line.team.casefold() != theirs.casefold() and _same(line.team, theirs)
+        if spelled and self._bans_lost(line, day):
+            self._clash(p, row, "team", "TEAM", line.team, theirs, theirs)
         self._write(p, row, {"day": day.isoformat(), "team": _safe_text(team), "map": _safe_text(name)}, bans)
-        if p.confirm and not p.fills and not p.clashes:
+        # (a linha do dia vizinho pode estar cheia e ser de outra partida: a pergunta continua, por causa da linha nova)
+        if p.confirm and not p.fills and not p.clashes and not self._beside:
             p.notes.insert(0, p.confirm)         # não há o que gravar: nada a perguntar
             p.confirm = ""
-        if kind == "reservado" and p.confirm:
+        if p.confirm and (kind == "reservado" or self._beside):
             p.fresh = NEW_LINE
+        name_new = f'o time "{_safe_text(team)}" nunca apareceu na Homepage, e é com esse nome que ele entra'
+        if p.confirm and (kind == "reservado" and p.confirm == _BARE.format(row, " e o time") or p.confirm == name_new):
+            p.same = f"{kind}; {_plain(team)}"
         return p
 
     def _from_dados(self, out: MapOut, team: str) -> tuple[str, str]:
@@ -437,6 +548,11 @@ class _HomePlanner(_Planner):
                 f'o adversário do título ("{out.opponent}") não é o da {DADOS_TAB} nesse dia e mapa ("{there[0]}"): a linha '
                 f"entra com o nome de lá")
         return "", ""
+
+    def _bans_lost(self, line: Line, day: dt.date) -> bool:
+        """O mesmo time escrito de dois jeitos: a fórmula dos bans da "Dados das Taticas" compara o texto, e eles não aparecem lá?"""
+        found = self.sheet.dados.bans(day, line.key, line.team)
+        return found is not None and not found[0]
 
     def _to_new_line(self, out: MapOut) -> bool:
         """Ele respondeu que a linha começada não é deste mapa? (``_Planner.fresh``: a 2ª saída da pergunta)"""
@@ -523,13 +639,19 @@ class _HomePlanner(_Planner):
             line = min(bare, key=lambda x: self._from_other_video(x, out))
             if self._from_other_video(line, out):
                 return line, "reservado", [f"a linha {line.start} está começada com o link de outro vídeo: é deste mapa?"]
-            return line, "reservado", [f"a linha {line.start} só tem o dia{' e o time' if line.team else ''}, sem o mapa: é a "
-                                       f"deste mapa?"]
+            return line, "reservado", [_BARE.format(line.start, " e o time" if line.team else "")]
         dateless = [x for x in self._lines(out) if x.key == key and not x.date and _same(team, x.team)
                     and not _other_bans(x, bans) and not self._elsewhere(x, out, bans)]
         if dateless:
             line = dateless[0]
             return line, "existente", [f"a linha {line.start} tem {name} contra {line.team} sem o dia: é esta partida?"]
+        near = [x for x in beside if x.start in self.his and x.start not in self.used and not _other_bans(x, bans)
+                and (not score or x.result in ("", score))] if not self._to_new_line(out) else []
+        if near:
+            line, self._beside = near[0], True
+            more = f" (a linha {near[1].start} também tem)" if len(near) > 1 else ""
+            return line, "existente", [f"a linha {line.start} tem {name} contra {line.team} em {_day_text(line.date)}, e o vídeo é de "
+                                       f"{_day_text(day)}{more}: é a deste mapa?"]
         doubts = []
         if any(x.date == day and x.key == key and _same(team, x.team) for x in self.sheet.blocks):
             doubts.append(f"a Homepage já tem {name} contra {team} em {_day_text(day)}, de outro ponto do vídeo: é outra "
@@ -537,9 +659,9 @@ class _HomePlanner(_Planner):
         # (a linha que este envio ainda vai criar muda de número com o que ele marcar: a pergunta não fala dela)
         doubts += [(f"a linha {x.start} tem" if x.start in self.his else "você também está enviando") +
                    f" {name} contra {x.team} em {_day_text(x.date)}, um dia de diferença: é outra partida?"
-                   for x in beside if not _other_bans(x, bans)]
+                   for x in beside if not _other_bans(x, bans) and not self._to_new_line(out)]
         doubts += [f'a linha {x.start} tem {name} nesse dia contra "{x.team}", ainda sem os bans para comparar: o adversário '
-                   f"do título está certo?" for x in today if _bans_agree(x.bans, bans)[1] < BANS_OTHER]
+                   f"do título está certo?" for x in today if _bans_agree(x.bans, bans)[1] < BANS_OTHER and not self._sure_team]
         # a mesma partida com outro dia na planilha: tudo igual (9 ou 10 bans iguais acontece em jogos diferentes)
         for x in same_map:
             agree, compared = _bans_agree(x.bans, bans)
@@ -650,6 +772,7 @@ class _HomePlanner(_Planner):
             p.notes += missing
         self._bans(p, row, bans)
         self._vod(p, row)
+        self._tags(p, row, _text(home.get(row, "team")) or keys["team"], keys["day"])
         if self.locked:
             p.notes.append(f"não escrevi em {', '.join(self.locked)}: a célula tem uma fórmula")
 
@@ -670,6 +793,21 @@ class _HomePlanner(_Planner):
         if unread:
             p.notes.append(f'não deu para ver {len(unread)} ban{"s" if len(unread) > 1 else ""}, que '
                            f'{"vão" if len(unread) > 1 else "vai"} como "?": {", ".join(unread)}')
+
+    def _tags(self, p: MapPlan, row: int, team: str, day: str) -> None:
+        """O Tier e a Region do time no dia do jogo. A coluna que não existe e a célula com fórmula ficam como estão."""
+        for name, what in (("tier", "Tier"), ("region", "Region")) if self.times and self.sheet.takes_tags else ():
+            col = self.sheet.columns.get(name)
+            if not col or self.sheet.locked(row, col):
+                continue
+            ours, value = self.times.value(name, team, dt.date.fromisoformat(day)), self.sheet.cell(row, col)
+            if not ours:
+                if not _has(value):
+                    p.notes.append(tag_unknown(what, team))
+            elif not _has(value):
+                self._fill(p, row, name, ours)
+            elif not (_same_tier(value, ours) if name == "tier" else _plain(_text(value)) == _plain(ours)):
+                self._clash(p, row, name, what, _text(value), str(ours), ours)
 
     def _vod(self, p: MapPlan, row: int) -> None:
         """O link do vídeo no começo do mapa. O de outro vídeo da mesma partida fica como está."""
@@ -720,5 +858,6 @@ class _HomePlanner(_Planner):
             return
         start = start_of(p.out)
         video = self.origin.get((cell.row, cell.col))
+        notes = [TAG_NOTE if cell.tag else "", f'preenchido agora pelo vídeo "{video}"' if video else ""]
         p.clashes.append(Clash(p.label, "", what, theirs[:60], ours, (cell,), _url(start) if start else "",
-                               f'preenchido agora pelo vídeo "{video}"' if video else ""))
+                               "; ".join(n for n in notes if n)))

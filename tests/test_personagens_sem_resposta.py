@@ -186,6 +186,16 @@ def test_the_first_round_does_not_get_the_operators_of_the_second():
     assert windows[id(rounds[1])][1] > 700.0
 
 
+def test_the_cards_between_the_two_actions_are_of_the_second():
+    """CAG 11/4 Bank round 7: os cards da escolha do round 8 caíam na janela dele e desmentiam a barra (0.17.67)."""
+    rounds = [RoundEvent(t, t + 3, no, "W", "banner", 0.95) for no, t in ((6, 500.0), (7, 1070.0), (8, 1070.0), (9, 1300.0))]
+    rounds[1].placeholder = True
+    action = _screens(620.0, FIRST) + _screens(940.0, SECOND)
+    windows = {id(ev): (lo, hi) for ev, lo, hi in P._unread_banners([MatchMap(1, rounds, name="Bank")], {"acao": action}, set())}
+    end = max(row[2] for row in _screens(620.0, FIRST))
+    assert windows[id(rounds[1])][1] == end == windows[id(rounds[2])][0]
+
+
 def test_the_two_rounds_stay_without_answer_when_the_screens_do_not_show_two_actions():
     for action in (_screens(620.0, FIRST),                                                        # só uma
                    _screens(560.0, FIRST) + _screens(750.0, SECOND) + _screens(940.0, SECOND),    # três: qual é de quem?
@@ -272,6 +282,26 @@ def test_the_order_of_one_side_only_is_not_enough():
     new = {11: VIEWS[1], 13: VIEWS[3], 14: VIEWS[4]}
     rounds = [_bar(FIRST, new), _bar(SECOND, VIEWS), _bar(BORDER, VIEWS)]
     assert _new(rounds, 0, deaths=[(who, _slots(who, new)) for who in ("Spiritz", "GMZ")]) == {}
+
+
+def test_the_first_round_needs_the_colors_and_the_same_order_in_the_next_two():
+    new = {11: VIEWS[1], 12: VIEWS[2], 13: VIEWS[3], 14: VIEWS[4]}
+    whose = {tile: WHO[order[-1]] for tile, order in new.items()}
+    rounds = [_bar(FIRST, new), _bar(SECOND, VIEWS), _bar(BORDER, VIEWS)]
+    colors = _colors(rounds, whose)
+    assert _new(rounds, 0, colors=colors) == FIRST
+    assert _new(rounds, 0) == {} and _new(rounds[:2], 0, colors=colors[:2]) == {}       # sem as cores; só um round depois
+    # a cor de um só (a tela do Kason não está na grade, ou todos têm a cor do jogo menos o Hotancold)
+    assert _new([{tile: rounds[0][tile] for tile in (11, 12, 13)}, *rounds[1:]], 0, colors=colors) == {}
+    # a ordem era outra no round 1: o Hotancold e o Atom, ou o Kason e o GMZ, em lugares trocados em todas as telas
+    for swap in ("HA", "KG"):
+        other = {tile: order.translate(str.maketrans(swap, swap[::-1])) for tile, order in new.items()}
+        here = [_bar(FIRST, other), *rounds[1:]]
+        got = _new(here, 0, colors=_colors(here, {tile: WHO[order[-1]] for tile, order in other.items()}))
+        assert got == {}
+    # e outra já no round 3: não se sabe qual era a do 1
+    late = [rounds[0], rounds[1], _bar(BORDER, {**VIEWS, 0: "KSAHG"})]
+    assert _new(late, 0, colors=_colors(late, whose)) == {}
 
 
 def test_a_death_and_a_color_say_which_screen_is_whose():
@@ -366,7 +396,8 @@ def test_the_color_comes_from_the_small_pictures_of_the_icons():
 
 
 def test_the_first_round_of_a_map_on_new_screens():
-    """CAG 11/4 Bank round 1, da decisão inteira: sem as cores ninguém sai; com elas saem os dois que têm cor própria, e só eles."""
+    """CAG 11/4 Bank round 1, da decisão inteira: sem as cores ninguém sai. Com elas, a cor só do Hotancold e a só do Kason dizem de quem
+    são duas das telas, e a ordem dos dois rounds seguintes dá os cinco (0.17.67; antes saíam só os dois da cor)."""
     new = {11: VIEWS[1], 12: VIEWS[2], 13: VIEWS[3], 14: VIEWS[4]}
     whose = {**OWNERS, **{tile: WHO[order[-1]] for tile, order in new.items()}}
     action, thumbs, rounds = [], [], []
@@ -378,7 +409,7 @@ def test_the_first_round_of_a_map_on_new_screens():
         rounds.append(ev)
     data = {"jogadores": list(P.PLAYERS), "corridas": [], "lugares": [], "acao": action}
     doubts = dict.fromkeys(P.PLAYERS, "?")
-    for icons, first in ({}, doubts), ({"miniaturas": thumbs}, {**doubts, "Hotancold": FIRST["Hotancold"], "Kason": FIRST["Kason"]}):
+    for icons, first in ({}, doubts), ({"miniaturas": thumbs}, FIRST):
         maps = [MatchMap(1, rounds, name="Bank")]
         P.decide(maps, data)
         P.by_owner(maps, P.with_colors({"personagens": data, "icones": icons}))

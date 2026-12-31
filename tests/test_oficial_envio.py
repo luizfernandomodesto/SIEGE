@@ -102,6 +102,10 @@ class FakeScript:
         if ask["acao"] == "ler_homepage":
             return self.home
         rows, first = self.home["linhas"], self.home["primeira"]
+        if ask["acao"] == "ordenar_homepage":                # (a ordenação de verdade: test_homepage_ordem.py)
+            assert ask["linhas"] == [[r[0], r[1], r[3]] for r in rows] and sorted(ask["ordem"]) == list(range(first, first + len(rows)))
+            rows[:] = [rows[n - first] for n in ask["ordem"]]
+            return {"ok": True, "ordenadas": len(rows), "aviso": ""}
         self.fresh.append(ask["novas"])
         rows += [[""] * len(self.home["cabecalho"]) for _ in ask["novas"]]
         for r, c, before, after in ask["celulas"]:
@@ -806,9 +810,26 @@ def test_a_death_marked_in_the_middle_makes_the_round_his():
     script.before_write = [lambda: script.put(16, "Spiritz Died", True)]
     s = sending(script, map_out())
     s.send()
-    assert kills_in(script, 16) == NOBODY and dead(script, 16) == ["Spiritz"] and not s.error
+    # (0.17.67: quem o programa viu matar fica em branco até a resposta dele, e não com 0)
+    assert kills_in(script, 16) == {**NOBODY, "Atom": "", "GMZ": ""} and dead(script, 16) == ["Spiritz"] and not s.error
     assert [(x.what, x.sheet, x.program) for _, x in s.clashes] == [
         ("Kills", "nenhuma", "Atom 2, GMZ 1"), ("Spiritz Died", "morreu", "não morreu"), ("Kason Died", "não morreu", "morreu")]
+
+
+def test_no_zero_where_the_program_saw_a_kill():
+    """(0.17.67) O round que ele preencheu em parte: o Atom estava em branco e recebia 0, com 2 kills lidas pelo programa."""
+    script = border(GMZ_Kills=1)
+    s = sending(script, map_out())
+    s.send()
+    assert kills_in(script, 16) == {**NOBODY, "GMZ": 1, "Atom": ""}
+    [(_, x)] = [c for c in s.clashes if c[1].what == "Kills"]
+    assert (x.sheet, x.program) == ("GMZ 1", "Atom 2, GMZ 1")
+    s.replace(s.clashes)
+    assert kills_in(script, 16) == {**NOBODY, "GMZ": 1, "Atom": 2} and not s.error
+    # com 5 kills postas por ele o round está completo, e o branco é 0
+    script = border(GMZ_Kills=3, Kason_Kills=2)
+    sending(script, map_out()).send()
+    assert kills_in(script, 16) == {**NOBODY, "GMZ": 3, "Kason": 2}
 
 
 def test_a_write_cut_in_the_middle_finishes_the_round():

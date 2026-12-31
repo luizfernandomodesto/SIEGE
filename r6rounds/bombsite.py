@@ -203,6 +203,11 @@ CLOSE_RUN = 3                   # quadros da bomb numa tela para ela contar na s
 # CAG 6/28 Lair round 9, sem aviso nenhum, deu "(Lair) Bunks" em 6 quadros seguidos (0,2 s). Longe da mensagem, as 11
 # leituras erradas daquelas 27,8 h duraram no máximo 2 quadros da passada (0,5 s)
 CLOSE_FULL = 30
+# O aviso que some antes de ``CLOSE_RUN`` quadros (a tela morreu, trocou de jogador ou abriu outra coisa logo que ele nasceu:
+# M80 27/8 Fortress round 5, 2 quadros em cada uma de 4 telas) vale quando tantas telas da grade o leram juntas, junto da
+# mensagem do feed e todas com a nota de ``ALONE``
+BRIEF_TILES = 2
+BRIEF_RUN = 2
 SPAN_IDS = 100                  # o número da tela na segunda olhada é o dela no trecho mais isto vezes o trecho
 
 _molds: dict | None = None
@@ -517,11 +522,14 @@ def _closer(seen: list[tuple], told: list[list[float]] = ()) -> str:
     """A bomb da segunda olhada (``look_closer``), que lê 15 vezes mais quadros: só contam as corridas com ``CLOSE_RUN``
     quadros. Cada trecho é decidido sozinho (o número das telas recomeça em cada um: a mesma tela em dois trechos não são
     duas), com duas telas, ou com uma e a mensagem do feed. A tela cheia sem a mensagem tem que mostrar o aviso pelo
-    mesmo tempo que a passada pede (``CLOSE_FULL``). Trechos com bombs diferentes: nenhuma."""
+    mesmo tempo que a passada pede (``CLOSE_FULL``). Trechos com bombs diferentes: nenhuma. Sem nenhuma corrida desse
+    tamanho, o aviso curto que várias telas leram juntas (``_brief``)."""
     spans: dict[int, list[tuple]] = {}
     for run, site, note in seen:
         if run[4] >= CLOSE_RUN:
             spans.setdefault(run[1] // SPAN_IDS, []).append((run, site, note))
+    if not spans:
+        return _brief(seen, told)
     found = set()
     for group in spans.values():
         votes: dict[str, int] = {}
@@ -532,6 +540,21 @@ def _closer(seen: list[tuple], told: list[list[float]] = ()) -> str:
         found.add(_winner(votes, CLOSE_RUN))
     found.discard("")
     return found.pop() if len(found) == 1 else ""
+
+
+def _brief(seen: list[tuple], told: list[list[float]]) -> str:
+    """A bomb do aviso que durou menos que ``CLOSE_RUN`` quadros em todas as telas: ``BRIEF_TILES`` telas da grade no mesmo
+    trecho, a até ``SAME_S`` uma da outra e junto da mensagem do feed, cada uma com a nota que uma tela sozinha pede
+    (``ALONE``). Qualquer outra bomb lida, mesmo com nota baixa ou num quadro só: nenhuma."""
+    if len({site for _, site, _ in seen}) != 1:
+        return ""
+    sure = [run for run, _, note in seen
+            if run[5] < FULL_W and run[4] >= BRIEF_RUN and note >= 100 * ALONE and _near(run, told)]
+    for a in sure:
+        tiles = {run[1] for run in sure if run[1] // SPAN_IDS == a[1] // SPAN_IDS and 0 <= run[2] - a[2] <= SAME_S}
+        if len(tiles) >= BRIEF_TILES:
+            return seen[0][1]
+    return ""
 
 
 def _lists_of(data: dict, wanted: list[str], lo: float, hi: float, which: str):

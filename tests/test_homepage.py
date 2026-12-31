@@ -33,6 +33,7 @@ TITLES = {2: "DAY ", 3: "TEAM", 4: "Tier", 5: " MAP", 6: "Win ATK", 7: "Loss ATK
           37: "W", 38: "VOD LINK", 41: "OPK & OPD", 46: "Others Ind. Stats", 48: "Strats Stats", 49: "Bomb Stats",
           50: "Homepage Info", 52: "ATK", 54: "DEF"}                       # (52 e 54: as listas dos ícones)
 CHECKS = (41, 46, 48, 49, 50)
+COLUMN = {c: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[c - 1] if c <= 26 else "A" + chr(38 + c) for c in BAN_COLS}
 
 
 def vod(second, video=VIDEO):
@@ -327,7 +328,15 @@ def test_a_line_that_may_be_the_same_match_is_asked():
     p = one(his(bans=OTHER, result="8x4", url=vod(10, "outrovideo3")))               # o mesmo time e mapa duas vezes no dia
     assert (p.kind, p.rows[0]) == ("novo", FIRST + 2) and "com outros bans: é outra partida?" in p.confirm
     p = one(his(when="2027-03-04", bans=()))                                         # do dia vizinho, sem os bans
-    assert p.kind == "novo" and "um dia de diferença: é outra partida?" in p.confirm
+    # (0.17.67) a pergunta deixa dizer "é esta linha", que só completa o que falta nela, ou "usar uma linha nova"
+    assert (p.kind, p.rows[0], p.confirm, p.fresh) == (
+        "existente", FIRST + 1, f"a linha {FIRST + 1} tem Border contra Five Fears em 03/04, e o vídeo é de 03/05: é a deste mapa?",
+        H.NEW_LINE)
+    assert not {"day", "team", "map"} & values(p).keys() and values(p)["ban:0"] == BANS[0]
+    home, border = read(book(SSG, his(when="2027-03-04", bans=()))), ours()
+    [yes], [new] = H.plan(home, [border], yes={0}), H.plan(home, [border], fresh={0})
+    assert (yes.kind, yes.rows[0], yes.confirm, yes.fills) == ("existente", FIRST + 1, "", p.fills)
+    assert (new.kind, new.rows[0], new.confirm) == ("novo", FIRST + 2, "")
     p = one(his(when="2027-03-04", bans=OTHER))
     assert (p.kind, p.confirm) == ("novo", "")
     p = one(his(when="2027-03-04", result="8x4", url=vod(10, "outrovideo3")))        # os bans de sempre, outro jogo
@@ -358,24 +367,25 @@ def test_the_new_line_looks_like_his(tmp_path):
     s = sending(script, ours(), later(ours("Labs", date="2027-03-06", video="live 2")), folder=tmp_path)
     s.send()
     assert (s.error, s.warnings, s.waiting, s.clashes, s.left, s.filled) == ("", [], [], [], 0, 38)
-    row = FIRST + 2
-    assert [m.plan.rows[0] for m in s.maps] == [row, row + 1]
+    row = FIRST + 1                                         # (0.17.67) em ordem: a do dia 6 em cima, a do dia 5 embaixo dela
+    assert [m.plan.rows[0] for m in s.maps] == [row, FIRST] and all(m.in_order for m in s.maps)
     assert script.at(row, "day") == {"v": 46451, "n": "mm/dd/yy", "cor": "dele"}
     assert {k: script.value(row, k) for k in FULL if k not in ("day", "link")} == {
         k: v for k, v in FULL.items() if k not in ("day", "link")}
     assert (script.value(row, "link"), script.at(row, "link")["link"], script.at(row, "link")["estilo"]) == (
         "Link", FULL["link"], "branco")
     assert script.value(row, "tier") == ""
-    for new in (row, row + 1):
+    for new in (FIRST, row):
         assert all(script.at(new, c) == {"v": False, "regra": {"tipo": "CHECKBOX"}, "cor": "dele"} for c in CHECKS)
         assert script.value(new, 52) == script.value(new, 54) == ""
     for i, col in enumerate(BAN_COLS):
         assert script.at(row, f"ban:{i}")["cor"] == "dele"
-        assert script.at(row, col + 1)["f"] == script.at(FIRST, col + 1)["f"].replace(str(FIRST), str(row))
-    assert script.home["alturas"][str(row)] == script.home["alturas"][str(row + 1)] == 33
+        assert script.at(row, col + 1)["f"] == f"=ICONE({COLUMN[col]}{row};$AZ:$AZ)"
+    assert script.home["alturas"][str(FIRST + 2)] == script.home["alturas"][str(FIRST + 3)] == 33
     assert script.home["filtro"] == {"l": TITLE_ROW, "c": 2, "nl": 5, "nc": 49, "criterios": {"4": "só os 2"}}
-    now = shape(script)                                     # o resto da aba fica como estava
-    assert now[:row - 1] == old[:row - 1] and now[row + 1:] == old[row + 1:]
+    now = shape(script)                                     # o resto da aba fica como estava, e as dele, embaixo das novas
+    assert now[:FIRST - 1] == old[:FIRST - 1] and now[FIRST + 3:] == old[FIRST + 3:]
+    assert [moved(x, FIRST + 2 + i, FIRST + i) for i, x in enumerate(now[FIRST + 1:FIRST + 3])] == old[FIRST - 1:FIRST + 1]
     lines = sent_file(tmp_path / "live", "enviado_homepage.csv")
     assert len(lines) == 19 and not (tmp_path / "live" / E.SENT_FILE).exists()
     # de novo: nada a fazer
@@ -389,7 +399,7 @@ def test_a_full_tab_gets_more_lines_and_a_missing_model_is_no_problem():
     script = Script(book(SSG, FEARS, blank=0))
     s = sending(script, ours(), later(ours("Labs")))
     s.send()
-    assert not s.error and len(script.home["linhas"]) == FIRST + 3 and script.value(FIRST + 3, "map") == "Labs"
+    assert not s.error and len(script.home["linhas"]) == FIRST + 3 and [x[1] for x in teams(script)] == ["Labs", "Border", "Bank", "Kafe"]
     script = Script(book(filtro=False))                    # a tabela vazia
     s = sending(script, ours("Border", team="ACME"))
     s.send()
@@ -425,7 +435,9 @@ def test_the_model_is_a_whole_line():
         if out.map == "Border":                              # (0.17.62) a linha que ele começou é pergunta: "é a deste mapa?"
             assert (s.error, s.waiting, s.maps[0].fresh) == ("", [0], H.NEW_LINE)
             s.confirm([0])
-        assert (s.error, s.warnings, s.waiting) == ("", [], [])
+        assert (s.error, s.waiting) == ("", [])             # (a linha que ele começou está embaixo de uma mais antiga)
+        assert (s.warnings == []) if out.map == "Border" else (f"mais nova para a mais antiga (veja a linha {FIRST + 2})"
+                                                               in s.warnings[0] and len(s.warnings) == 1)
     for row in (FIRST + 3, FIRST + 4):
         assert [script.at(row, c)["v"] for c in CHECKS] == [False] * len(CHECKS)
         assert all(script.at(row, c)["regra"]["tipo"] == "CHECKBOX" for c in CHECKS)
@@ -434,7 +446,7 @@ def test_the_model_is_a_whole_line():
     script = Script(book(his("2027-03-04", url=vod(10, "outrovideo1"), boxes=False)))
     s = sending(script, of(ours("Labs", bans=OTHER, date="2027-03-08"), "outrovideo8"))
     s.send()
-    assert not s.error and all(script.at(FIRST + 1, c + 1).get("f") for c in BAN_COLS)
+    assert not s.error and all(script.at(FIRST, c + 1).get("f") for c in BAN_COLS)
     assert s.warnings == ["as linhas novas da Homepage entraram sem as caixinhas: tire o filtro e copie da linha de cima"]
 
 
@@ -463,7 +475,8 @@ def test_the_script_refuses_what_is_not_its_job():
     row, d = FIRST + 2, NAMES["day"]
     dated = [row, d, "", "2027-03-05"]
     for cells, novas, code in (
-            ([dated, [row, NAMES["tier"], "", 2]], [row], "coluna"),                  # o Tier é dele
+            ([dated, [row, NAMES["tier"], "", 4]], [row], "valor"),                   # o Tier é 1, 2 ou 3
+            ([dated, [row, NAMES["tier"], "", "2"]], [row], "valor"),
             *(([dated, [row, c, "", True]], [row], "coluna") for c in CHECKS),
             ([dated, [row, BAN_COLS[0] + 1, "", "x"]], [row], "coluna"),              # a fórmula do ícone
             ([[row + 1, d, "", "2027-03-05"]], [row + 1], "mudou"),                   # deixaria um buraco
@@ -540,7 +553,7 @@ def test_a_filter_that_hides_lines():
     script.home["escondidas"] = [FIRST + 1]                # o modelo é a linha de cima dela
     s = sending(script, ours())
     s.send()
-    row = FIRST + 2
+    row = FIRST                                            # (em ordem: a de 03/05 em cima)
     assert (s.error, s.warnings) == ("", []) and script.at(row, BAN_COLS[0] + 1)["f"] == f"=ICONE(I{row};$AZ:$AZ)"
     script = Script(book(SSG, FEARS))
     script.home["escondidas"] = [FIRST, FIRST + 1]         # todas: o mapa entra, e a janela diz o que faltou
@@ -552,6 +565,7 @@ def test_a_filter_that_hides_lines():
     script.home["escondidas"] = [FIRST, FIRST + 1]         # o mesmo na linha que ele começou à mão
     s = sending(script, ours())
     s.send()
+    row = FIRST + 2                                        # (a linha é dele: fica onde ele pôs)
     assert not s.error and script.value(row, "ban:0") == "grim" and not script.at(row, BAN_COLS[0] + 1).get("f")
     assert len(s.warnings) == 1 and s.warnings[0].startswith("as linhas da Homepage ficaram sem os ícones dos bans (a tab")
 
@@ -576,14 +590,24 @@ def test_what_someone_types_where_the_icon_goes_stays():
 
 
 @needs_node
-def test_a_filter_lost_when_google_goes_down():
-    script = Script(book(SSG, FEARS))
-    sending(script, ours()).send()
-    at = script.order.index("createFilter") + 1
-    script = Script(book(SSG, FEARS), falhas={"queda": {"chamada": at, "seguidas": 3}})
-    s = sending(script, ours())
+def test_a_filter_lost_when_google_goes_down(monkeypatch):
+    old = played(when="2027-03-09", team="Shopify", name="Bank", url=vod(10, "outrovideo1"))     # (a nova já fica no lugar)
+    script = Script(book(old))
+    orders = []
+    post = Script.__call__
+
+    def noted(self, *a):
+        out = post(self, *a)
+        orders.append(self.order)
+        return out
+
+    monkeypatch.setattr(Script, "__call__", noted)
+    sending(script, ours(team="SHOPIFY")).send()
+    at = next(o.index("createFilter") + 1 for o in orders if "createFilter" in o)
+    script = Script(book(old), falhas={"queda": {"chamada": at, "seguidas": 3}})
+    s = sending(script, ours(team="SHOPIFY"))
     s.send()
-    assert not s.error and not script.home["filtro"] and script.value(FIRST + 2, "map") == "Border"
+    assert not s.error and not script.home["filtro"] and script.value(FIRST + 1, "map") == "Border"
     assert "o filtro da Homepage pode ter saído" in s.warnings[0]
 
 
@@ -662,11 +686,11 @@ def test_the_maps_left_unmarked_keep_waiting():
     s.send()
     assert s.waiting == [0, 1, 2]
     s.confirm([1])
-    assert (s.error, s.waiting) == ("", [0, 2]) and script.value(FIRST + 2, "map") == "Labs"
+    assert (s.error, s.waiting) == ("", [0, 2]) and news(script) == ["Labs"]
     s.confirm([2])
-    assert (s.error, s.waiting) == ("", [0]) and script.value(FIRST + 3, "map") == "Border"
+    assert (s.error, s.waiting) == ("", [0]) and news(script) == ["Border", "Labs"]
     s.confirm([0])
-    assert (s.error, s.waiting) == ("", []) and script.value(FIRST + 4, "map") == "Bank"
+    assert (s.error, s.waiting) == ("", []) and news(script) == ["Border", "Labs", "Bank"]
 
 
 @needs_node
@@ -733,6 +757,28 @@ def test_an_old_script_says_how_to_update():
     assert err.value.code == "versao" and str(err.value) == oficial_rede.UPDATE_SCRIPT
 
 
+def news(script) -> list:
+    """Os mapas das linhas de cima das duas de sempre (``SSG`` e ``FEARS``), que continuam embaixo: as novas, em ordem."""
+    names = [x[1] for x in teams(script)]
+    assert names[-2:] == ["Bank", "Kafe"]
+    return names[:-2]
+
+
+def drop(script, row) -> None:
+    """Ele apaga a linha: as de baixo sobem, com as fórmulas."""
+    lines = script.home["linhas"]
+    del lines[row - 1]
+    for n, cells in enumerate(lines[row - 1:], start=row):
+        for c in cells:
+            if isinstance(c, dict) and "ICONE" in c.get("f", ""):
+                c["f"] = c["f"].replace(f"{n + 1};", f"{n};")
+
+
+def moved(cells, row, to) -> list:
+    """A linha (de ``shape``) com as fórmulas como ficam em outra linha."""
+    return [(str(v).replace(f"{row};", f"{to};") if str(v).startswith("=ICONE") else v, url) for v, url in cells]
+
+
 def teams(script) -> list:
     """O que ficou na tabela: (time, mapa, 1º ban), da primeira linha até a última com alguma coisa."""
     rows = [tuple(script.value(row, name) for name in ("team", "map", "ban:0")) for row in range(FIRST, len(script.home["linhas"]) + 1)]
@@ -748,12 +794,12 @@ def test_another_team_on_the_same_day_and_map():
     s.send()
     assert 'o time "ACME" nunca apareceu' in s.maps[0].waiting and "Five Fears" not in s.maps[0].plan.label
     s.confirm([0])
-    assert teams(script)[-1] == ("ACME", "Border", OTHER[0]) and len(teams(script)) == 3
+    assert teams(script)[-1] == ("ACME", "Border", OTHER[0]) and len(teams(script)) == 3     # (a tabela não estava em ordem)
     script = Script(book(SSG, FEARS))                         # as duas partidas na mesma pasta: um sim basta
     s = sending(script, of(ours(), "videofears1"), new)
     s.send()
     s.confirm(s.waiting)
-    assert not s.waiting and teams(script)[2:] == [("Five Fears", "Border", BANS[0]), ("ACME", "Border", OTHER[0])]
+    assert not s.waiting and teams(script)[:2] == [("ACME", "Border", OTHER[0]), ("Five Fears", "Border", BANS[0])]
 
 
 @needs_node
@@ -797,15 +843,15 @@ def test_what_he_erased_does_not_come_back():
     s = sending(script, of(ours("Bank"), "video000001"), of(ours("Kafe", bans=OTHER), "video000002"),
                 of(ours("Labs", team="ACME"), "videodaacme"))
     s.send()
-    assert s.waiting == [2] and [x[1] for x in teams(script)[2:]] == ["Bank", "Kafe"]
-    script.home["linhas"][FIRST + 1][NAMES["result"] - 1]["v"] = ""       # apagou um placar do Bank
-    script.home["linhas"][FIRST + 2] = [""] * WIDTH                       # e a linha toda do Kafe
+    assert s.waiting == [2] and news(script) == ["Kafe", "Bank"]
+    script.home["linhas"][FIRST][NAMES["result"] - 1]["v"] = ""      # apagou um placar do Bank
+    drop(script, FIRST)                                              # e a linha toda do Kafe
     s.confirm([2])
-    assert not s.error and script.value(FIRST + 1 + 1, "result") == ""
-    assert [x[1] for x in teams(script)[2:]] == ["Bank", "Labs"]
+    assert not s.error and script.value(FIRST + 1, "result") == ""
+    assert news(script) == ["Labs", "Bank"]
     assert s.waiting == [1] and s.maps[1].waiting == E.GONE and not s.left
     s.confirm([1])                                                        # se ele quer de novo, é só marcar
-    assert [x[1] for x in teams(script)[2:]] == ["Bank", "Labs", "Kafe"] and script.value(FIRST + 2, "result") == ""
+    assert news(script) == ["Labs", "Kafe", "Bank"] and script.value(FIRST + 2, "result") == ""
 
 
 @needs_node
@@ -829,7 +875,7 @@ def test_the_yes_works_when_the_other_video_was_refused():
     assert [bool(m.refused) for m in s.maps] == [True, True, False]
     if s.waiting:                                             # (a dúvida dele mudou: agora o 1º está de fora)
         s.confirm([2])
-    assert not s.maps[2].waiting and [x[:2] for x in teams(script)[2:]] == [("ACME", "Border")]
+    assert not s.maps[2].waiting and teams(script)[0][:2] == ("ACME", "Border") and len(news(script)) == 1
 
 
 @needs_node
@@ -853,7 +899,7 @@ def test_the_other_video_takes_the_place_of_a_refused_one():
     s.client.write = refuse
     s.confirm([2])
     assert not s.error and not s.waiting and [bool(m.refused) for m in s.maps] == [True, False, False]
-    assert teams(script)[2:] == [("Five Fears", "Border", BANS[0]), ("ACME", "Labs", BANS[0])]
+    assert teams(script)[:-2] == [("ACME", "Labs", BANS[0]), ("Five Fears", "Border", BANS[0])]
 
 
 @needs_node
@@ -883,17 +929,17 @@ def test_trying_again_sends_what_is_marked_now():
     assert s.error and s.waiting == [0, 1, 2] and not script.touched
     script.faults = {}
     s.retry([1])
-    assert not s.error and s.waiting == [0, 2] and [x[1] for x in teams(script)[2:]] == ["Kafe"]
+    assert not s.error and s.waiting == [0, 2] and news(script) == ["Kafe"]
     # e o que ele apagou não volta: nem com a falha, nem com a pergunta de um mapa que ele nunca mandou
-    script.home["linhas"][FIRST + 1] = [""] * WIDTH
+    drop(script, FIRST)
     script.faults = {"abrir": "sem rede"}
     s.confirm([2])
     script.faults = {}
     s.retry([2])
-    assert not s.error and [x[1] for x in teams(script)[2:]] == ["Labs"]
+    assert not s.error and news(script) == ["Labs"]
     assert s.waiting == [0, 1] and s.maps[0].choice and s.maps[1].waiting == E.GONE
     s.retry()
-    assert s.waiting == [0, 1] and [x[1] for x in teams(script)[2:]] == ["Labs"]
+    assert s.waiting == [0, 1] and news(script) == ["Labs"]
 
 
 @needs_node
@@ -954,14 +1000,14 @@ def test_two_days_in_a_row_marked_together():
     s.send()
     assert s.maps[2].waiting == "você também está enviando Bank contra Five Fears em 03/09, um dia de diferença: é outra partida?"
     s.confirm([1, 2])
-    assert not s.error and s.waiting == [0] and [x[1] for x in teams(script)[2:]] == ["Bank", "Bank"]
+    assert not s.error and s.waiting == [0] and news(script) == ["Bank", "Bank"]
     script = Script(book(SSG, FEARS))                         # o do dia 9 já foi quando ele responde: é a mesma pergunta
     s = sending(script, of(ours("Bank", bans=(), date="2027-03-09"), "video000002"),
                 of(ours("Bank", bans=OTHER, date="2027-03-10"), "video000003"))
     s.send()
-    assert s.waiting == [1] and [x[1] for x in teams(script)[2:]] == ["Bank"]
+    assert s.waiting == [1] and news(script) == ["Bank"]
     s.confirm([1])
-    assert not s.error and not s.waiting and [x[1] for x in teams(script)[2:]] == ["Bank", "Bank"]
+    assert not s.error and not s.waiting and news(script) == ["Bank", "Bank"]
 
 
 @needs_node
@@ -1230,12 +1276,12 @@ def test_the_new_line_has_the_team_of_the_tactics_tab_and_starts_at_the_first_se
     """Nada achado: a linha nova entra embaixo da última, com o time escrito como o bloco da "Dados das Taticas" daquele dia e
     mapa (é por ele que os bans de lá puxam os daqui), o link do começo do mapa do segundo 1 para cima e "?" no ban não lido."""
     script = Logged(tactics(book(SSG, FEARS), ("Aurora", "2027-03-05", "Border", True, VIDEO)))
-    assert script.ask(acao="ler_homepage")["versao"] == 5
+    assert script.ask(acao="ler_homepage")["versao"] == 6
     out = ours(team="ZENITE", bans=(*BANS[:11], ""))
     out = replace(out, rounds=(replace(out.rounds[0], url=link(0)), *out.rounds[1:]))       # o round 1 em 0:00 do vídeo
     s = sending(script, out, folder=tmp_path, new=True, dados=tactics_of(script))
     s.send()
-    new = FIRST + 2
+    new = FIRST                                              # (em ordem: é a mais nova)
     assert (s.error, s.warnings, s.waiting, s.left) == ("", [], [], 0) and no_old_script(s)
     assert (s.maps[0].kind, s.maps[0].plan.rows) == ("novo", (new, new)) and s.maps[0].label == "Aurora 03/05 Border"
     assert (script.value(new, "team"), script.value(new, "map"), script.value(new, "result")) == ("Aurora", "Border", "7x5")
@@ -1261,7 +1307,7 @@ def test_the_spelling_of_the_tactics_tab_wins_over_the_old_lines_and_both_are_sa
     script = Script(tactics(book(SSG, old), ("Five Fears", "2027-03-05", "Border", True)))
     s = sending(script, ours(), new=True, dados=tactics_of(script))
     s.send()
-    assert (s.error, s.waiting) == ("", []) and script.value(FIRST + 2, "team") == "Five Fears"
+    assert (s.error, s.waiting) == ("", []) and script.value(FIRST, "team") == "Five Fears"
     assert s.maps[0].notes == ['o time vai como "Five Fears", igual ao bloco da Dados das Taticas, para os bans aparecerem lá '
                                '(as outras linhas da Homepage dizem "5 Fears")']
     # sem a outra aba, vale o que a Homepage já usa (como até a 0.17.61)
@@ -1269,7 +1315,7 @@ def test_the_spelling_of_the_tactics_tab_wins_over_the_old_lines_and_both_are_sa
     s = sending(script, ours(), new=True)
     s.send()
     assert (s.error, s.waiting, s.maps[0].notes, s.maps[0].dados_bans) == ("", [], [], "")
-    assert script.value(FIRST + 2, "team") == "5 Fears"
+    assert script.value(FIRST, "team") == "5 Fears"
 
 
 @needs_node
@@ -1281,7 +1327,7 @@ def test_the_title_says_cag_and_the_tactics_tab_says_cyclops():
     s = sending(script, ours(team="CAG"), new=True, dados=tactics_of(script))
     s.send()
     assert (s.error, s.warnings, s.waiting) == ("", [], []) and no_old_script(s)
-    assert script.value(FIRST + 2, "team") == "Cyclops" and s.maps[0].dados_bans == H.BANS_SEEN
+    assert script.value(FIRST, "team") == "Cyclops" and s.maps[0].dados_bans == H.BANS_SEEN
     assert script.home["filtro"]["nl"] == 4 and script.home["filtro"]["criterios"] == {"4": "só os 2"}
     # sem a outra aba, como até a 0.17.61: o time que a Homepage não conhece é pergunta
     script = Script(tactics(book(SSG, FEARS), ("Cyclops", "2027-03-05", "Border", True)))
@@ -1303,7 +1349,7 @@ def test_another_team_in_the_tactics_tab_on_that_day_and_map_is_asked():
                                  "a linha entra com o nome de lá")
     assert s.maps[0].fresh == ""                             # (só o sim: a outra saída é mandar a outra aba primeiro)
     s.confirm([0])
-    assert (s.error, s.waiting) == ("", []) and script.value(FIRST + 2, "team") == "Aurora"
+    assert (s.error, s.waiting) == ("", []) and script.value(FIRST, "team") == "Aurora"
     # dois times nesse dia e mapa, e nenhum é o do título: a outra aba não decide nada
     script = Script(tactics(book(SSG, FEARS), ("Aurora", "2027-03-05", "Border", False),
                             ("Shopify", "2027-03-05", "Border", False)))
@@ -1361,12 +1407,12 @@ def test_bans_that_did_not_show_in_the_tactics_tab_are_a_warning_not_an_error(tm
     s = sending(script, ours(), new=True, dados=down)
     s.send()
     assert (s.error, s.warnings, s.waiting, s.maps[0].dados_bans) == ("", [], [], "")
-    assert script.value(FIRST + 2, "map") == "Border"
+    assert script.value(FIRST, "map") == "Border"
     # o mapa ainda não está na outra aba (o vídeo desmarcado, pelo botão da Homepage): nada a dizer
     script = Script(tactics(book(SSG, FEARS), ("Shopify", "2027-03-01", "Bank", True)))
     s = sending(script, ours(), dados=tactics_of(script))
     s.send()
-    assert (s.error, s.waiting, s.maps[0].dados_bans) == ("", [], "") and script.value(FIRST + 2, "team") == "Five Fears"
+    assert (s.error, s.waiting, s.maps[0].dados_bans) == ("", [], "") and script.value(FIRST, "team") == "Five Fears"
     # o mapa que espera a resposta dele não foi gravado: nada a conferir
     script = Script(tactics(book(SSG, played(when="2027-03-05", team="Five Fears")),
                             ("Five Fears", "2027-03-05", "Border", False)))
@@ -1475,11 +1521,11 @@ def test_a_new_scrim_goes_to_the_three_tabs_and_twice_writes_nothing(tmp_path, n
     assert "gravar_homepage" not in script.asked
     h = to_homepage(chained)
     assert (h.error, h.waiting, h.left) == ("", [], 0) and no_old_script(h)
-    assert [(m.kind, m.plan.rows) for m in h.maps] == [("novo", (FIRST + 2,) * 2), ("novo", (FIRST + 3,) * 2)]
-    assert teams(script)[2:] == [("Five Fears", "Border", BANS[0]), ("Five Fears", "Kafe", BANS[0])]
-    assert script.at(FIRST + 2, "link")["link"] == f"https://www.youtube.com/watch?v={VIDEO}&t=1s"
-    assert script.at(FIRST + 3, "link")["link"] == f"https://www.youtube.com/watch?v={VIDEO}&t=6300s"
-    assert (script.value(FIRST + 2, "result"), script.value(FIRST + 3, "result")) == ("7x5", "6x6")
+    assert [(m.kind, m.plan.rows) for m in h.maps] == [("novo", (FIRST + 1,) * 2), ("novo", (FIRST,) * 2)]     # (o último do vídeo em cima)
+    assert teams(script)[:-2] == [("Five Fears", "Kafe", BANS[0]), ("Five Fears", "Border", BANS[0])]
+    assert script.at(FIRST + 1, "link")["link"] == f"https://www.youtube.com/watch?v={VIDEO}&t=1s"
+    assert script.at(FIRST, "link")["link"] == f"https://www.youtube.com/watch?v={VIDEO}&t=6300s"
+    assert (script.value(FIRST + 1, "result"), script.value(FIRST, "result")) == ("7x5", "6x6")
     # tudo de novo, do começo (a pasta já tem a marca): nada é gravado em nenhuma das três abas
     done = len(script.asked)
     again = to_tactics([E.Item(i.out, folder, scrim_nova.ler(folder)) for i in items])

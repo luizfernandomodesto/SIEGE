@@ -1398,7 +1398,8 @@ Esse token só consegue *ler* este repositório; fica guardado em
 | `Documentos\R6 Rounds\resultados` | os resultados (`mapaN.txt`, relatório, imagens dos banners) | só se você apagar: são seus |
 | `%LOCALAPPDATA%\R6 Rounds\videos` | o vídeo baixado, durante a análise | sempre, ao terminar, também se der erro; sobras de análises interrompidas são apagadas na próxima abertura, se tiverem mais de 6 horas |
 | pasta temporária do Windows | o instalador de uma atualização | na abertura seguinte do programa |
-| `%APPDATA%\R6 Rounds\config.json` | suas opções, o token do GitHub e a ligação com a planilha oficial (o link, o endereço do script e a chave) | ao desinstalar |
+| `%APPDATA%\R6 Rounds\config.json` | suas opções, o token do GitHub e a ligação com a planilha oficial (o link, o endereço do script e a chave). Ao lado ficam uma cópia (`config.json.bak`), usada se ele estragar, e o estragado (`config_estragado.json`) | ao desinstalar |
+| `%APPDATA%\R6 Rounds\regioes_tiers.json` | o Tier e a região de cada time, da aba "Regiões e Tiers". Ao lado fica a cópia da vez anterior (`regioes_tiers.json.bak`) | ao desinstalar |
 
 ## Uso
 
@@ -1539,7 +1540,9 @@ programa continua "?" (o alerta mostra o que ela leu).
   de lá pode ver: os termos dele pedem para não mandar nada confidencial.
 - **A chave** fica só neste PC (`%APPDATA%\R6 Rounds\ia_google.json`), fora da pasta de resultados. Não a mande para ninguém.
 - **Cota:** um pedido por mapa. Quando a de um modelo acaba, o programa passa ao próximo; quando acabam todas, diz quais mapas ficaram sem
-  a IA. Ela volta à meia-noite do horário do Pacífico. O último modelo da lista erra mais: o que ele acusa sai em "só para saber".
+  a IA. Ela volta à meia-noite do horário do Pacífico. Os mapas com kills em dúvida vão primeiro, e o pedido que volta com erro não é
+  repetido na hora, porque também gasta a cota. Com a fila parada, o programa tenta de novo a cada 10 minutos (até 6 vezes por live; a
+  que só espera a cota do dia, sem limite) as lives da fila que ficaram sem resposta.
 - **Conferir uma pasta...** faz o mesmo em lives já rodadas (ou `python -m r6rounds --conferir-com-ia PASTA`), e tem o botão **Parar**. Mudam
   o `alertas.json` e o `ia_google.txt` da pasta do vídeo (as respostas ficam em `ia_google_respostas.json`); a `planilha.xlsx` e o
   `resultado.txt` ficam como estavam. Se a live for analisada de novo no meio, nada é gravado nela.
@@ -1568,7 +1571,12 @@ O botão **Enviar para a oficial**, em cada vídeo pronto, preenche a aba "Dados
 planilha do time com o que o programa leu. **Enviar uma pasta para a oficial**, embaixo de "Abrir
 planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (também os de outro dia).
 
-- **Célula vazia**: é preenchida sozinha (time, link do round, mapa, bomb, lado, W/L, data,
+- **Primeiro a prévia** (desde a 0.17.67): o clique só lê a planilha e mostra o que vai ser preenchido, também na "Kill Timings"
+  e, na scrim nova, na Homepage: "Nada foi gravado ainda. Confira e clique em Gravar." Só o botão **Gravar** põe alguma coisa na
+  planilha. Antes de gravar, ele lê de novo: se a planilha mudou e o que ia ser gravado já não é o que você viu, nada é gravado e
+  a prévia aparece outra vez. Fechar a janela na prévia não grava nada.
+- **Desfazer** (desde a 0.17.67): veja "Desfazer um envio".
+- **Célula vazia**: é preenchida (time, link do round, mapa, bomb, lado, W/L, data,
   OPK/OPD, nome e kills, mortes, Objetivo e personagem de cada jogador).
 - **Qual bloco é o do mapa** (desde a 0.17.62, sempre pelo **mapa, pela data e pelo adversário**; a data é a de publicação do
   vídeo): se os três batem, é ele, também quando você já digitou as strats. Se só uma parte bate, ele mostra as linhas e
@@ -1612,15 +1620,19 @@ planilha geral", faz o mesmo com todos os vídeos de uma pasta de resultados (ta
 - **Dúvida sobre qual é o mapa na planilha** (outro dia, o espaço que só tem o time e o dia, time que nunca apareceu, W/L,
   lados, duelos ou links que não batem, os mesmos W/L em outro mapa do dia): nada dele é gravado antes da sua resposta. Quando
   há um bloco que pode ser o dele, são duas respostas: "É este bloco (linhas X a Y)" ou "Não é: é scrim nova, usar espaço
-  novo". A única exceção é a live que vira a meia-noite: o bloco do mesmo time e mapa no dia vizinho, com 9 ou mais W/L
-  conferidos e no máximo 1 diferente, é usado sem perguntar.
+  novo". O mesmo mapa jogado duas vezes no dia contra o mesmo time também: se os W/L dizem que pode ser outra partida, a segunda
+  resposta põe os rounds num espaço novo (desde a 0.17.67). Quando mais de um bloco pode ser o dele, você marca qual (desde a 0.17.67), e a pergunta mostra uma célula sua de
+  cada um para você reconhecer. O bloco de outro time nunca é oferecido. Se a dúvida é a mesma em todos os mapas da live, a
+  pergunta aparece uma vez só, e a resposta vale para todos. A única exceção é a live que vira a meia-noite: o bloco do
+  mesmo time e mapa no dia vizinho, com 9 ou mais W/L conferidos e no máximo 1 diferente, é usado sem perguntar.
 - **Célula que a planilha não aceita** (o valor não está na lista dela, ou ela é protegida): nada daquele
   vídeo é gravado, a janela diz qual é a célula, e os outros vídeos seguem. Se ela só não aceita o "?", ou só os
   personagens, vai todo o resto do vídeo, e a janela diz o que não foi.
 - **A planilha em inglês** (desde a 0.17.53): valem os títulos novos (Player, Objective, Ban 1 100T, Ban 1 Enemy) e os antigos (Nome,
   Objetivo...), e "Attack" e "Ataque" são o mesmo lado. O programa escreve o Side na língua que a aba já usa. O nome da aba pode
   ser "Dados das Taticas" ou "Round Data" (só um dos dois): troque o nome só depois de colar o código da 0.17.53 no Google.
-- **O Strat e o Tier ficam para você** (o Tier desde a 0.17.51), e também a **Bomb** e o **personagem** que ficaram com "?".
+- **O Tier** é o que você disse do time na aba "Regiões e Tiers" (desde a 0.17.67), só em célula vazia. Sem isso, fica para você.
+- **O Strat fica para você**, e também a **Bomb** e o **personagem** que ficaram com "?".
   Bans, HIGHLIGHT e "1vX" nunca são tocados.
 
 Antes de gravar, o programa confere que cada célula ainda está como ele viu; se alguém mexeu no meio
@@ -1635,13 +1647,17 @@ oficial**, o programa:
    que está vazio nesse bloco. O que você digitou (bomb, lado, strat) fica, e o que for diferente aparece na lista;
 2. se nada bate, usa um **espaço novo**: o primeiro bloco em branco depois de tudo o que está preenchido. Um bloco em branco no
    meio da aba nunca é usado, porque pode ser de outra scrim;
-3. depois da "Dados das Taticas" (e da "Kill Timings"), abre a janela da **Homepage** com os mapas do vídeo. Linha nova entra no fim
-   da tabela, com o nome do time escrito como na "Dados das Taticas", e a janela diz qual é. O programa não reordena a tabela.
+3. depois da "Dados das Taticas" (e da "Kill Timings"), abre a janela da **Homepage** com os mapas do vídeo. Linha nova entra
+   com o nome do time escrito como na "Dados das Taticas", vai para o lugar dela pela data, e a janela diz qual é.
    Mapa que já está lá não ganha outra linha.
 
-Se um mapa do vídeo ainda espera a sua resposta, ou se deu erro, a Homepage só vai depois. Com a caixinha **desmarcada**, um mapa
+Se um mapa do vídeo ainda espera a sua resposta, ou se deu erro, a Homepage só vai depois, e a janela diz qual mapa está
+segurando (desde a 0.17.67). Com a caixinha **desmarcada**, um mapa
 que não está na planilha vira a pergunta "é scrim nova?", com uma resposta só; o sim marca o vídeo, e a Homepage vai junto. Enviar
 duas vezes não repete nada.
+
+Com a caixinha desmarcada, o programa também olha a Homepage, sem mexer nela (desde a 0.17.67): se falta lá um mapa da live, ou parte
+dele, a janela diz qual e lembra do botão "Enviar para a Homepage".
 
 ### A hora de cada kill: a aba "Kill Timings" (desde a 0.17.53)
 
@@ -1657,8 +1673,8 @@ As duas da hora ficam separadas para a média não misturar uma com a outra. Se 
 
 - **Bomb com "?":** quando o nome do bombsite não foi visto, preencha só a Bomb da "Dados das Taticas": a de todas as linhas
   desse round na "Kill Timings" aparece sozinha (desde a 0.17.58, com o código novo no Google). O que está nessa célula é uma
-  fórmula. Se você escrever por cima dela, o que você escreveu fica enquanto a Bomb da "Dados das Taticas" for "?". Quando ela
-  tiver um nome, o próximo envio daquela live põe o de lá. O "?" que um código antigo deixou como texto não acompanha: envie
+  fórmula. Se você escrever por cima dela, o que você escreveu fica (desde a 0.17.67). Quando a Bomb da "Dados das Taticas" tiver
+  outro nome, o próximo envio daquela live pergunta qual vale, em **Relógio das kills**. O "?" que um código antigo deixou como texto não acompanha: envie
   aquela live de novo com o código novo, e ele passa a acompanhar.
 - **O mesmo mapa contra o mesmo time duas vezes no dia:** a fórmula não sabe de qual das duas partidas é o round, e mostra "?" nas
   duas, até onde já mostrava o nome. O próximo envio de uma delas põe nas duas os nomes que estão na "Dados das Taticas". A Bomb
@@ -1667,7 +1683,8 @@ As duas da hora ficam separadas para a média não misturar uma com a outra. Se 
 - **As kills e as mortes são as da "Dados das Taticas"**, com o que você corrigiu lá. O programa só dá a hora. A que ele não viu
   fica "?" no Clock, e, quando as kills de lá não são as que ele leu, a janela diz em qual round e o que é diferente.
 - **Sozinho, ele preenche** a linha que está sem a hora ou com "?", põe a linha que falta e deixa o round na ordem do relógio. O
-  round novo entra no lugar da data dele. Side, W/L, Bomb e Link seguem a "Dados das Taticas".
+  round novo entra no lugar da data dele. Side, W/L e Link seguem a "Dados das Taticas". A Bomb também, menos a que você escreveu
+  aqui: essa é uma pergunta.
 - **A hora que já está lá só muda se você marcar.** Quando a do programa é outra (1 segundo é a mesma), ou quando a kill dela não
   está mais na "Dados das Taticas", é uma pergunta só por round, em **Relógio das kills**. Se o mesmo round também tem pergunta das
   kills, resolva essa primeiro ("Marcar todas" já deixa a do relógio de fora): trocadas as kills, a hora vai atrás.
@@ -1692,6 +1709,29 @@ As duas da hora ficam separadas para a média não misturar uma com a outra. Se 
 Um problema nesta aba nunca atrapalha a "Dados das Taticas", que já foi gravada: vira um aviso, e **Tentar de novo** manda só o
 que faltou. As linhas gravadas ficam no `enviado_relogio.csv` da pasta do vídeo.
 
+### Desfazer um envio (desde a 0.17.67)
+
+Depois de gravar, a janela do envio tem o botão **Desfazer este envio**. Para um envio de antes, use **Desfazer um envio**, na janela
+principal: ele mostra os envios da pasta dos resultados, do mais novo para o mais antigo (**Procurar em outra pasta...** acha os
+que você enviou de outro lugar). A planilha volta a ter o que tinha antes, nas três abas de uma vez:
+
+- **Cada célula que o envio preencheu ou trocou** volta ao que era. A linha é achada pelo time, pela data, pelo mapa, pelo round e pelo
+  link, mesmo que tenha mudado de lugar.
+- **O que alguém mudou depois do envio fica como está**, e a janela diz o que ficou. Isso vale também para a Bomb digitada na
+  "Kill Timings".
+- **Homepage**: a linha que o envio criou sai. Se alguém escreveu nela depois, fica inteira.
+- **A mesma partida enviada duas vezes**: desfaça primeiro o envio mais novo. Se você começar pelo mais velho, a janela diz qual vem
+  antes, e nada muda.
+- **O mesmo mapa contra o mesmo time duas vezes no dia**: só as linhas da partida daquele envio voltam. O programa separa as duas pelo
+  ponto do vídeo.
+- **O Google caiu e não respondeu se gravou**: o envio também fica na lista. Na dúvida sobre de quem é uma célula, ela fica como está,
+  e a janela diz qual.
+- **Célula protegida, ou o Google falhou**: o resto volta, a janela diz o que faltou, e o envio continua na lista. Clique em
+  **Tentar de novo**.
+
+Só dá para desfazer os envios feitos a partir da 0.17.67, com a mesma planilha ligada. **O código que está no Google tem que ser o
+da 0.17.67**: com o antigo, a janela diz "Não desfiz nada" e o botão **Ligação com a planilha...** leva aos passos.
+
 ### O outro botão: a Homepage (desde a 0.17.51)
 
 Estes botões só mexem na aba "(Scrim) Homepage", e o **Enviar para a oficial** só mexe na "Dados das
@@ -1708,18 +1748,45 @@ Cada mapa vira uma linha:
 - **Mapa que ainda não está lá** entra na primeira linha livre depois da última preenchida: data, time,
   mapa, ATK e DEF ("3x3"), os 12 bans, RESULT ("7x5") e o "Link" do vídeo no começo do mapa. A linha
   nova ganha também o formato, as caixinhas e as fórmulas dos ícones dos bans da última linha completa.
+- **Depois de gravada, a linha nova vai para o lugar dela pela data** (desde a 0.17.67): do dia mais novo para o mais antigo, e no
+  mesmo vídeo o último mapa fica em cima. Só as linhas que o programa pôs mudam de lugar entre as suas, e nada fora da tabela
+  muda. Na dúvida elas ficam no fim, e a janela diz por quê: a tabela já estava fora de ordem, há linha sem o dia, DAY com hora ou
+  com fórmula, alguma coisa escrita ao lado da tabela, ou linha escondida à mão. Arrumou? Envie de novo, que elas vão. O filtro
+  da tabela sai por uns segundos e volta igual.
 - **Mapa que já está lá** (pelo link; ou pela data, time e mapa) só ganha o que estiver vazio na linha dele.
   O que tem outra coisa aparece na lista, em **Placar**, **Bans** e **Link do mapa**, e só troca o que você
   marcar.
 - **Ban que não deu para ler vai como "?"**, e a janela diz qual. Quem não baniu vai como "-".
 - **O placar fica em branco na dúvida**, e a janela avisa: ATK, DEF e RESULT quando falta o W/L de algum round;
   só ATK e DEF quando falta o lado de algum round; o RESULT quando o programa tem menos de 12 rounds.
-- **O Tier e as caixinhas (OPK & OPD, Bomb Stats...) ficam para você.** A linha nova ganha as caixinhas desmarcadas.
+- **O Tier e a Region** são os que você disse na aba "Regiões e Tiers" (desde a 0.17.67), só em célula vazia. Sem isso, ficam para
+  você.
+- **As caixinhas (OPK & OPD, Bomb Stats...) ficam para você.** A linha nova ganha as caixinhas desmarcadas.
 - **Time que nunca apareceu na Homepage, ou dúvida sobre a linha** (também a linha que só tem o dia, ou o dia e o time, sem o
   mapa): nada do mapa é gravado antes da sua resposta. Vídeo sem data e mapa sem nome não vão: a janela diz o motivo.
 - **O que você apagar da planilha não volta sozinho** quando você confirma outro mapa na mesma janela.
 
 O que foi gravado fica no `enviado_homepage.csv` da pasta do vídeo.
+
+### O Tier e a região de cada time: a aba "Regiões e Tiers" (desde a 0.17.67)
+
+Você diz uma vez o Tier e a região de cada time, e todo envio preenche o que valia **no dia do jogo**: o Tier na "Dados das Taticas"
+e na Homepage, e a Region na Homepage, se ela tiver essa coluna. Só entra em célula vazia, e não mexe em fórmula.
+
+- **Os times vêm da planilha** quando você abre a aba (**Atualizar da planilha** lê de novo). O que ainda não está nela entra em **Time
+  que ainda não está na planilha**.
+- **Dois menus por time**: o Tier (1, 2 ou 3) e a região. Ao lado de cada um, a data em que começou a valer: mês/dia/ano. Em branco é
+  "sempre foi assim". Escolhida a região, o time vai para o grupo dela.
+- **O time mudou de Tier ou de região**: escolha o novo no menu. O programa pergunta se mudou num dia (os jogos de antes continuam com o
+  antigo) ou se estava errado. **Períodos...** mostra todos.
+- **Vários de uma vez**: marque os times, escolha em cima e clique em **Pôr nos marcados**.
+- **Usar os Tiers da planilha...** aproveita os Tiers que você já escreveu na Homepage. Ele mostra a lista e pergunta antes.
+- **Preencher jogos antigos...** preenche as células vazias dos jogos que já estão na planilha. Ele mostra a conta e pergunta antes.
+  O que já está escrito não muda.
+- **Tudo é guardado na hora**, no `regioes_tiers.json`, ao lado das configurações do programa. Se outro programa estiver segurando o
+  arquivo, a aba diz que ainda não está guardado.
+
+O Tier e a Region da Homepage precisam do código da 0.17.67 no Google. Com o antigo, a aba avisa, e o ⚙ da primeira aba abre os passos.
 
 ### Atualizar o código que está no Google
 
@@ -1728,7 +1795,9 @@ código** e em **Abrir o Google Apps Script**; abra o projeto que você já crio
 depois, **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar**. O endereço não muda. Enquanto isso, com os
 títulos da planilha em inglês (Player, Objective), o código de antes da 0.17.53 não grava, porque não conhece essas colunas.
 Com os títulos antigos, ele funciona como sempre, só sem os personagens; e nenhum código antigo grava a hora das kills (a janela
-avisa). Com o código de antes da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
+avisa). Com o código de antes da 0.17.67, as linhas novas da Homepage ficam no fim da tabela, o Tier e a Region dela não vão, e não
+dá para desfazer um envio.
+Com o código de antes da 0.17.51, o "Enviar para a Homepage" também não vai. Depois de colar, envie de novo o que tinha ido sem eles: só eles entram,
 o resto fica como está.
 
 ### Ligar o programa à planilha
@@ -1750,17 +1819,35 @@ abre os passos (depois, o botão ⚙ abre a mesma janela):
 5. Copie a **URL** do App da Web (termina em `/exec`), cole no programa e clique em **Testar e salvar**.
    O teste só lê: diz quantos rounds e quantos mapas estão preenchidos e as próximas linhas livres.
 
+O que você colou não se perde (0.17.67): fica guardado ao testar, ao copiar o código e ao fechar a janela, mesmo errado, e ela
+abre de novo preenchida, com o motivo. A ligação que funciona só é trocada quando a nova passa no teste; se desistir da nova,
+clique em **Ficar com a ligação de antes**. Já ligado, o ⚙ abre uma janela curta: não precisa fazer nada nela.
+
+**Em outro PC**, não faça os passos de novo e não cole um código novo no Google: ele desligaria o primeiro PC. Clique em
+**Já liguei em outro PC**, abra o projeto que você já criou, copie o código que está lá, clique em **Pegar o código copiado**,
+cole a mesma URL e clique em **Testar e salvar**. Os dois ficam ligados. Se o código que está no Google for antigo, a janela diz e
+mostra como trocar: pode copiar o código deste PC, que a chave é a mesma.
+
+**Testar numa cópia antes.** No Google, abra a oficial e faça Arquivo > Fazer uma cópia. No ⚙ > **Ver os passos**, ponha o link da
+cópia, clique em **Copiar o código**, cole num projeto **novo** do Apps Script, faça a Nova implantação, cole a URL nova no passo 6 e
+clique em **Testar e salvar**. O teste da ligação e a prévia mostram o nome da planilha: é ali que se vê em qual vai. Mande com
+**Enviar uma pasta** uma cópia da pasta do vídeo posta fora da pasta dos resultados (na Área de Trabalho, por exemplo): assim as marcas
+do teste não ficam na de verdade. Para voltar, feche as janelas de envio, ponha o link da oficial, copie o código, cole no projeto
+**antigo**, faça a "Nova versão", cole no passo 6 a URL do projeto antigo e clique em **Testar e salvar**. Se outro PC já estava
+ligado, copiar o código assim o desliga: antes, use **Já liguei em outro PC** para pegar o código do projeto antigo, e só então
+**É a primeira vez que ligo** e **Copiar o código**. Um envio feito numa planilha nunca é desfeito em outra.
+
 "Qualquer pessoa" quer dizer que o endereço responde sem login; sem a chave que vai dentro do código, ele
 não lê nem grava nada. O código e o endereço valem como senha: não mostre em live nem em print. Se
 apareceram: no Apps Script, **Implantar > Gerenciar implantações > Arquivar**, depois **Nova implantação**,
-e cole o endereço novo no programa. Só o **Arquivar** desliga de vez. Em outro computador, faça os passos de
-novo com outro projeto no Apps Script (o código de lá tem outra chave: colado neste, desligaria este aqui).
+e cole o endereço novo no programa. Só o **Arquivar** desliga de vez.
 
 | Se o programa disser | O que fazer |
 |---|---|
+| As configurações do programa ainda não abriram | Outro programa (o antivírus, por exemplo) está segurando o `config.json`. Não faça os passos de novo: espere um pouco e tente de novo |
 | O Google pediu para entrar na conta | Implantar > Gerenciar implantações > lápis: "Quem pode acessar" tem que ser **Qualquer pessoa** e "Executar como", **Eu** |
 | Não há script no endereço | Use a URL do App da Web, que termina em `/exec` (não a da página do editor nem a que termina em `/dev`) |
-| A chave não é a do script, ou o app está sem o código | Copie o código de novo, cole no mesmo projeto, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
+| A chave não é a do script, ou o app está sem o código | Se você ligou outro PC depois deste, use **Já liguei em outro PC**. Se não, copie o código de novo, cole no mesmo projeto, salve e faça Implantar > Gerenciar implantações > lápis > Versão: **Nova versão** > Implantar |
 | A planilha é uma cópia que se atualiza sozinha | O link é o da cópia de gabarito: cole o da oficial no passo 1, copie o código de novo e faça a "Nova versão" da linha de cima |
 | O Google não abriu a planilha | A conta do script tem que poder editar a planilha, com a permissão das planilhas marcada |
 | A primeira linha livre da Homepage tem alguma coisa | Apague o que está na célula que a janela mostra (ou desmarque a caixinha) e envie de novo |
@@ -1833,6 +1920,7 @@ código-fonte: `resultados/`; pela linha de comando, `resultados\<nome do vídeo
 | `enviado_oficial.csv` | Só depois de um envio com **Enviar para a oficial**: cada célula que o programa gravou na planilha oficial (quando, linha, mapa, round, coluna, antes, depois e situação). Aberto no Excel na hora do envio, o resto vai para `enviado_oficial_2.csv` |
 | `enviado_relogio.csv` | O mesmo, das linhas que o programa gravou na aba "Kill Timings": quando, mapa, round, jogador, evento, relógio, pós-plant, link e situação |
 | `enviado_homepage.csv` | O mesmo, para o **Enviar para a Homepage** |
+| `desfazer_envio.jsonl` | O diário dos envios deste vídeo (o que cada célula tinha antes e o que ganhou), para o **Desfazer um envio**. Sem ele, o envio não pode ser desfeito. Não leva o link nem a chave da planilha |
 | `mapa1.txt`, `mapa2.txt`... | Uma letra por linha (`W`, `L` ou `?`) de cada partida, para colar na planilha |
 | `resultado.txt` | Todas as partidas (com o mapa), placar, bans e a lista do que conferir. Com "Ler kills e mortes", traz em cada round uma linha por kill e por morte nossa, com o adversário, a hora do relógio e o link do vídeo (ver "O relógio de cada kill"). Quando o placar (TAB) aparece no vídeo, traz também **como cada round acabou**, pelo ícone da linha do tempo do placar (mira = kills, losango = objetivo, ampulheta = tempo), e o **nosso lado** no round (ATK/DEF, pelos rótulos ao lado das fileiras), com quantos placares leram aquilo: "round 5: W  ATK  objetivo: plantamos e ganhamos o round  (9 de 9 placares)". Objetivo + DEF + W = desativamos; objetivo + ATK = o plant foi nosso (ganhamos depois do plant se W, eles desativaram se L); objetivo + DEF + L = o plant foi deles; kills ou tempo = ninguém plantou (o losango aparece sempre que houve plant, mesmo quando o round acaba na última kill). Não muda W/L, mapa nem ban; com "Ler kills e mortes", entra na conta das mortes e do Objetivo (ver "Pelo ícone do placar"). No fim, **"Conferir os kills (a conta do round não fecha)"**: os rounds em que os kills lidos não podem estar certos (mais de 5 kills do time, round ganho por eliminação com menos de 5, round perdido por eliminação com 5), os consertados pelo TAB e o round cujo começo não está no vídeo, com a hora do vídeo em que o round acaba. Na live de uma tela só com o TAB lido (desde a 0.17.13), cada mapa traz a **"Conferência pelo TAB"**: em cada round com o TAB do fim dele e o do round anterior, "igual ao kill feed", "TAB diferente: Spiritz 2 kills (feed 1)" (o feed vale) ou o que ele consertou |
 | `relatorio.html` | Os bans de cada mapa (por tempo, nosso e deles) e a tabela com a imagem de cada banner, o placar depois do round (✓ quando o placar confirmou), quantas telas concordaram e um link para aquele momento no vídeo |

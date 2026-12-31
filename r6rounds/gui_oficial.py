@@ -5,12 +5,18 @@ outro (pedido do analista, 22/12) só mexe na Homepage, uma linha por mapa. O v�
 os dois com um botão só: pronta a "Dados das Taticas", a janela dela abre a da Homepage com os mapas dele
 (``SendWindow._to_homepage``).
 
+O envio tem duas partes (0.17.67): a janela mostra o que vai ser gravado, com a Homepage da scrim nova junto, e só o "Gravar" põe
+alguma coisa na planilha. O "Desfazer este envio" põe tudo de volta (``gui_desfazer.py``).
+
 A lógica está em ``oficial_envio.py`` (e ela usa ``oficial.py`` e ``oficial_rede.py``). Aqui só se mostra e se
 pergunta. A conversa com a planilha roda numa thread, uma operação de cada vez; ela só fala com a janela pela
 fila de mensagens do programa (``App.queue``, lida em ``App.poll``): as mensagens que começam com "oficial"
 vêm para ``OficialPanel.on_event``.
 
 O endereço do script e a chave valem como senha: não vão para o registro nem para mensagem nenhuma.
+
+A ligação não se perde (0.17.67): o que ele colou na janela dela fica guardado à parte (``DRAFT_KEY``), mesmo errado e com o
+motivo, e a que funciona só é trocada quando a nova passa no teste. Já ligado, a janela abre curta.
 """
 
 from __future__ import annotations
@@ -28,10 +34,10 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
-from . import oficial_rede, theme, veredito
+from . import oficial_desfazer, oficial_rede, regioes_tiers, theme, veredito
 from .homepage import BANS_SEEN, Home
 from .oficial import MARKED, PICKS_SCRIPT, Sheet, SheetProblem, _rounds_text
-from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read
+from .oficial_envio import DADOS, HOMEPAGE, Sending, Tab, folder_items, result_items, was_read, _names
 from .oficial_rede import OficialError
 from .oficial_relogio import NONE as NO_CLOCK
 from .oficial_relogio import NONE_IN_MAP, UNSURE_MAP
@@ -47,12 +53,27 @@ HOME_TEXT = "Enviar para a Homepage"           # o botão de cada mapa
 HOME_ALL_TEXT = "Enviar todos para a Homepage"
 HOME_FOLDER_TEXT = "Enviar uma pasta para a Homepage"
 SETUP_TITLE = "Ligar com a planilha oficial"
-PENDING_KEY = "oficial_novo"      # no config.json: a chave do código já copiado e ainda não testado
+OTHER_PC_TEXT = "Já liguei em outro PC"
+FIRST_TEXT = "É a primeira vez que ligo"
+TAKE_TEXT = "Pegar o código copiado"
+KEEP_TEXT = "Ficar com a ligação de antes"
+STEPS_TEXT = "Ver os passos"
+TEST_TEXT, TEST_AGAIN_TEXT = "Testar e salvar", "Testar a ligação"
+PENDING_KEY = "oficial_novo"      # no config.json: a chave do código já copiado e ainda não testado ("pega": a do outro PC)
+DRAFT_KEY = "oficial_rascunho"    # ... e o que ele deixou nos campos da janela da ligação, com o motivo de não ter dado certo
 ASK_FROM = 5                      # pasta com tantos vídeos ou mais: confirma antes de enviar
 OPEN_GROUP = 15                   # grupo de sobreposições com até tantas linhas já aparece aberto
+NOT_YET = "Nada foi gravado ainda. Confira e clique em Gravar."
+MOVED = "A planilha mudou depois do que você viu, e não gravei nada: confira de novo."
+RECORD_TEXT = "Gravar"
+UNDO_TEXT = "Desfazer este envio"
 PADDING = 14                      # a borda da janela do envio
 # Erros que se resolvem na janela da ligação
 SETUP_CODES = frozenset({"chave", "login", "endereco", "resposta", "aba", "versao"})
+CONFIG_HELD = ("As configurações do programa ainda não abriram: outro programa está segurando o arquivo delas (config.json). Se este PC "
+               "já estava ligado, não faça os passos: espere um pouco, feche esta janela e tente de novo.")
+LAST_SEND = "O último envio"                      # quem deu o aviso que a janela da ligação mostra (``OficialPanel.trouble_from``)
+SETUP_BUTTON = "Ligação com a planilha..."      # (os avisos que mandam trocar o código citam este botão)
 
 
 @dataclass(frozen=True)
@@ -83,6 +104,7 @@ GROUPS = (("Round inteiro", lambda what: what == "Round inteiro"), ("W/L", lambd
           ("Link do round", lambda what: what == "Round URL"),
           ("Placar", lambda what: what in ("ATK", "DEF", "RESULT")), ("Bans", lambda what: what.startswith("Ban ")),
           ("Link do mapa", lambda what: what == "VOD LINK"),
+          ("Tier e Region", lambda what: what in ("Tier", "Region")),
           ("Outros", lambda what: True))
 # Estes o "Marcar todas" não marca: apagam um round que ele deixou de fora ou quem ele viu plantar no vídeo, e trocam links
 # que também abrem
@@ -107,34 +129,49 @@ def group_of(what: str) -> str:
 # A chave do código
 # --------------------------------------------------------------------------
 
-def _pending() -> dict:
+def _kept(name: str) -> dict:
     from . import gui
 
-    saved = gui._load_config().get(PENDING_KEY)
+    saved = gui._load_config().get(name)
     return saved if isinstance(saved, dict) else {}
+
+
+def _pending() -> dict:
+    return _kept(PENDING_KEY)
+
+
+def _is_of(pending: dict, link: str) -> bool:
+    """A chave que espera o teste é a desta planilha?"""
+    ident = oficial_rede.sheet_id(link)
+    return bool(ident and pending.get("chave")) and oficial_rede.sheet_id(str(pending.get("link"))) == ident
+
+
+def _keep_key(key: str, link: str, **more) -> None:
+    """Guarda à parte a chave que ainda não passou no teste."""
+    from . import gui
+
+    if not gui._save_config({PENDING_KEY: {"chave": key, "link": link.strip(), **more}}) or _pending().get("chave") != key:
+        raise OSError("não consegui guardar a chave nas configurações do programa")
 
 
 def key_for(link: str, create: bool = False) -> str:
     """A chave do código desta planilha: a mesma toda vez que ele copia (o script já implantado continua valendo),
-    e outra para outra planilha (o endereço antigo não responde pela nova). ``create``: sorteia, se não há, e
-    guarda à parte; a ligação que está funcionando só é trocada quando a nova passa no teste."""
-    from . import gui
-
+    e outra para outra planilha (o endereço antigo não responde pela nova). A que espera o teste vem antes da que está
+    ligada: pega do outro PC, é ela que o código copiado tem que levar, ou ele desligaria o outro. ``create``: sorteia, se não
+    há, e guarda à parte; a ligação que está funcionando só é trocada quando a nova passa no teste."""
     ident = oficial_rede.sheet_id(link)
     if not ident:
         return ""
+    waiting = _pending()
+    if _is_of(waiting, link):
+        return str(waiting["chave"])
     saved = oficial_rede.load_settings()
     if saved.key and oficial_rede.sheet_id(saved.link) == ident:
         return saved.key
-    waiting = _pending()
-    if waiting.get("chave") and oficial_rede.sheet_id(str(waiting.get("link"))) == ident:
-        return str(waiting["chave"])
     if not create:
         return ""
     key = oficial_rede.new_key()
-    gui._save_config({PENDING_KEY: {"chave": key, "link": link.strip()}})
-    if _pending().get("chave") != key:
-        raise OSError("não consegui guardar a chave nas configurações do programa")
+    _keep_key(key, link)
     return key
 
 
@@ -148,6 +185,8 @@ def target_of(s: Sending) -> Target:
 
 def headline(s: Sending) -> str:
     """O resumo do envio, uma frase por linha."""
+    if s.preview:
+        return preview_text(s)
     parts = []
     if s.filled:
         maps = sum(1 for m in s.maps if m.filled)
@@ -195,7 +234,42 @@ def headline(s: Sending) -> str:
     if any(m.plan is not None and m.plan.rows for m in s.maps):
         # (os personagens não vão com o código antigo no Google, nem de uma pasta que não os tem)
         target = target_of(s)
-        parts.append(s.has_picks and not s.no_picks and target.left_picks or target.left)
+        left = s.has_picks and not s.no_picks and target.left_picks or target.left
+        parts.append(left if not s.times or s.no_tags else left.replace("O Strat e o Tier ficam", "O Strat fica")
+                     .replace("O Tier e as caixinhas", "As caixinhas"))       # (o Tier que a aba não diz é dito no mapa)
+    return "\n".join(parts)
+
+
+def preview_text(s: Sending) -> str:
+    """O resumo da prévia: o que o "Gravar" vai pôr na planilha. Nada foi gravado ainda. (Com erro, é ele que aparece.)"""
+    if s.error:
+        return ""
+    parts = [MOVED] if s.moved else []
+    parts.append(NOT_YET)
+    if book := getattr(s.client, "book", ""):              # (ligado numa cópia para testar, é aqui que ele vê em qual vai)
+        parts.append(f'Planilha: "{book}".')
+    ready = [m for m in s.maps if m.left and not m.waiting]
+    if ready:
+        parts.append(f"{count(sum(len(m.left) for m in ready), 'célula vazia vai', 'células vazias vão')} ser "
+                     f"{'preenchida' if sum(len(m.left) for m in ready) == 1 else 'preenchidas'} em {count(len(ready), 'mapa', 'mapas')}.")
+    if rows := sum(m.clock_will for m in s.maps):
+        parts.append(f'{count(rows, "horário de kill vai", "horários de kill vão")} para a aba "{CLOCK_TAB}".')
+    if s.home is not None and (lines := sum(bool(m.left) and not m.waiting for m in s.home.maps)):
+        parts.append(f"{count(lines, 'mapa vai', 'mapas vão')} para a Homepage (scrim nova).")
+    if s.unordered:
+        parts.append("As linhas de um envio de antes, que ficaram no fim da Homepage, vão para o lugar delas pela data.")
+    if s.clashes:
+        n = len(s.clashes)
+        parts.append(f"{count(n, 'coisa já está preenchida', 'coisas já estão preenchidas')} com outro valor e "
+                     f"{'fica' if n == 1 else 'ficam'} como {'está' if n == 1 else 'estão'}. Depois de gravar, você escolhe se quer "
+                     "trocar.")
+    if s.waiting:
+        parts.append(f"{count(len(s.waiting), 'mapa espera', 'mapas esperam')} a sua confirmação. Dos que perguntam, só vão os que "
+                     "você marcar.")
+    if outside := sum(m.outside for m in s.maps):
+        parts.append(f"{count(outside, 'mapa não vai', 'mapas não vão')} para a planilha.")
+    if check := sum(m.to_check for m in s.maps):
+        parts.append(f"{count(check, 'round', 'rounds')} para você conferir no vídeo.")
     return "\n".join(parts)
 
 
@@ -236,6 +310,10 @@ def waiting_rounds(m) -> str:
 
 def summary(s: Sending, name: str) -> str:
     """A linha do registro."""
+    if s.preview:
+        return ". ".join([f"{target_of(s).log} ({name}): nada gravado ainda, {sum(len(m.left) for m in s.maps if not m.waiting)} "
+                          f"célula(s) por gravar em {len(s.maps)} mapa(s)"] + ([f"Parou: {s.error}"] if s.error else [])
+                         + [capital(w) for w in (*s.warnings, *s.notices)])
     text = (f"{target_of(s).log} ({name}): {s.filled} célula(s) preenchida(s) em {sum(1 for m in s.maps if m.filled)} de "
             f"{len(s.maps)} mapa(s)")
     for n, what in ((s.replaced, "troca(s) feita(s)"), (len(s.clashes), "coisa(s) já preenchida(s) com outro valor"),
@@ -268,15 +346,18 @@ def yes_text(m) -> str:
     return f"É esta linha (linha {first})" if first == last else f"É este bloco (linhas {first} a {last})"
 
 
-def map_text(m) -> str:
-    """O que aconteceu com um mapa, ao lado do nome dele."""
+def map_text(m, preview: bool = False) -> str:
+    """O que aconteceu com um mapa, ao lado do nome dele. ``preview``: o que vai acontecer."""
     if m.plan is None or m.outside:
         return ""
     if m.fresh:                              # bate só em parte, ou não está na planilha: o que foi achado é a pergunta
         return f"não gravei nada: {m.waiting}"
     first, last = m.plan.rows
-    if first == last:                        # na Homepage (a linha nova fica onde entrou: o programa não ordena)
-        text = f"linha nova {first}, no fim da tabela: " if m.kind == "novo" else f"linha {first}: "
+    if first == last and preview and m.kind == "novo":
+        text = "linha nova, que vai para o lugar dela pela data: "
+    elif first == last:                      # na Homepage (a linha nova vai para o lugar dela pela data; na dúvida, fica no fim)
+        text = (f"linha nova {first}, {'em ordem pela data' if m.in_order else 'no fim da tabela'}: " if m.kind == "novo" else
+                f"linha {first}: ")
     else:
         new = "scrim nova: bloco novo, linhas" if m.item.new_scrim else "bloco novo, linhas"
         where = {"novo": new, "reservado": "espaço reservado, linhas"}.get(m.kind, "linhas")
@@ -287,6 +368,14 @@ def map_text(m) -> str:
         n = len(m.plan.clashes)
         blank = count(len(m.left), "célula vazia", "células vazias") if m.left else "nada"
         return text + f"{blank} para preencher" + (f", {n} já com outro valor" if n else "")
+    if preview:
+        will = [f"{count(len(m.left), 'célula vazia', 'células vazias')} para preencher"] if m.left else []
+        if m.clock_will:
+            will.append(count(m.clock_will, "horário de kill", "horários de kill"))
+        if m.clashes:
+            will.append(f"{len(m.clashes)} já com outro valor")
+        return text + (", ".join(will) if m.left or m.clock_will else ", ".join(["nenhuma célula vazia para preencher", *will])
+                       if will else "já está tudo na planilha")
     done = [count(m.filled, "célula preenchida", "células preenchidas")] if m.filled else []
     if m.replaced:
         done.append(count(m.replaced, "troca", "trocas"))
@@ -316,11 +405,16 @@ class OficialPanel:
         self.buttons: list[ttk.Button] = []
         self.windows: dict[object, SendWindow] = {}
         self.setup: SetupWindow | None = None
+        self.trouble = ""                    # por que o último envio parou, se foi pela ligação (a janela dela abre nos passos)
+        self.trouble_from = LAST_SEND        # (ou a aba que leu a planilha)
+        self.draft: dict | None = None       # o rascunho da ligação que não deu para gravar no config.json
         app.root.bind("<Destroy>", self._closed, add="+")
 
     def _closed(self, event) -> None:
         if event.widget is self.app.root:
             self.stop.set()
+            if self.setup is not None:       # (o programa fechado com a janela da ligação aberta: o que ele colou fica)
+                self.setup.keep()
 
     # ---------------------------------------------------------------- botões
 
@@ -376,18 +470,37 @@ class OficialPanel:
             self._open(folder, f"pasta {folder.name}",
                        lambda say: folder_items(folder, say, not target.tab.homepage, self.stop.is_set), target, folder=True)
 
-    def open_setup(self) -> None:
+    def open_setup(self, steps: bool | None = None) -> None:
+        """A janela da ligação. ``steps``: já nos passos, ou não; sem dizer, só abre neles se falta alguma coisa (não está
+        ligado, há uma ligação nova pela metade, ou o último envio parou por causa dela)."""
+        self.app.config_opens()
         if self.setup is None:
-            self.setup = SetupWindow(self)
+            self.setup = SetupWindow(self, steps)
+        elif steps or self.trouble:
+            self.setup.show_steps()
         self.setup.show()
 
+    def sent(self, sending: Sending, problem) -> None:
+        """Um envio acabou: ficou algum problema que se resolve na janela da ligação?"""
+        if problem:
+            return
+        asked = [w for w in (*sending.warnings, *sending.notices) if SETUP_BUTTON in w]
+        if sending.error and sending.code in SETUP_CODES:
+            self.trouble, self.trouble_from = sending.error, LAST_SEND
+        elif asked:
+            self.trouble, self.trouble_from = asked[0], LAST_SEND
+        elif not sending.error:
+            self.trouble = ""
+
     def _ready(self) -> bool:
+        self.app.config_opens()              # (o arquivo que estava preso na abertura pode ter soltado)
         if oficial_rede.configured():
             return True
         self.open_setup()
         return False
 
-    def _open(self, key, name: str, load, target: Target = TO_DADOS, folder: bool = False, only=None) -> None:
+    def _open(self, key, name: str, load, target: Target = TO_DADOS, folder: bool = False, only=None, after=None) -> None:
+        """``after``: a janela da "Dados das Taticas" de que este envio para a Homepage é a continuação."""
         if self.running or not self._ready():
             return
         if target is TO_HOME:                # (cada envio tem a janela dele)
@@ -395,11 +508,44 @@ class OficialPanel:
         old = self.windows.pop(key, None)
         if old is not None:
             old.destroy()
-        window = self.windows[key] = SendWindow(self, key, name, load, folder, target, only)
+        window = self.windows[key] = SendWindow(self, key, name, load, folder, target, only, after)
         window.start()
 
-    def client(self, target: Target = TO_DADOS) -> oficial_rede.Oficial:
-        saved = oficial_rede.load_settings()
+    def undo(self, send=None) -> None:
+        """A janela de desfazer: a lista dos envios ou, com ``send`` (``oficial_desfazer.Send``), já desfazendo este."""
+        from .gui_desfazer import UndoWindow
+
+        if self.running or not self._ready():
+            return
+        old = self.windows.pop("desfazer", None)
+        if old is not None:
+            old.destroy()
+        window = self.windows["desfazer"] = UndoWindow(self, send)
+        window.start()
+
+    @staticmethod
+    def sheet_mark(saved=None) -> str:
+        """O resumo do id da planilha ligada (ou da de ``saved``), para o diário do desfazer."""
+        return oficial_desfazer.sheet_mark(oficial_rede.sheet_id((saved or oficial_rede.load_settings()).link))
+
+    def config_opened(self) -> None:
+        """As configurações, que estavam presas na abertura, abriram (``App._config_again``): os passos de quem nunca ligou não
+        servem para quem já está ligado."""
+        if self.setup is not None and self.setup.held:
+            self.setup.config_opened()
+
+    def times(self):
+        """O Tier e a região de cada time, como estão guardados agora (uma cópia: a aba pode mudar no meio do envio). Se o
+        arquivo não abre, o envio vai sem eles e o registro diz."""
+        try:
+            return regioes_tiers.load()
+        except regioes_tiers.TimesProblem as exc:
+            self.app.log(f"Regiões e Tiers: {exc}. O envio vai sem eles.")
+            return None
+
+    def client(self, target: Target = TO_DADOS, saved=None) -> oficial_rede.Oficial:
+        """``saved``: a ligação (``oficial_rede.Settings``); sem dizer, a que vale agora."""
+        saved = saved or oficial_rede.load_settings()
         return oficial_rede.Oficial(saved.url, saved.key, homepage=target.tab.homepage)
 
     # ---------------------------------------------------------------- a thread
@@ -460,6 +606,7 @@ class _Window:
         x = min(max(root.winfo_rootx() + 40, 0), max(root.winfo_screenwidth() - width - 20, 0))
         y = min(max(root.winfo_rooty() + 30, 0), max(root.winfo_screenheight() - height - 70, 0))
         self.win.geometry(f"{width}x{height}+{x}+{y}")
+        self.width = width
         self.place = (x, y)                        # onde o programa a pôs (``SendWindow._fit``)
         self.win.minsize(min(self.app._px(minimum[0]), room[0]), min(self.app._px(minimum[1]), room[1]))
         self.win.protocol("WM_DELETE_WINDOW", self.close)
@@ -484,6 +631,53 @@ class _Window:
             theme.set_title_bar(self.win, pal.dark)
 
 
+class _Rolling:
+    """Um quadro que rola quando não cabe na janela. O lugar da barra fica sempre reservado, e os textos quebram antes dela."""
+
+    def __init__(self, parent, app):
+        self.app = app
+        self.outer = ttk.Frame(parent)
+        self.outer.columnconfigure(0, weight=1)
+        self.outer.rowconfigure(0, weight=1)
+        self.canvas = tk.Canvas(self.outer, highlightthickness=0, width=1, height=1)
+        self.canvas.rolls = True                             # (a roda do mouse: ``App._on_wheel``)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.bar = ttk.Scrollbar(self.outer, orient="vertical", command=self.canvas.yview)
+        self.outer.columnconfigure(1, minsize=self.bar.winfo_reqwidth() + app._px(6))
+        self.canvas.configure(yscrollcommand=self._moved)
+        self.inner = ttk.Frame(self.canvas)
+        self.inner.columnconfigure(0, weight=1)
+        self.place = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.labels: list[ttk.Label] = []
+        self.canvas.bind("<Configure>", lambda e: self.wrap(e.width))
+        self.inner.bind("<Configure>", lambda _e: self.measure())
+
+    def wrap(self, width: int) -> None:
+        self.canvas.itemconfigure(self.place, width=width)
+        for label in self.labels:
+            label.configure(wraplength=max(200, width - self.app._px(4)))
+
+    def measure(self) -> None:
+        height = self.inner.winfo_reqheight()
+        self.canvas.configure(height=height, scrollregion=(0, 0, 1, height))
+
+    def _moved(self, first, last) -> None:
+        self.bar.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            self.bar.grid_remove()
+        else:
+            self.bar.grid(row=0, column=1, sticky="nse")
+
+    def see(self, widget) -> None:
+        """Rola até o widget aparecer inteiro."""
+        total, top = max(1, self.inner.winfo_reqheight()), widget.winfo_rooty() - self.inner.winfo_rooty()
+        first, last = (part * total for part in self.canvas.yview())
+        if top < first:
+            self.canvas.yview_moveto(top / total)
+        elif top + widget.winfo_height() > last:
+            self.canvas.yview_moveto((top + widget.winfo_height() - (last - first)) / total)
+
+
 def _tall(widget) -> int:
     """A altura que um widget da grade pede, com a folga de cima e de baixo."""
     space = widget.grid_info()["pady"]
@@ -506,91 +700,289 @@ def _wrapped(label, box, margin: int = 0) -> None:
 # --------------------------------------------------------------------------
 
 class SetupWindow(_Window):
-    """Os passos para ligar o programa com a planilha (uma vez só) e o teste, que só lê."""
+    """A ligação do programa com a planilha e o teste dela, que só lê.
 
-    def __init__(self, panel: OficialPanel):
-        super().__init__(panel, SETUP_TITLE, 760, 560, (620, 480))
+    Já ligado, abre curta: diz que não precisa fazer nada, e os passos ficam atrás de um botão (``steps``: ver
+    ``OficialPanel.open_setup``). Os passos são dois: os da primeira vez, em que ele cola no Google o código daqui, e os de
+    quem já ligou em outro PC (``other``), em que ele traz o código que já está lá, para os dois usarem a mesma chave."""
+
+    def __init__(self, panel: OficialPanel, steps: bool | None = None):
+        super().__init__(panel, SETUP_TITLE, 760, 560, (620, 200))
         self.win.transient(self.app.root)
-        saved, waiting = oficial_rede.load_settings(), _pending()
-        self.link = tk.StringVar(value=str(waiting.get("link") or saved.link))
-        self.url = tk.StringVar(value="" if waiting else saved.url)
-        box = ttk.Frame(self.win, padding=16)
+        self.link, self.url = tk.StringVar(), tk.StringVar()
+        self.other = False
+        self.reason, self.reason_of = "", ("", "")           # por que não deu certo, e com que link e URL
+        draft = self._load()
+        for var in (self.link, self.url):
+            var.trace_add("write", lambda *_: self._show_keep())
+        self.box = box = ttk.Frame(self.win, padding=16)
         box.pack(fill="both", expand=True)
         box.columnconfigure(0, weight=1)
-        rows = iter(range(30))
-
-        def text(words: str, style: str = "TLabel", pady=(10, 2)) -> None:
-            label = ttk.Label(box, text=words, style=style, justify="left")
-            label.grid(row=next(rows), column=0, sticky="w", pady=pady)
-            _wrapped(label, box, 36)
-
-        text("É uma vez só. A planilha continua privada: só o programa, com a chave dele, consegue ler e gravar.",
-             "Muted.TLabel", (0, 0))
-        text("1. Cole o link da planilha oficial (o endereço da barra do navegador, com ela aberta). É a do time, "
-             "onde vocês escrevem, e não a cópia que o programa usa de gabarito.")
-        self.link_entry = ttk.Entry(box, textvariable=self.link)
-        self.link_entry.grid(row=next(rows), column=0, sticky="ew")
-        text("2. Copie o código e abra o Google Apps Script (entre com a conta que edita a planilha).")
-        buttons = ttk.Frame(box)
-        buttons.grid(row=next(rows), column=0, sticky="w")
-        ttk.Button(buttons, text="Copiar o código", command=self.copy_code).pack(side="left")
-        site = oficial_rede.PROJECTS_URL if saved.ready else oficial_rede.CREATE_URL
-        ttk.Button(buttons, text="Abrir o Google Apps Script",
-                   command=lambda: webbrowser.open(site)).pack(side="left", padx=(8, 0))
-        text("O código tem uma chave que vale como senha: não mande para ninguém nem cole em outro lugar.",
-             "Muted.TLabel", (4, 0))
-        if saved.ready:
-            text("Já estava ligado? Abra o projeto que você criou da outra vez, e não um novo (o nome dele pode ser "
-                 "\"Projeto sem título\").", "Muted.TLabel", (4, 0))
-        text("3. No Apps Script, apague tudo o que está no editor, cole o código (Ctrl+V) e salve (Ctrl+S).")
-        text("4. Clique em Implantar > Nova implantação. Na engrenagem, escolha App da Web. Em \"Executar como\", "
-             "deixe Eu. Em \"Quem pode acessar\", escolha Qualquer pessoa. Clique em Implantar.")
-        if saved.ready:
-            text("Se já estava ligado e só o código mudou: em Implantar > Gerenciar implantações, clique no lápis, "
-                 "escolha Nova versão e Implantar. O endereço do passo 6 continua o mesmo.", "Muted.TLabel", (4, 0))
-        text("5. Clique em Autorizar acesso e escolha a sua conta. O Google avisa que o app não foi verificado (é o "
-             "seu próprio script): clique em Avançado e em Acessar (não seguro). Se aparecer uma caixinha, marque; "
-             "depois, Continuar ou Permitir. A tela fala de todas as suas planilhas porque o Google não tem permissão "
-             "para uma só: o código só abre a do link que você colou.")
-        text("6. Copie a URL do App da Web (termina em /exec) e cole aqui.")
-        self.url_entry = ttk.Entry(box, textvariable=self.url)
-        self.url_entry.grid(row=next(rows), column=0, sticky="ew")
+        box.rowconfigure(0, weight=1)
+        self.short = self._build_short(box)
+        self.steps = _Rolling(box, self.app)
         self.message = ttk.Label(box, justify="left")
-        self.message.grid(row=next(rows), column=0, sticky="nw", pady=(12, 0))
+        self.message.grid(row=1, column=0, sticky="nw", pady=(12, 0))
         _wrapped(self.message, box, 36)
-        last = next(rows)
-        box.rowconfigure(last, weight=1)
         foot = ttk.Frame(box)
-        foot.grid(row=last, column=0, sticky="sew", pady=(12, 0))
+        foot.grid(row=2, column=0, sticky="sew", pady=(12, 0))
         foot.columnconfigure(0, weight=1)
         ttk.Label(foot, text="O teste só lê a planilha: não grava nada.", style="Muted.TLabel").grid(row=0, column=0,
                                                                                                     sticky="w")
-        self.test_button = panel.button(foot, "Testar e salvar", self.test, style="Run.TButton")
+        self.test_button = panel.button(foot, TEST_TEXT, self.test, style="Run.TButton")
         self.test_button.grid(row=0, column=1)
         self.close_button = ttk.Button(foot, text="Fechar", command=self.close)
         self.close_button.grid(row=0, column=2, padx=(8, 0), sticky="ns")
+        # (na linha de baixo: ao lado dos outros, não caberia com a letra grande)
+        self.keep_button = panel.button(foot, KEEP_TEXT, self.keep_old)
+        self.keep_button.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self._build_steps()
+        self.in_steps = False
+        if steps or steps is None and (draft or panel.trouble or not oficial_rede.configured()):
+            self.show_steps()
+        else:
+            self.show_short()
+        self.held = self.app.config_held     # (as configurações não abriram: não dá para saber se este PC está ligado)
+        if self.held:
+            self._say(CONFIG_HELD, "Err.TLabel")
+        elif self.reason:
+            self._say(f"Da última vez: {self.reason}", "Err.TLabel")
+        elif panel.trouble:
+            self._say(f"{panel.trouble_from} avisou: {panel.trouble}.", "Err.TLabel")
         self.apply_theme()
 
-    def show(self) -> None:
+    # ---------------------------------------------------------------- o que fica guardado
+
+    def _load(self) -> bool:
+        """Os campos como ele deixou. Devolve se há uma ligação nova pela metade."""
+        saved, waiting = oficial_rede.load_settings(), _pending()
+        draft = _kept(DRAFT_KEY) if self.panel.draft is None else self.panel.draft
+        link, url, reason = (str(draft.get(name) or "") for name in ("link", "url", "motivo"))
+        self.other = bool(draft.get("outro_pc") if draft else waiting.get("pega"))
+        if not draft:
+            link, url = (str(waiting.get("link") or ""), "") if waiting else (saved.link, saved.url)
+        self.link.set(link)
+        self.url.set(url)
+        self.reason, self.reason_of = reason, (link, url)
+        return bool(draft or waiting)
+
+    def _fields(self) -> tuple[str, str]:
+        return self.link.get().strip(), self.url.get().strip()
+
+    def _is_saved(self) -> bool:
+        """Os campos são os da ligação que já vale (ou estão vazios) e não há chave nova esperando o teste?"""
+        saved, (link, url) = oficial_rede.load_settings(), self._fields()
+        same = (link, oficial_rede.clean_script_url(url)) == (saved.link, saved.url)
+        return (same or not link and not url) and not _pending()
+
+    def config_opened(self) -> None:
+        """Agora dá para saber se este PC está ligado. O que ele já escreveu nos campos fica."""
+        self.held = False
+        if any(self._fields()):
+            self._say("As configurações do programa abriram.", "Muted.TLabel")
+            return
+        draft = self._load()
+        self._build_steps()
+        if draft or not oficial_rede.configured():
+            self.show_steps()
+        else:
+            self.show_short()
+        self._say("As configurações do programa abriram." + (f" Da última vez: {self.reason}" if self.reason else ""), "Muted.TLabel")
+        self.apply_theme()
+
+    def keep(self) -> None:
+        """Guarda o que está nos campos, certo ou errado, com o motivo se foi com eles que não deu certo."""
+        link, url = self._fields()
+        if self.held and not (link or url):      # (em branco porque as configurações não abriram: o que há nelas fica)
+            return
+        draft = {} if self._is_saved() else {"link": link, "url": url, "outro_pc": self.other,
+                                             "motivo": self.reason if self.reason_of == (link, url) else ""}
+        self._store(draft)
+
+    def _store(self, draft: dict) -> None:
+        from . import gui
+
+        if draft == _kept(DRAFT_KEY) or gui._save_config({DRAFT_KEY: draft}):
+            self.panel.draft = None
+        else:
+            self.panel.draft = draft             # não deu para gravar agora: vale até fechar o programa
+
+    def keep_old(self) -> None:
+        """Desiste da ligação nova: a de antes, que nunca deixou de valer, volta aos campos."""
+        from . import gui
+
+        if self.panel.running or not oficial_rede.configured():
+            return
+        if not gui._save_config({DRAFT_KEY: {}, PENDING_KEY: {}}):
+            self._say("Não consegui mexer nas configurações do programa agora. Tente de novo.", "Err.TLabel")
+            return
+        self.panel.draft = None
+        self._load()
+        self._build_steps()
+        self.show_short()
+        self._say("Ficou a ligação de antes. Nada mudou na planilha nem no Google.", "Ok.TLabel")
+
+    def _show_keep(self) -> None:
+        """O botão de desistir só aparece quando há de que desistir."""
+        if not hasattr(self, "keep_button"):
+            return
+        if self.in_steps and oficial_rede.configured() and not self._is_saved():
+            self.keep_button.grid()
+        else:
+            self.keep_button.grid_remove()
+
+    # ---------------------------------------------------------------- o que aparece
+
+    def _build_short(self, box) -> ttk.Frame:
+        short = ttk.Frame(box)
+        short.columnconfigure(0, weight=1)
+        for row, (words, style) in enumerate((
+                ("Este PC já está ligado com a planilha oficial. Não precisa fazer nada.", "TLabel"),
+                (f"Para ligar outro PC, abra esta janela nele e clique em \"{OTHER_PC_TEXT}\". Este continua ligado.",
+                 "Muted.TLabel"))):
+            label = ttk.Label(short, text=words, style=style, justify="left")
+            label.grid(row=row, column=0, sticky="w", pady=(0, 6))
+            _wrapped(label, box, 36)
+        ttk.Button(short, text=STEPS_TEXT, command=self.show_steps).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        return short
+
+    def _build_steps(self) -> None:
+        roll = self.steps
+        for old in roll.inner.winfo_children():
+            old.destroy()
+        roll.labels = []
+        rows = iter(range(30))
+        ready = oficial_rede.configured()
+
+        def text(words: str, style: str = "TLabel", pady=(10, 2)) -> None:
+            label = ttk.Label(roll.inner, text=words, style=style, justify="left")
+            label.grid(row=next(rows), column=0, sticky="w", pady=pady)
+            roll.labels.append(label)
+
+        def entry(variable) -> ttk.Entry:
+            made = ttk.Entry(roll.inner, textvariable=variable)
+            made.grid(row=next(rows), column=0, sticky="ew", padx=(0, self.app._px(4)))
+            made.bind("<KeyRelease>", lambda _e: roll.see(made))
+            return made
+
+        def buttons(*made) -> None:
+            frame = ttk.Frame(roll.inner)
+            frame.grid(row=next(rows), column=0, sticky="w")
+            for n, (words, command) in enumerate(made):
+                ttk.Button(frame, text=words, command=command).pack(side="left", padx=(8 if n else 0, 0))
+
+        self.link_entry = None
+        if self.other:
+            text("Os dois PCs vão usar a mesma ligação, e nenhum desliga o outro. Não mude nada no Google.", "Muted.TLabel", (0, 0))
+            text("1. Abra o Google Apps Script com a mesma conta da outra vez e entre no projeto que você já criou (o nome dele "
+                 "pode ser \"Projeto sem título\"). Clique no código, selecione tudo (Ctrl+A) e copie (Ctrl+C).")
+            buttons(("Abrir o Google Apps Script", lambda: webbrowser.open(oficial_rede.PROJECTS_URL)))
+            text("2. Volte aqui e clique no botão.")
+            buttons((TAKE_TEXT, self.take_code))
+            text("O código tem uma chave que vale como senha: ela não aparece aqui, e o programa a apaga da área de "
+                 "transferência.", "Muted.TLabel", (4, 0))
+            text("3. No Apps Script, clique em Implantar > Gerenciar implantações, copie a URL do App da Web (termina em /exec) "
+                 "e cole aqui.")
+            self.url_entry = entry(self.url)
+            text("Nunca ligou em nenhum PC?", "Muted.TLabel", (14, 2))
+            buttons((FIRST_TEXT, lambda: self._switch(False)))
+        else:
+            text("É uma vez só. A planilha continua privada: só o programa, com a chave dele, consegue ler e gravar.",
+                 "Muted.TLabel", (0, 0))
+            text("Já ligou o programa em outro PC? Não cole um código novo no Google, porque ele desligaria o outro:",
+                 "Muted.TLabel", (6, 2))
+            buttons((OTHER_PC_TEXT, lambda: self._switch(True)))
+            text("1. Cole o link da planilha oficial (o endereço da barra do navegador, com ela aberta). É a do time, "
+                 "onde vocês escrevem, e não a cópia que o programa usa de gabarito.")
+            self.link_entry = entry(self.link)
+            text("2. Copie o código e abra o Google Apps Script (entre com a conta que edita a planilha).")
+            site = oficial_rede.PROJECTS_URL if ready else oficial_rede.CREATE_URL
+            buttons(("Copiar o código", self.copy_code), ("Abrir o Google Apps Script", lambda: webbrowser.open(site)))
+            text("O código tem uma chave que vale como senha: não mande para ninguém nem cole em outro lugar.",
+                 "Muted.TLabel", (4, 0))
+            if ready:
+                text("Já estava ligado? Abra o projeto que você criou da outra vez, e não um novo (o nome dele pode ser "
+                     "\"Projeto sem título\").", "Muted.TLabel", (4, 0))
+            text("3. No Apps Script, apague tudo o que está no editor, cole o código (Ctrl+V) e salve (Ctrl+S).")
+            text("4. Clique em Implantar > Nova implantação. Na engrenagem, escolha App da Web. Em \"Executar como\", "
+                 "deixe Eu. Em \"Quem pode acessar\", escolha Qualquer pessoa. Clique em Implantar.")
+            if ready:
+                text("Se já estava ligado e só o código mudou: em Implantar > Gerenciar implantações, clique no lápis, "
+                     "escolha Nova versão e Implantar. O endereço do passo 6 continua o mesmo.", "Muted.TLabel", (4, 0))
+            text("5. Clique em Autorizar acesso e escolha a sua conta. O Google avisa que o app não foi verificado (é o "
+                 "seu próprio script): clique em Avançado e em Acessar (não seguro). Se aparecer uma caixinha, marque; "
+                 "depois, Continuar ou Permitir. A tela fala de todas as suas planilhas porque o Google não tem permissão "
+                 "para uma só: o código só abre a do link que você colou.")
+            text("6. Copie a URL do App da Web (termina em /exec) e cole aqui.")
+            self.url_entry = entry(self.url)
+        roll.wrap(max(roll.canvas.winfo_width(), 1) if self.win.winfo_viewable() and roll.outer.winfo_ismapped() else
+                  self.width - 2 * 16 - roll.bar.winfo_reqwidth() - self.app._px(6))
+        roll.canvas.yview_moveto(0)
+
+    def _switch(self, other: bool) -> None:
+        """Entre os passos da primeira vez e os de quem já ligou em outro PC."""
+        self.other = other
+        self._build_steps()
+        self._say("", "TLabel")
+        self.apply_theme()
+        self.show_steps()
+        self._fit(shrink=True)
+
+    def show_steps(self) -> None:
+        self.in_steps = True
+        self.short.grid_remove()
+        self.steps.outer.grid(row=0, column=0, sticky="nsew")
+        self.test_button.configure(text=TEST_TEXT)
+        self._show_keep()
+        self._fit()
+
+    def show_short(self) -> None:
+        self.in_steps = False
+        self.steps.outer.grid_remove()
+        self.short.grid(row=0, column=0, sticky="new")
+        self.test_button.configure(text=TEST_AGAIN_TEXT)
+        self._show_keep()
+        self._fit(shrink=True)
+
+    def _fit(self, shrink: bool = False) -> None:
+        """A altura que o conteúdo pede, até a da tela (daí para cima, os passos rolam), sem sair por baixo dela."""
         self.win.update_idletasks()
-        # os passos inteiros na tela, com a letra que for
-        need = self.win.winfo_reqheight()
-        if need > self.win.winfo_height():
-            self.win.minsize(self.win.minsize()[0], min(need, self.win.winfo_screenheight() - 100))
+        self.steps.measure()
+        self.win.update_idletasks()
+        screen, scale = self.win.winfo_screenheight(), self.app._px(1000) / 1000
+        size, x, y = re.fullmatch(r"(\d+x\d+)\+(-?\d+)\+(-?\d+)", self.win.geometry()).groups()
+        width, now = (int(n) for n in size.split("x"))
+        need = min(self.win.winfo_reqheight(), screen - 100)
+        self.win.minsize(self.win.minsize()[0], min(need, round(480 * scale)))
+        if need > now or shrink:
+            top = min(int(y), max(0, screen - need - 70))
+            self.win.geometry(f"{width}x{need}" + (f"+{x}+{top}" if top != int(y) else ""))
+            self.win.update_idletasks()
+
+    def show(self) -> None:
+        self._fit()
         super().show()
-        (self.url_entry if self.link.get() else self.link_entry).focus_set()
+        if self.in_steps:
+            (self.link_entry if self.link_entry is not None and not self.link.get() else self.url_entry).focus_set()
 
     def close(self) -> None:
+        self.keep()
         self.panel.setup = None
         self.win.destroy()
         self.link = self.url = None
 
     def _say(self, text: str, style: str) -> None:
         self.message.configure(text=text, style=style)
-        self.win.update_idletasks()              # um texto comprido não pode empurrar os botões para fora da janela
-        need = min(self.win.winfo_reqheight(), self.win.winfo_screenheight() - 100)
-        if self.win.winfo_height() < need:
-            self.win.geometry(f"{self.win.winfo_width()}x{need}")
+        self._fit()                              # um texto comprido não pode empurrar os botões para fora da janela
+
+    def _wrong(self, text: str) -> None:
+        """Não deu certo: diz por quê, e o motivo fica guardado com o que ele colou."""
+        self.reason, self.reason_of = text, self._fields()
+        self.keep()
+        self._say(text, "Err.TLabel")
+        self._show_keep()
+
+    # ---------------------------------------------------------------- o que ele pede
 
     def copy_code(self) -> None:
         link = self.link.get().strip()
@@ -599,30 +991,66 @@ class SetupWindow(_Window):
                 oficial_rede.script_text(link, "")          # a mensagem do link errado
             code = oficial_rede.script_text(link, key_for(link, create=True))
         except (ValueError, OSError, RuntimeError) as exc:
-            self._say(capital(str(exc)), "Err.TLabel")
+            self._wrong(capital(str(exc)) + ("" if str(exc).endswith((".", ")")) else "."))
             return
         self.app.copy(code, "Código do script copiado.")
+        self.keep()
         self._say("Código copiado: agora cole no editor do Apps Script (passo 3).", "Ok.TLabel")
+        self._show_keep()
+
+    def take_code(self) -> None:
+        """Traz a chave do código que já está no Google (o que ele colou lá pelo outro PC), sem mostrá-la."""
+        try:
+            copied = self.app.root.clipboard_get()
+        except tk.TclError:                      # vazia, ou com uma imagem
+            copied = ""
+        before = oficial_rede.sheet_id(self.link.get())
+        try:
+            link, key = oficial_rede.read_script(copied)
+            _keep_key(key, link, pega=True)
+        except (ValueError, OSError) as exc:
+            self._say(capital(str(exc)) + ".", "Err.TLabel")
+            return
+        self.app.root.clipboard_clear()          # a chave vale como senha: não fica para ser colada noutro lugar
+        changed = before and before != oficial_rede.sheet_id(link)
+        if before != oficial_rede.sheet_id(link):
+            self.link.set(link)
+        self.keep()
+        self._say("Peguei o código. Agora cole a URL (passo 3) e clique em Testar e salvar."
+                  + (" Atenção: a planilha desse código não é a do link que estava aqui. Vai valer a do código." if changed else ""),
+                  "Ok.TLabel")
+        self._show_keep()
+        self.url_entry.focus_set()
+
+    def _is_linked(self, link: str, url: str) -> bool:
+        """É a ligação que já vale neste PC?"""
+        saved = oficial_rede.load_settings()
+        return saved.ready and (saved.link, saved.url) == (link, oficial_rede.clean_script_url(url)) and not _pending()
 
     def test(self) -> None:
-        link, url = self.link.get().strip(), self.url.get().strip()
-        key = key_for(link)
-        if not oficial_rede.sheet_id(link):
+        link, url = self._fields()
+        key, step = key_for(link), 3 if self.other else 6
+        if self.other and not (_pending().get("pega") and _is_of(_pending(), link)) and not self._is_linked(link, url):
+            problem = f"Falta pegar o código (passo 2): copie o código no Apps Script e clique em {TAKE_TEXT}."
+        elif not oficial_rede.sheet_id(link):
             problem = "Falta o link da planilha (passo 1): ele começa com https://docs.google.com/spreadsheets/d/"
         elif not key:
             problem = "Falta copiar o código desta planilha (passo 2) e colar no Apps Script."
         elif not oficial_rede.script_url_ok(url):
-            problem = ("O endereço do passo 6 tem que ser a URL do App da Web: começa com https://script.google.com/ e "
+            problem = (f"O endereço do passo {step} tem que ser a URL do App da Web: começa com https://script.google.com/ e "
                        "termina em /exec (não é o da página do editor, nem o que termina em /dev).")
         else:
             problem = ""
         if problem:
-            self._say(problem, "Err.TLabel")
+            self._wrong(problem)
             return
+        self.keep()                              # (o programa pode fechar antes da resposta)
         self._say("Lendo a planilha (pode levar alguns segundos)...", "Muted.TLabel")
 
         def work():
-            sheet = Sheet.from_reply(oficial_rede.Oficial(url, key).read())
+            dados = oficial_rede.Oficial(url, key)
+            sheet = Sheet.from_reply(dados.read())
+            sheet.book = dados.book
             try:
                 home = Home.from_reply(oficial_rede.Oficial(url, key, homepage=True).read())
             except (OficialError, SheetProblem) as exc:
@@ -640,22 +1068,55 @@ class SetupWindow(_Window):
     def _tested(self, value, problem, settings) -> None:
         from . import gui
 
+        url, key, link = settings
         if not problem:
             try:
                 oficial_rede.save_settings(*settings)
-                gui._save_config({PENDING_KEY: {}})
+                self.panel.trouble = ""
+                if _pending().get("chave") == key:       # (outra, copiada ou pega durante o teste, fica)
+                    gui._save_config({PENDING_KEY: {}})
             except OSError as exc:
                 problem = exc
-        if not self.win.winfo_exists():
+        # ele pode ter fechado (e aberto de novo) a janela durante o teste
+        window = self if self.win.winfo_exists() else self.panel.setup
+        if window is None:
+            kept = _kept(DRAFT_KEY)
+            if (kept.get("link"), kept.get("url")) == (link, url):
+                self._store({**kept, "motivo": f"Não deu certo: {problem}"} if problem else {})
+            if problem:
+                if getattr(problem, "code", "") in SETUP_CODES and not kept:
+                    self.panel.trouble, self.panel.trouble_from = str(problem), "O teste da ligação"
+                self.app.status.set("O teste da ligação com a planilha oficial não deu certo: abra a janela dela para ver.")
+            else:
+                self.app.status.set("O programa está ligado com a planilha oficial.")
+            return
+        window._show_test(value, problem, settings)
+
+    def _show_test(self, value, problem, settings) -> None:
+        url, _key, link = settings
+        if self._fields() != (link, url):        # ele já mexeu nos campos: o que aconteceu não é mais com eles
+            self.keep()
+            self._show_keep()
+            self._say(f"O teste anterior não deu certo: {problem}" if problem else
+                      "A ligação testada passou e já vale. O que está nos campos agora ainda não foi testado.",
+                      "Err.TLabel" if problem else "Muted.TLabel")
             return
         if problem:
-            self._say(f"Não deu certo: {problem}", "Err.TLabel")
+            if getattr(problem, "code", "") in SETUP_CODES:
+                if self._is_linked(link, url):   # a que já valia parou de funcionar
+                    self.panel.trouble, self.panel.trouble_from = str(problem), "O teste da ligação"
+                self.show_steps()
+            self._wrong(f"Não deu certo: {problem}")
             return
+        self.reason = ""
+        self.keep()
+        self._show_keep()
         sheet, home, clock = value
         rounds, free = sheet.filled_rounds, sheet.next_free()
         place = (f"o próximo mapa novo entra na linha {free}" if free else
                  "não há mais linha livre para mapa novo (crie mais no fim da aba)")
-        text = f"Ligado! A planilha tem {count(rounds, 'round preenchido', 'rounds preenchidos')}, e {place}. "
+        named = f'"{sheet.book}" ' if sheet.book else ""
+        text = f"Ligado! A planilha {named}tem {count(rounds, 'round preenchido', 'rounds preenchidos')}, e {place}. "
         if sheet.needs_new_script:
             self._say(f"{text}O \"{SEND_TEXT}\" ainda não funciona: os títulos da planilha agora são em inglês, e o código que "
                       f"está no Google é de antes disso. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
@@ -676,13 +1137,23 @@ class SetupWindow(_Window):
             self._say(f"{text}Os botões já funcionam, mas a Bomb com \"?\" da aba \"{CLOCK_TAB}\" ainda não acompanha a que você "
                       f"preenche na \"{sheet.tab}\": o código que está no Google é de antes disso. Aqui mesmo, "
                       f"{oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
+        elif home.script < oficial_rede.ORDER_SCRIPT:             # (a mesma versão que grava o Tier e a Region: ``TAGS_SCRIPT``)
+            self._say(f"{text}Os botões já funcionam, mas o Tier e a Region da Homepage ainda não vão, e as linhas novas dela ainda "
+                      f"ficam no fim da tabela, em vez de irem para o lugar delas pela data: o código que está no Google é de antes "
+                      f"disso. Aqui mesmo, {oficial_rede.UPDATE_STEPS}.", "Err.TLabel")
         else:
             times = (f'A aba "{CLOCK_TAB}" tem {count(len(clock.raw), "linha", "linhas")}, '
                      f'{clock.reserved or "nenhuma"} à espera da hora' if clock.exists else
                      f'A aba "{CLOCK_TAB}" é criada no primeiro envio que tiver a hora das kills')
-            self._say(f"{text}A Homepage tem {count(home.filled, 'mapa', 'mapas')}, e o próximo entra na linha "
-                      f"{home.next_free}. {times}. Agora é só fechar esta janela e clicar em \"{SEND_TEXT}\" ou em "
+            self._say(f"{text}A Homepage tem {count(home.filled, 'mapa', 'mapas')}, e o próximo entra no lugar "
+                      f"dele pela data. {times}. Agora é só fechar esta janela e clicar em \"{SEND_TEXT}\" ou em "
                       f"\"{HOME_TEXT}\".", "Ok.TLabel")
+        if str(self.message.cget("style")) == "Err.TLabel":      # (o que falta fazer está nos passos, os de copiar o código daqui)
+            if self.other:
+                self.other = False
+                self._build_steps()
+                self.apply_theme()
+            self.show_steps()
         self.app.status.set("O programa está ligado com a planilha oficial.")
 
 
@@ -695,13 +1166,20 @@ class SendWindow(_Window):
     confirmação dele e o que já estava preenchido com outra coisa. ``only``: só o mapa desta posição do vídeo. A pasta
     inteira para a Homepage começa com ele escolhendo os mapas (``choose``)."""
 
-    def __init__(self, panel: OficialPanel, key, name: str, load, folder: bool, target: Target = TO_DADOS, only=None):
+    def __init__(self, panel: OficialPanel, key, name: str, load, folder: bool, target: Target = TO_DADOS, only=None,
+                 after: SendWindow | None = None):
         super().__init__(panel, target.title, 1180, 300, (760, 260))
         self.target, self.only = target, only
         self.choose = folder and target.tab.homepage
         self.height = 0                                    # a que ``_fit`` pôs por último
         self.key, self.name, self.load, self.folder = key, name, load, folder
         self.sending: Sending | None = None
+        self.after = after                                 # a janela da "Dados das Taticas" que abriu esta
+        # a ligação deste envio: trocada no meio dele, a planilha de cada gravação e a do diário têm que ser a mesma
+        self.saved = after.saved if after else oficial_rede.load_settings()
+        # o diário do "Desfazer": o envio e a Homepage que vai em seguida são um só
+        self.diary = after.diary if after else oficial_desfazer.Diary(panel.sheet_mark(self.saved), name)
+        self.times = None                                  # o Tier e a região de cada time, lidos no começo do envio
         self.working = False                               # a operação em andamento é deste envio
         self.problem = ""                                  # o erro de antes de o envio começar
         self.marked: set[tuple] = set()                    # as sobreposições marcadas (``_mark_key``)
@@ -709,6 +1187,7 @@ class SendWindow(_Window):
         self.groups: dict[str, tuple[str, list[str]]] = {}     # grupo da tabela -> (nome, as linhas dele)
         self.yes: dict[int, tk.BooleanVar] = {}            # mapa à espera -> a caixinha dele
         self.no: dict[int, tk.BooleanVar] = {}             # ... -> a da 2ª saída ("não é: é scrim nova, usar espaço novo")
+        self.places: dict[int, dict] = {}                  # ... -> {bloco: a caixinha dele}, quando mais de um pode ser o do mapa
         self.asked: dict[int, str] = {}                    # mapa à espera -> a pergunta que estava com a caixinha
         self.chained: set = set()                          # os vídeos que já foram daqui para a Homepage
         self.waiting_widgets: list = []
@@ -806,19 +1285,26 @@ class SendWindow(_Window):
         self.unmark_all.grid(row=0, column=1, padx=(8, 0))
         self.replace_button = ttk.Button(marks, text="Substituir as marcadas", command=self.replace_marked)
         self.replace_button.grid(row=0, column=3)
+        self.marks_box = marks
         self.leave_button = ttk.Button(marks, text="Deixar como está", command=self.close)
         self.leave_button.grid(row=0, column=4, padx=(8, 0))
 
     def _build_foot(self) -> None:
         foot = ttk.Frame(self.box)
         foot.grid(row=6, column=0, sticky="ew", pady=(10, 0))
-        foot.columnconfigure(1, weight=1)
-        ttk.Button(foot, text="Ligação com a planilha...", command=self.panel.open_setup).grid(row=0, column=0)
+        foot.columnconfigure(2, weight=1)
+        ttk.Button(foot, text=SETUP_BUTTON, command=self.panel.open_setup).grid(row=0, column=0)
+        self.undo_button = ttk.Button(foot, text=UNDO_TEXT, command=self.undo)
+        self.undo_button.grid(row=0, column=1, padx=(8, 0))
+        self.undo_button.grid_remove()
         self.again_button = ttk.Button(foot, text="Tentar de novo", command=self.again)
-        self.again_button.grid(row=0, column=2, padx=(0, 8))
+        self.again_button.grid(row=0, column=3, padx=(0, 8))
         self.again_button.grid_remove()
+        self.record_button = ttk.Button(foot, text=RECORD_TEXT, command=self.record)
+        self.record_button.grid(row=0, column=4, padx=(0, 8))
+        self.record_button.grid_remove()
         self.close_button = ttk.Button(foot, text="Fechar", command=self.close)
-        self.close_button.grid(row=0, column=3)
+        self.close_button.grid(row=0, column=5)
 
     # ---------------------------------------------------------------- andamento
 
@@ -841,14 +1327,17 @@ class SendWindow(_Window):
             self.bar.stop()
             self.bar_box.grid_remove()
         state = ["disabled"] if running else ["!disabled"]
-        for widget in (self.unmark_all, self.again_button, *self.waiting_widgets):
+        for widget in (self.unmark_all, self.again_button, self.undo_button, *self.waiting_widgets):
             widget.state(state)
         self._show_marks()
         self._show_yes()
 
     def _show_yes(self) -> None:
         """O botão dos mapas que esperam a confirmação: só acende com algum marcado."""
-        n = sum(var.get() for var in (*self.yes.values(), *self.no.values()))
+        n = sum(1 + len(self.sending.maps[i].also) for i in self._answered())
+        s = self.sending
+        self.record_button.state(["!disabled"] if not self.panel.running and s and (
+            n or s.unordered or s.home and s.home.todo or any((m.left or m.clock_will) and not m.waiting for m in s.maps)) else ["disabled"])
         self.confirm_button.configure(text=f"Enviar os mapas marcados ({n})" if n else "Enviar os mapas marcados")
         self.confirm_button.state(["!disabled"] if n and not self.panel.running else ["disabled"])
         choices = self._choices()
@@ -865,15 +1354,15 @@ class SendWindow(_Window):
         on = not all(self.yes[i].get() for i in choices)
         for i in choices if on else self.yes:              # (desmarcar é desmarcar todos, também os com pergunta)
             self.yes[i].set(on)
-        for var in () if on else self.no.values():
+        for var in () if on else (*self.no.values(), *(var for found in self.places.values() for var in found.values())):
             var.set(False)
         self._show_yes()
 
-    def _picked(self, i: int, second: bool) -> None:
-        """Uma das duas saídas da pergunta foi marcada: a outra desmarca."""
-        mine, other = (self.no, self.yes) if second else (self.yes, self.no)
-        if mine[i].get() and i in other:
-            other[i].set(False)
+    def _picked(self, i: int, picked) -> None:
+        """Uma das saídas da pergunta foi marcada (``picked``, a caixinha dela): as outras desmarcam."""
+        for var in filter(None, (self.yes.get(i), self.no.get(i), *self.places.get(i, {}).values())) if picked.get() else ():
+            if var is not picked:
+                var.set(False)
         self._show_yes()
 
     def _work(self, work, done, first: str) -> None:
@@ -889,7 +1378,7 @@ class SendWindow(_Window):
 
     def start(self) -> None:
         self.head.configure(text="Vendo o que falta na Homepage. Nada vai sem você escolher." if self.choose else
-                            "Enviando...")
+                            "Vendo o que falta na planilha. Nada é gravado sem você conferir.")
         self._place()
         self.show()
         self._work(lambda: self.load(self._tell), self._loaded, "Lendo os resultados do programa...")
@@ -928,8 +1417,8 @@ class SendWindow(_Window):
                 self.target.title,
                 f"A {self.name} tem {count(videos, 'vídeo analisado', 'vídeos analisados')} "
                 f"({count(len(items), 'mapa', 'mapas')}).\n\n" + (f"{doubts}\n\n" if doubts else "")
-                + f"Enviar {'todos' if videos > 1 else 'mesmo assim'} para {self.target.where}? O que estiver vazio é preenchido "
-                "sozinho.", parent=self.win, **({"icon": "warning", "default": "no"} if doubts else {}))
+                + f"Enviar {'todos' if videos > 1 else 'mesmo assim'} para {self.target.where}? Antes de gravar, a janela "
+                "mostra o que vai ser preenchido.", parent=self.win, **({"icon": "warning", "default": "no"} if doubts else {}))
         finally:
             self.working = False
             self.panel.set_running(False)
@@ -939,19 +1428,31 @@ class SendWindow(_Window):
             self._forget()
 
     def _send(self, items) -> None:
-        self.sending = Sending(self.panel.client(self.target), items, tab=self.target.tab, only=self.only,
-                               choose=self.choose, say=self._tell, stop=self.panel.stop, dados=self._dados())
+        self.times = self.after.times if self.after else self.panel.times()        # (as duas abas com os mesmos)
+        ready = self.after.sending.home if self.after else None
+        same = ready is not None and [id(m.item) for m in ready.maps] == [id(x) for x in items]
+        self.sending = ready if same else self._new(self.target, items, self.only, self.choose)
         if not items:
             self.refresh()
             return
-        self._work(self.sending.send, self._done, "Lendo a planilha...")
+        if same:                                           # (ele já viu o que vai: grava, se nada mudou)
+            ready.client = self.panel.client(self.target, self.saved)
+            self._work(ready.record, self._done, "Lendo a planilha...")
+        else:
+            self._work(self.sending.send if self.choose else self.sending.propose, self._done, "Lendo a planilha...")
 
-    def _dados(self):
+    def _new(self, target: Target, items, only=None, choose: bool = False) -> Sending:
+        homes = None if target.tab.homepage else lambda found: self._new(TO_HOME, found)
+        return Sending(self.panel.client(target, self.saved), items, tab=target.tab, only=only, choose=choose, say=self._tell,
+                       stop=self.panel.stop, dados=self._dados(target), diary=self.diary, homes=homes, times=self.times)
+
+    def _dados(self, target: Target):
         """Para a Homepage, como ler a "Dados das Taticas": o time da linha nova sai escrito como o do bloco de lá."""
-        return self.panel.client(TO_DADOS).read if self.target.tab.homepage else None
+        return self.panel.client(TO_DADOS, self.saved).read if target.tab.homepage else None
 
     def _done(self, _value, problem) -> None:
         self.problem = str(problem or "")
+        self.panel.sent(self.sending, problem)
         self.marked -= {_mark_key(*t) for t in self.sending.changed}      # estas ele olha de novo
         text = summary(self.sending, self.name)
         self.app.log(text + (f". {capital(self.problem)}" if self.problem else ""))
@@ -961,17 +1462,21 @@ class SendWindow(_Window):
             choose = any(m.choice for m in self.sending.maps)
             self.app.status.set(f"{self.target.log}: " + ("o envio parou no meio, veja na janela dele."
                                                         if self.sending.error or self.problem else
-                                                        "marque na janela os mapas que vão." if choose else "pronto."))
+                                                        "marque na janela os mapas que vão." if choose else
+                                                        "nada foi gravado ainda, confira na janela e clique em Gravar."
+                                                        if self.sending.preview else "pronto."))
         hidden = not self.win.winfo_viewable()
         self.refresh()
         if hidden:
             self.show()
+        if self.after is not None and self.after.win.winfo_exists() and self.after.sending.home is self.sending:
+            self.after.refresh()                           # (lá, "Na Homepage (scrim nova)" diz o que foi gravado)
         self._to_homepage()
 
     def _to_homepage(self) -> None:
         """A scrim nova: os vídeos marcados em que a "Dados das Taticas" ficou pronta (sem erro e sem mapa esperando a
         resposta dele) vão em seguida para a Homepage, numa janela dela, cada vídeo uma vez. Os outros, só pelo botão."""
-        if self.problem or self.target.tab.homepage:
+        if self.problem or self.target.tab.homepage or self.sending.preview:
             return
         items = [x for x in self.sending.chained() if (x.folder or x.out.video) not in self.chained]
         if not items:
@@ -979,26 +1484,60 @@ class SendWindow(_Window):
         self.chained |= {x.folder or x.out.video for x in items}
         self.app.log(f"Scrim nova ({self.name}): a Dados das Taticas ficou pronta, e agora "
                      f"{count(len(items), 'mapa vai', 'mapas vão')} para a Homepage.")
-        self.panel._open((self.key, "scrim nova", len(self.chained)), self.name, lambda _say: items, TO_HOME)
+        self.panel._open((self.key, "scrim nova", len(self.chained)), self.name, lambda _say: items, TO_HOME, after=self)
 
     def again(self) -> None:
         if self.panel.running:
             return
         self.problem = ""
+        old, self.saved = self.saved, oficial_rede.load_settings()                # a ligação pode ter sido refeita
+        if self.panel.sheet_mark(old) != self.panel.sheet_mark(self.saved):       # é outra planilha: outro envio, desde a prévia
+            self.diary, self.after = oficial_desfazer.Diary(self.panel.sheet_mark(self.saved), self.name), None
+            self.sending, self.chained, self.marked = None, set(), set()
         if self.sending is None or not self.sending.maps:
             self.start()
             return
-        self.sending.client = self.panel.client(self.target)     # a ligação pode ter sido refeita
-        self.sending.dados = self._dados()
+        self.sending.client = self.panel.client(self.target, self.saved)
+        self.sending.dados = self._dados(self.target)
+        if self.sending.preview:                                 # (nada foi gravado: a prévia de novo)
+            self._work(self.sending.propose, self._done, "Lendo a planilha...")
+            return
         chosen, fresh = self._chosen(), self._fresh()            # (vale o que está marcado agora)
         self._work(lambda: self.sending.retry(chosen, fresh), self._done, "Lendo a planilha...")
 
     def _chosen(self) -> list[int]:
         return [i for i, var in self.yes.items() if var.get()]
 
-    def _fresh(self) -> list[int]:
-        """Os mapas em que ele marcou a 2ª saída da pergunta."""
-        return [i for i, var in self.no.items() if var.get()]
+    def _fresh(self) -> list:
+        """Os mapas em que ele marcou a 2ª saída da pergunta, e (mapa, bloco) dos em que ele escolheu um entre vários."""
+        return [i for i, var in self.no.items() if var.get()] + [
+            (i, text) for i, found in self.places.items() for text, var in found.items() if var.get()]
+
+    def _answered(self) -> set:
+        """Os mapas em que alguma saída está marcada."""
+        return {*self._chosen(), *(x[0] if isinstance(x, tuple) else x for x in self._fresh())}
+
+    def record(self) -> None:
+        """O "Gravar" da prévia, com os mapas marcados."""
+        if self.panel.running or not (self.sending and self.sending.preview):
+            return
+        chosen, fresh = self._chosen(), self._fresh()
+        self._work(lambda: self.sending.record(chosen, fresh), self._done, "Lendo a planilha...")
+
+    def _sent(self):
+        """O que este envio gravou, para desfazer (None: nada)."""
+        return next((x for x in oficial_desfazer.sends_of(self.diary.folders, self.diary.sheet) if x.id == self.diary.send), None)
+
+    def undo(self) -> None:
+        """O "Desfazer este envio": pergunta, e a janela de desfazer mostra o que voltou."""
+        send = None if self.panel.running else self._sent()
+        if send is None or not messagebox.askyesno(
+                UNDO_TEXT, "Desfazer este envio? A planilha volta a ter o que tinha antes dele, nas abas em que ele mexeu. O que alguém "
+                "mudou depois do envio fica como está.", icon="warning", default="no", parent=self.win):
+            return
+        for window in [w for w in self.panel.windows.values() if getattr(w, "diary", None) is self.diary]:
+            window._forget()                               # (o que elas mostram deixou de valer)
+        self.panel.undo(send)
 
     def confirm_marked(self) -> None:
         chosen, fresh = self._chosen(), self._fresh()
@@ -1025,12 +1564,13 @@ class SendWindow(_Window):
     def destroy(self) -> None:
         self.win.destroy()
         # (as imagens e as variáveis do Tk são apagadas aqui, e não pelo coletor, que pode rodar noutra thread)
-        self.checks, self.yes, self.no = {}, {}, {}
+        self.checks, self.yes, self.no, self.places = {}, {}, {}, {}
 
     # ---------------------------------------------------------------- o resultado
 
     def refresh(self) -> None:
         s = self.sending
+        self.table_box.configure(text="Já está preenchido com outra coisa" if s and s.preview else "Já estava preenchido com outra coisa")
         error = self.problem or (s.error if s else "")
         code = s.code if s and not self.problem else ""
         started = bool(s and (s.filled or s.replaced or s.warnings))      # (com erro, os horários nem começaram)
@@ -1041,11 +1581,11 @@ class SendWindow(_Window):
             self.scrim.grid()
         else:
             self.scrim.grid_remove()
-        lines = [f"{'Parou no meio' if started else 'Não enviei'}: {error}."] if error else []
+        lines = [f"{'Parou no meio' if started and not s.preview else 'Não enviei'}: {error}."] if error else []
         if code in SETUP_CODES:
             lines.append("Se precisar mexer na ligação, o botão é o \"Ligação com a planilha...\", embaixo.")
         lines += [capital(w) + "." for w in ([*s.warnings, *s.notices] if s else [])]
-        if changed := sum(self._other_question(i) for i in {*self._chosen(), *self._fresh()}):
+        if changed := sum(self._other_question(i) for i in self._answered()):
             lines.append(f"A pergunta de {count(changed, 'mapa marcado', 'mapas marcados')} mudou: leia de novo e, se for "
                          "isso, marque outra vez.")
         self.trouble.configure(text="\n".join(re.sub(r"(?<!\.)\.\.(?!\.)", ".", line) for line in lines))      # (não as "...")
@@ -1060,10 +1600,14 @@ class SendWindow(_Window):
         """Só aparece o que tem alguma coisa; a tabela, quando existe, fica com a maior parte da altura."""
         s = self.sending
         clashes = bool(s and s.clashes)
+        preview = bool(s and s.preview)
         failed = bool(self.problem or s and (s.error or s.left or s.clock_left))
         for widget, wanted in ((self.head, self.head.cget("text")), (self.trouble, self.trouble.cget("text")),
-                               (self.again_button, failed), (self.close_button, not clashes),
-                               (self.yes_box, bool(s and s.waiting)),
+                               (self.again_button, bool(self.problem or s and s.error) if preview else failed),
+                               (self.close_button, not clashes or preview),
+                               (self.record_button, preview and not s.error), (self.marks_box, not preview),
+                               (self.undo_button, not self.working and self._sent() is not None),
+                               (self.yes_box, bool(s and s.waiting) and not preview),
                                (self.choose_button, bool(s and sum(m.choice for m in s.maps) > 1))):
             if wanted:
                 widget.grid()
@@ -1139,7 +1683,8 @@ class SendWindow(_Window):
         self.win.update_idletasks()
         lines = self.text.count("1.0", "end", "displaylines")
         lines = lines[0] if isinstance(lines, tuple) else lines or 1
-        self.text.configure(height=min(max(lines + 1, 5), 9 if self.items else 22))
+        home = bool(self.sending and self.sending.home)     # (os títulos das partes têm mais espaço em volta)
+        self.text.configure(height=min(max(lines + (3 if home else 1), 5), 9 if self.items else 22))
         self.tree.configure(height=min(max(len(self.items) + len(self.groups), 6), 13))
         self.win.update_idletasks()
         need, low, (x, y) = self.win.winfo_reqheight(), self.win.winfo_screenheight() - self.app._px(70), self.place
@@ -1154,65 +1699,96 @@ class SendWindow(_Window):
 
     def _fill_maps(self) -> None:
         text, s = self.text, self.sending
-        keep, fresh = ({i for i in marked if not self._other_question(i)} for marked in (self._chosen(), self._fresh()))
+        keep, fresh = ({x for x in marked if not self._other_question(x[0] if isinstance(x, tuple) else x)}
+                       for marked in (self._chosen(), self._fresh()))
         text.configure(state="normal")
         text.delete("1.0", "end")
         for widget in self.waiting_widgets:
             widget.destroy()
-        self.waiting_widgets, self.yes, self.no, self.asked = [], {}, {}, {}
+        self.waiting_widgets, self.yes, self.no, self.places, self.asked = [], {}, {}, {}, {}
         maps = list(enumerate(s.maps)) if s else []
         sections = ((f"Marque os que vão para a {self.target.log}", [x for x in maps if x[1].choice]),
                     ("Precisam da sua confirmação (nada deles foi gravado)",
                      [x for x in maps if x[1].waiting and not x[1].choice]),
-                    ("Não foram para a planilha", [x for x in maps if x[1].outside]),
+                    ("Não vão para a planilha" if s and s.preview else "Não foram para a planilha", [x for x in maps if x[1].outside]),
                     ("A planilha não aceitou (nada destes vídeos foi gravado agora)",
                      [x for x in maps if x[1].refused]),
                     ("", [x for x in maps if x[1].plan is not None and not x[1].waiting and not x[1].outside
                           and not x[1].refused]))
-        several = sum(bool(found) for _, found in sections) > 1
+        home = s.home if s and not self.problem else None
+        several = sum(bool(found) for _, found in sections) > 1 or home is not None
         for title, found in sections:
             if not found:
                 continue
             if several or title:
                 text.insert("end", (title or "Na planilha") + "\n", ("section",))
             for i, m in found:
-                self._write_map(i, m, i in keep, i in fresh)
+                self._write_map(i, m, i in keep, i in fresh, next((x[1] for x in fresh if isinstance(x, tuple) and x[0] == i), ""))
+        if home is not None:
+            self._write_home(home)
         text.delete("end-2c", "end-1c")                     # sem uma linha vazia no fim
         text.configure(state="disabled")
+
+    def _write_home(self, home: Sending) -> None:
+        """A Homepage da scrim nova: na prévia, o que vai; depois de gravar, o que foi."""
+        text, preview = self.text, home.preview
+        text.insert("end", ("Vai para a Homepage (scrim nova)" if preview else "Na Homepage (scrim nova)") + "\n", ("section",))
+        for m in home.maps:
+            if m.plan is None:
+                continue
+            said = map_text(m, preview) or capital(m.notes[0] if m.notes else "não vai para a Homepage")
+            text.insert("end", m.label, ("map",))
+            text.insert("end", f"   {said}\n", ("first",))
+            if m.waiting:
+                why = f"{capital(m.waiting)}. " if not m.fresh else ""
+                text.insert("end", f"{why}A janela da Homepage pergunta{' depois de gravar' if preview else ''}.\n", ("why",))
+            for warning in (*filter(None, (m.refused,)), *m.warnings):
+                text.insert("end", capital(warning) + "\n", ("bad",))
+        for why in filter(None, (home.error, *home.warnings, *home.notices)):
+            text.insert("end", capital(why) + "\n", ("why",))
 
     def _other_question(self, i: int) -> bool:
         """O mapa ainda espera, mas a pergunta já não é a que estava com a caixinha dele."""
         now = self.sending.maps[i].waiting
         return i in self.asked and not was_read(now, self.asked[i])
 
-    def _write_map(self, i: int, m, marked: bool, fresh: bool = False) -> None:
+    def _write_map(self, i: int, m, marked: bool, fresh: bool = False, place: str = "") -> None:
         """Um mapa no texto. O que espera a resposta dele leva a caixinha; a pergunta com duas saídas ("é este bloco" e "não
-        é: é scrim nova, usar espaço novo") leva duas, e marcar uma desmarca a outra."""
+        é: é scrim nova, usar espaço novo") leva duas, ou uma para cada bloco que pode ser, e marcar uma desmarca as outras. O que
+        tem a mesma pergunta de outro mapa do vídeo não leva nenhuma: a resposta de lá vale para ele."""
         text = self.text
-        check = second = None
-        if m.waiting:
-            var = self.yes[i] = tk.BooleanVar(value=marked)
+        exits = []
+
+        def ask(what: str, on: bool) -> tk.BooleanVar:
+            var = tk.BooleanVar(value=on)
+            exits.append(ttk.Checkbutton(text, text=what, variable=var, command=lambda: self._picked(i, var)))
+            self.waiting_widgets.append(exits[-1])
+            return var
+
+        if m.follows is None and m.waiting:
             self.asked[i] = m.waiting
-            check = ttk.Checkbutton(text, text=m.label if m.choice else yes_text(m), variable=var,
-                                    command=lambda: self._picked(i, False))
-            self.waiting_widgets.append(check)
-        if m.fresh and not m.only_fresh:
-            self.no[i] = tk.BooleanVar(value=fresh and not marked)
-            second = ttk.Checkbutton(text, text=m.fresh, variable=self.no[i], command=lambda: self._picked(i, True))
-            self.waiting_widgets.append(second)
+            if m.options:
+                self.places[i] = {what: ask(what, what == place) for what in m.options}
+            else:
+                self.yes[i] = ask(m.label if m.choice else yes_text(m), marked)
+            if m.fresh and not m.only_fresh:
+                self.no[i] = ask(m.fresh, fresh and not marked)
+        check = exits[0] if exits else None
         if m.choice:                                        # (a caixinha é o próprio nome do mapa: numa pasta são muitos)
             text.window_create("end", window=check)
         else:
             text.insert("end", m.label, ("map",))
-        text.insert("end", (f"   {map_text(m)}" if map_text(m) else "") + "\n", ("first",))
+        said = (map_text(m, self.sending.preview) if m.follows is None else
+                f"vale a resposta do {self.sending.maps[m.follows].item.out.map}, em cima")
+        text.insert("end", (f"   {said}" if said else "") + "\n", ("first",))
         if check is not None and not m.choice:
             if not m.fresh:                                 # (com as duas saídas, a pergunta já está ao lado do nome)
                 text.insert("end", f"Por quê: {m.waiting}.\n", ("why",))
-            text.insert("end", " ", ("note",))
-            text.window_create("end", window=check)
-            if second is not None:
-                text.insert("end", "   ")
-                text.window_create("end", window=second)
+            if m.also:
+                text.insert("end", f"A resposta vale também para {_names(m.also)}.\n", ("why",))
+            for n, box in enumerate(exits):
+                text.insert("end", "\n " if n and m.options else "   " if n else " ", ("note",))
+                text.window_create("end", window=box)
             text.insert("end", "\n")
         for warning in (*filter(None, (m.refused, m.clock_problem)), *m.warnings):
             text.insert("end", capital(warning) + "\n", ("bad",))
@@ -1249,10 +1825,11 @@ class SendWindow(_Window):
             return
         on = {line for line, t in self.items.items() if _mark_key(*t) in self.marked}
         for line in self.items:
-            self.tree.item(line, image=self.checks["on" if line in on else "off"])
+            self.tree.item(line, image="" if self.sending.preview else self.checks["on" if line in on else "off"])
         for group, (name, lines) in self.groups.items():
             n = sum(line in on for line in lines)
-            self.tree.item(group, image=self.checks["on" if n == len(lines) else "some" if n else "off"], text=f"{name} ({len(lines)})")
+            self.tree.item(group, image="" if self.sending.preview else
+                           self.checks["on" if n == len(lines) else "some" if n else "off"], text=f"{name} ({len(lines)})")
             # (na coluna do lado: junto do nome, "Relógio das kills (12, 3 marcadas)" saía cortado)
             self.tree.set(group, "what", count(n, "marcada", "marcadas") if n else "")
         self.mark_all.state(["!disabled"] if self._usual() and not self.panel.running else ["disabled"])
@@ -1260,7 +1837,7 @@ class SendWindow(_Window):
         self.replace_button.state(["!disabled"] if on and not self.panel.running else ["disabled"])
 
     def _mark(self, lines: list[str], on: bool) -> None:
-        if self.panel.running:
+        if self.panel.running or self.sending.preview:
             return
         keys = {_mark_key(*self.items[line]) for line in lines}
         self.marked = self.marked | keys if on else self.marked - keys
@@ -1292,7 +1869,7 @@ class SendWindow(_Window):
         return self.tree.identify_row(event.y)
 
     def _clicked(self, event):
-        line = self._on_check(event)
+        line = "" if self.sending.preview else self._on_check(event)
         if line:
             self._toggle(line)
             self.tree.focus(line)
@@ -1338,7 +1915,8 @@ class SendWindow(_Window):
             if late:
                 text += (f' O "{CLOCK_WHAT}" do round que também tem pergunta das kills "Marcar todas" não marca: resolva as '
                          "kills primeiro, que a dele se acerta com elas.")
-            self.detail.configure(text=text)
+            self.detail.configure(text="Dois cliques na linha abrem o vídeo no começo do " + ("mapa." if home else "round.")
+                                  if self.sending and self.sending.preview else text)
         self._resized(None)                                # (só depois do texto novo: ele muda a altura do quadro)
 
     # ---------------------------------------------------------------- cores

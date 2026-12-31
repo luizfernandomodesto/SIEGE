@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import queue
 import re
@@ -18,7 +17,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter import font as tkfont
 
-from . import __version__, effort, gui_alertas, gui_ia, gui_oficial, gui_relogio, scrim_nova, theme, veredito
+from . import (__version__, configuracao, effort, gui_alertas, gui_desfazer, gui_ia, gui_oficial, gui_regioes, gui_relogio, scrim_nova,
+               theme, veredito)
 from .tools import FROZEN, IS_WINDOWS
 
 # Fixos desde a 0.17.40 (pedido do analista): sem as opções "Vídeo privado?" (o login é tentado sozinho,
@@ -57,16 +57,22 @@ VERDICT_LINES = 6        # quantos rounds para olhar o bloco do vídeo mostra (t
 SCRIM_NOTE = "scrim nova (ao enviar para a oficial, os mapas também vão para a Homepage)"
 
 
+# O que o registro diz quando a configuração não abriu direito
+CONFIG_SAID = {
+    configuracao.PRESO: "Outro programa está segurando o arquivo das suas configurações (config.json). Não mexi nele: tento de "
+                        "novo sozinho daqui a pouco.",
+    configuracao.DA_COPIA: "O arquivo das suas configurações (config.json) sumiu ou estragou. Usei a cópia, com a ligação da "
+                           "planilha e os gabaritos.",
+    configuracao.PERDIDO: "O arquivo das suas configurações (config.json) estragou e não havia cópia: escolha os gabaritos de "
+                          "novo. O estragado fica guardado como config_estragado.json."}
+
+
 def _config_path() -> Path:
-    base = os.environ.get("APPDATA") or str(Path.home() / ".config")
-    return Path(base) / "R6 Rounds" / "config.json"
+    return configuracao.caminho()
 
 
 def _load_config() -> dict:
-    try:
-        return json.loads(_config_path().read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    return configuracao.ler()
 
 
 def _config_answers(cfg: dict) -> list[str]:
@@ -76,16 +82,10 @@ def _config_answers(cfg: dict) -> list[str]:
     return [cfg["answers_file"]] if cfg.get("answers_file") else []
 
 
-def _save_config(data: dict) -> None:
-    """Atualiza as chaves informadas, mantendo as outras (ex.: token do GitHub)."""
-    try:
-        merged = _load_config()
-        merged.update(data)
-        path = _config_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+def _save_config(data: dict) -> bool:
+    """Atualiza as chaves informadas, mantendo as outras (ex.: token do GitHub). False se não deu para gravar: o que estava
+    guardado continua lá (``configuracao.py``)."""
+    return configuracao.guardar(data)
 
 
 def open_path(path: Path) -> None:
@@ -173,7 +173,12 @@ class App:
         self.clock = gui_relogio.ClockPanel(self)       # o botão "Relógio das kills" e a janela dele
         self.alerts = gui_alertas.AlertsPanel(self)     # a aba "Alertas"
         self.ia = gui_ia.IaPanel(self)                  # ... e, embaixo dela, a chave da IA grátis do Google
-        cfg = _load_config()
+        self.regions = gui_regioes.RegionsPanel(self)   # a aba "Regiões e Tiers"
+        cfg, found = configuracao.preparar()
+        self.config_held = found == configuracao.PRESO   # o arquivo não abriu agora: o que ele tem é lido depois
+        self._keeping = False
+        self.to_keep: dict = {}                          # o que ele mudou e o arquivo, preso agora, não deixou guardar
+        root.bind("<Destroy>", lambda e: e.widget is root and self.to_keep and _save_config(self.to_keep), add="+")
 
         root.title(f"R6 Rounds {__version__}")
         root.minsize(900, 700)
@@ -192,7 +197,8 @@ class App:
         theme.apply_styles(self.style, self.dark, self.light_theme)
 
         # O cabeçalho em cima e, embaixo dele, as abas (0.17.62): "Fila e resultados" (o que a janela sempre teve, do
-        # mesmo jeito por dentro) e "Alertas". O conteúdo continua a ``MARGIN`` px da borda da janela (``_fit_tabs``).
+        # mesmo jeito por dentro), "Alertas" e "Regiões e Tiers". O conteúdo continua a ``MARGIN`` px da borda da janela
+        # (``_fit_tabs``).
         shell = ttk.Frame(root, padding=(TABS_SIDE, SHELL_TOP, TABS_SIDE, TABS_SIDE))
         shell.pack(fill="both", expand=True)
         shell.columnconfigure(0, weight=1)
@@ -306,6 +312,8 @@ class App:
         ttk.Button(answer_buttons, text="Tirar todas", command=lambda: self.set_answers([])).pack(side="left",
                                                                                                  padx=(4, 0))
         self.answers_files: list[str] = _config_answers(cfg)
+        self.at_open = {"answers": list(self.answers_files), "dark_mode": self.dark, "kills": self.kills.get(),
+                        "effort": self.effort.get()}       # (para saber, com a configuração presa, o que foi ele que mudou)
         self.answer_kinds: dict[str, str] = {}
         self._show_answers()
 
@@ -360,6 +368,9 @@ class App:
         self.oficial.button(official, gui_oficial.FOLDER_TEXT, self.oficial.send_folder).pack(side="left")
         self.oficial.button(official, gui_oficial.HOME_FOLDER_TEXT,
                             lambda: self.oficial.send_folder(gui_oficial.TO_HOME)).pack(side="left", padx=(8, 0))
+        undo = self.oficial.button(official, gui_desfazer.TITLE, self.oficial.undo)
+        undo.pack(side="left", padx=(8, 0))
+        Tooltip(undo, gui_desfazer.TIP, self)
         gear = ttk.Button(official, text="⚙", width=3, style="Icon.TButton", command=self.oficial.open_setup)
         gear.pack(side="left", fill="y", padx=(4, 0))
         Tooltip(gear, "Ligação com a planilha oficial", self)
@@ -388,20 +399,92 @@ class App:
         self.alerts.build(self.tabs)
         self.alerts.on_change = self._alerts_changed
         self.ia.build(self.alerts.page, row=5)
+        self.regions.build(self.tabs)
         self.apply_theme(self.dark)
         for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             root.bind_all(sequence, self._on_wheel, add="+")
         root.after(100, self.poll)
+        if found != configuracao.CERTO:
+            self.log(CONFIG_SAID[found])
+        if self.config_held:
+            root.after(1000, self._config_later)
         if FROZEN:
             threading.Thread(target=self._cleanup, daemon=True).start()
             if cfg.get("auto_update", True):
                 root.after(1500, lambda: self.check_updates(manual=False))
 
+    # ------------------------------------------------------------- a configuração que não abriu
+
+    def _config_later(self, wait: int = 2000) -> None:
+        """Tenta de novo até o arquivo abrir, sem ele precisar fazer nada."""
+        if not self.config_held:
+            return
+        if not self.config_opens():
+            self.root.after(wait, lambda: self._config_later(min(2 * wait, 60_000)))
+
+    def config_opens(self) -> bool:
+        """O arquivo que estava preso já abre? Se abriu agora, a janela mostra o que ele tem."""
+        if self.config_held and self._config_again():
+            self.log("As suas configurações abriram.")
+            self._show_answers()
+            self.oficial.config_opened()
+        return not self.config_held
+
+    def keep(self, data: dict) -> None:
+        """Guarda nas configurações o que ele acabou de mudar. Se o arquivo está preso agora, diz e tenta de novo sozinho."""
+        if self.config_held:                             # (já foi dito, e ``_config_again`` junta tudo quando ele abrir)
+            _save_config(data)
+            return
+        waiting, self.to_keep = bool(self.to_keep), self.to_keep | data
+        if self._keep_again() and not waiting:
+            text = CONFIG_SAID[configuracao.PRESO].replace("Não mexi nele: tento", "O que você mudou vale agora, mas ainda não "
+                                                           "está guardado: tento")
+            self.log(text)
+            self.status.set(text)
+
+    def _keep_again(self, wait: int = 0) -> bool:
+        """Tenta guardar o que ficou para trás; True se ainda falta (e tenta outra vez daqui a pouco)."""
+        if self.to_keep and _save_config(self.to_keep):
+            self.to_keep = {}
+            if wait:
+                self.log("Agora as suas configurações estão guardadas.")
+        if self.to_keep and (wait or not self._keeping):
+            self._keeping = True
+            self.root.after(max(wait, 2000), lambda: self._keep_again(min(2 * max(wait, 2000), 60_000)))
+        elif wait:
+            self._keeping = False
+        return bool(self.to_keep)
+
+    def _config_again(self) -> bool:
+        """O arquivo das configurações não abriu quando o programa abriu, e a janela mostrou a cópia ou nada. Se ele abre
+        agora, junta o que está guardado com o que ele mudou enquanto isso: gravar só o que a janela mostrava apagaria os
+        gabaritos dele."""
+        if not self.config_held:
+            return True
+        cfg, found = configuracao.preparar()
+        if found == configuracao.PRESO:
+            return False
+        self.config_held = False
+        shown = self.at_open["answers"]
+        saved = [p for p in _config_answers(cfg) if p in self.answers_files or p not in shown]
+        self.answers_files = list(dict.fromkeys([*saved, *(p for p in self.answers_files if p not in shown)]))
+        if self.answers_files != _config_answers(cfg):
+            self.keep({"answers_files": self.answers_files})
+        if self.dark != self.at_open["dark_mode"]:
+            self.keep({"dark_mode": self.dark})
+        elif bool(cfg.get("dark_mode", False)) != self.dark:
+            self.apply_theme(not self.dark)
+        if self.kills.get() == self.at_open["kills"]:
+            self.kills.set(cfg.get("kills", True))
+        if self.effort.get() == self.at_open["effort"]:
+            self.effort.set(effort.LABELS.get(cfg.get("effort", effort.LIGHT), effort.LABELS[effort.LIGHT]))
+        return True
+
     # ------------------------------------------------------------- modo escuro
 
     def toggle_theme(self) -> None:
         self.apply_theme(not self.dark)
-        _save_config({"dark_mode": self.dark})
+        self.keep({"dark_mode": self.dark})
 
     def apply_theme(self, dark: bool) -> None:
         self.dark = dark
@@ -422,6 +505,7 @@ class App:
         self.oficial.apply_theme()
         self.clock.apply_theme()
         self.alerts.apply_theme()
+        self.regions.apply_theme()
         self._fit_tabs()
         self.root.after(10, lambda: theme.set_title_bar(self.root, dark))
 
@@ -539,7 +623,7 @@ class App:
         tamanho da janela dependendo dela, a janela ficava se redesenhando sem parar quando a letra mudava."""
         inside = 600                                  # (mais largo que os títulos das abas, que também pedem largura)
         probe = ttk.Notebook(self.root)
-        for title in (QUEUE_TAB, gui_alertas.TAB_TEXT):
+        for title in (QUEUE_TAB, gui_alertas.TAB_TEXT, gui_regioes.TAB_TEXT):
             probe.add(ttk.Frame(probe, width=inside, height=inside), text=title)
         probe.update_idletasks()
         frame_w, frame_h = probe.winfo_reqwidth() - inside, probe.winfo_reqheight() - inside
@@ -562,7 +646,7 @@ class App:
         widget = self.root.winfo_containing(event.x_root, event.y_root)
         up = getattr(event, "delta", 0) > 0 or getattr(event, "num", 0) == 4
         while widget is not None:
-            if widget in (self.table_canvas, self.results_canvas):
+            if widget in (self.table_canvas, self.results_canvas, self.regions.canvas) or getattr(widget, "rolls", False):
                 widget.yview_scroll(-1 if up else 1, "units")
                 return
             widget = widget.master
@@ -809,7 +893,8 @@ class App:
         from .job import answer_paths
 
         self.answers_files = list(dict.fromkeys(answer_paths(paths)))
-        _save_config({"answers_files": self.answers_files})
+        if self._config_again():
+            self.keep({"answers_files": self.answers_files})
         self._show_answers()
 
     def import_spreadsheet(self) -> None:
@@ -918,13 +1003,14 @@ class App:
                 if not any(r.link.get().strip() for r in self.rows):
                     messagebox.showinfo("R6 Rounds", "Cole o link de pelo menos um vídeo (ou escolha um arquivo).")
                 return
+        self.config_opens()                                  # (os gabaritos guardados entram antes de a fila começar)
         self.cookies_path = self._cookies_file()
         if not self._claim_set():
             return
         if not self._answers_ready():
             return
         self.effort_mode = effort.mode_from_label(self.effort.get())
-        _save_config({"effort": self.effort_mode, "kills": self.kills.get()})
+        self.keep({"effort": self.effort_mode, "kills": self.kills.get()})
         for row in pending:
             if row.state == DUPLICATE:
                 self.set_row_state(row, NEW)
@@ -1298,6 +1384,8 @@ class App:
                     self._scrim_from_folder()
                 elif kind.startswith("relogio"):
                     self.clock.on_event(kind, data)
+                elif kind.startswith("regioes"):
+                    self.regions.on_event(kind, data)
                 elif kind.startswith("ia_"):
                     self.ia.on_event(kind, data)
                 elif kind.startswith("update"):

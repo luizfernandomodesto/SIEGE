@@ -716,7 +716,8 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
     log(f"Lendo o kill feed (kills e mortes do nosso time): {format_time(total)} de vídeo a 2 quadros por segundo...")
     # (cada trecho é lido até SINGLE_TAIL_S depois do fim numa tela só e GRID_TAIL_S na grade, ``KillFeedSearch._frames``;
     # o TAB e o replay do fim do round, até tabkd.TAIL_S depois)
-    from . import bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, relogio, replaycard, tabgrade, tabkd
+    from . import (bombsite, donocard, feedalt, feedcor, feedmsg, icones, personagens, relogio, replaycard, somafeed, tabgrade,
+                   tabkd)
 
     hints = [o.t for match in maps for o in getattr(match, "scores", []) if o.kind == "placar"]
     # o replay de quem desativou vem logo depois do banner de cada round (também dos descartados)
@@ -884,6 +885,10 @@ def read_kills(source: VideoSource, opts: Options, maps: list[MatchMap], stats: 
             apply_left(maps, left["lista"])
         # as mortes deles sem kill nossa e o trecho do round sem tela lida (killfeed.close_counts)
         close_counts(maps, data)
+        # e o round que ainda não fecha as 5 kills, pela soma do que as telas leram (somafeed)
+        summed = somafeed.complete(maps, data)
+        if summed:
+            log(f"  Kill feed: {summed} round{'s' if summed != 1 else ''} com as kills pela soma das telas")
         cap_kills(maps)
         mark_unread(maps, data)
         for match in maps:
