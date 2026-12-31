@@ -3,8 +3,8 @@
 A chave é digitada uma vez por PC e fica só nele (``ia_google``): a caixinha a mostra em bolinhas e fica vazia depois de guardada.
 Tudo o que usa a internet roda numa thread, e a resposta chega pela fila de mensagens da janela (``App.poll``).
 
-(0.17.67) A live da fila em que a IA não respondeu (Google ocupado, cota do dia, sem internet) é tentada de novo sozinha a cada 10
-minutos, com a fila parada: primeiro as que têm kills em dúvida (``IaPanel.de_novo``)."""
+A live da fila em que a IA não respondeu (Google ocupado, cota do dia, sem internet) é tentada de novo sozinha, com a fila parada e
+cada vez mais espaçada (``ESPERAS_S``): primeiro as que têm kills em dúvida (``IaPanel.de_novo``)."""
 
 from __future__ import annotations
 
@@ -19,8 +19,9 @@ from . import conferencia, ia_feed, ia_google, veredito
 
 TITULO = "IA do Google (grátis)"
 PASTA = "Conferir uma pasta..."
-DE_NOVO_MS = 610_000                     # 10 minutos, e um pouco: o modelo ocupado descansa ``ia_google.DESCANSO_S``
-VEZES = 6                                # as tentativas de cada live: a que volta com erro também gasta a cota (a que só espera a cota não conta)
+DE_NOVO_MS = 610_000                     # de quanto em quanto o programa olha: 10 minutos, e um pouco
+ESPERAS_S = (600.0, 1800.0, 3600.0)      # quanto cada nova tentativa de uma live espera desde a última falha; depois da última, desiste
+#                                          (a que volta com erro também gasta a cota; a que só espera a cota do dia não conta)
 PARANDO = "Parando: falta só terminar o mapa que já foi pedido ao Google."
 SEM_CHAVE = "Sem chave neste PC: a análise roda igual, só sem a conferência da IA."
 COM_CHAVE = "Chave guardada neste PC. No fim de cada análise, a IA confere as kills e as mortes de cada mapa."
@@ -50,7 +51,7 @@ class IaPanel:
         self.trabalhando = False
         self.conferindo = False          # uma pasta, e não o teste da chave: o botão dela vira "Parar"
         self._parar = threading.Event()
-        self._vezes: dict[Path, int] = {}      # pasta do vídeo -> quantas vezes já foi tentada de novo
+        self._vezes: dict[Path, int] = {}      # pasta do vídeo -> quantas vezes foi tentada de novo sem nenhuma resposta
         self.quadro = None
 
     def build(self, page, row: int) -> None:
@@ -199,7 +200,7 @@ class IaPanel:
         achadas = {}
         for linha in self.app.rows:
             fora = getattr(getattr(linha, "result", None), "out_dir", None)
-            if fora is None or self._vezes.get(Path(fora), 0) >= VEZES or not ia_feed.pendente(fora):
+            if fora is None or self._vezes.get(Path(fora), 0) >= len(ESPERAS_S) or not ia_feed.pendente(fora):
                 continue
             achadas[Path(fora)] = len(ia_feed.duvidas(conferencia.ler(fora)))
         return sorted(achadas, key=lambda p: -achadas[p])
@@ -209,7 +210,7 @@ class IaPanel:
         if self.trabalhando or self.app.busy():
             return False
         cliente, pastas = ia_feed.cliente_deste_pc(), self._esperando()
-        if cliente is None or not pastas or not cliente.livre():
+        if cliente is None or not pastas or not cliente.livre(ESPERAS_S[self._vezes.get(pastas[0], 0)]):
             return False
         self._parar.clear()
         self.conferindo = True
@@ -222,7 +223,9 @@ class IaPanel:
             for pasta in pastas:
                 if parar():
                     break
-                feitas.append((pasta, ia_feed.de_uma_pasta(pasta, cliente, log=self.app.log, parar=parar)))
+                antes = cliente.certos
+                ia_feed.de_uma_pasta(pasta, cliente, log=self.app.log, parar=parar)
+                feitas.append((pasta, cliente.certos > antes))
                 if set(ia_feed.pendente(pasta)) & {ia_google.OCUPADO, ia_google.COTA, ia_google.SEM_REDE}:
                     break                        # (o Google continua sem responder: as outras ficam para a próxima vez)
             return ("ia_de_novo", feitas)
@@ -231,9 +234,11 @@ class IaPanel:
         return True
 
     def _de_novo_pronto(self, feitas: list) -> None:
-        for pasta, _ in feitas:
+        for pasta, respondeu in feitas:
             falta = set(ia_feed.pendente(pasta))
-            if falta and falta != {ia_google.COTA}:
+            if respondeu:
+                self._vezes.pop(pasta, None)     # (a espera volta para o começo)
+            elif falta and falta != {ia_google.COTA}:
                 self._vezes[pasta] = self._vezes.get(pasta, 0) + 1
             self._atualizar(lambda fora, pasta=pasta: fora == pasta.resolve())
         lidas = sum(not ia_feed.pendente(pasta) for pasta, _ in feitas)

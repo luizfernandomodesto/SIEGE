@@ -20,11 +20,17 @@ DO_DIA = '{"error": {"message": "Quota exceeded for metric: generate_requests_pe
 POR_MINUTO = '{"error": {"message": "Quota exceeded for metric: generate_requests_per_minute, limit: 5"}}'
 
 
+def _esquecer(monkeypatch):
+    """O programa acabou de abrir: nenhum modelo caiu."""
+    for nome, valor in (("_descanso", {}), ("_caiu", {}), ("_falha", 0.0)):
+        monkeypatch.setattr(ia_google.Cliente, nome, valor)
+
+
 @pytest.fixture(autouse=True)
 def _pc_limpo(tmp_path, monkeypatch):
     """Uma pasta de configuração só do teste, e a rede de verdade proibida."""
     monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
-    monkeypatch.setattr(ia_google.Cliente, "_descanso", {})
+    _esquecer(monkeypatch)
     monkeypatch.setattr(ia_feed, "POUCAS", 1)            # (as folhas daqui têm uma linha por round)
     monkeypatch.setattr(ia_google.urllib.request, "build_opener", lambda *_: pytest.fail("o teste foi à internet"))
 
@@ -199,7 +205,7 @@ def test_a_reading_that_does_not_add_up_is_not_called_checked(tmp_path):
 
 
 def test_half_an_answer_asks_only_for_the_rest(tmp_path):
-    google = Google(certo({1: BATE}), *[(503, "")] * len(ia_google.MODELOS), certo({2: BATE}))
+    google = Google(certo({1: BATE}), (503, ""), (503, ""), certo({2: BATE}))
     feito = _ler(tmp_path, google)
     assert "Não conferiu Bank round 2: " + ia_feed.PARCIAL in feito.resumo() and len(google.modelos) == 1
     assert _ler(tmp_path, google).resumo() == feito.resumo()                       # (ocupado: fica o que já tinha)
@@ -244,24 +250,75 @@ def test_per_minute_limit_is_not_the_end_of_the_day():
     assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[0]
 
 
-def test_busy_google_asks_each_model_only_once():
-    """O pedido que volta com 503 também gasta a cota: nenhum modelo é pedido duas vezes, e ninguém espera na fila."""
-    google = Google((503, ""), certo({1: BATE}))
-    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1]
-    assert google.modelos == list(ia_google.MODELOS[:2]) and google.dormiu == []
-    ia_google.Cliente._descanso.clear()
-    google = Google((503, ""))
+def _cai(google):
     with pytest.raises(ia_google.SemResposta) as erro:
         google.cliente().perguntar({}, lambda d: d)
-    assert erro.value.motivo == ia_google.OCUPADO and google.modelos == list(ia_google.MODELOS) and google.dormiu == []
-    google.modelos.clear()                                          # (os outros mapas não pedem de novo ...)
-    with pytest.raises(ia_google.SemResposta):
-        google.cliente().perguntar({}, lambda d: d)
-    assert google.modelos == [] and not google.cliente().livre()
-    google.hora += ia_google.DESCANSO_S + 1                         # (... antes do descanso)
-    with pytest.raises(ia_google.SemResposta):
-        google.cliente().perguntar({}, lambda d: d)
+    return erro.value
+
+
+@pytest.mark.parametrize("queda", [(503, ""), ia_google._Demorou()])
+def test_a_busy_google_costs_two_requests_and_the_next_try_is_with_the_others(queda):
+    """O pedido que volta com erro também gasta a cota: na queda só mais um modelo é pedido, e a tentativa nova começa pelos outros."""
+    google = Google(queda)
+    erro = _cai(google)
+    assert (erro.motivo, erro.geral) == (ia_google.OCUPADO, True) and google.modelos == list(ia_google.MODELOS[:2]) and google.dormiu == []
+    google.hora += ia_google.DEMOROU_S + 1                          # (os dois primeiros já descansaram, e mesmo assim ficam para depois)
+    _cai(google)
     assert google.modelos == list(ia_google.MODELOS)
+    google.hora += ia_google.DEMOROU_S + 1                          # (todos caíram: o que caiu há mais tempo é o primeiro)
+    _cai(google)
+    assert google.modelos[4:] == list(ia_google.MODELOS[:2])
+
+
+def test_every_model_resting_sends_nothing():
+    google = Google((503, ""))
+    _cai(google)
+    _cai(google)
+    google.modelos.clear()
+    _cai(google)
+    assert google.modelos == [] and not google.cliente().livre()
+    google.hora += ia_google.DESCANSO_S + 1
+    assert google.cliente().livre()
+
+
+def test_a_model_that_fell_goes_back_to_its_place():
+    google = Google((503, ""), certo({1: BATE}))
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1]
+    google.hora += ia_google.DESCANSO_S + 1
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1]
+    google.hora += ia_google.CAIU_S
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[0]
+
+
+def test_an_answer_ends_the_wait():
+    google = Google((503, ""), (503, ""), certo({1: BATE}))
+    _cai(google)
+    assert not google.cliente().livre(600.0) and google.cliente().livre()
+    google.cliente().perguntar({}, lambda d: d)
+    assert google.cliente().livre(3600.0)
+
+
+def test_the_other_model_out_of_quota_is_skipped():
+    """O primeiro caiu e o segundo está sem cota: o pedido vai ao terceiro, sem ficar preso em nenhum."""
+    google = Google((503, ""), (429, DO_DIA), certo({1: BATE}))
+    assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[2]
+    assert google.modelos == list(ia_google.MODELOS[:3])
+
+
+def test_a_live_stops_on_the_second_fall_in_a_row(tmp_path):
+    google = Google((503, ""), certo({1: BATE}), (503, ""), (503, ""))
+    feito = _ler(tmp_path, google, [RODADAS[0], rodada(2, mapa=2, nome="Border"), rodada(2, mapa=3, nome="Labs")])
+    assert list(feito.leram) == [1] and list(feito.faltou) == [2, 3] and len(google.modelos) == 4
+
+
+def test_the_fall_on_the_missing_piece_of_a_map_also_stops_the_live(tmp_path):
+    google = Google(certo({1: BATE}), (503, ""))
+    live = [*RODADAS, rodada(2, mapa=2, nome="Border"), rodada(2, mapa=3, nome="Labs")]
+    _ler(tmp_path, google, live)                                    # (o round 2 do Bank não veio, e o Border caiu)
+    google.hora += ia_google.DESCANSO_S + 1
+    google.modelos.clear()
+    feito = _ler(tmp_path, google, live)
+    assert list(feito.leram) == [1] and list(feito.faltou) == [2, 3] and len(google.modelos) == ia_google.QUEDAS
 
 
 def test_the_weak_model_is_out_and_its_saved_answer_does_not_count(tmp_path):
@@ -706,7 +763,7 @@ def test_a_folder_in_the_window(app, tmp_path, monkeypatch):
 
 
 def test_the_window_asks_again_with_the_queue_idle(app, tmp_path, monkeypatch):
-    """A cada 10 minutos, só com a fila parada: primeiro a live com kills em dúvida, e para na que o Google não respondeu."""
+    """Só com a fila parada: primeiro a live com kills em dúvida, e para na que o Google não respondeu."""
     from types import SimpleNamespace
 
     from r6rounds import gui_ia
@@ -739,7 +796,7 @@ def test_the_window_asks_again_with_the_queue_idle(app, tmp_path, monkeypatch):
     _esperar(app)
     assert vistas == ["a", "b"] and "A IA terminou de conferir 1 live" in _estado(app) and not app.ia.conferindo
     # a que nunca é respondida para depois de umas vezes; a que só espera a cota do dia, não
-    for _ in range(2 * gui_ia.VEZES + 1):
+    for _ in range(2 * len(gui_ia.ESPERAS_S) + 1):
         vistas.clear()
         if app.ia.de_novo():
             _esperar(app)
@@ -747,10 +804,10 @@ def test_the_window_asks_again_with_the_queue_idle(app, tmp_path, monkeypatch):
     ia_feed._guardar(pastas["c"], {ia_feed.FALTA: [ia_google.COTA]})
     app.ia._vezes.clear()
     ia_feed._guardar(pastas["b"], {})
-    for _ in range(gui_ia.VEZES + 3):
+    for _ in range(len(gui_ia.ESPERAS_S) + 3):
         assert app.ia.de_novo()
         _esperar(app)
-    monkeypatch.setattr(ia_google.Cliente, "livre", lambda self: False)
+    monkeypatch.setattr(ia_google.Cliente, "livre", lambda self, espera=0.0: False)
     assert not app.ia.de_novo()                                     # (sem modelo para pedir, nem abre as pastas)
     # o relógio: marca de novo sempre, mesmo com erro
     marcados = []
@@ -759,6 +816,53 @@ def test_the_window_asks_again_with_the_queue_idle(app, tmp_path, monkeypatch):
     app.ia._hora_de_novo()
     assert marcados == [gui_ia.DE_NOVO_MS] and gui_ia.DE_NOVO_MS > 1000 * ia_google.DESCANSO_S
     del app.rows[-3:]
+
+
+def _live_na_fila(app, tmp_path, monkeypatch, google, rodadas):
+    """Uma live da fila que caiu na análise; o relógio da janela é o do Google de mentira."""
+    from types import SimpleNamespace
+
+    ia_google.guardar_chave(CHAVE)
+    monkeypatch.setattr(ia_feed, "cliente_deste_pc", google.cliente)
+    monkeypatch.setattr(ia_feed, "da_pasta", lambda pasta: rodadas)
+    monkeypatch.setattr(app, "busy", lambda: False)
+    pasta = pasta_com_recortes(tmp_path, 3)
+    app.rows.append(SimpleNamespace(id=100, result=SimpleNamespace(out_dir=pasta, alerts=[], veredito=None, source=None)))
+    ia_feed.ler(pasta, rodadas, google.cliente(), log=lambda *_: None)
+    return pasta
+
+
+def _olhadas(app, google, quantas):
+    """A janela olha a cada ``DE_NOVO_MS`` -> os minutos, desde agora, em que saiu pedido."""
+    from r6rounds import gui_ia
+
+    comeco, minutos = google.hora, []
+    for _ in range(quantas):
+        google.hora += gui_ia.DE_NOVO_MS / 1000
+        antes = len(google.modelos)
+        if app.ia.de_novo():
+            _esperar(app)
+        minutos += [round((google.hora - comeco) / 60)] * (len(google.modelos) - antes)
+    return minutos
+
+
+def test_the_worst_case_is_eight_requests_each_time_further_apart(app, tmp_path, monkeypatch):
+    """Google fora o dia inteiro: a análise e mais 3 tentativas, 2 pedidos por modelo."""
+    google = Google((503, ""))
+    _live_na_fila(app, tmp_path, monkeypatch, google, [RODADAS[0], rodada(2, mapa=2, nome="Border")])
+    assert _olhadas(app, google, 100) == [10, 10, 41, 41, 102, 102]
+    assert google.modelos == list(ia_google.MODELOS) * 2
+    app.rows.pop()
+
+
+def test_an_answer_puts_the_wait_back_to_the_start(app, tmp_path, monkeypatch):
+    """Na 2ª tentativa um mapa passa e o seguinte cai: a live volta a esperar 10 minutos, e termina."""
+    google = Google(*[(503, "")] * 4, certo({1: BATE}), *[(503, "")] * 2, certo({2: BATE}), certo({3: BATE}))
+    tres = [RODADAS[0], rodada(2, mapa=2, nome="Border"), rodada(3, mapa=3, nome="Labs")]
+    pasta = _live_na_fila(app, tmp_path, monkeypatch, google, tres)
+    assert _olhadas(app, google, 20) == [10, 10, 41, 41, 41, 51, 51]
+    assert ia_feed.pendente(pasta) == () and app.ia._vezes == {}
+    app.rows.pop()
 
 
 def test_the_long_status_is_never_cut(app, monkeypatch):

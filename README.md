@@ -1540,9 +1540,10 @@ programa continua "?" (o alerta mostra o que ela leu).
   de lá pode ver: os termos dele pedem para não mandar nada confidencial.
 - **A chave** fica só neste PC (`%APPDATA%\R6 Rounds\ia_google.json`), fora da pasta de resultados. Não a mande para ninguém.
 - **Cota:** um pedido por mapa. Quando a de um modelo acaba, o programa passa ao próximo; quando acabam todas, diz quais mapas ficaram sem
-  a IA. Ela volta à meia-noite do horário do Pacífico. Os mapas com kills em dúvida vão primeiro, e o pedido que volta com erro não é
-  repetido na hora, porque também gasta a cota. Com a fila parada, o programa tenta de novo a cada 10 minutos (até 6 vezes por live; a
-  que só espera a cota do dia, sem limite) as lives da fila que ficaram sem resposta.
+  a IA. Ela volta à meia-noite do horário do Pacífico. Os mapas com kills em dúvida vão primeiro. O pedido que volta
+  com erro (Google ocupado) também gasta a cota: só mais um modelo é pedido, e se ele cair também a live para. Com a fila parada, o
+  programa tenta de novo uns 10, 30 e 60 minutos depois da última falha, começando pelos modelos que não caíram, e aí desiste (a que só espera a cota do dia, sem
+  limite). Se um mapa passar, o resto da live segue normal e a espera volta para o começo.
 - **Conferir uma pasta...** faz o mesmo em lives já rodadas (ou `python -m r6rounds --conferir-com-ia PASTA`), e tem o botão **Parar**. Mudam
   o `alertas.json` e o `ia_google.txt` da pasta do vídeo (as respostas ficam em `ia_google_respostas.json`); a `planilha.xlsx` e o
   `resultado.txt` ficam como estavam. Se a live for analisada de novo no meio, nada é gravado nela.

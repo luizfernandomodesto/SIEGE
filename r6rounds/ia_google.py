@@ -4,8 +4,8 @@ Quem monta a folha e compara é o ``ia_feed``; aqui só fica a rede.
 
 - Não custa com a chave de um projeto sem cobrança (a janela avisa; daqui não dá para saber). O 429 quer dizer que a cota acabou:
   passa ao próximo modelo e não insiste. A cota vira à meia-noite do horário do Pacífico, e até lá o modelo que acabou nem é tentado.
-- (0.17.67) O pedido que volta com erro (o 503 do Google ocupado) também gasta a cota: cada modelo é pedido uma vez só, e a live que
-  ficou sem resposta é tentada de novo depois (``gui_ia``).
+- O pedido que volta com erro (o 503 do Google ocupado) também gasta a cota: na queda, só mais um modelo é pedido (``QUEDAS``). Caiu
+  também, a live para, e é tentada de novo depois (``gui_ia``), começando pelos modelos que não caíram.
 - A chave é do analista e fica só neste PC, em ``ia_google.json`` na pasta de configuração do programa, nunca na de resultados.
   Nenhum registro, mensagem, ``repr`` ou erro daqui a mostra: o erro da rede (que poderia trazer o cabeçalho do pedido) nunca vai junto.
 - Uma análise de cada vez fala com o Google (``_FILA``), e quem espera é a thread da análise, nunca a janela.
@@ -30,6 +30,8 @@ MODELOS = ("gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6
 FRACOS = frozenset({"gemini-3.5-flash-lite"})       # erra uns 3 rounds em 10: não é mais pedido, e a resposta guardada dele não vale
 DESCANSO_S = 600.0                      # o modelo ocupado, ou no limite por minuto, fica de fora por este tempo
 DEMOROU_S = 1800.0                      # ... e o que não respondeu no prazo, por mais tempo: cada tentativa dessas custa ``TEMPO_S``
+CAIU_S = 7200.0                         # ... e por este tempo ele vai para o fim da ordem: a próxima tentativa é com outro modelo
+QUEDAS = 2                              # pedidos seguidos que caem: a live para aí, sem gastar a cota dos outros modelos
 PRAZO_S = 420.0                         # o máximo que um mapa espera, somando todos os modelos
 TEMPO_S = 300.0                         # ... e um pedido só, do começo ao fim (já veio resposta boa em 262 s)
 QUEBRADAS = 2                           # respostas quebradas seguidas: o mapa para aí, sem gastar a cota dos outros modelos
@@ -189,12 +191,16 @@ class Cliente:
 
     def __init__(self, chave: str, *, enviar=enviar, dormir=time.sleep, agora=time.time):
         self._chave, self._enviar, self._dormir, self._agora = chave, enviar, dormir, agora
+        self.quedas = 0                  # os pedidos seguidos dele que caíram nesta live (503, ou passou do prazo)
+        self.certos = 0                  # quantos pedidos dele voltaram com resposta boa
         self.gasto = 0.0                 # os segundos que os pedidos dele levaram, sem a espera na fila de outra análise
 
     def __repr__(self) -> str:
         return "Cliente(chave guardada)" if self._chave else "Cliente(sem chave)"
 
     _descanso: dict[str, float] = {}     # modelo -> até quando fica de fora (de todas as análises desta sessão)
+    _caiu: dict[str, float] = {}         # modelo -> quando ele não respondeu (503, ou passou do prazo)
+    _falha = 0.0                         # quando saiu o último pedido, de qualquer modelo, se ele não deu certo; 0 se deu
 
     # --- os modelos de fora -----------------------------------------------------------------------
 
@@ -208,8 +214,15 @@ class Cliente:
         hoje = dia_do_pacifico(self._agora())
         _gravar(parados={m: [hoje, por] for m, por in (self._parados() | {modelo: motivo}).items()})
 
-    def livre(self) -> bool:
-        """Sobrou algum modelo para pedir agora?"""
+    def _ordem(self) -> list[str]:
+        """Os modelos na ordem de sempre, com os que caíram há pouco no fim (o que caiu há mais tempo antes)."""
+        recente = {m: t for m, t in self._caiu.items() if t + CAIU_S > self._agora()}
+        return sorted(MODELOS, key=lambda m: recente.get(m, 0.0))
+
+    def livre(self, espera: float = 0.0) -> bool:
+        """Sobrou algum modelo para pedir agora, e já passou ``espera`` desde o último pedido que não deu certo?"""
+        if self._falha + espera > self._agora():
+            return False
         parados = self._parados()
         return any(m not in parados and self._descanso.get(m, 0.0) <= self._agora() for m in MODELOS)
 
@@ -231,15 +244,18 @@ class Cliente:
         fim = self._agora() + PRAZO_S
         parados = self._parados()
         motivos = []
-        for modelo in MODELOS:
+        for modelo in self._ordem():
             if modelo in parados:
                 motivos.append(parados[modelo])
                 continue
             if self._descanso.get(modelo, 0.0) > self._agora():
                 motivos.append(OCUPADO)
                 continue
+            Cliente._falha = self._agora()
             resposta = self._um_modelo(modelo, pedido, ler, fim)
             if not isinstance(resposta, str):
+                Cliente._falha = 0.0
+                self.certos, self.quedas = self.certos + 1, 0
                 return modelo, resposta[0]
             motivos.append(resposta)
             if motivos.count(QUEBRADA) == QUEBRADAS:
@@ -249,7 +265,7 @@ class Cliente:
         raise SemResposta(motivo, len(self._parados()) == len(MODELOS))
 
     def _um_modelo(self, modelo: str, pedido: dict, ler, fim: float):
-        """(o que foi lido,), ou o motivo (uma frase) de este modelo não ter servido."""
+        """(o que foi lido,), ou o motivo (uma frase) de este modelo não ter servido. ``SemResposta`` se a live para aqui."""
         corpo = json.dumps({"model": modelo, **pedido}).encode()
         descanso = DESCANSO_S
         for ultima in (False, True):                         # (só o pedido que nem chegou ao Google vai de novo)
@@ -266,6 +282,7 @@ class Cliente:
                 self._dormir(5.0)
                 continue
             if codigo == 200:
+                self._caiu.pop(modelo, None)
                 lido = _conteudo(texto, ler)
                 return QUEBRADA if lido is None else (lido,)
             if codigo == 429:
@@ -281,7 +298,10 @@ class Cliente:
                     self._parar(modelo, SUMIU)
                 return SUMIU
             break
+        self.quedas, self._caiu[modelo] = self.quedas + 1, self._agora()
         self._descanso[modelo] = self._agora() + descanso
+        if self.quedas >= QUEDAS:
+            raise SemResposta(OCUPADO, True)
         return OCUPADO
 
     def testar(self) -> tuple[bool, str]:

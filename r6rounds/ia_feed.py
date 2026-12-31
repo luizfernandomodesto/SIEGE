@@ -554,11 +554,14 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
     comecos = sorted(r.t0 for r in rodadas if r.t0 is not None)
     tem = bool(folhas is not None and not folhas.porque and _guardadas(pasta).keys() - {FALTA})
     pedacos: dict[int, list] = {}
+    cliente.quedas = 0
     fim, quebradas = "", 0                # o motivo que vale para o resto do vídeo; os mapas seguidos com resposta quebrada
     for mapa, rounds in sorted(mapas.items(), key=lambda x: -sum(m == x[0] for m, _ in duvidas)):
         nome = rounds[0].mapa_nome
         if parar():
             fim = PARADA
+        elif cliente.quedas >= ia_google.QUEDAS:      # (também quando o que caiu era só do pedaço que faltava de um mapa)
+            fim = fim or ia_google.OCUPADO
         elif cliente.gasto > LIVE_S:
             fim = fim or PASSOU
         # (o mapa já lido de outra vez entra mesmo assim: sem ele, o alerta dele sumiria e o veredito viraria "pode enviar")
