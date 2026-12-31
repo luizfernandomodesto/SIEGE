@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import threading
 import time
 
 import pytest
@@ -22,6 +23,18 @@ from r6rounds import regioes_tiers as R
 from r6rounds.regioes_tiers import Period
 
 DAY = dt.date(2026, 11, 20)
+
+
+def slow_google(monkeypatch) -> threading.Event:
+    """Liga o Google de mentira, que só responde depois do ``set()``: a leitura está no meio até o teste dizer que acabou."""
+    script, answer = google(), threading.Event()
+
+    def post(*a, **k):
+        answer.wait(20)
+        return script(*a, **k)
+
+    connect(monkeypatch, post)
+    return answer
 
 
 # ------------------------------------------------------------------ a ligação
@@ -162,7 +175,7 @@ def test_a_file_held_for_an_instant_is_saved(app, monkeypatch):  # noqa: F811
 @needs_node
 def test_the_day_he_is_typing_stays_when_the_reading_ends(app, monkeypatch):  # noqa: F811
     """A leitura começa sozinha quando ele abre a aba, e acaba com ele já digitando."""
-    connect(monkeypatch, google())
+    answer = slow_google(monkeypatch)
     panel = app.regions
     panel.times.learn(["Alfa"])
     panel.times.find("Alfa").put("tier", "1")
@@ -174,6 +187,7 @@ def test_the_day_he_is_typing_stays_when_the_reading_ends(app, monkeypatch):  # 
     day.focus_force()
     day.delete(0, "end")
     day.insert(0, "11/20/26")
+    answer.set()
     pump(app, lambda: not panel.reading)
     assert day.get() == "11/20/26"
     day.event_generate("<FocusOut>")
@@ -218,7 +232,7 @@ def test_the_question_does_not_stop_the_queue(app, monkeypatch, which):  # noqa:
 
 @needs_node
 def test_periods_of_a_team_the_reading_took_away_are_saved(app, monkeypatch):  # noqa: F811
-    connect(monkeypatch, google())
+    answer = slow_google(monkeypatch)
     panel, errors, opened = app.regions, [], []
     panel.times.learn(["Zeta"])
     panel.refresh()
@@ -230,6 +244,7 @@ def test_periods_of_a_team_the_reading_took_away_are_saved(app, monkeypatch):  #
     monkeypatch.setattr(gui_regioes.PeriodsWindow, "__init__", lambda self, *a: (opened.append(self), real(self, *a))[1])
 
     def wait(_win):
+        answer.set()
         pump(app, lambda: not panel.reading)
         assert panel.times.find("Zeta") is None
         opened[0].lines["tier"][0][0].set("2")
