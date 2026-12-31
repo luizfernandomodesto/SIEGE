@@ -462,6 +462,66 @@ def test_one_bad_frame_is_only_lost(tmp_path):
     assert box.store(tmp_path)
 
 
+def test_the_first_lost_frame_is_said(monkeypatch, tmp_path):
+    """Um quadro torto não desliga a caixa-preta, mas o registro diz quantos se perderam e qual foi o primeiro erro."""
+    logs = []
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    box._put(("feed", 86.5, 99, {}, "feed", False, ()))              # mosaico que não existe
+    _drive(box, 10)
+    assert box.finish().store(tmp_path) and box.error is None
+    assert "1 perdidos, 1 por erro (o primeiro: IndexError: " in logs[-1]
+    assert readings.load_black_box(tmp_path).index["erro"] is None   # (o relógio não a trata como parada no meio)
+
+
+@pytest.mark.parametrize("where", [("_look",), ("_do_feed", "_do_full")])
+def test_all_frames_lost_is_said(monkeypatch, where):
+    """Todos os quadros com erro, e menos deles que o de desligar: antes a live ficava sem a caixa-preta e sem aviso."""
+    def boom(*args, **kwargs):
+        raise ValueError("recorte torto")
+
+    for name in where:
+        monkeypatch.setattr(cx.Recorder, name, boom)
+    monkeypatch.setattr(cx, "MAX_BAD", 10 ** 6)
+    logs = []
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    assert box.finish() is None and len(logs) == 1 and "ValueError: recorte torto" in logs[0]
+
+
+def test_all_frames_lost_to_a_busy_computer_is_said(monkeypatch):
+    monkeypatch.setattr(cx.Recorder, "_put", lambda self, job: setattr(self, "lost", self.lost + 1))
+    logs = []
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    assert box.finish() is None and len(logs) == 1 and "o computador não deu conta" in logs[0]
+
+
+def test_an_exit_inside_the_thread_does_not_hang_it(monkeypatch):
+    def leave(*args, **kwargs):
+        raise SystemExit("saiu")
+
+    monkeypatch.setattr(cx.Recorder, "_do_feed", leave)
+    monkeypatch.setattr(cx.Recorder, "_do_full", leave)
+    logs = []
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    assert box.finish() is None and len(logs) == 1 and "SystemExit: saiu" in logs[0]
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_the_old_box_that_goes_is_said(monkeypatch, tmp_path, held):
+    logs = []
+    box = _recorder(logs.append)
+    _drive(box, 10)
+    (tmp_path / cx.FILE).write_bytes(b"de outra analise")
+    monkeypatch.setattr(cx.shutil, "disk_usage", lambda _: SimpleNamespace(free=50e6))
+    if held:
+        monkeypatch.setattr(cx.Path, "unlink", lambda self, **_: (_ for _ in ()).throw(PermissionError(13, "em uso")))
+    assert box.finish().store(tmp_path) is None and len(logs) == 1 and "disco quase cheio" in logs[0]
+    assert ("continua na pasta" in logs[0]) == held == (tmp_path / cx.FILE).exists() and ("foi apagada" in logs[0]) == (not held)
+
+
 def test_without_a_box_the_old_file_goes(tmp_path):
     (tmp_path / cx.FILE).write_bytes(b"de outra analise")
     readings.save(tmp_path, {"formato": readings.FORMAT})

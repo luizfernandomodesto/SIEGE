@@ -209,3 +209,16 @@ def test_closing_the_program_stops_the_work(app, monkeypatch, tmp_path):
     if worker is not None:
         worker.join(30)
         assert not worker.is_alive()
+
+
+def test_a_swallowed_error_is_said_in_the_log_of_the_window(app, tmp_path):
+    """O erro que não para o trabalho (``relogio_lives._warn``) sai no registro da janela e no registro.txt, venha de que thread vier."""
+    folder = put(tmp_path / "conjunto", GRID)
+    app.log_path = tmp_path / "registro.txt"
+    (folder / relogio_lives.readings.FILE).write_bytes(b"estragado")
+    thread = threading.Thread(target=relogio_lives.kept, args=(report.read_sheet(folder / "planilha.xlsx"), folder))
+    thread.start()
+    pump(app, lambda: "Atenção" in app.log_box.get("1.0", "end"))
+    thread.join()
+    text = app.log_path.read_text(encoding="utf-8")
+    assert GRID in text and "BadGzipFile" in text and text.count("Atenção") == 1

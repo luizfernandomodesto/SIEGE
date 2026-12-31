@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import queue
 import re
@@ -157,10 +158,22 @@ def queue_summary(rows: list[QueueRow]) -> dict:
             "espera": len(linked) - len(done) - failed, "colunas": columns}
 
 
+class _ToLog(logging.Handler):
+    """Os avisos do ``logging`` do programa (``relogio_lives``) no registro da janela. Pela fila: vêm de qualquer thread."""
+
+    def __init__(self, log):
+        super().__init__(logging.WARNING)
+        self.log = log
+
+    def emit(self, record) -> None:
+        self.log(record.getMessage())
+
+
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.queue: queue.Queue = queue.Queue()     # mensagens do trabalho -> janela
+        logging.getLogger(__package__).handlers = [_ToLog(self.log)]
         self.jobs: queue.Queue = queue.Queue()      # janela -> trabalho (próximo vídeo)
         self.worker: threading.Thread | None = None
         self.readers: list = []                     # leitores de OCR (um por análise ao mesmo tempo)

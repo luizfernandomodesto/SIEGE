@@ -293,6 +293,7 @@ class Recorder:
         self.error: str | None = None
         self.lost = 0                   # quadros perdidos: o computador não deu conta ...
         self.bad = 0                    # ... ou não deu para gravar
+        self.first: str = ""            # o primeiro erro desses: um recorte torto não desliga, mas o registro diz qual foi
         self.waited = 0.0               # segundos que a análise esperou por lugar na fila
         self.mb = dict(MB)
         if seconds:
@@ -334,6 +335,7 @@ class Recorder:
         disco e a memória, desligam."""
         self.lost += 1
         self.bad += 1
+        self.first = self.first or _plain(exc)
         if self.bad >= MAX_BAD or not isinstance(exc, (ValueError, LookupError, cv2.error)):
             self._fail(exc)
 
@@ -371,7 +373,7 @@ class Recorder:
                 continue               # esvazia a fila (quem grava nunca trava a análise)
             try:
                 getattr(self, "_do_" + job[0])(*job[1:])
-            except BaseException as exc:  # noqa: BLE001 (memória, disco, ffmpeg: qualquer coisa)
+            except BaseException as exc:  # noqa: BLE001 (qualquer coisa: sem esta thread a fila enche e a gravação para calada)
                 self._miss(exc)
 
     def _stream(self, name: str, size: tuple[int, int], crf: int) -> _Stream | None:
@@ -610,8 +612,11 @@ class Recorder:
             except Exception as exc:      # noqa: BLE001 (o arquivo pela metade ainda abre)
                 self._fail(exc)
         self.seconds += time.perf_counter() - t0
+        empty = not any(s.index["t"] for s in self.streams.values())
+        if empty and self.lost:              # (todos os quadros perdidos: nada foi gravado, e isso se diz)
+            self.error = self.error or self.first or f"os {self.lost} quadros se perderam: o computador não deu conta"
         self._warn()
-        if not any(s.index["t"] for s in self.streams.values()):
+        if empty:
             self.discard()
             return None
         return self
@@ -654,13 +659,20 @@ class Recorder:
                             raise
                         time.sleep(wait)
             except Exception as exc:      # noqa: BLE001 (disco cheio, arquivo aberto noutro programa)
-                self.error, self._warned = _plain(exc), False
-                self._warn()
+                self.error, self._warned = _plain(exc), True
+                said, before = f"a caixa-preta desta análise não foi guardada: {self.error}", os.path.exists(path)
                 for old in (part, path):       # nem um pedaço, nem a caixa-preta de outra análise na mesma pasta
                     try:
                         old.unlink()
                     except OSError:
                         pass
+                if before:
+                    said += ("; a de uma análise anterior continua na pasta e não vale para esta" if os.path.exists(path) else
+                             "; a de uma análise anterior desta live foi apagada")
+                try:
+                    self.log(f"  ({said}; o resto da análise continua igual)")
+                except Exception:      # noqa: BLE001
+                    pass
                 return None
             try:
                 self.log(f"  Caixa-preta: {self.summary()} ({path.stat().st_size / 1e6:.1f} MB)")
@@ -673,7 +685,7 @@ class Recorder:
     def summary(self) -> str:
         parts = [f"{name} {len(s.index['t'])} quadros" for name, s in self.streams.items()]
         if self.lost:
-            parts.append(f"{self.lost} perdidos")
+            parts.append(f"{self.lost} perdidos" + (f", {self.bad} por erro (o primeiro: {self.first})" if self.bad else ""))
         return ", ".join(parts)
 
     def _release(self) -> None:

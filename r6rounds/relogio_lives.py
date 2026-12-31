@@ -21,7 +21,9 @@ baixado, e nada do que está na pasta da live muda.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import traceback
 from collections import Counter
 import zipfile
 import zlib
@@ -29,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import momentos, nomefeed, oponente, personagens_lives, readings, relogio, report
-from .caixapreta import FILE as BOX_FILE, box_path
+from .caixapreta import FILE as BOX_FILE, _plain, box_path
 from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
 from .momentos import Moment
 from .video import VideoSource
@@ -55,6 +57,20 @@ IN_USE = f"Não deu para gravar a {SHEET}: ela deve estar aberta no Excel. Feche
 
 class Stopped(Exception):
     """Quem pediu mandou parar."""
+
+
+def _warn(folder: Path, lost: str, exc: Exception) -> None:
+    """Um erro que não para o trabalho, dito no registro (``gui.App`` escuta o ``logging`` do programa): o que ficou sem ler, em que
+    live, o tipo do erro e a linha do programa em que ele deu; ou só o arquivo que falta na pasta dela."""
+    if isinstance(exc, FileNotFoundError):
+        logging.getLogger(__name__).warning("Atenção, live %s: %s. Falta um arquivo na pasta dela (%s).", Path(folder).name, lost,
+                                            Path(exc.filename).name if exc.filename else _plain(exc))
+        return
+    steps = traceback.extract_tb(exc.__traceback__)
+    at = next((s for s in reversed(steps) if Path(s.filename).parent.name == __package__), steps[-1])
+    logging.getLogger(__name__).warning(
+        "Atenção, live %s: %s. Foi erro do programa ou arquivo estragado na pasta dela (%s; %s, linha %s).",
+        Path(folder).name, lost, _plain(exc), Path(at.filename).name, at.lineno)
 
 
 class _Broken(Exception):
@@ -180,7 +196,7 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
         try:
             rows = report.read_sheet(sheet)
         except Exception as exc:  # noqa: BLE001 - planilha estragada
-            rows, live.detail = [], f"{type(exc).__name__}: {exc}"
+            rows, live.detail = [], _plain(exc)
         if not rows:
             live.problem = "a planilha.xlsx dela está vazia ou não abriu"
             result.lives.append(live)
@@ -193,7 +209,7 @@ def make(folder, say=lambda text, done: None, stop=lambda: False) -> Result:
         except Exception as exc:  # noqa: BLE001 - uma live com problema não para as outras
             cause = exc.__cause__ if isinstance(exc, _Broken) else exc
             live.problem = str(exc) if isinstance(exc, _Broken) else "erro do programa"
-            live.detail = f"{type(cause).__name__}: {cause}" if cause is not None else ""
+            live.detail = _plain(cause) if cause is not None else ""
         fields = report.clock_rows(rows)
         live.unread = sum(r.event == report.CLOCK_EVENTS[momentos.UNREAD] for r in fields)
         fields = [r for r in fields if r.event in (report.CLOCK_EVENTS[momentos.KILL], report.CLOCK_EVENTS[momentos.DEATH])]
@@ -233,7 +249,8 @@ def _linked(rows: list, folder: Path) -> list:
         return rows
     try:
         links = folder_links(folder)
-    except Exception:  # noqa: BLE001 - leituras estragadas: fica sem o link
+    except Exception as exc:  # noqa: BLE001 - leituras estragadas: fica sem o link
+        _warn(folder, "não consegui o link do começo dos rounds, e a kill sem hora fica sem link", exc)
         return rows
     return [row if row.link else row._replace(link=links.get((row.map, row.round), "")) for row in rows]
 
@@ -359,12 +376,15 @@ def kept(rows: list, folder: Path, tell=None) -> list | None:
         return named(rows, folder, data, tell)
     except Stopped:
         raise
-    except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
+    except Exception as exc:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
+        if saved or not isinstance(exc, FileNotFoundError):      # (a pasta sem as leituras não é erro: nunca houve hora)
+            _warn(folder, 'não consegui pegar a hora das kills, e ela não vai', exc)
         return None
 
 
 def with_picks(rows: list, folder: Path) -> list:
-    """As linhas da planilha de uma live antiga com os personagens que o botão "Relógio das kills" já leu (``personagens_lives``)."""
+    """As linhas da planilha de uma live antiga com os personagens que o botão "Relógio das kills" já leu (``personagens_lives``). Com
+    erro, eles saem "?" nos rounds com kills: em branco, ninguém saberia que faltam."""
     def again() -> list:
         spans = _saved(folder).get("trechos", [])
         found = _replayed(rows, folder, personagens_lives.with_icons(folder, readings.load(folder / readings.FILE), spans), spans)
@@ -373,8 +393,9 @@ def with_picks(rows: list, folder: Path) -> list:
 
     try:
         return personagens_lives.kept(_matches(rows), folder, again)
-    except Exception:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: fica como se o botão não tivesse passado
-        return rows
+    except Exception as exc:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: o resto da live vai do mesmo jeito
+        _warn(folder, 'não consegui usar os personagens (Atom OP a Kas OP) já lidos, e eles saem "?"', exc)
+        return [row._replace(picks=(momentos.DOUBT,) * len(personagens_lives.PLAYERS)) if row.kills and not row.picks else row for row in rows]
 
 
 def named(rows: list, folder: Path, data: dict | None = None, tell=None) -> list:
@@ -402,7 +423,8 @@ def named(rows: list, folder: Path, data: dict | None = None, tell=None) -> list
                                            for m in moments)) for (row, _), moments in zip(out, joined)]
     except Stopped:
         raise
-    except Exception:  # noqa: BLE001 - é só mais um campo: sem ele o resto vai como estava
+    except Exception as exc:  # noqa: BLE001 - é só mais um campo: sem ele o resto vai como estava
+        _warn(folder, 'não consegui ler os nomes dos adversários; os que faltam saem "?"', exc)
         return rows
 
 
@@ -495,8 +517,12 @@ def can_read(folder: Path) -> bool:
     try:
         if "ocr" not in (readings.load(folder / readings.FILE).get("kills") or {}):
             return False
+    except Exception:  # noqa: BLE001 - sem as leituras, ou estragadas (``kept``, que vem antes no envio, já disse)
+        return False
+    try:
         return "barras" in (readings.load_kill_crops(folder) or {})
-    except Exception:  # noqa: BLE001 - sem as leituras, ou estragadas
+    except Exception as exc:  # noqa: BLE001 - as fotos estragadas
+        _warn(folder, "as fotos do kill feed dela não abriram, e a hora das kills não sai delas", exc)
         return False
 
 
@@ -515,12 +541,13 @@ def _spans(folder: Path, kills: dict, live: Live, tell) -> list:
         try:
             spans, live.problem = _box_spans(path, folder / SPANS_FILE, tell)
         except _Broken as exc:
-            live.problem, live.detail = str(exc), f"{type(exc.__cause__).__name__}: {exc.__cause__}" if exc.__cause__ else ""
+            live.problem, live.detail = str(exc), _plain(exc.__cause__) if exc.__cause__ else ""
     if (live.how == NO_BOX or live.problem) and "ocr" in kills:      # live de uma tela só
         try:
             photos = relogio.from_photos(readings.load_kill_crops(folder), kills["linhas"])
         except Exception as exc:  # noqa: BLE001 - o arquivo das fotos estragado: fica como sem elas
-            photos, live.detail = None, "; ".join(x for x in (live.detail, f"fotos: {type(exc).__name__}: {exc}") if x)
+            photos, live.detail = None, "; ".join(x for x in (live.detail, f"fotos: {_plain(exc)}") if x)
+            _warn(folder, "as fotos do kill feed dela não abriram, e a hora que falta sai \"?\"", exc)
         if photos:
             live.how, live.problem = PHOTOS, ""
             return photos

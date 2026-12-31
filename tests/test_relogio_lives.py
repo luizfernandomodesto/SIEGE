@@ -677,3 +677,92 @@ def test_an_error_in_the_names_leaves_the_clocks(tmp_path, monkeypatch):
     result = relogio_lives.make(tmp_path)
     assert result.saved and _opponents(result.path) == ["?"] * 10
     near(clocks(result.path, "DARKZERO", 8), SEEN[GRID])
+
+
+# ------------------------------------------------------------------ o erro que não para o trabalho é dito no registro
+
+def _said(caplog) -> str:
+    """Os avisos desde a última vez, sem nada do computador neles."""
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    caplog.clear()
+    assert "Fulano" not in text
+    return text
+
+
+def _boom(*_, **__):
+    raise RuntimeError(r"não abriu: C:\Users\Fulano\lives\x.json")
+
+
+def test_an_error_in_the_names_is_said(tmp_path, monkeypatch, caplog):
+    put(tmp_path, GRID)
+    _feed(monkeypatch)
+    monkeypatch.setattr(nomefeed, "read", _boom)
+    result = relogio_lives.make(tmp_path)
+    said = _said(caplog)
+    assert result.saved and _opponents(result.path) == ["?"] * 10
+    assert GRID in said and "nomes dos adversários" in said and "RuntimeError: não abriu: x.json; relogio_lives.py, linha" in said
+
+
+def test_an_error_in_the_picks_leaves_a_question_mark_and_is_said(tmp_path, monkeypatch, caplog):
+    """Antes a célula do personagem ia em branco, sem aviso nenhum."""
+    folder = put(tmp_path, GRID)
+    fine = [r for m in oficial.maps_from_folder(folder) for r in m.rounds]
+    assert not any(x.startswith("pick:") for r in fine for x in r.unsure) and not _said(caplog)
+    monkeypatch.setattr(relogio_lives.personagens_lives, "kept", _boom)
+    now = [r for m in oficial.maps_from_folder(folder) for r in m.rounds]
+    said = _said(caplog)
+    assert GRID in said and "personagens" in said and "RuntimeError" in said
+    for was, r in zip(fine, now, strict=True):
+        assert {x for x in r.unsure if x.startswith("pick:")} == (set(oficial.PICKS) if r.kills is not None else set()) and not r.picks
+        assert r.unsure - set(oficial.PICKS) == was.unsure and (r.kills, r.died, r.result, r.bomb) == (was.kills, was.died, was.result, was.bomb)
+    # o round sem kills fica como está, e o que ele escreveu também
+    rows = [report.SheetRow(1, "Villa", "W", "CAG", None, kills=("1", "") * 5), report.SheetRow(2, "Villa", "W", "CAG", None),
+            report.SheetRow(3, "Villa", "W", "CAG", None, kills=("1", "") * 5, picks=("ASH", "", "", "", ""))]
+    assert [row.picks for row in relogio_lives.with_picks(rows, folder)] == [("?",) * 5, (), ("ASH", "", "", "", "")]
+
+
+def test_an_error_in_the_clocks_already_read_is_said(tmp_path, monkeypatch, caplog, no_box_read):
+    folder = put(tmp_path, GRID)
+    assert _moments(folder)[1] == oficial.CLOCK_NOT_YET and not _said(caplog)        # (o botão não passou: não é erro)
+    (folder / readings.FILE).write_bytes(b"estragado")
+    assert _moments(folder)[1] == oficial.CLOCK_NOT_YET
+    said = _said(caplog)
+    assert GRID in said and "hora das kills" in said and "BadGzipFile" in said and said.count("Atenção") == 1
+
+
+def test_a_missing_file_is_called_missing(tmp_path, caplog):
+    """A pasta sem as leituras, depois de o botão passar: não é "erro do programa", e o registro diz que arquivo falta."""
+    folder = put(tmp_path, GRID)
+    relogio_lives.make(tmp_path)
+    caplog.clear()
+    (folder / readings.FILE).unlink()
+    assert _moments(folder)[1] == oficial.CLOCK_NOT_YET
+    said = _said(caplog)
+    assert f"Falta um arquivo na pasta dela ({readings.FILE})" in said and "erro do programa" not in said
+
+
+def test_who_asked_to_stop_is_not_an_error(tmp_path, monkeypatch, caplog):
+    folder = put(tmp_path, GRID)
+
+    def stop(*_, **__):
+        raise relogio_lives.Stopped
+
+    monkeypatch.setattr(relogio_lives, "_names", stop)
+    rows = report.read_sheet(folder / "planilha.xlsx")
+    rows = [r._replace(moments=(relogio_lives.Moment("Kason", "kill", "1:17", None, "x", "?"),)) for r in rows]
+    with pytest.raises(relogio_lives.Stopped):
+        relogio_lives.named(rows, folder)
+    assert not _said(caplog)
+
+
+def test_broken_photos_are_said(tmp_path, monkeypatch, caplog):
+    folder = put(tmp_path, ONE)
+    (folder / "caixa_preta.zip").unlink()
+    monkeypatch.setattr(readings, "load_kill_crops", _boom)
+    assert not relogio_lives.can_read(folder) and "RuntimeError" in _said(caplog)
+    assert relogio_lives.make(tmp_path).saved
+    said = _said(caplog)
+    assert ONE in said and "as fotos do kill feed dela não abriram" in said and "RuntimeError" in said
+    (folder / readings.FILE).unlink()
+    caplog.clear()
+    assert not relogio_lives.can_read(folder) and not _said(caplog)                  # (sem as leituras: não é erro)
