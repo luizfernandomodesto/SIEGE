@@ -299,23 +299,28 @@ function flush() {
 }
 
 function esvaziar() {
-  while (fila.length) {
-    const passo = fila.shift();
-    const onde = endereco(passo.l, passo.c);
-    const alvo = passo.aba.linhas[passo.l - 1][passo.c - 1];
-    let erro = null;
-    if (passo.falha) erro = passo.falha;
-    else if (alvo.protegida) {                          // (o Google não diz qual célula)
-      erro = 'You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection '
-        + 'if you need to edit.';
+  let feitos = 0;                       // (tirar da frente da fila a cada passo era quase todo o tempo dos testes grandes)
+  try {
+    while (feitos < fila.length) {
+      const passo = fila[feitos++];
+      const onde = endereco(passo.l, passo.c);
+      const alvo = passo.aba.linhas[passo.l - 1][passo.c - 1];
+      let erro = null;
+      if (passo.falha) erro = passo.falha;
+      else if (alvo.protegida) {                          // (o Google não diz qual célula)
+        erro = 'You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection '
+          + 'if you need to edit.';
+      }
+      else if (passo.formato === undefined && !passo.fazer && recusa(alvo, passo.valor)) {
+        erro = 'The data you entered in cell ' + onde + ' violates the data validation rules set on this cell.';
+      }
+      if (erro) { fila.length = 0; throw new Error(erro); }
+      tocadas.push([passo.l, passo.c]);
+      if (passo.fazer) passo.fazer(alvo);
+      else if (passo.formato !== undefined) alvo.n = passo.formato; else digitar(alvo, passo.valor);
     }
-    else if (passo.formato === undefined && !passo.fazer && recusa(alvo, passo.valor)) {
-      erro = 'The data you entered in cell ' + onde + ' violates the data validation rules set on this cell.';
-    }
-    if (erro) { fila.length = 0; throw new Error(erro); }
-    tocadas.push([passo.l, passo.c]);
-    if (passo.fazer) passo.fazer(alvo);
-    else if (passo.formato !== undefined) alvo.n = passo.formato; else digitar(alvo, passo.valor);
+  } finally {
+    fila.splice(0, feitos);
   }
   calcular();
 }

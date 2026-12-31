@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import threading
 import time
 import traceback
@@ -16,6 +15,7 @@ import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import node_unico
 import pytest
 
 from r6rounds import gui, oficial_rede
@@ -86,10 +86,7 @@ class Google:
 
     def run(self, *bodies) -> list[dict]:
         data = {"codigo": self.code, "planilha": self.sheet, "pedidos": list(bodies), "falhas": self.faults}
-        out = subprocess.run([NODE, str(HERE / "oficial_falso.js")], input=json.dumps(data).encode(),
-                             capture_output=True, timeout=60, env={**os.environ, "TZ": self.zone})
-        assert out.returncode == 0, out.stderr.decode()
-        reply = json.loads(out.stdout)
+        reply = node_unico.server(NODE, self.zone).ask(data)
         self.sheet, self.touched, self.calls = reply["planilha"], reply["tocadas"], reply["chamadas"]
         self.order, self.deleted, self.opened = reply["ordem"], reply["apagadas"], reply["abertas"]
         for r in reply["respostas"]:
