@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 # Os testes (em várias máquinas: cada vídeo de ponta a ponta numa, o OCR de telas
-# reais noutra, o resto noutra) e o instalador rodam ao mesmo tempo. A versão só é
+# reais noutra, o envio para a planilha em duas, o resto noutra) e o instalador rodam ao mesmo tempo. A versão só é
 # publicada se tudo passar (job "publicar"). Dividir os testes entre os núcleos de
 # UMA máquina deixou mais lento: os testes de vídeo já usam vários núcleos cada.
 # tests/test_ci.py confere que todo teste de vídeo está num grupo e que os arquivos
@@ -38,8 +38,12 @@ jobs:
             args: tests/test_end_to_end.py::test_grid_live_with_keyframes_every_5_s
           - nome: OCR de telas reais
             args: tests/test_scan_real.py tests/test_lobby.py tests/test_layout_scoreboard.py tests/test_real_run.py tests/test_tabkd.py tests/test_banner.py
+          - nome: desfazer o envio
+            args: tests/test_desfazer_dois_envios.py tests/test_envio_outra_planilha.py tests/test_gui_desfazer.py tests/test_janelas_firmes.py tests/test_oficial_desfazer.py
+          - nome: envio para a oficial
+            args: tests/test_envio_duvidas.py tests/test_gui_oficial.py tests/test_homepage.py tests/test_homepage_ordem.py tests/test_ligacao.py tests/test_oficial.py tests/test_oficial_bomb.py tests/test_oficial_envio.py tests/test_oficial_rede.py tests/test_oficial_relogio.py tests/test_oficial_relogio_script.py
           - nome: demais testes
-            args: tests --ignore=tests/test_end_to_end.py --ignore=tests/test_scan_real.py --ignore=tests/test_lobby.py --ignore=tests/test_layout_scoreboard.py --ignore=tests/test_real_run.py --ignore=tests/test_tabkd.py --ignore=tests/test_banner.py
+            args: tests --ignore=tests/test_desfazer_dois_envios.py --ignore=tests/test_envio_outra_planilha.py --ignore=tests/test_gui_desfazer.py --ignore=tests/test_janelas_firmes.py --ignore=tests/test_oficial_desfazer.py --ignore=tests/test_envio_duvidas.py --ignore=tests/test_gui_oficial.py --ignore=tests/test_homepage.py --ignore=tests/test_homepage_ordem.py --ignore=tests/test_ligacao.py --ignore=tests/test_oficial.py --ignore=tests/test_oficial_bomb.py --ignore=tests/test_oficial_envio.py --ignore=tests/test_oficial_rede.py --ignore=tests/test_oficial_relogio.py --ignore=tests/test_oficial_relogio_script.py --ignore=tests/test_end_to_end.py --ignore=tests/test_scan_real.py --ignore=tests/test_lobby.py --ignore=tests/test_layout_scoreboard.py --ignore=tests/test_real_run.py --ignore=tests/test_tabkd.py --ignore=tests/test_banner.py
     defaults:
       run:
         shell: pwsh
