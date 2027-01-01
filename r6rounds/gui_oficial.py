@@ -1534,7 +1534,8 @@ class SendWindow(_Window):
             return
         self.sending.client = self.panel.client(self.target, self.saved)
         self.sending.dados = self._dados(self.target)
-        if self.sending.preview:                                 # (nada foi gravado: a prévia de novo)
+        if self.sending.preview:                                 # (nada foi gravado: a prévia de novo, e outro clique para gravar)
+            self.pressed = False
             self._work(self.sending.propose, self._done, "Lendo a planilha...")
             return
         chosen, fresh = self._chosen(), self._fresh()            # (vale o que está marcado agora)
@@ -1782,7 +1783,7 @@ class SendWindow(_Window):
         if window is None:
             parts = [("Vai para a Homepage (scrim nova)" if home.preview else "Na Homepage (scrim nova)", maps)]
         else:
-            done = [] if home.preview else [m for m in maps if not m.waiting and not m.left]
+            done = [] if home.error else [m for m in maps if not m.waiting and not m.left]
             left = [m for m in maps if m not in done]
             where = "veja a janela dela" if opened else 'use o botão "Enviar para a Homepage"'
             parts = [("Na Homepage (scrim nova)", done)] * bool(done) + [

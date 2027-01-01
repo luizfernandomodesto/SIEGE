@@ -390,3 +390,56 @@ def test_an_error_in_the_first_part_does_not_send_him_to_a_window_that_is_not_th
     pump(app)
     assert window.sending.error and list(app.oficial.windows.values()) == [window] and look(script) == before
     assert "veja a janela dela" not in text_of(window) and window.again_button.winfo_ismapped()
+
+
+def test_a_map_already_there_is_not_said_to_be_missing(live):
+    """O Kafe já está inteiro na Homepage, e a linha do Border só tem o dia: só o Border falta."""
+    app, script, folder = live                                                                       # noqa: F811
+    record(app, opened(app, folder, TWO[1]))
+    for w in list(app.oficial.windows.values()):
+        w.close()
+    already_home(app, script, folder, bare=True)
+    text = text_of(answered(app, folder, *TWO))
+    went, held = text.index("Na Homepage (scrim nova)"), text.index(HELD)
+    assert went < text.index("Kafe", went) < held < text.index("Border", held) and "Kafe" not in text[held:]
+
+
+def test_undoing_from_the_main_window_closes_the_windows_of_that_send(live):
+    app, script, folder = live                                                                       # noqa: F811
+    already_home(app, script, folder, RESULT="")
+    before = look(script)
+    answered(app, folder, ours())
+    button(app.root, gui_desfazer.TITLE).invoke()
+    pump(app)
+    undo = app.oficial.windows["desfazer"]
+    undo.tree.selection_set(undo.tree.get_children()[0])
+    undo.undo_button.invoke()
+    pump(app)
+    assert list(app.oficial.windows.values()) == [undo] and look(script) == before
+
+
+def test_try_again_after_a_failed_click_asks_for_another_click(live, monkeypatch):
+    """A Dados completa, e o Gravar sem internet: o "Tentar de novo" só lê, mesmo se aí a Homepage falhar na prévia."""
+    app, script, folder = live                                                                       # noqa: F811
+    lines = next(t for t in script.sheet["abas"] if t["nome"] == HOME_TAB)["linhas"]
+    record(app, opened(app, folder, *TWO))
+    next(t for t in script.sheet["abas"] if t["nome"] == HOME_TAB)["linhas"] = lines
+    for w in list(app.oficial.windows.values()):
+        w.close()
+    before, down, done = look(script), [""], gui_oficial.SendWindow._done
+
+    def post(url, body, timeout):
+        if down[0] == "tudo" or down[0] and b"homepage" in body:
+            raise ConnectionRefusedError("sem internet")
+        return script(url, body, timeout)
+
+    connect(monkeypatch, post)
+    window = opened(app, folder, *TWO)
+    down[0] = "tudo"
+    window.record_button.invoke()
+    pump(app)
+    down[0] = "homepage"
+    monkeypatch.setattr(gui_oficial.SendWindow, "_done", lambda self, *a: (down.__setitem__(0, ""), done(self, *a)))
+    window.again_button.invoke()
+    pump(app)
+    assert look(script) == before and home_of(app).sending.preview

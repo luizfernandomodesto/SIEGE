@@ -473,7 +473,7 @@ class _HomePlanner(_Planner):
         team = latest.team if latest else out.opponent
         name, listed = self._map_name(out.map)
         label = _label(team, out.date, name)
-        why, self._beside = _outside(out), False
+        why, self._beside, self._asks_begun = _outside(out), False, ""
         if why:
             return MapPlan(out, out.video if out.problem else label, None, "fora", notes=[why])
         bans = tuple(_ban(v) for v in out.bans) if out.bans else ("",) * 12
@@ -532,6 +532,8 @@ class _HomePlanner(_Planner):
         name_new = f'o time "{_safe_text(team)}" nunca apareceu na Homepage, e é com esse nome que ele entra'
         if p.confirm and (kind == "reservado" and p.confirm == _BARE.format(row, " e o time") or p.confirm == name_new):
             p.same = f"{kind}; {_plain(team)}"
+        elif p.confirm and p.confirm == self._asks_begun:       # (uma pergunta só para os mapas do vídeo)
+            p.same = f"{p.confirm}; {_plain(team)}"
         return p
 
     def _from_dados(self, out: MapOut, team: str) -> tuple[str, str]:
@@ -661,11 +663,14 @@ class _HomePlanner(_Planner):
                    f" {name} contra {x.team} em {_day_text(x.date)}, um dia de diferença: é outra partida?"
                    for x in beside if not _other_bans(x, bans) and not self._to_new_line(out)]
         doubts += [f'a linha {x.start} tem {name} nesse dia contra "{x.team}", ainda sem os bans para comparar: o adversário '
-                   f"do título está certo?" for x in today if _bans_agree(x.bans, bans)[1] < BANS_OTHER]
+                   f"do título está certo?" for x in today if _bans_agree(x.bans, bans)[1] < BANS_OTHER
+                   and not (x.result and self._from_other_video(x, out))]           # (a linha completa de outra scrim do dia)
         # (a linha que ele começou de outro jeito: com o placar e sem o mapa, só com o time, com o mapa que ninguém conhece)
-        doubts += [f"a linha {x.start} está começada ({_safe_text(x.team) or 'sem o time'}, "
+        begun = [f"a linha {x.start} está começada ({_safe_text(x.team) or 'sem o time'}, "
                    f"{'mapa ' + _safe_text(x.map) if x.map else 'sem o mapa'}): é outra partida?"
                    for x in self._lines(out) if self._begun(x, out, team, day, bans)]
+        self._asks_begun = "; ".join(begun)
+        doubts += begun
         # a mesma partida com outro dia na planilha: tudo igual (9 ou 10 bans iguais acontece em jogos diferentes)
         for x in same_map:
             agree, compared = _bans_agree(x.bans, bans)
@@ -676,11 +681,13 @@ class _HomePlanner(_Planner):
         return None, "novo", doubts
 
     def _begun(self, line: Line, out: MapOut, team: str, day: dt.date, bans) -> bool:
-        """É uma linha dele, ainda sem um mapa conhecido nem os bans, que pode ser a desta partida?"""
-        return (line.start in self.his and line.start not in self.used and not any(line.bans)
+        """É uma linha dele, ainda sem um mapa conhecido, que pode ser a desta partida? (com os bans de outra, ou com o link de outro
+        vídeo e outro placar, não é)"""
+        return (line.start in self.his and line.start not in self.used and not _other_bans(line, bans)
                 and canonical_map(line.map) not in MAPS.values() and line.date in (None, day)
                 and bool(line.team or line.date) and (not line.team or _same(team, line.team))
-                and not self._to_new_line(out) and not self._from_other_video(line, out)
+                and not self._to_new_line(out)
+                and not (self._from_other_video(line, out) and line.result != scores(out)[0].get("result"))
                 and not self._opens_far(line, out) and not self._elsewhere(line, out, bans))
 
     def _from_this_video(self, line: Line, out: MapOut) -> bool:

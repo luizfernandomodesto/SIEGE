@@ -194,6 +194,9 @@ class UndoWindow(_Window):
                                      "para desfazer"), "outra"
             self.refresh(undo.error)
             return
+        for window in list(self.panel.windows.values()):       # (as janelas deste envio: o que elas mostram deixou de valer)
+            if getattr(getattr(window, "diary", None), "send", None) == send.id:
+                window._forget()
         self._work(undo.run, self._undone, "Lendo a planilha...")
 
     def _undone(self, _value, problem) -> None:

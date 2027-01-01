@@ -440,6 +440,45 @@ def test_a_line_he_began_is_asked_before_a_new_one(app, monkeypatch, tmp_path, l
     assert len(script.home["linhas"]) == len(before) + 1
 
 
+def planned(*lines, maps):
+    from r6rounds import homepage as home
+    return home.plan(home.Home.from_reply(homepage(*([x.get(title, "") for title in HOME] for x in lines), HIS)), list(maps))
+
+
+def test_one_answer_about_a_begun_line_is_enough_for_the_video(app, monkeypatch, tmp_path):
+    script = FakeScript(known_team(), spare=40)
+    script.home = homepage([{"TEAM": "Shopify"}.get(title, "") for title in HOME], HIS)
+    connect(monkeypatch, script)
+    before = len(script.home["linhas"])
+    kafe = map_out("Kafe", team="SHOPIFY", results="LLLLLLWWWWWW")
+    kafe = replace(kafe, rounds=tuple(replace(r, url=link(r.round + 20)) for r in kafe.rounds))
+    found = items(tmp_path, map_out(team="SHOPIFY"), kafe, new=True)
+    app.oficial._open("video", "vs SR - 3/5", lambda say: found)
+    pump(app)
+    app.oficial.windows["video"].record_button.invoke()
+    pump(app)
+    [home] = homes(app)
+    assert home.sending.waiting == [0, 1] and len(home.waiting_widgets) == 1 and len(script.home["linhas"]) == before
+    home.waiting_widgets[0].invoke()
+    (home.record_button if home.sending.preview else home.confirm_button).invoke()
+    pump(app)
+    assert len(script.home["linhas"]) == before + 2 and not home.sending.waiting
+
+
+def test_which_lines_are_asked_about():
+    """A linha começada com parte dos bans, ou com o link de outro vídeo e o mesmo placar, é perguntada; a linha completa de
+    outra scrim do dia no mesmo mapa, que só não teve os bans lidos, não."""
+    ours = map_out(team="SHOPIFY")
+    day = {"DAY": "2027-03-05"}
+    other = "https://www.youtube.com/watch?v=outrovideo2&t=300s"
+    [same] = planned({**day, "TEAM": "Shopify", "RESULT": "7x5", "VOD LINK": other}, maps=[ours])
+    assert same.kind == "novo" and "a linha 7 está começada" in same.confirm
+    [different] = planned({**day, "TEAM": "Shopify", "RESULT": "2x7", "VOD LINK": other}, maps=[ours])
+    assert different.kind == "novo" and not different.confirm
+    [scrim] = planned({**day, "TEAM": "Five Fears", "MAP": "Border", "RESULT": "7x5", "VOD LINK": other}, maps=[ours])
+    assert scrim.kind == "novo" and not scrim.confirm
+
+
 @pytest.mark.parametrize("new", [False, True])
 def test_a_place_that_matches_in_part_is_asked_with_two_ways_out(app, monkeypatch, tmp_path, new):
     """O espaço reservado do dia (time e data, sem o mapa) bate só em parte: nada é gravado, e a pergunta fica em "Precisam da
