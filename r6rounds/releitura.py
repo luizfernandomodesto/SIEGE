@@ -358,8 +358,8 @@ def name_left(maps, saved: dict) -> int:
     O nick que a leitura aprendeu errado (um dos cinco não é ninguém, ou é outro duas vezes) manda as linhas de quem falta para o nome
     mais parecido, e o reserva que entrou num mapa só também. Por isso a partida só entra com os cinco nomes provados nela: ``PROVEN``
     lances ou mais em que o programa, que tem as próprias provas (a letra, o lobby, o TAB), deu a cada um deles o nome que a linha
-    relida dá. E a live, ou a partida dela, só com poucos "?" (``BLANK``; uma partida cheia de "?" não tira os nomes das outras): sem um dos cinco, os lances dele ficam todos assim (nas 14 lives de treino, no
-    máximo 5,5% dos lances; tirando de propósito um dos cinco delas, de 11% para cima; por partida, o que menos aparece tem 10,5% ou mais).
+    relida dá. E a live, só com poucos "?" (``BLANK``): sem um dos cinco, os lances dele ficam todos assim (nas 14 lives de treino, no
+    máximo 5,5% dos lances; tirando de propósito um dos cinco delas, de 11% para cima).
 
     O reserva que joga um pedaço da partida passa por essas duas: os cinco têm prova nos outros rounds, e os "?" dele são poucos na live.
     Mas a linha dele casa pior com o nome do titular mais parecido, e os "?" dele vêm juntos. Por isso o nome tem que casar com sobra
@@ -382,13 +382,12 @@ def name_left(maps, saved: dict) -> int:
     games = [[ev.kills for ev in match.rounds if getattr(ev, "kills", None) is not None and ev.kills.reread and not ev.kills.not_read
               and ev.kills.abandoned is None and ev.kills.redone is None] for match in maps]
     plays = [m.opponent for game in games for rk in game for m in rk.moments or () if m.kind in KINDS]
-    if len(set(theirs)) != ROUND_KILLS:
+    if len(set(theirs)) != ROUND_KILLS or plays.count(UNKNOWN) > BLANK * len(plays):
         return 0
     done = 0
     for match, game in zip(maps, games):
         same = Counter(name for rk in game for name in _agreed(rk, theirs))
-        mine = [m.opponent for rk in game for m in rk.moments or () if m.kind in KINDS]
-        if any(same[name] < PROVEN for name in theirs) or all(x.count(UNKNOWN) > BLANK * len(x) for x in (plays, mine)):
+        if any(same[name] < PROVEN for name in theirs):
             continue
         blanks = [sum(m.kind in KINDS and m.opponent == UNKNOWN for m in ev.kills.moments or ()) if getattr(ev, "kills", None) else 0
                   for ev in match.rounds]
