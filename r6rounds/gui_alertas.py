@@ -32,6 +32,7 @@ from . import theme, veredito
 TAB_TEXT = "Alertas"
 EMPTY = "Nenhum alerta até agora. O que o programa ler sem ter certeza aparece aqui, com o link do vídeo no ponto da dúvida."
 OLD_RUN = "rodada antes da 0.17.62: sem alertas gravados"
+NOT_SAVED = "os alertas não foram gravados na análise"
 NO_ALERTS = "nenhum alerta"
 WHOLE_VIDEO = "vídeo inteiro"
 HINT = "Escolha um alerta para ver por extenso. Dois cliques na linha abrem o vídeo no ponto do alerta."
@@ -144,6 +145,18 @@ def _same(folder) -> Path:
         return Path(folder).resolve()
     except OSError:
         return Path(folder)
+
+
+def _not_saved(video) -> bool:
+    """A gravação dos alertas deste vídeo falhou (``conferencia.SEM_GRAVAR``): não é rodada antiga."""
+    return video.alerts is None and video.folder is not None and (Path(video.folder) / C.SEM_GRAVAR).is_file()
+
+
+def _why_none(videos) -> list[str]:
+    """Os vídeos sem a lista de alertas, contados pelo motivo."""
+    lost = sum(map(_not_saved, videos))
+    old = sum(v.alerts is None for v in videos) - lost
+    return [f"{_n(n, 'vídeo', 'vídeos')} {text}" for n, text in ((old, f"de {OLD_RUN}"), (lost, f"sem a lista: {NOT_SAVED}")) if n]
 
 
 class AlertsPanel:
@@ -334,7 +347,7 @@ class AlertsPanel:
         if not found:
             text = f"Alertas: não achei vídeo analisado na pasta {folder.name}"
         elif old:
-            text += f" ({old} de {OLD_RUN})"
+            text += f" ({'; '.join(_why_none(found))})"
         self.app.status.set(text + ".")
         return len(found)
 
@@ -429,7 +442,7 @@ class AlertsPanel:
     def _fill_video(self, video: Video) -> None:
         title = self._title(video)
         if video.alerts is None:
-            self._add("", Node(video, (video.key,)), title, ("", "", "", "", OLD_RUN, ""), tags=("old",))
+            self._add("", Node(video, (video.key,)), title, ("", "", "", "", NOT_SAVED if _not_saved(video) else OLD_RUN, ""), tags=("old",))
             return
         shown = [(n, a) for n, a in enumerate(video.alerts) if self._visible(video, a)]
         # (a conta do vídeo vai na coluna ao lado: na 1ª, o título comprido saía cortado)
@@ -479,9 +492,7 @@ class AlertsPanel:
             parts.append(text + (f" ({_n(seen, 'já visto', 'já vistos')})" if seen else ""))
         elif videos:
             parts.append(f"Nenhum alerta em {_n(len(videos), 'vídeo', 'vídeos')}")
-        old = len(self.videos) - len(videos)
-        if old:
-            parts.append(f"{_n(old, 'vídeo', 'vídeos')} de {OLD_RUN}")
+        parts += _why_none(self.videos.values())
         text = "; ".join(parts)
         return text[:1].upper() + text[1:] + "."
 
@@ -537,6 +548,9 @@ class AlertsPanel:
         title = self._title(video)
         if alert is None and len(node.key) == 1:
             if video.alerts is None:
+                if _not_saved(video):
+                    return [(title, "title"), (f"{NOT_SAVED[:1].upper()}{NOT_SAVED[1:]}: o disco pode estar cheio, ou outro programa com o "
+                                               "arquivo aberto. O resto da análise foi gravado. Analise o vídeo de novo.", "")]
                 return [(title, "title"), (f"{OLD_RUN[:1].upper()}{OLD_RUN[1:]}. Para ver os alertas deste vídeo, analise "
                                            "o vídeo de novo nesta versão.", "")]
             found = video.alerts
