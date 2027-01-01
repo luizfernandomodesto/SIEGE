@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Planilha aberta no Excel: o envio por pasta não manda mais a análise antiga.** Antes, se a `planilha.xlsx` da live estivesse aberta quando a análise terminava, ela não era atualizada e ninguém avisava. Agora a nova fica ao lado, como `planilha_nova.xlsx`, e o registro avisa. Feche o Excel: no próximo envio da pasta ela entra no lugar sozinha. Até lá, essa live não é enviada, e a janela diz por quê.
+- **Se você salvar a planilha antiga depois da análise,** o programa não escolhe por você: diz quais são as duas e o que fazer.
+- **O registro diz o motivo real de cada pedido à IA do Google:** uma linha por pedido, com o modelo, os segundos e o que aconteceu ("respondeu", "sem cota (acabou o dia)", "limite por minuto", "503/ocupado", "demorou"...). Os pedidos continuam os mesmos.
+- **Erro que sumia agora aparece no registro,** com o nome da live e o que faltou: hora das kills, nomes dos adversários, personagens já lidos, fotos do kill feed e caixa-preta. Personagem que não deu para ler vai com "?", e não mais em branco.
+- **Alertas que não foram gravados:** o registro avisa, e o envio da pasta pergunta antes.
+- **É só isso que muda.** A leitura das lives e a gravação na planilha do Google continuam iguais às da 0.17.68. Não precisa colar o código no Google de novo por causa desta versão.
+
+### Versão 0.17.68
+
 - **A IA do Google gasta menos cota quando o Google está ocupado.** O pedido que volta com erro também conta na cota grátis. Agora, quando um modelo cai, o programa tenta só mais um. Se ele também cair, a live para de pedir e fica para depois.
 - **Tentar de novo ficou mais espaçado.** Com a fila parada, são até 3 novas tentativas, cerca de 10, 30 e 60 minutos depois da última falha, começando pelos modelos que não caíram. Antes eram 6, a cada 10 minutos. Se um mapa passar, o resto da live segue normal e a espera volta para o começo.
 - **Quanto economiza:** numa simulação com o Google fora o dia todo, os pedidos perdidos caem de 28 para 8 por live.
