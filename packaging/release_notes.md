@@ -1,5 +1,14 @@
 ## Novidades nesta versão
 
+- **Desfazer agora tira a linha da Homepage.** As colunas de conta ("our points", "Enemy Points" e "W L T") eram vistas como edição sua, e a linha ficava para trás. Agora, se a conta bate com o placar, a linha sai. Se você escreveu outro valor nela, ela continua protegida.
+- **Desfazer espera o Google ocupado.** Se o pedido de antes ainda está rodando no Google, o programa espera uns 6 minutos sozinho e avisa na janela. Antes ele desistia em cerca de 1 minuto.
+- **O "Link" novo da Homepage sai azul e sublinhado,** e não mais preto. Os que já estão pretos não mudam.
+- **Para o "Link" azul, cole o código no Google de novo.** Abra o ⚙, clique em "Copiar o código", cole por cima do antigo no mesmo projeto, salve, e em Implantar > Gerenciar implantações > lápis escolha "Nova versão". O endereço continua o mesmo.
+- **Se não colar,** tudo funciona igual, inclusive os dois consertos do Desfazer: só o "Link" novo continua preto.
+- **É só isso que muda.** A leitura das lives continua igual à da 0.17.69.
+
+### Versão 0.17.69
+
 - **Planilha aberta no Excel: o envio por pasta não manda mais a análise antiga.** Antes, se a `planilha.xlsx` da live estivesse aberta quando a análise terminava, ela não era atualizada e ninguém avisava. Agora a nova fica ao lado, como `planilha_nova.xlsx`, e o registro avisa.
 - **O que fazer nesse caso:** feche o Excel. No próximo envio da pasta a nova entra no lugar sozinha. Até lá, essa live não é enviada, e a janela diz por quê.
 - **Se você salvar a planilha antiga depois da análise,** o programa não escolhe por você: diz quais são as duas e o que fazer.
