@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import conferencia, ia_feed, veredito
+from . import avisos, conferencia, folha, ia_feed, veredito
 from .analyze import Options, ScanStats, scan, timing_text
 from .parts import PART_SIZE, PartReady, SetParts, part_folder_name  # noqa: F401 - subpastas do conjunto
 from .report import (
@@ -206,6 +206,14 @@ def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=
         if folder.is_dir() and write_combined_sheet(folder, keys, ban_keys, kill_keys,
                                                     result.answers_listed) is None:
             log(f"Planilha geral não atualizada ({folder / COMBINED_SHEET_FILE} aberta no Excel?).")
+    # A folha final da rodada, com as perguntas de todas as lives do conjunto numa lista só.
+    folha.gravar_video(result)
+    try:
+        pagina = folha.refazer(settings.output_dir)
+        if pagina is not None:
+            log(f"Folha final da rodada: {pagina}")
+    except Exception as erro:  # noqa: BLE001 - a análise e as planilhas já estão gravadas
+        avisos.warn(result.out_dir, f"não consegui refazer a {folha.ARQUIVO}", erro)
 
 
 # Extensões de vídeo/pedaços que o yt-dlp deixa na pasta de vídeos.
@@ -447,6 +455,7 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
                                            avisar=ia is not None)
         # no conjunto, a subpasta da vez (de 4 em 4 vídeos, na ordem em que ficam prontos)
         out_dir = settings.parts.place(folder) if settings.parts is not None else settings.output_dir / folder
+        folha.esquecer(out_dir)
         try:
             out = write_outputs(source, maps, out_dir,
                                 timing=timing_text(stats, fetched.download_s), readings=stats.readings, alerts=alerts,

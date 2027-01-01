@@ -27,6 +27,8 @@ Programa Windows (Python, Tkinter) que lê lives de R6 e preenche a planilha do 
 - **Publicar versão só com a palavra dele**, e nunca com live conferida mudando de resultado. Envio que não é só `.md` roda o
   gate rápido; se a versão ainda não saiu, roda também o completo, que na branch padrão publica sozinho se passar; não envie
   com outra rodada na espera. Versão publicada nunca é trocada: mudou o programa, suba a versão em `r6rounds/__init__.py`.
+- **Push só depois de teste verde:** só execute `git push` encadeado com `&&` depois que os testes passarem; em até 1 minuto, confirme que
+  o GitHub criou uma rodada para aquele commit (push só de `.md` não dispara fluxo). Não apareceu: pare na hora, não fique esperando.
 - **Planilha oficial só se edita com autorização**, e só no que ele pediu; a espelho se consulta à vontade. O gabarito nunca
   entra na análise. Lugar na planilha: sempre mapa, data e adversário; bateu em parte, pergunte antes de gravar.
 - **Nunca deduza a bomb:** não apareceu, é "?" e pergunta com o link do round no segundo certo.

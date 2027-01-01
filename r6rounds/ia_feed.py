@@ -36,6 +36,7 @@ from pathlib import Path
 import numpy as np
 
 from . import conferencia as C
+from . import folha as folha_final
 from . import ia_google
 from .killfeed import NAMES
 
@@ -382,6 +383,7 @@ class Conferido:
     leram: dict = field(default_factory=dict)              # número do mapa -> (nome, quantos rounds, modelo)
     faltou: dict = field(default_factory=dict)             # número do mapa -> (nome, por quê): o mapa inteiro
     pedacos: list = field(default_factory=list)            # (mapa e rounds, por quê): o que ficou de fora num mapa lido
+    linhas: dict = field(default_factory=dict)             # mapa -> {round: [(segundo do vídeo, quem matou, quem morreu)]}, para a folha
 
     @property
     def diferentes(self) -> int:
@@ -546,6 +548,7 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
     lidos primeiro, os com mais dúvida antes. ``parar()``: verdadeiro depois do botão "Parar" (o pedido que está no ar termina). Nunca
     levanta."""
     feito = Conferido()
+    cliente.log, cliente.pedidos = log, []
     mapas: dict[int, list[Rodada]] = {}
     for r in rodadas:
         mapas.setdefault(r.mapa, []).append(r)
@@ -554,7 +557,6 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
     except Exception as erro:  # noqa: BLE001 - é uma conferência a mais: a análise não depende dela
         feito.faltou = {m: (rs[0].mapa_nome, f"erro do programa ({type(erro).__name__})") for m, rs in mapas.items()}
         return feito
-    cliente.log = log
     comecos = sorted(r.t0 for r in rodadas if r.t0 is not None)
     tem = bool(folhas is not None and not folhas.porque and _guardadas(pasta).keys() - {FALTA})
     pedacos: dict[int, list] = {}
@@ -601,6 +603,7 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
         feito.alertas += novos
         if boas:
             feito.leram[mapa] = (nome, len(boas), modelo)
+            feito.linhas[mapa] = {r.n: [(r.t0 + s, a, b) for s, a, b in lidas[r.n].linhas] for r in rounds if r.n in boas}
         for porque, quais in ((PARCIAL, set(dele) - set(lidos)), (DEMAIS, set(lidas) - boas),
                               (SEM_LINHA, {r.n for r in rounds} - set(dele) | set(lidos) - set(lidas))):
             if quais:
@@ -699,6 +702,7 @@ def da_live(pasta, maps, source, alertas, veredito, cliente, *, log=print) -> tu
         resumo = feito.resumo()
         juntos = juntar(alertas, veredito, feito.alertas, resumo)
         _relato(pasta, feito)
+        folha_final.guardar_ia(pasta, cliente.pedidos, feito.linhas, nova=True)
     except Exception as erro:  # noqa: BLE001 - a análise já está pronta: fica como estava
         resumo = f"{NOME}: não conferiu esta live: erro do programa ({type(erro).__name__})."
         juntos = juntar(alertas, veredito, [], resumo)
@@ -723,7 +727,7 @@ def de_uma_pasta(pasta, cliente, *, log=print, parar=lambda: False) -> Conferido
     from .veredito import da_pasta as veredito_da_pasta
 
     alertas, era = C.ler(pasta), _quando(pasta)
-    cliente.gasto = 0.0                   # (o limite de tempo é de cada live)
+    cliente.pedidos, cliente.gasto = [], 0.0                   # (o limite de tempo é de cada live)
     try:
         feito = ler(pasta, da_pasta(pasta), cliente, duvidas=duvidas(alertas), log=log, parar=parar)
     except Exception as erro:  # noqa: BLE001 - planilha aberta no Excel, arquivo de outra versão
@@ -743,5 +747,7 @@ def de_uma_pasta(pasta, cliente, *, log=print, parar=lambda: False) -> Conferido
             log(f"{NOME}: não consegui gravar os alertas nesta pasta.")
     if feito.leram:
         _relato(pasta, feito)
+    folha_final.guardar_ia(pasta, cliente.pedidos, feito.linhas, nova=False)
+    folha_final.atualizar(pasta)
     log(feito.resumo())
     return feito
