@@ -1,5 +1,12 @@
 ## Novidades nesta versão
 
+- **Nome de adversário "?" agora vem com mais sugestões na folha final.** Quando o próprio programa releu o nome no kill feed, mas não teve certeza para preencher, a folha mostra "o programa releu: ..." ao lado da imagem. Funciona mesmo sem a IA do Google.
+- **Duas kills quase juntas:** a folha mostra os nomes que o programa releu perto dali, para você ver na imagem qual é qual.
+- **É só sugestão para você confirmar.** Nenhum nome é preenchido sozinho por causa disso, e nada disso vai para planilha nenhuma.
+- **É só isso que muda.** A leitura das lives e o envio para a planilha continuam iguais aos da 0.17.72. Não precisa colar o código no Google de novo por causa desta versão.
+
+### Versão 0.17.72
+
 - **Scrim nova com um clique só.** Se a partida ainda não está na Homepage, o mesmo Gravar grava as três abas: Dados das Taticas, Kill Timings e Homepage. Não precisa mais clicar em Gravar outra vez na janela da Homepage.
 - **Ele para e mostra antes quando há o que decidir:** linha já começada na Homepage, dúvida ou valor diferente. Partida que já está completa lá não é gravada de novo.
 - **Mais casos de linha começada viram pergunta,** em vez de uma linha repetida: placar sem o mapa, mapa digitado errado ou só parte dos bans.
