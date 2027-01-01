@@ -177,7 +177,9 @@ def interrogacoes(v) -> dict:
                 anota(*onde, RELOGIO, ponto, f"{lance.who} {lance.kind}" if lance.who != DOUBT else lance.kind)
             if lance.kind in (KILL, DEATH) and (lance.opponent or DOUBT) == DOUBT:
                 nomes.append({"mapa": onde[0], "round": onde[1], "quem": lance.who, "matou": lance.kind == KILL, "relogio": lance.clock,
-                              "t": lance.t, "link": ponto.link})
+                              "t": lance.t, "link": ponto.link, "juntas": any(
+                                  o is not lance and (o.who, o.kind) == (lance.who, lance.kind)
+                                  and (None in (o.t, lance.t) or abs(o.t - lance.t) <= 2 * PERTO_S) for o in r.lances)})
     return {"celulas": list(celulas.values()), "nomes": nomes}
 
 
@@ -273,18 +275,30 @@ def pedidos_texto(ia: dict | None) -> str:
 
 
 def sugestao(nome: dict, ia: dict | None) -> str:
-    """O nome que a IA leu na linha deste lance; "" se ela não leu, ou se há mais de um por perto."""
+    """O nome que a IA leu na linha deste lance; "" se ela não leu, ou se pode ser o de outra kill (``duvidosos``)."""
+    achados = _lidos(nome, ia)
+    return achados[0] if len(achados) == 1 and not nome["juntas"] and achados[0].strip(" ?") else ""
+
+
+def duvidosos(nome: dict, ia: dict | None) -> list[str]:
+    """Os nomes que a IA leu por perto sem dar para dizer qual é o deste lance: o mesmo jogador matou outro quase junto, e a IA pode ter
+    lido só a linha do outro."""
+    achados = _lidos(nome, ia)
+    return [a for a in achados if a.strip(" ?")] if nome["juntas"] or len(achados) > 1 else []
+
+
+def _lidos(nome: dict, ia: dict | None) -> list[str]:
     from .ia_feed import nosso
 
     if nome["t"] is None:
-        return ""
-    achados = set()
+        return []
+    achados = {}
+    folga = 2 * PERTO_S if nome["juntas"] else PERTO_S
     for t, matou, morreu in ((ia or {}).get("linhas") or {}).get(str(nome["mapa"]), {}).get(str(nome["round"]), ()):
         dele, outro = (matou, morreu) if nome["matou"] else (morreu, matou)
-        if dele == nome["quem"] and abs(t - nome["t"]) <= PERTO_S:
-            achados.add(outro.strip())
-    [achado] = achados if len(achados) == 1 else [""]
-    return "" if not achado.strip(" ?") or nosso(achado) else achado
+        if dele == nome["quem"] and abs(t - nome["t"]) <= folga and not nosso(outro):
+            achados[outro.strip()] = True
+    return list(achados)
 
 
 # --------------------------------------------------------------------------
@@ -370,7 +384,7 @@ def refazer(conjunto) -> Path | None:
     """Refaz a folha do conjunto com o que há nas pastas dos vídeos; None se não há nenhum vídeo desta versão ou se não deu para
     gravar (``OSError`` vira aviso)."""
     from .parts import without_part_folders
-    from .report import video_sheets
+    from .report import settle_sheet, video_sheets
     from .veredito import da_pasta
 
     conjunto = Path(conjunto)
@@ -384,6 +398,7 @@ def refazer(conjunto) -> Path | None:
                 continue
             pasta = arquivo.parent
             videos.append({**video, "pasta": pasta, "alertas": C.ler(pasta), "veredito": da_pasta(pasta), "vistos": _vistos(pasta),
+                           "presa": settle_sheet(pasta),
                            "ia": _ler(pasta / IA)})
         if not videos:
             return None
@@ -441,7 +456,7 @@ def pagina(nome: str, videos: list[dict], sem=()) -> str:
         mapas = {m["numero"]: m["nome"] for m in x["mapas"]}
         feitas = perguntas(x, x["alertas"], x["vistos"])
         veredito = x["veredito"]
-        pode = veredito is not None and veredito.pode(x["vistos"])
+        pode = veredito is not None and veredito.pode(x["vistos"]) and not x["presa"]
         podem += pode
         resumo.append(_linha(x, titulo, feitas, veredito, pode))
 
@@ -488,9 +503,10 @@ def pagina(nome: str, videos: list[dict], sem=()) -> str:
 def _nome(p: dict, onde: str, ia: dict | None) -> str:
     esc = html.escape
     lance = f"{p['quem']} matou <span class='tag'>?</span>" if p["matou"] else f"<span class='tag'>?</span> matou {p['quem']}"
-    achado = sugestao(p, ia)
+    achado, outros = sugestao(p, ia), duvidosos(p, ia)
     return (f"<tr><td>{onde}</td><td>{lance}</td><td>{esc(p['relogio'])}</td><td>{_a(p)}</td><td>"
-            + (f"sugestão da IA: <span class='sug'>{esc(achado)}</span>" if achado else "") + "</td></tr>")
+            + (f"sugestão da IA: <span class='sug'>{esc(achado)}</span>" if achado else "")
+            + (f"<span class='muted'>sem sugestão: há outra kill quase junto (a IA leu {esc(C._e(outros))})</span>" if outros else "") + "</td></tr>")
 
 
 def _linha(x: dict, titulo: str, feitas: list[dict], veredito, pode: bool) -> str:
@@ -520,4 +536,7 @@ def _linha(x: dict, titulo: str, feitas: list[dict], veredito, pode: bool) -> st
         diz = f"<span class='{'ok' if pode else 'no'}'>{esc('Pode enviar' if pode else veredito.titulo(x['vistos']))}</span>"
         diz += "".join(f"<br>{esc(t)}" for t in ([f"Travou em: {', '.join(travou)}."] if travou else []) + (
             [veredito.nao_conferido()] if veredito.falta else []))
+    if x["presa"]:
+        diz = f"<span class='no'>Não envie ainda: {esc(x['presa'])}.</span>" + (
+            "" if veredito is not None and veredito.pode(x["vistos"]) else f"<br>{diz}")
     return f"<tr><td><b>{esc(titulo)}</b><br><span class='muted'>{esc(x['data'])}</span></td><td>{'<br>'.join(esc(b) + '.' for b in bateu)}</td><td>{diz}</td></tr>"

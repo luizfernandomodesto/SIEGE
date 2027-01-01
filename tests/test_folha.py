@@ -157,6 +157,45 @@ def test_the_name_the_ai_read_is_only_a_suggestion(tmp_path):
     assert F.sugestao(nome, None) == ""
 
 
+def test_two_kills_almost_together_never_get_each_others_name(tmp_path):
+    """Duas kills do mesmo jogador com 1,5 s entre elas: nem com a IA lendo só a outra linha o nome dela vira sugestão."""
+    rk = KF.RoundKills({"Atom": 2}, set(), [KF.FeedEvent(t, "kill", "Atom", 1, 5, lines=1) for t in (560.0, 561.5)], reread=[],
+                       moments=[Moment("Atom", KILL, "1:20", 560.0, "", "?"), Moment("Atom", KILL, "1:18", 561.5, "", "Beltrano.XYZ")])
+    result = _pasta(tmp_path / "lote", _maps(r6={"kills": rk}))
+    F.gravar_video(result)
+    [nome] = F.dados(result.maps, SOURCE)["nomes"]
+    for linhas in ([(561.5, "Atom", "Beltrano.XYZ")], [(563.9, "Atom", "Beltrano.XYZ")],
+                   [(560.0, "Atom", "Sicrano.XYZ"), (561.5, "Atom", "Beltrano.XYZ")]):
+        F.guardar_ia(result.out_dir, [], {1: {6: linhas}}, nova=True)
+        ia = json.loads((result.out_dir / F.IA).read_text(encoding="utf-8"))
+        assert F.sugestao(nome, ia) == "" and "Beltrano.XYZ" in F.duvidosos(nome, ia)
+        texto = _texto(F.refazer(tmp_path / "lote"))
+        assert "sugestão da IA:" not in texto and "sem sugestão: há outra kill quase junto" in texto
+
+
+def test_the_sheet_held_by_excel_is_said_and_the_live_is_not_ready(tmp_path, monkeypatch):
+    """A planilha.xlsx presa: a nova fica na planilha_nova.xlsx, e a folha diz; fechado o Excel, ela entra no lugar e o aviso some."""
+    from r6rounds import report
+
+    result = _pasta(tmp_path / "lote", _maps())
+    F.gravar_video(result)
+    (result.out_dir / report.NEW_SHEET_FILE).write_bytes((result.out_dir / report.SHEET_FILE).read_bytes())
+    (result.out_dir / report.STALE_FILE).write_text(report.NEW_SHEET_FILE, encoding="utf-8")
+    trocar = report.os.replace
+
+    def presa(de, para):
+        if str(para).endswith(report.SHEET_FILE):
+            raise PermissionError("em uso")
+        trocar(de, para)
+
+    with monkeypatch.context() as m:
+        m.setattr(report.os, "replace", presa)
+        texto = _texto(F.refazer(tmp_path / "lote"))
+    assert "Não envie ainda" in texto and "planilha_nova.xlsx" in texto and "ode enviar" not in texto and "Prontas para enviar: 0 de 1." in texto
+    texto = _texto(F.refazer(tmp_path / "lote"))
+    assert "Não envie ainda" not in texto and "Prontas para enviar: 1 de 1." in texto
+
+
 def test_the_requests_add_up_only_within_the_same_analysis(tmp_path):
     F.guardar_ia(tmp_path, [("m", "503/ocupado")], {1: {1: []}}, nova=True)
     F.guardar_ia(tmp_path, [("m", "503/ocupado"), ("m", "respondeu")], {2: {1: []}}, nova=False)
