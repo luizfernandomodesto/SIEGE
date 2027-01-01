@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **Folha final da rodada (nova).** Uma página só com todas as lives do conjunto: o que bateu, se cada live pode ser enviada e, se não pode, o que travou. Abra no botão "Abrir folha final", embaixo de "Abrir planilha geral". Ela também fica na pasta do conjunto, como `folha_final.html`.
+- **Uma lista só de perguntas.** Cada "?" aparece uma vez, com o link no segundo certo, separado em "Só você sabe" e "Olhe a imagem". O que você marcar com "Já vi" na aba Alertas entra quando você abre a folha de novo.
+- **Explica o que costuma gerar dúvida,** como pausa longa, round cortado e "só 4 kills nossas".
+- **Nome de adversário que a IA do Google leu** aparece na folha como sugestão, para você confirmar. Não vai para planilha nenhuma.
+- **Hora das kills: arquivo estragado agora tem aviso.** Se o `relogio.json` da live estiver corrompido ou preso em outro programa, o programa diz isso e o que fazer. Antes a hora das kills ficava de fora sem explicação.
+- **Aba Alertas: a live em que a gravação dos alertas falhou** não aparece mais como "rodada antes da 0.17.62". Ela diz que os alertas não foram gravados, e por que isso pode ter acontecido.
+- **É só isso que muda.** A leitura das lives e o envio para a planilha continuam iguais aos da 0.17.70. Não precisa colar o código no Google de novo por causa desta versão.
+
+### Versão 0.17.70
+
 - **Desfazer agora tira a linha da Homepage.** As colunas de conta ("our points", "Enemy Points" e "W L T") eram vistas como edição sua, e a linha ficava para trás. Agora, se a conta bate com o placar, a linha sai. Se você escreveu outro valor nela, ela continua protegida.
 - **Desfazer espera o Google ocupado.** Se o pedido de antes ainda está rodando no Google, o programa espera uns 6 minutos sozinho e avisa na janela. Antes ele desistia em cerca de 1 minuto.
 - **O "Link" novo da Homepage sai azul e sublinhado,** e não mais preto. Os que já estão pretos não mudam.

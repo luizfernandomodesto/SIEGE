@@ -209,6 +209,7 @@ class Cliente:
         self.quedas = 0                  # os pedidos seguidos dele que caíram nesta live (503, ou passou do prazo)
         self.certos = 0                  # quantos pedidos dele voltaram com resposta boa
         self.log = lambda _texto: None   # recebe uma linha por pedido: o modelo, os segundos e o que o Google respondeu
+        self.pedidos: list[tuple[str, str]] = []     # (modelo, o que o Google respondeu) de cada pedido desta live
         self.gasto = 0.0                 # os segundos que os pedidos dele levaram, sem a espera na fila de outra análise
 
     def __repr__(self) -> str:
@@ -291,6 +292,7 @@ class Cliente:
             saiu = self._agora()
 
             def diz(o_que: str) -> None:
+                self.pedidos.append((modelo, o_que))
                 self.log(f"IA do Google: pedido ao {modelo}, {self._agora() - saiu:.0f} s: {o_que}")
 
             try:

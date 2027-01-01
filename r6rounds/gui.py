@@ -371,6 +371,7 @@ class App:
         sheets = ttk.Frame(overall)
         sheets.grid(row=0, column=0, sticky="nw")
         ttk.Button(sheets, text="Abrir planilha geral", command=self.open_combined).pack(fill="x")
+        ttk.Button(sheets, text="Abrir folha final", command=self.open_final).pack(fill="x", pady=(6, 0))
         clock = ttk.Button(sheets, text=gui_relogio.TITLE, command=self.clock.choose)
         clock.pack(fill="x", pady=(6, 0))
         Tooltip(clock, gui_relogio.TIP, self)
@@ -783,6 +784,17 @@ class App:
         if path is None:
             messagebox.showinfo("R6 Rounds", "Ainda não há vídeos analisados (ou a planilha geral está aberta no "
                                              "Excel: feche e tente de novo).")
+            return
+        open_path(path)
+
+    def open_final(self) -> None:
+        """A folha final do conjunto (``folha``), refeita na hora: entra o que ele marcou com "Já vi"."""
+        from .folha import mais_recente, refazer
+
+        path = refazer(self.results_folder() if self.claimed_set else mais_recente(self.results_folder()) or self.results_folder())
+        if path is None:
+            messagebox.showinfo("R6 Rounds", "Ainda não há folha final: ela sai quando o primeiro vídeo do conjunto termina de ser analisado "
+                                             "nesta versão. Se ele já terminou, veja o motivo no registro.")
             return
         open_path(path)
 

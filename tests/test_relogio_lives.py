@@ -766,3 +766,28 @@ def test_broken_photos_are_said(tmp_path, monkeypatch, caplog):
     (folder / readings.FILE).unlink()
     caplog.clear()
     assert not relogio_lives.can_read(folder) and not _said(caplog)                  # (sem as leituras: não é erro)
+
+
+def test_a_broken_clock_file_is_said_and_not_only_asked_to_click_again(tmp_path, monkeypatch, caplog):
+    """O relogio.json que se estragou: o registro diz que foi ele, e o que fazer com e sem a caixa-preta."""
+    folder = put(tmp_path, GRID)
+    file = folder / relogio_lives.SPANS_FILE
+    rows = report.read_sheet(folder / report.SHEET_FILE)
+    assert relogio_lives.kept(rows, folder) is None and "corrompido" not in caplog.text      # (ele nunca existiu)
+    for text in ('{"leitor": 1, "trech', "[]", '{"leitor": 1}'):
+        caplog.clear()
+        file.write_text(text, encoding="utf-8")
+        assert relogio_lives.kept(rows, folder) is None
+        assert "relogio.json" in caplog.text and "está corrompido" in caplog.text and "Clique de novo no botão" in caplog.text, text
+    caplog.clear()
+    file.write_text('{"leitor": 0, "trechos": []}', encoding="utf-8")                         # (o de uma leitura antiga não é erro)
+    assert relogio_lives.kept(rows, folder) is None and "corrompido" not in caplog.text
+    file.write_text("{", encoding="utf-8")
+    (folder / "caixa_preta.zip").unlink()
+    assert relogio_lives.kept(rows, folder) is None and "só rodando o vídeo de novo" in caplog.text
+    assert "está corrompido" in relogio_lives.make(tmp_path).text()
+    # só preso por outro programa: ele está inteiro, e rodar o vídeo de novo seria à toa
+    caplog.clear()
+    monkeypatch.setattr(relogio_lives, "_load", lambda _: (_ for _ in ()).throw(PermissionError("preso")))
+    assert relogio_lives.kept(rows, folder) is None
+    assert "Feche o programa" in caplog.text and "corrompido" not in caplog.text and "rodando o vídeo" not in caplog.text

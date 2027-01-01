@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import momentos, nomefeed, oponente, personagens_lives, readings, relogio, report
-from .avisos import warn as _warn
+from .avisos import say as _say, warn as _warn
 from .caixapreta import FILE as BOX_FILE, _plain, box_path
 from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
 from .momentos import Moment
@@ -298,16 +298,39 @@ def _with_maps(rows: list, folder: Path, maps: list) -> list:
 # ------------------------------------------------------------------------------------------------ o que fica guardado
 
 def _saved(folder: Path) -> dict:
-    """O ``SPANS_FILE`` da live, se é da leitura de hoje e da caixa-preta (ou das fotos) que está lá; {} se não."""
+    """``_load``, com o que não abre valendo {}: a caixa-preta é lida de novo."""
     try:
-        saved = json.loads((folder / SPANS_FILE).read_text(encoding="utf-8"))
-        if saved["leitor"] != READER or not isinstance(saved["trechos"], list):
-            return {}
-        box = next((p for p in (folder / BOX_FILE, box_path(folder)) if p.exists()), None)
-        # (sem a caixa-preta, que ele pode ter apagado, vale o que foi lido dela)
-        return {} if box is not None and saved.get("caixa_preta", box.stat().st_size) != box.stat().st_size else saved
+        return _load(folder)
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+
+
+def _load(folder: Path) -> dict:
+    """O ``SPANS_FILE`` da live, se é da leitura de hoje e da caixa-preta (ou das fotos) que está lá; {} se não, ou sem ele. O arquivo
+    estragado é erro."""
+    try:
+        text = (folder / SPANS_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    saved = json.loads(text)
+    if saved["leitor"] != READER or not isinstance(saved["trechos"], list):
+        return {}
+    box = next((p for p in (folder / BOX_FILE, box_path(folder)) if p.exists()), None)
+    # (sem a caixa-preta, que ele pode ter apagado, vale o que foi lido dela)
+    return {} if box is not None and saved.get("caixa_preta", box.stat().st_size) != box.stat().st_size else saved
+
+
+def _broken_file(folder: Path) -> str:
+    """Por que o ``SPANS_FILE`` que está na pasta não serve, e o que fazer; "" se ele abre, ou se não há."""
+    try:
+        _load(folder)
+    except (ValueError, KeyError, TypeError):
+        return (f"o arquivo {SPANS_FILE}, com a hora das kills já lida, está corrompido. "
+                + ('Clique de novo no botão "Relógio das kills", que ele refaz o arquivo' if can_read(folder) else
+                   "A caixa-preta desta live não existe mais: só rodando o vídeo de novo"))
+    except OSError:
+        return f"não deu para abrir o {SPANS_FILE}, com a hora das kills já lida. Feche o programa que está com ele aberto e tente de novo"
+    return ""
 
 
 def _write(path: Path, saved: dict) -> None:
@@ -341,6 +364,8 @@ def kept(rows: list, folder: Path, tell=None) -> list | None:
         if not saved:
             data = readings.load(folder / readings.FILE)
             if "relogio" not in (data.get("kills") or {}):
+                if (broken := _broken_file(folder)):
+                    _say(folder, f"a hora das kills não vai: {broken}")
                 return None
             if not any(row.moments for row in rows):
                 rows = _replayed(rows, folder, data, data["kills"]["relogio"])
@@ -519,7 +544,7 @@ def _spans(folder: Path, kills: dict, live: Live, tell) -> list:
     spans = []
     if path is None:
         saved = _saved(folder)                     # (apagada depois de lida: vale o que ficou guardado dela)
-        live.how = NO_BOX
+        live.how, live.problem = NO_BOX, _broken_file(folder)
         if "caixa_preta" in saved:
             live.how, spans, live.problem = BOX, saved["trechos"], saved.get("falta", "")
     else:

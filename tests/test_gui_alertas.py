@@ -827,3 +827,25 @@ def test_grouped_alert_of_one_round_speaks_of_one_round(app, tmp_path):
     panel.tree.selection_set(_item(panel, mapa=2, celula="Lado"))
     app.root.update()
     assert "Vale para 1 round: abra a setinha da linha para ver a hora dele." in _detail(panel)
+
+
+def test_a_folder_whose_alerts_failed_to_save_is_not_called_an_old_run(app, tmp_path, monkeypatch):
+    """O alertas.json que não deu para gravar (``C.SEM_GRAVAR``) tem o texto dele; a rodada antiga continua com o dela."""
+    from r6rounds import gui_alertas
+    from r6rounds.report import SHEET_FILE
+
+    panel = app.alerts
+    for name in ("video_antigo", "video_sem_gravar"):
+        (tmp_path / "lote" / name).mkdir(parents=True)
+        (tmp_path / "lote" / name / SHEET_FILE).write_bytes(b"")
+    (tmp_path / "lote" / "video_sem_gravar" / C.SEM_GRAVAR).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(gui_alertas.filedialog, "askdirectory", lambda **kw: str(tmp_path / "lote"))
+    panel.folder_button.invoke()
+    assert {text: values[4] for depth, text, values in _rows(panel) if depth == 0} == {
+        "video_antigo": gui_alertas.OLD_RUN, "video_sem_gravar": gui_alertas.NOT_SAVED}
+    assert panel.summary.cget("text") == ("1 vídeo de rodada antes da 0.17.62: sem alertas gravados; "
+                                          "1 vídeo sem a lista: os alertas não foram gravados na análise.")
+    lost = next(item for item, node in panel.nodes.items() if str(node.video.folder).endswith("video_sem_gravar"))
+    panel.tree.selection_set(lost)
+    app.root.update()
+    assert "Os alertas não foram gravados" in _detail(panel) and "0.17.62" not in _detail(panel)
