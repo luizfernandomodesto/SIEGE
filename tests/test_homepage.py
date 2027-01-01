@@ -463,6 +463,20 @@ def test_replacing_a_ban_a_score_and_the_link():
     assert script.at(FIRST, "link")["link"] == FULL["link"]
 
 
+
+@pytest.mark.parametrize("his, new", [(None, "azul sublinhado"), ("preto", "azul sublinhado"), ("branco", "branco")])
+def test_the_new_link_is_never_plain_black(tmp_path, his, new):
+    """O link dele sem cor dita aparece azul na planilha; copiada assim, a letra do novo saía preta (01/01/2027)."""
+    script = Script(book(SSG, FEARS))
+    for row in (FIRST, FIRST + 1):
+        script.at(row, "link").pop("estilo", None)
+        if his:
+            script.at(row, "link")["estilo"] = his
+    s = sending(script, ours(), folder=tmp_path)
+    s.send()
+    assert (s.error, s.left) == ("", 0)
+    assert script.at(s.maps[0].plan.rows[0], "link")["estilo"] == new
+
 def request(script, cells, novas=(), titles=None) -> dict:
     head = script.ask(acao="ler_homepage")["cabecalho"]
     titles = titles or {str(c[1]): head[c[1] - 1] for c in cells}

@@ -499,6 +499,63 @@ def test_a_new_line_he_changed_stays_whole(after):
     assert look(script)[1] == before[1]
 
 
+def counted(script, name, **other) -> int:
+    """A linha com as contas que as fórmulas dos títulos da planilha dele enchem ("our points" e as outras); ``other``: o que ele mudou."""
+    row = row_of(script, name)
+    sides = [[int(n) for n in script.value(row, side).split("x")] for side in ("atk", "def")]
+    won, lost = (sum(side[i] for side in sides) for i in (0, 1))
+    final = "W" if won > lost else "L" if won < lost else "T"
+    for col, title, value in ((6, "our points", sides[0][0]), (7, "Enemy Points", sides[0][1]), (21, "our points", sides[1][0]),
+                              (22, "Enemy Points", sides[1][1]), (37, "W L T", final)):
+        cell_of(script, HOME_TAB, FIRST - 1, col).update(v=title, f='={"título"; ARRAYFORMULA(H7:H)}')
+        cell_of(script, HOME_TAB, row, col)["v"] = other.get(f"c{col}", value)
+    return row
+
+
+def test_the_counts_of_the_title_formulas_are_not_his(after):
+    """As contas do placar, que a fórmula do título enche, não são coisa dele: a linha nova sai (01/01/2027, na cópia dele)."""
+    script, before, diary, folder = after
+    counted(script, "Kafe")
+    u = undo(script, diary, folder)
+    assert (u.error, u.kept, u.left, u.lines) == ("", [], False, 1)
+    assert not [r for r in script.home["linhas"][FIRST - 1:] if isinstance(r[4], dict) and r[4]["v"] == "Kafe"]
+    for row in range(FIRST, len(script.home["linhas"]) + 1):           # (a planilha de mentira não refaz a conta quando o placar some)
+        for col in (6, 7, 21, 22, 37):
+            edit(script, HOME_TAB, row, col, "")
+    now, was = look(script), before
+    assert (now[1], now[2][FIRST - 1:], now[3]) == (was[1], was[2][FIRST - 1:], was[3])
+
+
+@pytest.mark.parametrize("col, value, title", [(6, 1, "our points"), (22, 5, "Enemy Points"), (37, "?", "W L T")])
+def test_a_count_he_typed_over_keeps_the_line(after, col, value, title):
+    script, _, diary, folder = after
+    counted(script, "Kafe", **{f"c{col}": value})
+    u = undo(script, diary, folder)
+    [kept] = u.kept
+    assert kept.text.endswith(f"({title})") and row_of(script, "Kafe")
+
+
+@pytest.mark.parametrize("minutes, error", [(5, ""), (60, "ocupado")])
+def test_a_busy_google_is_waited_for(after, minutes, error):
+    """O pedido de antes ainda roda no Google (até 6 min): o desfazer espera por ele, e não para sempre."""
+    script, before, diary, folder = after
+    time, said = [0.0], []
+
+    def post(url, body, timeout):
+        time[0] += 23
+        if time[0] < minutes * 60:
+            return b'{"ok": false, "erro": "ocupado", "mensagem": "outra"}'
+        return script(url, body, timeout)
+
+    [found] = [x for x in U.all_sends(folder, "folha") if x.id == diary.send]
+    u = U.Undo(found, lambda: Oficial(URL, KEY, post=post), lambda: Oficial(URL, KEY, homepage=True, post=post), pause=0, now=NOW,
+               say=said.append, clock=lambda: time[0])
+    u.run()
+    assert (u.code, u.left, time[0] < 600) == (error, bool(error), True)
+    assert any("terminando o pedido de antes" in x for x in said)
+    assert error or look(script)[1:] == before[1:]
+
+
 def test_the_diary_keeps_no_address_of_the_sheet(sent):
     from test_oficial_rede import SHEET
     *_, folder = sent

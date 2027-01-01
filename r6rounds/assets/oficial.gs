@@ -99,6 +99,7 @@ const DEU_ERRO = /^#[A-Z]/;            // o que a célula mostra quando a fórmu
 const largura_ = (p) => LARGURA_DO_RELOGIO - (p.semColuna ? 1 : 0);
 // A linha em que Date, Team ou Map não são os da de cima (sem ";" nem ",": o separador muda com o idioma da planilha)
 const COMECO_DE_MAPA = '=($A2<>"")*(($A2<>$A1)+($B2<>$B1)+($C2<>$C1))>0';
+const COR_DO_LINK = '#1155cc';
 const ENCHE_A_COLUNA = /ARRAYFORMULA|IMPORTRANGE|QUERY|FILTER|MAP\(|^=\s*\{/i;     // na 1ª linha da tabela: a fórmula é da coluna
 
 /** O endereço aberto no navegador: não diz nada da planilha. */
@@ -2682,8 +2683,14 @@ function escreverLink_(p, c, url) {
   }
   const modelo = p.modelo ? p.linkModelo : c.rico;
   const novo = SpreadsheetApp.newRichTextValue().setText(String(p.textos[c.linha] || 'Link')).setLinkUrl(url);
-  if (modelo && modelo.getText()) novo.setTextStyle(modelo.getTextStyle());
+  if (modelo && modelo.getText()) novo.setTextStyle(comCorDeLink_(modelo.getTextStyle()));
   celula.setRichTextValue(novo.build());
+}
+
+/** O link que já estava na planilha mostra o azul do Google sem dizer a cor dele: copiada assim, a letra do link novo sairia preta. */
+function comCorDeLink_(estilo) {
+  if (estilo.isUnderline() || !/^(#000000)?$/.test(estilo.getForegroundColor() || '')) return estilo;
+  return estilo.copy().setForegroundColor(COR_DO_LINK).setUnderline(true).build();
 }
 
 /**

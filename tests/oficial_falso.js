@@ -325,10 +325,25 @@ function esvaziar() {
   calcular();
 }
 
+// O estilo do texto: só o nome dele importa. 'comum' é o link sem cor dita (a planilha o mostra azul, e quem o copia fica com o preto).
+class Estilo {
+  constructor(nome) { this.nome = nome; }
+  isUnderline() { return this.nome === 'azul sublinhado'; }
+  getForegroundColor() { return { comum: null, preto: '#000000' }[this.nome] === undefined ? '#ffffff' : { comum: null, preto: '#000000' }[this.nome]; }
+  copy() {
+    const pedido = {};
+    return {
+      setForegroundColor(cor) { pedido.cor = cor; return this; },
+      setUnderline(sim) { pedido.sub = sim; return this; },
+      build: () => new Estilo(pedido.cor === '#1155cc' && pedido.sub === true ? 'azul sublinhado' : 'torto'),
+    };
+  }
+}
+
 class Rico {
   constructor(texto, partes, estilo) { Object.assign(this, { texto, partes, estilo }); }
   getText() { return this.texto; }
-  getTextStyle() { return this.estilo || 'comum'; }
+  getTextStyle() { return new Estilo(this.estilo || 'comum'); }
   getLinkUrl() { return this.partes.length === 1 ? this.partes[0][1] || null : null; }
   getRuns() { return this.partes.map(([t, u]) => new Rico(t, [[t, u]], this.estilo)); }
 }
@@ -341,7 +356,7 @@ function ricoDe(c) {
 const novoRico = () => ({
   setText(texto) { this.texto = texto; return this; },
   setLinkUrl(url) { this.url = url; this.estilo = 'azul do Google'; return this; },
-  setTextStyle(estilo) { this.estilo = estilo; return this; },
+  setTextStyle(estilo) { this.estilo = estilo.nome; return this; },
   build() { return new Rico(this.texto, [[this.texto, this.url || null]], this.estilo); },
 });
 

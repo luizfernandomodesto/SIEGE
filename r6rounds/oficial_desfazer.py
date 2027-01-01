@@ -24,6 +24,7 @@ import hashlib
 import json
 import re
 import threading
+import time
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -40,6 +41,8 @@ GOING, DONE, REFUSED, UNDONE = "indo", "gravado", "recusado", "desfeito"
 DADOS, HOME, CLOCK = "dados", "home", "relogio"
 TRIES = 3
 PAUSE_S = 3.0
+BUSY_S = 390.0               # o pedido de antes que o Google ainda roda (a resposta se perdeu) acaba em até 6 min: espera por ele
+COUNTED = {"ourpoints": "nosso", "enemypoints": "deles", "wlt": "final"}   # as colunas da Homepage que a fórmula do título enche
 CELLS = 3000                 # células por gravação
 CLOCK_LINES = 1500           # linhas da "Kill Timings" por gravação
 AGAIN = frozenset({"mudou", "linha", "ocupado", "interno"})         # outra leitura resolve
@@ -411,8 +414,9 @@ class Undo:
     células, linhas da Homepage e rounds da "Kill Timings" voltaram; ``left``: ainda falta alguma coisa (tentar de novo)."""
 
     def __init__(self, send: Send, dados, home, *, say=None, stop: threading.Event | None = None, now=dt.datetime.now,
-                 pause: float | None = None):
+                 pause: float | None = None, clock=time.monotonic):
         self.send = send
+        self._clock = clock
         self._make = {DADOS: dados, HOME: home}
         self._say = say or (lambda text: None)
         self._stop = stop or threading.Event()
@@ -479,13 +483,18 @@ class Undo:
             raise SheetProblem("parou no meio: o programa foi fechado. O envio continua na lista: desfaça de novo")
 
     def _ask(self, read):
-        for left in reversed(range(TRIES)):
+        left, until = TRIES, self._clock() + BUSY_S
+        while True:
             self._check_stop()
             try:
                 return read()
             except OficialError as exc:
+                busy = exc.code == "ocupado" and self._clock() < until
+                left -= not busy
                 if exc.code not in ("ocupado", "tempo", "resposta", "rede", "interno") or not left:
                     raise
+            if busy:
+                self._say("O Google ainda está terminando o pedido de antes. Esperando (pode levar uns 6 minutos)...")
             self._stop.wait(self._pause)
 
     def _home(self, client):
@@ -790,7 +799,7 @@ class Undo:
                 continue
             icons = {home.columns[ban] + 1 for ban in homepage.BANS}
             his += [col for col in range(1, len(home.header) + 1) if col not in wants and col not in icons
-                    and home.header[col - 1].strip() and home.cell(row, col) not in ("", False)]
+                    and home.header[col - 1].strip() and home.cell(row, col) not in ("", False) and not _counted(home, row, col)]
             if his:
                 names = ", ".join(" ".join(home.header[col - 1].split()) for col in sorted(his))
                 self._keep(HOME, f"{label}: a linha {row} ficou inteira, porque alguém mexeu nela depois do envio ({names})")
@@ -1051,6 +1060,23 @@ def _rows_of(sheet, names) -> dict[int, tuple]:
 def _home_rows(home) -> dict[int, tuple]:
     return {x.start: (home.get(x.start, "day"), home.get(x.start, "team"), home.get(x.start, "map"), None, home.get(x.start, "link"))
             for x in home.blocks}
+
+
+def _counted(home, row: int, col: int) -> bool:
+    """A célula é a conta do placar da linha ("our points", "Enemy Points", "W L T")? Quem a enche é a fórmula do título, que o script
+    não conta na leitura: não é coisa que alguém escreveu, e some junto com o placar."""
+    kind = COUNTED.get(re.sub(r"\W", "", home.header[col - 1]).lower())
+    if kind is None:
+        return False
+    sides = {}
+    for name in ("atk", "def"):
+        found = re.fullmatch(r"\s*(\d+)\s*x\s*(\d+)\s*", _text(home.get(row, name)), re.I)
+        sides[name] = [int(n) for n in found.groups()] if found else None
+    if kind == "final":
+        ours, theirs = (sum(s[i] for s in sides.values() if s) for i in (0, 1))
+        return _text(home.cell(row, col)) == ("W" if ours > theirs else "L" if ours < theirs else "T")
+    side = sides["atk" if col < home.columns["atk"] else "def"]          # (as duas ficam antes do placar do lado delas)
+    return side is not None and _equal(home.cell(row, col), side[kind == "deles"])
 
 
 def _home_key(who: dict) -> tuple:
