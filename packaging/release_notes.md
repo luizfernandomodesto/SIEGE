@@ -1,5 +1,15 @@
 ## Novidades nesta versão
 
+- **Scrim nova com um clique só.** Se a partida ainda não está na Homepage, o mesmo Gravar grava as três abas: Dados das Taticas, Kill Timings e Homepage. Não precisa mais clicar em Gravar outra vez na janela da Homepage.
+- **Ele para e mostra antes quando há o que decidir:** linha já começada na Homepage, dúvida ou valor diferente. Partida que já está completa lá não é gravada de novo.
+- **Mais casos de linha começada viram pergunta,** em vez de uma linha repetida: placar sem o mapa, mapa digitado errado ou só parte dos bans.
+- **A janela separa o que entrou do que falta.** "Na Homepage (scrim nova)" mostra o que foi gravado, e "Falta gravar na Homepage" mostra o que ainda espera você.
+- **Desfazer este envio** tira só o que entrou, tanto com a Homepage gravada junto quanto com ela parada. Ele aparece nas duas janelas.
+- **Nada é gravado sem o clique em Gravar,** nem quando o Google está ocupado na hora da prévia.
+- **É só isso que muda.** A leitura das lives continua igual à da 0.17.71. Não precisa colar o código no Google de novo por causa desta versão.
+
+### Versão 0.17.71
+
 - **Folha final da rodada (nova).** Uma página só com todas as lives do conjunto: o que bateu, se cada live pode ser enviada e, se não pode, o que travou. Abra no botão "Abrir folha final", embaixo de "Abrir planilha geral". Ela também fica na pasta do conjunto, como `folha_final.html`.
 - **Uma lista só de perguntas.** Cada "?" aparece uma vez, com o link no segundo certo, separado em "Só você sabe" e "Olhe a imagem". O que você marcar com "Já vi" na aba Alertas entra quando você abre a folha de novo.
 - **Explica o que costuma gerar dúvida,** como pausa longa, round cortado e "só 4 kills nossas".
