@@ -412,6 +412,35 @@ def test_a_game_the_homepage_already_has_is_never_written_twice(app, monkeypatch
 
 
 @pytest.mark.parametrize("new", [False, True])
+@pytest.mark.parametrize("line", [
+    {"DAY": "2027-03-05", "TEAM": "Shopify", "RESULT": "7x5"},             # com o placar, sem o mapa
+    {"TEAM": "Shopify"},                                                   # só o time
+    {"DAY": "2027-03-05", "TEAM": "Shopify", "MAP": "Boder"},              # o mapa digitado errado
+    {"DAY": "2027-03-05", "TEAM": "Shop", "MAP": "Border"},                # o time de um jeito que o programa não conhece
+], ids=["sem mapa", "so o time", "mapa errado", "outro nome"])
+def test_a_line_he_began_is_asked_before_a_new_one(app, monkeypatch, tmp_path, line, new):
+    """0.17.72: sem o segundo clique, a linha que ele começou de outro jeito tem que virar pergunta, e não uma linha repetida."""
+    script = FakeScript(known_team(), spare=30)
+    script.home = homepage([line.get(title, "") for title in HOME], HIS)
+    connect(monkeypatch, script)
+    before = [list(r) for r in script.home["linhas"]]
+    app.oficial._open("video", "vs SR - 3/5", lambda say: items(tmp_path, map_out(team="SHOPIFY"), new=new))
+    pump(app)
+    window = app.oficial.windows["video"]
+    for widget in window.waiting_widgets:
+        widget.invoke()
+    window.record_button.invoke()
+    pump(app)
+    [home] = homes(app)
+    assert script.get(14, "Map") == "Border" and script.home["linhas"] == before and "gravar_homepage" not in script.log
+    assert home.sending.waiting == [0] and "a linha 7 " in home.sending.maps[0].waiting
+    home.waiting_widgets[0].invoke()                          # "é outra partida": a linha nova entra, e a dele fica
+    (home.record_button if home.sending.preview else home.confirm_button).invoke()
+    pump(app)
+    assert len(script.home["linhas"]) == len(before) + 1
+
+
+@pytest.mark.parametrize("new", [False, True])
 def test_a_place_that_matches_in_part_is_asked_with_two_ways_out(app, monkeypatch, tmp_path, new):
     """O espaço reservado do dia (time e data, sem o mapa) bate só em parte: nada é gravado, e a pergunta fica em "Precisam da
     sua confirmação" com as duas saídas, cada uma com a sua caixinha. Marcar uma desmarca a outra."""

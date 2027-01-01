@@ -486,9 +486,11 @@ class Sending:
         """O que a Homepage não tem dos mapas desta live que já estão na "Dados das Taticas", e como mandar."""
         if self.tab.homepage:
             return ""
+        # (na prévia, a live que pergunta "é scrim nova?" vai inteira para lá com o sim dele)
+        asks = {self._video(i) for i, s in enumerate(self.maps) if self.preview and s.waiting and s.fresh}
         found: dict[str, list[str]] = {}
-        for s in self.maps:
-            if s.home_gap and not s.item.new_scrim and not s.waiting:
+        for i, s in enumerate(self.maps):
+            if s.home_gap and not s.item.new_scrim and not s.waiting and self._video(i) not in asks:
                 found.setdefault(s.home_gap, []).append(s.item.out.map)
         said = [text.format(_names(found[gap])) for gap, text in GAPS.items() if gap in found]
         return (f"{'; '.join(said)}. Este envio não mexe na Homepage, porque a live não está marcada como scrim nova: para mandar, use "
