@@ -1,5 +1,12 @@
 ## Novidades nesta versão
 
+- **Aviso de ban que pode ser operador novo.** Quando sai um operador que o programa ainda não conhece, ele dava o nome do mais parecido sem avisar. Agora a aba Alertas mostra "Ban que pode ser de operador novo ou pouco visto", um aviso por mapa.
+- **O ban não muda sozinho:** é só para você olhar a imagem. Em vídeo borrado (720p ou uma tela só) esse aviso não aparece, porque lá todos os ícones ficam parecidos.
+- **Defesa: nome ilegível no card vira "?"** em vez de palpite pelo ícone, e o alerta diz que pode ser um operador novo.
+- **É só isso que muda.** O ataque, as kills, o W/L, as bombs e o envio para a planilha continuam iguais aos da 0.17.73. Não precisa colar o código no Google de novo por causa desta versão.
+
+### Versão 0.17.73
+
 - **Nome de adversário "?" agora vem com mais sugestões na folha final.** Quando o próprio programa releu o nome no kill feed, mas não teve certeza para preencher, a folha mostra "o programa releu: ..." ao lado da imagem. Funciona mesmo sem a IA do Google.
 - **Duas kills quase juntas:** a folha mostra os nomes que o programa releu perto dali, para você ver na imagem qual é qual.
 - **É só sugestão para você confirmar.** Nenhum nome é preenchido sozinho por causa disso, e nada disso vai para planilha nenhuma.
@@ -634,14 +641,6 @@ O vídeo novo em grade leva uns 2 minutos a mais, no fim da análise (num comput
 - No Shopify 6/4 Border r11 o plant passou de "Hotancold" para "?": nessa live as mortes do Hotancold são lidas como "GMZ", e uma morte falsa do GMZ (a mensagem) escondia isso. Sem ela, a tela dele tem mortes do "GMZ" contra o card do Hotancold, e o programa não arrisca o nome.
 - Live de uma tela só: nada muda.
 
-### Versão 0.17.26
-
-- **Adversário errado no título (SSG 8/17):** o título do vídeo diz "5f", mas o jogo foi contra o SSG, como você disse. O programa procurava na planilha de gabaritos um jogo contra o Five Fears em 8/17, não achava, e o vídeo ficava sem conferência de W/L, placar, kills, 1º duelo e objetivo.
-- Agora há uma lista de lives com o adversário errado no título, como a do Arial 7/10 com a data errada: vale o adversário da lista na conferência, na coluna Adversário das planilhas e na planilha geral (também nas análises feitas antes desta versão). Vale só para os vídeos da lista.
-- **Weibo 10/31 (Japão):** o título é "adakjdnajkndjanjdnajnd", e o apelido ADAK não era reconhecido no meio da palavra. Entrou na mesma lista.
-- Nos lotes que você já rodou, os 6 mapas dessas 2 lives (72 rounds) passaram a ser conferidos: **W/L e placar certos nos 6**. Kills e 1º duelo continuam sem conferência nelas, porque foram lidas por uma versão antiga sem kills; rodando de novo, entram.
-- **Nenhuma célula mudou** em nenhuma outra live (422 vídeos). **Prova cega:** nada mudou.
-
 ### Versões anteriores
 
-As notas das versões até a 0.17.25 estão na página de cada versão (Releases do GitHub).
+As notas das versões até a 0.17.26 estão na página de cada versão (Releases do GitHub).

@@ -103,7 +103,7 @@ def _motivos(regra, maps):
 # --------------------------------------------------------------------------
 
 def test_every_rule_of_group_4_has_a_count():
-    assert len(GRUPO_4) == 37 and set(GRUPO_4) <= set(C.registradas())
+    assert len(GRUPO_4) == 38 and set(GRUPO_4) <= set(C.registradas())
     for regra in GRUPO_4:
         assert C._CONTAS[regra].__module__ == CC.__name__, regra
     assert [regra for regra in GRUPO_4 if C.REGRAS[regra].nivel == DUVIDA] == []
@@ -1132,7 +1132,8 @@ def _video():
                            picks_over={"Atom": ("ROO", "MIR")}),
                     _round(4, 1330.0, kills=r4, side="DEF", bomb="?"), _round(5, 1500.0, kills=r5, side="ATK", bomb="?")],
                    screens=[(2, 600.0), (3, 900.0), (4, 1200.0), (5, 1332.0)],
-                   bans=MapBans(list(BANS), True, notes=["Nosso ATK 3: DOK pela tela de revelação (os ícones davam BRA)"]))
+                   bans=MapBans(list(BANS), True, notes=["Nosso ATK 3: DOK pela tela de revelação (os ícones davam BRA)"],
+                                strange=[True] + [False] * 11))
     relido = _rk(_kill("Atom", t, "1:20"), _kill("GMZ", t + 5.0, "1:15", "Um.XYZ"))
     relido.reread = [Row(t - 9.0, "Tres.XYZ", "Quatro.XYZ", 3, 3, (300.0, 300.0)), Row(t, "Atom", "Dois.XYZ", 3, 3, (300.0, 300.0)),
                  Row(t + 5.0, "GMZ", "Um.XYZ", 3, 3, (300.0, 300.0))]

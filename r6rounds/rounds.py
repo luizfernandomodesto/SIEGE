@@ -522,6 +522,8 @@ class RoundEvent:
     # Quem saiu com um personagem que não é o do cartão da escolha dele: {"Atom": ("JAG", "MIR")}, o do cartão e o da barra
     # de cima, que ficou (``personagens.by_owner``). Só para a conferência avisar.
     picks_over: dict = field(default_factory=dict)
+    # Na defesa, quem acabou num card com o nome ilegível (``personagens.by_owner``): pode ser um operador novo.
+    picks_unread: frozenset = frozenset()
     # Como o round acabou, pelo ícone da linha do tempo do placar: "kills", "objetivo",
     # "tempo" ou None (não lido), com (placares que leram isso, placares que leram
     # algum ícone); e o nosso lado no round ("ATK"/"DEF"/None). Ver cause.py.

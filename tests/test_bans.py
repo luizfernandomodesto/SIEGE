@@ -460,6 +460,33 @@ def test_sides_flip_at_halftime():
                                 "nosso_atk": ["SLE", "THA", "ASH"], "deles_def": ["MIR", "KAI", "BAN"]}
 
 
+def _strange(cell, reveals=(), score=0.9):
+    """As vagas que podem ser de operador novo, com ``cell`` na 2ª vaga de cima do 1º tempo."""
+    m = _map((3, 0.0), (9, 1000.0))
+    obs = [_obs(20 + i, ["SLE", cell, "ASH"], ["MIR", "KAI", "BAN"], score=score) for i in range(5)]
+    obs += [_obs(1020 + i, ["MIR", "VAL", "ECH"], ["ASH", "ZOF", "NOM"], top_atk=False, score=score) for i in range(5)]
+    result = bans.decide(m, obs, list(reveals))
+    assert result.values[1] == "THA"                      # só avisa: o ban não muda
+    return [i for i, new in enumerate(result.strange) if new]
+
+
+def test_an_icon_that_matches_badly_may_be_a_new_operator():
+    assert _strange([("THA", 0.9), ("ACE", 0.7)]) == []
+    assert _strange([("THA", 0.7), ("ACE", 0.5)]) == [1]                                # casou mal
+    assert _strange([("THA", 0.9), ("ACE", 0.89)]) == [1]                               # quase empatou com o 2º
+    # na live borrada (720p, tela única) todos casam mal: não dá para saber, e não avisa
+    assert _strange([("THA", 0.7), ("ACE", 0.5)], score=0.82) == []
+
+
+def test_the_ban_given_by_hand_is_not_a_new_operator():
+    """A resposta do analista apaga a dúvida da vaga, e só a dela."""
+    answer = MapBans(["SLE", "THA", "ASH", "MIR", "KAI", "BAN", "MIR", "VAL", "ECH", "ASH", "ZOF", "NOM"], True, strange=[True] * 12)
+    titles = list(bans.SHEET_TITLES)
+    slot = titles[answer.sheet_values().index("THA")]
+    answer.give(slot, "ACE")
+    assert answer.values[1] == "ACE" and answer.strange == [True, False] + [True] * 10
+
+
 def test_we_attacked_first():
     m = _map((3, 0.0), (9, 1000.0))
     obs = [_obs(20 + i, ["MIR", "VAL", "ECH"], ["SLE", "THA", "ASH"], top_atk=False) for i in range(5)]

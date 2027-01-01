@@ -1225,6 +1225,23 @@ def _cadeado_das_bombs(v: Video):
                        f"{_lista(f'o {a.n}' for a in antes)}: o cadeado não deixaria repetir. Nada foi trocado.")
 
 
+@conta("ban_operador_desconhecido")
+def _ban_operador_desconhecido(v: Video):
+    """(0.17.74) O ban que pode ser de um operador que o programa não conhece (``bans.MapBans.strange``): sem este aviso, o operador
+    novo sai com o nome do mais parecido."""
+    from .bans import NO_BAN, SHEET_TITLES
+
+    for m in v.maps:
+        if m.bans is None:
+            continue
+        vagas = [(titulo, sigla) for titulo, sigla, novo in zip(SHEET_TITLES, m.bans.sheet_values(), m.bans.sheet_strange()) if novo]
+        if vagas:
+            lidos = _e([f"{titulo} saiu {'sem ban' if sigla == NO_BAN else sigla}" for titulo, sigla in vagas])
+            yield v.alerta("ban_operador_desconhecido", match=m, leu=", ".join(sigla for _, sigla in vagas),
+                           motivo=f"Ban que pode ser de operador novo ou pouco visto: {lidos}, mas o ícone não casou bem, e a tela "
+                                  "com o nome grande não confirmou. Veja na imagem quem foi banido.")
+
+
 @conta("ban_revelacao_discorda")
 def _ban_revelacao_discorda(v: Video):
     """O ban em que a tela de revelação (o nome grande) dá um operador e os ícones da barra dão outro: vale o da revelação, e o

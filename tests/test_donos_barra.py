@@ -172,6 +172,32 @@ def test_a_round_without_the_nicks_gets_the_operators_from_the_owners():
     assert _played([], sides=("ATK",)) == [{}]
 
 
+def test_an_unreadable_card_in_the_defense_is_not_filled_by_the_icons():
+    """O card do Atom com um nome que não deu para ler (operador novo): os ícones dariam o mais parecido, e ele fica "?". Os outros
+    quatro, e o mesmo caso com o card legível, continuam como antes."""
+    def played(code, kason=OTHER["Kason"]):
+        ev = RoundEvent(250.0, 253.0, 1, "W", "banner", 0.95)
+        ev.side = "DEF"
+        ev.kills = SimpleNamespace(bar=(dict(OWNERS), []), events=[SimpleNamespace(who=who) for who in P.PLAYERS])
+        notes = [[92 if k == slot else 70 for k in range(len(P.PLAYERS))] + [30] for slot in range(len(P.PLAYERS))]
+        cards = {**OTHER, "Atom": code, "Kason": kason}
+        runs = [[tile, slot, 20, 30, 6, 626, cards[who], 90, notes[slot]]
+                for tile in ORDERS for slot, who in enumerate(P.PLAYERS)]
+        maps = [MatchMap(1, [ev], name="Lair")]
+        data = {"jogadores": list(P.PLAYERS), "corridas": runs, "lugares": [], "acao": _rows(90, OTHER)}
+        P.decide(maps, data)
+        P.by_owner(maps, data)
+        return ev
+
+    assert (played(OTHER["Atom"]).picks, played(OTHER["Atom"]).picks_unread) == (OTHER, frozenset())
+    assert (played(P.UNREAD).picks, played(P.UNREAD).picks_unread) == ({**OTHER, "Atom": "?"}, frozenset({"Atom"}))
+    # o card e os ícones do Kason se desmentem: o ícone do Atom ainda ajuda a achar o dele, como com o card do Atom legível
+    spare = next(code for code in P.NAMES if code not in OTHER.values())
+    clear, blurred = played(OTHER["Atom"], spare), played(P.UNREAD, spare)
+    assert clear.picks["Kason"] == OTHER["Kason"]
+    assert blurred.picks == {**clear.picks, "Atom": "?"} and blurred.picks_over == clear.picks_over
+
+
 def test_the_two_accounts_have_to_agree():
     """Os nicks da escolha e o dono da tela dizem coisas diferentes: um dos dois está errado."""
     good = [_place(tile, 20, order) for tile, order in ORDERS.items()]

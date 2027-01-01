@@ -39,7 +39,7 @@ NASCEM = {
                "nomes_demais morte_so_pelos_icones duelo_nao_lido duelo_fora_da_ordem duelo_saiu_antes "
                "objetivo_contra_o_icone plant_cedo autor_morto_antes personagem_banido cadeado_das_bombs "
                "lance_sem_hora plant_sem_hora relogio_contra_o_video link_no_round_de_antes duelo_de_prova_fraca "
-               "objetivo_contra_os_lances ban_revelacao_discorda kill_fraca_fileira_vaga "
+               "objetivo_contra_os_lances ban_revelacao_discorda ban_operador_desconhecido kill_fraca_fileira_vaga "
                "releitura_kills releitura_morte releitura_duelo releitura_tk releitura_nao_feita "
                "plant_longe_do_fim wl_contra_as_mortes personagem_contra_o_cartao"),
     SABER: ("lance_sem_adversario mortes_pela_conta round_refeito bomb_pelo_cadeado "
@@ -97,7 +97,7 @@ def _video():
 
 def test_the_table_has_every_rule_of_the_design_with_its_birth_level():
     wanted = {regra: nivel for nivel, ids in NASCEM.items() for regra in ids.split()}
-    assert len(wanted) == 62 and set(C.REGRAS) == set(wanted)
+    assert len(wanted) == 63 and set(C.REGRAS) == set(wanted)
     assert {regra: r.nivel for regra, r in C.REGRAS.items()} == wanted
     assert sorted(regra for regra, r in C.REGRAS.items() if r.pode_subir) == sorted(CANDIDATAS)
 
@@ -1043,6 +1043,33 @@ def test_the_bans_not_read_and_the_ones_seen_in_few_readings():
     assert [(a.mapa, a.round, a.nivel, a.celula, a.campos) for a in few] == [(1, 0, CONFERIR, "Bans", ())]
     assert few[0].motivo == "Ban visto em poucas leituras: Nosso DEF 2: KAI em só 3 de 11 leituras."
     assert _so("ban_poucas_leituras", bans(values, True, notes=["pela tela de revelação (os ícones davam GRIM)"])) == []
+
+
+def test_the_ban_that_may_be_a_new_operator():
+    """Um alerta por mapa, e o ban continua o mesmo; com os lados sem saber, ou nenhuma vaga estranha, nada."""
+    from r6rounds.bans import MapBans
+
+    values = ["SNA", "YIN", "GLA", "AZA", "SMO", "MIR", "WAM", "NOO", "KAI", "MON", "GRIM", "-"]
+
+    def found(slots, first=True):
+        maps = [_doze()]
+        maps[0].bans = MapBans(list(values), first, strange=[i in slots for i in range(12)])
+        alerts = _so("ban_operador_desconhecido", maps)
+        assert maps[0].bans.values == values
+        return alerts
+
+    (alert,) = found({0, 11})
+    assert (alert.mapa, alert.round, alert.nivel, alert.celula, alert.campos) == (1, 0, CONFERIR, "Bans", ())
+    assert alert.motivo == ("Ban que pode ser de operador novo ou pouco visto: Deles ATK 3 saiu sem ban e Nosso ATK 1 saiu SNA, mas o "
+                            "ícone não casou bem, e a tela com o nome grande não confirmou. Veja na imagem quem foi banido.")
+    assert found(()) == [] and found({0}, first=None) == []
+
+
+def test_the_doubt_of_an_unreadable_card_says_it_may_be_a_new_operator():
+    (known,) = _so("personagem_nao_lido", [_doze({1: {"picks": {"Atom": "?"}}})])
+    (new,) = _so("personagem_nao_lido", [_doze({1: {"picks": {"Atom": "?"}, "picks_unread": frozenset({"Atom"})}})])
+    assert new.motivo.startswith(known.motivo) and new.motivo.endswith("pode ser um operador novo.")
+    assert "operador novo" not in known.motivo
 
 
 def test_the_bans_of_a_half_that_is_not_in_the_video():

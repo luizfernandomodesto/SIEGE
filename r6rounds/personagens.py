@@ -526,15 +526,20 @@ def with_colors(kills: dict) -> dict:
 def by_owner(maps, data: dict | None) -> None:
     """Completa e confere os personagens de cada round pelo dono de cada tela (``donos_barra``), que não precisa dos nicks da
     escolha: depois das decisões das kills, que dizem de quem é cada tela (``killfeed.RoundKills.bar``). Quem estava sem personagem
-    (ou "?") ganha o dos ícones; quando os dois dizem coisas diferentes, um deles está errado, e sai "?"."""
+    (ou "?") ganha o dos ícones; quando os dois dizem coisas diferentes, um deles está errado, e sai "?". (0.17.74) Menos quem, na defesa,
+    acabou num card com o nome ilegível (``_unread``): pode ser um operador novo, e os ícones dariam o mais parecido com ele."""
     if not _valid(data):
         return
     before = [(ev, ev.picks) for match in maps for ev in match.rounds]
     try:
         _named_in_the_feed(maps, data)
+        _unread(maps, data)
         if data.get("acao"):
             _by_owner(maps, data)
             _left_over(maps, data)
+        for ev, _ in before:                # (só agora: o ícone dele ainda serve para dizer o dos outros)
+            if ev.picks_unread and ev.picks:
+                ev.picks = {who: DOUBT if who in ev.picks_unread else code for who, code in ev.picks.items()}
         for ev, picks in before:            # (para a conferência: o cartão dizia um personagem e a barra pôs outro)
             now = ev.picks or {}
             over = {who: (code, now[who]) for who, code in (picks or {}).items()
@@ -543,7 +548,7 @@ def by_owner(maps, data: dict | None) -> None:
                 ev.picks_over = {**(getattr(ev, "picks_over", None) or {}), **over}
     except Exception:  # noqa: BLE001 - é só mais uma coluna: um erro aqui não para a live, e ficam os da escolha
         for ev, picks in before:
-            ev.picks = picks
+            ev.picks, ev.picks_unread = picks, frozenset()
 
 
 def _spans(maps, data: dict) -> dict[int, tuple[float, float]]:
@@ -583,6 +588,21 @@ def _named_in_the_feed(maps, data: dict) -> None:
             if id(ev) in spans and DOUBT in (ev.picks or {}).values() and _in_the_game(match.rounds, i):
                 known = known or _known_orders(data, [spans[id(one)] for one in match.rounds if id(one) in spans])
                 ev.picks = _completed(ev.picks, _between(data, *spans[id(ev)], ev, known, _in_the_game(match.rounds, i)))
+
+
+def _unread(maps, data: dict) -> None:
+    """Na defesa, quem acabou num card com o nome ilegível em cada round (``RoundEvent.picks_unread``)."""
+    spans = _spans(maps, data)
+    for match in maps:
+        for ev in match.rounds:
+            ev.picks_unread = frozenset()
+            if id(ev) not in spans:
+                continue
+            lo, hi = spans[id(ev)]
+            action, before, _ = _the_action(data, lo, hi)
+            if (for_decision(ev)[1] or _side_of(action)) == DEF:
+                cards_say = _cards_say(data, lo, hi, before, frozenset(PLAYERS))
+                ev.picks_unread = frozenset(who for who, code in cards_say.items() if code == NO_NAME)
 
 
 def _left_over(maps, data: dict) -> None:
@@ -696,6 +716,12 @@ def _valid(data: dict | None) -> bool:
                     for row in data.get("acao") or []))
 
 
+def _cards_say(data: dict, lo: float, hi: float, before: list[list], playing: frozenset) -> dict[str, str]:
+    """``_by_cards`` das leituras de um round. ``before``: a outra fase de ação achada nele (``_the_action``)."""
+    since = before[0][1] if before else lo             # (os cards de antes dela são os do round abandonado)
+    return _by_cards([run for run in data.get("corridas") or [] if lo <= run[2] < hi and run[3] >= since], playing)
+
+
 def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[tuple]], playing: frozenset = frozenset()) -> dict[str, str]:
     """Os personagens de um round (``playing``: ``_same_person``). Na defesa valem os cards da escolha (com o nome por escrito); a barra de cima
     só completa quem eles não deram, e com uma exigência maior. No ataque, só a barra de cima. O lado que o resto do programa não sabe ao
@@ -704,8 +730,7 @@ def _between(data: dict, lo: float, hi: float, ev, known: dict[int, list[tuple]]
     action, before, later = _the_action(data, lo, hi)
     if side == ATK:
         return _by_bar(data, lo, hi, ATK, known, action, later, playing=playing)
-    since = before[0][1] if before else lo             # (os cards de antes dela são os do round abandonado)
-    cards_say = _by_cards([run for run in data.get("corridas") or [] if lo <= run[2] < hi and run[3] >= since], playing)
+    cards_say = _cards_say(data, lo, hi, before, playing)
     if not cards_say:
         side = side or _side_of(action)
         if side is None:

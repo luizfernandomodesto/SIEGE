@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from itertools import permutations
 from pathlib import Path
+from statistics import median
 
 import cv2
 import numpy as np
@@ -175,6 +176,10 @@ SETTLED_SHARE = 0.75
 # (YIN/ZOF, MIR/LES, AZA/ROO): na LOS 11/01 cada ban teve 16 a 29 leituras, e no
 # Falcons 11/05 uma leitura solta errou 4 de 6.
 MIN_VOTES = 3
+# (0.17.74) A vaga que pode ser de um operador que o programa não conhece: a tela de revelação não confirma o nome, e o ícone casa mal
+# (a média das leituras) ou quase empata com o 2º. Só avisa (``MapBans.strange``): o ban continua o mesmo. Em 720p e na tela única
+# todos os ícones casam pior, e o aviso sairia à toa: ele só vale no mapa em que a nota do meio das vagas chega a ``STRANGE_MAP``.
+STRANGE_NOTE, STRANGE_GAP, STRANGE_MAP = 0.80, 0.03, 0.87
 # Escolhas de operador seguidas sem nenhuma tela com o HUD legível: o tempo é
 # abandonado (o HUD desta live não dá para ler; não vale decodificar as outras).
 EMPTY_STOP = 3
@@ -700,6 +705,7 @@ class MapBans:
     we_defended_first: bool | None = None
     votes: list[int] = field(default_factory=lambda: [0] * 12)
     notes: list[str] = field(default_factory=list)
+    strange: list[bool] = field(default_factory=lambda: [False] * 12)      # pode ser um operador novo (``STRANGE_NOTE``)
 
     @property
     def found(self) -> bool:
@@ -729,6 +735,11 @@ class MapBans:
             return [0] * 12
         return [self.votes[i] for i in self._sheet_order()]
 
+    def sheet_strange(self) -> list[bool]:
+        if self.we_defended_first is None:
+            return [False] * 12
+        return [self.strange[i] for i in self._sheet_order()]
+
     def give(self, title: str, op: str) -> str:
         """Põe a sigla na vaga (``title``, de ``SHEET_TITLES``) e devolve a vaga em que ela ficou: a dada ou, se o operador já
         está em outra do mesmo grupo, essa mesma. Só com o lado sabido (``we_defended_first``)."""
@@ -737,6 +748,7 @@ class MapBans:
         there = next((j for j in group if self.values[order[j]] == op), None)
         if there is None:
             self.values[order[k]], there = op, k
+        self.strange[order[there]] = False
         return SHEET_TITLES[there]
 
     def by_side(self) -> dict[str, list[str]] | None:
@@ -844,6 +856,7 @@ class _Votes:
     count: Counter = field(default_factory=Counter)      # sigla -> leituras em que foi a melhor
     score: Counter = field(default_factory=Counter)      # sigla -> soma das notas (desempate)
     reveal: Counter = field(default_factory=Counter)     # sigla -> leituras da tela de revelação
+    gap: float = 0.0                                     # soma da folga da melhor sigla para a 2ª em cada leitura
 
     def weight(self, name: str) -> float:
         w = self.count[name] + REVEAL_WEIGHT * self.reveal[name]
@@ -868,6 +881,16 @@ class _Votes:
     def total(self) -> int:
         return sum(self.count.values()) + round(sum(self.reveal.values()))
 
+    def strange(self, name: str) -> bool:
+        """O ícone de ``name`` pode ser o de um operador que o programa não conhece (``STRANGE_NOTE``)?"""
+        return bool(self.count) and name != UNKNOWN and not self.reveal[name] and (
+            self.note < STRANGE_NOTE or self.gap / sum(self.count.values()) < STRANGE_GAP)
+
+    @property
+    def note(self) -> float:
+        """A nota média do melhor ícone em cada leitura."""
+        return sum(self.score.values()) / max(1, sum(self.count.values()))
+
 
 def _cell_votes(items: list[tuple[int, BanObs]], half: int, top_atk: bool,
                 revealed: dict | None = None) -> dict[int, _Votes]:
@@ -880,9 +903,11 @@ def _cell_votes(items: list[tuple[int, BanObs]], half: int, top_atk: bool,
         for i, (row, col) in enumerate(CELLS):
             if col == 2 and round_no not in FULL_ROUNDS[half]:
                 continue                  # 3º ban ainda não feito nessa escolha de operador
-            name, score = obs.best(i, obs.side_of(row, top_atk))
+            first, *others = obs.picks[obs.side_of(row, top_atk)][i]
+            name, score = first
             votes[i].count[name] += 1
             votes[i].score[name] += score
+            votes[i].gap += score - (others[0][1] if others else 0.0)
     for (row, col), names in (revealed or {}).items():
         side = ATK if (row == 0) == top_atk else DEF
         for (name, name_side), reads in names.items():
@@ -1404,7 +1429,7 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
     if score_def_first == score_atk_first:
         return empty_bans()
     we_defended_first = score_def_first > score_atk_first
-    values, votes, notes = [], [], []
+    values, votes, notes, strange, icons = [], [], [], [], []
     for half in (1, 2):
         top_atk = we_defended_first if half == 1 else not we_defended_first
         cell_votes = _cell_votes(by_half[half], half, top_atk, revealed[half])
@@ -1426,7 +1451,7 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
                     if reads:
                         cell_votes[idx[c]].reveal[name] += reads
             picks = _pick_row([cell_votes[i].ranking() for i in idx])
-            row_bans = []                   # (sigla, leituras, aviso) de cada vaga
+            row_bans = []                   # (sigla, leituras, aviso, pode ser operador novo) de cada vaga
             for (name, _), i in zip(picks, idx):
                 cell = cell_votes[i]
                 n, total = cell.reads(name) if name != UNKNOWN else 0, cell.total
@@ -1442,9 +1467,10 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
                     name = UNKNOWN
                 elif n and n / total < 0.5:
                     note = f"{name} em só {n} de {total} leituras"
-                row_bans.append((name, n, note))
+                row_bans.append((name, n, note, cell.strange(name)))
+                icons += [cell.note] if cell.count else []
             label = _group_label(half, row, we_defended_first)
-            last = [name for name, _, _ in row_bans]
+            last = [b[0] for b in row_bans]
             order = _first_order(last, [(rows[row], by_hand) for rows, by_hand in early])
             why = "a sala foi recriada com os mesmos bans em outra ordem ({}); vale a da sala inicial"
             if not early:
@@ -1459,12 +1485,15 @@ def decide(match, observations: list[BanObs], reveals: list | None = None,
             if order != last:
                 notes.append(f"{label}: " + why.format(" ".join(last)))
                 row_bans = [row_bans.pop([b[0] for b in row_bans].index(name)) for name in order]
-            for col, (name, n, note) in enumerate(row_bans):
+            for col, (name, n, note, new) in enumerate(row_bans):
                 values.append(name)
                 votes.append(n)
+                strange.append(new)
                 if note:
                     notes.append(f"{label} {col + 1}: {note}")
-    return MapBans(values, we_defended_first, votes, notes)
+    if not icons or median(icons) < STRANGE_MAP:
+        strange = [False] * 12
+    return MapBans(values, we_defended_first, votes, notes, strange)
 
 
 def settled(match, observations: list[BanObs], half: int, room: EarlyRoom | None = None) -> bool:

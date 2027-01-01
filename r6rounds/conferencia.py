@@ -177,6 +177,7 @@ _GRUPO_4 = (
     ("wl_contra_as_mortes", CONFERIR, (), False, "W/L"),
     ("cadeado_das_bombs", CONFERIR, (), False, "Bomb"),           # (nunca sobe: o cadeado não troca nem apaga)
     ("ban_revelacao_discorda", CONFERIR, (), False, "Bans"),      # (um por mapa)
+    ("ban_operador_desconhecido", CONFERIR, (), False, "Bans"),   # (um por mapa, e nunca muda o ban)
 )
 _GRUPOS = (_GRUPO_1, _GRUPO_2, _GRUPO_3, _GRUPO_4)
 
@@ -1157,10 +1158,13 @@ def _personagem_nao_lido(v: Video):
         for quem in NAMES:
             rs = [r for r in v.rounds(m) if (r.ev.picks or {}).get(quem) == NAO_LIDO]
             if rs:
+                novo = [r.n for r in rs if quem in r.ev.picks_unread]
                 yield v.alerta("personagem_nao_lido", match=m, jogador=quem, leu=NAO_LIDO, em=v.inicio(rs[0]),
                                filhos=[v.filho(r) for r in rs],
                                motivo=f"Personagem do {quem} em dúvida {_nos_rounds(r.n for r in rs)}: a tela mostrou, mas "
-                                      "não deu para saber com qual ele ficou.")
+                                      "não deu para saber com qual ele ficou."
+                                      + (f" Não deu para ler o nome no card {_nos_rounds(novo)}: pode ser um operador novo."
+                                         if novo else ""))
 
 
 @conta("ban_nao_lido", "ban_poucas_leituras")
