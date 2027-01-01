@@ -1548,6 +1548,11 @@ programa continua "?" (o alerta mostra o que ela leu).
   o `alertas.json` e o `ia_google.txt` da pasta do vídeo (as respostas ficam em `ia_google_respostas.json`); a `planilha.xlsx` e o
   `resultado.txt` ficam como estavam. Se a live for analisada de novo no meio, nada é gravado nela.
 - Live de uma tela só fica de fora: ela ainda não foi medida com a IA.
+- **Trocar os modelos (0.17.75):** quando o Google aposenta um modelo, tira do plano grátis ou ele recusa o pedido, o resumo da live diz qual é
+  (isso não é "a cota acabou"). O botão **Ajustar modelos...** abre o `ajustes.txt` deste PC. Escreva `modelos = nome1, nome2` na ordem que
+  quiser (`padrão` é a lista do programa), salve e clique em **Testar chave**, que confere os nomes. Com erro no arquivo, o programa avisa e
+  usa a lista dele. O nome estar na lista do Google não prova que o modelo lê bem: confira os alertas da primeira live. A live que ficou
+  sem a IA por falta de modelo não é tentada de novo sozinha: use **Conferir uma pasta...**.
 
 ## O veredito da live (desde a 0.17.66)
 

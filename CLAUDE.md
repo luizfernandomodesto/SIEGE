@@ -12,7 +12,7 @@ Programa Windows (Python, Tkinter) que lê lives de R6 e preenche a planilha do 
 
 ## Mapa
 - `r6rounds/analyze.py`: o fluxo. `banner`, `scoreboard`, `rounds`: W/L e placar. `killfeed`, `feed*`: kills
-- `releitura`: relê o feed e corrige kills. `conferencia*`, `veredito`: alertas. `ia_feed`, `ia_google`: Gemini (só alerta)
+- `releitura`: relê o feed e corrige kills. `conferencia*`, `veredito`: alertas. `ia_feed`, `ia_google`: Gemini (só alerta); `ajustes`: modelos
 - `oficial*`, `homepage`: envio à planilha. `gui*`: janela. `packaging/`: instalador e notas da versão
 
 ## Comandos

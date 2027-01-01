@@ -15,7 +15,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import conferencia, ia_feed, ia_google, veredito
+from . import __version__, ajustes, conferencia, ia_feed, ia_google, veredito
 
 TITULO = "IA do Google (grátis)"
 PASTA = "Conferir uma pasta..."
@@ -26,6 +26,7 @@ PARANDO = "Parando: falta só terminar o mapa que já foi pedido ao Google."
 SEM_CHAVE = "Sem chave neste PC: a análise roda igual, só sem a conferência da IA."
 COM_CHAVE = "Chave guardada neste PC. No fim de cada análise, a IA confere as kills e as mortes de cada mapa."
 ERRADA = "Isso não parece uma chave do Google: copie de novo, inteira, sem espaço no meio."
+ABRI = 'Abri o ajustes.txt. Mude a linha "modelos", salve (Ctrl+S), volte aqui e clique em "Testar chave".'
 NAO_GUARDOU = "A chave funciona, mas não consegui guardar neste PC (pasta de configuração sem permissão?)."
 AJUDA = """Uma vez só em cada PC:
 
@@ -67,12 +68,14 @@ class IaPanel:
         self.botoes = {}
         for coluna, (nome, texto, clique) in enumerate((("testar", "Testar chave", self.testar), ("apagar", "Apagar", self.apagar),
                                                         ("pegar", "Como pegar a chave", self.ajudar),
-                                                        ("pasta", PASTA, self.escolher_pasta)), start=2):
+                                                        ("pasta", PASTA, self.escolher_pasta),
+                                                        ("modelos", ia_google.BOTAO, self.ajustar)), start=2):
             self.botoes[nome] = ttk.Button(quadro, text=texto, command=clique)
             self.botoes[nome].grid(row=0, column=coluna, padx=(0 if coluna == 2 else 6, 0))
         self.botoes["pasta"].grid(row=1, column=4, sticky="e", pady=(4, 0))     # (na linha de baixo: a aba não alarga a janela)
+        self.botoes["modelos"].grid(row=2, column=4, sticky="e", pady=(4, 0))
         self.estado = ttk.Label(quadro, style="Muted.TLabel", justify="left", wraplength=300)
-        self.estado.grid(row=1, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        self.estado.grid(row=1, column=0, columnspan=4, rowspan=2, sticky="nw", pady=(4, 0))
         self._lado = 0                    # a largura do botão mais largo da ponta (com "Parar" ele encolhe, e a coluna não)
         quadro.bind("<Configure>", lambda e: self._quebrar(e.width), add="+")
         self._mostrar()
@@ -80,13 +83,14 @@ class IaPanel:
 
     def _quebrar(self, largura: int) -> None:
         """A frase de estado quebra a linha antes dos botões da ponta."""
-        self._lado = max(self._lado, *(self.botoes[b].winfo_reqwidth() for b in ("pegar", "pasta")))
+        self._lado = max(self._lado, *(self.botoes[b].winfo_reqwidth() for b in ("pegar", "pasta", "modelos")))
         self.estado.configure(wraplength=max(200, largura - self._lado - 36))
 
     def _mostrar(self, texto: str | None = None) -> None:
         """A linha de estado e os botões que valem agora."""
         tem = bool(ia_google.chave())
-        self.estado.configure(text=texto or (COM_CHAVE if tem else SEM_CHAVE))
+        problema = ajustes.ler(ia_google.MODELOS, ia_google.FRACOS).problema if tem and not texto else ""
+        self.estado.configure(text=texto or problema or (COM_CHAVE if tem else SEM_CHAVE))
         for nome, vale in (("testar", True), ("apagar", tem), ("pasta", tem)):
             self.botoes[nome].state(["!disabled"] if vale and not self.trabalhando else ["disabled"])
         self.botoes["pasta"].configure(text="Parar" if self.conferindo else PASTA)
@@ -141,6 +145,29 @@ class IaPanel:
         if messagebox.askokcancel("Como pegar a chave do Google", AJUDA, parent=self.app.root):
             webbrowser.open(ia_google.PEGAR_CHAVE)
             self.caixa.focus_set()
+
+    def ajustar(self) -> None:
+        """Abre o ``ajustes.txt`` no editor de texto do PC (e cria, na primeira vez)."""
+        from .gui import open_path
+
+        try:
+            arquivo = ajustes.criar(ia_google.MODELOS, __version__)
+        except OSError:
+            self._dizer(f"Não consegui criar o {ajustes.ARQUIVO} (pasta de configuração sem permissão?): {ajustes.caminho()}")
+            return
+        try:
+            open_path(arquivo)
+        except OSError:                          # (nenhum programa abre .txt neste PC)
+            self._dizer(f"Não consegui abrir o arquivo. Abra com o Bloco de Notas: {arquivo}")
+            return
+        self._dizer(ABRI)
+
+    def _dizer(self, texto: str) -> None:
+        """A frase na linha de estado; com a IA trabalhando, a linha é dela, e a frase vai para o registro."""
+        if self.trabalhando:
+            self.app.log(f"{ia_feed.NOME}: {texto}")
+        else:
+            self._mostrar(texto)
 
     # ---------------------------------------------------------------- uma pasta já pronta
 
@@ -276,6 +303,8 @@ class IaPanel:
         if faltou:
             motivos = list(dict.fromkeys(porque for _, porque in faltou))
             texto += f" Ficou sem conferir: {len(faltou)} ({'; '.join(motivos)}). O nome de cada um está no registro."
+        for aviso in dict.fromkeys(a for f in feitos for a in f.avisos):
+            texto += f" {aviso[:1].upper()}{aviso[1:]}."
         self._atualizar(lambda fora: fora.is_relative_to(pasta.resolve()))
         self.app.alerts.open_folder(pasta)
         self._mostrar(texto)

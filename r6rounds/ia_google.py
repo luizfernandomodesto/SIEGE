@@ -8,6 +8,9 @@ Quem monta a folha e compara é o ``ia_feed``; aqui só fica a rede.
   também, a live para, e é tentada de novo depois (``gui_ia``), começando pelos modelos que não caíram.
 - A chave é do analista e fica só neste PC, em ``ia_google.json`` na pasta de configuração do programa, nunca na de resultados.
   Nenhum registro, mensagem, ``repr`` ou erro daqui a mostra: o erro da rede (que poderia trazer o cabeçalho do pedido) nunca vai junto.
+- (0.17.75) A lista de modelos pode vir do ``ajustes.txt`` do analista (``ajustes``). O modelo que o Google aposentou, que não está no
+  plano grátis ou que recusa o pedido não é "a cota acabou": sai escrito qual é e onde trocar (``Cliente.avisos``), também quando outro
+  modelo respondeu no lugar dele.
 - Uma análise de cada vez fala com o Google (``_FILA``), e quem espera é a thread da análise, nunca a janela.
 """
 
@@ -23,6 +26,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import ajustes
+
 ENDERECO = "https://generativelanguage.googleapis.com/v1beta/openai"
 PEGAR_CHAVE = "https://aistudio.google.com/apikey"
 # Do melhor para o pior no que foi medido.
@@ -34,7 +39,9 @@ CAIU_S = 7200.0                         # ... e por este tempo ele vai para o fi
 QUEDAS = 2                              # pedidos seguidos que caem: a live para aí, sem gastar a cota dos outros modelos
 PRAZO_S = 420.0                         # o máximo que um mapa espera, somando todos os modelos
 TEMPO_S = 300.0                         # ... e um pedido só, do começo ao fim (já veio resposta boa em 262 s)
+RECUSAS = 2                             # vezes que um modelo recusa o pedido (400...) sem nenhuma resposta boa: fica fora desta live
 QUEBRADAS = 2                           # respostas quebradas seguidas: o mapa para aí, sem gastar a cota dos outros modelos
+OUTRO_USO = re.compile(r"embed|image|tts|audio|live|lite|robot|computer|research|exp|latest|preview")     # nomes que não servem de exemplo
 ARQUIVO = "ia_google.json"
 
 SEM_CHAVE = "sem a chave do Google"
@@ -44,6 +51,10 @@ COTA = "a cota grátis de hoje acabou"
 OCUPADO = "o Google estava ocupado"
 QUEBRADA = "a resposta da IA não veio inteira"
 SUMIU = "o Google não aceitou o pedido em nenhum dos modelos"
+SEM_MODELO = "nenhum dos modelos da lista funciona mais no plano grátis do Google"
+# Por que um modelo não serve mais (não é cota, e não passa sozinho); os dois primeiros ficam guardados até o dia seguinte.
+APOSENTADO, FORA_DO_PLANO, NAO_ACEITOU = "aposentado", "fora do plano grátis", "não aceitou o pedido"
+BOTAO = "Ajustar modelos..."             # (o nome do botão, citado nos avisos)
 
 _FILA = threading.Lock()                # um pedido de cada vez
 _ARQUIVO = threading.Lock()             # ... e uma gravação de cada vez
@@ -180,10 +191,14 @@ def _recusou_a_chave(codigo: int, texto: str) -> bool:
     return codigo in (401, 403) or (codigo == 400 and re.search(r"api[ _]?key", texto, re.I) is not None)
 
 
+def _sem_plano(texto: str) -> bool:
+    """O 429 é de um modelo que não está no plano grátis ("limit: 0"; o Google também escreve "por dia" neste)?"""
+    return re.search(r"limit:0(?!\.?\d)", re.sub(r"[\s_]+", "", texto.lower())) is not None
+
+
 def _do_dia(texto: str) -> bool:
-    """O 429 é da cota do dia (ou o modelo não está no plano grátis, "limit: 0"), e não do limite por minuto?"""
-    junto = re.sub(r"[\s_]+", "", texto.lower())
-    return "perday" in junto or re.search(r"limit:0(?!\d)", junto) is not None
+    """O 429 é da cota do dia (ou o modelo não está no plano grátis), e não do limite por minuto?"""
+    return "perday" in re.sub(r"[\s_]+", "", texto.lower()) or _sem_plano(texto)
 
 
 def _por_que(codigo: int, texto: str) -> str:
@@ -191,8 +206,7 @@ def _por_que(codigo: int, texto: str) -> str:
     if codigo == 429:
         junto = re.sub(r"[\s_]+", "", texto.lower())
         if _do_dia(texto):
-            zero = re.search(r"limit:0(?!\d)", junto)          # (o Google também escreve "por dia" neste)
-            return "sem cota (o modelo não está no plano grátis)" if zero else "sem cota (acabou o dia)"
+            return "sem cota (o modelo não está no plano grátis)" if _sem_plano(texto) else "sem cota (acabou o dia)"
         return "limite por minuto" if "perminute" in junto else "limite do Google, sem dizer qual (429)"
     if _recusou_a_chave(codigo, texto):
         return RECUSADA
@@ -206,6 +220,9 @@ class Cliente:
 
     def __init__(self, chave: str, *, enviar=enviar, dormir=time.sleep, agora=time.time):
         self._chave, self._enviar, self._dormir, self._agora = chave, enviar, dormir, agora
+        self.ajustes = ajustes.ler(MODELOS, FRACOS)
+        self.modelos = self.ajustes.modelos      # a lista desta análise, na ordem
+        self.recusas: dict[str, int] = {}        # modelo -> quantos pedidos seguidos ele recusou (400...), sem ser por causa da chave
         self.quedas = 0                  # os pedidos seguidos dele que caíram nesta live (503, ou passou do prazo)
         self.certos = 0                  # quantos pedidos dele voltaram com resposta boa
         self.log = lambda _texto: None   # recebe uma linha por pedido: o modelo, os segundos e o que o Google respondeu
@@ -224,7 +241,8 @@ class Cliente:
     def _parados(self) -> dict:
         """{modelo: motivo} dos que acabaram hoje, no dia do Pacífico."""
         hoje, guardado = dia_do_pacifico(self._agora()), _ler().get("parados")
-        return {m: v[1] for m, v in guardado.items() if isinstance(v, list) and len(v) == 2 and v[0] == hoje
+        # (até a 0.17.74 o modelo aposentado ficava guardado com a frase ``SUMIU``)
+        return {m: APOSENTADO if v[1] == SUMIU else v[1] for m, v in guardado.items() if isinstance(v, list) and len(v) == 2 and v[0] == hoje
                 } if isinstance(guardado, dict) else {}
 
     def _parar(self, modelo: str, motivo: str) -> None:
@@ -234,14 +252,40 @@ class Cliente:
     def _ordem(self) -> list[str]:
         """Os modelos na ordem de sempre, com os que caíram há pouco no fim (o que caiu há mais tempo antes)."""
         recente = {m: t for m, t in self._caiu.items() if t + CAIU_S > self._agora()}
-        return sorted(MODELOS, key=lambda m: recente.get(m, 0.0))
+        return sorted(self.modelos, key=lambda m: recente.get(m, 0.0))
 
     def livre(self, espera: float = 0.0) -> bool:
         """Sobrou algum modelo para pedir agora, e já passou ``espera`` desde o último pedido que não deu certo?"""
         if self._falha + espera > self._agora():
             return False
         parados = self._parados()
-        return any(m not in parados and self._descanso.get(m, 0.0) <= self._agora() for m in MODELOS)
+        return any(m not in parados and self._descanso.get(m, 0.0) <= self._agora() for m in self.modelos)
+
+    def _fora(self) -> dict:
+        """{modelo da lista: motivo} dos que não adianta pedir agora: sem cota hoje, aposentado, fora do plano ou recusando o pedido."""
+        fora = self._parados() | {m: NAO_ACEITOU for m, n in self.recusas.items() if n >= RECUSAS}
+        return {m: fora[m] for m in self.modelos if m in fora}
+
+    def avisos(self) -> tuple[str, ...]:
+        """Frases para o resumo da live: o que o analista precisa arrumar nos modelos. () se está tudo certo (ou é só cota)."""
+        fora = self._parados() | {m: NAO_ACEITOU for m in self.recusas}
+        frases = [self.ajustes.problema.rstrip(".")] if self.ajustes.problema else []
+        for motivo, um, varios in (
+                (APOSENTADO, "o Google não oferece mais o modelo {} (saiu do ar, ou o nome está errado)",
+                 "o Google não oferece mais os modelos {} (saíram do ar, ou o nome está errado)"),
+                (FORA_DO_PLANO, "o modelo {} não está no plano grátis do Google", "os modelos {} não estão no plano grátis do Google"),
+                (NAO_ACEITOU, "o modelo {} não aceitou o pedido do programa", "os modelos {} não aceitaram o pedido do programa")):
+            quais = [m for m in self.modelos if fora.get(m) == motivo]
+            if quais:
+                frases.append((um if len(quais) == 1 else varios).format(_e(quais)))
+        if not frases:
+            return ()
+        if all(fora.get(m) == NAO_ACEITOU for m in self.modelos):     # (todos recusaram: trocar de modelo pode não resolver)
+            frases.append("como todos recusaram, o problema pode ser da conta ou do Google, e não dos modelos")
+        frases.append(f'para trocar, clique em "{BOTAO}" na aba Alertas')
+        if all(fora.get(m, COTA) != COTA for m in self.modelos):      # (ela não é tentada de novo sozinha)
+            frases.append('depois de trocar, use "Conferir uma pasta..." nesta live')
+        return tuple(frases)
 
     # --- o pedido ---------------------------------------------------------------------------------
 
@@ -259,11 +303,11 @@ class Cliente:
 
     def _perguntar(self, pedido: dict, ler):
         fim = self._agora() + PRAZO_S
-        parados = self._parados()
+        fora = self._fora()
         motivos = []
         for modelo in self._ordem():
-            if modelo in parados:
-                motivos.append(parados[modelo])
+            if modelo in fora:
+                motivos.append(fora[modelo])
                 continue
             if self._descanso.get(modelo, 0.0) > self._agora():
                 motivos.append(OCUPADO)
@@ -273,13 +317,15 @@ class Cliente:
             if not isinstance(resposta, str):
                 Cliente._falha = 0.0
                 self.certos, self.quedas = self.certos + 1, 0
+                self.recusas.pop(modelo, None)
                 return modelo, resposta[0]
             motivos.append(resposta)
             if motivos.count(QUEBRADA) == QUEBRADAS:
                 break
-        motivo = next((m for m in (QUEBRADA, OCUPADO, COTA) if m in motivos), SUMIU)
-        # (com todos fora até amanhã, o próximo mapa nem é tentado)
-        raise SemResposta(motivo, len(self._parados()) == len(MODELOS))
+        # (o que passa sozinho vem primeiro: é por ele que a live é tentada de novo. O resto sai em ``avisos``)
+        motivo = next((m for m in (QUEBRADA, OCUPADO, COTA) if m in motivos), SUMIU if NAO_ACEITOU in motivos else SEM_MODELO)
+        # (com todos da lista fora, o próximo mapa nem é tentado)
+        raise SemResposta(motivo, len(self._fora()) == len(self.modelos))
 
     def _um_modelo(self, modelo: str, pedido: dict, ler, fim: float):
         """(o que foi lido,), ou o motivo (uma frase) de este modelo não ter servido. ``SemResposta`` se a live para aqui."""
@@ -315,16 +361,21 @@ class Cliente:
                 diz(_por_que(codigo, texto))
             if codigo == 429:
                 if _do_dia(texto):
-                    self._parar(modelo, COTA)
-                    return COTA
+                    motivo = FORA_DO_PLANO if _sem_plano(texto) else COTA
+                    self._parar(modelo, motivo)
+                    return motivo
                 self._descanso[modelo] = self._agora() + DESCANSO_S
                 return OCUPADO
-            if _recusou_a_chave(codigo, texto):
+            # (403 num modelo que ele pôs na lista, sem falar da chave: é o modelo que é fechado para a conta dele)
+            fechado = codigo == 403 and modelo not in MODELOS and not re.search(r"api[ _]?key", texto, re.I)
+            if _recusou_a_chave(codigo, texto) and not fechado:
                 raise SemResposta(RECUSADA, True)
             if codigo < 500:
                 if codigo == 404:                            # (o modelo sumiu: hoje não é mais tentado)
-                    self._parar(modelo, SUMIU)
-                return SUMIU
+                    self._parar(modelo, APOSENTADO)
+                    return APOSENTADO
+                self.recusas[modelo] = self.recusas.get(modelo, 0) + 1
+                return NAO_ACEITOU
             break
         self.quedas, self._caiu[modelo] = self.quedas + 1, self._agora()
         self._descanso[modelo] = self._agora() + descanso
@@ -341,15 +392,44 @@ class Cliente:
         except (_Rede, _Demorou):
             return False, "Não consegui falar com o Google: veja a internet e tente de novo."
         if codigo == 200:
-            tem = [m for m in MODELOS if re.search(rf"[\"/]{re.escape(m)}\"", texto)]
-            if not tem:
-                return False, "O Google aceitou a chave, mas não mostrou nenhum dos modelos que o programa usa. Me avise."
-            return True, "A chave funciona. No fim de cada análise, a IA confere as kills e as mortes de cada mapa."
+            return True, self._dos_modelos(texto)
         if _recusou_a_chave(codigo, texto):
             return False, "O Google não aceitou esta chave. Copie de novo, inteira, e cole aqui."
         if codigo == 429:
-            return True, "A chave funciona, mas a cota grátis de hoje acabou. Ela volta amanhã."
+            return True, " ".join(["A chave funciona, mas a cota grátis de hoje acabou. Ela volta amanhã, e só aí dá para conferir os modelos.",
+                                   *([self.ajustes.problema] if self.ajustes.problema else [])])
         return False, f"O Google está com problema agora (erro {codigo}). Tente de novo daqui a pouco."
+
+    def _dos_modelos(self, texto: str) -> str:
+        """A frase da chave que funciona, com o que há de errado na lista de modelos. ``texto``: a lista que o Google mostrou."""
+        frases = ["A chave funciona."]
+        if self.ajustes.problema:
+            frases.append(self.ajustes.problema)
+        mostrados = set(re.findall(r"[\"/]([a-z][a-z0-9.\-]+)\"", texto))
+        faltam = [m for m in self.modelos if m not in mostrados]
+        tem = [m for m in self.modelos if m in mostrados]
+        hoje = [] if faltam else [a for a in self.avisos() if not a.startswith(self.ajustes.problema.rstrip(".") or "\n")]
+        if hoje:                                 # (o nome está na lista do Google, mas o pedido de hoje voltou com erro)
+            frases.append("Mas hoje " + ". ".join(a if i == 0 else a[:1].upper() + a[1:] for i, a in enumerate(hoje)) + ".")
+        elif not faltam and not self.ajustes.problema:
+            frases.append(f"O Google tem {_e(tem)}, nesta ordem." if self.modelos != MODELOS else
+                          "No fim de cada análise, a IA confere as kills e as mortes de cada mapa.")
+        elif faltam:
+            frases.append(f"Mas o Google não mostra mais {_e(faltam)}; continua com {_e(tem)}." if tem else
+                          "Mas o Google não mostra mais nenhum dos modelos da lista, e sem eles a IA não confere nada.")
+            # (só para mostrar: o programa nunca escolhe um modelo sozinho)
+            outros = sorted((m for m in mostrados - set(self.modelos) - FRACOS if m.startswith("gemini-") and not OUTRO_USO.search(m)), key=lambda m: [int(n) for n in re.findall(r"\d+", m)], reverse=True)[:5]
+            frases.append(f'Para trocar, clique em "{BOTAO}".' + (f" O Google mostra, por exemplo: {', '.join(outros)}." if outros else ""))
+        novos = [m for m in tem if m not in MODELOS]
+        if novos:
+            frases.append(f"O programa nunca foi medido com {_e(novos)}: confira os alertas da primeira live com calma.")
+        return " ".join(frases)
+
+
+def _e(nomes) -> str:
+    """"a", "a e b", "a, b e c"."""
+    *antes, ultimo = nomes
+    return f"{', '.join(antes)} e {ultimo}" if antes else ultimo
 
 
 def _conteudo(texto: str, ler):

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from r6rounds import conferencia as C
-from r6rounds import ia_feed, ia_google, veredito
+from r6rounds import ajustes, ia_feed, ia_google, veredito
 from r6rounds.killfeed import NAMES
 
 CHAVE = "chave-INVENTADA-para-teste-0000"
@@ -429,6 +429,261 @@ def test_a_model_that_is_gone():
     assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1]
 
 
+SEM_PLANO = '{"error": {"message": "Quota exceeded, limit: 0", "quotaId": "GenerateRequestsPerDayPerProjectPerModel"}}'
+M1, M2, M3, M4 = ia_google.MODELOS
+TROCAR = 'Para trocar, clique em "Ajustar modelos..." na aba Alertas.'
+DEPOIS = 'Depois de trocar, use "Conferir uma pasta..." nesta live.'
+
+
+def test_a_retired_model_is_said_even_when_another_answered(tmp_path):
+    """Não é cota: sai o nome do modelo e onde trocar, e no mesmo dia ele nem é pedido de novo."""
+    google = Google((404, ""), certo({1: BATE, 2: BATE}))
+    feito = _ler(tmp_path, google)
+    assert feito.resumo() == ("IA do Google: conferiu Bank (2 rounds), e bateu com o programa. O Google não oferece mais "
+                              f"o modelo {M1} (saiu do ar, ou o nome está errado). {TROCAR}")
+    google.cliente().perguntar({}, lambda d: d)
+    assert google.modelos == [M1, M2, M2]
+    google.hora += 26 * 3600                                        # (no dia seguinte é pedido uma vez: pode ter sido passageiro)
+    google.cliente().perguntar({}, lambda d: d)
+    assert google.modelos[3:] == [M1]
+
+
+def test_no_model_left_is_not_called_quota(tmp_path):
+    google = Google((404, ""))
+    live = [RODADAS[0], rodada(2, mapa=2, nome="Border")]
+    feito = _ler(tmp_path, google, live)
+    assert google.modelos == list(ia_google.MODELOS)                # (o 2º mapa nem é tentado)
+    assert feito.resumo() == (f"IA do Google: não conferiu Bank e Border: {ia_google.SEM_MODELO}. O Google não oferece mais os modelos {M1}, {M2}, "
+                              f"{M3} e {M4} (saíram do ar, ou o nome está errado). {TROCAR} {DEPOIS}")
+    assert "cota" not in feito.resumo() and ia_feed.pendente(tmp_path / "video") == ()
+    assert not google.cliente().livre()
+
+
+def test_three_gone_and_one_out_of_quota_says_both(tmp_path):
+    """A cota volta amanhã (a live é tentada de novo), mas os três que sumiram não ficam escondidos atrás dela."""
+    google = Google((404, ""), (404, ""), (429, SEM_PLANO), (429, DO_DIA))
+    resumo = _ler(tmp_path, google).resumo()
+    assert resumo == (f"IA do Google: não conferiu Bank: a cota grátis de hoje acabou. O Google não oferece mais os modelos {M1} e {M2} "
+                      f"(saíram do ar, ou o nome está errado). O modelo {M3} não está no plano grátis do Google. {TROCAR}")
+    assert ia_feed.pendente(tmp_path / "video") == (ia_google.COTA,)
+    google.respostas = [certo({1: BATE, 2: BATE})]
+    _ler(tmp_path, google)                                          # (no mesmo dia, nada sai)
+    assert len(google.modelos) == 4
+
+
+def test_only_quota_has_no_warning_about_models(tmp_path):
+    google = Google((429, DO_DIA))
+    assert _ler(tmp_path, google).avisos == () and google.cliente().avisos() == ()
+
+
+def test_a_model_that_refuses_the_request_is_left_after_two(tmp_path):
+    """400 que não é da chave: duas vezes seguidas, e o modelo fica fora desta live; a resposta boa zera a conta."""
+    google = Google((400, "bad request"))
+    live = [rodada(1, mapa=n, nome=f"M{n}") for n in (1, 2, 3)]
+    feito = _ler(tmp_path, google, live)
+    assert google.modelos == list(ia_google.MODELOS) * 2 and {p for _, p in feito.faltou.values()} == {ia_google.SUMIU}
+    assert "não aceitaram o pedido do programa" in feito.resumo()
+    google = Google((400, ""), certo({1: BATE}), certo({1: BATE}), (400, ""), certo({1: BATE}), (400, ""), certo({1: BATE}))
+    cliente = google.cliente()
+    for _ in range(4):
+        cliente.perguntar({}, lambda d: d)
+    assert google.modelos == [M1, M2, M1, M1, M2, M1, M2]
+    cliente.perguntar({}, lambda d: d)
+    assert google.modelos[7:] == [M2]
+
+
+def test_the_refusals_are_of_one_live_only(tmp_path):
+    """O mesmo cliente confere uma pasta com vários vídeos: o modelo que recusou dois mapas de um volta a ser pedido no outro."""
+    google = Google((400, ""), certo({1: BATE}), (400, ""), certo({2: BATE}), certo({1: BATE}))
+    cliente = google.cliente()
+    ia_feed.ler(pasta_com_recortes(tmp_path), [RODADAS[0], rodada(2, mapa=2, nome="Border")], cliente, log=lambda *_: None)
+    (tmp_path / "outro").mkdir()
+    feito = ia_feed.ler(pasta_com_recortes(tmp_path / "outro"), RODADAS[:1], cliente, log=lambda *_: None)
+    assert google.modelos == [M1, M2, M1, M2, M1] and feito.leram and feito.avisos == ()
+
+
+def test_everyone_refusing_may_not_be_the_models(tmp_path):
+    resumo = _ler(tmp_path, Google((400, "User location is not supported"))).resumo()
+    assert "pode ser da conta ou do Google" in resumo and resumo.endswith(DEPOIS)
+
+
+@pytest.mark.parametrize("texto, motivo", [("limit: 0", ia_google.FORA_DO_PLANO), ("limit: 0.", ia_google.FORA_DO_PLANO),
+                                           ("per day, limit: 0.5", ia_google.COTA), ("per day, limit: 20", ia_google.COTA)])
+def test_out_of_the_free_plan(texto, motivo):
+    google = Google((429, texto), certo({1: BATE}))
+    cliente = google.cliente()
+    cliente.perguntar({}, lambda d: d)
+    assert cliente._parados() == {M1: motivo}
+
+
+def test_a_closed_model_of_his_list_is_not_the_key(tmp_path):
+    """403 sem falar da chave: num modelo que ele pôs, passa ao próximo; num do programa continua sendo a chave."""
+    _ajustar("modelos = gemini-9-fechado, padrão")
+    google = Google((403, '{"error": {"status": "PERMISSION_DENIED"}}'), certo({1: BATE, 2: BATE}))
+    feito = _ler(tmp_path, google)
+    assert google.modelos == ["gemini-9-fechado", M1] and "gemini-9-fechado não aceitou o pedido" in feito.resumo()
+    google = Google((403, "API_KEY_INVALID"))
+    (tmp_path / "video" / ia_feed.ARQUIVO).unlink()
+    assert {p for _, p in _ler(tmp_path, google).faltou.values()} == {ia_google.RECUSADA} and len(google.modelos) == 1
+
+
+def test_the_next_try_looks_at_his_models():
+    _ajustar("modelos = gemini-9-novo")
+    google = Google((429, DO_DIA))
+    with pytest.raises(ia_google.SemResposta) as erro:
+        google.cliente().perguntar({}, lambda d: d)
+    assert erro.value.geral and not google.cliente().livre()
+
+
+def test_the_retired_model_saved_by_the_old_version(tmp_path):
+    hoje = ia_google.dia_do_pacifico(time.time())
+    ia_google._gravar(parados={M1: [hoje, ia_google.SUMIU], M2: [hoje, ia_google.COTA]})
+    (aviso, trocar), google = Google(certo({1: BATE})).cliente().avisos(), Google(certo({1: BATE}))
+    assert M1 in aviso and M2 not in aviso and trocar
+    google.cliente().perguntar({}, lambda d: d)
+    assert google.modelos == [M3]
+
+
+# --------------------------------------------------------------------------
+# O ajustes.txt
+# --------------------------------------------------------------------------
+
+def _ajustar(texto):
+    arquivo = ajustes.criar(ia_google.MODELOS, "0.0.0")
+    arquivo.write_bytes(texto if isinstance(texto, bytes) else texto.encode("utf-8"))
+    return ajustes.ler(ia_google.MODELOS, ia_google.FRACOS)
+
+
+def test_without_the_file_and_with_the_new_one_nothing_changes():
+    assert ajustes.ler(ia_google.MODELOS) == ajustes.Ajustes(ia_google.MODELOS) and not ajustes.caminho().exists()
+    arquivo = ajustes.criar(ia_google.MODELOS, "0.0.0")
+    dados = arquivo.read_bytes()
+    assert dados.startswith(b"\xef\xbb\xbf# Ajustes") and b"\r\n" in dados and b"\r\r" not in dados
+    assert all(m in dados.decode("utf-8") for m in ia_google.MODELOS)
+    assert ajustes.ler(ia_google.MODELOS) == ajustes.Ajustes(ia_google.MODELOS)
+    assert ajustes.ler(("gemini-9-novo",)).modelos == ("gemini-9-novo",)      # (a atualização que troca a lista continua valendo)
+
+
+def test_the_file_of_the_analyst_is_never_written_over():
+    _ajustar("modelos = gemini-9-novo")
+    assert ajustes.criar(ia_google.MODELOS, "9.9.9").read_bytes() == b"modelos = gemini-9-novo"
+
+
+@pytest.mark.parametrize("texto, lista", [
+    (f"modelos = {M2}, {M1}", (M2, M1)),
+    ("Modelos=gemini-9-novo , padrão", ("gemini-9-novo", *ia_google.MODELOS)),
+    (f"modelos = {M3}, padrao", (M3, M1, M2, M4)),
+    (f"modelos =\n  {M2},\n  # {M1}\n  {M3}  # o de sempre\n", (M2, M3)),
+    (f'modelos = "models/{M2}"; “{M1.upper()}”, {M2},', (M2, M1)),
+    ("modelos = gemini-9-novo".encode("utf-16"), ("gemini-9-novo",)),
+    ("\ufeffmodelos = padrão", ia_google.MODELOS),
+    ("modelos = padra\u0303o", ia_google.MODELOS),
+    (f"modelos = {M1.replace('-', chr(0x2011))}\u200b", (M1,)),
+    ("# só explicação\nmodelos = padrão".encode("cp1252"), ia_google.MODELOS),
+    ("modelos =", ia_google.MODELOS), ("", ia_google.MODELOS), ("# nada", ia_google.MODELOS)])
+def test_what_he_can_write(texto, lista):
+    assert _ajustar(texto) == ajustes.Ajustes(lista)
+
+
+@pytest.mark.parametrize("texto, diz", [
+    ("modelos = gemini 9 novo", '"gemini 9 novo" não parece nome de modelo'),
+    (f"modelos = {M1} {M2}", "faltou uma vírgula"),
+    ("modelos = gemini\x07x", '"gemini?x" não parece'),
+    ("modelos = gemini\uffffx", '"gemini?x" não parece'),
+    ("modelos = gemini".encode("utf-16-le"), "(linha 1)"),
+    ("modelos = padrão, https://site.com/x?y", "não parece nome de modelo"),
+    ("jogadores = fulano", 'não conheço "jogadores" (linha 1)'),
+    ("gemini-9-novo", "a linha 1 não tem"),
+    (f"modelos = {M1}\nmodelos = {M2}", "há duas linhas"),
+    ("modelos = gemini-3.5-flash-lite", "já foi medido e erra demais"),
+    ("modelos = " + ", ".join(f"gemini-{n}-x" for n in range(9)), "o máximo é 8"),
+    (b"\xff\xfem\x00o", "Não consegui ler"),
+    (b"\x00\x01\x02\x93", "a linha 1 não tem"),
+    (b"#" * (ajustes.GRANDE + 1), "grande demais")])
+def test_an_error_in_the_file_uses_the_list_of_the_program(texto, diz):
+    lido = _ajustar(texto)
+    assert lido.modelos == ia_google.MODELOS and diz in lido.problema and "vale a lista do programa" in lido.problema
+
+
+@pytest.mark.parametrize("chave", ["AIzaInventada-para-o-teste-00000000000", "AQ.Inventada00000000000000"])
+def test_a_key_in_the_wrong_place_is_never_shown(chave):
+    lido = _ajustar(f"modelos = padrão, '{chave}'")
+    assert lido.modelos == ia_google.MODELOS and "há uma chave do Google" in lido.problema and "nventada" not in lido.problema
+
+
+def test_a_strange_character_does_not_break_the_sheet(tmp_path, monkeypatch):
+    """A frase do erro vai para a aba Alertas da planilha: com um caractere de controle ela não abriria mais."""
+    import openpyxl
+
+    _ajustar("modelos = gemini\x07\x00x")
+    resultado, *_ = _analise(tmp_path, monkeypatch, Google(certo({n: [] for n in range(1, 13)})))
+    livro = openpyxl.load_workbook(resultado.out_dir / "planilha.xlsx")
+    assert any("O ajustes.txt tem um erro" in str(c.value) for aba in livro for linha in aba for c in linha)
+
+
+def test_a_file_that_does_not_open(monkeypatch):
+    _ajustar("modelos = gemini-9-novo")
+    monkeypatch.setattr(ajustes.Path, "open", lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+    assert ajustes.ler(ia_google.MODELOS) == ajustes.Ajustes(ia_google.MODELOS, "Não consegui ler o ajustes.txt agora. Por enquanto vale a lista do programa.")
+
+
+def test_the_live_follows_his_list(tmp_path):
+    _ajustar("modelos = gemini-9-novo, gemini-9-outro")
+    google = Google((404, ""), certo({1: BATE, 2: BATE}))
+    feito = _ler(tmp_path, google)
+    assert google.modelos == ["gemini-9-novo", "gemini-9-outro"] and feito.leram[1][2] == "gemini-9-outro"
+    assert ia_google.Cliente(CHAVE)._ordem() == ["gemini-9-novo", "gemini-9-outro"]
+
+
+def test_the_error_in_the_file_is_in_the_summary_of_the_live(tmp_path):
+    _ajustar("modelos = gemini 9")
+    google = Google(certo({1: BATE, 2: BATE}))
+    resumo = _ler(tmp_path, google).resumo()
+    assert google.modelos == [M1] and "bateu com o programa. O ajustes.txt tem um erro" in resumo and resumo.endswith(TROCAR)
+
+
+def test_a_changed_list_does_not_stop_the_live_early(tmp_path):
+    """Dois modelos velhos parados hoje não contam como os dois novos: uma resposta quebrada não para a live inteira."""
+    google = Google((429, DO_DIA))
+    _ajustar(f"modelos = {M1}, {M2}")
+    _ler(tmp_path, google)
+    _ajustar("modelos = gemini-9-novo, gemini-9-outro")
+    google.respostas, google.modelos = [(200, "x"), (200, "x"), certo({2: BATE})], []
+    feito = _ler(tmp_path, google, [RODADAS[0], rodada(2, mapa=2, nome="Border")])
+    assert list(feito.leram) == [2] and google.modelos == ["gemini-9-novo", "gemini-9-outro", "gemini-9-novo"]
+
+
+def _mostra(*modelos):
+    return 200, json.dumps({"object": "list", "data": [{"id": f"models/{m}", "object": "model"} for m in modelos]})
+
+
+def test_the_key_test_checks_each_model():
+    def testa(*modelos):
+        certa, texto = Google(_mostra(*modelos)).cliente().testar()
+        assert certa                                                # (a chave presta, com ou sem os modelos)
+        return texto
+
+    assert testa(*ia_google.MODELOS) == "A chave funciona. No fim de cada análise, a IA confere as kills e as mortes de cada mapa."
+    texto = testa(M2, M3, M4, "gemini-9-novo", "gemini-9-image", "gemini-embedding-2", "gemini-3.5-flash-lite")
+    assert texto == (f"A chave funciona. Mas o Google não mostra mais {M1}; continua com {M2}, {M3} e {M4}. "
+                     'Para trocar, clique em "Ajustar modelos...". O Google mostra, por exemplo: gemini-9-novo.')
+    texto = testa("gemini-9-novo")
+    assert "nenhum dos modelos da lista" in texto and "gemini-9-novo" in texto and "Me avise" not in texto
+    _ajustar(f"modelos = gemini-9-novo, {M1}")
+    assert testa(M1, "gemini-9-novo") == (f"A chave funciona. O Google tem gemini-9-novo e {M1}, nesta ordem. O programa nunca foi medido com "
+                                          "gemini-9-novo: confira os alertas da primeira live com calma.")
+    _ajustar("modelos = gemini 9")
+    assert testa(*ia_google.MODELOS).count("O ajustes.txt tem um erro") == 1
+    assert "O ajustes.txt tem um erro" in Google((429, "")).cliente().testar()[1]
+
+
+def test_the_key_test_says_what_went_wrong_today(tmp_path):
+    """O nome está na lista do Google, mas os pedidos de hoje voltaram com erro: o teste não pode dizer que está tudo certo."""
+    _ler(tmp_path, Google((429, "limit: 0")))
+    texto = Google(_mostra(*ia_google.MODELOS)).cliente().testar()[1]
+    assert texto.startswith(f"A chave funciona. Mas hoje os modelos {M1}, {M2}, {M3} e {M4} não estão no plano grátis do Google. Para trocar")
+
+
 @pytest.mark.parametrize("codigo, texto", [(400, RUIM), (401, ""), (403, "")])
 def test_a_refused_key_stops_right_away(tmp_path, codigo, texto):
     google = Google((codigo, texto))
@@ -764,6 +1019,37 @@ def test_the_key_in_the_window(app, monkeypatch):
     painel.apagar()
     assert ia_google.chave() == "" and "Sem chave" in _estado(app)
     assert "Nunca clique em \"Set up billing\"" in gui_ia.AJUDA
+
+
+def test_the_models_button(app, monkeypatch):
+    from r6rounds import gui, gui_ia
+
+    abertos, botao = [], app.ia.botoes["modelos"]
+    monkeypatch.setattr(gui, "open_path", abertos.append)
+    assert botao.cget("text") == ia_google.BOTAO and botao.instate(["!disabled"])       # (também sem a chave)
+    botao.invoke()
+    assert abertos == [ajustes.caminho()] and ajustes.caminho().exists() and _estado(app) == gui_ia.ABRI
+    _ajustar("modelos = gemini 9")
+    ia_google.guardar_chave(CHAVE)
+    app.ia._mostrar()
+    assert "tem um erro" in _estado(app)
+    app.ia.trabalhando = True                                       # (a linha de estado é da conferência que está andando)
+    app.ia._mostrar("andando")
+    dito = []
+    monkeypatch.setattr(app, "log", dito.append)
+    botao.invoke()
+    assert _estado(app) == "andando" and "ajustes.txt" in dito[0]
+    app.ia.trabalhando = False
+
+    def nao_abre(_):
+        raise OSError
+
+    monkeypatch.setattr(gui, "open_path", nao_abre)
+    botao.invoke()
+    assert str(ajustes.caminho()) in _estado(app)
+    monkeypatch.setattr(ajustes, "criar", lambda *_: nao_abre(0))
+    botao.invoke()
+    assert "Não consegui criar" in _estado(app)
 
 
 def test_the_stop_button(app, tmp_path, monkeypatch):

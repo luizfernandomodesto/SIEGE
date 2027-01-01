@@ -383,6 +383,7 @@ class Conferido:
     leram: dict = field(default_factory=dict)              # número do mapa -> (nome, quantos rounds, modelo)
     faltou: dict = field(default_factory=dict)             # número do mapa -> (nome, por quê): o mapa inteiro
     pedacos: list = field(default_factory=list)            # (mapa e rounds, por quê): o que ficou de fora num mapa lido
+    avisos: tuple = ()                                     # o que arrumar nos modelos do Google (``Cliente.avisos``)
     linhas: dict = field(default_factory=dict)             # mapa -> {round: [(segundo do vídeo, quem matou, quem morreu)]}, para a folha
 
     @property
@@ -402,6 +403,7 @@ class Conferido:
         for nome, porque in [*self.faltou.values(), *self.pedacos]:
             por.setdefault(porque, []).append(nome)
         frases += [f"não conferiu {C._e(nomes)}: {porque}" for porque, nomes in por.items()]
+        frases += self.avisos
         return f"{NOME}: " + ". ".join(f if i == 0 else f[:1].upper() + f[1:] for i, f in enumerate(frases or ["nada para conferir"])) + "."
 
 
@@ -560,7 +562,7 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
     comecos = sorted(r.t0 for r in rodadas if r.t0 is not None)
     tem = bool(folhas is not None and not folhas.porque and _guardadas(pasta).keys() - {FALTA})
     pedacos: dict[int, list] = {}
-    cliente.quedas = 0
+    cliente.quedas, cliente.recusas = 0, {}
     fim, quebradas = "", 0                # o motivo que vale para o resto do vídeo; os mapas seguidos com resposta quebrada
     for mapa, rounds in sorted(mapas.items(), key=lambda x: -sum(m == x[0] for m, _ in duvidas)):
         nome = rounds[0].mapa_nome
@@ -612,6 +614,7 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
     feito.leram, feito.faltou = ({m: de[m] for m in mapas if m in de} for de in (feito.leram, feito.faltou))
     feito.pedacos = [p for m in mapas for p in pedacos.get(m, ())]
     feito.alertas.sort(key=lambda a: list(mapas).index(a.mapa))
+    feito.avisos = cliente.avisos()
     _anotar(pasta, feito)
     return feito
 
@@ -677,7 +680,7 @@ def duvidas(alertas) -> frozenset:
 
 def _relato(pasta, feito: Conferido) -> None:
     linhas = [feito.resumo(), ""]
-    linhas += [f"{nome}: lido pelo modelo {modelo}, {n} rounds" for nome, n, modelo in feito.leram.values()]
+    linhas += [f"{nome}: lido pelo modelo {modelo}{'' if modelo in ia_google.MODELOS else ' (o programa nunca foi medido com ele)'}, {n} rounds" for nome, n, modelo in feito.leram.values()]
     linhas += [f"\n{a.mapa_nome} round {a.round}{f'  ({a.link})' if a.link else ''}\n  {a.motivo}" for a in feito.alertas]
     try:
         (Path(pasta) / RELATO).write_text("\n".join(linhas).rstrip() + "\n", encoding="utf-8")

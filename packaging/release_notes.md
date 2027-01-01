@@ -1,5 +1,13 @@
 ## Novidades nesta versão
 
+- **Modelo do Google aposentado agora tem aviso certo.** Se um modelo saiu do ar, não está no plano grátis ou não aceita o pedido, o resumo da live diz qual é e onde trocar. Antes isso podia aparecer como "a cota grátis de hoje acabou".
+- **Você troca os modelos sem programador.** Na aba Alertas, o botão "Ajustar modelos..." abre o arquivo `ajustes.txt`. Escreva os nomes na ordem que quiser, salve e clique em "Testar chave".
+- **"Testar chave" confere a lista inteira:** diz quais modelos o Google não mostra mais, e dá exemplos de nomes que ele mostra.
+- **Arquivo com erro não para nada.** O programa diz o que corrigir e usa a lista dele. Se você nunca mexer no arquivo, a lista é a mesma de antes.
+- **É só isso que muda.** A leitura das lives e o envio para a planilha continuam iguais aos da 0.17.74. Não precisa colar o código no Google de novo por causa desta versão.
+
+### Versão 0.17.74
+
 - **Aviso de ban que pode ser operador novo.** Quando sai um operador que o programa ainda não conhece, ele dava o nome do mais parecido sem avisar. Agora a aba Alertas mostra "Ban que pode ser de operador novo ou pouco visto", um aviso por mapa.
 - **O ban não muda sozinho:** é só para você olhar a imagem. Em vídeo borrado (720p ou uma tela só) esse aviso não aparece, porque lá todos os ícones ficam parecidos.
 - **Defesa: nome ilegível no card vira "?"** em vez de palpite pelo ícone, e o alerta diz que pode ser um operador novo.
@@ -630,17 +638,6 @@ O vídeo novo em grade leva uns 2 minutos a mais, no fim da análise (num comput
 - Vale para os vídeos lidos nesta versão: as lives já lidas não mudam, porque a conta é refeita com a leitura gravada. O DZ Acad 6/11 precisa ser rodado de novo para o Labs r7 mudar. **Nos lotes que você já rodou (434 vídeos), nenhuma célula mudou.**
 - Live de uma tela só: nada muda.
 
-### Versão 0.17.27
-
-- **"X has found the bombs" lido como kill (grade):** quando alguém acha as bombas, o jogo escreve essa mensagem no kill feed com o nick do jogador, e o programa às vezes a lia como kill ou morte de um dos nossos. Saía kill a mais, morte falsa e até 1º duelo errado (Packer 6/1 Labs r1, WC 7/29 Bank r6).
-- Agora o programa aprende o desenho dessa mensagem (e do aviso "Friendly Fire") em cada live e depois em cada tela, porque o tamanho e o borrão mudam quando muda quem grava ou o OBS. Essas linhas não viram kill nem morte.
-- Vale também para as lives lidas desde a 0.17.18 (as que têm os recortes do kill feed): a conta é refeita com as leituras gravadas, sem rodar de novo.
-- **Dono da tela:** quando o mesmo jogador fica na frente em duas telas com o mesmo número de mortes, fica a tela em que ele ganha com mais folga (antes decidia a ordem das telas). No Shopify 6/4 Bank r12, o plant continua do Hotancold.
-- **Nos lotes que você já rodou (434 vídeos), nenhuma célula saiu de certa para errada.** 19 primeiros duelos passaram de errado para certo; objetivo, kills, W/L, placar e bans ficaram iguais. **Prova cega:** nada mudou.
-- Em rounds sem gabarito de kills sumiram kills e mortes falsas (conferidas uma a uma: eram a mensagem). No Outlast 6/4 Kafe r1, o Spiritz fez 2 kills e agora sai 1: antes saía 2 por sorte (a mensagem contava como a 2ª), e a 2ª de verdade foi lida em poucas telas.
-- No Shopify 6/4 Border r11 o plant passou de "Hotancold" para "?": nessa live as mortes do Hotancold são lidas como "GMZ", e uma morte falsa do GMZ (a mensagem) escondia isso. Sem ela, a tela dele tem mortes do "GMZ" contra o card do Hotancold, e o programa não arrisca o nome.
-- Live de uma tela só: nada muda.
-
 ### Versões anteriores
 
-As notas das versões até a 0.17.26 estão na página de cada versão (Releases do GitHub).
+As notas das versões até a 0.17.27 estão na página de cada versão (Releases do GitHub).
