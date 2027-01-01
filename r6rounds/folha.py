@@ -177,7 +177,7 @@ def interrogacoes(v) -> dict:
                 anota(*onde, RELOGIO, ponto, f"{lance.who} {lance.kind}" if lance.who != DOUBT else lance.kind)
             if lance.kind in (KILL, DEATH) and (lance.opponent or DOUBT) == DOUBT:
                 nomes.append({"mapa": onde[0], "round": onde[1], "quem": lance.who, "matou": lance.kind == KILL, "relogio": lance.clock,
-                              "t": lance.t, "link": ponto.link, "juntas": any(
+                              "t": lance.t, "link": ponto.link, "releu": _releu(r, lance), "juntas": any(
                                   o is not lance and (o.who, o.kind) == (lance.who, lance.kind)
                                   and (None in (o.t, lance.t) or abs(o.t - lance.t) <= 2 * PERTO_S) for o in r.lances)})
     return {"celulas": list(celulas.values()), "nomes": nomes}
@@ -272,6 +272,22 @@ def pedidos_texto(ia: dict | None) -> str:
     for modelo, o_que, n in (ia or {}).get("pedidos") or ():
         por.setdefault(modelo, []).append(f"{o_que} ({n})")
     return "Pedidos à IA: " + "; ".join(f"{m}: {', '.join(x)}" for m, x in por.items()) + "." if por else ""
+
+
+def _releu(r, lance) -> list[str]:
+    """Os adversários que a releitura do feed (``releitura``) viu nas linhas deste jogador junto do lance, na ordem do vídeo. A conta dela
+    não fechou para preencher sozinha: é só para ele confirmar na imagem."""
+    from .momentos import KILL
+    from .oponente import known, whole
+    from .report import KILL_NAMES
+
+    if lance.t is None or r.rk is None:
+        return []
+    matou = lance.kind == KILL
+    fora = {*KILL_NAMES, "YOU"} | ({o.opponent for o in r.lances if o.kind == KILL} if matou else set())        # (cada um morre uma vez)
+    linhas = [x for x in r.rk.reread or () if (x.killer if matou else x.victim) == lance.who and abs(x.t - lance.t) <= PERTO_S]
+    return [n for n in dict.fromkeys(whole(x.victim if matou else x.killer) for x in sorted(linhas, key=lambda x: x.t))
+            if known(n) and n not in fora]
 
 
 def sugestao(nome: dict, ia: dict | None) -> str:
@@ -496,15 +512,18 @@ def pagina(nome: str, videos: list[dict], sem=()) -> str:
             f"vídeo e strats. O link abre no começo do round.</p>{''.join(listas[SO_VOCE]) or nada}"
             f"<h2>Perguntas: {IMAGEM[:1].lower()}{IMAGEM[1:]}</h2>{''.join(listas[IMAGEM]) or nada}"
             + (f"<h2>Nomes de adversário com \"?\"</h2><p class='muted'>Só vão para a aba Kill Timings e não travam o envio. A sugestão é o "
-               f"que a IA do Google leu: confirme na imagem. Ela não foi gravada em lugar nenhum.</p>{''.join(nomes)}" if nomes else "")
+               f"que o programa releu no kill feed ou o que a IA do Google leu: confirme na imagem. Ela não foi gravada em lugar nenhum.</p>{''.join(nomes)}" if nomes else "")
             + (f"<h2>Explicações</h2><p class='muted'>Não precisam de resposta.</p>{''.join(explica)}" if explica else "") + "</main></html>")
 
 
 def _nome(p: dict, onde: str, ia: dict | None) -> str:
     esc = html.escape
     lance = f"{p['quem']} matou <span class='tag'>?</span>" if p["matou"] else f"<span class='tag'>?</span> matou {p['quem']}"
-    achado, outros = sugestao(p, ia), duvidosos(p, ia)
+    achado, outros, releu = sugestao(p, ia), duvidosos(p, ia), p.get("releu") or []        # (a folha de antes da 0.17.73 não tem "releu")
+    certo = len(releu) == 1 and not p["juntas"]
     return (f"<tr><td>{onde}</td><td>{lance}</td><td>{esc(p['relogio'])}</td><td>{_a(p)}</td><td>"
+            + (f"o programa releu: <span class='sug'>{esc(releu[0])}</span><br>" if certo else
+               f"<span class='muted'>o programa releu {esc(C._e(releu))} perto daqui: veja na imagem qual é</span><br>" if releu else "")
             + (f"sugestão da IA: <span class='sug'>{esc(achado)}</span>" if achado else "")
             + (f"<span class='muted'>sem sugestão: há outra kill quase junto (a IA leu {esc(C._e(outros))})</span>" if outros else "") + "</td></tr>")
 

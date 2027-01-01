@@ -157,6 +157,31 @@ def test_the_name_the_ai_read_is_only_a_suggestion(tmp_path):
     assert F.sugestao(nome, None) == ""
 
 
+def test_the_name_the_program_read_again_is_only_a_suggestion(tmp_path):
+    """O nome que a releitura viu na linha do lance: um só é sugestão; com duas kills quase juntas saem os dois, para ele olhar."""
+    def rk(times, *rows):
+        return KF.RoundKills({"Atom": len(times)}, set(), [KF.FeedEvent(t, "kill", "Atom", 1, 5, lines=1) for t in times],
+                             moments=[Moment("Atom", KILL, "1:20", t, "", "?") for t in times],
+                             reread=[Row(t, who, dead, 3, 5, (900.0, 90.0)) for t, who, dead in rows])
+
+    def releu(kills): return [x["releu"] for x in F.dados(_maps(r6={"kills": kills}), SOURCE)["nomes"]]
+    um = rk([560.0], (560.5, "Atom", "Fulano.XYZ"), (560.5, "Kason", "Outro.XYZ"), (590.0, "Atom", "Longe.XYZ"), (560.6, "Atom", "Kason"), (561.0, "Atom", "?"))
+    par = rk([560.0, 561.5], (561.5, "Atom", "Beltrano.XYZ"), (560.0, "Atom", "Fulano.XYZ"))
+    assert releu(um) == [["Fulano.XYZ"]] and releu(par) == [["Fulano.XYZ", "Beltrano.XYZ"]] * 2
+    ja = rk([560.0], (560.0, "Atom", "Fulano.XYZ"))
+    ja.kills["Kason"] = 1                                                                          # (quem já morreu para outro)
+    ja.events.append(KF.FeedEvent(580.0, "kill", "Kason", 1, 5, lines=1))
+    ja.moments.append(Moment("Kason", KILL, "1:00", 580.0, "", "Fulano.XYZ"))
+    assert releu(ja) == [[]]
+    for nome, kills, diz in (("um", um, "o programa releu: Fulano.XYZ"), ("par", par, "o programa releu Fulano.XYZ e Beltrano.XYZ perto daqui")):
+        result = _pasta(tmp_path / nome, _maps(r6={"kills": kills}))
+        antes = {p.name: p.read_bytes() for p in result.out_dir.iterdir() if p.is_file()}
+        F.gravar_video(result)
+        assert diz in _texto(F.refazer(tmp_path / nome)) and {n: (result.out_dir / n).read_bytes() for n in antes} == antes
+    nome = {k: x for k, x in F.dados(_maps(r6={"kills": um}), SOURCE)["nomes"][0].items() if k != "releu"}
+    assert "releu" not in F._nome(nome, "", None)                                                  # (a folha gravada antes ainda abre)
+
+
 def test_two_kills_almost_together_never_get_each_others_name(tmp_path):
     """Duas kills do mesmo jogador com 1,5 s entre elas: nem com a IA lendo só a outra linha o nome dela vira sugestão."""
     rk = KF.RoundKills({"Atom": 2}, set(), [KF.FeedEvent(t, "kill", "Atom", 1, 5, lines=1) for t in (560.0, 561.5)], reread=[],

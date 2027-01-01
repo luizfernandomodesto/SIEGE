@@ -985,6 +985,27 @@ def test_a_player_seen_as_two_leaves_too_many_doubts():
     assert names_of(plays[:1], feed) == ["Fulano.XYZ"]
 
 
+@pytest.mark.parametrize("more, named", [(1, True), (6, False)])
+def test_a_match_full_of_doubts_does_not_hold_the_names_of_the_others(more, named):
+    """A live passa de ``BLANK`` por causa de uma partida ruim: a outra, com poucos "?", ainda ganha o nome. A ruim, não."""
+    feed = Feed().line(AT, "Kason", "Fulano.XYZ").line(AT + 10, "GMZ", "Beltrano.XYZ")
+    bad = [play("Spiritz", KILL, AT + 4000 + 60 * i) for i in range(6)]
+    plays = [play("Kason", KILL, AT)] + [play("GMZ", KILL, AT + 10 + 60 * i) for i in range(1, more)]
+    one, two = video([], *proof(feed), plays, feed=feed, read=False), video([], *proof(feed), bad, feed=feed, read=False)
+    R.fill([*one, *two], feed.saved())
+    assert one[0].rounds[-1].kills.moments[0].opponent == ("Fulano.XYZ" if named else "?")
+    assert {m.opponent for m in two[0].rounds[-1].kills.moments} == {"?"}
+
+
+def test_a_match_over_the_limit_keeps_its_names_when_the_live_has_few_doubts():
+    """O limite por partida só soma: a live com poucos "?" preenche como antes, mesmo na partida com mais deles."""
+    feed = Feed().line(AT, "Kason", "Fulano.XYZ")
+    plays = [play("Kason", KILL, AT), *(play("GMZ", KILL, AT + 60 * i) for i in (1, 2))]          # (3 de 28: passa do limite)
+    one, two = video([], *proof(feed), plays, feed=feed, read=False), video([], *proof(feed), *proof(feed), feed=feed, read=False)
+    R.fill([*one, *two], feed.saved())
+    assert one[0].rounds[-1].kills.moments[0].opponent == "Fulano.XYZ"
+
+
 @pytest.mark.parametrize("like, gap, rounds, named", [(.9, 200., 1, True), (.9, 200., 2, False), (.95, 90., 2, False), (.95, 200., 2, True)])
 def test_the_substitute_of_a_few_rounds_gets_nobodys_name(like, gap, rounds, named):
     """O reserva joga só o fim da partida: os cinco têm prova nos outros rounds, e a linha dele casa mais ou menos com o nome do titular
