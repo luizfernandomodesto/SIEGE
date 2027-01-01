@@ -883,7 +883,7 @@ class App:
         """Planilhas de gabarito escolhidas (de novo): os vídeos já analisados nesta
         lista são conferidos agora (resultado, planilha do vídeo e geral)."""
         from .job import check_answers
-        from .report import SHEET_FILE, write_combined_sheet, write_sheet
+        from .report import SHEET_FILE, save_video_sheet, write_combined_sheet
 
         done = [r for r in self.rows if r.state == DONE and r.result is not None and r.result.maps]
         if not done:
@@ -891,10 +891,8 @@ class App:
         for row in done:
             check_answers(row.result, self.answers_files, log=self.log)
             if row.result.checks:
-                try:
-                    write_sheet(row.result.maps, row.result.out_dir / SHEET_FILE, row.result.source,
-                                row.result.checks, getattr(row.result, "alerts", None), veredito.do_resultado(row.result))
-                except OSError:
+                if not save_video_sheet(row.result.maps, row.result.out_dir, row.result.source, row.result.checks,
+                                        getattr(row.result, "alerts", None), veredito.do_resultado(row.result), same_run=True):
                     self.log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
             self.show_result(row, row.result)
         if not self.busy():       # com a fila rodando, a planilha geral é refeita depois de cada vídeo
@@ -1543,7 +1541,7 @@ class App:
                                                                                 pady=(2, 0))
 
     def show_result(self, row: QueueRow, result) -> None:
-        from .report import SHEET_FILE, score_line
+        from .report import current_sheet, score_line
 
         self._summary_later()          # a conferência pode ter mudado (gabaritos escolhidos de novo)
         if self.results_hint is not None:
@@ -1632,7 +1630,7 @@ class App:
         buttons.grid(row=below, column=0, columnspan=whole_row, sticky="w", pady=(6, 0))
         if result.maps:
             ttk.Button(buttons, text="Abrir planilha",
-                       command=lambda: open_path(result.out_dir / SHEET_FILE)).pack(side="left", padx=(0, 8))
+                       command=lambda: open_path(current_sheet(result.out_dir) or result.out_dir)).pack(side="left", padx=(0, 8))
             self.oficial.button(buttons, gui_oficial.SEND_TEXT,
                                 lambda: self.oficial.send_result(row.id, result)).pack(side="left", padx=(0, 8))
             if sum(bool(m.rounds) for m in result.maps) > 1:          # (um mapa só já tem o botão dele)

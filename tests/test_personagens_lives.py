@@ -199,3 +199,20 @@ def test_a_box_that_breaks_does_not_take_the_clocks(tmp_path, owners, monkeypatc
     result = relogio_lives.make(tmp_path)
     near(clocks(result.path, "DARKZERO", 8), SEEN[GRID])
     assert not sent(tmp_path)[8][0]
+
+
+@pytest.mark.parametrize("text", ["{cortado", "[]", '{"leitor": 1}'])
+def test_a_broken_file_of_picks_is_said_and_goes_with_a_question_mark(tmp_path, owners, caplog, text):
+    """O personagens.json estragado (e a caixa-preta já apagada): antes, as células iam em branco, sem aviso."""
+    folder = put(tmp_path, GRID)
+    relogio_lives.make(tmp_path)
+    (folder / L.FILE).write_text(text, encoding="utf-8")
+    rows = relogio_lives.with_picks(report.read_sheet(folder / "planilha.xlsx"), folder)
+    assert any(row.kills for row in rows) and {row.picks for row in rows if row.kills} == {("?",) * 5}
+    assert len([r for r in caplog.records if "personagens" in r.getMessage()]) == 1 and f"live {GRID}" in caplog.text
+
+
+def test_picks_that_could_not_be_kept_are_said(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(L.os, "replace", lambda *_: (_ for _ in ()).throw(PermissionError(13, "em uso")))
+    L._write(tmp_path / L.FILE, {})
+    assert "não consegui guardar os personagens" in caplog.text and "PermissionError" in caplog.text

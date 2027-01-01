@@ -5,13 +5,14 @@ from __future__ import annotations
 import contextlib
 import csv
 import html
+import os
 import re
 from pathlib import Path
 from typing import NamedTuple
 
 import cv2
 
-from . import conferencia
+from . import avisos, conferencia
 from .banner import LOSS, WIN
 from .bans import SHEET_TITLES as SHEET_BAN_TITLES
 from .cause import describe as describe_cause, for_decision
@@ -192,6 +193,9 @@ def sheet_note(ev: RoundEvent) -> str:
 
 
 SHEET_FILE = "planilha.xlsx"
+NEW_SHEET_FILE = "planilha_nova.xlsx"        # a da última análise, enquanto a ``SHEET_FILE`` estiver aberta no Excel
+# Só existe enquanto a ``SHEET_FILE`` não é a da última análise. Dentro: ``NEW_SHEET_FILE``, ou nada (nem essa deu para gravar).
+STALE_FILE = "planilha_pendente.txt"
 
 # Nome do mapa nas planilhas (a do vídeo e a geral), como o analista escreve: "Labs", e não
 # "Nighthaven Labs". O resto (janela, relatório, rounds.csv, leituras, conferência com o
@@ -670,6 +674,85 @@ def write_sheet(maps: list[MatchMap], path: Path, source: VideoSource | None = N
     _write_xlsx(sheet_rows(maps, source, checks, alerts), path, last)
 
 
+def save_video_sheet(maps: list[MatchMap], folder: Path, source: VideoSource | None = None, checks: list | None = None,
+                     alerts: list | None = None, veredito=None, same_run: bool = False) -> bool:
+    """Grava a planilha de um vídeo na pasta dele. Se ela está aberta no Excel, a nova fica ao lado (``NEW_SHEET_FILE``), com o aviso
+    no registro, e entra no lugar quando der (``settle_sheet``). ``same_run``: os rounds desta análise já foram gravados, e só falta
+    a coluna Gabarito ou a aba Alertas. False se nada foi gravado."""
+    new, stale = folder / NEW_SHEET_FILE, folder / STALE_FILE
+    try:
+        write_sheet(maps, folder / SHEET_FILE, source, checks, alerts, veredito)
+    except OSError as exc:
+        waits = _waiting(folder)
+        if same_run and waits is None:
+            return False
+        try:
+            write_sheet(maps, new, source, checks, alerts, veredito)
+            stale.write_text(NEW_SHEET_FILE, encoding="utf-8")
+        except OSError:
+            if not same_run:
+                with contextlib.suppress(OSError):
+                    stale.write_text("", encoding="utf-8")
+                avisos.warn(folder, f"não consegui gravar a planilha desta análise, e a {SHEET_FILE} que estiver na pasta é de outra. Feche o "
+                            "Excel, veja se o disco tem espaço e rode a live de novo", exc)
+            return False
+        if not same_run:
+            avisos.say(folder, f"não consegui trocar a {SHEET_FILE}, que deve estar aberta no Excel: ela ainda é a da análise anterior. A desta "
+                       f"análise está ao lado ({NEW_SHEET_FILE}). Feche o Excel: a nova entra no lugar sozinha no próximo envio da pasta")
+        return True
+    for old in (stale, new):                 # (sem a ``STALE_FILE``, a nova que ficar, aberta no Excel, não vale mais nada)
+        with contextlib.suppress(OSError):
+            old.unlink(missing_ok=True)
+    return True
+
+
+def _waiting(folder: Path) -> str | None:
+    """A planilha da última análise que ainda espera (``NEW_SHEET_FILE``), "" se ela não foi gravada, ou None: a ``SHEET_FILE`` vale."""
+    try:
+        waits = (folder / STALE_FILE).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return ""
+    return None if waits and not (folder / NEW_SHEET_FILE).exists() else waits        # (ele apagou a nova: vale a outra)
+
+
+def settle_sheet(folder: Path) -> str:
+    """Põe a ``NEW_SHEET_FILE`` no lugar da planilha do vídeo -> "", ou por que a planilha da pasta não é a da última análise."""
+    sheet, new = folder / SHEET_FILE, folder / NEW_SHEET_FILE
+    waits = _waiting(folder)
+    if waits is None:
+        return ""
+    if not waits:
+        return f"a última análise da pasta {folder.name} não conseguiu gravar a {SHEET_FILE}. Rode a live de novo"
+    try:
+        if sheet.exists() and sheet.stat().st_mtime_ns > new.stat().st_mtime_ns:
+            return (f"a {SHEET_FILE} da pasta {folder.name} foi salva depois da última análise, que está na {NEW_SHEET_FILE}. Passe para "
+                    f"a nova o que você mudou e apague a {SHEET_FILE}; ou apague a {NEW_SHEET_FILE}, se a que vale é a outra")
+        os.replace(new, sheet)
+        (folder / STALE_FILE).unlink(missing_ok=True)
+    except OSError:
+        return (f"a {SHEET_FILE} da pasta {folder.name} ainda não é a da última análise, porque ela ou a {NEW_SHEET_FILE} está aberta no "
+                "Excel. Feche o Excel e envie de novo: a nova entra no lugar sozinha")
+    return ""
+
+
+def sheet_paths(folder: Path) -> list[Path]:
+    """As ``SHEET_FILE`` da pasta e das subpastas, com as novas que esperavam já no lugar; também a que falta, se a última análise não a
+    gravou (``settle_sheet`` diz por quê). Vídeos do mesmo dia na ordem do caminho sem as subpastas do conjunto (<conjunto>_parte_N,
+    0.17.16): pelo nome do vídeo, e não pela ordem em que ficaram prontos."""
+    from .parts import without_part_folders
+
+    late = [p.with_name(SHEET_FILE) for p in folder.glob(f"**/{STALE_FILE}") if settle_sheet(p.parent)]
+    return sorted({*folder.glob(f"**/{SHEET_FILE}"), *late}, key=lambda p: (without_part_folders(p), p))
+
+
+def current_sheet(folder: Path) -> Path | None:
+    """A planilha da última análise do vídeo: a de sempre, ou a nova que ainda espera; None se ela não foi gravada."""
+    waits = _waiting(folder)
+    return folder / SHEET_FILE if waits is None else folder / waits if waits else None
+
+
 COMBINED_SHEET_FILE = "planilha_geral.xlsx"
 
 
@@ -1008,12 +1091,8 @@ def row_objective(row: SheetRow) -> tuple | None:
 
 
 def video_sheets(results_dir: Path) -> list[Path]:
-    """As planilhas de vídeo da pasta (e dos conjuntos dentro dela)."""
-    from .parts import without_part_folders
-
-    # vídeos do mesmo dia na ordem do caminho sem as subpastas do conjunto (<conjunto>_parte_N,
-    # 0.17.16): pelo nome do vídeo, como antes, e não pela ordem em que ficaram prontos
-    return sorted(results_dir.glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
+    """As planilhas de vídeo da pasta (e dos conjuntos dentro dela), a da última análise de cada um."""
+    return [now for p in sheet_paths(results_dir) if (now := current_sheet(p.parent)) is not None]
 
 
 def up_to_date(rows: list[SheetRow], folder_or_id: str | None) -> list[SheetRow]:
@@ -1532,11 +1611,12 @@ def summary_text(source: VideoSource, maps: list[MatchMap]) -> str:
 
 
 def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timing: str | None = None,
-                  readings: dict | None = None, alerts: list | None = None, veredito=None) -> Path:
+                  readings: dict | None = None, alerts: list | None = None, veredito=None, same_run: bool = False) -> Path:
     """Grava os arquivos da pasta do vídeo. ``alerts`` (0.17.62): os alertas da conferência (``conferencia.conferir``),
     que vão para o ``alertas.json``, para o bloco "Alertas" do fim do ``resultado.txt`` e para a coluna "Em dúvida" da
     planilha; sem eles (quem refaz uma pasta), a conferência é feita aqui. ``veredito`` (0.17.66): o da live
-    (``veredito.dar``), que vai para o alto do ``resultado.txt``, para a aba "Alertas" da planilha e para o ``alertas.json``."""
+    (``veredito.dar``), que vai para o alto do ``resultado.txt``, para a aba "Alertas" da planilha e para o ``alertas.json``.
+    ``same_run``: a 2ª gravação da mesma análise, só com os alertas da IA a mais."""
     from .veredito import dar
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1573,8 +1653,16 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
         summary += f"\n\nTempo: {timing}"
     summary += f"\n\n{conferencia.texto(alerts)}"
     (out_dir / "resultado.txt").write_text(summary + "\n", encoding="utf-8")
-    with contextlib.suppress(OSError):          # (é saída a mais: os outros arquivos ficam)
+    try:
         conferencia.gravar(out_dir, alerts, source, veredito)
+    except OSError as exc:                      # (é saída a mais: os outros arquivos ficam, e o envio da pasta pergunta antes)
+        with contextlib.suppress(OSError):
+            (out_dir / conferencia.SEM_GRAVAR).write_text("Os alertas da última análise não foram gravados.\n", encoding="utf-8")
+        avisos.warn(out_dir, f"não consegui gravar os alertas desta análise ({conferencia.ARQUIVO}). Eles estão no fim do resultado.txt", exc)
+
+    # (antes do rounds.csv, que também pode estar aberto no Excel e aí para a gravação com erro)
+    if not save_video_sheet(maps, out_dir, source, alerts=alerts, veredito=veredito, same_run=same_run) and same_run:
+        avisos.say(out_dir, "a planilha já é a desta análise, mas a aba Alertas dela ficou sem o que a IA achou (aberta no Excel?)")
 
     # ';' + BOM: abre direto no Excel em português.
     with open(out_dir / "rounds.csv", "w", newline="", encoding="utf-8-sig") as fh:
@@ -1599,10 +1687,6 @@ def write_outputs(source: VideoSource, maps: list[MatchMap], out_dir: Path, timi
                     "" if discarded else (ev.cause or ""), "" if discarded else (ev.side or ""),
                 ])
 
-    try:
-        write_sheet(maps, out_dir / SHEET_FILE, source, alerts=alerts, veredito=veredito)
-    except OSError:
-        pass   # planilha aberta no Excel (arquivo travado): os outros arquivos ficam
     _write_html(source, maps, out_dir / "relatorio.html")
     return out_dir
 

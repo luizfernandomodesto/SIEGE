@@ -343,6 +343,8 @@ def de_json(data) -> Veredito | None:
 
 
 def da_pasta(pasta) -> Veredito | None:
-    """O veredito gravado na pasta de um vídeo; None sem ele."""
+    """O veredito gravado na pasta de um vídeo; None sem ele. O que a última análise não conseguiu gravar nunca vira "pode enviar"."""
     data = C._lido(pasta)
+    if (Path(pasta) / C.SEM_GRAVAR).is_file():
+        return Veredito((), (f"os alertas da última análise, porque o {C.ARQUIVO} não foi gravado (veja o resultado.txt)",), ())
     return de_json(data.get("veredito")) if data else None

@@ -186,6 +186,21 @@ def _do_dia(texto: str) -> bool:
     return "perday" in junto or re.search(r"limit:0(?!\d)", junto) is not None
 
 
+def _por_que(codigo: int, texto: str) -> str:
+    """O motivo de um pedido não ter dado certo, para o registro: não decide nada (o que fazer é do ``_um_modelo``)."""
+    if codigo == 429:
+        junto = re.sub(r"[\s_]+", "", texto.lower())
+        if _do_dia(texto):
+            zero = re.search(r"limit:0(?!\d)", junto)          # (o Google também escreve "por dia" neste)
+            return "sem cota (o modelo não está no plano grátis)" if zero else "sem cota (acabou o dia)"
+        return "limite por minuto" if "perminute" in junto else "limite do Google, sem dizer qual (429)"
+    if _recusou_a_chave(codigo, texto):
+        return RECUSADA
+    if codigo == 504:
+        return "demorou (504, o Google desistiu)"
+    return "503/ocupado" if codigo == 503 else f"erro {codigo} do Google" + (" (o modelo não existe mais)" if codigo == 404 else "")
+
+
 class Cliente:
     """Quem pergunta ao Google. ``enviar``, ``dormir`` e ``agora`` são trocados nos testes, que nunca usam a rede."""
 
@@ -193,6 +208,7 @@ class Cliente:
         self._chave, self._enviar, self._dormir, self._agora = chave, enviar, dormir, agora
         self.quedas = 0                  # os pedidos seguidos dele que caíram nesta live (503, ou passou do prazo)
         self.certos = 0                  # quantos pedidos dele voltaram com resposta boa
+        self.log = lambda _texto: None   # recebe uma linha por pedido: o modelo, os segundos e o que o Google respondeu
         self.gasto = 0.0                 # os segundos que os pedidos dele levaram, sem a espera na fila de outra análise
 
     def __repr__(self) -> str:
@@ -272,11 +288,18 @@ class Cliente:
             sobra = fim - self._agora()
             if sobra < 20:
                 return OCUPADO
+            saiu = self._agora()
+
+            def diz(o_que: str) -> None:
+                self.log(f"IA do Google: pedido ao {modelo}, {self._agora() - saiu:.0f} s: {o_que}")
+
             try:
                 codigo, texto = self._enviar("/chat/completions", corpo, self._chave, min(TEMPO_S, sobra))
             except _Demorou:
                 codigo, texto, descanso = 504, "", DEMOROU_S
+                diz("demorou (sem resposta no prazo)")
             except _Rede:
+                diz("sem internet, ou a conexão caiu")
                 if ultima:
                     raise SemResposta(SEM_REDE, True) from None
                 self._dormir(5.0)
@@ -284,7 +307,10 @@ class Cliente:
             if codigo == 200:
                 self._caiu.pop(modelo, None)
                 lido = _conteudo(texto, ler)
+                diz("respondeu" if lido is not None else "a resposta não veio inteira")
                 return QUEBRADA if lido is None else (lido,)
+            if descanso != DEMOROU_S:
+                diz(_por_que(codigo, texto))
             if codigo == 429:
                 if _do_dia(texto):
                     self._parar(modelo, COTA)

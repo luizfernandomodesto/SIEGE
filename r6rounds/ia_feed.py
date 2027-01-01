@@ -339,10 +339,13 @@ def da_analise(maps, source) -> list[Rodada]:
 def da_pasta(pasta) -> list[Rodada]:
     """Os rounds de um vídeo já pronto: as kills da planilha dele, o número de cada mapa do ``rounds.csv``. O mapa que não bate nos dois
     fica de fora."""
-    from .report import SHEET_FILE, read_sheet, sheet_map_name
+    from .report import current_sheet, read_sheet, sheet_map_name
 
     grupos: list[list] = []
-    for linha in read_sheet(Path(pasta) / SHEET_FILE):
+    planilha = current_sheet(Path(pasta))
+    if planilha is None:
+        raise FileNotFoundError("a planilha da última análise não foi gravada")
+    for linha in read_sheet(planilha):
         if grupos and grupos[-1][-1].map == linha.map and linha.round > grupos[-1][-1].round:
             grupos[-1].append(linha)
         else:
@@ -551,6 +554,7 @@ def ler(pasta, rodadas: list[Rodada], cliente, *, duvidas=frozenset(), log=print
     except Exception as erro:  # noqa: BLE001 - é uma conferência a mais: a análise não depende dela
         feito.faltou = {m: (rs[0].mapa_nome, f"erro do programa ({type(erro).__name__})") for m, rs in mapas.items()}
         return feito
+    cliente.log = log
     comecos = sorted(r.t0 for r in rodadas if r.t0 is not None)
     tem = bool(folhas is not None and not folhas.porque and _guardadas(pasta).keys() - {FALTA})
     pedacos: dict[int, list] = {}
@@ -703,11 +707,11 @@ def da_live(pasta, maps, source, alertas, veredito, cliente, *, log=print) -> tu
 
 
 def _quando(pasta) -> int:
-    from .report import SHEET_FILE
+    from .report import current_sheet
 
     try:
-        return (Path(pasta) / SHEET_FILE).stat().st_mtime_ns
-    except OSError:
+        return current_sheet(Path(pasta)).stat().st_mtime_ns
+    except (OSError, AttributeError):       # (None: a da última análise não foi gravada)
         return 0
 
 

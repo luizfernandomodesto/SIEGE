@@ -11,7 +11,7 @@ from .analyze import Options, ScanStats, scan, timing_text
 from .parts import PART_SIZE, PartReady, SetParts, part_folder_name  # noqa: F401 - subpastas do conjunto
 from .report import (
     COMBINED_SHEET_FILE, SHEET_FILE, apply_ban_fixes, apply_kill_fixes, apply_objective_fixes, apply_opening_fixes,
-    apply_round_fixes, map_title, safe_name, write_combined_sheet, write_outputs, write_sheet,
+    apply_round_fixes, map_title, safe_name, save_video_sheet, write_combined_sheet, write_outputs,
 )
 from .rounds import MatchMap
 from .tools import FROZEN
@@ -198,10 +198,8 @@ def finish_video(result: JobResult, settings: JobSettings, answers=None, *, log=
     colunas ficam como a análise deixou. A planilha geral é refeita."""
     keys, ban_keys, kill_keys = check_answers(result, answers, log=log)
     if result.checks and result.maps:
-        try:
-            write_sheet(result.maps, result.out_dir / SHEET_FILE, result.source, result.checks,
-                        alerts=result.alerts, veredito=result.veredito)
-        except OSError:
+        if not save_video_sheet(result.maps, result.out_dir, result.source, result.checks,
+                                alerts=result.alerts, veredito=result.veredito, same_run=True):
             log(f"Planilha do vídeo sem a coluna Gabarito ({SHEET_FILE} aberta no Excel?).")
     # Planilha geral, por data: a do conjunto e a de todos os resultados.
     for folder in dict.fromkeys([settings.output_dir, settings.results_root or settings.output_dir]):
@@ -467,7 +465,8 @@ def analyze_video(fetched: Fetched, reader, settings: JobSettings, *, log=print,
             on_progress(99.0, "ia")
         alerts, found = ia_feed.da_live(out, maps, source, *before, ia, log=log)
         try:
-            write_outputs(source, maps, out, timing=timing_text(stats, fetched.download_s), alerts=alerts, veredito=found)
+            write_outputs(source, maps, out, timing=timing_text(stats, fetched.download_s), alerts=alerts, veredito=found,
+                          same_run=True)
         except Exception:  # noqa: BLE001 - a primeira gravação está lá, inteira
             log("IA do Google: não consegui gravar os alertas dela na pasta do vídeo (arquivo aberto?).")
     return JobResult(source, maps, out, kills_note=stats.kills_note, alerts=alerts, veredito=found)

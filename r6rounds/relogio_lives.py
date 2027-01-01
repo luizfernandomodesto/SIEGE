@@ -21,9 +21,7 @@ baixado, e nada do que está na pasta da live muda.
 from __future__ import annotations
 
 import json
-import logging
 import os
-import traceback
 from collections import Counter
 import zipfile
 import zlib
@@ -31,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import momentos, nomefeed, oponente, personagens_lives, readings, relogio, report
+from .avisos import warn as _warn
 from .caixapreta import FILE as BOX_FILE, _plain, box_path
 from .inicio_round import SAME_BANNER_S, _csv_rows, _video_id, folder_links
 from .momentos import Moment
@@ -57,20 +56,6 @@ IN_USE = f"Não deu para gravar a {SHEET}: ela deve estar aberta no Excel. Feche
 
 class Stopped(Exception):
     """Quem pediu mandou parar."""
-
-
-def _warn(folder: Path, lost: str, exc: Exception) -> None:
-    """Um erro que não para o trabalho, dito no registro (``gui.App`` escuta o ``logging`` do programa): o que ficou sem ler, em que
-    live, o tipo do erro e a linha do programa em que ele deu; ou só o arquivo que falta na pasta dela."""
-    if isinstance(exc, FileNotFoundError):
-        logging.getLogger(__name__).warning("Atenção, live %s: %s. Falta um arquivo na pasta dela (%s).", Path(folder).name, lost,
-                                            Path(exc.filename).name if exc.filename else _plain(exc))
-        return
-    steps = traceback.extract_tb(exc.__traceback__)
-    at = next((s for s in reversed(steps) if Path(s.filename).parent.name == __package__), steps[-1])
-    logging.getLogger(__name__).warning(
-        "Atenção, live %s: %s. Foi erro do programa ou arquivo estragado na pasta dela (%s; %s, linha %s).",
-        Path(folder).name, lost, _plain(exc), Path(at.filename).name, at.lineno)
 
 
 class _Broken(Exception):
@@ -394,7 +379,8 @@ def with_picks(rows: list, folder: Path) -> list:
     try:
         return personagens_lives.kept(_matches(rows), folder, again)
     except Exception as exc:  # noqa: BLE001 - arquivo mexido ou leituras estragadas: o resto da live vai do mesmo jeito
-        _warn(folder, 'não consegui usar os personagens (Atom OP a Kas OP) já lidos, e eles saem "?"', exc)
+        _warn(folder, 'não consegui usar os personagens (Atom OP a Kas OP) já lidos, e eles saem "?"'
+              + ('. Para ler de novo, clique em "Relógio das kills" para a pasta dela' if personagens_lives.waiting(folder) else ""), exc)
         return [row._replace(picks=(momentos.DOUBT,) * len(personagens_lives.PLAYERS)) if row.kills and not row.picks else row for row in rows]
 
 

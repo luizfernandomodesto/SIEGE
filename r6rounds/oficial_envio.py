@@ -111,10 +111,9 @@ def result_items(result) -> list[Item]:
 
 def folder_sheets(folder) -> list[Path]:
     """As planilhas de vídeo da pasta e das subpastas, na ordem de ``maps_from_folder``."""
-    from .parts import without_part_folders
-    from .report import SHEET_FILE
+    from .report import sheet_paths
 
-    return sorted(Path(folder).glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
+    return sheet_paths(Path(folder))
 
 
 def folder_items(folder, say=None, clock: bool = True, stop=lambda: False) -> list[Item]:

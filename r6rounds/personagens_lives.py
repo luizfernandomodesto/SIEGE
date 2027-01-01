@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 from . import na_acao, readings, relogio
+from .avisos import warn
 from .caixapreta import FILE as BOX_FILE, _span, box_path
 from .donocard import NAMES as PLAYERS
 from .icones import region
@@ -139,7 +140,8 @@ def _from_box(folder: Path, geometry: list, spans: list[list], tell) -> list[lis
         if not left or not geometry:
             _write(folder / FILE, {"leitor": READER, "moldes": na_acao.MOLDS_NOW, "caixa_preta": path.stat().st_size, "acao": rows})
         return rows
-    except BROKEN:
+    except BROKEN as exc:
+        warn(folder, "não consegui ler os personagens (Atom OP a Kas OP) na caixa-preta", exc)
         return []
 
 
@@ -171,7 +173,7 @@ def kept(groups: list[list], folder: Path, again) -> list:
     rows = [row for group in groups for row in group]
     if any(row.picks for row in rows):
         return rows
-    saved = _saved(folder)
+    saved = _load(folder)                                # (estragado: o erro sobe, e ``relogio_lives.with_picks`` avisa e põe "?")
     if not saved.get("acao"):
         return rows
     done = saved.get("partidas") or []
@@ -195,14 +197,24 @@ def _stamp(folder: Path) -> dict:
 
 
 def _saved(folder: Path) -> dict:
-    """O ``FILE`` da live, se é da leitura de hoje e da caixa-preta que está lá (ou da que ele já apagou); {} se não."""
+    """``_load``, com o que não abre valendo {}: a caixa-preta é lida de novo."""
     try:
-        saved = json.loads((folder / FILE).read_text(encoding="utf-8"))
-        box = _box(folder)
-        good = saved["leitor"] == READER and isinstance(saved["acao"], list)
-        return saved if good and (box is None or box.stat().st_size == saved["caixa_preta"]) else {}
+        return _load(folder)
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+
+
+def _load(folder: Path) -> dict:
+    """O ``FILE`` da live, se é da leitura de hoje e da caixa-preta que está lá (ou da que ele já apagou); {} se não, ou sem ele. O
+    arquivo estragado é erro."""
+    try:
+        text = (folder / FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    saved = json.loads(text)
+    box = _box(folder)
+    good = saved["leitor"] == READER and isinstance(saved["acao"], list)
+    return saved if good and (box is None or box.stat().st_size == saved["caixa_preta"]) else {}
 
 
 def _write(path: Path, saved: dict) -> None:
@@ -210,8 +222,8 @@ def _write(path: Path, saved: dict) -> None:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(saved, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, path)
-    except OSError:           # (sem espaço ou pasta só de leitura: na próxima vez é lido de novo)
-        pass
+    except OSError as exc:    # (sem espaço ou pasta só de leitura: na próxima vez é lido de novo)
+        warn(path.parent, "não consegui guardar os personagens já lidos, e eles vão ser lidos de novo", exc)
 
 
 def _box(folder: Path) -> Path | None:

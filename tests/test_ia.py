@@ -390,6 +390,40 @@ def test_broken_answers_stop_the_live(tmp_path):
     assert len(google.modelos) == 4 and len(feito.faltou) == 4
 
 
+@pytest.mark.parametrize("resposta, motivo", [
+    ((429, DO_DIA), "sem cota (acabou o dia)"),
+    ((429, POR_MINUTO), "limite por minuto"),
+    ((429, '{"error": {"message": "limit: 0"}}'), "sem cota (o modelo não está no plano grátis)"),
+    ((429, '{"error": {"message": "limit: 0", "quotaId": "GenerateRequestsPerDayPerProjectPerModel"}}'), "sem cota (o modelo não está no plano grátis)"),
+    ((429, ""), "limite do Google, sem dizer qual (429)"),
+    ((503, ""), "503/ocupado"),
+    ((500, ""), "erro 500 do Google"),
+    ((504, ""), "demorou (504, o Google desistiu)"),
+    (ia_google._Demorou(), "demorou (sem resposta no prazo)"),
+    ((200, "metade de uma resp"), "a resposta não veio inteira"),
+    ((404, ""), "erro 404 do Google (o modelo não existe mais)")])
+def test_each_request_says_its_model_its_time_and_the_real_reason(tmp_path, resposta, motivo):
+    """Uma linha por pedido, também para o que deu certo; o motivo é só para o registro, e o que o programa faz não muda."""
+    dito, google = [], Google(resposta, certo({1: BATE, 2: BATE}))
+
+    def enviar(*args):
+        google.hora += 12
+        return google(*args)
+
+    cliente = ia_google.Cliente(CHAVE, enviar=enviar, dormir=google._dormir, agora=lambda: google.hora)
+    ia_feed.ler(pasta_com_recortes(tmp_path), RODADAS, cliente, log=dito.append)
+    pedidos = [x for x in dito if "pedido ao" in x]
+    assert pedidos == [f"IA do Google: pedido ao {ia_google.MODELOS[0]}, 12 s: {motivo}",
+                       f"IA do Google: pedido ao {ia_google.MODELOS[1]}, 12 s: respondeu"]
+    assert len(pedidos) == len(google.modelos) and CHAVE not in "".join(dito)
+
+
+def test_no_internet_is_said_in_each_try(tmp_path):
+    dito, google = [], Google(ia_google._Rede())
+    ia_feed.ler(pasta_com_recortes(tmp_path), RODADAS, google.cliente(), log=dito.append)
+    assert [x.split(": ")[-1] for x in dito if "pedido ao" in x] == ["sem internet, ou a conexão caiu"] * 2
+
+
 def test_a_model_that_is_gone():
     google = Google((404, "not found"), certo({1: BATE}))
     assert google.cliente().perguntar({}, lambda d: d)[0] == ia_google.MODELOS[1]

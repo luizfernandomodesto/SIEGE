@@ -201,13 +201,15 @@ def maps_from_folder(folder, clock: bool = True, tell=None) -> list[MapOut]:
 
     A planilha que não abre não some calada: vira um mapa com ``problem``, que o plano mostra. ``clock``: numa live antiga,
     procura os horários das kills que o botão "Relógio das kills" já leu (``_with_clock``)."""
-    from .parts import without_part_folders
-    from .report import SHEET_FILE, combined_rows, read_sheet
+    from .report import SHEET_FILE, combined_rows, read_sheet, settle_sheet, sheet_paths
 
     out: list[tuple[tuple, MapOut]] = []
-    sheets = sorted(Path(folder).glob(f"**/{SHEET_FILE}"), key=lambda p: (without_part_folders(p), p))
-    for n_video, sheet in enumerate(sheets):
+    for n_video, sheet in enumerate(sheet_paths(Path(folder))):
         video = sheet.parent.name
+        old = settle_sheet(sheet.parent)         # (a planilha de uma análise anterior nunca vai como se fosse a de agora)
+        if old:
+            out.append((("", n_video), MapOut("", None, "", (), video, problem=old)))
+            continue
         try:
             read_sheet(sheet)                    # (combined_rows pula sem avisar a que não abre)
             rows = combined_rows(_OneSheet(sheet))

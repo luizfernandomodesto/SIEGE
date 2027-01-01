@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 ARQUIVO = "alertas.json"                # na pasta do vídeo: a saída da conferência
+SEM_GRAVAR = "alertas_nao_gravados.txt"  # ... e, com ele lá, o ``ARQUIVO`` é de antes: a última análise não conseguiu trocá-lo
 VISTOS = "alertas_vistos.json"          # ... e as chaves do "Já vi" (só a janela escreve)
 FORMATO = 1
 
@@ -504,6 +505,7 @@ def gravar(pasta, alertas, source=None, veredito=None) -> Path:
     partial = path.with_name(path.name + ".tmp")
     partial.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(partial, path)
+    (Path(pasta) / SEM_GRAVAR).unlink(missing_ok=True)
     return path
 
 
@@ -517,9 +519,9 @@ def _lido(pasta) -> dict | None:
 
 def ler(pasta) -> list[Alerta] | None:
     """Os alertas gravados na pasta do vídeo, na ordem em que foram gravados; None se a pasta não tem o arquivo (rodada
-    antes da 0.17.62) ou ele não dá para ler. Campo que esta versão não conhece é ignorado, e o que falta fica vazio."""
+    antes da 0.17.62), ele não dá para ler ou é de uma análise anterior (``SEM_GRAVAR``). Campo que esta versão não conhece é ignorado, e o que falta fica vazio."""
     data = _lido(pasta)
-    if data is None:
+    if data is None or (Path(pasta) / SEM_GRAVAR).is_file():
         return None
     return [a for item in data["alertas"] if (a := _de_json(item)) is not None]
 
