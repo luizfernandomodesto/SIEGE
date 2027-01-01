@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 from test_gui_oficial import app, button, connect, labels, off, pump, record, text_of            # noqa: F401
-from test_homepage import OTHER
+from test_homepage import OTHER, TITLES
 from test_oficial import HEADER, block
-from test_oficial_desfazer import CLOCK_TAB, DADOS_TAB, OLD, cell_of, edit, look, ours, tab, world
+from test_oficial_desfazer import CLOCK_TAB, DADOS_TAB, HOME_TAB, OLD, cell_of, edit, look, ours, tab, world
 from test_oficial_rede import KEY, SHEET, needs_node
 
 from r6rounds import gui_desfazer, gui_oficial
@@ -182,3 +182,117 @@ def test_undo_with_an_old_script_says_what_to_do(live):
     app.root.update()
     assert app.oficial.setup is not None and app.oficial.setup.steps
     app.oficial.setup.win.destroy()
+
+
+# ------------------------------------------------------------------ um Gravar só (0.17.72): o desfazer de cada fim da Homepage
+
+def answered(app, folder, *maps):                                                                   # noqa: F811
+    """A live sem a marca: ele responde "é scrim nova" na prévia e clica uma vez em Gravar."""
+    window = opened(app, folder, *maps, new=False)
+    for widget in window.waiting_widgets:
+        widget.invoke()
+    window.record_button.invoke()
+    pump(app)
+    return window
+
+
+def home_of(app):                                                                                   # noqa: F811
+    [home] = [w for w in app.oficial.windows.values() if w.target is gui_oficial.TO_HOME]
+    return home
+
+
+def undone(app, script, window, before):                                                            # noqa: F811
+    """Desfeito pela janela ``window``: as três abas como antes (a "Kill Timings", que o envio criou, fica só com os títulos)."""
+    assert window.undo_button.winfo_ismapped() and not off(window.undo_button)
+    window.undo_button.invoke()
+    pump(app)
+    [undo] = app.oficial.windows.values()
+    assert "Envio desfeito." in undo.head.cget("text") and not undo.trouble.winfo_ismapped()
+    assert look(script) == before
+
+
+@pytest.mark.parametrize("by", ["dados", "homepage"])
+def test_one_click_writes_the_three_tabs_and_undo_clears_them(live, by):
+    app, script, folder = live                                                                       # noqa: F811
+    before = look(script)
+    window = answered(app, folder, *TWO)
+    home = home_of(app)
+    assert not home.sending.preview and home.sending.filled == 38 and len(tab(script, CLOCK_TAB)) > 1
+    # as duas janelas dizem o que entrou na Homepage, e as duas desfazem
+    said = text_of(window)
+    assert "Na Homepage (scrim nova)" in said and said.count("19 células preenchidas") == 2 and "Falta gravar" not in said
+    assert text_of(home).count("19 células preenchidas") == 2 and "38 células vazias preenchidas em 2 mapas" in home.head.cget("text")
+    assert window.undo_button.winfo_ismapped() and home.undo_button.winfo_ismapped()
+    undone(app, script, window if by == "dados" else home, before)
+
+
+@pytest.mark.parametrize("new", [False, True])
+@pytest.mark.parametrize("fail", ["ocupado", "sem internet"])
+def test_undo_when_the_homepage_stopped_by_an_error(live, monkeypatch, fail, new):
+    """A "Dados das Taticas" e os horários foram, e a Homepage parou: o desfazer tira só o que entrou."""
+    app, script, folder = live                                                                       # noqa: F811
+    before, down = look(script), [True]
+
+    def post(url, body, timeout):
+        if down[0] and b"gravar_homepage" in body:
+            if fail == "ocupado":
+                return b'{"ok": false, "erro": "ocupado", "mensagem": "outra"}'
+            raise ConnectionRefusedError("sem internet")
+        return script(url, body, timeout)
+
+    connect(monkeypatch, post)
+    if new:
+        window = opened(app, folder, *TWO)
+        record(app, window)
+    else:
+        window = answered(app, folder, *TWO)
+    home = home_of(app)
+    assert home.sending.error and not home.sending.filled and look(script)[0] == before[0] and look(script) != before
+    assert home.trouble.cget("text") and home.again_button.winfo_ismapped() and "19 células preenchidas" not in text_of(window)
+    undone(app, script, window, before)
+
+
+def test_try_again_finishes_the_homepage_and_undo_still_clears_everything(live, monkeypatch):
+    app, script, folder = live                                                                       # noqa: F811
+    before, down = look(script), [True]
+
+    def post(url, body, timeout):
+        if down[0] and b"gravar_homepage" in body:
+            raise ConnectionRefusedError("sem internet")
+        return script(url, body, timeout)
+
+    connect(monkeypatch, post)
+    window = answered(app, folder, *TWO)
+    down[0] = False
+    home = home_of(app)
+    home.again_button.invoke()
+    pump(app)
+    assert not home.sending.error and home.sending.filled == 38 and text_of(window).count("19 células preenchidas") == 2
+    undone(app, script, window, before)
+
+
+@pytest.mark.parametrize("new", [False, True])
+def test_undo_when_the_homepage_waits_for_him(live, new):
+    """A linha dele já está na Homepage só começada (o dia, o time e o mapa): a Homepage espera, e o desfazer não toca nela."""
+    app, script, folder = live                                                                       # noqa: F811
+    window = opened(app, folder, ours())
+    record(app, window)
+    row = next(i for i, r in enumerate(tab(script, HOME_TAB), start=1) if "abcdefghijk" in str(r))
+    edit(script, HOME_TAB, row, next(c for c, title in TITLES.items() if title.strip() == "RESULT"), "")
+    homepage = tab(script, HOME_TAB)
+    # a "Dados das Taticas" volta ao começo, e a linha da Homepage fica: o mapa vai de novo
+    for name in (DADOS_TAB, CLOCK_TAB):
+        found = next(t for t in script.sheet["abas"] if t["nome"] == name)
+        found["linhas"] = world().sheet["abas"][1]["linhas"] if name == DADOS_TAB else found["linhas"][:1]
+    for w in list(app.oficial.windows.values()):
+        w.close()
+    before = look(script)
+    if new:
+        window = opened(app, folder, ours())
+        record(app, window)
+    else:
+        window = answered(app, folder, ours())
+    home = home_of(app)
+    assert home.sending.preview and gui_oficial.ONLY_HOME in home.head.cget("text") and tab(script, HOME_TAB) == homepage
+    assert "Falta gravar na Homepage: veja a janela dela" in text_of(window)
+    undone(app, script, window, before)

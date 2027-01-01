@@ -185,6 +185,12 @@ def target_of(s: Sending) -> Target:
     return TO_HOME if s.tab.homepage else TO_DADOS
 
 
+def only_new(home: Sending) -> bool:
+    """O que o "Gravar" poria agora na Homepage é só linha nova, de partida que não está lá? (quem diz é o plano: ``homepage.plan``)
+    A linha já começada espera ele ver. O mapa em dúvida e o valor diferente nunca vão sem a resposta dele, e não seguram os outros."""
+    return all(m.kind == "novo" for m in home.maps if m.left and not m.waiting)
+
+
 def headline(s: Sending, after: bool = False) -> str:
     """O resumo do envio, uma frase por linha."""
     if s.preview:
@@ -1195,6 +1201,9 @@ class SendWindow(_Window):
         self.places: dict[int, dict] = {}                  # ... -> {bloco: a caixinha dele}, quando mais de um pode ser o do mapa
         self.asked: dict[int, str] = {}                    # mapa à espera -> a pergunta que estava com a caixinha
         self.went_on = False                               # a Homepage que vai em seguida já foi gravada sem esperar outro clique
+        self.homes: list[SendWindow] = []                  # as janelas da Homepage que foram em seguida desta
+        if after:
+            after.homes.append(self)
         self.chained: set = set()                          # os vídeos que já foram daqui para a Homepage
         self.waiting_widgets: list = []
         self._one = False                                  # uma linha da tabela escolhida: embaixo, ela por extenso
@@ -1441,8 +1450,9 @@ class SendWindow(_Window):
         if not items:
             self.refresh()
             return
-        if same:                                           # (ele já viu o que vai: grava, se nada mudou)
+        if same:
             ready.client = self.panel.client(self.target, self.saved)
+        if same and only_new(ready):                       # (ele já viu o que vai: grava, se nada mudou)
             self._work(ready.record, self._done, "Lendo a planilha...")
         else:
             self._work(self.sending.send if self.choose else self.sending.propose, self._done, "Lendo a planilha...")
@@ -1457,11 +1467,10 @@ class SendWindow(_Window):
         return self.panel.client(TO_DADOS, self.saved).read if target.tab.homepage else None
 
     def _goes_on(self, problem) -> bool:
-        """A Homepage que vai em seguida e não tem nada para ele responder vai com o "Gravar" que ele já deu: só linhas novas, de
-        partidas que não estão lá. Uma vez só: se a planilha mudar no meio, a prévia fica."""
+        """A Homepage que vai em seguida e não tem nada para ele responder vai com o "Gravar" que ele já deu (``only_new``).
+        Uma vez só: se a planilha mudar no meio, a prévia fica."""
         s = self.sending
-        if self.after is None or self.went_on or problem or s.error or not s.preview or s.waiting or s.clashes or not all(
-                m.kind == "novo" for m in s.maps if m.left):
+        if self.after is None or self.went_on or problem or s.error or not s.preview or not only_new(s):
             return False
         self.went_on = True
         self._work(s.record, self._done, "Gravando na Homepage...")
@@ -1488,7 +1497,7 @@ class SendWindow(_Window):
         self.refresh()
         if hidden:
             self.show()
-        if self.after is not None and self.after.win.winfo_exists() and self.after.sending.home is self.sending:
+        if self.after is not None and self.after.win.winfo_exists() and self in self.after.homes:
             self.after.refresh()                           # (lá, "Na Homepage (scrim nova)" diz o que foi gravado)
         self._to_homepage()
 
@@ -1512,7 +1521,7 @@ class SendWindow(_Window):
         old, self.saved = self.saved, oficial_rede.load_settings()                # a ligação pode ter sido refeita
         if self.panel.sheet_mark(old) != self.panel.sheet_mark(self.saved):       # é outra planilha: outro envio, desde a prévia
             self.diary, self.after = oficial_desfazer.Diary(self.panel.sheet_mark(self.saved), self.name), None
-            self.sending, self.chained, self.marked = None, set(), set()
+            self.sending, self.chained, self.marked, self.homes = None, set(), set(), []
         if self.sending is None or not self.sending.maps:
             self.start()
             return
@@ -1702,7 +1711,7 @@ class SendWindow(_Window):
         self.win.update_idletasks()
         lines = self.text.count("1.0", "end", "displaylines")
         lines = lines[0] if isinstance(lines, tuple) else lines or 1
-        home = bool(self.sending and self.sending.home)     # (os títulos das partes têm mais espaço em volta)
+        home = bool(self._homes())                          # (os títulos das partes têm mais espaço em volta)
         self.text.configure(height=min(max(lines + (3 if home else 1), 5), 9 if self.items else 22))
         self.tree.configure(height=min(max(len(self.items) + len(self.groups), 6), 13))
         self.win.update_idletasks()
@@ -1734,8 +1743,8 @@ class SendWindow(_Window):
                      [x for x in maps if x[1].refused]),
                     ("", [x for x in maps if x[1].plan is not None and not x[1].waiting and not x[1].outside
                           and not x[1].refused]))
-        home = s.home if s and not self.problem else None
-        several = sum(bool(found) for _, found in sections) > 1 or home is not None
+        homes = self._homes()
+        several = sum(bool(found) for _, found in sections) > 1 or bool(homes)
         for title, found in sections:
             if not found:
                 continue
@@ -1743,15 +1752,24 @@ class SendWindow(_Window):
                 text.insert("end", (title or "Na planilha") + "\n", ("section",))
             for i, m in found:
                 self._write_map(i, m, i in keep, i in fresh, next((x[1] for x in fresh if isinstance(x, tuple) and x[0] == i), ""))
-        if home is not None:
+        for home in homes:
             self._write_home(home)
         text.delete("end-2c", "end-1c")                     # sem uma linha vazia no fim
         text.configure(state="disabled")
 
+    def _homes(self) -> list[Sending]:
+        """O que foi para a Homepage a partir desta janela; na prévia, o que vai."""
+        s = self.sending
+        if s is None or self.problem:
+            return []
+        return [w.sending for w in self.homes if w.sending] or ([s.home] if s.home is not None else [])
+
     def _write_home(self, home: Sending) -> None:
-        """A Homepage da scrim nova: na prévia, o que vai; depois de gravar, o que foi."""
+        """A Homepage da scrim nova: na prévia, o que vai; depois de gravar, o que foi ou o que falta, e onde."""
         text, preview = self.text, home.preview
-        text.insert("end", ("Vai para a Homepage (scrim nova)" if preview else "Na Homepage (scrim nova)") + "\n", ("section",))
+        held = preview and not self.sending.preview              # (a "Dados das Taticas" foi, e a Homepage parou)
+        text.insert("end", ("Falta gravar na Homepage: veja a janela dela" if held else "Vai para a Homepage (scrim nova)" if preview
+                            else "Na Homepage (scrim nova)") + "\n", ("section",))
         for m in home.maps:
             if m.plan is None:
                 continue
@@ -1760,7 +1778,7 @@ class SendWindow(_Window):
             text.insert("end", f"   {said}\n", ("first",))
             if m.waiting:
                 why = f"{capital(m.waiting)}. " if not m.fresh else ""
-                text.insert("end", f"{why}A janela da Homepage pergunta{' depois de gravar' if preview else ''}.\n", ("why",))
+                text.insert("end", f"{why}A janela da Homepage pergunta{' depois de gravar' if preview and not held else ''}.\n", ("why",))
             for warning in (*filter(None, (m.refused,)), *m.warnings):
                 text.insert("end", capital(warning) + "\n", ("bad",))
         for why in filter(None, (home.error, *home.warnings, *home.notices)):
