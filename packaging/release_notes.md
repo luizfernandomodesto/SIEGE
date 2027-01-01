@@ -1,6 +1,7 @@
 ## Novidades nesta versão
 
-- **Planilha aberta no Excel: o envio por pasta não manda mais a análise antiga.** Antes, se a `planilha.xlsx` da live estivesse aberta quando a análise terminava, ela não era atualizada e ninguém avisava. Agora a nova fica ao lado, como `planilha_nova.xlsx`, e o registro avisa. Feche o Excel: no próximo envio da pasta ela entra no lugar sozinha. Até lá, essa live não é enviada, e a janela diz por quê.
+- **Planilha aberta no Excel: o envio por pasta não manda mais a análise antiga.** Antes, se a `planilha.xlsx` da live estivesse aberta quando a análise terminava, ela não era atualizada e ninguém avisava. Agora a nova fica ao lado, como `planilha_nova.xlsx`, e o registro avisa.
+- **O que fazer nesse caso:** feche o Excel. No próximo envio da pasta a nova entra no lugar sozinha. Até lá, essa live não é enviada, e a janela diz por quê.
 - **Se você salvar a planilha antiga depois da análise,** o programa não escolhe por você: diz quais são as duas e o que fazer.
 - **O registro diz o motivo real de cada pedido à IA do Google:** uma linha por pedido, com o modelo, os segundos e o que aconteceu ("respondeu", "sem cota (acabou o dia)", "limite por minuto", "503/ocupado", "demorou"...). Os pedidos continuam os mesmos.
 - **Erro que sumia agora aparece no registro,** com o nome da live e o que faltou: hora das kills, nomes dos adversários, personagens já lidos, fotos do kill feed e caixa-preta. Personagem que não deu para ler vai com "?", e não mais em branco.
