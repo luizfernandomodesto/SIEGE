@@ -84,7 +84,7 @@ def record(app, window=None) -> None:
     window = window or list(app.oficial.windows.values())[-1]
     s = window.sending
     if s is not None and s.preview and not s.error and window.record_button.instate(["!disabled"]):
-        assert (s.filled, s.replaced) == (0, 0) and "Nada foi gravado ainda. Confira e clique em Gravar." in window.head.cget("text")
+        assert (s.filled, s.replaced) == (0, 0) and (gui_oficial.ONLY_HOME if window.after else gui_oficial.NOT_YET) in window.head.cget("text")
         window.record_button.invoke()
         pump(app)
 
@@ -348,7 +348,7 @@ def test_the_button_of_a_video_fills_the_sheet_by_itself(app, monkeypatch, tmp_p
 
 def test_a_new_map_of_a_video_that_is_not_marked_asks_if_it_is_a_new_scrim(app, monkeypatch, tmp_path):
     """Sem a caixinha "Scrim nova", o mapa que não está na planilha não ganha bloco sozinho: a janela pergunta, com a saída que
-    há (o espaço novo), uma vez só para os mapas do vídeo. Respondido, a pasta do vídeo ganha a marca e a Homepage vai em seguida."""
+    há (o espaço novo), uma vez só para os mapas do vídeo. Respondido, a pasta do vídeo ganha a marca e a Homepage vai em seguida, no mesmo Gravar."""
     folder = tmp_path / "vs SR - 3-5"
     show_video(app, folder)
     script = FakeScript(known_team(), spare=30)
@@ -358,6 +358,7 @@ def test_a_new_map_of_a_video_that_is_not_marked_asks_if_it_is_a_new_scrim(app, 
     pump(app)
     window = app.oficial.windows[app.rows[0].id]
     assert script.log == ["ler", "ler_homepage"] and "2 mapas esperam a sua confirmação." in window.head.cget("text")
+    assert gui_oficial.TO_HOME_TOO in window.head.cget("text")
     text = text_of(window)
     assert "Precisam da sua confirmação (nada deles foi gravado)" in text and "Por quê" not in text
     assert text.count("não gravei nada: este mapa não está na planilha: é scrim nova?") == 1
@@ -371,12 +372,43 @@ def test_a_new_map_of_a_video_that_is_not_marked_asks_if_it_is_a_new_scrim(app, 
     assert scrim_nova.ler(folder) and window.scrim.cget("text") == "scrim nova"
     assert not window.waiting_widgets and [script.get(n, "Map") for n in (14, 26)] == ["Bank", "Border"]
     assert text_of(window).count("scrim nova: bloco novo, linhas") == 2
-    [home] = homes(app)                                       # (as respostas vieram depois da prévia: ela tem a dela)
-    assert script.fresh == []
-    record(app, home)
+    # (0.17.72, pedido do analista: ele disse que é scrim nova, e a Homepage vai com o mesmo Gravar, sem outro clique)
+    [home] = homes(app)
+    assert not home.sending.preview and "linha nova 7, em ordem pela data: " in text_of(home)
     assert script.fresh == [[8, 9]] and script.log.count("gravar_homepage") == 1
     said = "\n".join([text_of(window), labels(window.win), text_of(home), labels(home.win)])
     assert "http" not in said and "abcdefghijk" not in said         # nenhum texto leva link nem id
+
+
+@pytest.mark.parametrize("there", ["inteira", "começada"])
+def test_a_game_the_homepage_already_has_is_never_written_twice(app, monkeypatch, tmp_path, there):
+    """Ele respondeu que é scrim nova, mas a Homepage já tem a partida (mapa, data e adversário): nenhuma linha repetida. Com a linha
+    inteira, nada a gravar; com a linha só começada, a janela mostra o que falta nela e espera o clique."""
+    script = FakeScript(known_team(), spare=30)
+    script.home = homepage(HIS)
+    connect(monkeypatch, script)
+    found = items(tmp_path, map_out(team="SHOPIFY"))
+    app.oficial._open("antes", "vs SR - 3/5", lambda say: found, gui_oficial.TO_HOME)
+    pump(app)
+    record(app)
+    wrote = script.log.count("gravar_homepage")
+    if there == "começada":
+        script.home["linhas"][0][HOME.index("RESULT")] = ""
+    before = [list(r) for r in script.home["linhas"]]
+    app.oficial._open("video", "vs SR - 3/5", lambda say: found)
+    pump(app)
+    window = app.oficial.windows["video"]
+    window.waiting_widgets[0].invoke()
+    window.record_button.invoke()
+    pump(app)
+    assert script.get(14, "Map") == "Border"
+    home = homes(app)[-1]
+    assert script.home["linhas"] == before and script.log.count("gravar_homepage") == wrote
+    assert home.sending.preview is (there == "começada")
+    if there == "começada":
+        assert gui_oficial.ONLY_HOME in home.head.cget("text") and gui_oficial.NOT_YET not in home.head.cget("text")
+        record(app, home)
+        assert script.home["linhas"][0][HOME.index("RESULT")] and len(script.home["linhas"]) == len(before)
 
 
 @pytest.mark.parametrize("new", [False, True])
@@ -410,8 +442,7 @@ def test_a_place_that_matches_in_part_is_asked_with_two_ways_out(app, monkeypatc
         assert script.get(14, "Map") == "" and script.get(26, "Map") == "Border"
         assert "scrim nova: bloco novo, linhas 26 a 37: " in text_of(window) and window.scrim.cget("text") == "scrim nova"
         assert scrim_nova.ler(tmp_path / "live")
-        [home] = homes(app)                                   # ... e a Homepage vai em seguida, com a prévia dela
-        record(app, home)
+        [home] = homes(app)                                   # ... e a Homepage vai em seguida, no mesmo Gravar
         assert "linha nova 7, em ordem pela data: " in text_of(home) and script.home["linhas"][0][3] == "Border"
     else:                                                     # "É este bloco"
         assert script.get(14, "Map") == "Border" and script.get(26, "Map") == ""

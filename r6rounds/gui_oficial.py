@@ -64,6 +64,8 @@ DRAFT_KEY = "oficial_rascunho"    # ... e o que ele deixou nos campos da janela 
 ASK_FROM = 5                      # pasta com tantos vídeos ou mais: confirma antes de enviar
 OPEN_GROUP = 15                   # grupo de sobreposições com até tantas linhas já aparece aberto
 NOT_YET = "Nada foi gravado ainda. Confira e clique em Gravar."
+ONLY_HOME = 'A "Dados das Taticas" já foi gravada. Falta a Homepage: confira e clique em Gravar.'
+TO_HOME_TOO = "Se for scrim nova, este Gravar põe também na Homepage os mapas que ainda não estão lá."
 MOVED = "A planilha mudou depois do que você viu, e não gravei nada: confira de novo."
 RECORD_TEXT = "Gravar"
 UNDO_TEXT = "Desfazer este envio"
@@ -183,10 +185,10 @@ def target_of(s: Sending) -> Target:
     return TO_HOME if s.tab.homepage else TO_DADOS
 
 
-def headline(s: Sending) -> str:
+def headline(s: Sending, after: bool = False) -> str:
     """O resumo do envio, uma frase por linha."""
     if s.preview:
-        return preview_text(s)
+        return preview_text(s, after)
     parts = []
     if s.filled:
         maps = sum(1 for m in s.maps if m.filled)
@@ -240,12 +242,13 @@ def headline(s: Sending) -> str:
     return "\n".join(parts)
 
 
-def preview_text(s: Sending) -> str:
-    """O resumo da prévia: o que o "Gravar" vai pôr na planilha. Nada foi gravado ainda. (Com erro, é ele que aparece.)"""
+def preview_text(s: Sending, after: bool = False) -> str:
+    """O resumo da prévia: o que o "Gravar" vai pôr na planilha. Nada foi gravado ainda. (Com erro, é ele que aparece.)
+    ``after``: é a Homepage que vai em seguida, e a "Dados das Taticas" já foi."""
     if s.error:
         return ""
     parts = [MOVED] if s.moved else []
-    parts.append(NOT_YET)
+    parts.append(ONLY_HOME if after else NOT_YET)
     if book := getattr(s.client, "book", ""):              # (ligado numa cópia para testar, é aqui que ele vê em qual vai)
         parts.append(f'Planilha: "{book}".')
     ready = [m for m in s.maps if m.left and not m.waiting]
@@ -266,6 +269,8 @@ def preview_text(s: Sending) -> str:
     if s.waiting:
         parts.append(f"{count(len(s.waiting), 'mapa espera', 'mapas esperam')} a sua confirmação. Dos que perguntam, só vão os que "
                      "você marcar.")
+        if not s.tab.homepage and any(s.maps[i].fresh for i in s.waiting):
+            parts.append(TO_HOME_TOO)
     if outside := sum(m.outside for m in s.maps):
         parts.append(f"{count(outside, 'mapa não vai', 'mapas não vão')} para a planilha.")
     if check := sum(m.to_check for m in s.maps):
@@ -1189,6 +1194,7 @@ class SendWindow(_Window):
         self.no: dict[int, tk.BooleanVar] = {}             # ... -> a da 2ª saída ("não é: é scrim nova, usar espaço novo")
         self.places: dict[int, dict] = {}                  # ... -> {bloco: a caixinha dele}, quando mais de um pode ser o do mapa
         self.asked: dict[int, str] = {}                    # mapa à espera -> a pergunta que estava com a caixinha
+        self.went_on = False                               # a Homepage que vai em seguida já foi gravada sem esperar outro clique
         self.chained: set = set()                          # os vídeos que já foram daqui para a Homepage
         self.waiting_widgets: list = []
         self._one = False                                  # uma linha da tabela escolhida: embaixo, ela por extenso
@@ -1450,7 +1456,20 @@ class SendWindow(_Window):
         """Para a Homepage, como ler a "Dados das Taticas": o time da linha nova sai escrito como o do bloco de lá."""
         return self.panel.client(TO_DADOS, self.saved).read if target.tab.homepage else None
 
+    def _goes_on(self, problem) -> bool:
+        """A Homepage que vai em seguida e não tem nada para ele responder vai com o "Gravar" que ele já deu: só linhas novas, de
+        partidas que não estão lá. Uma vez só: se a planilha mudar no meio, a prévia fica."""
+        s = self.sending
+        if self.after is None or self.went_on or problem or s.error or not s.preview or s.waiting or s.clashes or not all(
+                m.kind == "novo" for m in s.maps if m.left):
+            return False
+        self.went_on = True
+        self._work(s.record, self._done, "Gravando na Homepage...")
+        return True
+
     def _done(self, _value, problem) -> None:
+        if self._goes_on(problem):
+            return
         self.problem = str(problem or "")
         self.panel.sent(self.sending, problem)
         self.marked -= {_mark_key(*t) for t in self.sending.changed}      # estas ele olha de novo
@@ -1574,7 +1593,7 @@ class SendWindow(_Window):
         error = self.problem or (s.error if s else "")
         code = s.code if s and not self.problem else ""
         started = bool(s and (s.filled or s.replaced or s.warnings))      # (com erro, os horários nem começaram)
-        text = headline(s) if s else ""
+        text = headline(s, self.after is not None) if s else ""
         self.head.configure(text=text)
         self.scrim.configure(text=scrim_text(s))
         if self.scrim.cget("text"):
