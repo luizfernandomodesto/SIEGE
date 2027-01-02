@@ -613,12 +613,11 @@ def test_a_key_in_the_wrong_place_is_never_shown(chave):
 
 def test_a_strange_character_does_not_break_the_sheet(tmp_path, monkeypatch):
     """A frase do erro vai para a aba Alertas da planilha: com um caractere de controle ela não abriria mais."""
-    import openpyxl
+    from r6rounds.answers import read_tables
 
     _ajustar("modelos = gemini\x07\x00x")
     resultado, *_ = _analise(tmp_path, monkeypatch, Google(certo({n: [] for n in range(1, 13)})))
-    livro = openpyxl.load_workbook(resultado.out_dir / "planilha.xlsx")
-    assert any("O ajustes.txt tem um erro" in str(c.value) for aba in livro for linha in aba for c in linha)
+    assert any("O ajustes.txt tem um erro" in str(c) for aba in read_tables(resultado.out_dir / "planilha.xlsx") for linha in aba for c in linha)
 
 
 def test_a_file_that_does_not_open(monkeypatch):
